@@ -6,9 +6,8 @@ use serde_json::{Map, Value, json};
 
 pub const TOOL_NAME: &str = "artifact_manage";
 
-const DESCRIPTION: &str = "Manage an Artifact's lifecycle: rename/change icon, promote to a \
-project, space, or global scope, archive or restore from archive, or restore an earlier code \
-version or saved state checkpoint.";
+const DESCRIPTION: &str = "Manage an Artifact's lifecycle: rename/change icon, archive or \
+restore from archive, or restore an earlier code version or saved state checkpoint.";
 
 pub fn definition(meta: Option<Map<String, Value>>) -> Value {
     let schema = json!({
@@ -22,7 +21,6 @@ pub fn definition(meta: Option<Map<String, Value>>) -> Value {
             "action": {
                 "type": "string",
                 "enum": [
-                    "promote",
                     "archive",
                     "restore_archived",
                     "restore_version",
@@ -30,15 +28,6 @@ pub fn definition(meta: Option<Map<String, Value>>) -> Value {
                     "rename"
                 ],
                 "description": "Management action to perform",
-            },
-            "target_scope": {
-                "type": "string",
-                "enum": ["project", "space", "global"],
-                "description": "Target scope kind (required for action=\"promote\")",
-            },
-            "target_scope_id": {
-                "type": "string",
-                "description": "Optional explicit target project or space ID/name for promote (omit for global)",
             },
             "version": {
                 "type": "integer",
@@ -91,8 +80,6 @@ pub fn definition(meta: Option<Map<String, Value>>) -> Value {
 struct ManageInput {
     id: String,
     action: String,
-    target_scope: Option<String>,
-    target_scope_id: Option<String>,
     version: Option<u64>,
     expected_version: Option<u64>,
     expected_state_rev: Option<u64>,
@@ -109,14 +96,6 @@ pub(crate) async fn execute(
         serde_json::from_value(arguments).map_err(|e| format!("invalid arguments: {e}"))?;
     let artifact = parse_artifact_id(&input.id)?;
     let action = match input.action.as_str() {
-        "promote" => {
-            let kind = input
-                .target_scope
-                .as_deref()
-                .ok_or_else(|| "promote requires target_scope".to_owned())?;
-            let target = host.resolve_scope(Some(kind), input.target_scope_id.as_deref())?;
-            ManageArtifactAction::Promote { target }
-        }
         "archive" => ManageArtifactAction::Archive,
         "restore_archived" => ManageArtifactAction::RestoreArchived,
         "restore_version" => {

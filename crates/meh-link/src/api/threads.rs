@@ -2,6 +2,7 @@ use super::{
     Drew, Endpoint, Fetch, Fetched, Hidden, InTurn, Index, Input, Listed, Open, PutAway, Said,
     ScreenRef, StartThread, SuggestionAct, ThreadCommand, ThreadNews, ThreadRequest, Threads,
     TurnPage,
+    artifacts::ArtifactDisposition,
     endpoint::{Live, Means, Passed, endpoint},
     thread_rpc,
 };
@@ -15,8 +16,8 @@ use meh_proto::{
     extension::Tried,
     folder::{Look, Seen, Watched},
     id::{
-        BlobId, ChatId, DeviceId, EditId, MessageId, ProjectId, QuestionId, SecretRequestId,
-        SpaceId, SuggestionId, ThreadId, WaitId,
+        ArtifactId, BlobId, ChatId, DeviceId, EditId, MessageId, ProjectId, QuestionId,
+        SecretRequestId, SpaceId, SuggestionId, ThreadId, WaitId,
     },
     pr::PrDetail,
     shown_item::{ShownItem, ShownItemRef},
@@ -1059,12 +1060,15 @@ endpoint!(DeleteThreads: POST "/v2/deleted-threads" (), Admin => LeftAlone {
 });
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DeleteThreadsKeepingArtifacts {
+pub struct DeleteThreadsWithArtifacts {
     pub device: DeviceId,
     pub archived_at_ms: BTreeMap<ThreadId, u64>,
+    pub disposition: ArtifactDisposition,
+    #[serde(default)]
+    pub expected_artifacts: BTreeSet<ArtifactId>,
 }
 
-endpoint!(DeleteThreadsKeepingArtifacts: POST "/v2/deleted-threads-keeping-artifacts" (), Admin => LeftAlone {
+endpoint!(DeleteThreadsWithArtifacts: POST "/v2/deleted-threads-with-artifacts" (), Admin => LeftAlone {
     const MOST: usize = 256 * 1024;
 });
 
@@ -1160,14 +1164,18 @@ asks_a_thread!(
     ThreadCommand: |_| ThreadCommand::Delete
 );
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DeleteThreadKeepingArtifacts {
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeleteThreadWithArtifacts {
     pub thread: ThreadId,
+    pub disposition: ArtifactDisposition,
+    #[serde(default)]
+    pub expected_artifacts: BTreeSet<ArtifactId>,
 }
 
 asks_a_thread!(
-    DeleteThreadKeepingArtifacts: POST "/v2/threads/{thread}/delete-keeping-artifacts" (thread), Admin => (),
-    ThreadCommand: |_| ThreadCommand::Delete
+    DeleteThreadWithArtifacts: POST "/v2/threads/{thread}/delete-with-artifacts" (thread), Admin => (),
+    ThreadCommand: |_| ThreadCommand::Delete,
+    at most 256 * 1024
 );
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

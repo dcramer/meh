@@ -182,15 +182,15 @@ class ArtifactPageController(private val gateway: Gateway) {
         version: Int? = null,
         expectedVersion: Int? = null,
         expectedStateRev: Int? = null,
-        scopeKind: String? = null,
-        scopeId: String? = null
+        targetThread: String? = null,
+        expectedGeneration: Int? = null
     ) {
         val pairs = mutableListOf<Pair<String, Any?>>("action" to action)
         if (version != null) pairs.add("version" to version)
         if (expectedVersion != null) pairs.add("expected_version" to expectedVersion)
         if (expectedStateRev != null) pairs.add("expected_state_rev" to expectedStateRev)
-        if (scopeKind != null) pairs.add("scope_kind" to scopeKind)
-        if (scopeId != null) pairs.add("scope_id" to scopeId)
+        if (targetThread != null) pairs.add("target_thread" to targetThread)
+        if (expectedGeneration != null) pairs.add("expected_generation" to expectedGeneration)
         gateway.ask("artifact_manage", *pairs.toTypedArray())
     }
 
@@ -309,7 +309,6 @@ fun ArtifactPage(
     val context = LocalContext.current
     var menuOpen by remember { mutableStateOf(false) }
     var moveSubmenu by remember { mutableStateOf(false) }
-    var showPinPromote by remember { mutableStateOf(false) }
     var showErrorDetails by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
     var showSource by remember { mutableStateOf(false) }
@@ -345,9 +344,8 @@ fun ArtifactPage(
     val currentSchemaVersion = current?.optInt("state_schema_version", 1) ?: 1
     val currentStateRev = current?.optInt("state_rev", 0) ?: 0
     val parentThread = current?.obj("parent_thread")
+    val ownershipGeneration = current?.optInt("ownership_generation", 0) ?: 0
     val moveTargets = current?.rows("move_targets").orEmpty()
-    val isThreadScoped = current?.bool("is_thread_scoped") == true
-    val pinPromoteOptions = current?.rows("pin_promote_options").orEmpty()
     val versions = current?.rows("versions").orEmpty()
     val versionsLoading = current?.bool("versions_loading") == true
     val versionsError = current?.str("versions_error")?.ifEmpty { null }
@@ -417,9 +415,9 @@ fun ArtifactPage(
                                         menuOpen = false
                                         moveSubmenu = false
                                         gateway.artifact.manage(
-                                            "promote",
-                                            scopeKind = dest.str("scope_kind"),
-                                            scopeId = dest.str("scope_id")
+                                            "move",
+                                            targetThread = dest.str("thread"),
+                                            expectedGeneration = ownershipGeneration
                                         )
                                     }
                                 )
@@ -464,7 +462,7 @@ fun ArtifactPage(
                                     }
                                 )
                             }
-                            if (pinned || (!archived && (!isThreadScoped || pinPromoteOptions.isNotEmpty()))) {
+                            if (pinned || !archived) {
                                 DropdownMenuItem(
                                     text = {
                                         Text(
@@ -475,11 +473,7 @@ fun ArtifactPage(
                                     },
                                     onClick = {
                                         menuOpen = false
-                                        if (pinned || !isThreadScoped) {
-                                            gateway.artifact.pin(artifactId, !pinned)
-                                        } else {
-                                            showPinPromote = true
-                                        }
+                                        gateway.artifact.pin(artifactId, !pinned)
                                     }
                                 )
                             }
@@ -504,9 +498,9 @@ fun ArtifactPage(
                                     onClick = {
                                         menuOpen = false
                                         gateway.artifact.manage(
-                                            "promote",
-                                            scopeKind = dest.str("scope_kind"),
-                                            scopeId = dest.str("scope_id")
+                                            "move",
+                                            targetThread = dest.str("thread"),
+                                            expectedGeneration = ownershipGeneration
                                         )
                                     }
                                 )
@@ -705,33 +699,6 @@ fun ArtifactPage(
                             strokeWidth = 2.dp
                         )
                     }
-                }
-            }
-        }
-    }
-
-    if (showPinPromote && pinPromoteOptions.isNotEmpty()) {
-        DialogSheet(
-            "Move before pinning?", { showPinPromote = false },
-            footer = {
-                DialogButtons {
-                    DialogButton("Cancel", DialogWeight.Plain, Modifier.weight(1f)) { showPinPromote = false }
-                }
-            }
-        ) {
-            Text(
-                "Thread artifacts stay inside one thread. Move “$title” first to pin it to the sidebar.",
-                style = Type.control,
-                color = look.quiet
-            )
-            for (opt in pinPromoteOptions) {
-                DialogButton(opt.str("label"), DialogWeight.Plain, Modifier.fillMaxWidth()) {
-                    showPinPromote = false
-                    gateway.artifact.manage(
-                        "promote_and_pin",
-                        scopeKind = opt.str("scope_kind"),
-                        scopeId = opt.str("scope_id")
-                    )
                 }
             }
         }

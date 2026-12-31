@@ -56,7 +56,7 @@ GET    /v2/connectors/{connector}/tools admin    GetConnectorTools
 POST   /v2/connectors/{connector}/try   admin    TryConnector
 GET    /v2/debug-report                 admin    GetDebugReport
 POST   /v2/deleted-threads              admin    DeleteThreads 1 MB
-POST   /v2/deleted-threads-keeping-artifacts admin    DeleteThreadsKeepingArtifacts 1 MB
+POST   /v2/deleted-threads-with-artifacts admin    DeleteThreadsWithArtifacts 1 MB
 DELETE /v2/devices/{device}             admin    RemoveDevice
 GET    /v2/devices/{device}/accounts    manage   GetAccounts
 POST   /v2/devices/{device}/agents/{harness} manage   InstallAgent
@@ -174,6 +174,7 @@ DELETE /v2/spaces/{space}               admin    DeleteSpace 1 MB
 PUT    /v2/spaces/{space}               admin    UpdateSpace
 GET    /v2/spaces/{space}/brief         read     GetSpaceBrief
 PUT    /v2/spaces/{space}/brief         admin    PutSpaceBrief 1 MB
+POST   /v2/spaces/{space}/delete-with-artifacts admin    DeleteSpaceWithArtifacts 1 MB
 DELETE /v2/spaces/{space}/files         admin    DeleteSpaceFile
 GET    /v2/spaces/{space}/files         read     GetSpaceFiles
 PUT    /v2/spaces/{space}/files         admin    PutSpaceFile 14 MB
@@ -188,7 +189,7 @@ GET    /v2/threads/{thread}             read     GetThread
 POST   /v2/threads/{thread}/archive     operate  ArchiveThread
 GET    /v2/threads/{thread}/blobs/{blob} read     GetBlob
 GET    /v2/threads/{thread}/blobs/{blob}/{version} read     GetVersion
-POST   /v2/threads/{thread}/delete-keeping-artifacts admin    DeleteThreadKeepingArtifacts
+POST   /v2/threads/{thread}/delete-with-artifacts admin    DeleteThreadWithArtifacts 1 MB
 POST   /v2/threads/{thread}/detach      operate  DetachThread
 POST   /v2/threads/{thread}/dont-resume operate  DontResume
 GET    /v2/threads/{thread}/events      read     FollowThread

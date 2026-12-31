@@ -3,19 +3,24 @@ use crate::{
     base::work::{Did, Next},
     components::{artifacts, automations, spaces, threads},
     shared::{access::Caller, api::Reached},
-    workflows::threads::{delete_with, detaches},
+    workflows::threads::{delete_with_before, detaches},
 };
 use meh_link::{
     api::{
-        SpaceSummary, background_jobs::JobKind, gateway_rpc, spaces::DeleteSpace,
+        SpaceSummary,
+        artifacts::ArtifactDisposition,
+        background_jobs::JobKind,
+        gateway_rpc,
+        spaces::{DeleteSpace, DeleteSpaceWithArtifacts},
         worker_commands::DeleteSpaceFolder,
     },
     rpc::{RpcError, RpcErrorKind},
 };
-use meh_proto::id::{DeviceId, SpaceId, ThreadId};
-use std::time::Duration;
+use meh_proto::id::{ArtifactId, DeviceId, SpaceId, ThreadId};
+use std::{collections::BTreeSet, time::Duration};
 
 const STARTED_MORE: &str = "it has started another thread since you looked";
+const HAS_ARTIFACTS: &str = "this space owns artifacts; choose whether to delete or move them";
 const DELETES_WITHIN: Duration = Duration::from_secs(2 * 60);
 
 fn open_children(view: &View, thread: ThreadId) -> Vec<ThreadId> {
@@ -39,13 +44,47 @@ pub(crate) async fn delete_space(
     caller: Caller,
     asked: DeleteSpace,
 ) -> Result<()> {
-    let DeleteSpace {
-        space,
-        delete_children,
-        expected_children,
-    } = asked;
+    delete_space_inner(
+        gateway,
+        caller,
+        asked.space,
+        asked.delete_children,
+        asked.expected_children,
+        None,
+    )
+    .await
+}
+
+pub(crate) async fn delete_space_with_artifacts(
+    gateway: Gateway,
+    caller: Caller,
+    asked: DeleteSpaceWithArtifacts,
+) -> Result<()> {
+    delete_space_inner(
+        gateway,
+        caller,
+        asked.space,
+        asked.delete_children,
+        asked.expected_children,
+        Some((asked.disposition, asked.expected_artifacts)),
+    )
+    .await
+}
+
+async fn delete_space_inner(
+    gateway: Gateway,
+    caller: Caller,
+    space: SpaceId,
+    delete_children: bool,
+    expected_children: Option<BTreeSet<ThreadId>>,
+    with_artifacts: Option<(ArtifactDisposition, BTreeSet<ArtifactId>)>,
+) -> Result<()> {
     let lock = gateway.with(|core| spaces::lock(&mut core.view(), space));
     let _alone = lock.lock().await;
+    let blobs = with_artifacts
+        .is_some()
+        .then(|| gateway.with(|core| core.view().mine::<artifacts::State>().blobs().clone()));
+    let _gc = blobs.as_ref().map(|b| b.hold_gc());
     gateway.with(|core| {
         let view = core.view();
         let its = spaces::find(&view, space)?;
@@ -60,6 +99,50 @@ pub(crate) async fn delete_space(
         if !goes.all(|(thread, _)| is_expected(&thread)) {
             return Err(RpcError::new(RpcErrorKind::MovedOn, STARTED_MORE).into());
         }
+        let unpromoted_runs = view.read(|db| {
+            automations::unpromoted_threads_for_owner(
+                db,
+                meh_proto::thread::ThreadTarget::Space(space),
+            )
+        })?;
+        let mut pre_deleting: BTreeSet<ThreadId> = all_of(&view, &its, delete_children)
+            .into_iter()
+            .map(|(tid, _)| tid)
+            .collect();
+        pre_deleting.insert(its.thread_id);
+        for (tid, _) in &unpromoted_runs {
+            pre_deleting.insert(*tid);
+        }
+        let pre_affected = artifacts::affected_for_delete(view.index(), &pre_deleting);
+        match &with_artifacts {
+            None => {
+                if !pre_affected.is_empty() {
+                    return Err(RpcError::new(RpcErrorKind::MovedOn, HAS_ARTIFACTS).into());
+                }
+            }
+            Some((disposition, expected_artifacts)) => {
+                if pre_affected
+                    .iter()
+                    .any(|a| !expected_artifacts.contains(&a.id))
+                {
+                    return Err(RpcError::new(
+                        RpcErrorKind::MovedOn,
+                        "another artifact was added since you looked",
+                    )
+                    .into());
+                }
+                if let ArtifactDisposition::Move { target } = disposition
+                    && !pre_affected.is_empty()
+                {
+                    artifacts::validate_move_target_for_delete(
+                        view.index(),
+                        &pre_affected,
+                        &pre_deleting,
+                        *target,
+                    )?;
+                }
+            }
+        }
         if !delete_children {
             for thread in open_children(&view, its.thread_id) {
                 detaches(core, caller.device(), thread)?;
@@ -69,12 +152,6 @@ pub(crate) async fn delete_space(
         let owner = its.owner_device_id;
         let has_owner = view.index().state.devices.contains_key(&owner);
         let mut all = all_of(&view, &its, delete_children);
-        let unpromoted_runs = view.read(|db| {
-            automations::unpromoted_threads_for_owner(
-                db,
-                meh_proto::thread::ThreadTarget::Space(space),
-            )
-        })?;
         for (tid, worker_opt) in &unpromoted_runs {
             let worker = view
                 .index()
@@ -88,6 +165,9 @@ pub(crate) async fn delete_space(
                 all.push((*tid, worker));
             }
         }
+        let mut deleting_set: BTreeSet<ThreadId> = all.iter().map(|(tid, _)| *tid).collect();
+        deleting_set.insert(its.thread_id);
+        let space_thread_id = its.thread_id;
         let notes = |step: &mut Step| {
             step.log_anyway(format!("deleted the space {}", its.name));
             let deleted_runs =
@@ -99,12 +179,31 @@ pub(crate) async fn delete_space(
             match has_owner {
                 true => Ok(()),
                 false => {
-                    artifacts::delete_for_space(step, space)?;
+                    artifacts::delete_for_thread(step, space_thread_id)?;
                     spaces::finish_deletion(step, space)
                 }
             }
         };
-        delete_with(core, Some(&caller), &all, [], notes)?;
+        delete_with_before(
+            core,
+            Some(&caller),
+            &all,
+            [],
+            |step| {
+                if let Some((disposition, expected_artifacts)) = &with_artifacts {
+                    artifacts::apply_delete_disposition(
+                        step,
+                        &deleting_set,
+                        disposition,
+                        expected_artifacts,
+                    )?;
+                } else if !artifacts::affected_for_delete(step.index(), &deleting_set).is_empty() {
+                    return Err(RpcError::new(RpcErrorKind::MovedOn, HAS_ARTIFACTS).into());
+                }
+                Ok(())
+            },
+            notes,
+        )?;
         deletes_there(&mut core.view(), owner);
         Ok(())
     })
@@ -120,7 +219,9 @@ fn is_deleted(core: &mut Core, owner: DeviceId, space: SpaceId) -> Result<()> {
         Keep::ForSure,
         |step| match spaces::deletions_on(step.tx(), owner)?.contains(&space) {
             true => {
-                artifacts::delete_for_space(step, space)?;
+                if let Some(space_thread) = step.index().spaces.get(&space).map(|s| s.thread_id) {
+                    artifacts::delete_for_thread(step, space_thread)?;
+                }
                 spaces::finish_deletion(step, space)
             }
             false => Ok(()),

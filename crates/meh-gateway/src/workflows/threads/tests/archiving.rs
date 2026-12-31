@@ -879,23 +879,28 @@ async fn an_expired_thread_stays_so_whatever_an_older_copy_says() {
 }
 
 #[tokio::test]
-async fn delete_thread_keeping_artifacts_promotes_family_and_refuses_sandboxed_chat() {
+async fn delete_thread_with_artifacts_moves_family_and_refuses_plain_or_stale_delete() {
     use crate::components::artifacts::{create_for_worker, manage_for_worker};
     use meh_link::{
         api::{
-            artifacts::{CreateArtifactRequest, ManageArtifactAction, WorkerManageArtifactRequest},
-            threads::DeleteThreadKeepingArtifacts,
+            artifacts::{
+                ArtifactDisposition, CreateArtifactRequest, ManageArtifactAction,
+                WorkerManageArtifactRequest,
+            },
+            threads::{DeleteThread, DeleteThreadWithArtifacts},
         },
         pairing::Bytes,
     };
-    use meh_proto::artifact::{ArtifactKind, ArtifactScope, INDEX_HTML};
-    use std::collections::BTreeMap;
+    use meh_proto::artifact::{ArtifactKind, INDEX_HTML};
+    use std::collections::{BTreeMap, BTreeSet};
 
     let home = Home::new();
     home.lists();
     let top = home.start.id;
     let project = home.start.target.project().unwrap();
+    let destination = ThreadId::made_at(77);
     home.says(&home.near, child(), home.below());
+    home.says(&home.near, destination, home.its());
 
     let make_art = |thread: ThreadId, name: &str| {
         create_for_worker(
@@ -903,7 +908,7 @@ async fn delete_thread_keeping_artifacts_promotes_family_and_refuses_sandboxed_c
             &CreateArtifactRequest {
                 thread,
                 kind: ArtifactKind::Widget,
-                scope: ArtifactScope::Thread(thread),
+                legacy_scope: None,
                 name: name.into(),
                 icon: None,
                 files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>x</h1>".to_vec()))]),
@@ -919,6 +924,7 @@ async fn delete_thread_keeping_artifacts_promotes_family_and_refuses_sandboxed_c
 
     let parent_art = make_art(top, "Parent Art");
     let child_art = make_art(child(), "Child Archived Art");
+    assert_eq!(home.gateway.index().artifacts[&child_art].owner, top);
     manage_for_worker(
         &home.gateway,
         &WorkerManageArtifactRequest {
@@ -930,10 +936,44 @@ async fn delete_thread_keeping_artifacts_promotes_family_and_refuses_sandboxed_c
     )
     .unwrap();
 
-    super::super::deleting::delete_thread_keeping_artifacts(
+    assert!(
+        super::super::deleting::delete_thread(
+            home.gateway.clone(),
+            home.someone(),
+            DeleteThread { thread: top },
+        )
+        .await
+        .is_err(),
+        "plain DeleteThread must refuse when the thread owns artifacts"
+    );
+
+    assert!(
+        super::super::deleting::delete_thread_with_artifacts(
+            home.gateway.clone(),
+            home.someone(),
+            DeleteThreadWithArtifacts {
+                thread: top,
+                expected_artifacts: BTreeSet::from([parent_art]),
+                disposition: ArtifactDisposition::Move {
+                    target: destination,
+                },
+            },
+        )
+        .await
+        .is_err(),
+        "stale expected_artifacts must be rejected"
+    );
+
+    super::super::deleting::delete_thread_with_artifacts(
         home.gateway.clone(),
         home.someone(),
-        DeleteThreadKeepingArtifacts { thread: top },
+        DeleteThreadWithArtifacts {
+            thread: top,
+            expected_artifacts: BTreeSet::from([parent_art, child_art]),
+            disposition: ArtifactDisposition::Move {
+                target: destination,
+            },
+        },
     )
     .await
     .unwrap();
@@ -941,44 +981,52 @@ async fn delete_thread_keeping_artifacts_promotes_family_and_refuses_sandboxed_c
     assert!(!home.is_listed(top));
     assert!(!home.is_listed(child()));
     let idx = home.gateway.index();
-    assert_eq!(
-        idx.artifacts[&parent_art].scope,
-        ArtifactScope::Project(project)
-    );
-    assert_eq!(
-        idx.artifacts[&child_art].scope,
-        ArtifactScope::Project(project)
-    );
+    assert_eq!(idx.artifacts[&parent_art].owner, destination);
+    assert_eq!(idx.artifacts[&child_art].owner, destination);
     assert!(idx.artifacts[&child_art].archived_at_ms.is_some());
 
-    let chat = meh_proto::id::ChatId::made_at(70);
-    let chat_thread = ThreadId::made_at(71);
-    let mut sb_summary = home.its();
-    sb_summary.is_sandboxed = true;
+    let other_group_project = meh_proto::id::ProjectId::made_at(99);
+    let other_group_thread = ThreadId::made_at(78);
+    home.bench
+        .edits(|state| {
+            let p = meh_link::shared::Project {
+                group: Some("Work".into()),
+                ..Default::default()
+            };
+            state.projects.insert(other_group_project, p);
+        })
+        .unwrap();
     home.gateway.with(|core| {
         core.save(crate::While::ItsTheGateway, crate::Keep::ForSure, |step| {
             step.show(meh_link::api::News::Thread {
-                thread: chat_thread,
-                listed: Box::new(Listed::new(home.near.id, chat, sb_summary)),
+                thread: other_group_thread,
+                listed: Box::new(Listed::new(home.near.id, other_group_project, home.its())),
             });
             Ok(())
         })
         .unwrap();
     });
-    let sb_art = make_art(chat_thread, "Sandboxed Chat Art");
-    let refused = super::super::deleting::delete_thread_keeping_artifacts(
+    let _ = project;
+    let refused_cross_group = super::super::deleting::delete_thread_with_artifacts(
         home.gateway.clone(),
         home.someone(),
-        DeleteThreadKeepingArtifacts {
-            thread: chat_thread,
+        DeleteThreadWithArtifacts {
+            thread: destination,
+            expected_artifacts: BTreeSet::from([parent_art, child_art]),
+            disposition: ArtifactDisposition::Move {
+                target: other_group_thread,
+            },
         },
     )
     .await;
-    assert!(refused.is_err());
-    assert!(home.is_listed(chat_thread));
+    assert!(
+        refused_cross_group.is_err(),
+        "moving artifacts across groups during delete must be rejected"
+    );
+    assert!(home.is_listed(destination));
     assert_eq!(
-        home.gateway.index().artifacts[&sb_art].scope,
-        ArtifactScope::Thread(chat_thread)
+        home.gateway.index().artifacts[&parent_art].owner,
+        destination
     );
 }
 
@@ -1011,4 +1059,56 @@ async fn ordinary_bulk_delete_still_deletes_eligible_child_when_parent_blocked()
     assert!(!left.why.contains_key(&child()));
     assert!(!home.is_listed(child()));
     assert!(home.is_listed(top));
+}
+
+#[tokio::test]
+async fn adopt_keeps_owner_detach_keeps_owner_and_non_root_delete_rehomes_to_root() {
+    use crate::components::artifacts::create_for_worker;
+    use meh_link::{
+        api::artifacts::{CreateArtifactRequest, same_artifact_family},
+        pairing::Bytes,
+    };
+    use meh_proto::artifact::{ArtifactKind, INDEX_HTML};
+
+    let home = Home::new();
+    home.lists();
+    let root_b = home.start.id;
+    let thread_a = ThreadId::made_at(91);
+    home.says(&home.near, thread_a, home.its());
+
+    let art = create_for_worker(
+        &home.gateway,
+        &CreateArtifactRequest {
+            thread: thread_a,
+            kind: ArtifactKind::Widget,
+            legacy_scope: None,
+            name: "Adopted Board".into(),
+            icon: None,
+            files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>A</h1>".to_vec()))]),
+            initial_state: None,
+            idempotency_key: None,
+        },
+        |_| Ok(()),
+    )
+    .unwrap()
+    .summary
+    .id;
+    assert_eq!(home.gateway.index().artifacts[&art].owner, thread_a);
+
+    let mut adopted_summary = home.its();
+    adopted_summary.parent = Some(root_b);
+    home.says(&home.near, thread_a, adopted_summary);
+    let idx = home.gateway.index();
+    assert_eq!(idx.artifacts[&art].owner, thread_a);
+    assert!(same_artifact_family(&idx, thread_a, root_b));
+    assert!(same_artifact_family(&idx, root_b, thread_a));
+
+    home.near
+        .reports(&home.gateway, Report::ThreadGone { thread: thread_a });
+    let after = home.gateway.index();
+    assert!(!after.threads.contains_key(&thread_a));
+    assert_eq!(
+        after.artifacts[&art].owner, root_b,
+        "deleting a non-root thread must re-home its artifacts to the surviving root"
+    );
 }

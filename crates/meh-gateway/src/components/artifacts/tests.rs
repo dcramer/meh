@@ -7,17 +7,16 @@ use meh_link::{
     api::{
         Listed,
         artifacts::{
-            CreateArtifactRequest, EditArtifactRequest, ListArtifacts, ManageArtifactAction,
-            ReadArtifactBlob, WorkerReadArtifactRequest,
+            CreateArtifactRequest, EditArtifactRequest, ListArtifacts, ListArtifactsFilter,
+            ManageArtifactAction, ReadArtifactBlob, WorkerReadArtifactRequest,
         },
-        projects::RemoveProject,
     },
     pairing::Bytes,
     shared::Project,
 };
 use meh_proto::{
     artifact::{
-        ArtifactKind, ArtifactScope, FileEdit, INDEX_HTML, MAX_DIAGNOSTIC_MESSAGE_BYTES,
+        ArtifactKind, FileEdit, INDEX_HTML, LegacyArtifactScope, MAX_DIAGNOSTIC_MESSAGE_BYTES,
         MAX_DIAGNOSTICS_PER_ARTIFACT, MAX_ICON_BYTES, RETAINED_CHECKPOINTS, RETAINED_VERSIONS,
         StateMutation, StateMutationOutcome, StateOp,
     },
@@ -47,16 +46,11 @@ fn seed_thread(bench: &Bench, thread: ThreadId, project: ProjectId) {
     });
 }
 
-fn create_req(
-    thread: ThreadId,
-    scope: ArtifactScope,
-    name: &str,
-    idem: Option<&str>,
-) -> CreateArtifactRequest {
+fn create_req(thread: ThreadId, name: &str, idem: Option<&str>) -> CreateArtifactRequest {
     CreateArtifactRequest {
         thread,
         kind: ArtifactKind::Widget,
-        scope,
+        legacy_scope: None,
         name: name.into(),
         icon: Some("chart-bar".into()),
         files: BTreeMap::from([
@@ -88,38 +82,30 @@ fn create_deduplicates_per_thread_and_edit_enforces_version_and_state_rev() {
     seed_thread(&bench, thread_a, project);
     seed_thread(&bench, thread_b, project);
 
-    let req_a = create_req(
-        thread_a,
-        ArtifactScope::Project(project),
-        "Triage Board",
-        Some("dashboard"),
-    );
+    let req_a = create_req(thread_a, "Triage Board", Some("dashboard"));
     let first = create_for_worker(&bench.gateway, &req_a, allow).unwrap();
     let retry_a = create_for_worker(&bench.gateway, &req_a, allow).unwrap();
     assert_eq!(first.summary.id, retry_a.summary.id);
+    assert_eq!(first.summary.owner, thread_a);
 
-    let req_b = create_req(
-        thread_b,
-        ArtifactScope::Project(project),
-        "Other Board",
-        Some("dashboard"),
-    );
+    let req_b = create_req(thread_b, "Other Board", Some("dashboard"));
     let other_thread = create_for_worker(&bench.gateway, &req_b, allow).unwrap();
     assert_ne!(first.summary.id, other_thread.summary.id);
 
     let bad_icon = CreateArtifactRequest {
         icon: Some("x".repeat(MAX_ICON_BYTES + 1)),
-        ..create_req(thread_a, ArtifactScope::Thread(thread_a), "BadIcon", None)
+        ..create_req(thread_a, "BadIcon", None)
     };
     assert!(create_for_worker(&bench.gateway, &bad_icon, allow).is_err());
 
-    let missing_scope = create_req(
-        thread_a,
-        ArtifactScope::Project(ProjectId::made_at(999)),
-        "Orphan",
-        None,
-    );
-    assert!(create_for_worker(&bench.gateway, &missing_scope, allow).is_err());
+    let legacy_project_scope = CreateArtifactRequest {
+        legacy_scope: Some(LegacyArtifactScope::Project(project)),
+        ..create_req(thread_a, "LegacyProject", None)
+    };
+    assert!(create_for_worker(&bench.gateway, &legacy_project_scope, allow).is_err());
+
+    let missing_owner = create_req(ThreadId::made_at(999), "Orphan", None);
+    assert!(create_for_worker(&bench.gateway, &missing_owner, allow).is_err());
 
     let conflict = edit_for_worker(
         &bench.gateway,
@@ -269,12 +255,8 @@ fn state_mutation_retries_return_coherent_current_rev_after_intervening_writes()
         })
         .unwrap();
     seed_thread(&bench, thread, project);
-    let created = create_for_worker(
-        &bench.gateway,
-        &create_req(thread, ArtifactScope::Thread(thread), "Counter", None),
-        allow,
-    )
-    .unwrap();
+    let created =
+        create_for_worker(&bench.gateway, &create_req(thread, "Counter", None), allow).unwrap();
     let id = created.summary.id;
 
     let stale_op = StateMutation {
@@ -378,45 +360,57 @@ fn state_mutation_retries_return_coherent_current_rev_after_intervening_writes()
     assert_eq!(replayed_a, applied_b);
 }
 
-#[test]
-fn manage_promote_rename_archive_restore_and_lifecycle_cleanup_work() {
+#[tokio::test]
+async fn manage_move_rename_archive_restore_and_lifecycle_cleanup_work() {
+    use crate::test_harness::Laptop;
+    use meh_link::api::Scope;
+
     let bench = Bench::new();
     let project = ProjectId::made_at(1);
     let space = SpaceId::made_at(1);
     let thread = ThreadId::made_at(1);
+    let dev = Laptop::joins(&bench.gateway).id;
+    let caller = || {
+        bench
+            .gateway
+            .lets_in(dev, &[Scope::Admin, Scope::Operate, Scope::Read])
+            .unwrap()
+    };
     bench
         .edits(|state| {
             state.projects.insert(project, Project::default());
         })
         .unwrap();
     keep_space(&bench.gateway, space, &owned_by(bench.gateway.id()));
+    let space_thread = bench.gateway.index().spaces[&space].thread_id;
+    let space_listed = Listed::new(bench.gateway.id(), space, summary(ProfileId::made_at(1)));
+    bench.gateway.with(|core| {
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            step.show(meh_link::api::News::Thread {
+                thread: space_thread,
+                listed: Box::new(space_listed),
+            });
+            Ok(())
+        })
+        .unwrap();
+    });
     seed_thread(&bench, thread, project);
 
     let thread_art = create_for_worker(
         &bench.gateway,
-        &create_req(
-            thread,
-            ArtifactScope::Thread(thread),
-            "Ephemeral",
-            Some("same-key"),
-        ),
+        &create_req(thread, "Ephemeral", Some("same-key")),
         allow,
     )
     .unwrap();
-    let promoted_art = create_for_worker(
+    let moved_art = create_for_worker(
         &bench.gateway,
-        &create_req(
-            thread,
-            ArtifactScope::Thread(thread),
-            "Keeper",
-            Some("same-key-2"),
-        ),
+        &create_req(thread, "Keeper", Some("same-key-2")),
         allow,
     )
     .unwrap();
     let space_art = create_for_worker(
         &bench.gateway,
-        &create_req(thread, ArtifactScope::Space(space), "Space Widget", None),
+        &create_req(space_thread, "Space Widget", None),
         allow,
     )
     .unwrap();
@@ -425,7 +419,7 @@ fn manage_promote_rename_archive_restore_and_lifecycle_cleanup_work() {
         &bench.gateway,
         &WorkerManageArtifactRequest {
             thread,
-            artifact: promoted_art.summary.id,
+            artifact: moved_art.summary.id,
             action: ManageArtifactAction::Rename {
                 name: "Keeper Renamed".into(),
                 icon: None,
@@ -441,35 +435,55 @@ fn manage_promote_rename_archive_restore_and_lifecycle_cleanup_work() {
             &bench.gateway,
             &WorkerManageArtifactRequest {
                 thread,
-                artifact: promoted_art.summary.id,
-                action: ManageArtifactAction::Promote {
-                    target: ArtifactScope::Project(ProjectId::made_at(999)),
+                artifact: moved_art.summary.id,
+                action: ManageArtifactAction::Move {
+                    thread: space_thread,
+                    expected_generation: 0,
                 },
             },
             allow,
         )
+        .is_err(),
+        "Move must be rejected for worker/agent callers"
+    );
+
+    assert!(
+        manage_http(
+            bench.gateway.clone(),
+            caller(),
+            ManageArtifact {
+                artifact: moved_art.summary.id,
+                action: ManageArtifactAction::Move {
+                    thread: ThreadId::made_at(999),
+                    expected_generation: 0,
+                },
+            },
+        )
+        .await
         .is_err()
     );
 
-    let promoted = manage_for_worker(
-        &bench.gateway,
-        &WorkerManageArtifactRequest {
-            thread,
-            artifact: promoted_art.summary.id,
-            action: ManageArtifactAction::Promote {
-                target: ArtifactScope::Project(project),
+    let moved = manage_http(
+        bench.gateway.clone(),
+        caller(),
+        ManageArtifact {
+            artifact: moved_art.summary.id,
+            action: ManageArtifactAction::Move {
+                thread: space_thread,
+                expected_generation: 0,
             },
         },
-        allow,
     )
+    .await
     .unwrap();
-    assert_eq!(promoted.scope, ArtifactScope::Project(project));
+    assert_eq!(moved.owner, space_thread);
+    assert_eq!(moved.ownership_generation, 1);
 
     let archived = manage_for_worker(
         &bench.gateway,
         &WorkerManageArtifactRequest {
-            thread,
-            artifact: promoted.id,
+            thread: space_thread,
+            artifact: moved.id,
             action: ManageArtifactAction::Archive,
         },
         allow,
@@ -480,8 +494,8 @@ fn manage_promote_rename_archive_restore_and_lifecycle_cleanup_work() {
         mutate_state_for_worker(
             &bench.gateway,
             &WorkerMutateArtifactStateRequest {
-                thread,
-                artifact: promoted.id,
+                thread: space_thread,
+                artifact: moved.id,
                 mutation: StateMutation {
                     operation_id: "while-archived".into(),
                     base_state_rev: 0,
@@ -495,11 +509,28 @@ fn manage_promote_rename_archive_restore_and_lifecycle_cleanup_work() {
         .is_err()
     );
 
+    assert!(
+        manage_http(
+            bench.gateway.clone(),
+            caller(),
+            ManageArtifact {
+                artifact: moved.id,
+                action: ManageArtifactAction::Move {
+                    thread,
+                    expected_generation: moved.ownership_generation,
+                },
+            },
+        )
+        .await
+        .is_err(),
+        "archived artifact must not be movable"
+    );
+
     let restored = manage_for_worker(
         &bench.gateway,
         &WorkerManageArtifactRequest {
-            thread,
-            artifact: promoted.id,
+            thread: space_thread,
+            artifact: moved.id,
             action: ManageArtifactAction::RestoreArchived,
         },
         allow,
@@ -510,8 +541,8 @@ fn manage_promote_rename_archive_restore_and_lifecycle_cleanup_work() {
     edit_for_worker(
         &bench.gateway,
         &EditArtifactRequest {
-            thread,
-            artifact: promoted.id,
+            thread: space_thread,
+            artifact: moved.id,
             expected_version: 1,
             expected_state_rev: Some(0),
             file: None,
@@ -534,8 +565,8 @@ fn manage_promote_rename_archive_restore_and_lifecycle_cleanup_work() {
         manage_for_worker(
             &bench.gateway,
             &WorkerManageArtifactRequest {
-                thread,
-                artifact: promoted.id,
+                thread: space_thread,
+                artifact: moved.id,
                 action: ManageArtifactAction::RestoreCheckpoint {
                     version: 1,
                     expected_version: Some(99),
@@ -550,7 +581,7 @@ fn manage_promote_rename_archive_restore_and_lifecycle_cleanup_work() {
     let db = Connection::open(bench.database()).unwrap();
     db.execute(
         "UPDATE artifact_state SET state_json = 'not-valid-json' WHERE artifact_id = ?1",
-        [promoted.id.to_string()],
+        [moved.id.to_string()],
     )
     .unwrap();
     drop(db);
@@ -558,8 +589,8 @@ fn manage_promote_rename_archive_restore_and_lifecycle_cleanup_work() {
     let restored_cp = manage_for_worker(
         &bench.gateway,
         &WorkerManageArtifactRequest {
-            thread,
-            artifact: promoted.id,
+            thread: space_thread,
+            artifact: moved.id,
             action: ManageArtifactAction::RestoreCheckpoint {
                 version: 1,
                 expected_version: Some(2),
@@ -586,11 +617,11 @@ fn manage_promote_rename_archive_restore_and_lifecycle_cleanup_work() {
             .artifacts
             .contains_key(&thread_art.summary.id)
     );
-    assert!(bench.gateway.index().artifacts.contains_key(&promoted.id));
+    assert!(bench.gateway.index().artifacts.contains_key(&moved.id));
 
     bench.gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            delete_for_space(step, space)
+            delete_for_thread(step, space_thread)
         })
         .unwrap();
     });
@@ -601,9 +632,7 @@ fn manage_promote_rename_archive_restore_and_lifecycle_cleanup_work() {
             .artifacts
             .contains_key(&space_art.summary.id)
     );
-
-    bench.gateway.set(RemoveProject { project }).unwrap();
-    assert!(!bench.gateway.index().artifacts.contains_key(&promoted.id));
+    assert!(!bench.gateway.index().artifacts.contains_key(&moved.id));
 }
 
 #[test]
@@ -618,12 +647,8 @@ fn diagnostics_checkpoint_pruning_transfer_blobs_and_gc_safety_work() {
         .unwrap();
     seed_thread(&bench, thread, project);
 
-    let created = create_for_worker(
-        &bench.gateway,
-        &create_req(thread, ArtifactScope::Thread(thread), "Diag", None),
-        allow,
-    )
-    .unwrap();
+    let created =
+        create_for_worker(&bench.gateway, &create_req(thread, "Diag", None), allow).unwrap();
     let id = created.summary.id;
 
     let wide_msg = "🔥".repeat(2000);
@@ -763,10 +788,10 @@ fn diagnostics_checkpoint_pruning_transfer_blobs_and_gc_safety_work() {
         .unwrap();
     assert!(!has_transfer_table);
 
-    let scoped_query = ListArtifacts::for_scope(ArtifactScope::Thread(thread));
+    let scoped_query = ListArtifacts::for_owner(thread);
     assert_eq!(
-        scoped_query.resolved_scope().unwrap(),
-        Some(ArtifactScope::Thread(thread))
+        scoped_query.resolved_filter().unwrap(),
+        Some(ListArtifactsFilter::Owner(thread))
     );
 
     let hash = moved_read.version.files[INDEX_HTML].hash.clone();
@@ -787,7 +812,7 @@ fn gateway_transfer_fails_when_referenced_blob_is_unreadable() {
 
     let created = create_for_worker(
         &bench.gateway,
-        &create_req(thread, ArtifactScope::Thread(thread), "Unreadable", None),
+        &create_req(thread, "Unreadable", None),
         allow,
     )
     .unwrap();
@@ -819,7 +844,7 @@ fn gc_aborts_when_a_manifest_is_unreadable_and_read_errors_on_missing_blob() {
 
     let created = create_for_worker(
         &bench.gateway,
-        &create_req(thread, ArtifactScope::Thread(thread), "Integrity", None),
+        &create_req(thread, "Integrity", None),
         allow,
     )
     .unwrap();
@@ -860,12 +885,22 @@ fn gc_aborts_when_a_manifest_is_unreadable_and_read_errors_on_missing_blob() {
     assert!(gc_blobs(&bench.gateway).is_err());
 }
 
-#[test]
-fn sandbox_taint_persists_across_edits_and_diagnostic_forwarding_dedups_and_rate_limits() {
+#[tokio::test]
+async fn sandbox_taint_persists_across_edits_and_diagnostic_forwarding_dedups_and_rate_limits() {
+    use crate::test_harness::Laptop;
+    use meh_link::api::Scope;
+
     let bench = Bench::new();
     let project = ProjectId::made_at(1);
     let clean_thread = ThreadId::made_at(10);
     let sandbox_thread = ThreadId::made_at(20);
+    let dev = Laptop::joins(&bench.gateway).id;
+    let caller = || {
+        bench
+            .gateway
+            .lets_in(dev, &[Scope::Admin, Scope::Operate, Scope::Read])
+            .unwrap()
+    };
     bench
         .edits(|state| {
             state.projects.insert(project, Project::default());
@@ -888,55 +923,86 @@ fn sandbox_taint_persists_across_edits_and_diagnostic_forwarding_dedups_and_rate
 
     let created = create_for_worker(
         &bench.gateway,
-        &create_req(clean_thread, ArtifactScope::Project(project), "Board", None),
+        &create_req(clean_thread, "Board", None),
         allow,
     )
     .unwrap();
     let id = created.summary.id;
 
-    let (_, tainted_initial, editor_initial) = bench
+    let (_, tainted_initial, owner_initial) = bench
         .gateway
         .with(|core| core.view().read(|db| Ok(store::load_routing_meta(db, id))))
         .unwrap()
         .unwrap();
     assert!(!tainted_initial);
-    assert_eq!(editor_initial, Some(clean_thread));
+    assert_eq!(owner_initial, Some(clean_thread));
 
-    let rename_target = create_for_worker(
-        &bench.gateway,
-        &create_req(
-            clean_thread,
-            ArtifactScope::Project(project),
-            "Clean Name",
-            None,
-        ),
-        allow,
-    )
-    .unwrap()
-    .summary
-    .id;
-    manage_for_worker(
-        &bench.gateway,
-        &WorkerManageArtifactRequest {
-            thread: sandbox_thread,
-            artifact: rename_target,
-            action: ManageArtifactAction::Rename {
-                name: "Renamed By Sandbox".into(),
-                icon: None,
+    assert!(
+        manage_for_worker(
+            &bench.gateway,
+            &WorkerManageArtifactRequest {
+                thread: sandbox_thread,
+                artifact: id,
+                action: ManageArtifactAction::Rename {
+                    name: "Renamed By Sandbox".into(),
+                    icon: None,
+                },
+            },
+            allow,
+        )
+        .is_err(),
+        "sandboxed caller cannot rename an untainted artifact"
+    );
+    assert!(
+        edit_for_worker(
+            &bench.gateway,
+            &EditArtifactRequest {
+                thread: sandbox_thread,
+                artifact: id,
+                expected_version: 1,
+                expected_state_rev: None,
+                file: None,
+                edits: vec![FileEdit {
+                    old: "<h1>Hello</h1>".into(),
+                    new: "<h1>Edited</h1>".into(),
+                }],
+                put_files: BTreeMap::new(),
+                delete_files: vec![],
+                note: None,
+                next_state_schema_version: None,
+                state_ops: vec![],
+                save_checkpoint: false,
+            },
+            allow,
+        )
+        .is_err(),
+        "sandboxed caller cannot edit an untainted artifact"
+    );
+
+    let moved_to_sandbox = manage_http(
+        bench.gateway.clone(),
+        caller(),
+        ManageArtifact {
+            artifact: id,
+            action: ManageArtifactAction::Move {
+                thread: sandbox_thread,
+                expected_generation: 0,
             },
         },
-        allow,
     )
+    .await
     .unwrap();
-    let (_, tainted_after_rename, _) = bench
+    assert!(moved_to_sandbox.is_sandboxed);
+    assert_eq!(moved_to_sandbox.owner, sandbox_thread);
+    assert_eq!(moved_to_sandbox.ownership_generation, 1);
+
+    let (_, tainted_after, owner_after) = bench
         .gateway
-        .with(|core| {
-            core.view()
-                .read(|db| Ok(store::load_routing_meta(db, rename_target)))
-        })
+        .with(|core| core.view().read(|db| Ok(store::load_routing_meta(db, id))))
         .unwrap()
         .unwrap();
-    assert!(tainted_after_rename);
+    assert!(tainted_after);
+    assert_eq!(owner_after, Some(sandbox_thread));
 
     edit_for_worker(
         &bench.gateway,
@@ -961,13 +1027,20 @@ fn sandbox_taint_persists_across_edits_and_diagnostic_forwarding_dedups_and_rate
     )
     .unwrap();
 
-    let (_, tainted_after, editor_after) = bench
-        .gateway
-        .with(|core| core.view().read(|db| Ok(store::load_routing_meta(db, id))))
-        .unwrap()
-        .unwrap();
-    assert!(tainted_after);
-    assert_eq!(editor_after, Some(sandbox_thread));
+    let moved_back = manage_http(
+        bench.gateway.clone(),
+        caller(),
+        ManageArtifact {
+            artifact: id,
+            action: ManageArtifactAction::Move {
+                thread: clean_thread,
+                expected_generation: 1,
+            },
+        },
+    )
+    .await
+    .unwrap();
+    assert!(moved_back.is_sandboxed, "sandbox taint is permanent");
 
     edit_for_worker(
         &bench.gateway,
@@ -992,13 +1065,13 @@ fn sandbox_taint_persists_across_edits_and_diagnostic_forwarding_dedups_and_rate
     )
     .unwrap();
 
-    let (_, still_tainted, editor_final) = bench
+    let (_, still_tainted, owner_final) = bench
         .gateway
         .with(|core| core.view().read(|db| Ok(store::load_routing_meta(db, id))))
         .unwrap()
         .unwrap();
     assert!(still_tainted);
-    assert_eq!(editor_final, Some(clean_thread));
+    assert_eq!(owner_final, Some(clean_thread));
 
     let dedup_results = bench.gateway.with(|core| {
         let mut view = core.view();
@@ -1057,7 +1130,7 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
         &CreateArtifactRequest {
             thread: clean_thread,
             kind: ArtifactKind::Widget,
-            scope: ArtifactScope::Project(project),
+            legacy_scope: None,
             name: "Clean Widget".into(),
             icon: None,
             files: BTreeMap::from([("index.html".into(), Bytes(b"<h1>Clean</h1>".to_vec()))]),
@@ -1074,7 +1147,7 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
         &CreateArtifactRequest {
             thread: sandbox_thread,
             kind: ArtifactKind::Widget,
-            scope: ArtifactScope::Project(project),
+            legacy_scope: None,
             name: "Tainted Widget".into(),
             icon: None,
             files: BTreeMap::from([("index.html".into(), Bytes(b"<h1>Sand</h1>".to_vec()))]),
@@ -1362,7 +1435,7 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
         &CreateArtifactRequest {
             thread: clean_thread,
             kind: ArtifactKind::Widget,
-            scope: ArtifactScope::Thread(clean_thread),
+            legacy_scope: None,
             name: "Pinned Thread Widget".into(),
             icon: None,
             files: BTreeMap::from([("index.html".into(), Bytes(b"<h1>Pin</h1>".to_vec()))]),
@@ -1418,7 +1491,7 @@ async fn eval_screenshot_validation_rejects_missing_corrupt_and_oversized_pngs()
         &CreateArtifactRequest {
             thread,
             kind: ArtifactKind::Widget,
-            scope: ArtifactScope::Thread(thread),
+            legacy_scope: None,
             name: "Shot Check".into(),
             icon: None,
             files: BTreeMap::from([("index.html".into(), Bytes(b"<h1>Shot</h1>".to_vec()))]),
@@ -1435,7 +1508,7 @@ async fn eval_screenshot_validation_rejects_missing_corrupt_and_oversized_pngs()
         &CreateArtifactRequest {
             thread,
             kind: ArtifactKind::Widget,
-            scope: ArtifactScope::Thread(thread),
+            legacy_scope: None,
             name: "Shot Check".into(),
             icon: None,
             files: BTreeMap::from([("index.html".into(), Bytes(b"<h1>Shot</h1>".to_vec()))]),
@@ -1549,6 +1622,7 @@ async fn slice2a_safe_restore_versions_global_pin_and_cleanup() {
     let bench = Bench::new();
     let project = ProjectId::made_at(1);
     let thread = ThreadId::made_at(2);
+    let other_thread = ThreadId::made_at(3);
     let dev = Laptop::joins(&bench.gateway).id;
     let caller = || {
         bench
@@ -1562,8 +1636,9 @@ async fn slice2a_safe_restore_versions_global_pin_and_cleanup() {
         })
         .unwrap();
     seed_thread(&bench, thread, project);
+    seed_thread(&bench, other_thread, project);
 
-    let mut req = create_req(thread, ArtifactScope::Thread(thread), "Planner", None);
+    let mut req = create_req(thread, "Planner", None);
     req.initial_state = Some(json!({"step": 1}));
     let created = create_for_worker(&bench.gateway, &req, allow).unwrap();
     let id = created.summary.id;
@@ -1697,40 +1772,29 @@ async fn slice2a_safe_restore_versions_global_pin_and_cleanup() {
         .is_err()
     );
 
-    assert!(
-        pin_http(
-            bench.gateway.clone(),
-            caller(),
-            PinArtifact {
-                artifact: id,
-                pinned: true,
-            },
-        )
-        .await
-        .is_err()
-    );
-
-    let promoted = manage_http(
+    pin_http(
         bench.gateway.clone(),
         caller(),
-        ManageArtifact {
+        PinArtifact {
             artifact: id,
-            action: ManageArtifactAction::Promote {
-                target: ArtifactScope::Project(project),
-            },
+            pinned: true,
         },
     )
     .await
     .unwrap();
-    assert_eq!(promoted.scope, ArtifactScope::Project(project));
+    assert_eq!(
+        bench.gateway.index().state.artifacts_pinned.get(&id),
+        Some(&true)
+    );
+
     assert!(
         manage_http(
             bench.gateway.clone(),
             caller(),
             ManageArtifact {
                 artifact: id,
-                action: ManageArtifactAction::Promote {
-                    target: ArtifactScope::Thread(thread),
+                action: ManageArtifactAction::LegacyPromote {
+                    target: LegacyArtifactScope::Global,
                 },
             },
         )
@@ -1738,19 +1802,38 @@ async fn slice2a_safe_restore_versions_global_pin_and_cleanup() {
         .is_err()
     );
 
-    let global_summary = manage_http(
+    let moved = manage_http(
         bench.gateway.clone(),
         caller(),
         ManageArtifact {
             artifact: id,
-            action: ManageArtifactAction::Promote {
-                target: ArtifactScope::Global,
+            action: ManageArtifactAction::Move {
+                thread: other_thread,
+                expected_generation: 0,
             },
         },
     )
     .await
     .unwrap();
-    assert_eq!(global_summary.scope, ArtifactScope::Global);
+    assert_eq!(moved.owner, other_thread);
+    assert_eq!(moved.ownership_generation, 1);
+
+    assert!(
+        manage_http(
+            bench.gateway.clone(),
+            caller(),
+            ManageArtifact {
+                artifact: id,
+                action: ManageArtifactAction::Move {
+                    thread,
+                    expected_generation: 0,
+                },
+            },
+        )
+        .await
+        .is_err(),
+        "stale expected_generation must fail"
+    );
 
     let (_gen, mut rx) = bench.gateway.with(|core| {
         core.view()
@@ -1782,24 +1865,28 @@ async fn slice2a_safe_restore_versions_global_pin_and_cleanup() {
 }
 
 #[tokio::test]
-async fn sandboxed_artifact_cannot_be_promoted_to_global() {
+async fn sandboxed_artifact_move_keeps_sticky_taint_and_rejects_legacy_promote() {
     use crate::test_harness::Laptop;
     use meh_link::api::Scope;
 
     let bench = Bench::new();
     let project = ProjectId::made_at(1);
     let thread = ThreadId::made_at(2);
+    let clean_thread = ThreadId::made_at(3);
     let dev = Laptop::joins(&bench.gateway).id;
-    let caller = bench
-        .gateway
-        .lets_in(dev, &[Scope::Admin, Scope::Operate, Scope::Read])
-        .unwrap();
+    let caller = || {
+        bench
+            .gateway
+            .lets_in(dev, &[Scope::Admin, Scope::Operate, Scope::Read])
+            .unwrap()
+    };
     bench
         .edits(|state| {
             state.projects.insert(project, Project::default());
         })
         .unwrap();
     seed_thread(&bench, thread, project);
+    seed_thread(&bench, clean_thread, project);
 
     let mut listed = bench.gateway.index().threads[&thread].clone();
     listed.summary.is_sandboxed = true;
@@ -1814,28 +1901,39 @@ async fn sandboxed_artifact_cannot_be_promoted_to_global() {
         .unwrap();
     });
 
-    let created = create_for_worker(
-        &bench.gateway,
-        &create_req(thread, ArtifactScope::Thread(thread), "Tainted", None),
-        allow,
-    )
-    .unwrap();
+    let created =
+        create_for_worker(&bench.gateway, &create_req(thread, "Tainted", None), allow).unwrap();
     assert!(created.summary.is_sandboxed);
 
     assert!(
         manage_http(
             bench.gateway.clone(),
-            caller,
+            caller(),
             ManageArtifact {
                 artifact: created.summary.id,
-                action: ManageArtifactAction::Promote {
-                    target: ArtifactScope::Global,
+                action: ManageArtifactAction::LegacyPromote {
+                    target: LegacyArtifactScope::Global,
                 },
             },
         )
         .await
         .is_err()
     );
+
+    let moved = manage_http(
+        bench.gateway.clone(),
+        caller(),
+        ManageArtifact {
+            artifact: created.summary.id,
+            action: ManageArtifactAction::Move {
+                thread: clean_thread,
+                expected_generation: 0,
+            },
+        },
+    )
+    .await
+    .unwrap();
+    assert!(moved.is_sandboxed, "moving tainted artifact keeps taint");
 }
 
 #[test]
@@ -1909,12 +2007,7 @@ async fn client_rename_validates_authorizes_broadcasts_and_allows_archived() {
     );
 
     seed_thread(&bench, thread, project);
-    let mut req = create_req(
-        thread,
-        ArtifactScope::Project(project),
-        "Status Board",
-        None,
-    );
+    let mut req = create_req(thread, "Status Board", None);
     req.icon = Some("chart-bar".into());
     let created = create_for_worker(&bench.gateway, &req, allow).unwrap();
     let id = created.summary.id;

@@ -318,7 +318,7 @@ fn an_agent_reads_who_it_is_and_what_the_person_set() {
         "file_show",
         "html_show",
         "meh_artifacts",
-        "scope: \"space\"",
+        "belong to this Space automatically",
         "artifact_open",
         "artifact_state",
         "project_list",

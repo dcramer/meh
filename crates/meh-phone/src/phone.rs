@@ -102,7 +102,7 @@ use meh_link::{
 };
 use meh_proto::{
     formatting,
-    id::{DeviceId, ProfileId, SpaceId, ThreadId},
+    id::{DeviceId, ProfileId, ThreadId},
 };
 use project_icons::ProjectIcons;
 use serde_json::{Value, json};
@@ -452,8 +452,8 @@ struct Actor {
     look: ThemePalette,
     other_threads_open: bool,
     folded_groups: BTreeSet<sidebar::Group>,
-    expanded_spaces: BTreeSet<SpaceId>,
-    collapsed_spaces: BTreeSet<SpaceId>,
+    expanded_artifacts: BTreeSet<ThreadId>,
+    collapsed_artifacts: BTreeSet<ThreadId>,
     project_icons: ProjectIcons,
     sign_ins: SignIns,
     savings: Savings,
@@ -579,8 +579,8 @@ impl Actor {
             look: ThemePalette::of(Theme::System, true),
             other_threads_open: false,
             folded_groups: BTreeSet::new(),
-            expanded_spaces: BTreeSet::new(),
-            collapsed_spaces: BTreeSet::new(),
+            expanded_artifacts: BTreeSet::new(),
+            collapsed_artifacts: BTreeSet::new(),
             project_icons: ProjectIcons::default(),
             sign_ins: SignIns::default(),
         };
@@ -878,8 +878,8 @@ impl Actor {
             open_artifact: self.artifact.active().map(|(_, id)| id),
             other_expanded: self.other_threads_open,
             folded_groups: self.folded_groups.clone(),
-            expanded_spaces: self.expanded_spaces.clone(),
-            collapsed_spaces: self.collapsed_spaces.clone(),
+            expanded_artifacts: self.expanded_artifacts.clone(),
+            collapsed_artifacts: self.collapsed_artifacts.clone(),
             unsent: self.board.not_sent(),
         }
     }
@@ -1347,15 +1347,29 @@ impl Actor {
                 self.page.shows(&self.board);
                 self.dirty = true;
             }
-            Ask::ToggleSpaceArtifacts { space } => {
+            Ask::ToggleThreadArtifacts { thread } => {
                 let mut showing = self.showing();
-                let is_active = self.board.index.spaces.get(&space).is_some_and(|sp| {
-                    showing.is_space_active(&self.board.index, space, sp.thread_id)
-                });
-                showing.toggle_space_expanded(space, is_active);
-                self.expanded_spaces = showing.expanded_spaces;
-                self.collapsed_spaces = showing.collapsed_spaces;
+                let is_space = self
+                    .board
+                    .index
+                    .threads
+                    .get(&thread)
+                    .is_some_and(|l| l.target.space().is_some());
+                let is_active = showing.is_thread_artifacts_active(&self.board.index, thread);
+                showing.toggle_artifacts_expanded(thread, is_space, is_active);
+                self.expanded_artifacts = showing.expanded_artifacts;
+                self.collapsed_artifacts = showing.collapsed_artifacts;
                 self.dirty = true;
+            }
+            Ask::ToastAction { id } => {
+                let active = self.toasts_active();
+                let (action, said) = self.toasts.take_action(id, Instant::now(), active);
+                if let Some(said) = said {
+                    self.tell(said);
+                }
+                if let Some(action) = action {
+                    self.run_toast_action(action);
+                }
             }
             Ask::PageSaid {
                 said,
@@ -1664,15 +1678,15 @@ impl Actor {
                 version,
                 expected_version,
                 expected_state_rev,
-                scope_kind,
-                scope_id,
+                target_thread,
+                expected_generation,
             } => self.manage_artifact(
                 &action,
                 version,
                 expected_version,
                 expected_state_rev,
-                scope_kind.as_deref(),
-                scope_id.as_deref(),
+                target_thread,
+                expected_generation,
             ),
             Ask::ArtifactListVersions => self.list_artifact_versions(),
             Ask::ArtifactPreviewVersion { version } => self.preview_artifact_version(version),
@@ -1923,11 +1937,14 @@ impl Actor {
             }),
             Ask::PinArtifact { artifact, pinned } => {
                 if pinned
-                    && self.board.index.artifacts.get(&artifact).is_some_and(|s| {
-                        matches!(s.scope, meh_proto::artifact::ArtifactScope::Thread(_))
-                    })
+                    && self
+                        .board
+                        .index
+                        .artifacts
+                        .get(&artifact)
+                        .is_some_and(|s| s.archived_at_ms.is_some())
                 {
-                    self.toast_cant("Promote this thread artifact before pinning it.");
+                    self.toast_cant("Restore an archived artifact before pinning it.");
                     return;
                 }
                 self.board.change(PinArtifact { artifact, pinned });

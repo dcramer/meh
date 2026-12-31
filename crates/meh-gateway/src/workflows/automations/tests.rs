@@ -11,7 +11,7 @@ use crate::{
     shared::permissions,
     test_harness::{Bench, at_once, joins},
     workflows::{
-        for_agents::authorization::{accessible_scopes, may_access_space},
+        for_agents::authorization::may_access_space,
         permissions::{approve_permission, get_permission},
         spaces::delete_space,
         threads::reparent::promote_automation_if_needed,
@@ -36,7 +36,6 @@ use meh_link::{
     system_load::{Capacity, SystemLoad},
 };
 use meh_proto::{
-    artifact::ArtifactScope,
     event::Archived,
     id::{AutomationId, AutomationRunId, DeviceId, ProfileId, ProjectId, SpaceId, ThreadId},
     profile::{Account, Harness},
@@ -512,8 +511,10 @@ fn parentless_hiding_space_auth_reply_to_promote_and_space_deletion() {
     assert!(notifications::whats_news(thread_hidden, &index.threads[&thread_hidden]).is_none());
 
     assert!(may_access_space(&index, worker, thread_hidden, space).is_ok());
-    let scopes = accessible_scopes(&index, worker, thread_hidden);
-    assert!(scopes.contains(&ArtifactScope::Space(space)));
+    assert_eq!(
+        meh_link::api::artifacts::root_of(&index, thread_hidden),
+        space_thread
+    );
 
     gw.with(|core| promote_automation_if_needed(core, desktop_a, thread_promoted, true))
         .unwrap();
@@ -1489,4 +1490,145 @@ fn dismiss_findings_clears_skipped_drift_runs_by_id_and_by_automation() {
         .unwrap();
     assert_eq!(dismissed_all, vec![drift_run_2]);
     assert!(!gw.index().automation_findings.contains_key(&drift_run_2));
+}
+
+#[tokio::test]
+async fn prune_old_runs_exempts_artifact_owning_run_without_promoting() {
+    use crate::components::artifacts::create_for_worker;
+    use meh_link::{api::artifacts::CreateArtifactRequest, pairing::Bytes};
+    use meh_proto::artifact::{ArtifactKind, INDEX_HTML};
+    use std::collections::BTreeMap;
+
+    let (bench, worker, _desktop, project, profile, _space, _space_thread) = setup_gateway();
+    let gw = &bench.gateway;
+    let aid = AutomationId::made_at(700);
+    let detail = AutomationDetail {
+        id: aid,
+        owner: ThreadTarget::Project(project),
+        definition_rev: 1,
+        next_run_ms: None,
+        active_run: None,
+        definition: AutomationDefinition {
+            name: "Daily Dashboard".into(),
+            prompt: "Update".into(),
+            schedule: AutomationSchedule::Interval {
+                every_ms: 86_400_000,
+            },
+            active_hours: None,
+            envelope: ApprovedEnvelope {
+                min_interval_ms: 3_600_000,
+                active_hours: None,
+                timezone: "UTC".into(),
+                profile: Some(profile),
+                model: None,
+                effort: None,
+                on: Where::Anywhere,
+                target_project: Some(project),
+                allow_pay_per_use: false,
+                report_mode: ReportMode::QuietUnlessFindings,
+            },
+            created_by: CreatedBy::User,
+            enabled: true,
+            paused_reason: None,
+            paused_error: None,
+        },
+        progress: AutomationProgress::default(),
+    };
+
+    let mut run_threads = Vec::new();
+    gw.with(|core| {
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            automations::insert_automation(step, &detail)?;
+            for i in 0u64..202 {
+                let rid = AutomationRunId::made_at(1000 + i);
+                let tid = ThreadId::made_at(2000 + i);
+                run_threads.push((rid, tid));
+                let run = AutomationRun {
+                    id: rid,
+                    automation_id: aid,
+                    thread_id: Some(tid),
+                    worker_device_id: Some(worker),
+                    scheduled_for_ms: 1000 + i,
+                    started_at_ms: Some(1000 + i),
+                    finished_at_ms: Some(1001 + i),
+                    lifecycle: RunLifecycle::Finished,
+                    status: RunStatus::Quiet,
+                    summary: None,
+                    error: None,
+                    reviewed_at_ms: None,
+                    promoted_at_ms: None,
+                };
+                automations::insert_finished_skip_run(step, &run, &detail)?;
+                let mut s = crate::test_harness::summary(profile);
+                s.archived = Some(Archived::ByHand);
+                s.archived_at_ms = Some(1001 + i);
+                let mut listed = meh_link::api::Listed::new(worker, project, s);
+                listed.automation = Some(ListedAutomation {
+                    id: aid,
+                    run: rid,
+                    owner: ThreadTarget::Project(project),
+                    promoted: false,
+                });
+                step.show(meh_link::api::News::Thread {
+                    thread: tid,
+                    listed: Box::new(listed),
+                });
+            }
+            Ok(())
+        })
+    })
+    .unwrap();
+
+    let (art_run_id, art_thread) = run_threads[0];
+    let (plain_run_id, plain_thread) = run_threads[1];
+    let art = create_for_worker(
+        gw,
+        &CreateArtifactRequest {
+            thread: art_thread,
+            kind: ArtifactKind::Widget,
+            legacy_scope: None,
+            name: "Daily Metric".into(),
+            icon: None,
+            files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>Metric</h1>".to_vec()))]),
+            initial_state: None,
+            idempotency_key: None,
+        },
+        |_| Ok(()),
+    )
+    .unwrap()
+    .summary
+    .id;
+
+    super::prune_old_runs(gw).await;
+
+    let idx = gw.index();
+    assert!(
+        idx.threads.contains_key(&art_thread),
+        "artifact-owning automation run thread must be exempt from pruning"
+    );
+    assert!(
+        idx.threads[&art_thread].is_hidden_automation(),
+        "exempted run must remain unpromoted"
+    );
+    assert!(idx.artifacts.contains_key(&art));
+    assert!(
+        !idx.threads.contains_key(&plain_thread),
+        "non-artifact old run should be pruned"
+    );
+
+    let (art_run_kept, plain_run_kept) = gw
+        .with(|core| {
+            core.view().read(|db| {
+                Ok((
+                    automations::run_by_id(db, art_run_id)?.is_some(),
+                    automations::run_by_id(db, plain_run_id)?.is_some(),
+                ))
+            })
+        })
+        .unwrap();
+    assert!(
+        art_run_kept,
+        "automation_runs row must be preserved for artifact-owning run"
+    );
+    assert!(!plain_run_kept, "pruned run row should be removed");
 }

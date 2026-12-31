@@ -8,10 +8,11 @@ pub use blobs::BlobStore;
 #[cfg(test)]
 pub use store::delete;
 pub use store::{
-    EXTENSION_NOTES_TABLE, LEGACY_SANDBOX_AND_EDITOR, LEGACY_TABLES, RENAME_TO_ARTIFACTS, all,
-    apply_keep_promotions, delete_for_space, delete_for_thread, fit, load_extension_note,
-    load_routing_meta, load_state, load_summary, load_version, pack_transfer_blobs,
-    plan_keep_for_thread, report_diagnostic, save_extension_note,
+    EXTENSION_NOTES_TABLE, LEGACY_SANDBOX_AND_EDITOR, LEGACY_TABLES, RENAME_TO_ARTIFACTS,
+    affected_for_delete, all, apply_delete_disposition, delete_for_thread, fit,
+    load_extension_note, load_routing_meta, load_state, load_summary, load_version,
+    pack_transfer_blobs, rehome_for_thread, report_diagnostic, save_extension_note,
+    validate_move_target_for_delete,
 };
 
 use crate::{
@@ -32,11 +33,12 @@ use meh_link::{
             CreateArtifactReply, CreateArtifactRequest, DEFAULT_EVAL_TIMEOUT_MS, DeleteArtifact,
             EditArtifactReply, EditArtifactRequest, EvalArtifactOutcome, FollowArtifact,
             InspectArtifact, ListArtifactVersions, ListArtifactVersionsReply, ListArtifacts,
-            ListArtifactsReply, MAX_EVAL_SCRIPT_BYTES, MAX_EVAL_TIMEOUT_MS, ManageArtifact,
-            MutateArtifactState, PinArtifact, ReadArtifact, ReadArtifactBlob, ReadArtifactReply,
-            ReplyArtifactEval, UpdateArtifactFrame, WorkerEvalArtifactRequest,
+            ListArtifactsFilter, ListArtifactsReply, MAX_EVAL_SCRIPT_BYTES, MAX_EVAL_TIMEOUT_MS,
+            ManageArtifact, MutateArtifactState, PinArtifact, ReadArtifact, ReadArtifactBlob,
+            ReadArtifactReply, ReplyArtifactEval, UpdateArtifactFrame, WorkerEvalArtifactRequest,
             WorkerListArtifactsRequest, WorkerManageArtifactRequest,
             WorkerMutateArtifactStateRequest, WorkerReadArtifactReply, WorkerReadArtifactRequest,
+            same_artifact_family,
         },
         endpoint::File,
     },
@@ -44,7 +46,7 @@ use meh_link::{
     rpc::{RpcError, RpcErrorKind},
 };
 use meh_proto::{
-    artifact::{ArtifactScope, ArtifactSummary, StateMutationOutcome, validate_rel_path},
+    artifact::{ArtifactSummary, StateMutationOutcome, validate_rel_path},
     id::ArtifactId,
 };
 use std::{
@@ -173,20 +175,29 @@ async fn list_http(
     _: Caller,
     asked: ListArtifacts,
 ) -> Result<ListArtifactsReply> {
-    let scope = asked.resolved_scope().map_err(RpcError::from)?;
-    if !asked.knows_global_artifacts && scope == Some(ArtifactScope::Global) {
-        return Err(RpcError::from("client does not support global artifacts").into());
+    let filter = asked.resolved_filter().map_err(RpcError::from)?;
+    if matches!(filter, Some(ListArtifactsFilter::LegacyEmpty)) {
+        return Ok(ListArtifactsReply {
+            artifacts: Vec::new(),
+        });
     }
     let artifacts = gateway.with(|core| {
         let view = core.view();
-        let items = view
-            .index()
-            .artifacts
-            .values()
-            .filter(|item| asked.knows_global_artifacts || item.scope != ArtifactScope::Global);
+        let index = view.index();
+        let items = index.artifacts.values().filter(|item| match filter {
+            None => true,
+            Some(ListArtifactsFilter::Owner(thread)) => {
+                same_artifact_family(index, item.owner, thread)
+            }
+            Some(ListArtifactsFilter::LegacySpace(space)) => index
+                .spaces
+                .get(&space)
+                .filter(|s| !s.deleting)
+                .is_some_and(|s| same_artifact_family(index, item.owner, s.thread_id)),
+            Some(ListArtifactsFilter::LegacyEmpty) => false,
+        });
         filter_summaries(
             items,
-            scope,
             asked.include_archived,
             asked.query.as_deref(),
             asked.limit,
@@ -268,10 +279,8 @@ async fn pin_http(gateway: Gateway, caller: Caller, asked: PinArtifact) -> Resul
     gateway.with(|core| {
         core.act(&caller, Keep::ForSure, |step| {
             let summary = store::load_summary(step.tx(), asked.artifact)?;
-            if matches!(summary.scope, ArtifactScope::Thread(_)) {
-                return Err(
-                    RpcError::from("promote thread-scoped artifacts before pinning").into(),
-                );
+            if summary.archived_at_ms.is_some() {
+                return Err(RpcError::from("archived artifacts cannot be pinned").into());
             }
             step.set(&asked)
         })
@@ -318,15 +327,6 @@ async fn follow_http(
     listener: Listener<ArtifactEvent>,
 ) -> Result<Goes> {
     let (mut rx, snapshot) = snapshot_and_subscribe(&gateway, asked.artifact)?;
-    if !asked.knows_global_artifacts
-        && matches!(
-            &snapshot,
-            ArtifactEvent::Snapshot { summary, .. }
-                if summary.scope == ArtifactScope::Global
-        )
-    {
-        return Err(RpcError::from("client does not support global artifacts").into());
-    }
     Ok(Box::pin(async move {
         if !listener.hears(&snapshot).await {
             return;
@@ -339,16 +339,6 @@ async fn follow_http(
             };
             match received {
                 Ok(event) => {
-                    if !asked.knows_global_artifacts
-                        && matches!(
-                            &event,
-                            ArtifactEvent::VersionUpdated { summary }
-                                if summary.scope == ArtifactScope::Global
-                        )
-                    {
-                        let _ = listener.hears(&ArtifactEvent::Deleted).await;
-                        return;
-                    }
                     let deleted = matches!(event, ArtifactEvent::Deleted);
                     if !listener.hears(&event).await || deleted {
                         return;
@@ -357,16 +347,6 @@ async fn follow_http(
                 Err(broadcast::error::RecvError::Lagged(_)) => {
                     match snapshot_and_subscribe(&gateway, asked.artifact) {
                         Ok((next_rx, snap)) => {
-                            if !asked.knows_global_artifacts
-                                && matches!(
-                                    &snap,
-                                    ArtifactEvent::Snapshot { summary, .. }
-                                        if summary.scope == ArtifactScope::Global
-                                )
-                            {
-                                let _ = listener.hears(&ArtifactEvent::Deleted).await;
-                                return;
-                            }
                             rx = next_rx;
                             if !listener.hears(&snap).await {
                                 return;
@@ -704,19 +684,18 @@ pub fn mutate_state_for_worker(
 pub fn list_for_worker(
     gateway: &Gateway,
     req: &WorkerListArtifactsRequest,
-    authorize: impl FnOnce(&Index) -> Result<BTreeSet<ArtifactScope>>,
+    authorize: impl FnOnce(&Index) -> Result<BTreeSet<ArtifactId>>,
 ) -> Result<Vec<ArtifactSummary>> {
     gateway.with(|core| {
         let view = core.view();
-        let allowed_scopes = authorize(view.index())?;
+        let allowed_ids = authorize(view.index())?;
         let scoped = view
             .index()
             .artifacts
             .values()
-            .filter(|item| allowed_scopes.contains(&item.scope));
+            .filter(|item| allowed_ids.contains(&item.id));
         Ok(filter_summaries(
             scoped,
-            req.scope,
             req.include_archived,
             req.query.as_deref(),
             req.limit,
@@ -748,7 +727,6 @@ pub fn gc_blobs(gateway: &Gateway) -> Result<usize> {
 
 fn filter_summaries<'a>(
     items: impl Iterator<Item = &'a ArtifactSummary>,
-    scope: Option<ArtifactScope>,
     include_archived: bool,
     query: Option<&str>,
     limit: Option<usize>,
@@ -758,7 +736,6 @@ fn filter_summaries<'a>(
         .filter(|q| !q.is_empty())
         .map(str::to_ascii_lowercase);
     let mut out: Vec<ArtifactSummary> = items
-        .filter(|item| scope.is_none_or(|s| item.scope == s))
         .filter(|item| include_archived || item.archived_at_ms.is_none())
         .filter(|item| {
             needle

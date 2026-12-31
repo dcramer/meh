@@ -190,24 +190,10 @@ async fn meh_artifacts_mcp_server_creates_edits_reads_mutates_and_manages_end_to
     );
     assert_eq!(read_json["state"]["count"], 9);
 
-    let promoted = call(
-        "artifact_manage",
-        json!({
-            "id": id,
-            "action": "promote",
-            "target_scope": "project"
-        }),
-    )
-    .await;
-    assert_eq!(promoted["isError"], false, "{promoted}");
-    let promoted_json: Value =
-        serde_json::from_str(promoted["content"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(promoted_json["scope"]["kind"], "project");
-
-    let list_project = call("artifact_list", json!({"scope": "project"})).await;
-    assert_eq!(list_project["isError"], false);
+    let list_thread = call("artifact_list", json!({})).await;
+    assert_eq!(list_thread["isError"], false);
     let list_json: Value =
-        serde_json::from_str(list_project["content"][0]["text"].as_str().unwrap()).unwrap();
+        serde_json::from_str(list_thread["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(list_json["artifacts"].as_array().unwrap().len(), 1);
     assert_eq!(list_json["artifacts"][0]["id"], id);
 
@@ -311,7 +297,7 @@ async fn meh_artifacts_mcp_server_creates_edits_reads_mutates_and_manages_end_to
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn space_subthread_can_create_list_and_promote_space_artifacts_while_unrelated_cannot() {
+async fn space_subthread_shares_root_owned_artifacts_while_unrelated_cannot() {
     use meh_link::api::spaces::{CreateSpace, SendToSpace};
     use meh_proto::id::SpaceId;
 
@@ -408,7 +394,6 @@ async fn space_subthread_can_create_list_and_promote_space_artifacts_while_unrel
         "artifact_create",
         json!({
             "name": "Launch Checklist",
-            "scope": "space",
             "html": "<!doctype html><html><body><h1>Checklist</h1></body></html>"
         }),
     )
@@ -416,48 +401,32 @@ async fn space_subthread_can_create_list_and_promote_space_artifacts_while_unrel
     assert_eq!(created_in_space["isError"], false, "{created_in_space}");
     let space_art: Value =
         serde_json::from_str(created_in_space["content"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(space_art["scope"]["kind"], "space");
-    assert_eq!(space_art["scope"]["id"], space.to_string());
+    assert_eq!(space_art["owner"], space_thread.to_string());
 
-    let listed = call(child_thread, "artifact_list", json!({"scope": "space"})).await;
+    let listed = call(child_thread, "artifact_list", json!({})).await;
     assert_eq!(listed["isError"], false, "{listed}");
     let listed_json: Value =
         serde_json::from_str(listed["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(listed_json["artifacts"].as_array().unwrap().len(), 1);
     assert_eq!(listed_json["artifacts"][0]["id"], space_art["id"]);
 
-    let thread_art = call(
-        child_thread,
-        "artifact_create",
-        json!({
-            "name": "Draft Notes",
-            "html": "<!doctype html><html><body><p>Draft</p></body></html>"
-        }),
-    )
-    .await;
-    assert_eq!(thread_art["isError"], false, "{thread_art}");
-    let thread_art_id =
-        serde_json::from_str::<Value>(thread_art["content"][0]["text"].as_str().unwrap()).unwrap()
-            ["id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-    let promoted = call(
-        child_thread,
-        "artifact_manage",
-        json!({
-            "id": thread_art_id,
-            "action": "promote",
-            "target_scope": "space"
-        }),
-    )
-    .await;
-    assert_eq!(promoted["isError"], false, "{promoted}");
+    let listed_by_space = call(space_thread, "artifact_list", json!({})).await;
+    assert_eq!(listed_by_space["isError"], false, "{listed_by_space}");
+    let listed_space_json: Value =
+        serde_json::from_str(listed_by_space["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(listed_space_json["artifacts"].as_array().unwrap().len(), 1);
+    assert_eq!(listed_space_json["artifacts"][0]["id"], space_art["id"]);
+
+    let unrelated_list = call(unrelated_thread, "artifact_list", json!({})).await;
+    assert_eq!(unrelated_list["isError"], false, "{unrelated_list}");
+    let unrelated_json: Value =
+        serde_json::from_str(unrelated_list["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert!(unrelated_json["artifacts"].as_array().unwrap().is_empty());
 
     let denied = call(
         unrelated_thread,
-        "artifact_list",
-        json!({"scope": "space", "scope_id": space.to_string()}),
+        "artifact_read",
+        json!({"id": space_art["id"]}),
     )
     .await;
     assert_eq!(denied["isError"], true, "{denied}");
@@ -672,27 +641,6 @@ async fn send_artifact_message_is_fail_closed_non_human_and_diagnostics_forward_
         .ask(ManageArtifact {
             artifact: artifact_id,
             action: ManageArtifactAction::RestoreArchived,
-        })
-        .await
-        .unwrap();
-    let pin_thread_err = remote
-        .app
-        .ask(meh_link::api::artifacts::PinArtifact {
-            artifact: artifact_id,
-            pinned: true,
-        })
-        .await;
-    assert!(
-        pin_thread_err.is_err(),
-        "thread-scoped artifact must be promoted before pinning"
-    );
-    remote
-        .app
-        .ask(ManageArtifact {
-            artifact: artifact_id,
-            action: ManageArtifactAction::Promote {
-                target: meh_proto::artifact::ArtifactScope::Global,
-            },
         })
         .await
         .unwrap();

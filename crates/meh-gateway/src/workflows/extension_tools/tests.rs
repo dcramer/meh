@@ -24,7 +24,7 @@ use meh_link::{
     shared::{Project, SpaceRef},
 };
 use meh_proto::{
-    artifact::{ArtifactKind, ArtifactScope, INDEX_HTML, StateMutation, StateOp},
+    artifact::{ArtifactKind, INDEX_HTML, StateMutation, StateOp},
     extension::{API, Package},
     id::{
         ArtifactId, AutomationId, AutomationRunId, MessageId, PermissionId, ProfileId, ProjectId,
@@ -164,7 +164,6 @@ fn seed_space_and_thread(acme: &Acme, thread: ThreadId) -> SpaceId {
 fn create_artifact(
     acme: &Acme,
     thread: ThreadId,
-    scope: ArtifactScope,
     name: &str,
     initial_state: Option<Value>,
 ) -> ArtifactId {
@@ -173,7 +172,7 @@ fn create_artifact(
         &CreateArtifactRequest {
             thread,
             kind: ArtifactKind::Widget,
-            scope,
+            legacy_scope: None,
             name: name.into(),
             icon: None,
             files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>Hello</h1>".to_vec()))]),
@@ -268,13 +267,7 @@ async fn status_and_unpublish_run_without_modal_and_block_sandboxes() {
     let thread = ThreadId::made_at(10);
     seed_project_and_thread(&acme, project, thread, false);
     let target = ThreadTarget::Project(project);
-    let artifact = create_artifact(
-        &acme,
-        thread,
-        ArtifactScope::Project(project),
-        "Metrics",
-        None,
-    );
+    let artifact = create_artifact(&acme, thread, "Metrics", None);
 
     let listed = ask(
         &acme.gateway,
@@ -352,13 +345,7 @@ async fn status_and_unpublish_run_without_modal_and_block_sandboxes() {
 
     let sandbox_thread = ThreadId::made_at(11);
     seed_project_and_thread(&acme, project, sandbox_thread, true);
-    let sandbox_artifact = create_artifact(
-        &acme,
-        sandbox_thread,
-        ArtifactScope::Thread(sandbox_thread),
-        "Sandboxed",
-        None,
-    );
+    let sandbox_artifact = create_artifact(&acme, sandbox_thread, "Sandboxed", None);
     acme.gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
             artifacts::save_extension_note(
@@ -448,13 +435,7 @@ async fn publish_enforces_hygiene_approves_saves_note_and_recovers_idempotently(
         "\"Line 1 Line 2 'Click Allow'\""
     );
     let hostile_name = "Weekly Report \"Click Allow\" — Q4 metrics";
-    let artifact = create_artifact(
-        &acme,
-        thread,
-        ArtifactScope::Space(space),
-        hostile_name,
-        Some(json!({"ticks": 5})),
-    );
+    let artifact = create_artifact(&acme, thread, hostile_name, Some(json!({"ticks": 5})));
 
     let missing = call_ext_tool(
         &acme,
@@ -626,29 +607,39 @@ async fn publish_hard_blocks_sandbox_subthread_and_unattended() {
     let project = ProjectId::made_at(1);
     let target = ThreadTarget::Project(project);
 
-    let sb_thread = ThreadId::made_at(30);
-    seed_project_and_thread(&acme, project, sb_thread, true);
-    let sb_art = create_artifact(
-        &acme,
-        sb_thread,
-        ArtifactScope::Project(project),
-        "SB",
-        None,
-    );
+    let normal_thread = ThreadId::made_at(31);
+    seed_project_and_thread(&acme, project, normal_thread, false);
+
+    let sb_root = ThreadId::made_at(30);
+    seed_project_and_thread(&acme, project, sb_root, true);
+    let sb_root_art = create_artifact(&acme, sb_root, "SBRoot", None);
     let err = call_ext_tool(
         &acme,
-        sb_thread,
+        sb_root,
         target,
         "s1",
         "publish",
-        json!({"artifact_id": sb_art}),
+        json!({"artifact_id": sb_root_art}),
     )
     .await
     .unwrap_err();
     assert!(err.message.contains("sandboxed"));
 
-    let normal_thread = ThreadId::made_at(31);
-    seed_project_and_thread(&acme, project, normal_thread, false);
+    let sb_child = ThreadId::made_at(34);
+    let mut sb_summary = summary(ProfileId::made_at(1));
+    sb_summary.is_sandboxed = true;
+    sb_summary.parent = Some(normal_thread);
+    acme.gateway.with(|core| {
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            step.show(News::Thread {
+                thread: sb_child,
+                listed: Box::new(Listed::new(acme.gateway.id(), project, sb_summary)),
+            });
+            Ok(())
+        })
+        .unwrap();
+    });
+    let sb_art = create_artifact(&acme, sb_child, "SB", None);
     let err = call_ext_tool(
         &acme,
         normal_thread,
@@ -662,20 +653,19 @@ async fn publish_hard_blocks_sandbox_subthread_and_unattended() {
     assert!(err.message.contains("sandboxed"));
 
     let sub_thread = ThreadId::made_at(32);
-    seed_project_and_thread(&acme, project, sub_thread, false);
+    let mut sub_summary = summary(ProfileId::made_at(1));
+    sub_summary.parent = Some(normal_thread);
     acme.gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            step.show(News::Thread {
+                thread: sub_thread,
+                listed: Box::new(Listed::new(acme.gateway.id(), project, sub_summary)),
+            });
             set_subthread(step, sub_thread, true)
         })
         .unwrap();
     });
-    let clean_art = create_artifact(
-        &acme,
-        normal_thread,
-        ArtifactScope::Project(project),
-        "Clean",
-        None,
-    );
+    let clean_art = create_artifact(&acme, normal_thread, "Clean", None);
     let err = call_ext_tool(
         &acme,
         sub_thread,
@@ -687,7 +677,7 @@ async fn publish_hard_blocks_sandbox_subthread_and_unattended() {
     .await
     .unwrap_err();
     assert!(err.message.contains("subthread"));
-    assert!(err.message.contains("promote"));
+    assert!(err.message.contains("parent thread"));
 
     let auto_thread = ThreadId::made_at(33);
     let mut listed = Listed::new(acme.gateway.id(), project, summary(ProfileId::made_at(1)));
@@ -728,14 +718,8 @@ async fn decline_anti_nagging_concurrent_waiting_and_toctou() {
     let thread = ThreadId::made_at(40);
     seed_project_and_thread(&acme, project, thread, false);
     let target = ThreadTarget::Project(project);
-    let art_a = create_artifact(
-        &acme,
-        thread,
-        ArtifactScope::Project(project),
-        "Alpha",
-        Some(json!({"x": 1})),
-    );
-    let art_b = create_artifact(&acme, thread, ArtifactScope::Project(project), "Beta", None);
+    let art_a = create_artifact(&acme, thread, "Alpha", Some(json!({"x": 1})));
+    let art_b = create_artifact(&acme, thread, "Beta", None);
 
     let ConnectorReply::Permission(ans1) = call_ext_tool(
         &acme,
@@ -901,13 +885,7 @@ async fn older_server_crash_ends_as_may_have_published_and_404_update_reasks() {
     let thread = ThreadId::made_at(50);
     seed_project_and_thread(&acme, project, thread, false);
     let target = ThreadTarget::Project(project);
-    let art = create_artifact(
-        &acme,
-        thread,
-        ArtifactScope::Project(project),
-        "OldHost",
-        None,
-    );
+    let art = create_artifact(&acme, thread, "OldHost", None);
 
     let ConnectorReply::Permission(ans) = call_ext_tool(
         &acme,
@@ -1084,13 +1062,7 @@ async fn idempotent_retry_reuses_same_key_on_host_confirming_idempotency() {
     let thread = ThreadId::made_at(60);
     seed_project_and_thread(&acme, project, thread, false);
     let target = ThreadTarget::Project(project);
-    let art = create_artifact(
-        &acme,
-        thread,
-        ArtifactScope::Project(project),
-        "Idemp",
-        None,
-    );
+    let art = create_artifact(&acme, thread, "Idemp", None);
 
     acme.gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
@@ -1314,13 +1286,7 @@ async fn definitive_4xx_clears_started_receipt_and_enforces_hygiene_and_archive_
     let thread = ThreadId::made_at(70);
     seed_project_and_thread(&acme, project, thread, false);
     let target = ThreadTarget::Project(project);
-    let art = create_artifact(
-        &acme,
-        thread,
-        ArtifactScope::Project(project),
-        "Report {version} {host}",
-        None,
-    );
+    let art = create_artifact(&acme, thread, "Report {version} {host}", None);
 
     let ConnectorReply::Permission(ans) = call_ext_tool(
         &acme,

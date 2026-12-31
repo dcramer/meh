@@ -1433,7 +1433,7 @@ mod tests {
     use super::*;
     use crate::theme::ThemePalette;
     use meh_proto::{
-        artifact::{ArtifactKind, ArtifactScope, INDEX_HTML},
+        artifact::{ArtifactKind, INDEX_HTML},
         id::ThreadId,
     };
     use std::cell::RefCell;
@@ -1459,7 +1459,8 @@ mod tests {
             summary: ArtifactSummary {
                 id: ArtifactId::made_at(2),
                 kind: ArtifactKind::Widget,
-                scope: ArtifactScope::Thread(ThreadId::made_at(3)),
+                owner: ThreadId::made_at(3),
+                ownership_generation: 0,
                 name: "City Map".into(),
                 icon: Some("map".into()),
                 latest_version: version,

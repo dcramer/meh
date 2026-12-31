@@ -37,9 +37,6 @@ internal fun PagesSheet(gateway: Gateway, choose: (Place) -> Unit, dismiss: () -
         }
         if (pages.isEmpty()) null else name to pages
     }
-    val globalArtifacts = gateway.globalArtifacts.filter { item ->
-        wanted.isEmpty() || "${item.str("name")} artifacts".contains(wanted, ignoreCase = true)
-    }
 
     Sheet(dismiss) {
         Text(
@@ -69,7 +66,7 @@ internal fun PagesSheet(gateway: Gateway, choose: (Place) -> Unit, dismiss: () -
             )
         }
         LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
-            if (groups.isEmpty() && globalArtifacts.isEmpty()) {
+            if (groups.isEmpty()) {
                 item(key = "empty") {
                     Text(
                         "No matches.",
@@ -105,51 +102,6 @@ internal fun PagesSheet(gateway: Gateway, choose: (Place) -> Unit, dismiss: () -
                             gateway.pinPage(ext, named, !page.bool("pinned"))
                         }
                     )
-                }
-            }
-            if (globalArtifacts.isNotEmpty()) {
-                item(key = "group:global-artifacts") {
-                    Text(
-                        "Artifacts",
-                        Modifier.padding(
-                            start = 16.dp,
-                            end = 16.dp,
-                            top = if (groups.isEmpty()) 4.dp else 14.dp,
-                            bottom = 4.dp
-                        ).semantics { heading() },
-                        style = Type.sans(Size.note, FontWeight.SemiBold),
-                        color = look.quiet
-                    )
-                }
-                items(globalArtifacts, key = { "sheet-artifact:${it.str("id")}" }) { item ->
-                    val id = item.str("id")
-                    val name = item.str("name").ifEmpty { "Artifact" }
-                    val icon = item.str("icon").ifEmpty { "layout-grid" }
-                    val pinned = item.bool("pinned")
-                    val ver = item.optInt("version", 0).takeIf { it > 0 }?.let { "v$it" }.orEmpty()
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .press { choose(Place.Artifact(id, name)) }
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(icon, size = Size.markColumn, color = look.quiet)
-                        Text(
-                            name,
-                            Modifier.weight(1f),
-                            style = Type.threadTitle,
-                            color = look.text,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            if (pinned) "Pinned" else ver,
-                            style = Type.note,
-                            color = look.quiet
-                        )
-                    }
                 }
             }
         }

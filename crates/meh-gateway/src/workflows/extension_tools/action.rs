@@ -152,12 +152,11 @@ fn format_bytes(bytes: u64) -> String {
     }
 }
 
-fn scope_label(scope: meh_proto::artifact::ArtifactScope) -> &'static str {
-    match scope {
-        meh_proto::artifact::ArtifactScope::Thread(_) => "Thread",
-        meh_proto::artifact::ArtifactScope::Space(_) => "Space",
-        meh_proto::artifact::ArtifactScope::Project(_) => "Project",
-        meh_proto::artifact::ArtifactScope::Global => "Global",
+fn scope_label(index: &meh_link::api::Index, owner: ThreadId) -> &'static str {
+    if meh_link::api::artifacts::space_for_owner(index, owner).is_some() {
+        "Space"
+    } else {
+        "Thread"
     }
 }
 
@@ -399,7 +398,7 @@ impl GuardedAction for ExtensionToolAction {
             } else {
                 format_bytes(live_state_bytes)
             };
-            let scope_word = scope_label(summary.scope);
+            let scope_word = scope_label(view.index(), summary.owner);
             let host_display = primary_host.as_deref().unwrap_or("configured host");
 
             let hint = self.prompt_hint.as_ref().filter(|_| !note_flipped);
@@ -971,7 +970,7 @@ impl GuardedAction for ExtensionToolAction {
             version: snap.version.version,
             state_rev: snap.summary.state_rev,
             updated_at_ms: snap.summary.updated_at_ms,
-            scope: snap.summary.scope.kind_str().to_owned(),
+            scope: "thread".to_owned(),
             archived: snap.summary.archived_at_ms.is_some(),
             is_sandboxed: snap.summary.is_sandboxed,
             hosts: hosts.clone(),

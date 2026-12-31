@@ -4,7 +4,7 @@ use crate::{
 };
 use meh_link::api::Index;
 use meh_proto::{
-    artifact::{ArtifactMessageOrigin, ArtifactScope, ArtifactSummary},
+    artifact::{ArtifactMessageOrigin, ArtifactSummary},
     event::{ReplyTarget, ReplyTo},
     id::{ArtifactId, SpaceId, ThreadId},
     thread::ThreadTarget,
@@ -115,12 +115,11 @@ fn fallback_for_thread(index: &Index, thread: ThreadId) -> Option<ThreadTarget> 
 }
 
 fn fallback_for_summary(index: &Index, summary: Option<&ArtifactSummary>) -> Option<ThreadTarget> {
-    match summary?.scope {
-        ArtifactScope::Project(pid) => Some(ThreadTarget::Project(pid)),
-        ArtifactScope::Space(sid) => single_linked_project(index, sid),
-        ArtifactScope::Thread(tid) => fallback_for_thread(index, tid),
-        ArtifactScope::Global => None,
+    let owner = summary?.owner;
+    if let Some(space_id) = meh_link::api::artifacts::space_for_owner(index, owner) {
+        return single_linked_project(index, space_id);
     }
+    fallback_for_thread(index, owner)
 }
 
 pub fn resolve_target(
@@ -140,34 +139,30 @@ pub fn resolve_target(
         );
     }
 
-    match summary.map(|s| s.scope) {
-        Some(ArtifactScope::Space(space_id)) => {
-            if let Some(space) = index.spaces.get(&space_id)
-                && !space.deleting
-                && !space.unavailable
-                && thread_is_composable(index, space.thread_id)
-            {
-                return ComposeTarget::Thread {
-                    thread: space.thread_id,
-                    open_artifact: true,
-                };
-            }
-            ComposeTarget::NewThread(single_linked_project(index, space_id))
+    let Some(summary) = summary else {
+        return ComposeTarget::NewThread(None);
+    };
+    let owner = meh_link::api::artifacts::root_of(index, summary.owner);
+    if let Some(space_id) = meh_link::api::artifacts::space_for_owner(index, owner) {
+        if let Some(space) = index.spaces.get(&space_id)
+            && !space.deleting
+            && !space.unavailable
+            && thread_is_composable(index, space.thread_id)
+        {
+            return ComposeTarget::Thread {
+                thread: space.thread_id,
+                open_artifact: true,
+            };
         }
-        Some(ArtifactScope::Thread(thread_id)) => {
-            if thread_is_composable(index, thread_id) {
-                return ComposeTarget::Thread {
-                    thread: thread_id,
-                    open_artifact: true,
-                };
-            }
-            ComposeTarget::NewThread(fallback_for_thread(index, thread_id))
-        }
-        Some(ArtifactScope::Project(project_id)) => {
-            ComposeTarget::NewThread(Some(ThreadTarget::Project(project_id)))
-        }
-        Some(ArtifactScope::Global) | None => ComposeTarget::NewThread(None),
+        return ComposeTarget::NewThread(single_linked_project(index, space_id));
     }
+    if thread_is_composable(index, owner) {
+        return ComposeTarget::Thread {
+            thread: owner,
+            open_artifact: true,
+        };
+    }
+    ComposeTarget::NewThread(fallback_for_thread(index, owner))
 }
 
 #[expect(clippy::too_many_arguments, reason = "pure shared compose planner")]
@@ -373,13 +368,14 @@ mod tests {
         }
     }
 
-    fn make_artifact(id: ArtifactId, name: &str, scope: ArtifactScope) -> ArtifactSummary {
+    fn make_artifact(id: ArtifactId, name: &str, owner: ThreadId) -> ArtifactSummary {
         ArtifactSummary {
             id,
             kind: ArtifactKind::Widget,
             name: name.into(),
             icon: None,
-            scope,
+            owner,
+            ownership_generation: 0,
             latest_version: 1,
             state_rev: 0,
             state_schema_version: 1,
@@ -400,9 +396,7 @@ mod tests {
             tid,
             make_thread(ThreadTarget::Chat(ChatId::made_at(1)), false),
         );
-        index
-            .artifacts
-            .insert(art, make_artifact(art, "Map", ArtifactScope::Thread(tid)));
+        index.artifacts.insert(art, make_artifact(art, "Map", tid));
         let drafts = Drafts::memory();
 
         assert_eq!(
@@ -448,7 +442,7 @@ mod tests {
         let space_unavail = SpaceId::made_at(4);
         let space_del = SpaceId::made_at(5);
         let space_multi = SpaceId::made_at(6);
-        let space_missing = SpaceId::made_at(7);
+        let _space_missing = SpaceId::made_at(7);
 
         let tid_ok = ThreadId::made_at(10);
         let tid_unavail = ThreadId::made_at(11);
@@ -490,11 +484,9 @@ mod tests {
             make_space(tid_multi, &[proj_a, proj_b], false, false),
         );
 
-        let art_space = make_artifact(
-            ArtifactId::made_at(30),
-            "Map",
-            ArtifactScope::Space(space_ok),
-        );
+        let tid_missing = ThreadId::made_at(15);
+
+        let art_space = make_artifact(ArtifactId::made_at(30), "Map", tid_ok);
         assert_eq!(
             resolve_target(&index, None, Some(&art_space)),
             ComposeTarget::Thread {
@@ -503,69 +495,38 @@ mod tests {
             }
         );
 
-        let art_unavail = make_artifact(
-            ArtifactId::made_at(31),
-            "Map",
-            ArtifactScope::Space(space_unavail),
-        );
+        let art_unavail = make_artifact(ArtifactId::made_at(31), "Map", tid_unavail);
         assert_eq!(
             resolve_target(&index, None, Some(&art_unavail)),
             ComposeTarget::NewThread(Some(ThreadTarget::Project(proj_a)))
         );
 
-        let art_del = make_artifact(
-            ArtifactId::made_at(32),
-            "Map",
-            ArtifactScope::Space(space_del),
-        );
+        let art_del = make_artifact(ArtifactId::made_at(32), "Map", tid_del);
         assert_eq!(
             resolve_target(&index, None, Some(&art_del)),
             ComposeTarget::NewThread(Some(ThreadTarget::Project(proj_a)))
         );
 
-        let art_multi = make_artifact(
-            ArtifactId::made_at(33),
-            "Map",
-            ArtifactScope::Space(space_multi),
-        );
+        let art_multi = make_artifact(ArtifactId::made_at(33), "Map", tid_multi);
         assert_eq!(
             resolve_target(&index, None, Some(&art_multi)),
             ComposeTarget::NewThread(None)
         );
 
-        let art_missing = make_artifact(
-            ArtifactId::made_at(34),
-            "Map",
-            ArtifactScope::Space(space_missing),
-        );
+        let art_missing = make_artifact(ArtifactId::made_at(34), "Map", tid_missing);
         assert_eq!(
             resolve_target(&index, None, Some(&art_missing)),
             ComposeTarget::NewThread(None)
         );
 
-        let art_exp = make_artifact(
-            ArtifactId::made_at(35),
-            "Map",
-            ArtifactScope::Thread(tid_expired),
-        );
+        let art_exp = make_artifact(ArtifactId::made_at(35), "Map", tid_expired);
         assert_eq!(
             resolve_target(&index, Some(tid_expired), Some(&art_exp)),
             ComposeTarget::NewThread(Some(ThreadTarget::Project(proj_a)))
         );
-
-        let art_proj = make_artifact(
-            ArtifactId::made_at(36),
-            "Map",
-            ArtifactScope::Project(proj_b),
-        );
         assert_eq!(
-            resolve_target(&index, None, Some(&art_proj)),
-            ComposeTarget::NewThread(Some(ThreadTarget::Project(proj_b)))
-        );
-        let art_global = make_artifact(ArtifactId::made_at(37), "Map", ArtifactScope::Global);
-        assert_eq!(
-            resolve_target(&index, None, Some(&art_global)),
-            ComposeTarget::NewThread(None)
+            resolve_target(&index, None, Some(&art_exp)),
+            ComposeTarget::NewThread(Some(ThreadTarget::Project(proj_a)))
         );
     }
 
@@ -579,14 +540,12 @@ mod tests {
             tid,
             make_thread(ThreadTarget::Chat(ChatId::made_at(2)), false),
         );
-        index.artifacts.insert(
-            art_a,
-            make_artifact(art_a, "Map", ArtifactScope::Thread(tid)),
-        );
-        index.artifacts.insert(
-            art_b,
-            make_artifact(art_b, "Army", ArtifactScope::Thread(tid)),
-        );
+        index
+            .artifacts
+            .insert(art_a, make_artifact(art_a, "Map", tid));
+        index
+            .artifacts
+            .insert(art_b, make_artifact(art_b, "Army", tid));
 
         let of = Of::Thread(tid);
 
@@ -766,7 +725,7 @@ mod tests {
         let art = ArtifactId::made_at(40);
         index
             .artifacts
-            .insert(art, make_artifact(art, "Map", ArtifactScope::Global));
+            .insert(art, make_artifact(art, "Map", ThreadId::made_at(999)));
 
         let mut drafts = Drafts::memory();
         let brought = drafts

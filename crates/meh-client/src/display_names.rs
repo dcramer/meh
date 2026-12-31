@@ -58,7 +58,10 @@ impl Names {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::artifact::{ArtifactKind, ArtifactScope, ArtifactSummary};
+    use meh_proto::{
+        artifact::{ArtifactKind, ArtifactSummary},
+        id::ThreadId,
+    };
 
     #[test]
     fn names_of_includes_artifact_names() {
@@ -69,7 +72,8 @@ mod tests {
             ArtifactSummary {
                 id,
                 kind: ArtifactKind::Widget,
-                scope: ArtifactScope::Global,
+                owner: ThreadId::made_at(1),
+                ownership_generation: 0,
                 name: "Initial Board".into(),
                 icon: None,
                 latest_version: 1,

@@ -24,6 +24,7 @@ struct Toast: Decodable, Identifiable, Equatable, Sendable {
     let icon: String
     let what: String
     let more: String?
+    let action: String?
 
     var spoken: String {
         if let more, !more.isEmpty { return "\(what). \(more)" }
@@ -94,9 +95,13 @@ struct ToastOverlay: View {
                     }
                 }
                 ForEach(visibleToasts) { toast in
-                    ToastCard(toast: toast) { gateway.closeToast(toast.id) }
-                        .frame(maxWidth: Self.maxWidth)
-                        .transition(transition)
+                    ToastCard(
+                        toast: toast,
+                        dismiss: { gateway.closeToast(toast.id) },
+                        runAction: { gateway.runToastAction(toast.id) }
+                    )
+                    .frame(maxWidth: Self.maxWidth)
+                    .transition(transition)
                 }
             }
             .padding(.top, topInset)
@@ -255,6 +260,7 @@ private struct SavingSummaryCard: View {
 private struct ToastCard: View {
     let toast: Toast
     let dismiss: () -> Void
+    let runAction: () -> Void
     @State private var lift: CGFloat = 0
     @Environment(\.look) private var look
 
@@ -287,6 +293,20 @@ private struct ToastCard: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            if let actionLabel = toast.action, !actionLabel.isEmpty {
+                Button(action: runAction) {
+                    Text(actionLabel)
+                        .font(.sans(Size.control, .semibold))
+                        .foregroundStyle(look.ink)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(look.toastRaise, in: RoundedRectangle(cornerRadius: Rounded.control))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(Press())
+                .accessibilityLabel(actionLabel)
+                .named(actionLabel)
+            }
             if toast.kind == .failed {
                 Button(action: dismiss) {
                     Icon(name: "x", size: 14)
@@ -321,7 +341,7 @@ private struct ToastCard: View {
                     }
                 }
         )
-        .accessibilityElement(children: toast.kind == .failed ? .contain : .combine)
+        .accessibilityElement(children: (toast.kind == .failed || toast.action != nil) ? .contain : .combine)
         .accessibilityLabel(toast.spoken)
         .accessibilityAction(named: "Close", dismiss)
         .named(toast.kind == .failed ? "Trouble" : "Toast")

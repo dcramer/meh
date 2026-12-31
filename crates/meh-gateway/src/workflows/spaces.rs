@@ -9,9 +9,9 @@ mod reading;
 #[cfg(test)]
 mod tests;
 
-#[cfg(test)]
-pub(crate) use deleting::delete_space;
 pub use deleting::deletes_there;
+#[cfg(test)]
+pub(crate) use deleting::{delete_space, delete_space_with_artifacts};
 pub use editing::update_space_for_agent;
 pub use memory::takes_snapshot;
 pub use reading::{read_space_context_for_agent, read_space_file_for_agent};
@@ -32,6 +32,7 @@ pub fn routes() -> Routes {
         .on(editing::update_space)
         .on(editing::set_space_icon)
         .on(deleting::delete_space)
+        .on(deleting::delete_space_with_artifacts)
         .on(briefs::get_space_brief)
         .on(briefs::put_space_brief)
         .on(memory::get_space_memory)

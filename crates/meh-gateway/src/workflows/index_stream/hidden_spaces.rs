@@ -1,8 +1,5 @@
 use meh_link::api::{Index, Listed, News};
-use meh_proto::{
-    artifact::ArtifactScope,
-    id::{AutomationId, AutomationRunId, ThreadId},
-};
+use meh_proto::id::{AutomationId, AutomationRunId, ThreadId};
 use std::collections::BTreeSet;
 
 #[derive(Default)]
@@ -50,11 +47,7 @@ impl HiddenSpaces {
         let unread = &mut index.notifications.unread;
         unread.retain(|thread, _| is_shown(thread));
         index.last_here = index.last_here.take().filter(|its| is_shown(&its.thread));
-        index.artifacts.retain(|_, its| match its.scope {
-            ArtifactScope::Space(_) => false,
-            ArtifactScope::Thread(thread) => is_shown(&thread),
-            ArtifactScope::Project(_) | ArtifactScope::Global => true,
-        });
+        index.artifacts.retain(|_, its| is_shown(&its.owner));
         index
             .automations
             .retain(|id, _| !self.automations.contains(id));
@@ -119,13 +112,17 @@ impl HiddenSpaces {
                 ..
             } => self.threads.contains(&request.thread),
             News::Artifact {
+                artifact,
                 summary: Some(summary),
-                ..
-            } => match summary.scope {
-                ArtifactScope::Space(_) => true,
-                ArtifactScope::Thread(thread) => self.threads.contains(&thread),
-                ArtifactScope::Project(_) | ArtifactScope::Global => false,
-            },
+            } if self.threads.contains(&summary.owner) => {
+                return Some(News::Artifact {
+                    artifact: *artifact,
+                    summary: None,
+                });
+            }
+            News::Artifact {
+                summary: Some(_), ..
+            } => false,
             News::Automation {
                 automation,
                 summary: Some(summary),

@@ -432,7 +432,7 @@ bot: keep replies brief (status, decisions, blockers, links), put long writeups 
 and run work in topic subthreads (`thread_start`, reuse via `thread_send`). Ask the person with \
 `user_ask` only when a decision is genuinely theirs.\n\n\
 `AGENTS.md` has the Space brief, linked projects, and delegation rules (including `meh_artifacts` \
-with `scope: \"space\"` and `file_show`). Subthreads read text in `files/` via `space_file_read`; \
+and `file_show`). Subthreads read text in `files/` via `space_file_read`; \
 pass binaries or inputs outside `files/` via `files`. Answers to `user_ask` arrive as messages. \
 Subthreads wake you automatically on finish, failure, or questions—end your turn once they're \
 running, and never poll or sleep. Use `wait` for unrelated threads or timers, then end your \
@@ -1395,7 +1395,6 @@ mod tests {
             "`space_file_read`",
             "`file_show`",
             "`meh_artifacts`",
-            "`scope: \"space\"`",
             "`wait`",
             "`plan_update`",
             "`thread_suggest`",
@@ -1403,6 +1402,7 @@ mod tests {
         ] {
             assert!(SPACE_INSTRUCTIONS.contains(tool), "{tool}");
         }
+        assert!(!SPACE_INSTRUCTIONS.contains("scope: \"space\""));
         assert!(
             SPACE_INSTRUCTIONS.contains("binaries or inputs outside `files/`"),
             "{SPACE_INSTRUCTIONS}"

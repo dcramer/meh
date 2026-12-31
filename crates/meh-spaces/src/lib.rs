@@ -21,8 +21,8 @@ pub const SERVER_NAME: &str = meh_link::servers::SPACES;
 
 const INSTRUCTIONS_SUFFIX: &str = "Call `space_context` to read this Space's brief, `MEMORY.md` \
 (standing decisions, preferences, and active work), linked projects, and `files/` listing. Call \
-`space_file_read` to read text files from `files/`. For Space-wide artifacts, pass \
-`scope: \"space\"` when creating or listing with `meh_artifacts`.\n\n\
+`space_file_read` to read text files from `files/`. Interactive artifacts created with \
+`meh_artifacts` in this Space or its subthreads belong to the Space automatically.\n\n\
 Use `space_update` to rename the Space, update its brief, link or unlink projects in its group, \
 or change its icon (updating name, brief, or linked projects automatically regenerates \
 `AGENTS.md`—never edit `AGENTS.md` directly). `space_update` calls and direct `MEMORY.md` edits \

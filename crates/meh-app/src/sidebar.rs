@@ -20,8 +20,8 @@ use meh_client::{
     skills, spaces,
 };
 use meh_link::api::threads::{
-    ArchiveThread, DeleteThread, DeleteThreadKeepingArtifacts, DetachThread, PinThread,
-    RenameThread, RestoreThread,
+    ArchiveThread, DeleteThread, DeleteThreadWithArtifacts, DetachThread, PinThread, RenameThread,
+    RestoreThread,
 };
 use meh_proto::{id::ThreadId, thread::State};
 
@@ -73,11 +73,11 @@ fn compute_space_artifact_highlight(
     SidebarArtifactHighlight::None
 }
 
-fn stays_full_screen_on_space_artifact(
+fn stays_full_screen_on_thread_artifact(
     index: &meh_link::api::Index,
     shows_trouble: bool,
     current_thread: Option<ThreadId>,
-    space_thread: ThreadId,
+    owner_thread: ThreadId,
     main_key: Option<&meh_client::tabs::Key>,
 ) -> bool {
     if shows_trouble {
@@ -86,16 +86,13 @@ fn stays_full_screen_on_space_artifact(
     let Some(current) = current_thread else {
         return false;
     };
-    if meh_client::tabs::root_of(index, current) != space_thread {
+    if meh_client::tabs::root_of(index, current) != owner_thread {
         return false;
     }
-    let Some((space_id, _)) = spaces::of_thread(index, space_thread) else {
-        return false;
-    };
     matches!(
         main_key,
         Some(meh_client::tabs::Key::Artifact(open_id))
-            if sidebar::space_of_artifact(index, *open_id) == Some(space_id)
+            if sidebar::owner_of_artifact(index, *open_id) == Some(owner_thread)
     )
 }
 
@@ -838,25 +835,24 @@ impl Shell {
         let own = id.clone();
         let is_live = !self.is_disconnected(cx);
         let has_menu = self.has_menu_of(thread);
-        let active_artifact_space = match self.at {
-            At::Artifact(id) => sidebar::space_of_artifact(&self.hub.read(cx).index, id),
+        let active_artifact_owner = match self.at {
+            At::Artifact(id) => sidebar::owner_of_artifact(&self.hub.read(cx).index, id),
             _ => None,
         };
-        let space_is_active = row
-            .space
-            .as_ref()
-            .is_some_and(|space| selected || active_artifact_space == Some(space.id));
-        let on_visible_space_artifact = selected
-            && row.space.as_ref().is_some_and(|space| {
-                space.total_artifacts > 0
-                    && self.showing.is_space_expanded(space.id, space_is_active)
-                    && matches!(
-                        self.side.tabs.main_current().map(|tab| &tab.key),
-                        Some(meh_client::tabs::Key::Artifact(id))
-                            if space.artifacts.iter().any(|art| art.id == *id)
-                    )
-            });
-        let row_lit = selected && !on_visible_space_artifact;
+        let is_space_row = row.space.is_some();
+        let artifacts_active = selected || active_artifact_owner == Some(thread);
+        let artifacts_expanded = row.total_artifacts > 0
+            && self
+                .showing
+                .is_artifacts_expanded(thread, is_space_row, artifacts_active);
+        let on_visible_row_artifact = selected
+            && artifacts_expanded
+            && matches!(
+                self.side.tabs.main_current().map(|tab| &tab.key),
+                Some(meh_client::tabs::Key::Artifact(id))
+                    if row.artifacts.iter().any(|art| art.id == *id)
+            );
+        let row_lit = selected && !on_visible_row_artifact;
         let base_ground = if row_lit {
             look.pick
         } else if has_menu {
@@ -873,40 +869,33 @@ impl Shell {
             cx,
         );
         let (pr, detail) = (row.pr.as_ref(), row.detail.clone());
-        let space_toggle = row.space.as_ref().and_then(|space| {
-            if space.total_artifacts == 0 {
-                return None;
-            }
-            let space_id = space.id;
-            let expanded = self.showing.is_space_expanded(space_id, space_is_active);
-            let icon = if expanded {
+        let space_toggle = (row.total_artifacts > 0).then(|| {
+            let icon = if artifacts_expanded {
                 "chevron-down"
             } else {
                 "chevron-right"
             };
-            let label = if expanded {
+            let label = if artifacts_expanded {
                 format!("Collapse {} artifacts", row.title)
             } else {
                 format!("Expand {} artifacts", row.title)
             };
-            Some(
-                ui::icon_button(
-                    SharedString::from(format!("space-fold-{space_id}")),
-                    icon,
-                    label,
-                    &self.holes,
-                    cx,
-                )
-                .size(px(18.))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    cx.stop_propagation();
-                    shell
-                        .showing
-                        .toggle_space_expanded(space_id, space_is_active);
-                    cx.notify();
-                })),
+            ui::icon_button(
+                SharedString::from(format!("thread-art-fold-{thread}")),
+                icon,
+                label,
+                &self.holes,
+                cx,
             )
+            .size(px(18.))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                cx.stop_propagation();
+                shell
+                    .showing
+                    .toggle_artifacts_expanded(thread, is_space_row, artifacts_active);
+                cx.notify();
+            }))
         });
         let trailing = (pr.is_some() || !detail.is_empty()).then(|| {
             div()
@@ -1053,15 +1042,21 @@ impl Shell {
                     cx.new(|_| dragged.clone())
                 })
             });
-        let space_sublist = row.space.as_ref().and_then(|space| {
-            if space.total_artifacts == 0
-                || !self.showing.is_space_expanded(space.id, space_is_active)
-            {
-                return None;
-            }
-            Some(self.render_space_artifacts_sublist(thread, space, selected, window, cx))
+        let artifact_sublist = artifacts_expanded.then(|| {
+            self.render_thread_artifacts_sublist(
+                thread,
+                &row.artifacts,
+                row.total_artifacts,
+                selected,
+                window,
+                cx,
+            )
         });
-        let wrapped = div().flex().flex_col().child(line).children(space_sublist);
+        let wrapped = div()
+            .flex()
+            .flex_col()
+            .child(line)
+            .children(artifact_sublist);
         self.places
             .row(thread.to_string(), wrapped, look.rail, cx)
             .into_any_element()
@@ -1090,16 +1085,17 @@ impl Shell {
         )
     }
 
-    fn render_space_artifacts_sublist(
+    fn render_thread_artifacts_sublist(
         &self,
         thread: ThreadId,
-        space: &sidebar::SpaceRow,
+        artifacts: &[sidebar::SidebarArtifact],
+        total_artifacts: usize,
         parent_selected: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let look = look(cx);
-        let extra = space.total_artifacts.saturating_sub(space.artifacts.len());
+        let extra = total_artifacts.saturating_sub(artifacts.len());
         let split_hover = crate::theme::mix(look.hover, look.pick, 0.45);
         div()
             .ml(px(17.))
@@ -1110,7 +1106,7 @@ impl Shell {
             .flex()
             .flex_col()
             .gap(px(1.))
-            .children(space.artifacts.iter().map(|art| {
+            .children(artifacts.iter().map(|art| {
                 let art_id = art.id;
                 let art_name = art.name.clone();
                 let icon_name = ui::known_icon(&art.icon);
@@ -1233,10 +1229,7 @@ impl Shell {
                 let label = format!("{extra} more…");
                 col.child(
                     div()
-                        .id(SharedString::from(format!(
-                            "space-art-more-link-{}",
-                            space.id
-                        )))
+                        .id(SharedString::from(format!("thread-art-more-link-{thread}")))
                         .role(Role::Button)
                         .named(label.clone())
                         .tab_index(0)
@@ -1279,15 +1272,15 @@ impl Shell {
         }
     }
 
-    fn is_viewing_space_artifact_full_screen(&self, space_thread: ThreadId, cx: &App) -> bool {
+    fn is_viewing_space_artifact_full_screen(&self, owner_thread: ThreadId, cx: &App) -> bool {
         if !self.is_on_main_tab() {
             return false;
         }
-        stays_full_screen_on_space_artifact(
+        stays_full_screen_on_thread_artifact(
             &self.hub.read(cx).index,
             self.shows_trouble,
             self.at.thread(),
-            space_thread,
+            owner_thread,
             self.side.tabs.main_current().map(|tab| &tab.key),
         )
     }
@@ -1373,8 +1366,16 @@ impl Shell {
         let below = meh_link::api::family(&hub.index.threads, thread).len() as u64;
         let is_chat = listed.target.is_chat();
         let commits = questions::commits_after_deleting(&hub.index, thread);
-        let (owned_artifacts, unkeepable_artifacts) =
-            meh_client::artifact_store::thread_owned_artifacts(&hub.index, thread);
+        let (deleting_family, affected_artifacts) =
+            meh_client::artifact_store::affected_artifacts_for_threads(&hub.index, [thread]);
+        let affected_owned: Vec<_> = affected_artifacts.into_iter().cloned().collect();
+        let artifact_targets = meh_client::artifact_store::move_targets_for_artifacts(
+            &hub.index,
+            &affected_owned,
+            &deleting_family,
+        );
+        let expected_artifacts: std::collections::BTreeSet<_> =
+            affected_owned.iter().map(|a| a.id).collect();
 
         let mut sections: Vec<Vec<Line>> = Vec::new();
 
@@ -1542,44 +1543,38 @@ impl Shell {
             danger: true,
             key: Some('d'),
             ..Line::new("Delete…", move |shell, window, cx| {
-                let mut body = if is_chat {
+                let body = if is_chat {
                     format!("{what} and its files are gone for good{when}.")
                 } else {
                     format!("{what} and anything not committed are gone for good{when}. {commits}")
                 };
-                if unkeepable_artifacts > 0 {
-                    body.push_str(&format!(
-                        " Its {} sandboxed or grouped thread {} will also be deleted.",
-                        unkeepable_artifacts,
-                        if unkeepable_artifacts == 1 {
-                            "artifact"
-                        } else {
-                            "artifacts"
-                        }
-                    ));
-                }
-                let delete_artifacts =
-                    (owned_artifacts > 0 && unkeepable_artifacts == 0).then(|| {
-                        crate::overlays::DialogOption::on(format!(
-                            "Also delete {} thread {}",
-                            owned_artifacts,
-                            if owned_artifacts == 1 {
-                                "artifact"
-                            } else {
-                                "artifacts"
-                            }
-                        ))
-                    });
-                let opt = delete_artifacts.clone();
+                let disposition = (!expected_artifacts.is_empty()).then(|| {
+                    crate::overlays::DialogArtifactDisposition::single(
+                        crate::overlays::ArtifactDispositionSet {
+                            expected: expected_artifacts.clone(),
+                            targets: artifact_targets.clone(),
+                        },
+                    )
+                });
+                let chosen = disposition.clone();
                 shell.confirm_removal(
                     format!("Delete “{title}”?"),
                     body,
                     vec![],
                     "Delete thread",
                     then(move |shell, window, cx| {
-                        let keep = opt.as_ref().is_some_and(|o| !o.is_on());
-                        if keep {
-                            shell.put_away(DeleteThreadKeepingArtifacts { thread }, window, cx);
+                        if let Some((disposition, expected_artifacts)) =
+                            chosen.as_ref().and_then(|d| d.chosen(false))
+                        {
+                            shell.put_away(
+                                DeleteThreadWithArtifacts {
+                                    thread,
+                                    disposition,
+                                    expected_artifacts,
+                                },
+                                window,
+                                cx,
+                            );
                         } else {
                             shell.put_away(DeleteThread { thread }, window, cx);
                         }
@@ -1587,8 +1582,8 @@ impl Shell {
                     window,
                     cx,
                 );
-                if let Some(opt) = delete_artifacts {
-                    shell.offer_option(opt);
+                if let Some(disposition) = disposition {
+                    shell.offer_artifact_disposition(disposition);
                 }
             })
         });
@@ -1705,7 +1700,7 @@ mod unit_tests {
     use meh_client::tabs::{Key, SpacePanel};
     use meh_link::api::{Index, Listed, spaces::SpaceSummary};
     use meh_proto::{
-        artifact::{ArtifactKind, ArtifactScope, ArtifactSummary},
+        artifact::{ArtifactKind, ArtifactSummary},
         id::{ArtifactId, DeviceId, ProfileId, SpaceId},
         thread::{Summary, ThreadTarget},
     };
@@ -1768,14 +1763,15 @@ mod unit_tests {
         )
     }
 
-    fn insert_art(index: &mut Index, ts: u64, scope: ArtifactScope) -> ArtifactId {
+    fn insert_art(index: &mut Index, ts: u64, owner: ThreadId) -> ArtifactId {
         let id = ArtifactId::made_at(ts);
         index.artifacts.insert(
             id,
             ArtifactSummary {
                 id,
                 kind: ArtifactKind::Widget,
-                scope,
+                owner,
+                ownership_generation: 0,
                 name: format!("Art {ts}"),
                 icon: None,
                 latest_version: 1,
@@ -1843,20 +1839,20 @@ mod unit_tests {
     }
 
     #[test]
-    fn sibling_click_stays_full_screen_only_for_same_space_artifact_main_tab() {
-        let (mut index, launch_id, launch_thread, launch_sub, home_id, home_thread) =
+    fn sibling_click_stays_full_screen_only_for_same_owner_artifact_main_tab() {
+        let (mut index, _launch_id, launch_thread, launch_sub, _home_id, home_thread) =
             make_space_index();
-        let launch_art = insert_art(&mut index, 100, ArtifactScope::Space(launch_id));
-        let home_art = insert_art(&mut index, 200, ArtifactScope::Space(home_id));
-        let global_art = insert_art(&mut index, 300, ArtifactScope::Global);
+        let launch_art = insert_art(&mut index, 100, launch_thread);
+        let home_art = insert_art(&mut index, 200, home_thread);
+        let other_art = insert_art(&mut index, 300, ThreadId::made_at(999));
 
         let key_launch = Key::Artifact(launch_art);
         let key_home = Key::Artifact(home_art);
-        let key_global = Key::Artifact(global_art);
+        let key_other = Key::Artifact(other_art);
         let key_brief = Key::Space(SpacePanel::Brief);
 
         assert!(
-            stays_full_screen_on_space_artifact(
+            stays_full_screen_on_thread_artifact(
                 &index,
                 false,
                 Some(launch_thread),
@@ -1866,7 +1862,7 @@ mod unit_tests {
             "viewing a Launch artifact full-screen keeps sibling clicks in Launch full-screen"
         );
         assert!(
-            stays_full_screen_on_space_artifact(
+            stays_full_screen_on_thread_artifact(
                 &index,
                 false,
                 Some(launch_sub),
@@ -1876,7 +1872,7 @@ mod unit_tests {
             "viewing a Launch artifact full-screen on a Launch subthread stays full-screen"
         );
         assert!(
-            !stays_full_screen_on_space_artifact(
+            !stays_full_screen_on_thread_artifact(
                 &index,
                 false,
                 Some(launch_thread),
@@ -1886,7 +1882,7 @@ mod unit_tests {
             "clicking an artifact in another Space opens in split rather than staying full-screen"
         );
         assert!(
-            !stays_full_screen_on_space_artifact(
+            !stays_full_screen_on_thread_artifact(
                 &index,
                 false,
                 Some(launch_thread),
@@ -1896,17 +1892,17 @@ mod unit_tests {
             "viewing a non-artifact main tab (Brief) does not force artifact clicks into main"
         );
         assert!(
-            !stays_full_screen_on_space_artifact(
+            !stays_full_screen_on_thread_artifact(
                 &index,
                 false,
                 Some(launch_thread),
                 launch_thread,
-                Some(&key_global),
+                Some(&key_other),
             ),
-            "viewing a global artifact in main does not count as a Space sibling artifact"
+            "viewing another thread's artifact in main does not count as a sibling artifact"
         );
         assert!(
-            !stays_full_screen_on_space_artifact(
+            !stays_full_screen_on_thread_artifact(
                 &index,
                 false,
                 Some(launch_thread),
@@ -1916,7 +1912,7 @@ mod unit_tests {
             "viewing Space conversation opens sidebar artifacts in split"
         );
         assert!(
-            !stays_full_screen_on_space_artifact(
+            !stays_full_screen_on_thread_artifact(
                 &index,
                 true,
                 Some(launch_thread),
@@ -1926,7 +1922,13 @@ mod unit_tests {
             "trouble screen does not stay full-screen"
         );
         assert!(
-            !stays_full_screen_on_space_artifact(&index, false, None, home_thread, Some(&key_home),),
+            !stays_full_screen_on_thread_artifact(
+                &index,
+                false,
+                None,
+                home_thread,
+                Some(&key_home),
+            ),
             "non-thread view (e.g. standalone At::Artifact) opens Space artifacts in split"
         );
     }
@@ -1941,7 +1943,7 @@ mod tests {
     };
     use meh_client_mock::Scenario;
     use meh_proto::{
-        artifact::{ArtifactKind, ArtifactScope, ArtifactSummary},
+        artifact::{ArtifactKind, ArtifactSummary},
         id::ArtifactId,
     };
     use std::prelude::v1::test;
@@ -1989,7 +1991,7 @@ mod tests {
                     .unwrap();
                 draws(2, window, cx).await;
                 let artifact_id = ArtifactId::made_at(42);
-                let (space_id, space_thread, other_thread) = window
+                let (_space_id, space_thread, other_thread) = window
                     .update(cx, |_, window, cx| {
                         shell.update(cx, |shell, cx| {
                             let (space_id, space_thread, other_thread) = {
@@ -2016,7 +2018,8 @@ mod tests {
                                         ArtifactSummary {
                                             id: artifact_id,
                                             kind: ArtifactKind::Widget,
-                                            scope: ArtifactScope::Space(space_id),
+                                            owner: space_thread,
+                                            ownership_generation: 0,
                                             name: "Budget".to_owned(),
                                             icon: Some("layout-grid".to_owned()),
                                             latest_version: 1,
@@ -2130,7 +2133,7 @@ mod tests {
                 window
                     .update(cx, |_, window, cx| {
                         shell.update(cx, |shell, cx| {
-                            shell.showing.expanded_spaces.insert(space_id);
+                            shell.showing.expanded_artifacts.insert(space_thread);
                             shell.go(At::Thread(other_thread), window, cx);
                         });
                     })
@@ -2405,7 +2408,7 @@ mod tests {
                     .unwrap();
                 draws(2, window, cx).await;
 
-                let (launch_space, launch_thread, launch_sub, home_space, home_thread) =
+                let (_launch_space, launch_thread, launch_sub, _home_space, home_thread) =
                     until(cx, "Launch and Home spaces", |cx| {
                         let index = &shell.read(cx).hub.read(cx).index;
                         let (&launch_space, launch) =
@@ -2425,14 +2428,15 @@ mod tests {
                     })
                     .await;
 
-                let make_art = |ts: u64, space: meh_proto::id::SpaceId, name: &str| {
+                let make_art = |ts: u64, owner: ThreadId, name: &str| {
                     let id = ArtifactId::made_at(ts);
                     (
                         id,
                         ArtifactSummary {
                             id,
                             kind: ArtifactKind::Widget,
-                            scope: ArtifactScope::Space(space),
+                            owner,
+                            ownership_generation: 0,
                             name: name.to_owned(),
                             icon: Some("layout-grid".to_owned()),
                             latest_version: 1,
@@ -2446,9 +2450,9 @@ mod tests {
                         },
                     )
                 };
-                let (art_a, summary_a) = make_art(9001, launch_space, "Launch Board");
-                let (art_b, summary_b) = make_art(9002, launch_space, "Release Notes");
-                let (home_art, summary_home) = make_art(9003, home_space, "Home Tracker");
+                let (art_a, summary_a) = make_art(9001, launch_thread, "Launch Board");
+                let (art_b, summary_b) = make_art(9002, launch_thread, "Release Notes");
+                let (home_art, summary_home) = make_art(9003, home_thread, "Home Tracker");
 
                 let art_a_spot = SharedString::from(format!("space-art-row-{art_a}"));
                 let art_b_spot = SharedString::from(format!("space-art-row-{art_b}"));
@@ -2466,8 +2470,8 @@ mod tests {
                                 });
                                 cx.notify();
                             });
-                            shell.showing.expanded_spaces.insert(launch_space);
-                            shell.showing.expanded_spaces.insert(home_space);
+                            shell.showing.expanded_artifacts.insert(launch_thread);
+                            shell.showing.expanded_artifacts.insert(home_thread);
                             shell.go_to_conversation(launch_thread, window, cx);
                         });
                     })

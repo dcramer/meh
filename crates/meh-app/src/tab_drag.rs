@@ -332,13 +332,8 @@ impl Shell {
         let Some(summary) = index.artifacts.get(&artifact) else {
             return false;
         };
-        if summary.archived_at_ms.is_some()
-            || index.state.artifacts_pinned.get(&artifact) == Some(&true)
-        {
-            return false;
-        }
-        !matches!(summary.scope, meh_proto::artifact::ArtifactScope::Thread(_))
-            || !meh_client::artifact_store::pin_promote_options(index, summary).is_empty()
+        summary.archived_at_ms.is_none()
+            && index.state.artifacts_pinned.get(&artifact) != Some(&true)
     }
 
     pub(crate) fn pinnable_dragged_artifact(

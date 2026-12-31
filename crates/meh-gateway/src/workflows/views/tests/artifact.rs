@@ -22,7 +22,7 @@ use meh_link::{
     shared::Project,
 };
 use meh_proto::{
-    artifact::{ArtifactKind, ArtifactScope, INDEX_HTML},
+    artifact::{ArtifactKind, INDEX_HTML},
     extension::{API, Package},
     id::{ArtifactId, ClickId, ProfileId, ProjectId, ThreadId},
     ui::Tone,
@@ -139,7 +139,7 @@ fn seed_artifact(acme: &Acme) -> ArtifactId {
         &CreateArtifactRequest {
             thread,
             kind: ArtifactKind::Widget,
-            scope: ArtifactScope::Thread(thread),
+            legacy_scope: None,
             name: "Demo".into(),
             icon: None,
             files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>Hello</h1>".to_vec()))]),

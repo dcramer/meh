@@ -792,8 +792,15 @@ fn a_new_thread_you_put_away_is_put_away_if_it_did_start() {
         (archive, Owed::Archive),
         (delete, Owed::Delete),
         (
-            |thread| meh_link::api::threads::DeleteThreadKeepingArtifacts { thread }.into(),
-            Owed::DeleteKeepingArtifacts,
+            |thread| {
+                meh_link::api::threads::DeleteThreadWithArtifacts {
+                    thread,
+                    disposition: meh_link::api::artifacts::ArtifactDisposition::Delete,
+                    expected_artifacts: Default::default(),
+                }
+                .into()
+            },
+            Owed::Delete,
         ),
     ];
     assert_eq!(

@@ -3,7 +3,7 @@ use meh_link::api::{
     panel_unseen::MarkPanelSeen,
     threads::{
         ActOnSuggestion, AnswerQuestion, ArchiveThread, BeginEdit, CancelWait, ChooseModel,
-        ClearGoal, DeleteThread, DeleteThreadKeepingArtifacts, DetachThread, DismissQuestion,
+        ClearGoal, DeleteThread, DeleteThreadWithArtifacts, DetachThread, DismissQuestion,
         DontResume, EditGoal, EditMessage, InterruptThread, KeepNote, KeepThread, LeaveEdit,
         LetTrialRun, MarkUnread, MoveMessage, PinThread, ReadThread, RemoveMessage, RenameThread,
         RestoreThread, ResumeGoal, SendPaused, StopTask, StopThread, StopTrial,
@@ -78,7 +78,7 @@ to_thread!(
     ArchiveThread,
     RestoreThread,
     DeleteThread,
-    DeleteThreadKeepingArtifacts,
+    DeleteThreadWithArtifacts,
     KeepNote,
     LetTrialRun,
     StopTrial,
@@ -99,7 +99,7 @@ impl ToThread {
             | Self::ArchiveThread(_)
             | Self::RestoreThread(_)
             | Self::DeleteThread(_)
-            | Self::DeleteThreadKeepingArtifacts(_)
+            | Self::DeleteThreadWithArtifacts(_)
             | Self::KeepNote(_)
             | Self::CancelWait(_)
             | Self::EditGoal(_)

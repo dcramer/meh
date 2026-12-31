@@ -1,7 +1,26 @@
 use meh_client::toasts::{Kind, Toasts, Words};
+use meh_proto::id::{ArtifactId, ThreadId};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ToastAction {
+    UndoMoveArtifact {
+        artifact: ArtifactId,
+        previous_owner: ThreadId,
+        expected_generation: u64,
+        back_label: String,
+    },
+}
+
+impl ToastAction {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::UndoMoveArtifact { .. } => "Undo",
+        }
+    }
+}
 
 #[derive(Serialize)]
 struct Shown<'a> {
@@ -10,13 +29,15 @@ struct Shown<'a> {
     icon: &'static str,
     what: &'a str,
     more: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    action: Option<&'static str>,
 }
 
-type Snapshot = Vec<(u64, Kind, String, Option<String>)>;
+type Snapshot = Vec<(u64, Kind, String, Option<String>, Option<&'static str>)>;
 
 #[derive(Default)]
 pub struct PhoneToasts {
-    queue: Toasts<()>,
+    queue: Toasts<ToastAction>,
     ticked_at: Option<Instant>,
     is_visible: bool,
     is_frozen: bool,
@@ -57,10 +78,39 @@ impl PhoneToasts {
         now: Instant,
         base_active: bool,
     ) -> Option<Value> {
+        self.add_with_action(kind, words, None, now, base_active)
+    }
+
+    pub fn add_with_action(
+        &mut self,
+        kind: Kind,
+        words: Words,
+        action: Option<ToastAction>,
+        now: Instant,
+        base_active: bool,
+    ) -> Option<Value> {
         self.tick(now, base_active);
-        self.queue.add(kind, words, None);
+        self.queue.add(kind, words, action);
         self.sync_clock(now, base_active);
         self.take_snapshot()
+    }
+
+    pub fn take_action(
+        &mut self,
+        id: u64,
+        now: Instant,
+        base_active: bool,
+    ) -> (Option<ToastAction>, Option<Value>) {
+        self.tick(now, base_active);
+        let found = self
+            .queue
+            .all()
+            .iter()
+            .find(|t| t.id == id)
+            .and_then(|t| t.offers.clone());
+        self.queue.close(id, Duration::ZERO);
+        self.sync_clock(now, base_active);
+        (found, self.take_snapshot())
     }
 
     pub fn failed(
@@ -117,6 +167,7 @@ impl PhoneToasts {
                     toast.kind,
                     toast.words.what.clone(),
                     toast.words.more.clone(),
+                    toast.offers.as_ref().map(ToastAction::label),
                 )
             })
             .collect();
@@ -130,6 +181,7 @@ impl PhoneToasts {
             icon: toast.kind.icon(),
             what: &toast.words.what,
             more: toast.words.more.as_deref(),
+            action: toast.offers.as_ref().map(ToastAction::label),
         });
         Some(json!({"heard": "toasts", "toasts": shown.collect::<Vec<_>>()}))
     }

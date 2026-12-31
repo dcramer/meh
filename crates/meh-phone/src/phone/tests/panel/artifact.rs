@@ -1,16 +1,17 @@
 use super::*;
 use meh_proto::{
-    artifact::{ArtifactKind, ArtifactScope, ArtifactSummary},
-    id::ArtifactId,
+    artifact::{ArtifactKind, ArtifactSummary},
+    id::{ArtifactId, ThreadId},
 };
 
-fn add_artifact(bench: &mut Bench, id: ArtifactId, name: &str, scope: ArtifactScope) {
+fn add_artifact(bench: &mut Bench, id: ArtifactId, name: &str, owner: ThreadId) {
     let summary = ArtifactSummary {
         id,
         kind: ArtifactKind::Widget,
         name: name.to_owned(),
         icon: None,
-        scope,
+        owner,
+        ownership_generation: 0,
         latest_version: 1,
         state_rev: 0,
         state_schema_version: 1,
@@ -30,12 +31,7 @@ fn artifact_compose_prefills_focused_and_falls_back_on_expired_thread() {
     let mut its = shown();
     let thread = its.thread;
     let art = ArtifactId::made_at(77);
-    add_artifact(
-        &mut its.bench,
-        art,
-        "City Map",
-        ArtifactScope::Thread(thread),
-    );
+    add_artifact(&mut its.bench, art, "City Map", thread);
 
     its.heard.clear();
     its.ask(json!({
@@ -122,17 +118,17 @@ fn artifact_compose_prefills_focused_and_falls_back_on_expired_thread() {
         "expired thread Ask must prefill mention into New thread with focus: true: {heard:?}"
     );
 
-    let global_art = ArtifactId::made_at(78);
+    let missing_owner_art = ArtifactId::made_at(78);
     add_artifact(
         &mut its.bench,
-        global_art,
-        "Global Board",
-        ArtifactScope::Global,
+        missing_owner_art,
+        "Orphan Board",
+        ThreadId::made_at(999),
     );
     its.ask(json!({
         "ask": "artifact_compose",
-        "artifact": global_art,
-        "name": "Global Board",
+        "artifact": missing_owner_art,
+        "name": "Orphan Board",
         "text": "Run daily sync",
     }));
     let heard = std::mem::take(&mut its.heard);
@@ -182,12 +178,7 @@ fn rename_artifact_validates_checks_permission_and_refreshes_open_panel() {
     let mut its = shown();
     let thread = its.thread;
     let art = ArtifactId::made_at(79);
-    add_artifact(
-        &mut its.bench,
-        art,
-        "City Map",
-        ArtifactScope::Thread(thread),
-    );
+    add_artifact(&mut its.bench, art, "City Map", thread);
 
     its.ask(json!({
         "ask": "open_artifact",
@@ -231,7 +222,8 @@ fn rename_artifact_validates_checks_permission_and_refreshes_open_panel() {
         kind: ArtifactKind::Widget,
         name: "Metro Map".to_owned(),
         icon: None,
-        scope: ArtifactScope::Thread(thread),
+        owner: thread,
+        ownership_generation: 0,
         latest_version: 1,
         state_rev: 0,
         state_schema_version: 1,
@@ -309,14 +301,27 @@ fn rename_artifact_validates_checks_permission_and_refreshes_open_panel() {
 }
 
 #[test]
-fn artifact_snapshot_omits_global_subtitle_and_exposes_move_targets_and_parent_thread() {
+fn artifact_snapshot_exposes_move_targets_and_parent_thread() {
     let mut its = shown();
     let thread = its.thread;
     let space_id = meh_proto::id::SpaceId::made_at(55);
     let space_thread = meh_proto::id::ThreadId::made_at(56);
     its.bench.actor.board.index.beneath(|index| {
-        let worker = index.threads[&thread].worker;
-        let profile = index.threads[&thread].summary.profile;
+        let listed = &index.threads[&thread];
+        let worker = listed.worker;
+        let profile = listed.summary.profile;
+        if let Some(proj) = listed.target.project() {
+            index.state.projects.entry(proj).or_default();
+        }
+        index.state.spaces.insert(
+            space_id,
+            meh_link::shared::SpaceRef {
+                name: "Test Space".into(),
+                thread_id: Some(space_thread),
+                group: None,
+                linked_projects: Default::default(),
+            },
+        );
         index.spaces.insert(
             space_id,
             meh_link::api::SpaceSummary {
@@ -344,46 +349,8 @@ fn artifact_snapshot_omits_global_subtitle_and_exposes_move_targets_and_parent_t
         );
     });
 
-    let global_art = ArtifactId::made_at(81);
-    add_artifact(
-        &mut its.bench,
-        global_art,
-        "How meh is doing",
-        ArtifactScope::Global,
-    );
-    its.heard.clear();
-    its.ask(json!({"ask": "open_artifact", "artifact": global_art}));
-    let snap = its
-        .heard
-        .iter()
-        .rev()
-        .find(|ev| ev["heard"] == "artifact" && ev["open"] == true)
-        .expect("standalone global artifact snapshot");
-    assert_eq!(
-        snap["scope_label"], "",
-        "standalone Global must omit subtitle"
-    );
-    assert!(snap["parent_thread"].is_null());
-    assert_eq!(snap["move_targets"].as_array().unwrap().len(), 0);
-
-    its.heard.clear();
-    its.ask(json!({"ask": "open_artifact", "thread": thread, "artifact": global_art}));
-    let panel_snap = its
-        .heard
-        .iter()
-        .rev()
-        .find(|ev| ev["heard"] == "artifact" && ev["open"] == true)
-        .expect("in-thread global artifact snapshot");
-    assert_eq!(panel_snap["scope_label"], "Pages");
-    assert!(panel_snap["parent_thread"].is_null());
-
     let space_art = ArtifactId::made_at(82);
-    add_artifact(
-        &mut its.bench,
-        space_art,
-        "Roadmap",
-        ArtifactScope::Space(space_id),
-    );
+    add_artifact(&mut its.bench, space_art, "Roadmap", space_thread);
     its.heard.clear();
     its.ask(json!({"ask": "open_artifact", "artifact": space_art}));
     let space_snap = its
@@ -397,9 +364,7 @@ fn artifact_snapshot_omits_global_subtitle_and_exposes_move_targets_and_parent_t
     assert_eq!(space_snap["parent_thread"]["label"], "Open Meh Artifacts");
     let targets = space_snap["move_targets"].as_array().unwrap();
     assert_eq!(targets.len(), 1);
-    assert_eq!(targets[0]["name"], "Pages");
-    assert_eq!(targets[0]["label"], "Move to Pages");
-    assert_eq!(targets[0]["scope_kind"], "global");
+    assert_eq!(targets[0]["thread"], json!(thread));
 
     its.bench.actor.board.index.beneath(|index| {
         index.spaces.get_mut(&space_id).unwrap().deleting = true;

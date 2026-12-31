@@ -5,7 +5,8 @@ use meh_link::{
         artifacts::{
             CreateArtifactRequest, EditArtifactRequest, ManageArtifactAction,
             WorkerListArtifactsRequest, WorkerManageArtifactRequest,
-            WorkerMutateArtifactStateRequest, WorkerReadArtifactRequest,
+            WorkerMutateArtifactStateRequest, WorkerReadArtifactRequest, owner_target, root_of,
+            same_artifact_family, space_for_owner,
         },
         worker_rpc,
     },
@@ -13,7 +14,7 @@ use meh_link::{
     rpc::RpcError,
 };
 use meh_proto::{
-    artifact::ArtifactScope,
+    artifact::{ArtifactSummary, LegacyArtifactScope},
     id::{ArtifactId, DeviceId, SpaceId, ThreadId},
     thread::ThreadTarget,
 };
@@ -30,9 +31,13 @@ const NOT_BESIDE: &str =
 const NOT_BELOW: &str = "an agent can only do that to threads below its own";
 const NOT_ITS_PARENT: &str = "only the thread directly above it can answer its question";
 const NOT_FOR_AGENTS: &str = "an agent can't do that to another thread";
-const ARTIFACT_OUT_OF_SCOPE: &str = "this thread doesn't have access to that artifact's scope";
+const ARTIFACT_OUT_OF_SCOPE: &str = "this thread doesn't have access to that artifact";
 const ARTIFACT_NOT_FOUND: &str = "artifact not found";
-const PROMOTE_NOT_ALLOWED: &str = "an artifact can only be promoted to an owning space or project";
+const SANDBOXED_UNTAINTED_ARTIFACT: &str =
+    "a sandboxed thread cannot access or modify an untainted artifact";
+const LEGACY_SCOPE_REMOVED: &str =
+    "project and global artifact scopes have been removed; artifacts are owned by threads";
+const MOVE_HUMAN_ONLY: &str = "moving artifacts between threads is only available from the app";
 const UNATTENDED_NO_FANOUT: &str =
     "an unattended automation run cannot start, send to, or adopt other threads";
 const UNATTENDED_NO_SPACE_UPDATE: &str = "an unattended automation run cannot update a space";
@@ -260,69 +265,51 @@ impl Rights<'_> {
         }
     }
 
-    fn accessible_artifact_scopes(&self, thread: ThreadId) -> BTreeSet<ArtifactScope> {
-        let candidate = meh_link::api::artifacts::thread_artifact_scopes(self.index, thread);
-        let mut allowed: BTreeSet<ArtifactScope> =
-            candidate
-                .into_iter()
-                .filter(|scope| match *scope {
-                    ArtifactScope::Thread(id) => id == thread,
-                    ArtifactScope::Project(project) => {
-                        let via_owned_space = self
-                            .index
-                            .threads
-                            .get(&thread)
-                            .and_then(|listed| listed.target.space())
-                            .is_none_or(|space| {
-                                self.index.spaces.get(&space).is_some_and(|s| {
-                                    s.owner_device_id == self.device && !s.deleting
-                                })
-                            });
-                        via_owned_space && self.is_for(ThreadTarget::Project(project))
-                    }
-                    ArtifactScope::Space(space) => {
-                        let directly_owned =
-                            self.index
-                                .threads
-                                .get(&thread)
-                                .is_some_and(|listed| listed.target == ThreadTarget::Space(space))
-                                && self.index.spaces.get(&space).is_some_and(|s| {
-                                    s.owner_device_id == self.device && !s.deleting
-                                });
-                        directly_owned || self.may_access_space(thread, space).is_ok()
-                    }
-                    ArtifactScope::Global => false,
-                })
-                .collect();
-        let worker_knows_global = self
-            .index
-            .workers
-            .get(&self.device)
-            .is_some_and(|info| info.threads.knows_global_artifacts);
-        let device_ungrouped = self
-            .index
-            .state
-            .devices
-            .get(&self.device)
-            .is_some_and(|device| device.group.is_none());
-        let thread_unsandboxed = self.index.threads.get(&thread).is_some_and(|listed| {
-            !listed.summary.is_sandboxed
+    fn may_access_owner_thread(&self, caller_thread: ThreadId, owner: ThreadId) -> Result<()> {
+        let Some(caller_listed) = self.index.threads.get(&caller_thread) else {
+            return Err(GatewayError::NoThread);
+        };
+        if !same_artifact_family(self.index, owner, caller_thread) {
+            return Err(GatewayError::Worker(ARTIFACT_OUT_OF_SCOPE.into()));
+        }
+        let owner_root = root_of(self.index, owner);
+        let Some(dest_target) = owner_target(self.index, owner_root) else {
+            return Err(GatewayError::Worker(ARTIFACT_OUT_OF_SCOPE.into()));
+        };
+        only_if(
+            placement::shares_a_group(&self.index.state, caller_listed.target, dest_target),
+            ARTIFACT_OUT_OF_SCOPE,
+        )?;
+        if let Some(space) = space_for_owner(self.index, owner_root) {
+            let directly_owned = caller_listed.target == ThreadTarget::Space(space)
                 && self
                     .index
-                    .state
-                    .group_of(listed.target)
-                    .is_some_and(Option::is_none)
-        });
-        if worker_knows_global && device_ungrouped && thread_unsandboxed {
-            allowed.insert(ArtifactScope::Global);
+                    .spaces
+                    .get(&space)
+                    .is_some_and(|s| s.owner_device_id == self.device && !s.deleting);
+            if !directly_owned {
+                self.may_access_space(caller_thread, space)?;
+            }
         }
-        allowed
+        Ok(())
     }
 
-    fn may_access_artifact_scope(&self, thread: ThreadId, scope: ArtifactScope) -> Result<()> {
-        self.may_speak_for_artifact_thread(thread)?;
-        let allowed = self.accessible_artifact_scopes(thread);
-        only_if(allowed.contains(&scope), ARTIFACT_OUT_OF_SCOPE)
+    fn accessible_artifact_ids(&self, thread: ThreadId) -> BTreeSet<ArtifactId> {
+        let Some(caller_listed) = self.index.threads.get(&thread) else {
+            return BTreeSet::new();
+        };
+        let caller_sandboxed = caller_listed.summary.is_sandboxed;
+        self.index
+            .artifacts
+            .values()
+            .filter(|summary| {
+                if caller_sandboxed && !summary.is_sandboxed {
+                    return false;
+                }
+                self.may_access_owner_thread(thread, summary.owner).is_ok()
+            })
+            .map(|summary| summary.id)
+            .collect()
     }
 
     fn may_manage_automations(&self, thread: ThreadId, owner: ThreadTarget) -> Result<()> {
@@ -364,86 +351,54 @@ impl Rights<'_> {
         &self,
         thread: ThreadId,
         artifact: ArtifactId,
-    ) -> Result<ArtifactScope> {
+    ) -> Result<&ArtifactSummary> {
         self.may_speak_for_artifact_thread(thread)?;
         let summary = self
             .index
             .artifacts
             .get(&artifact)
             .ok_or_else(|| GatewayError::Worker(ARTIFACT_NOT_FOUND.into()))?;
-        let allowed = self.accessible_artifact_scopes(thread);
-        only_if(allowed.contains(&summary.scope), ARTIFACT_OUT_OF_SCOPE)?;
-        Ok(summary.scope)
-    }
-
-    fn is_hidden_automation_thread(&self, thread: ThreadId) -> bool {
-        self.index
+        let caller_sandboxed = self
+            .index
             .threads
             .get(&thread)
-            .is_some_and(meh_link::api::Listed::is_hidden_automation)
-    }
-
-    fn may_promote_artifact(
-        &self,
-        thread: ThreadId,
-        artifact: ArtifactId,
-        from: ArtifactScope,
-        target: ArtifactScope,
-    ) -> Result<()> {
-        if target == ArtifactScope::Global {
-            only_if(
-                !self.is_hidden_automation_thread(thread),
-                PROMOTE_NOT_ALLOWED,
-            )?;
-            let is_tainted = self
-                .index
-                .artifacts
-                .get(&artifact)
-                .is_none_or(|summary| summary.is_sandboxed);
-            only_if(!is_tainted, PROMOTE_NOT_ALLOWED)?;
+            .is_some_and(|listed| listed.summary.is_sandboxed);
+        if caller_sandboxed && !summary.is_sandboxed {
+            return Err(GatewayError::Worker(SANDBOXED_UNTAINTED_ARTIFACT.into()));
         }
-        if from == target {
-            return Ok(());
-        }
-        let allowed = self.accessible_artifact_scopes(thread);
-        only_if(allowed.contains(&target), ARTIFACT_OUT_OF_SCOPE)?;
-        let valid_step = match (from, target) {
-            (ArtifactScope::Thread(owner), ArtifactScope::Project(project)) => self
-                .index
-                .threads
-                .get(&owner)
-                .is_some_and(|t| t.target == ThreadTarget::Project(project)),
-            (ArtifactScope::Thread(owner), ArtifactScope::Space(space)) => {
-                self.may_access_space(owner, space).is_ok()
-            }
-            (ArtifactScope::Space(space), ArtifactScope::Project(project)) => self
-                .index
-                .spaces
-                .get(&space)
-                .is_some_and(|s| s.linked_projects.contains(&project)),
-            (
-                ArtifactScope::Thread(_) | ArtifactScope::Space(_) | ArtifactScope::Project(_),
-                ArtifactScope::Global,
-            ) => true,
-            _ => false,
-        };
-        only_if(valid_step, PROMOTE_NOT_ALLOWED)
+        self.may_access_owner_thread(thread, summary.owner)?;
+        Ok(summary)
     }
 
     fn may_create_artifact(&self, request: &CreateArtifactRequest) -> Result<()> {
-        if request.scope == ArtifactScope::Global
-            && self.is_hidden_automation_thread(request.thread)
-        {
-            return Err(GatewayError::Worker(ARTIFACT_OUT_OF_SCOPE.into()));
+        self.may_speak_for_artifact_thread(request.thread)?;
+        let owner = root_of(self.index, request.thread);
+        if let Some(legacy) = request.legacy_scope {
+            match legacy {
+                LegacyArtifactScope::Project(_) | LegacyArtifactScope::Global => {
+                    return Err(GatewayError::Worker(LEGACY_SCOPE_REMOVED.into()));
+                }
+                LegacyArtifactScope::Space(space) => {
+                    let matches_space = self
+                        .index
+                        .spaces
+                        .get(&space)
+                        .is_some_and(|s| !s.deleting && s.thread_id == owner);
+                    only_if(matches_space, ARTIFACT_OUT_OF_SCOPE)?;
+                }
+                LegacyArtifactScope::Thread(target_thread) => {
+                    only_if(
+                        same_artifact_family(self.index, target_thread, request.thread),
+                        ARTIFACT_OUT_OF_SCOPE,
+                    )?;
+                }
+            }
         }
-        self.may_access_artifact_scope(request.thread, request.scope)
+        self.may_access_owner_thread(request.thread, owner)
     }
 
     fn may_edit_artifact(&self, request: &EditArtifactRequest) -> Result<()> {
-        let scope = self.may_access_existing_artifact(request.thread, request.artifact)?;
-        if scope == ArtifactScope::Global && self.is_hidden_automation_thread(request.thread) {
-            return Err(GatewayError::Worker(ARTIFACT_OUT_OF_SCOPE.into()));
-        }
+        self.may_access_existing_artifact(request.thread, request.artifact)?;
         Ok(())
     }
 
@@ -457,26 +412,29 @@ impl Rights<'_> {
         Ok(())
     }
 
-    fn may_list_artifacts(&self, request: &WorkerListArtifactsRequest) -> Result<()> {
+    fn may_list_artifacts(
+        &self,
+        request: &WorkerListArtifactsRequest,
+    ) -> Result<BTreeSet<ArtifactId>> {
         self.may_speak_for_artifact_thread(request.thread)?;
-        if let Some(scope) = request.scope {
-            let allowed = self.accessible_artifact_scopes(request.thread);
-            only_if(allowed.contains(&scope), ARTIFACT_OUT_OF_SCOPE)?;
+        if matches!(
+            request.legacy_scope,
+            Some(LegacyArtifactScope::Project(_) | LegacyArtifactScope::Global)
+        ) {
+            return Ok(BTreeSet::new());
         }
-        Ok(())
+        Ok(self.accessible_artifact_ids(request.thread))
     }
 
     fn may_manage_artifact(&self, request: &WorkerManageArtifactRequest) -> Result<()> {
-        let current_scope = self.may_access_existing_artifact(request.thread, request.artifact)?;
-        if current_scope == ArtifactScope::Global
-            && self.is_hidden_automation_thread(request.thread)
-        {
-            return Err(GatewayError::Worker(ARTIFACT_OUT_OF_SCOPE.into()));
+        self.may_access_existing_artifact(request.thread, request.artifact)?;
+        match request.action {
+            ManageArtifactAction::Move { .. } => Err(GatewayError::Worker(MOVE_HUMAN_ONLY.into())),
+            ManageArtifactAction::LegacyPromote { .. } => {
+                Err(GatewayError::Worker(LEGACY_SCOPE_REMOVED.into()))
+            }
+            _ => Ok(()),
         }
-        if let ManageArtifactAction::Promote { target } = request.action {
-            self.may_promote_artifact(request.thread, request.artifact, current_scope, target)?;
-        }
-        Ok(())
     }
 
     fn may_ask(&self, what: &WorkerRequest) -> Result<()> {
@@ -536,7 +494,7 @@ impl Rights<'_> {
             WorkerRequest::EditArtifact(its) => self.may_edit_artifact(&its.request),
             WorkerRequest::ReadArtifact(its) => self.may_read_artifact(&its.request),
             WorkerRequest::MutateArtifactState(its) => self.may_mutate_artifact_state(&its.request),
-            WorkerRequest::ListArtifacts(its) => self.may_list_artifacts(&its.request),
+            WorkerRequest::ListArtifacts(its) => self.may_list_artifacts(&its.request).map(|_| ()),
             WorkerRequest::ManageArtifact(its) => self.may_manage_artifact(&its.request),
             WorkerRequest::ListAutomations(its) => {
                 self.may_manage_automations(its.thread, its.owner)
@@ -554,13 +512,7 @@ impl Rights<'_> {
                 self.may_report_automation_run(its.thread, its.automation, its.run)
             }
             WorkerRequest::EvalArtifact(its) => {
-                let scope =
-                    self.may_access_existing_artifact(its.request.thread, its.request.artifact)?;
-                if scope == ArtifactScope::Global
-                    && self.is_hidden_automation_thread(its.request.thread)
-                {
-                    return Err(GatewayError::Worker(ARTIFACT_OUT_OF_SCOPE.into()));
-                }
+                self.may_access_existing_artifact(its.request.thread, its.request.artifact)?;
                 Ok(())
             }
             WorkerRequest::Pr(_)
@@ -581,14 +533,6 @@ pub fn may_ask(index: &Index, device: DeviceId, what: &WorkerRequest) -> Result<
 
 pub fn may_get(index: &Index, device: DeviceId, of: ThreadId) -> Result<()> {
     Rights { index, device }.may_reach(of)
-}
-
-pub fn accessible_scopes(
-    index: &Index,
-    device: DeviceId,
-    thread: ThreadId,
-) -> BTreeSet<ArtifactScope> {
-    Rights { index, device }.accessible_artifact_scopes(thread)
 }
 
 pub(super) fn may_create_artifact(
@@ -627,7 +571,7 @@ pub(super) fn may_list_artifacts(
     index: &Index,
     device: DeviceId,
     request: &WorkerListArtifactsRequest,
-) -> Result<()> {
+) -> Result<BTreeSet<ArtifactId>> {
     Rights { index, device }.may_list_artifacts(request)
 }
 
@@ -666,6 +610,8 @@ pub(crate) fn may_access_existing_artifact(
     device: DeviceId,
     thread: ThreadId,
     artifact: ArtifactId,
-) -> Result<ArtifactScope> {
-    Rights { index, device }.may_access_existing_artifact(thread, artifact)
+) -> Result<ThreadId> {
+    Rights { index, device }
+        .may_access_existing_artifact(thread, artifact)
+        .map(|summary| summary.owner)
 }

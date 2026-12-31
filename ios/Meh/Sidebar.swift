@@ -316,7 +316,7 @@ struct Sidebar: View {
             let isRowOpen = selected == row.thread
             let rowArtifacts = row.artifacts ?? []
             let totalArtifacts = row.totalArtifacts ?? rowArtifacts.count
-            let hasArtifacts = section.group == "spaces" && totalArtifacts > 0
+            let hasArtifacts = totalArtifacts > 0
             let isExpanded = hasArtifacts && (row.artifactsExpanded ?? false)
             HStack(spacing: 0) {
                 RowView(
@@ -325,9 +325,9 @@ struct Sidebar: View {
                 ) {
                     go(.thread(row.thread))
                 }
-                if hasArtifacts, let spaceId = row.spaceId {
+                if hasArtifacts {
                     Button {
-                        gateway.tell(["ask": "toggle_space_artifacts", "space": spaceId])
+                        gateway.tell(["ask": "toggle_thread_artifacts", "thread": row.thread])
                     } label: {
                         Icon(name: isExpanded ? "chevron-down" : "chevron-right", size: 13)
                             .foregroundStyle(look.faint)

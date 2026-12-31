@@ -1,5 +1,5 @@
 use super::{
-    Index, ancestors,
+    Index,
     endpoint::{File, Live, endpoint},
 };
 use crate::{
@@ -11,11 +11,11 @@ use crate::{
 };
 use meh_proto::{
     artifact::{
-        ArtifactDiagnostic, ArtifactKind, ArtifactManifest, ArtifactScope, ArtifactSummary,
-        ArtifactVersion, FileEdit, MAX_ARTIFACT_MESSAGE_BYTES, MAX_BUNDLE_BYTES, MAX_STATE_BYTES,
-        StateMutation, StateMutationOutcome, StateOp,
+        ArtifactDiagnostic, ArtifactKind, ArtifactManifest, ArtifactSummary, ArtifactVersion,
+        FileEdit, LegacyArtifactScope, MAX_ARTIFACT_MESSAGE_BYTES, MAX_BUNDLE_BYTES,
+        MAX_STATE_BYTES, StateMutation, StateMutationOutcome, StateOp,
     },
-    id::{ArtifactId, MessageId, ThreadId},
+    id::{ArtifactId, MessageId, SpaceId, ThreadId},
     thread::ThreadTarget,
 };
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,8 @@ pub const MAX_ARTIFACT_UPLOAD_BODY: usize = MAX_BUNDLE_BYTES / 3 * 4 + MAX_STATE
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListArtifacts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<ThreadId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope_kind: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope_id: Option<String>,
@@ -45,25 +47,41 @@ pub struct ListArtifacts {
     pub knows_global_artifacts: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListArtifactsFilter {
+    Owner(ThreadId),
+    LegacySpace(SpaceId),
+    LegacyEmpty,
+}
+
 impl ListArtifacts {
-    pub fn for_scope(scope: ArtifactScope) -> Self {
+    pub fn for_owner(owner: ThreadId) -> Self {
         Self {
-            scope_kind: Some(scope.kind_str().to_owned()),
-            scope_id: match scope {
-                ArtifactScope::Global => None,
-                other => Some(other.id_str()),
-            },
+            owner: Some(owner),
+            scope_kind: Some("thread".to_owned()),
+            scope_id: Some(owner.to_string()),
             knows_global_artifacts: true,
             ..Self::default()
         }
     }
 
-    pub fn resolved_scope(&self) -> Result<Option<ArtifactScope>, String> {
+    pub fn resolved_filter(&self) -> Result<Option<ListArtifactsFilter>, String> {
+        if let Some(owner) = self.owner {
+            return Ok(Some(ListArtifactsFilter::Owner(owner)));
+        }
         match (self.scope_kind.as_deref(), self.scope_id.as_deref()) {
             (None, None) => Ok(None),
-            (Some("global"), None | Some("")) => Ok(Some(ArtifactScope::Global)),
+            (Some("global"), None | Some("")) => Ok(Some(ListArtifactsFilter::LegacyEmpty)),
             (Some("global"), Some(_)) => Err("global scope does not take a scope_id".to_owned()),
-            (Some(kind), Some(id)) => ArtifactScope::from_parts(kind, id).map(Some),
+            (Some(kind), Some(id)) => match LegacyArtifactScope::from_parts(kind, id)? {
+                LegacyArtifactScope::Thread(thread) => Ok(Some(ListArtifactsFilter::Owner(thread))),
+                LegacyArtifactScope::Space(space) => {
+                    Ok(Some(ListArtifactsFilter::LegacySpace(space)))
+                }
+                LegacyArtifactScope::Project(_) | LegacyArtifactScope::Global => {
+                    Ok(Some(ListArtifactsFilter::LegacyEmpty))
+                }
+            },
             _ => Err("scope_kind and scope_id must both be provided".to_owned()),
         }
     }
@@ -168,9 +186,22 @@ endpoint!(FollowArtifact: GET "/v2/artifacts/{artifact}/events" (artifact), Read
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
+pub enum ArtifactDisposition {
+    Delete,
+    Move { target: ThreadId },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
 pub enum ManageArtifactAction {
-    Promote {
-        target: ArtifactScope,
+    Move {
+        thread: ThreadId,
+        #[serde(default)]
+        expected_generation: u64,
+    },
+    #[serde(rename = "promote")]
+    LegacyPromote {
+        target: LegacyArtifactScope,
     },
     Archive,
     RestoreArchived,
@@ -239,53 +270,113 @@ impl Setting for PinArtifact {
     }
 }
 
-pub fn thread_artifact_scopes(index: &Index, thread: ThreadId) -> BTreeSet<ArtifactScope> {
-    let mut scopes = BTreeSet::new();
-    scopes.insert(ArtifactScope::Thread(thread));
-    let Some(listed) = index.threads.get(&thread) else {
-        return scopes;
-    };
-    match listed.target {
-        ThreadTarget::Project(project) => {
-            if index.state.projects.contains_key(&project) {
-                scopes.insert(ArtifactScope::Project(project));
-            }
+pub const MAX_ROOT_DEPTH: usize = 64;
+
+pub fn resolve_root(
+    thread: ThreadId,
+    mut parent_of: impl FnMut(ThreadId) -> Option<ThreadId>,
+    mut unpromoted_space_thread: impl FnMut(ThreadId) -> Option<ThreadId>,
+) -> ThreadId {
+    let mut cur = thread;
+    let mut seen = BTreeSet::new();
+    for _ in 0..MAX_ROOT_DEPTH {
+        if !seen.insert(cur) {
+            break;
         }
-        ThreadTarget::Space(space) => {
-            if let Some(summary) = index.spaces.get(&space)
-                && !summary.deleting
-            {
-                scopes.insert(ArtifactScope::Space(space));
-                for &project in &summary.linked_projects {
-                    if index.state.projects.contains_key(&project) {
-                        scopes.insert(ArtifactScope::Project(project));
-                    }
-                }
-            }
+        if let Some(space_thread) = unpromoted_space_thread(cur) {
+            return space_thread;
         }
-        ThreadTarget::Chat(_) => {}
+        match parent_of(cur) {
+            Some(parent) => cur = parent,
+            None => break,
+        }
     }
-    let parent = |id| index.threads.get(&id)?.summary.parent;
-    for ancestor in ancestors(thread, parent) {
-        if let Some(anc) = index.threads.get(&ancestor)
-            && let ThreadTarget::Space(space) = anc.target
-            && index
+    cur
+}
+
+pub fn root_of(index: &Index, thread: ThreadId) -> ThreadId {
+    resolve_root(
+        thread,
+        |id| {
+            let parent = index.threads.get(&id)?.summary.parent?;
+            let parent_is_live =
+                index.threads.contains_key(&parent) || space_for_owner(index, parent).is_some();
+            parent_is_live.then_some(parent)
+        },
+        |id| {
+            let auto = index.threads.get(&id)?.automation?;
+            if auto.promoted {
+                return None;
+            }
+            let space = auto.owner.space()?;
+            index
                 .spaces
                 .get(&space)
-                .is_some_and(|summary| !summary.deleting)
-        {
-            scopes.insert(ArtifactScope::Space(space));
-        }
+                .filter(|summary| !summary.deleting)
+                .map(|summary| summary.thread_id)
+        },
+    )
+}
+
+pub fn is_eligible_move_root(index: &Index, target: ThreadId) -> bool {
+    if root_of(index, target) != target {
+        return false;
     }
-    if let Some(ThreadTarget::Space(space)) = listed.automation.map(|its| its.owner)
-        && index
+    if let Some(space_id) = space_for_owner(index, target) {
+        if !index.spaces.get(&space_id).is_some_and(|s| !s.deleting) {
+            return false;
+        }
+        return index.threads.get(&target).is_none_or(|listed| {
+            listed.summary.archived.is_none() && !listed.summary.has_expired()
+        });
+    }
+    let Some(listed) = index.threads.get(&target) else {
+        return false;
+    };
+    listed.target.space().is_none()
+        && listed.summary.archived.is_none()
+        && !listed.summary.has_expired()
+        && !listed.is_hidden_automation()
+}
+
+pub fn same_artifact_family(index: &Index, a: ThreadId, b: ThreadId) -> bool {
+    let ra = root_of(index, a);
+    let rb = root_of(index, b);
+    if ra == rb {
+        return true;
+    }
+    let auto_a = index.threads.get(&ra).and_then(|t| t.automation);
+    let auto_b = index.threads.get(&rb).and_then(|t| t.automation);
+    match (auto_a, auto_b) {
+        (Some(aa), Some(ab)) => {
+            aa.id == ab.id && aa.owner.space().is_none() && ab.owner.space().is_none()
+        }
+        _ => false,
+    }
+}
+
+pub fn owner_target(index: &Index, owner: ThreadId) -> Option<ThreadTarget> {
+    if let Some((&space_id, summary)) = index.spaces.iter().find(|(_, s)| s.thread_id == owner) {
+        return (!summary.deleting).then_some(ThreadTarget::Space(space_id));
+    }
+    let listed = index.threads.get(&owner)?;
+    if let ThreadTarget::Space(space_id) = listed.target
+        && !index
             .spaces
-            .get(&space)
+            .get(&space_id)
             .is_some_and(|summary| !summary.deleting)
     {
-        scopes.insert(ArtifactScope::Space(space));
+        return None;
     }
-    scopes
+    Some(listed.target)
+}
+
+pub fn space_for_owner(index: &Index, owner: ThreadId) -> Option<SpaceId> {
+    index
+        .spaces
+        .iter()
+        .find(|(_, s)| !s.deleting && s.thread_id == owner)
+        .map(|(&id, _)| id)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -320,7 +411,8 @@ endpoint!(SendArtifactMessage: POST "/v2/artifacts/{artifact}/messages" (artifac
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CreateArtifactRequest {
     pub thread: ThreadId,
-    pub scope: ArtifactScope,
+    #[serde(default, rename = "scope", skip_serializing_if = "Option::is_none")]
+    pub legacy_scope: Option<LegacyArtifactScope>,
     pub kind: ArtifactKind,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -412,8 +504,8 @@ pub struct WorkerMutateArtifactStateRequest {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkerListArtifactsRequest {
     pub thread: ThreadId,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scope: Option<ArtifactScope>,
+    #[serde(default, rename = "scope", skip_serializing_if = "Option::is_none")]
+    pub legacy_scope: Option<LegacyArtifactScope>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub query: Option<String>,
     #[serde(default)]
@@ -585,18 +677,65 @@ mod tests {
     use crate::api::endpoint;
 
     #[test]
-    fn list_artifacts_scoped_query_round_trips_through_get_codec() {
+    fn list_artifacts_owner_query_round_trips_through_get_codec() {
         let thread = ThreadId::made_at(42);
-        let req = ListArtifacts::for_scope(ArtifactScope::Thread(thread));
+        let req = ListArtifacts::for_owner(thread);
         let written = endpoint::write(&req).unwrap();
         assert!(written.path.starts_with("/v2/artifacts?"));
         assert!(written.body.is_none());
         let query = written.path.split_once('?').unwrap().1;
         let decoded: ListArtifacts = endpoint::read(&[], query, &[]).unwrap();
         assert_eq!(
-            decoded.resolved_scope().unwrap(),
-            Some(ArtifactScope::Thread(thread))
+            decoded.resolved_filter().unwrap(),
+            Some(ListArtifactsFilter::Owner(thread))
         );
+    }
+
+    #[test]
+    fn resolve_root_breaks_cycles_and_honors_unpromoted_space_override() {
+        let a = ThreadId::made_at(1);
+        let b = ThreadId::made_at(2);
+        let space_thread = ThreadId::made_at(3);
+        let r = resolve_root(
+            a,
+            |id| {
+                if id == a {
+                    Some(b)
+                } else if id == b {
+                    Some(a)
+                } else {
+                    None
+                }
+            },
+            |_| None,
+        );
+        assert_eq!(r, a);
+        let r2 = resolve_root(
+            a,
+            |id| (id == a).then_some(b),
+            |id| (id == b).then_some(space_thread),
+        );
+        assert_eq!(r2, space_thread);
+    }
+
+    #[test]
+    fn root_of_stops_at_live_thread_when_parent_is_missing() {
+        let missing_parent = ThreadId::made_at(10);
+        let child = ThreadId::made_at(11);
+        let mut index = Index::default();
+        let mut s =
+            meh_testing::thread_summary("Stranded child", meh_proto::id::ProfileId::made_at(1), 1);
+        s.parent = Some(missing_parent);
+        index.threads.insert(
+            child,
+            crate::api::Listed::new(
+                meh_proto::id::DeviceId::made_at(1),
+                meh_proto::id::ProjectId::made_at(1),
+                s,
+            ),
+        );
+        assert_eq!(root_of(&index, child), child);
+        assert!(is_eligible_move_root(&index, child));
     }
 
     #[test]

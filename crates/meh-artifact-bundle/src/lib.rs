@@ -268,8 +268,8 @@ fn sha256_hex(raw: &[u8]) -> String {
 mod tests {
     use super::*;
     use meh_proto::{
-        artifact::{ArtifactKind, ArtifactScope},
-        id::ArtifactId,
+        artifact::ArtifactKind,
+        id::{ArtifactId, ThreadId},
     };
     use serde_json::json;
 
@@ -277,7 +277,8 @@ mod tests {
         ArtifactSummary {
             id: ArtifactId::made_at(1),
             kind: ArtifactKind::Widget,
-            scope: ArtifactScope::Global,
+            owner: ThreadId::made_at(1),
+            ownership_generation: 0,
             name: "Demo Chart".to_owned(),
             icon: Some("bar-chart".to_owned()),
             latest_version: 3,

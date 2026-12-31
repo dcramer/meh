@@ -983,21 +983,12 @@ impl Shell {
         {
             return;
         }
-        let (current, space): (
-            Vec<meh_proto::artifact::ArtifactSummary>,
-            Option<meh_proto::id::SpaceId>,
-        ) = {
+        let current: Vec<meh_proto::artifact::ArtifactSummary> = {
             let hub = self.hub.read(cx);
-            let space = hub
-                .index
-                .threads
-                .get(&thread)
-                .and_then(|listed| listed.target.space());
-            let items = meh_client::artifact_store::thread_artifacts(&hub.index, thread)
+            meh_client::artifact_store::thread_artifacts(&hub.index, thread)
                 .into_iter()
                 .cloned()
-                .collect();
-            (items, space)
+                .collect()
         };
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1014,12 +1005,11 @@ impl Shell {
                         !seen.contains(&summary.id)
                             && summary.latest_version == 1
                             && summary.created_at_ms >= min_created_ms
-                            && match summary.scope {
-                                meh_proto::artifact::ArtifactScope::Thread(t) => t == thread,
-                                meh_proto::artifact::ArtifactScope::Space(s) => space == Some(s),
-                                meh_proto::artifact::ArtifactScope::Project(_)
-                                | meh_proto::artifact::ArtifactScope::Global => false,
-                            }
+                            && meh_link::api::artifacts::same_artifact_family(
+                                &self.hub.read(cx).index,
+                                summary.owner,
+                                thread,
+                            )
                     })
                     .collect();
                 *seen = current_ids;
@@ -2293,35 +2283,21 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(summary) = self.hub.read(cx).index.artifacts.get(&artifact).cloned() else {
-            return;
+        let (summary, owner) = {
+            let index = &self.hub.read(cx).index;
+            let Some(summary) = index.artifacts.get(&artifact).cloned() else {
+                return;
+            };
+            let owner = meh_link::api::artifacts::root_of(index, summary.owner);
+            if meh_link::api::artifacts::owner_target(index, owner).is_none()
+                || !index.threads.contains_key(&owner)
+            {
+                return;
+            }
+            (summary, owner)
         };
-        match summary.scope {
-            meh_proto::artifact::ArtifactScope::Thread(thread) => {
-                if self.hub.read(cx).index.threads.contains_key(&thread) {
-                    let tab = meh_client::tabs::Tab::artifact(&summary);
-                    self.go_and_open(thread, tab, false, window, cx);
-                }
-            }
-            meh_proto::artifact::ArtifactScope::Space(space) => {
-                let space_thread = self
-                    .hub
-                    .read(cx)
-                    .index
-                    .spaces
-                    .get(&space)
-                    .filter(|s| !s.deleting)
-                    .map(|s| s.thread_id);
-                if let Some(thread) = space_thread
-                    && self.hub.read(cx).index.threads.contains_key(&thread)
-                {
-                    let tab = meh_client::tabs::Tab::artifact(&summary);
-                    self.go_and_open(thread, tab, false, window, cx);
-                }
-            }
-            meh_proto::artifact::ArtifactScope::Project(_)
-            | meh_proto::artifact::ArtifactScope::Global => {}
-        }
+        let tab = meh_client::tabs::Tab::artifact(&summary);
+        self.go_and_open(owner, tab, false, window, cx);
     }
 
     pub(crate) fn render_standalone_artifact_top_actions(
@@ -2332,34 +2308,14 @@ impl Shell {
         let (title, open_parent_meta) = {
             let index = &self.hub.read(cx).index;
             let summary = index.artifacts.get(&artifact)?;
-            let parent = match summary.scope {
-                meh_proto::artifact::ArtifactScope::Space(space_id) => index
-                    .spaces
-                    .get(&space_id)
-                    .filter(|s| !s.deleting && index.threads.contains_key(&s.thread_id))
-                    .map(|s| {
-                        let name = if s.name.is_empty() {
-                            "Space".to_owned()
-                        } else {
-                            s.name.clone()
-                        };
-                        let tip = format!("Open in {name}");
-                        (name, tip)
-                    }),
-                meh_proto::artifact::ArtifactScope::Thread(thread_id) => {
-                    index.threads.get(&thread_id).map(|l| {
-                        let name = if l.summary.title.is_empty() {
-                            "Thread".to_owned()
-                        } else {
-                            l.summary.title.clone()
-                        };
-                        let tip = format!("Open in {name}");
-                        (name, tip)
-                    })
-                }
-                meh_proto::artifact::ArtifactScope::Project(_)
-                | meh_proto::artifact::ArtifactScope::Global => None,
-            };
+            let owner = meh_link::api::artifacts::root_of(index, summary.owner);
+            let parent = (meh_link::api::artifacts::owner_target(index, owner).is_some()
+                && index.threads.contains_key(&owner))
+            .then(|| {
+                let name = meh_client::artifact_store::owner_display_name(index, owner);
+                let tip = format!("Open in {name}");
+                (name, tip)
+            });
             (summary.name.clone(), parent)
         };
         let look = look(cx);

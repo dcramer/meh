@@ -40,7 +40,8 @@ data class ToastItem(
     val kind: String,
     val icon: String,
     val what: String,
-    val more: String?
+    val more: String?,
+    val action: String?
 ) {
     val spoken: String
         get() = if (!more.isNullOrEmpty()) "$what. $more" else what
@@ -51,7 +52,8 @@ data class ToastItem(
             kind = json.str("kind"),
             icon = json.str("icon"),
             what = json.str("what"),
-            more = if (json.isNull("more")) null else json.str("more").ifEmpty { null }
+            more = if (json.isNull("more")) null else json.str("more").ifEmpty { null },
+            action = if (json.isNull("action")) null else json.str("action").ifEmpty { null }
         )
     }
 }
@@ -120,7 +122,12 @@ fun ToastOverlay(
             visibleToasts.forEach { toast ->
                 key(toast.id) {
                     val isNew = remember(toast.id) { gateway.announcedToasts.add(toast.id) }
-                    ToastCard(toast, announce = isNew) { gateway.closeToast(toast.id) }
+                    ToastCard(
+                        toast = toast,
+                        announce = isNew,
+                        dismiss = { gateway.closeToast(toast.id) },
+                        runAction = { gateway.runToastAction(toast.id) }
+                    )
                 }
             }
         }
@@ -190,7 +197,12 @@ private fun SavingSummaryCard(savings: List<JSONObject>, expand: () -> Unit) {
 }
 
 @Composable
-private fun ToastCard(toast: ToastItem, announce: Boolean, dismiss: () -> Unit) {
+private fun ToastCard(
+    toast: ToastItem,
+    announce: Boolean,
+    dismiss: () -> Unit,
+    runAction: () -> Unit
+) {
     val look = LocalLook.current
     val still = LocalStill.current
     val density = LocalDensity.current
@@ -246,6 +258,22 @@ private fun ToastCard(toast: ToastItem, announce: Boolean, dismiss: () -> Unit) 
             Text(toast.what, style = Type.sans(Size.control, FontWeight.SemiBold), color = look.ink)
             toast.more?.let { more ->
                 Text(more, style = Type.control, color = look.toastQuiet)
+            }
+        }
+        toast.action?.let { actionLabel ->
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(Rounded.control))
+                    .background(look.toastRaise)
+                    .press(action = runAction)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    actionLabel,
+                    style = Type.sans(Size.control, FontWeight.SemiBold),
+                    color = look.ink
+                )
             }
         }
         if (toast.kind == "failed") {

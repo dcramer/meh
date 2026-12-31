@@ -9,11 +9,10 @@ use std::collections::BTreeMap;
 
 pub const TOOL_NAME: &str = "artifact_create";
 
-const DESCRIPTION: &str = "Create a new interactive Artifact stored on the gateway. Provide \
-exactly one source: `html` (single-file shorthand for index.html), `files` (inline map of \
-relative path to UTF-8 text including index.html), or `source_path` (a workspace file or folder \
-to snapshot). Optionally seed `initial_state` (JSON object) and scope (`thread`, `project`, \
-`space`, or `global`).";
+const DESCRIPTION: &str = "Create a new interactive Artifact owned by this thread (or its \
+root Space/thread family). Provide exactly one source: `html` (single-file shorthand for \
+index.html), `files` (inline map of relative path to UTF-8 text including index.html), or \
+`source_path` (a workspace file or folder to snapshot). Optionally seed `initial_state` (JSON object).";
 
 pub fn definition(meta: Option<Map<String, Value>>) -> Value {
     let schema = json!({
@@ -38,16 +37,6 @@ pub fn definition(meta: Option<Map<String, Value>>) -> Value {
             "source_path": {
                 "type": "string",
                 "description": "Workspace file or directory path to snapshot into the artifact bundle (mutually exclusive with html and files)",
-            },
-            "scope": {
-                "type": "string",
-                "enum": ["thread", "project", "space", "global"],
-                "default": "thread",
-                "description": "Where the artifact lives (default: current thread)",
-            },
-            "scope_id": {
-                "type": "string",
-                "description": "Optional explicit thread, project, or space ID/name for scope",
             },
             "icon": {
                 "type": "string",
@@ -89,8 +78,6 @@ struct CreateInput {
     html: Option<String>,
     files: Option<BTreeMap<String, String>>,
     source_path: Option<String>,
-    scope: Option<String>,
-    scope_id: Option<String>,
     icon: Option<String>,
     initial_state: Option<Value>,
     idempotency_key: Option<String>,
@@ -119,7 +106,6 @@ pub(crate) async fn execute(
     if sources != 1 {
         return Err("provide exactly one of html, files, or source_path".to_owned());
     }
-    let scope = host.resolve_scope(input.scope.as_deref(), input.scope_id.as_deref())?;
     let files: BTreeMap<String, Bytes> = if let Some(html) = input.html {
         if html.trim().is_empty() {
             return Err("html cannot be empty".to_owned());
@@ -155,7 +141,9 @@ pub(crate) async fn execute(
         .or_else(|| host.call_id().map(str::to_owned));
     let req = CreateArtifactRequest {
         thread: host.thread(),
-        scope,
+        legacy_scope: Some(meh_proto::artifact::LegacyArtifactScope::Thread(
+            host.thread(),
+        )),
         kind: ArtifactKind::Widget,
         name,
         icon: input
@@ -170,7 +158,7 @@ pub(crate) async fn execute(
     let body = serde_json::to_string_pretty(&json!({
         "id": reply.summary.id,
         "name": reply.summary.name,
-        "scope": reply.summary.scope,
+        "owner": reply.summary.owner,
         "icon": reply.summary.icon,
         "latest_version": reply.summary.latest_version,
         "state_rev": reply.summary.state_rev,

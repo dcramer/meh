@@ -31,9 +31,7 @@ use meh_link::api::{
     views::{GetArtifactGlances, Inside},
 };
 use meh_proto::{
-    artifact::{
-        ArtifactDiagnostic, ArtifactScope, ArtifactSummary, ArtifactVersion, StateMutationOutcome,
-    },
+    artifact::{ArtifactDiagnostic, ArtifactSummary, ArtifactVersion, StateMutationOutcome},
     id::{ArtifactId, DeviceId, ThreadId},
     ui::Tone,
 };
@@ -89,7 +87,7 @@ struct ArtifactCardView {
     last_palette: Option<meh_client::theme::ThemePalette>,
     last_pushed_state_gen: Option<u64>,
     last_pushed_topics_gen: Option<u64>,
-    last_pushed_meta: Option<(String, Option<String>, ArtifactScope, bool)>,
+    last_pushed_meta: Option<(String, Option<String>, ThreadId, u64, bool)>,
     drain_retries: u32,
     subscription: Option<(DeviceId, u64)>,
     frame_id: String,
@@ -163,10 +161,17 @@ impl ArtifactCardView {
                 let meta = (
                     summary.name.clone(),
                     summary.icon.clone(),
-                    summary.scope,
+                    summary.owner,
+                    summary.ownership_generation,
                     summary.is_sandboxed,
                 );
+                let owner_changed = this.last_pushed_meta.as_ref().is_some_and(|prev| {
+                    prev.2 != summary.owner || prev.3 != summary.ownership_generation
+                });
                 let meta_changed = this.last_pushed_meta.as_ref() != Some(&meta);
+                if owner_changed {
+                    this.clear_active_eval_for_reload("artifact moved", cx);
+                }
                 if this
                     .loaded_version
                     .is_some_and(|v| v != summary.latest_version)
@@ -1090,7 +1095,8 @@ impl ArtifactCardView {
                         this.last_pushed_meta = Some((
                             reply.summary.name.clone(),
                             reply.summary.icon.clone(),
-                            reply.summary.scope,
+                            reply.summary.owner,
+                            reply.summary.ownership_generation,
                             reply.summary.is_sandboxed,
                         ));
                         this.hub.update(cx, |hub, _| {
@@ -1223,7 +1229,8 @@ impl ArtifactCardView {
         self.last_pushed_meta = Some((
             input.summary.name.clone(),
             input.summary.icon.clone(),
-            input.summary.scope,
+            input.summary.owner,
+            input.summary.ownership_generation,
             input.summary.is_sandboxed,
         ));
         self.view
@@ -1665,11 +1672,7 @@ impl ArtifactCardView {
                 let target_thread = self.thread.or_else(|| {
                     let hub = self.hub.read(cx);
                     let summary = hub.index.artifacts.get(&self.artifact)?;
-                    let candidate = match summary.scope {
-                        ArtifactScope::Thread(t) => Some(t),
-                        ArtifactScope::Space(s) => hub.index.spaces.get(&s).map(|sp| sp.thread_id),
-                        ArtifactScope::Project(_) | ArtifactScope::Global => None,
-                    }?;
+                    let candidate = meh_link::api::artifacts::root_of(&hub.index, summary.owner);
                     hub.index
                         .threads
                         .contains_key(&candidate)

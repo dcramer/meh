@@ -507,7 +507,7 @@ fn follow_news_translates_every_chat_event_for_an_older_app() {
 #[tokio::test]
 async fn an_older_app_without_artifacts_capability_sees_none() {
     use meh_link::{api::artifacts::CreateArtifactRequest, pairing::Bytes};
-    use meh_proto::artifact::{ArtifactKind, ArtifactScope, INDEX_HTML};
+    use meh_proto::artifact::{ArtifactKind, INDEX_HTML};
     use std::collections::BTreeMap;
 
     let bench = Bench::new();
@@ -538,7 +538,7 @@ async fn an_older_app_without_artifacts_capability_sees_none() {
         &CreateArtifactRequest {
             thread,
             kind: ArtifactKind::Widget,
-            scope: ArtifactScope::Thread(thread),
+            legacy_scope: None,
             name: "Board".into(),
             icon: None,
             files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>Hi</h1>".to_vec()))]),
@@ -855,15 +855,9 @@ async fn an_older_app_without_automations_capability_sees_none_on_index_or_strea
 }
 
 #[tokio::test]
-async fn an_older_app_without_global_artifacts_capability_sees_global_omitted_and_removed_on_promote()
- {
-    use meh_link::{
-        api::artifacts::{
-            CreateArtifactRequest, ManageArtifactAction, WorkerManageArtifactRequest,
-        },
-        pairing::Bytes,
-    };
-    use meh_proto::artifact::{ArtifactKind, ArtifactScope, INDEX_HTML};
+async fn thread_owned_artifacts_remain_visible_to_older_apps_with_wire_scope_compat() {
+    use meh_link::{api::artifacts::CreateArtifactRequest, pairing::Bytes};
+    use meh_proto::artifact::{ArtifactKind, INDEX_HTML};
     use std::collections::BTreeMap;
 
     let bench = Bench::new();
@@ -900,7 +894,7 @@ async fn an_older_app_without_global_artifacts_capability_sees_global_omitted_an
         &CreateArtifactRequest {
             thread,
             kind: ArtifactKind::Widget,
-            scope: ArtifactScope::Thread(thread),
+            legacy_scope: None,
             name: "Shared Board".into(),
             icon: None,
             files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>Hi</h1>".to_vec()))]),
@@ -911,20 +905,6 @@ async fn an_older_app_without_global_artifacts_capability_sees_global_omitted_an
     )
     .unwrap();
     let id = created.summary.id;
-
-    let promoted = crate::components::artifacts::manage_for_worker(
-        &bench.gateway,
-        &WorkerManageArtifactRequest {
-            thread,
-            artifact: id,
-            action: ManageArtifactAction::Promote {
-                target: ArtifactScope::Global,
-            },
-        },
-        |_| Ok(()),
-    )
-    .unwrap();
-    assert_eq!(promoted.scope, ArtifactScope::Global);
 
     let old_index = get_index(
         bench.gateway.clone(),
@@ -937,33 +917,16 @@ async fn an_older_app_without_global_artifacts_capability_sees_global_omitted_an
     )
     .await
     .unwrap();
-    assert!(!old_index.artifacts.contains_key(&id));
+    assert!(old_index.artifacts.contains_key(&id));
+    let wire = serde_json::to_value(&old_index.artifacts[&id]).unwrap();
+    assert_eq!(wire["scope"]["kind"], "thread");
+    assert_eq!(wire["scope"]["id"], thread.to_string());
+    assert_eq!(wire["owner"], thread.to_string());
 
     let new_index = get_index(bench.gateway.clone(), caller(), GetIndex::OURS)
         .await
         .unwrap();
     assert!(new_index.artifacts.contains_key(&id));
-
-    let news = News::Artifact {
-        artifact: id,
-        summary: Some(Box::new(promoted)),
-    };
-    let rewritten = as_asked(
-        &bench.gateway,
-        news,
-        FollowNews {
-            knows_artifacts: true,
-            knows_global_artifacts: false,
-            ..FollowNews::OURS
-        },
-    );
-    assert!(matches!(
-        rewritten,
-        News::Artifact {
-            artifact,
-            summary: None
-        } if artifact == id
-    ));
 }
 
 #[tokio::test]

@@ -1,13 +1,20 @@
-use meh_link::api::{
-    Index,
-    artifacts::{ArtifactEvent, ReadArtifactReply},
+use meh_link::{
+    api::{
+        Index,
+        artifacts::{
+            ArtifactEvent, ReadArtifactReply, owner_target, root_of, same_artifact_family,
+            space_for_owner,
+        },
+    },
+    placement,
 };
 use meh_proto::{
     artifact::{
-        ArtifactDiagnostic, ArtifactScope, ArtifactSummary, ArtifactVersion, StateMutation,
-        StateMutationOutcome, StateOp, apply_state_ops,
+        ArtifactDiagnostic, ArtifactSummary, ArtifactVersion, StateMutation, StateMutationOutcome,
+        StateOp, apply_state_ops,
     },
-    id::{ArtifactId, DeviceId, ThreadId},
+    id::{ArtifactId, DeviceId, SpaceId, ThreadId},
+    thread::ThreadTarget,
     ui::artifact::MAX_ARTIFACT_OPS_PER_MUTATION,
 };
 use serde::{Deserialize, Serialize};
@@ -128,47 +135,19 @@ pub fn thread_artifacts_filtered(
     thread: ThreadId,
     include_archived: bool,
 ) -> Vec<&ArtifactSummary> {
-    let scopes = meh_link::api::artifacts::thread_artifact_scopes(index, thread);
-    let mut rows: Vec<(u8, &ArtifactSummary)> = index
-        .artifacts
-        .values()
-        .filter(|summary| {
-            (include_archived || summary.archived_at_ms.is_none())
-                && scopes.contains(&summary.scope)
-        })
-        .map(|summary| {
-            let rank = match summary.scope {
-                ArtifactScope::Thread(id) if id == thread => 0,
-                ArtifactScope::Space(_) => 1,
-                ArtifactScope::Project(_) => 2,
-                ArtifactScope::Thread(_) => 3,
-                ArtifactScope::Global => 4,
-            };
-            (rank, summary)
-        })
-        .collect();
-    rows.sort_by(|(ra, a), (rb, b)| {
-        ra.cmp(rb)
-            .then_with(|| a.archived_at_ms.is_some().cmp(&b.archived_at_ms.is_some()))
-            .then_with(|| b.updated_at_ms.cmp(&a.updated_at_ms))
-            .then_with(|| a.id.cmp(&b.id))
-    });
-    rows.into_iter().map(|(_, s)| s).collect()
-}
-
-pub fn global_artifacts(index: &Index, include_archived: bool) -> Vec<&ArtifactSummary> {
     let mut rows: Vec<&ArtifactSummary> = index
         .artifacts
         .values()
         .filter(|summary| {
-            summary.scope == ArtifactScope::Global
-                && (include_archived || summary.archived_at_ms.is_none())
+            (include_archived || summary.archived_at_ms.is_none())
+                && same_artifact_family(index, summary.owner, thread)
         })
         .collect();
     rows.sort_by(|a, b| {
-        a.name
-            .to_lowercase()
-            .cmp(&b.name.to_lowercase())
+        a.archived_at_ms
+            .is_some()
+            .cmp(&b.archived_at_ms.is_some())
+            .then_with(|| b.updated_at_ms.cmp(&a.updated_at_ms))
             .then_with(|| a.id.cmp(&b.id))
     });
     rows
@@ -176,163 +155,179 @@ pub fn global_artifacts(index: &Index, include_archived: bool) -> Vec<&ArtifactS
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MoveArtifactTarget {
-    pub target: ArtifactScope,
+    pub thread: ThreadId,
     pub name: String,
     pub icon: &'static str,
+    pub is_space: bool,
 }
 
 impl MoveArtifactTarget {
     pub fn move_label(&self) -> String {
         format!("Move to {}", self.name)
     }
-
-    pub fn pin_label(&self) -> String {
-        format!("Move to {} & pin", self.name)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PinPromoteOption {
-    pub label: String,
-    pub target: ArtifactScope,
 }
 
 pub fn move_targets(index: &Index, summary: &ArtifactSummary) -> Vec<MoveArtifactTarget> {
     if summary.archived_at_ms.is_some() {
         return Vec::new();
     }
-    move_targets_unfiltered(index, summary)
+    let excluding: BTreeSet<ThreadId> = [summary.owner, root_of(index, summary.owner)]
+        .into_iter()
+        .collect();
+    move_targets_for_artifacts(index, std::slice::from_ref(summary), &excluding)
 }
 
-fn move_targets_unfiltered(index: &Index, summary: &ArtifactSummary) -> Vec<MoveArtifactTarget> {
-    let mut out = Vec::new();
-    if let ArtifactScope::Thread(thread) = summary.scope
-        && let Some(listed) = index.threads.get(&thread)
-    {
-        let mut space = listed
-            .automation
-            .and_then(|auto| auto.owner.space())
-            .filter(|id| index.spaces.get(id).is_some_and(|s| !s.deleting));
-        if space.is_none() {
-            let parent = |id| index.threads.get(&id)?.summary.parent;
-            for ancestor in meh_link::api::ancestors(thread, parent) {
-                if let Some(id) = index
-                    .threads
-                    .get(&ancestor)
-                    .and_then(|anc| anc.target.space())
-                    .filter(|id| index.spaces.get(id).is_some_and(|s| !s.deleting))
-                {
-                    space = Some(id);
-                    break;
-                }
-            }
+pub fn can_undo_move(
+    index: &Index,
+    previous_owner: ThreadId,
+    was_sandboxed: bool,
+    now_sandboxed: bool,
+) -> bool {
+    if !was_sandboxed && now_sandboxed {
+        return false;
+    }
+    meh_link::api::artifacts::is_eligible_move_root(index, previous_owner)
+}
+
+pub fn move_targets_for_artifacts(
+    index: &Index,
+    affected: &[ArtifactSummary],
+    excluding: &BTreeSet<ThreadId>,
+) -> Vec<MoveArtifactTarget> {
+    if affected.is_empty() {
+        return Vec::new();
+    }
+    let mut from_targets = Vec::with_capacity(affected.len());
+    for summary in affected {
+        let Some(target) = owner_target(index, root_of(index, summary.owner)) else {
+            return Vec::new();
+        };
+        from_targets.push(target);
+    }
+    let matches_all_groups = |cand: ThreadTarget| {
+        from_targets
+            .iter()
+            .all(|&from| placement::shares_a_group(&index.state, from, cand))
+    };
+
+    let mut spaces: Vec<(String, MoveArtifactTarget)> = Vec::new();
+    for (&space_id, space) in &index.spaces {
+        if space.deleting || excluding.contains(&space.thread_id) {
+            continue;
         }
-        if let Some(space_id) = space {
-            let name = index
-                .spaces
-                .get(&space_id)
-                .map(|s| s.name.as_str())
-                .filter(|n| !n.is_empty())
-                .unwrap_or("Space")
-                .to_owned();
-            out.push(MoveArtifactTarget {
-                target: ArtifactScope::Space(space_id),
+        if index
+            .threads
+            .get(&space.thread_id)
+            .is_some_and(|listed| listed.summary.archived.is_some() || listed.summary.has_expired())
+        {
+            continue;
+        }
+        let cand_target = ThreadTarget::Space(space_id);
+        if !crate::spaces::is_shown(index, cand_target) || !matches_all_groups(cand_target) {
+            continue;
+        }
+        let name = if space.name.trim().is_empty() {
+            "Space".to_owned()
+        } else {
+            space.name.clone()
+        };
+        spaces.push((
+            name.to_lowercase(),
+            MoveArtifactTarget {
+                thread: space.thread_id,
                 name,
                 icon: crate::icons::SPACE,
-            });
-        } else if let Some(project_id) = listed
-            .target
-            .project()
-            .filter(|id| index.state.projects.contains_key(id))
+                is_space: true,
+            },
+        ));
+    }
+    spaces.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.thread.cmp(&b.1.thread)));
+
+    let mut threads: Vec<(u64, MoveArtifactTarget)> = Vec::new();
+    for (&thread_id, listed) in &index.threads {
+        if excluding.contains(&thread_id)
+            || listed.target.space().is_some()
+            || listed.summary.parent.is_some()
+            || listed.summary.archived.is_some()
+            || listed.summary.has_expired()
+            || listed.is_hidden_automation()
         {
-            out.push(MoveArtifactTarget {
-                target: ArtifactScope::Project(project_id),
-                name: crate::project_name(index, project_id),
-                icon: crate::icons::PROJECT,
-            });
+            continue;
         }
+        if !matches_all_groups(listed.target) {
+            continue;
+        }
+        let name = {
+            let trimmed = listed.summary.title.trim();
+            if trimmed.is_empty() {
+                "Untitled".to_owned()
+            } else {
+                trimmed.to_owned()
+            }
+        };
+        let icon = match listed.target {
+            ThreadTarget::Project(_) => crate::icons::PROJECT,
+            ThreadTarget::Chat(_) => "message-square",
+            ThreadTarget::Space(_) => crate::icons::SPACE,
+        };
+        threads.push((
+            listed.summary.last_active_ms,
+            MoveArtifactTarget {
+                thread: thread_id,
+                name,
+                icon,
+                is_space: false,
+            },
+        ));
     }
-    if can_move_to_pages(index, summary) {
-        out.push(MoveArtifactTarget {
-            target: ArtifactScope::Global,
-            name: "Pages".to_owned(),
-            icon: "layout-grid",
-        });
-    }
+    threads.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.thread.cmp(&b.1.thread)));
+
+    let mut out = Vec::with_capacity(spaces.len() + threads.len());
+    out.extend(spaces.into_iter().map(|(_, t)| t));
+    out.extend(threads.into_iter().map(|(_, t)| t));
     out
 }
 
-pub fn pin_promote_options(index: &Index, summary: &ArtifactSummary) -> Vec<PinPromoteOption> {
-    if !matches!(summary.scope, ArtifactScope::Thread(_)) {
-        return Vec::new();
+pub fn owner_display_name(index: &Index, owner: ThreadId) -> String {
+    if let Some(space_id) = space_for_owner(index, owner)
+        && let Some(space) = index.spaces.get(&space_id)
+        && !space.name.trim().is_empty()
+    {
+        return space.name.clone();
     }
-    move_targets_unfiltered(index, summary)
-        .into_iter()
-        .map(|dest| PinPromoteOption {
-            label: dest.pin_label(),
-            target: dest.target,
+    if let Some(listed) = index.threads.get(&owner) {
+        let title = listed.summary.title.trim();
+        if !title.is_empty() {
+            return title.to_owned();
+        }
+    }
+    "thread".to_owned()
+}
+
+pub fn moved_toast(index: &Index, target: ThreadId) -> String {
+    format!("Moved to {}", owner_display_name(index, target))
+}
+
+pub fn affected_artifacts_for_deleting_set<'a>(
+    index: &'a Index,
+    deleting_threads: &BTreeSet<ThreadId>,
+) -> Vec<&'a ArtifactSummary> {
+    let mut out: Vec<&ArtifactSummary> = index
+        .artifacts
+        .values()
+        .filter(|summary| {
+            deleting_threads.contains(&summary.owner)
+                && deleting_threads.contains(&root_of(index, summary.owner))
         })
-        .collect()
+        .collect();
+    out.sort_by_key(|a| a.id);
+    out
 }
 
-pub fn moved_toast(index: &Index, target: ArtifactScope) -> String {
-    match target {
-        ArtifactScope::Global => "Moved to Pages".to_owned(),
-        ArtifactScope::Space(id) => {
-            let name = index
-                .spaces
-                .get(&id)
-                .map(|s| s.name.as_str())
-                .filter(|n| !n.is_empty())
-                .unwrap_or("Space");
-            format!("Moved to {name}")
-        }
-        ArtifactScope::Project(id) => format!("Moved to {}", crate::project_name(index, id)),
-        ArtifactScope::Thread(_) => "Updated artifact".to_owned(),
-    }
-}
-
-fn can_move_to_pages(index: &Index, summary: &ArtifactSummary) -> bool {
-    if summary.scope == ArtifactScope::Global || summary.is_sandboxed {
-        return false;
-    }
-    match summary.scope {
-        ArtifactScope::Global => false,
-        ArtifactScope::Thread(thread) => index.threads.get(&thread).is_some_and(|listed| {
-            !listed.summary.is_sandboxed
-                && index
-                    .state
-                    .group_of(listed.target)
-                    .and_then(Option::as_ref)
-                    .is_none()
-        }),
-        ArtifactScope::Space(space) => {
-            index.spaces.get(&space).is_some_and(|sp| !sp.deleting)
-                && index
-                    .state
-                    .group_of(meh_proto::thread::ThreadTarget::Space(space))
-                    .and_then(Option::as_ref)
-                    .is_none()
-        }
-        ArtifactScope::Project(project) => {
-            index.state.projects.contains_key(&project)
-                && index
-                    .state
-                    .group_of(meh_proto::thread::ThreadTarget::Project(project))
-                    .and_then(Option::as_ref)
-                    .is_none()
-        }
-    }
-}
-
-pub fn thread_owned_artifacts(index: &Index, root: ThreadId) -> (usize, usize) {
-    threads_owned_artifacts(index, [root])
-}
-
-pub fn threads_owned_artifacts(
+pub fn deleting_family_set(
     index: &Index,
     roots: impl IntoIterator<Item = ThreadId>,
-) -> (usize, usize) {
+) -> BTreeSet<ThreadId> {
     let mut family: BTreeSet<ThreadId> = roots.into_iter().collect();
     let mut changed = true;
     while changed {
@@ -346,22 +341,41 @@ pub fn threads_owned_artifacts(
             }
         }
     }
-    let mut total = 0usize;
-    let mut unkeepable = 0usize;
-    for summary in index.artifacts.values() {
-        let ArtifactScope::Thread(owner) = summary.scope else {
-            continue;
-        };
-        if !family.contains(&owner) {
-            continue;
-        }
-        total += 1;
-        let can_keep = !pin_promote_options(index, summary).is_empty();
-        if !can_keep {
-            unkeepable += 1;
+    family
+}
+
+pub fn affected_artifacts_for_threads(
+    index: &Index,
+    roots: impl IntoIterator<Item = ThreadId>,
+) -> (BTreeSet<ThreadId>, Vec<&ArtifactSummary>) {
+    let family = deleting_family_set(index, roots);
+    let affected = affected_artifacts_for_deleting_set(index, &family);
+    (family, affected)
+}
+
+pub fn affected_artifacts_for_space(
+    index: &Index,
+    space: SpaceId,
+    delete_children: bool,
+) -> (BTreeSet<ThreadId>, Vec<&ArtifactSummary>) {
+    let Some(summary) = index.spaces.get(&space) else {
+        return (BTreeSet::new(), Vec::new());
+    };
+    let mut deleting = if delete_children {
+        deleting_family_set(index, [summary.thread_id])
+    } else {
+        [summary.thread_id].into_iter().collect()
+    };
+    for (&tid, listed) in &index.threads {
+        if listed
+            .automation
+            .is_some_and(|a| !a.promoted && a.owner == ThreadTarget::Space(space))
+        {
+            deleting.insert(tid);
         }
     }
-    (total, unkeepable)
+    let affected = affected_artifacts_for_deleting_set(index, &deleting);
+    (deleting, affected)
 }
 
 pub fn export_artifact_html(
@@ -645,7 +659,8 @@ impl ArtifactStore {
         }
         existing.name.clone_from(&summary.name);
         existing.icon.clone_from(&summary.icon);
-        existing.scope = summary.scope;
+        existing.owner = summary.owner;
+        existing.ownership_generation = summary.ownership_generation;
         existing.archived_at_ms = summary.archived_at_ms;
         existing.updated_at_ms = summary.updated_at_ms;
         existing.is_sandboxed = summary.is_sandboxed;
@@ -1103,17 +1118,15 @@ fn blob_path(root: &Path, hash: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::{
-        artifact::{ArtifactKind, ArtifactScope},
-        id::ThreadId,
-    };
+    use meh_proto::{artifact::ArtifactKind, id::ThreadId};
     use meh_testing::TestDir;
 
     fn sample_summary(id: ArtifactId, rev: u64, version: u64) -> ArtifactSummary {
         ArtifactSummary {
             id,
             kind: ArtifactKind::Widget,
-            scope: ArtifactScope::Thread(ThreadId::made_at(1)),
+            owner: ThreadId::made_at(1),
+            ownership_generation: 0,
             name: "Map".into(),
             icon: None,
             latest_version: version,
@@ -1562,6 +1575,19 @@ mod tests {
         let space_thread = ThreadId::made_at(23);
         let space_subthread = ThreadId::made_at(24);
 
+        index
+            .state
+            .chats
+            .insert(chat, meh_link::shared::ChatRoom::default());
+        index.state.spaces.insert(
+            space,
+            meh_link::shared::SpaceRef {
+                name: "Meh Artifacts".into(),
+                thread_id: Some(space_thread),
+                group: None,
+                linked_projects: Default::default(),
+            },
+        );
         index.spaces.insert(
             space,
             meh_link::api::SpaceSummary {
@@ -1580,19 +1606,26 @@ mod tests {
             },
         );
 
-        let make_listed = |target: meh_proto::thread::ThreadTarget, sandboxed, parent| {
-            let mut summary = meh_testing::thread_summary("T", profile, 1);
-            summary.is_sandboxed = sandboxed;
-            summary.parent = parent;
-            meh_link::api::Listed::new(worker, target, summary)
-        };
+        let make_listed =
+            |title: &str, target: meh_proto::thread::ThreadTarget, sandboxed, parent| {
+                let mut summary = meh_testing::thread_summary(title, profile, 1);
+                summary.is_sandboxed = sandboxed;
+                summary.parent = parent;
+                meh_link::api::Listed::new(worker, target, summary)
+            };
         index.threads.insert(
             thread_proj,
-            make_listed(meh_proto::thread::ThreadTarget::Project(proj), false, None),
+            make_listed(
+                "Alpha thread",
+                meh_proto::thread::ThreadTarget::Project(proj),
+                false,
+                None,
+            ),
         );
         index.threads.insert(
             thread_grouped,
             make_listed(
+                "Work thread",
                 meh_proto::thread::ThreadTarget::Project(grouped_proj),
                 false,
                 None,
@@ -1600,15 +1633,26 @@ mod tests {
         );
         index.threads.insert(
             thread_sandboxed,
-            make_listed(meh_proto::thread::ThreadTarget::Chat(chat), true, None),
+            make_listed(
+                "Sandboxed chat",
+                meh_proto::thread::ThreadTarget::Chat(chat),
+                true,
+                None,
+            ),
         );
         index.threads.insert(
             space_thread,
-            make_listed(meh_proto::thread::ThreadTarget::Space(space), false, None),
+            make_listed(
+                "Meh Artifacts",
+                meh_proto::thread::ThreadTarget::Space(space),
+                false,
+                None,
+            ),
         );
         index.threads.insert(
             space_subthread,
             make_listed(
+                "Subthread",
                 meh_proto::thread::ThreadTarget::Project(proj),
                 false,
                 Some(space_thread),
@@ -1616,76 +1660,28 @@ mod tests {
         );
 
         let mut a1 = sample_summary(ArtifactId::made_at(31), 1, 1);
-        a1.scope = ArtifactScope::Thread(thread_proj);
+        a1.owner = thread_proj;
         let targets = move_targets(&index, &a1);
         assert_eq!(targets.len(), 2);
-        assert_eq!(targets[0].target, ArtifactScope::Project(proj));
-        assert_eq!(targets[0].name, "Alpha");
-        assert_eq!(targets[0].move_label(), "Move to Alpha");
-        assert_eq!(targets[1].target, ArtifactScope::Global);
-        assert_eq!(targets[1].name, "Pages");
-        assert_eq!(targets[1].move_label(), "Move to Pages");
-        let opts = pin_promote_options(&index, &a1);
-        assert_eq!(opts.len(), 2);
-        assert_eq!(opts[0].label, "Move to Alpha & pin");
-        assert_eq!(opts[1].label, "Move to Pages & pin");
-
-        let mut a_sub = sample_summary(ArtifactId::made_at(34), 1, 1);
-        a_sub.scope = ArtifactScope::Thread(space_subthread);
-        let sub_targets = move_targets(&index, &a_sub);
-        assert_eq!(sub_targets.len(), 2);
-        assert_eq!(sub_targets[0].target, ArtifactScope::Space(space));
-        assert_eq!(sub_targets[0].name, "Meh Artifacts");
-        assert_eq!(sub_targets[1].target, ArtifactScope::Global);
-        assert_eq!(sub_targets[1].name, "Pages");
+        assert_eq!(targets[0].thread, space_thread);
+        assert_eq!(targets[0].name, "Meh Artifacts");
+        assert_eq!(targets[0].move_label(), "Move to Meh Artifacts");
+        assert_eq!(targets[1].thread, thread_sandboxed);
 
         let mut a2 = sample_summary(ArtifactId::made_at(32), 1, 1);
-        a2.scope = ArtifactScope::Thread(thread_grouped);
-        let grouped_targets = move_targets(&index, &a2);
-        assert_eq!(grouped_targets.len(), 1);
-        assert_eq!(
-            grouped_targets[0].target,
-            ArtifactScope::Project(grouped_proj)
-        );
-        let opts_grouped = pin_promote_options(&index, &a2);
-        assert_eq!(opts_grouped.len(), 1);
-        assert_eq!(opts_grouped[0].label, "Move to Work & pin");
-
-        let mut a3 = sample_summary(ArtifactId::made_at(33), 1, 1);
-        a3.scope = ArtifactScope::Thread(thread_sandboxed);
-        assert!(move_targets(&index, &a3).is_empty());
-        assert!(pin_promote_options(&index, &a3).is_empty());
-
-        let mut a_space = sample_summary(ArtifactId::made_at(35), 1, 1);
-        a_space.scope = ArtifactScope::Space(space);
-        let space_targets = move_targets(&index, &a_space);
-        assert_eq!(space_targets.len(), 1);
-        assert_eq!(space_targets[0].target, ArtifactScope::Global);
-        assert_eq!(space_targets[0].move_label(), "Move to Pages");
-        assert!(pin_promote_options(&index, &a_space).is_empty());
+        a2.owner = thread_grouped;
+        assert!(move_targets(&index, &a2).is_empty());
 
         let mut a_archived = a1.clone();
         a_archived.archived_at_ms = Some(10);
         assert!(move_targets(&index, &a_archived).is_empty());
 
-        let mut a_global = sample_summary(ArtifactId::made_at(36), 1, 1);
-        a_global.scope = ArtifactScope::Global;
-        assert!(move_targets(&index, &a_global).is_empty());
-
-        assert_eq!(moved_toast(&index, ArtifactScope::Global), "Moved to Pages");
-        assert_eq!(
-            moved_toast(&index, ArtifactScope::Space(space)),
-            "Moved to Meh Artifacts"
-        );
-        assert_eq!(
-            moved_toast(&index, ArtifactScope::Project(proj)),
-            "Moved to Alpha"
-        );
+        assert_eq!(moved_toast(&index, space_thread), "Moved to Meh Artifacts");
+        assert_eq!(moved_toast(&index, thread_proj), "Moved to Alpha thread");
 
         index.artifacts.insert(a1.id, a1);
-        index.artifacts.insert(a3.id, a3);
-        assert_eq!(thread_owned_artifacts(&index, thread_proj), (1, 0));
-        assert_eq!(thread_owned_artifacts(&index, thread_sandboxed), (1, 1));
+        let (_, affected) = affected_artifacts_for_threads(&index, [thread_proj]);
+        assert_eq!(affected.len(), 1);
     }
 
     #[test]
@@ -1891,9 +1887,12 @@ mod tests {
             ),
         );
         let mut child_art = sample_summary(ArtifactId::made_at(50), 1, 1);
-        child_art.scope = ArtifactScope::Thread(child);
+        child_art.owner = child;
         index.artifacts.insert(child_art.id, child_art);
-        assert_eq!(threads_owned_artifacts(&index, [parent, child]), (1, 0));
+        let (_, affected) = affected_artifacts_for_threads(&index, [parent, child]);
+        assert_eq!(affected.len(), 1);
+        let (_, child_only) = affected_artifacts_for_threads(&index, [child]);
+        assert!(child_only.is_empty());
     }
 
     #[test]
@@ -1934,5 +1933,79 @@ mod tests {
         assert_eq!(entry.confirmed_version, 2);
         assert_eq!(entry.confirmed_rev, 5);
         store.unsubscribe(gw, art, sub);
+    }
+
+    #[test]
+    fn can_undo_move_and_move_targets_respect_root_sandbox_and_archived_space() {
+        let mut index = Index::default();
+        let worker = DeviceId::made_at(1);
+        let profile = meh_proto::id::ProfileId::made_at(2);
+        let proj = meh_proto::id::ProjectId::made_at(3);
+        let space = meh_proto::id::SpaceId::made_at(4);
+        let space_thread = ThreadId::made_at(10);
+        let root_thread = ThreadId::made_at(11);
+        let adopted_child = ThreadId::made_at(12);
+        let other_root = ThreadId::made_at(13);
+
+        index.state.projects.insert(proj, Default::default());
+        index.spaces.insert(
+            space,
+            meh_link::api::SpaceSummary {
+                thread_id: space_thread,
+                owner_device_id: worker,
+                name: "Archived Space".into(),
+                group: None,
+                icon: None,
+                linked_projects: Default::default(),
+                inputs_rev: 1,
+                has_begun: true,
+                unavailable: false,
+                deleting: false,
+                memory_hash: None,
+                files_rev: 0,
+            },
+        );
+        index.state.spaces = meh_link::api::spaces::refs(&index.spaces);
+
+        let mut archived_space_sum = meh_testing::thread_summary("Archived Space", profile, 1);
+        archived_space_sum.archived = Some(meh_proto::event::Archived::ByHand);
+        index.threads.insert(
+            space_thread,
+            meh_link::api::Listed::new(worker, space, archived_space_sum),
+        );
+        index.threads.insert(
+            root_thread,
+            meh_link::api::Listed::new(
+                worker,
+                proj,
+                meh_testing::thread_summary("Root", profile, 1),
+            ),
+        );
+        let mut child_sum = meh_testing::thread_summary("Child", profile, 1);
+        child_sum.parent = Some(root_thread);
+        index.threads.insert(
+            adopted_child,
+            meh_link::api::Listed::new(worker, proj, child_sum),
+        );
+        index.threads.insert(
+            other_root,
+            meh_link::api::Listed::new(
+                worker,
+                proj,
+                meh_testing::thread_summary("Other", profile, 1),
+            ),
+        );
+
+        let mut child_art = sample_summary(ArtifactId::made_at(90), 1, 1);
+        child_art.owner = adopted_child;
+        let targets = move_targets(&index, &child_art);
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].thread, other_root);
+
+        assert!(can_undo_move(&index, root_thread, false, false));
+        assert!(!can_undo_move(&index, root_thread, false, true));
+        assert!(can_undo_move(&index, root_thread, true, true));
+        assert!(!can_undo_move(&index, adopted_child, false, false));
+        assert!(!can_undo_move(&index, space_thread, false, false));
     }
 }

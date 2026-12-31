@@ -410,6 +410,7 @@ pub struct Dialog {
     extra_action: Option<(String, Then)>,
     removes: bool,
     pub option: Option<DialogOption>,
+    pub artifacts: Option<DialogArtifactDisposition>,
     pub button: String,
     pub then: Submit,
 }
@@ -433,6 +434,7 @@ impl Dialog {
             extra_action: None,
             removes: false,
             option: None,
+            artifacts: None,
             button: String::new(),
             then: Rc::new(|_, _, _, _| Answer::Done),
         }
@@ -471,11 +473,6 @@ impl DialogOption {
         Self { label, is_on }
     }
 
-    pub fn on(label: String) -> Self {
-        let is_on = Rc::new(Cell::new(true));
-        Self { label, is_on }
-    }
-
     pub fn is_on(&self) -> bool {
         self.is_on.get()
     }
@@ -508,6 +505,316 @@ impl DialogOption {
             .child(div().min_w_0().child(self.label.clone()))
             .on_click(move |event, window, cx| flip(event, window, cx))
             .into_any_element()
+    }
+}
+
+#[derive(Clone)]
+pub struct ArtifactDispositionSet {
+    pub expected: std::collections::BTreeSet<meh_proto::id::ArtifactId>,
+    pub targets: Vec<meh_client::artifact_store::MoveArtifactTarget>,
+}
+
+#[derive(Clone)]
+struct ArtifactDispositionState {
+    move_instead: bool,
+    selected_target: Option<ThreadId>,
+    picker_open: bool,
+}
+
+#[derive(Clone)]
+pub struct DialogArtifactDisposition {
+    base: ArtifactDispositionSet,
+    when_option_on: Option<ArtifactDispositionSet>,
+    state: Rc<std::cell::RefCell<ArtifactDispositionState>>,
+}
+
+impl DialogArtifactDisposition {
+    pub fn single(set: ArtifactDispositionSet) -> Self {
+        let selected_target = set.targets.first().map(|t| t.thread);
+        Self {
+            base: set,
+            when_option_on: None,
+            state: Rc::new(std::cell::RefCell::new(ArtifactDispositionState {
+                move_instead: false,
+                selected_target,
+                picker_open: false,
+            })),
+        }
+    }
+
+    pub fn for_space(
+        when_keeping_children: ArtifactDispositionSet,
+        when_deleting_children: ArtifactDispositionSet,
+    ) -> Self {
+        let selected_target = when_keeping_children
+            .targets
+            .first()
+            .or_else(|| when_deleting_children.targets.first())
+            .map(|t| t.thread);
+        Self {
+            base: when_keeping_children,
+            when_option_on: Some(when_deleting_children),
+            state: Rc::new(std::cell::RefCell::new(ArtifactDispositionState {
+                move_instead: false,
+                selected_target,
+                picker_open: false,
+            })),
+        }
+    }
+
+    fn active_set(&self, option_on: bool) -> &ArtifactDispositionSet {
+        if option_on && let Some(alt) = &self.when_option_on {
+            alt
+        } else {
+            &self.base
+        }
+    }
+
+    pub fn chosen(
+        &self,
+        option_on: bool,
+    ) -> Option<(
+        meh_link::api::artifacts::ArtifactDisposition,
+        std::collections::BTreeSet<meh_proto::id::ArtifactId>,
+    )> {
+        let set = self.active_set(option_on);
+        if set.expected.is_empty() {
+            return None;
+        }
+        let state = self.state.borrow();
+        let valid_target = state
+            .selected_target
+            .filter(|t| set.targets.iter().any(|cand| cand.thread == *t))
+            .or_else(|| set.targets.first().map(|t| t.thread));
+        let disposition = if state.move_instead
+            && let Some(target) = valid_target
+        {
+            meh_link::api::artifacts::ArtifactDisposition::Move { target }
+        } else {
+            meh_link::api::artifacts::ArtifactDisposition::Delete
+        };
+        Some((disposition, set.expected.clone()))
+    }
+
+    fn render(&self, option_on: bool, cx: &mut Context<Shell>) -> Option<AnyElement> {
+        let set = self.active_set(option_on);
+        let count = set.expected.len();
+        if count == 0 {
+            return None;
+        }
+        let look = look(cx);
+        let noun = if count == 1 { "artifact" } else { "artifacts" };
+        if set.targets.is_empty() {
+            return Some(
+                div()
+                    .pt(px(4.))
+                    .text_size(ui::text::CONTROL)
+                    .text_color(look.quiet)
+                    .child(format!(
+                        "{count} {noun} will also be deleted (no eligible thread in this group to move to)."
+                    ))
+                    .into_any_element(),
+            );
+        }
+        let state = self.state.borrow().clone();
+        let selected_target = state
+            .selected_target
+            .filter(|t| set.targets.iter().any(|cand| cand.thread == *t))
+            .or_else(|| set.targets.first().map(|t| t.thread));
+        let selected_info = selected_target
+            .and_then(|t| set.targets.iter().find(|cand| cand.thread == t))
+            .cloned();
+
+        let radio = |checked: bool| {
+            div()
+                .flex_none()
+                .size(px(14.))
+                .rounded_full()
+                .border_1()
+                .border_color(if checked { look.text } else { look.faint })
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(checked, |el| {
+                    el.child(div().size(px(6.)).rounded_full().bg(look.text))
+                })
+        };
+
+        let st_del = self.state.clone();
+        let delete_row = div()
+            .id("dialog-artifacts-delete")
+            .role(Role::Button)
+            .named(format!("Delete {count} {noun}"))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .py(px(4.))
+            .cursor_pointer()
+            .text_size(ui::text::CONTROL)
+            .text_color(look.text)
+            .child(radio(!state.move_instead))
+            .child(format!("Delete {count} {noun}"))
+            .on_click(cx.listener(move |_, _, _, cx| {
+                let mut s = st_del.borrow_mut();
+                s.move_instead = false;
+                s.picker_open = false;
+                cx.notify();
+            }));
+
+        let st_move = self.state.clone();
+        let first_tid = selected_target;
+        let move_row = div()
+            .id("dialog-artifacts-move")
+            .role(Role::Button)
+            .named(format!("Move {count} {noun} to"))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .py(px(4.))
+            .cursor_pointer()
+            .text_size(ui::text::CONTROL)
+            .text_color(look.text)
+            .child(radio(state.move_instead))
+            .child(format!("Move {count} {noun} to…"))
+            .on_click(cx.listener(move |_, _, _, cx| {
+                let mut s = st_move.borrow_mut();
+                s.move_instead = true;
+                if s.selected_target.is_none() {
+                    s.selected_target = first_tid;
+                }
+                cx.notify();
+            }));
+
+        let target_picker = state.move_instead.then(|| {
+            let st_toggle = self.state.clone();
+            let chosen_label = selected_info
+                .as_ref()
+                .map(|t| t.name.clone())
+                .unwrap_or_else(|| "Choose destination".to_owned());
+            let chosen_icon = selected_info
+                .as_ref()
+                .map(|t| t.icon)
+                .unwrap_or("message-square");
+            let picker_btn = div()
+                .id("dialog-artifacts-target")
+                .role(Role::Button)
+                .named(format!("Move destination: {chosen_label}"))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.))
+                .px(px(10.))
+                .h(px(32.))
+                .rounded(ui::corner::CONTROL)
+                .bg(look.raise_2)
+                .hover(move |s| s.bg(look.hover))
+                .cursor_pointer()
+                .text_size(ui::text::CONTROL)
+                .text_color(look.text)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(7.))
+                        .min_w_0()
+                        .child(
+                            ui::icon(chosen_icon)
+                                .size(px(13.))
+                                .text_color(look.quiet)
+                                .flex_none(),
+                        )
+                        .child(div().min_w_0().truncate().child(chosen_label)),
+                )
+                .child(
+                    ui::icon(if state.picker_open {
+                        "chevron-up"
+                    } else {
+                        "chevron-down"
+                    })
+                    .size(px(13.))
+                    .text_color(look.quiet)
+                    .flex_none(),
+                )
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    let mut s = st_toggle.borrow_mut();
+                    s.picker_open = !s.picker_open;
+                    cx.notify();
+                }));
+
+            let list = state.picker_open.then(|| {
+                div()
+                    .id("dialog-artifacts-target-list")
+                    .max_h(px(160.))
+                    .overflow_y_scroll()
+                    .rounded(ui::corner::CONTROL)
+                    .bg(look.raise)
+                    .p(px(4.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .children(set.targets.iter().enumerate().map(|(idx, cand)| {
+                        let tid = cand.thread;
+                        let is_picked = selected_target == Some(tid);
+                        let st_pick = self.state.clone();
+                        div()
+                            .id(SharedString::from(format!("dialog-art-dest-{idx}")))
+                            .role(Role::Button)
+                            .named(cand.name.clone())
+                            .flex()
+                            .items_center()
+                            .gap(px(7.))
+                            .h(px(28.))
+                            .px(px(8.))
+                            .rounded(ui::corner::SMALL)
+                            .cursor_pointer()
+                            .text_size(ui::text::CONTROL)
+                            .text_color(look.text)
+                            .when(is_picked, |el| el.bg(look.pick))
+                            .hover(move |s| s.bg(look.hover))
+                            .child(
+                                ui::icon(cand.icon)
+                                    .size(px(13.))
+                                    .text_color(look.quiet)
+                                    .flex_none(),
+                            )
+                            .child(div().flex_1().min_w_0().truncate().child(cand.name.clone()))
+                            .when(is_picked, |el| {
+                                el.child(
+                                    ui::icon("check")
+                                        .size(px(13.))
+                                        .text_color(look.text)
+                                        .flex_none(),
+                                )
+                            })
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                let mut s = st_pick.borrow_mut();
+                                s.selected_target = Some(tid);
+                                s.picker_open = false;
+                                cx.notify();
+                            }))
+                    }))
+            });
+
+            div()
+                .pl(px(22.))
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(picker_btn)
+                .children(list)
+        });
+
+        Some(
+            div()
+                .pt(px(4.))
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(delete_row)
+                .child(move_row)
+                .children(target_picker)
+                .into_any_element(),
+        )
     }
 }
 
@@ -970,6 +1277,12 @@ impl Shell {
     pub fn offer_option(&mut self, option: DialogOption) {
         if let Some(Overlay::Dialog(dialog)) = &mut self.over {
             dialog.option = Some(option);
+        }
+    }
+
+    pub fn offer_artifact_disposition(&mut self, disposition: DialogArtifactDisposition) {
+        if let Some(Overlay::Dialog(dialog)) = &mut self.over {
+            dialog.artifacts = Some(disposition);
         }
     }
 
@@ -2258,6 +2571,7 @@ impl Shell {
                 .as_ref()
                 .is_none_or(|review| review.connect_is_ready(self, cx));
         let is_permission_review = its.is_review() && connect_step.is_none();
+        let option_on = dialog.option.as_ref().is_some_and(DialogOption::is_on);
         let details = (!body.is_empty())
             .then(|| dialog::scrolls("details", px(10.), body, &dialog.scroll, cx));
         let field = dialog.field.as_ref().map(|field| {
@@ -2265,12 +2579,17 @@ impl Shell {
             ui_inspector::field(dialog.title.clone(), input).flex_none()
         });
         let option = dialog.option.as_ref().map(|option| option.render(cx));
+        let artifacts = dialog
+            .artifacts
+            .as_ref()
+            .and_then(|artifacts| artifacts.render(option_on, cx));
         let body = caution
             .map(IntoElement::into_any_element)
             .into_iter()
             .chain(details.map(IntoElement::into_any_element))
             .chain(field.map(IntoElement::into_any_element))
             .chain(option)
+            .chain(artifacts)
             .chain(confirmation_says(its, cx));
         let footer =
             {

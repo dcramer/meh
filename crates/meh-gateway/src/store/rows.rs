@@ -4,14 +4,14 @@ use super::super::{
     Elsewhere, Gateway,
     base::stored_values::{OnDecodeError, ValueKind},
     test_harness::{at_once, opened, project},
-    workflows::threads::delete_thread,
+    workflows::threads::delete_thread_with_artifacts,
 };
 use crate::now_ms;
 use What::*;
 use fixture::{Those, fill, put_builds};
 use meh_daemon_common::internet::Internet;
 use meh_link::{
-    api::{Scope, threads::DeleteThread},
+    api::{Scope, artifacts::ArtifactDisposition, threads::DeleteThreadWithArtifacts},
     keys::DeviceKey,
     shared::{
         State,
@@ -424,10 +424,20 @@ fn nothing_names_what_was_removed_except_for_a_reason() {
         match what {
             Thread => {
                 let caller = gateway.lets_in(gateway.id(), &[Scope::Admin]).unwrap();
-                let asked = DeleteThread {
+                let deleting_set = [gone.thread].into_iter().collect();
+                let expected_artifacts = crate::components::artifacts::affected_for_delete(
+                    &gateway.index(),
+                    &deleting_set,
+                )
+                .into_iter()
+                .map(|a| a.id)
+                .collect();
+                let asked = DeleteThreadWithArtifacts {
                     thread: gone.thread,
+                    disposition: ArtifactDisposition::Delete,
+                    expected_artifacts,
                 };
-                at_once(delete_thread(gateway.clone(), caller, asked)).unwrap();
+                at_once(delete_thread_with_artifacts(gateway.clone(), caller, asked)).unwrap();
             }
             Device | Project | Profile | Connector => gateway.set(removes).unwrap(),
         }
@@ -480,13 +490,23 @@ fn deleting_a_space_cleans_up_its_automations_and_runs() {
     let copy = office.copied();
     let gateway = copy.starts();
     let caller = gateway.lets_in(gateway.id(), &[Scope::Admin]).unwrap();
-    at_once(crate::workflows::spaces::delete_space(
+    let idx = gateway.index();
+    let space_thread = idx.spaces[&gone.space].thread_id;
+    let expected_artifacts = idx
+        .artifacts
+        .values()
+        .filter(|a| a.owner == gone.thread || a.owner == space_thread)
+        .map(|a| a.id)
+        .collect();
+    at_once(crate::workflows::spaces::delete_space_with_artifacts(
         gateway.clone(),
         caller,
-        meh_link::api::spaces::DeleteSpace {
+        meh_link::api::spaces::DeleteSpaceWithArtifacts {
             space: gone.space,
             delete_children: true,
             expected_children: None,
+            expected_artifacts,
+            disposition: ArtifactDisposition::Delete,
         },
     ))
     .unwrap();

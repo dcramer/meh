@@ -38,9 +38,9 @@ Needs a yes
   AddRepository
   ChangeSettings
   DeleteThread
-  DeleteThreadKeepingArtifacts
+  DeleteThreadWithArtifacts
   DeleteThreads
-  DeleteThreadsKeepingArtifacts
+  DeleteThreadsWithArtifacts
   DiscoverProjectIcon
   ExpireThreads
   InstallAgent
@@ -82,6 +82,7 @@ Yours alone
   DeleteAutomation
   DeleteSpace
   DeleteSpaceFile
+  DeleteSpaceWithArtifacts
   DismissAutomationFindings
   EndAgentSignIn
   EndDestination

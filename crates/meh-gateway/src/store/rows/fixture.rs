@@ -473,8 +473,8 @@ fn artifacts(db: &Connection, its: &Those) {
         json!({
             "id": artifact,
             "kind": "widget",
-            "scope_kind": "thread",
-            "scope_id": its.thread,
+            "owner_thread_id": its.thread,
+            "ownership_generation": 0,
             "name": "Board",
             "icon": "box",
             "latest_version": 1,

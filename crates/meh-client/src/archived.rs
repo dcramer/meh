@@ -6,8 +6,9 @@ use crate::{
 use meh_link::{
     api::{
         Index,
+        artifacts::ArtifactDisposition,
         threads::{
-            ArchivedThread, DeleteThreads, DeleteThreadsKeepingArtifacts, ExpireThreads, First,
+            ArchivedThread, DeleteThreads, DeleteThreadsWithArtifacts, ExpireThreads, First,
             LeftAlone, ListArchived, PutAwayAs,
         },
     },
@@ -144,10 +145,16 @@ impl Managed {
         }
     }
 
-    pub fn deletes_keeping_artifacts(&self) -> DeleteThreadsKeepingArtifacts {
-        DeleteThreadsKeepingArtifacts {
+    pub fn deletes_with_artifacts(
+        &self,
+        disposition: ArtifactDisposition,
+        expected_artifacts: BTreeSet<meh_proto::id::ArtifactId>,
+    ) -> DeleteThreadsWithArtifacts {
+        DeleteThreadsWithArtifacts {
             device: self.shows.device,
             archived_at_ms: self.as_they_were(),
+            disposition,
+            expected_artifacts,
         }
     }
 

@@ -360,7 +360,7 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
     };
     use meh_client_mock::Scenario;
     use meh_proto::{
-        artifact::{ArtifactKind, ArtifactScope, ArtifactSummary},
+        artifact::{ArtifactKind, ArtifactSummary},
         cards::Kind as CardKind,
         event::{ReplyTarget, ReplyTo},
         id::ArtifactId,
@@ -388,7 +388,8 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
             kind: ArtifactKind::Widget,
             name: "City Map".to_owned(),
             icon: Some("map".to_owned()),
-            scope: ArtifactScope::Thread(home_thread),
+            owner: home_thread,
+            ownership_generation: 0,
             latest_version: 1,
             state_rev: 0,
             state_schema_version: 1,
@@ -1079,13 +1080,14 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
             .unwrap();
         draws(2, window, cx).await;
 
-        let global_art = ArtifactId::made_at(43);
-        let global_summary = ArtifactSummary {
-            id: global_art,
+        let detached_art = ArtifactId::made_at(43);
+        let detached_summary = ArtifactSummary {
+            id: detached_art,
             kind: ArtifactKind::Widget,
-            name: "Global Dashboard".into(),
+            name: "Detached Dashboard".into(),
             icon: None,
-            scope: ArtifactScope::Global,
+            owner: ThreadId::made_at(999_999),
+            ownership_generation: 0,
             latest_version: 1,
             state_rev: 0,
             state_schema_version: 1,
@@ -1100,15 +1102,17 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
                 shell.update(cx, |shell, cx| {
                     shell.hub.update(cx, |hub, cx| {
                         hub.board.index.beneath(|index| {
-                            index.artifacts.insert(global_art, global_summary.clone());
+                            index
+                                .artifacts
+                                .insert(detached_art, detached_summary.clone());
                         });
                         hub.types(&Of::New, "Existing unrelated draft", cx);
                     });
                     let (tx, mut rx) = tokio::sync::oneshot::channel();
                     shell.handle_artifact_compose(
                         None,
-                        global_art,
-                        "Global Dashboard".into(),
+                        detached_art,
+                        "Detached Dashboard".into(),
                         meh_client::artifact_compose::ArtifactComposeAction::Send {
                             text: "Run report".into(),
                         },
@@ -1133,8 +1137,8 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
                     let (tx2, mut rx2) = tokio::sync::oneshot::channel();
                     shell.handle_artifact_compose(
                         None,
-                        global_art,
-                        "Global Dashboard".into(),
+                        detached_art,
+                        "Detached Dashboard".into(),
                         meh_client::artifact_compose::ArtifactComposeAction::Send {
                             text: "Run report".into(),
                         },
@@ -1156,7 +1160,7 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
                             .drafts()
                             .artifact_origin(&Of::New)
                             .map(|o| o.artifact),
-                        Some(global_art)
+                        Some(detached_art)
                     );
                     shell.hub.update(cx, |hub, cx| {
                         hub.board.set_artifact_origin(&Of::New, None);

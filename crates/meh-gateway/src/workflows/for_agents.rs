@@ -14,7 +14,7 @@ use crate::{
     Result, now_ms,
     shared::{access::is_for, legacy_chats},
 };
-use authorization::{accessible_scopes, may_ask, may_get, not_for_agents};
+use authorization::{may_ask, may_get, not_for_agents};
 use axum::body::Body;
 use meh_link::{
     api::{
@@ -184,10 +184,8 @@ pub async fn answers(agent: &AgentGateway, what: WorkerRequest) -> RpcResult {
             agent.mutate_artifact_state(&its.request, check)
         }),
         WorkerRequest::ListArtifacts(asked) => answer_now(asked, |its| {
-            let check = |index: &Index| {
-                authorization::may_list_artifacts(index, device, &its.request)?;
-                Ok(accessible_scopes(index, device, its.request.thread))
-            };
+            let check =
+                |index: &Index| authorization::may_list_artifacts(index, device, &its.request);
             agent.list_artifacts(&its.request, check)
         }),
         WorkerRequest::ManageArtifact(asked) => answer_now(asked, |its| {

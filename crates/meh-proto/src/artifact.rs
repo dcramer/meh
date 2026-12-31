@@ -1,5 +1,5 @@
 use crate::id::{ArtifactId, ProjectId, SpaceId, ThreadId};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
@@ -26,14 +26,14 @@ pub enum ArtifactKind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "id", rename_all = "snake_case")]
-pub enum ArtifactScope {
+pub enum LegacyArtifactScope {
     Thread(ThreadId),
     Space(SpaceId),
     Project(ProjectId),
     Global,
 }
 
-impl ArtifactScope {
+impl LegacyArtifactScope {
     pub fn kind_str(self) -> &'static str {
         match self {
             Self::Thread(_) => "thread",
@@ -82,25 +82,104 @@ pub struct ArtifactFileMeta {
 
 pub type ArtifactManifest = BTreeMap<String, ArtifactFileMeta>;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+fn is_zero(v: &u64) -> bool {
+    *v == 0
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArtifactSummary {
     pub id: ArtifactId,
     pub kind: ArtifactKind,
-    pub scope: ArtifactScope,
+    pub owner: ThreadId,
+    pub ownership_generation: u64,
     pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
     pub latest_version: u64,
     pub state_schema_version: u32,
     pub state_rev: u64,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_errors: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_sandboxed: bool,
     pub created_at_ms: u64,
     pub updated_at_ms: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archived_at_ms: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ArtifactSummaryWire {
+    id: ArtifactId,
+    kind: ArtifactKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    owner: Option<ThreadId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scope: Option<LegacyArtifactScope>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    ownership_generation: u64,
+    name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    icon: Option<String>,
+    latest_version: u64,
+    state_schema_version: u32,
+    state_rev: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    has_errors: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    is_sandboxed: bool,
+    created_at_ms: u64,
+    updated_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    archived_at_ms: Option<u64>,
+}
+
+impl Serialize for ArtifactSummary {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let wire = ArtifactSummaryWire {
+            id: self.id,
+            kind: self.kind,
+            owner: Some(self.owner),
+            scope: Some(LegacyArtifactScope::Thread(self.owner)),
+            ownership_generation: self.ownership_generation,
+            name: self.name.clone(),
+            icon: self.icon.clone(),
+            latest_version: self.latest_version,
+            state_schema_version: self.state_schema_version,
+            state_rev: self.state_rev,
+            has_errors: self.has_errors,
+            is_sandboxed: self.is_sandboxed,
+            created_at_ms: self.created_at_ms,
+            updated_at_ms: self.updated_at_ms,
+            archived_at_ms: self.archived_at_ms,
+        };
+        wire.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ArtifactSummary {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = ArtifactSummaryWire::deserialize(deserializer)?;
+        let owner = wire
+            .owner
+            .or(match wire.scope {
+                Some(LegacyArtifactScope::Thread(id)) => Some(id),
+                _ => None,
+            })
+            .ok_or_else(|| serde::de::Error::custom("artifact summary missing owner thread"))?;
+        Ok(Self {
+            id: wire.id,
+            kind: wire.kind,
+            owner,
+            ownership_generation: wire.ownership_generation,
+            name: wire.name,
+            icon: wire.icon,
+            latest_version: wire.latest_version,
+            state_schema_version: wire.state_schema_version,
+            state_rev: wire.state_rev,
+            has_errors: wire.has_errors,
+            is_sandboxed: wire.is_sandboxed,
+            created_at_ms: wire.created_at_ms,
+            updated_at_ms: wire.updated_at_ms,
+            archived_at_ms: wire.archived_at_ms,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -636,5 +715,64 @@ mod tests {
         assert!(!redacted.contains("secret-tok-123"), "{redacted}");
         assert!(!redacted.contains("x=1"), "{redacted}");
         assert!(redacted.contains("artifact:/src/app.js"), "{redacted}");
+    }
+
+    #[test]
+    fn artifact_summary_wire_shim_emits_scope_and_accepts_legacy_thread_scope() {
+        let owner = ThreadId::made_at(77);
+        let summary = ArtifactSummary {
+            id: ArtifactId::made_at(88),
+            kind: ArtifactKind::Widget,
+            owner,
+            ownership_generation: 2,
+            name: "Board".to_owned(),
+            icon: None,
+            latest_version: 1,
+            state_schema_version: 1,
+            state_rev: 0,
+            has_errors: false,
+            is_sandboxed: false,
+            created_at_ms: 100,
+            updated_at_ms: 200,
+            archived_at_ms: None,
+        };
+        let encoded = serde_json::to_value(&summary).unwrap();
+        assert_eq!(encoded["owner"], json!(owner.to_string()));
+        assert_eq!(
+            encoded["scope"],
+            json!({"kind": "thread", "id": owner.to_string()})
+        );
+        assert_eq!(encoded["ownership_generation"], json!(2));
+
+        let decoded: ArtifactSummary = serde_json::from_value(encoded).unwrap();
+        assert_eq!(decoded, summary);
+
+        let legacy = json!({
+            "id": summary.id,
+            "kind": "widget",
+            "scope": {"kind": "thread", "id": owner},
+            "name": "Board",
+            "latest_version": 1,
+            "state_schema_version": 1,
+            "state_rev": 0,
+            "created_at_ms": 100,
+            "updated_at_ms": 200
+        });
+        let from_legacy: ArtifactSummary = serde_json::from_value(legacy).unwrap();
+        assert_eq!(from_legacy.owner, owner);
+        assert_eq!(from_legacy.ownership_generation, 0);
+
+        let bad_global = json!({
+            "id": summary.id,
+            "kind": "widget",
+            "scope": {"kind": "global"},
+            "name": "Board",
+            "latest_version": 1,
+            "state_schema_version": 1,
+            "state_rev": 0,
+            "created_at_ms": 100,
+            "updated_at_ms": 200
+        });
+        assert!(serde_json::from_value::<ArtifactSummary>(bad_global).is_err());
     }
 }

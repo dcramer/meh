@@ -427,42 +427,33 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
                     let of_space = row.space.as_ref().map(|its| space_icon_json(&its.icon));
                     let project_icon =
                         of_space.unwrap_or_else(|| project_icon_json(&row.project_icon));
-                    let (space_id, artifacts, total_artifacts, artifacts_expanded) = match row
-                        .space
-                        .as_ref()
-                    {
-                        Some(space) => {
-                            let list: Vec<Value> = space
-                                .artifacts
-                                .iter()
-                                .map(|art| {
-                                    let pinned =
-                                        index.state.artifacts_pinned.get(&art.id) == Some(&true);
-                                    let can_pin = pinned
-                                        || index.artifacts.get(&art.id).is_some_and(|summary| {
-                                            summary.archived_at_ms.is_none()
-                                                && !matches!(
-                                                    summary.scope,
-                                                    meh_proto::artifact::ArtifactScope::Thread(_)
-                                                )
-                                        });
-                                    json!({
-                                        "id": art.id,
-                                        "name": art.name,
-                                        "icon": art.icon,
-                                        "has_errors": art.has_errors,
-                                        "pinned": pinned,
-                                        "can_pin": can_pin,
-                                    })
-                                })
-                                .collect();
-                            let is_active = showing.is_space_active(index, space.id, row.thread);
-                            let expanded = space.total_artifacts > 0
-                                && showing.is_space_expanded(space.id, is_active);
-                            (Some(space.id), list, space.total_artifacts, expanded)
-                        }
-                        None => (None, Vec::new(), 0, false),
-                    };
+                    let space_id = row.space.as_ref().map(|space| space.id);
+                    let is_space = space_id.is_some();
+                    let list: Vec<Value> = row
+                        .artifacts
+                        .iter()
+                        .map(|art| {
+                            let pinned = index.state.artifacts_pinned.get(&art.id) == Some(&true);
+                            let can_pin = pinned
+                                || index
+                                    .artifacts
+                                    .get(&art.id)
+                                    .is_some_and(|summary| summary.archived_at_ms.is_none());
+                            json!({
+                                "id": art.id,
+                                "name": art.name,
+                                "icon": art.icon,
+                                "has_errors": art.has_errors,
+                                "pinned": pinned,
+                                "can_pin": can_pin,
+                            })
+                        })
+                        .collect();
+                    let is_active = showing.is_thread_artifacts_active(index, row.thread);
+                    let artifacts_expanded = row.total_artifacts > 0
+                        && showing.is_artifacts_expanded(row.thread, is_space, is_active);
+                    let artifacts = list;
+                    let total_artifacts = row.total_artifacts;
                     json!({
                         "id": format!("row:{group}:{}", row.thread),
                         "thread": row.thread,
@@ -659,29 +650,13 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
     let pinned_artifacts: Vec<Value> = pinned_artifacts
         .into_iter()
         .map(|summary| {
-            let thread = match summary.scope {
-                meh_proto::artifact::ArtifactScope::Thread(t) if index.threads.contains_key(&t) => {
-                    Some(t)
-                }
-                _ => None,
-            };
+            let owner = meh_link::api::artifacts::root_of(index, summary.owner);
+            let thread = index.threads.contains_key(&owner).then_some(owner);
             json!({
                 "id": summary.id,
                 "name": summary.name,
                 "icon": summary.icon.as_deref().unwrap_or("layout-grid"),
                 "thread": thread,
-            })
-        })
-        .collect();
-    let global_artifacts: Vec<Value> = meh_client::artifact_store::global_artifacts(index, false)
-        .into_iter()
-        .map(|summary| {
-            json!({
-                "id": summary.id,
-                "name": summary.name,
-                "icon": summary.icon.as_deref().unwrap_or("layout-grid"),
-                "version": summary.latest_version,
-                "pinned": index.state.artifacts_pinned.get(&summary.id) == Some(&true),
             })
         })
         .collect();
@@ -714,7 +689,6 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
         "workers": index.workers.len(),
         "pages": pages,
         "pinned_artifacts": pinned_artifacts,
-        "global_artifacts": global_artifacts,
         "page_groups": page_groups,
         "unpinned_pages_unread": unpinned_pages_unread,
         "sections": sections,
@@ -1559,11 +1533,17 @@ mod tests {
 
         let space_art = meh_proto::id::ArtifactId::made_at(10);
         let thread_art = meh_proto::id::ArtifactId::made_at(11);
-        let mk = |id, name: &str, scope| meh_proto::artifact::ArtifactSummary {
+        let regular_thread = ThreadId::made_at(12);
+        index.threads.insert(
+            regular_thread,
+            thread(project, "Regular Thread", None, false),
+        );
+        let mk = |id, name: &str, owner| meh_proto::artifact::ArtifactSummary {
             id,
             name: name.into(),
             kind: meh_proto::artifact::ArtifactKind::Widget,
-            scope,
+            owner,
+            ownership_generation: 0,
             state_schema_version: 1,
             latest_version: 1,
             state_rev: 1,
@@ -1574,21 +1554,12 @@ mod tests {
             created_at_ms: 1,
             updated_at_ms: 1,
         };
-        index.artifacts.insert(
-            space_art,
-            mk(
-                space_art,
-                "Space Artifact",
-                meh_proto::artifact::ArtifactScope::Space(space),
-            ),
-        );
+        index
+            .artifacts
+            .insert(space_art, mk(space_art, "Space Artifact", space_thread));
         index.artifacts.insert(
             thread_art,
-            mk(
-                thread_art,
-                "Thread Artifact",
-                meh_proto::artifact::ArtifactScope::Thread(space_thread),
-            ),
+            mk(thread_art, "Thread Artifact", regular_thread),
         );
 
         let showing = sidebar::Showing::default();
@@ -1618,16 +1589,26 @@ mod tests {
             .iter()
             .find(|r| r["thread"] == space_thread.to_string())
             .expect("space row");
-        let artifacts = space_row["artifacts"].as_array().unwrap();
-        let space_entry = artifacts
+        let space_entry = space_row["artifacts"]
+            .as_array()
+            .unwrap()
             .iter()
             .find(|a| a["id"] == space_art.to_string())
-            .expect("space-scoped artifact");
-        let thread_entry = artifacts
+            .expect("space artifact");
+        assert_eq!(space_entry["can_pin"], true);
+
+        let regular_row = rows
+            .iter()
+            .find(|r| r["thread"] == regular_thread.to_string())
+            .expect("regular thread row");
+        assert_eq!(regular_row["total_artifacts"], 1);
+        assert_eq!(regular_row["artifacts_expanded"], false);
+        let thread_entry = regular_row["artifacts"]
+            .as_array()
+            .unwrap()
             .iter()
             .find(|a| a["id"] == thread_art.to_string())
-            .expect("thread-scoped artifact");
-        assert_eq!(space_entry["can_pin"], true);
-        assert_eq!(thread_entry["can_pin"], false);
+            .expect("regular thread artifact");
+        assert_eq!(thread_entry["can_pin"], true);
     }
 }

@@ -118,8 +118,8 @@ pub fn preview(index: &Index, place: Place, looking: &Looking, now: u64) -> Prev
             let facts = index.artifacts.get(&id).map(|summary| {
                 vec![
                     (
-                        "Scope",
-                        crate::artifact_mentions::scope_label(index, summary.scope),
+                        "Owner",
+                        crate::artifact_mentions::owner_label(index, summary.owner),
                     ),
                     ("Version", format!("v{}", summary.latest_version)),
                 ]

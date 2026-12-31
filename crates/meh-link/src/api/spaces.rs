@@ -1,4 +1,7 @@
-use super::endpoint::{Means, endpoint};
+use super::{
+    artifacts::ArtifactDisposition,
+    endpoint::{Means, endpoint},
+};
 use crate::{
     icons::Icon,
     pairing::Bytes,
@@ -11,7 +14,7 @@ use crate::{
 use meh_proto::{
     content::Block,
     event::ModelChoice,
-    id::{DeviceId, MessageId, ProfileId, ProjectId, SpaceId, ThreadId},
+    id::{ArtifactId, DeviceId, MessageId, ProfileId, ProjectId, SpaceId, ThreadId},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -233,6 +236,22 @@ pub struct DeleteSpace {
 }
 
 endpoint!(DeleteSpace: DELETE "/v2/spaces/{space}" (space), Admin => () {
+    const MOST: usize = MAX_DELETE_BODY;
+});
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeleteSpaceWithArtifacts {
+    pub space: SpaceId,
+    #[serde(default)]
+    pub delete_children: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_children: Option<BTreeSet<ThreadId>>,
+    pub disposition: ArtifactDisposition,
+    #[serde(default)]
+    pub expected_artifacts: BTreeSet<ArtifactId>,
+}
+
+endpoint!(DeleteSpaceWithArtifacts: POST "/v2/spaces/{space}/delete-with-artifacts" (space), Admin => () {
     const MOST: usize = MAX_DELETE_BODY;
 });
 

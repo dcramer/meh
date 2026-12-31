@@ -1,8 +1,6 @@
 use meh_link::{api::artifacts::ReadArtifactReply, pairing::Bytes};
 use meh_proto::{
-    artifact::{
-        ArtifactFileMeta, ArtifactKind, ArtifactScope, ArtifactSummary, ArtifactVersion, INDEX_HTML,
-    },
+    artifact::{ArtifactFileMeta, ArtifactKind, ArtifactSummary, ArtifactVersion, INDEX_HTML},
     content::Block,
     event::EventKind,
     id::{ArtifactId, ThreadId},
@@ -40,7 +38,8 @@ pub(super) fn summary(thread: ThreadId, at: u64) -> ArtifactSummary {
     ArtifactSummary {
         id: ArtifactId::made_at(at),
         kind: ArtifactKind::Widget,
-        scope: ArtifactScope::Thread(thread),
+        owner: thread,
+        ownership_generation: 0,
         name: NAME.to_owned(),
         icon: None,
         latest_version: 1,

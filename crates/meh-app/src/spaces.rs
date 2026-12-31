@@ -7,7 +7,7 @@ pub use meh_client::spaces::{Promoting, can_promote_to_space};
 
 use crate::{
     cards,
-    overlays::{DialogOption, Line, then},
+    overlays::{ArtifactDispositionSet, DialogArtifactDisposition, DialogOption, Line, then},
     setup::{Setup, Step},
     shell::{At, Shell},
     theme::look,
@@ -27,7 +27,7 @@ use meh_client::{
 };
 use meh_link::{
     api::{
-        spaces::{DeleteSpace, SetSpaceIcon, SpaceChange, UpdateSpace},
+        spaces::{DeleteSpace, DeleteSpaceWithArtifacts, SetSpaceIcon, SpaceChange, UpdateSpace},
         threads::RestoreThread,
     },
     pairing::Bytes,
@@ -344,28 +344,76 @@ impl Shell {
             return;
         };
         let (thread, asks) = (its.thread_id, spaces::deleting(index, its));
+        let (keep_deleting, keep_affected) =
+            meh_client::artifact_store::affected_artifacts_for_space(index, space, false);
+        let keep_owned: Vec<_> = keep_affected.into_iter().cloned().collect();
+        let keep_set = ArtifactDispositionSet {
+            expected: keep_owned.iter().map(|a| a.id).collect(),
+            targets: meh_client::artifact_store::move_targets_for_artifacts(
+                index,
+                &keep_owned,
+                &keep_deleting,
+            ),
+        };
+        let (del_deleting, del_affected) =
+            meh_client::artifact_store::affected_artifacts_for_space(index, space, true);
+        let del_owned: Vec<_> = del_affected.into_iter().cloned().collect();
+        let del_set = ArtifactDispositionSet {
+            expected: del_owned.iter().map(|a| a.id).collect(),
+            targets: meh_client::artifact_store::move_targets_for_artifacts(
+                index,
+                &del_owned,
+                &del_deleting,
+            ),
+        };
+        let has_any_artifacts = !keep_set.expected.is_empty() || !del_set.expected.is_empty();
+        let disposition =
+            has_any_artifacts.then(|| DialogArtifactDisposition::for_space(keep_set, del_set));
         let option = asks.children.map(DialogOption::off);
         let children = option.clone();
+        let chosen_disp = disposition.clone();
         let expected_children = asks.expected_children;
         let delete = then(move |shell, window, cx| {
             let delete_children = children.as_ref().is_some_and(DialogOption::is_on);
-            let deletes = DeleteSpace {
-                space,
-                delete_children,
-                expected_children: Some(expected_children.clone()),
-            };
-            shell.does_then(deletes, window, cx, move |shell, ended, window, cx| {
-                ended.map_or(Ok(()), |ended| ended.map(drop))?;
-                if shell.at == At::Thread(thread) {
-                    shell.new_thread(window, cx);
-                }
-                Ok::<_, NotDone>(())
-            });
+            if let Some((disposition, expected_artifacts)) =
+                chosen_disp.as_ref().and_then(|d| d.chosen(delete_children))
+            {
+                let deletes = DeleteSpaceWithArtifacts {
+                    space,
+                    delete_children,
+                    expected_children: Some(expected_children.clone()),
+                    disposition,
+                    expected_artifacts,
+                };
+                shell.does_then(deletes, window, cx, move |shell, ended, window, cx| {
+                    ended.map_or(Ok(()), |ended| ended.map(drop))?;
+                    if shell.at == At::Thread(thread) {
+                        shell.new_thread(window, cx);
+                    }
+                    Ok::<_, NotDone>(())
+                });
+            } else {
+                let deletes = DeleteSpace {
+                    space,
+                    delete_children,
+                    expected_children: Some(expected_children.clone()),
+                };
+                shell.does_then(deletes, window, cx, move |shell, ended, window, cx| {
+                    ended.map_or(Ok(()), |ended| ended.map(drop))?;
+                    if shell.at == At::Thread(thread) {
+                        shell.new_thread(window, cx);
+                    }
+                    Ok::<_, NotDone>(())
+                });
+            }
         });
         let button = "Delete space";
         self.confirm_removal(asks.title, asks.text, vec![], button, delete, window, cx);
         if let Some(option) = option {
             self.offer_option(option);
+        }
+        if let Some(disposition) = disposition {
+            self.offer_artifact_disposition(disposition);
         }
     }
 }

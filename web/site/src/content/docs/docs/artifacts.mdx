@@ -8,7 +8,7 @@ import Sky from "../../../drawings/Sky.astro";
 An artifact is a small interactive web app (HTML, CSS, and JavaScript) that an agent builds inside a thread and stores on your
 [gateway](/docs/gateway/). Unlike a one-off [`html_show`](/docs/agent-tools/#html_show) preview inside a single message, an
 artifact stays open beside your conversation and keeps its state in sync across every device. You and your agents can edit it
-over time, restore earlier versions, pin it to the sidebar, or share it across a project.
+over time, restore earlier versions, pin it to the sidebar, or move it to another thread or Space.
 
 Artifacts sit between quick previews and [extensions](/docs/extensions/). Use a quick preview for a chart you glance at once.
 Ask for an artifact when you want a live map, triage board, checklist, or dashboard built for your current work. Build an
@@ -45,36 +45,33 @@ it. Creating or syncing a new version waits while the gateway is offline. You ca
 state offline; your app saves those edits to disk and syncs them once the gateway returns, while live workspace queries reflect
 the app's last cached snapshot.
 
-## Scopes, pinning, and cleanup
+## Ownership, pinning, and cleanup
 
-Every artifact belongs to one scope, which decides where it appears and when it gets deleted. Artifacts belonging to a thread,
-Space, or project appear in that thread's Overview panel.
+Every artifact belongs to one top-level thread, whether that is an ordinary project thread, a standalone chat, or a
+[Space](/docs/spaces/). There are no separate project or global artifact scopes. Subthreads share the artifacts of their root
+thread, and scheduled runs of a project or chat automation share one family so later runs can update earlier dashboards.
 
-**Thread** is the default for one-off work. The artifact stays attached to that thread and opens beside the conversation when
-first created. Deleting a thread removes its thread-scoped artifacts by default. On desktop, you can uncheck that option to move
-thread artifacts to their Space, their project, or **Pages** before the thread is removed, unless the artifact can't move to
-**Pages** (for example, a [sandboxed](#security-sandboxing-and-limits) or grouped chat artifact with no Space or project).
+Non-archived artifacts appear in that thread's Overview panel and in a collapsible list beneath the root thread in the sidebar
+on desktop and mobile, capped at five with a link to Overview for the rest. A Space expands its artifact list while active,
+while ordinary threads keep theirs collapsed until you expand them.
 
-**Space** keeps an artifact shared across every thread inside a [Space](/docs/spaces/), which groups related threads around one
-ongoing topic such as a running map or tracker. Non-archived Space artifacts also appear in a collapsible list beneath that Space
-in the sidebar on desktop and mobile, capped at five with a link to the Space's Overview panel for the rest. Deleting the Space
-deletes its Space-scoped artifacts.
+Pinning an artifact puts a shortcut at the top of the sidebar so you can open it as a standalone view without changing which
+thread owns it. Any non-archived artifact can be pinned or unpinned in one click.
 
-**Project** makes an artifact available in Overview across every thread in that project. Removing the project deletes its
-project-scoped artifacts.
+You can move a non-archived artifact to another open root thread or Space in the same [group](/docs/groups/) from its **Move
+to** menu on desktop or mobile, with an **Undo** option in the confirmation toast. Moving keeps the artifact's ID, version
+history, saved state, pin, and any publication link intact. If you move a clean artifact into a
+[sandboxed](#security-sandboxing-and-limits) thread, it becomes permanently sandbox-tainted.
 
-**Pages** holds artifacts that live outside any thread, Space, or project. They appear under **Artifacts** inside **Pages** on
-desktop and mobile so dashboards and reusable tools stay reachable without opening a thread.
-
-You can move a thread artifact to its Space, its project, or **Pages** so it outlives the thread that built it (and move a Space
-or project artifact to **Pages** too). Artifacts tainted by a sandboxed thread can't be moved to **Pages**. Pinning an artifact
-puts it in the sidebar so you can open it as a standalone view. Pinning a thread artifact prompts you to move it to its Space,
-its project, or **Pages** first so a pinned item won't vanish if its thread is deleted later.
+Deleting a thread or Space that owns artifacts asks whether to delete those artifacts (the default) or move them to another
+eligible thread or Space in the same group first. Automatic expiration never purges an archived thread while it still owns
+artifacts, and quiet-run pruning skips automation runs that own artifacts. Deleting a single subthread re-homes any artifacts
+it owned to its surviving root thread instead of deleting them.
 
 Archiving an artifact hides it from normal lists and blocks further edits and state writes until you restore it from
 **Show archived** in Overview, and archiving a thread leaves its artifacts intact. You can also delete an artifact permanently
 from its menu, which removes its files, version history, and saved state. Agents can archive or restore artifacts, but only you
-can permanently delete one.
+can move or permanently delete one.
 
 ## Shared state, versions, and errors
 
@@ -121,7 +118,7 @@ also receive the app's light or dark theme, CSS custom properties, and desktop o
 Artifacts that haven't been touched by a [sandboxed thread](#security-sandboxing-and-limits) can query read-only snapshots of
 what your gateway already tracks and subscribe to live updates:
 
-- `meh.context()` for the current artifact, scope, thread, Space, and project
+- `meh.context()` for the current artifact, its owning thread, Space, and project
 - `meh.devices()` for paired workers, online status, OS, and live CPU, memory, and disk load
 - `meh.profiles()` for configured harnesses and live quota readings
 - `meh.projects()`, `meh.spaces()`, `meh.threads(filter?)`, `meh.prs(filter?)`, `meh.artifacts(filter?)`, and `meh.automations()`
@@ -141,8 +138,8 @@ touches your workspace requires a recent click or tap inside the artifact:
 - `meh.openLink(url)` opens an external `https://` URL in your browser after you confirm the destination
 - `meh.copy(text)`, `meh.download(data, name)`, and `meh.toast(message)` copy text, prompt to save a file, or show a brief confirmation
 
-On a standalone pinned artifact, `meh.send` opens its Space's main thread or starts a new thread draft in its project or globally.
-Calling `meh.openFile` on an artifact that isn't tied to a thread or Space returns an error without navigating away.
+On a standalone pinned artifact, `meh.send` routes to the owning thread or Space (or opens a new thread draft if that thread
+has expired). Calling `meh.openFile` opens the file in the active thread or falls back to the artifact's owning thread.
 
 ## Live inspection and screenshots
 
@@ -172,10 +169,12 @@ submissions. Co-located bundle files such as `./app.js` or `./styles.css` load f
 be fetched. The trade-off is that artifacts must be self-contained and can't pull scripts or fonts from external CDNs.
 
 **Sandboxed threads stay walled off.** If a [sandboxed](/docs/sandbox/) thread creates, edits, renames, restores, or mutates an
-artifact, the gateway permanently marks that artifact as sandbox-tainted. Even restoring an earlier version won't clear the
-taint. Live inspection (`artifact_eval`) is isolated in both directions: an unsandboxed agent can't run live inspection on a
-tainted artifact, and a sandboxed agent can't run it on an untainted one. Tainted artifacts are also cut off from workspace-wide
-`window.meh` queries and can only read `meh.context()`.
+artifact, or if you move a clean artifact into a sandboxed thread, the gateway permanently marks that artifact as
+sandbox-tainted. Even restoring an earlier version or moving it later won't clear the taint. Sandboxed threads can only access
+and modify tainted artifacts, so a sandboxed subthread cannot taint an unsandboxed parent's clean artifact. Live inspection
+(`artifact_eval`) is isolated in both directions: an unsandboxed agent can't run live inspection on a tainted artifact, and a
+sandboxed agent can't run it on an untainted one. Tainted artifacts are also cut off from workspace-wide `window.meh` queries
+and can only read `meh.context()`.
 
 **Size caps.** Each artifact version can hold up to **64** files and **5 MB** total. Shared JSON state is capped at **1 MB** and
 **32** levels deep, and `meh.send` prefills are capped at **32 KB**.
@@ -189,8 +188,8 @@ Agents get artifact tools from a dedicated MCP server named `meh_artifacts`, sep
 - `artifact_edit` applies targeted edits or replaces files to publish a new version
 - `artifact_read` fetches files, manifest, state, version history, and recorded runtime diagnostics
 - `artifact_state` applies atomic state patches (`set`, `delete`, `merge`, `replace_root`) with revision checks
-- `artifact_list` lists artifacts visible to the thread's scope
-- `artifact_manage` promotes, renames, archives, restores archived artifacts, or restores an earlier version or state checkpoint
+- `artifact_list` lists artifacts belonging to the thread's family
+- `artifact_manage` renames, archives, restores archived artifacts, or restores an earlier version or state checkpoint
 - `artifact_open` opens or focuses an artifact beside the conversation when you are viewing that thread
 - `artifact_check` renders the bundle in a headless browser on the worker before showing it to you, reporting console errors and screenshots
 - `artifact_eval` inspects an open, visible artifact frame with a viewport screenshot, a script, or both

@@ -414,14 +414,6 @@ struct PinnedArtifact: Codable, Equatable, Identifiable, Sendable {
     let thread: String?
 }
 
-struct GlobalArtifact: Codable, Equatable, Identifiable, Sendable {
-    let id: String
-    let name: String
-    let icon: String
-    let version: Int?
-    let pinned: Bool?
-}
-
 private struct ViewHeard: Codable {
     let synced: Bool
     let greeting: String
@@ -429,7 +421,6 @@ private struct ViewHeard: Codable {
     let workers: Int
     let pages: [SidebarPage]?
     let pinnedArtifacts: [PinnedArtifact]?
-    let globalArtifacts: [GlobalArtifact]?
     let pageGroups: [SidebarPageGroup]?
     let unpinnedPagesUnread: String?
     let sections: [SidebarSection]
@@ -567,7 +558,6 @@ final class Gateway {
     private(set) var workers = 0
     var pinnedPages: [SidebarPage] = []
     var pinnedArtifacts: [PinnedArtifact] = []
-    var globalArtifacts: [GlobalArtifact] = []
     var pageGroups: [SidebarPageGroup] = []
     var unpinnedPagesUnread: String?
     var sections: [SidebarSection] = []
@@ -746,9 +736,9 @@ final class Gateway {
         await answer.value
     }
 
-    var hasPages: Bool { !pageGroups.isEmpty || !globalArtifacts.isEmpty }
+    var hasPages: Bool { !pageGroups.isEmpty }
     var allPagesCount: Int {
-        pageGroups.reduce(0) { $0 + $1.pages.count } + globalArtifacts.count
+        pageGroups.reduce(0) { $0 + $1.pages.count }
     }
     var pagesLabel: String {
         switch unpinnedPagesUnread {
@@ -871,6 +861,11 @@ final class Gateway {
     func closeToast(_ id: UInt64) {
         toasts.removeAll { $0.id == id }
         tell(["ask": "close_toast", "toast": id])
+    }
+
+    func runToastAction(_ id: UInt64) {
+        toasts.removeAll { $0.id == id }
+        tell(["ask": "toast_action", "id": id])
     }
 
     func setToastsVisible(_ on: Bool) {
@@ -1400,7 +1395,6 @@ final class Gateway {
         isSynced = false
         pinnedPages = []
         pinnedArtifacts = []
-        globalArtifacts = []
         pageGroups = []
         unpinnedPagesUnread = nil
         newNeedsProject = false
@@ -1457,7 +1451,6 @@ final class Gateway {
         workers = view.workers
         pinnedPages = view.pages ?? []
         pinnedArtifacts = view.pinnedArtifacts ?? []
-        globalArtifacts = view.globalArtifacts ?? []
         pageGroups = view.pageGroups ?? []
         unpinnedPagesUnread = view.unpinnedPagesUnread
         sections = view.sections

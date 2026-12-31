@@ -20,14 +20,6 @@ struct PagesSheet: View {
         }
     }
 
-    private var globalArtifacts: [GlobalArtifact] {
-        let wanted = showsSearch ? typed.trimmingCharacters(in: .whitespacesAndNewlines) : ""
-        guard !wanted.isEmpty else { return gateway.globalArtifacts }
-        return gateway.globalArtifacts.filter { item in
-            item.name.localizedStandardContains(wanted) || "artifacts".localizedStandardContains(wanted)
-        }
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             Text("Pages")
@@ -53,7 +45,7 @@ struct PagesSheet: View {
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if groups.isEmpty && globalArtifacts.isEmpty {
+                    if groups.isEmpty {
                         Text("No matches.")
                             .font(.control)
                             .foregroundStyle(look.quiet)
@@ -74,38 +66,6 @@ struct PagesSheet: View {
                             } onTogglePin: {
                                 gateway.pinPage(extension: page.extensionId, page: page.page, pinned: !page.isPinned)
                             }
-                        }
-                    }
-                    if !globalArtifacts.isEmpty {
-                        Text("Artifacts")
-                            .font(.sans(Size.note, .semibold))
-                            .foregroundStyle(look.quiet)
-                            .accessibilityAddTraits(.isHeader)
-                            .padding(.horizontal, 16)
-                            .padding(.top, groups.isEmpty ? 4 : 14)
-                            .padding(.bottom, 4)
-                        ForEach(globalArtifacts) { item in
-                            Button {
-                                choose(.artifact(item.id, item.name))
-                            } label: {
-                                HStack(spacing: 10) {
-                                    Icon(name: item.icon, size: Size.markColumn)
-                                        .foregroundStyle(look.quiet)
-                                        .frame(width: Size.projectTile, height: Size.projectTile)
-                                    Text(item.name)
-                                        .font(.threadTitle)
-                                        .foregroundStyle(look.text)
-                                        .lineLimit(1)
-                                    Spacer(minLength: 8)
-                                    Text(item.pinned == true ? "Pinned" : item.version.map { "v\($0)" } ?? "")
-                                        .font(.note)
-                                        .foregroundStyle(look.quiet)
-                                }
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 10)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
                         }
                     }
                 }

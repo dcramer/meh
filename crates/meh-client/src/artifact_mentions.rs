@@ -1,7 +1,7 @@
-use crate::{artifact_store::thread_artifacts, project_name, spaces};
+use crate::{artifact_store::thread_artifacts, spaces};
 use meh_link::api::Index;
 use meh_proto::{
-    artifact::{ArtifactScope, ArtifactSummary},
+    artifact::ArtifactSummary,
     id::{ArtifactId, ThreadId},
     thread::ThreadTarget,
 };
@@ -62,42 +62,54 @@ pub fn format_mention(summary: &ArtifactSummary) -> String {
     format!("@{}{MARKER_PREFIX}{}] ", summary.name, summary.id)
 }
 
-pub fn scope_label(index: &Index, scope: ArtifactScope) -> String {
-    match scope {
-        ArtifactScope::Thread(thread) => index
-            .threads
-            .get(&thread)
-            .map(|listed| {
-                let title = listed.summary.title.trim();
-                if title.is_empty() {
-                    "Thread".to_owned()
-                } else {
-                    format!("Thread · {title}")
-                }
-            })
-            .unwrap_or_else(|| "Thread".to_owned()),
-        ArtifactScope::Space(space) => index
-            .spaces
-            .get(&space)
-            .map(|its| format!("Space · {}", its.name))
-            .unwrap_or_else(|| "Space".to_owned()),
-        ArtifactScope::Project(project) => {
-            format!("Project · {}", project_name(index, project))
-        }
-        ArtifactScope::Global => "Pages".to_owned(),
+pub fn owner_label(index: &Index, owner: ThreadId) -> String {
+    let root = meh_link::api::artifacts::root_of(index, owner);
+    if let Some(space_id) = meh_link::api::artifacts::space_for_owner(index, root)
+        && let Some(its) = index.spaces.get(&space_id)
+    {
+        return format!("Space · {}", its.name);
     }
+    index
+        .threads
+        .get(&root)
+        .map(|listed| {
+            let title = listed.summary.title.trim();
+            if title.is_empty() {
+                "Thread".to_owned()
+            } else {
+                format!("Thread · {title}")
+            }
+        })
+        .unwrap_or_else(|| "Thread".to_owned())
 }
 
 pub fn scoped_artifacts(index: &Index, context: MentionContext) -> Vec<&ArtifactSummary> {
     match context {
         MentionContext::Thread(thread) => thread_artifacts(index, thread),
-        MentionContext::Target(ThreadTarget::Project(project)) => {
+        MentionContext::Target(ThreadTarget::Space(space)) => {
+            if !spaces::is_shown(index, ThreadTarget::Space(space)) {
+                return vec![];
+            }
+            let Some(space_thread) = index
+                .spaces
+                .get(&space)
+                .filter(|s| !s.deleting)
+                .map(|s| s.thread_id)
+            else {
+                return vec![];
+            };
+            thread_artifacts(index, space_thread)
+        }
+        MentionContext::Target(target @ (ThreadTarget::Project(_) | ThreadTarget::Chat(_))) => {
             let mut rows: Vec<&ArtifactSummary> = index
                 .artifacts
                 .values()
                 .filter(|summary| {
                     summary.archived_at_ms.is_none()
-                        && summary.scope == ArtifactScope::Project(project)
+                        && meh_link::api::artifacts::owner_target(
+                            index,
+                            meh_link::api::artifacts::root_of(index, summary.owner),
+                        ) == Some(target)
                 })
                 .collect();
             rows.sort_by(|a, b| {
@@ -107,31 +119,6 @@ pub fn scoped_artifacts(index: &Index, context: MentionContext) -> Vec<&Artifact
             });
             rows
         }
-        MentionContext::Target(ThreadTarget::Space(space)) => {
-            if !spaces::is_shown(index, ThreadTarget::Space(space)) {
-                return vec![];
-            }
-            let linked = index.spaces.get(&space).map(|s| &s.linked_projects);
-            let mut rows: Vec<(u8, &ArtifactSummary)> = index
-                .artifacts
-                .values()
-                .filter(|summary| summary.archived_at_ms.is_none())
-                .filter_map(|summary| match summary.scope {
-                    ArtifactScope::Space(id) if id == space => Some((0, summary)),
-                    ArtifactScope::Project(p) if linked.is_some_and(|set| set.contains(&p)) => {
-                        Some((1, summary))
-                    }
-                    _ => None,
-                })
-                .collect();
-            rows.sort_by(|(ra, a), (rb, b)| {
-                ra.cmp(rb)
-                    .then_with(|| b.updated_at_ms.cmp(&a.updated_at_ms))
-                    .then_with(|| a.id.cmp(&b.id))
-            });
-            rows.into_iter().map(|(_, s)| s).collect()
-        }
-        MentionContext::Target(ThreadTarget::Chat(_)) => vec![],
     }
 }
 
@@ -174,7 +161,7 @@ pub fn menu(
                 .icon
                 .clone()
                 .unwrap_or_else(|| "layout-grid".to_owned()),
-            scope_label: scope_label(index, summary.scope),
+            scope_label: owner_label(index, summary.owner),
             written: format_mention(summary),
         })
         .collect();
@@ -254,7 +241,8 @@ mod tests {
         let summary = ArtifactSummary {
             id: art,
             kind: ArtifactKind::Widget,
-            scope: ArtifactScope::Project(project),
+            owner: thread,
+            ownership_generation: 0,
             name: "City Map".into(),
             icon: Some("map".into()),
             latest_version: 1,
@@ -283,6 +271,6 @@ mod tests {
             &text[tokens[0].range.clone()],
             format!("@City Map [artifact:{art}]")
         );
-        assert_eq!(scope_label(&index, ArtifactScope::Global), "Pages");
+        assert_eq!(owner_label(&index, thread), "Thread · Thread");
     }
 }

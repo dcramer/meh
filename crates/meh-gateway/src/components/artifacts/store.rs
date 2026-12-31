@@ -5,26 +5,28 @@ use crate::{
 };
 use meh_link::{
     api::{
-        Artifacts, News,
+        Artifacts, Index, News,
         artifacts::{
-            ArtifactEvent, CreateArtifactReply, CreateArtifactRequest, EditArtifactReply,
-            EditArtifactRequest, ManageArtifactAction, ReadArtifactReply,
+            ArtifactDisposition, ArtifactEvent, CreateArtifactReply, CreateArtifactRequest,
+            EditArtifactReply, EditArtifactRequest, ManageArtifactAction, ReadArtifactReply,
+            owner_target, root_of, space_for_owner,
         },
     },
     pairing::Bytes,
+    placement,
     rpc::{RpcError, RpcErrorKind},
 };
 use meh_proto::{
     artifact::{
-        ArtifactDiagnostic, ArtifactFileMeta, ArtifactKind, ArtifactManifest, ArtifactScope,
-        ArtifactSummary, ArtifactVersion, INDEX_HTML, MAX_BUNDLE_BYTES,
+        ArtifactDiagnostic, ArtifactFileMeta, ArtifactKind, ArtifactManifest, ArtifactSummary,
+        ArtifactVersion, INDEX_HTML, LegacyArtifactScope, MAX_BUNDLE_BYTES,
         MAX_DIAGNOSTIC_MESSAGE_BYTES, MAX_DIAGNOSTIC_SOURCE_BYTES, MAX_DIAGNOSTICS_PER_ARTIFACT,
         MAX_FILES_PER_VERSION, MAX_RECEIPTS_PER_ARTIFACT, RETAINED_CHECKPOINTS, RETAINED_VERSIONS,
         StateMutation, StateMutationOutcome, apply_file_edits, apply_state_ops, guess_mime,
         normalize_icon, normalize_name, sanitize_diagnostic_text, validate_rel_path,
         validate_state_json,
     },
-    id::{ArtifactId, ProjectId, SpaceId, ThreadId},
+    id::{ArtifactId, ThreadId},
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -239,7 +241,7 @@ fn gone(msg: impl Into<String>) -> crate::GatewayError {
 
 pub fn all(db: &Connection) -> Stored<Artifacts> {
     let mut query = db.prepare(
-        "SELECT id, kind, scope_kind, scope_id, name, icon, latest_version,
+        "SELECT id, kind, owner_thread_id, ownership_generation, name, icon, latest_version,
                 state_schema_version, state_rev, created_at_ms, updated_at_ms, archived_at_ms,
                 EXISTS (
                     SELECT 1 FROM artifact_diagnostics d
@@ -255,14 +257,15 @@ pub fn all(db: &Connection) -> Stored<Artifacts> {
         let read = || -> Stored<(ArtifactId, ArtifactSummary)> {
             let artifact_id: ArtifactId = id(&text(row, 0)?)?;
             let kind: ArtifactKind = parse(&format!("\"{}\"", text(row, 1)?))?;
-            let scope = ArtifactScope::from_parts(&text(row, 2)?, &text(row, 3)?)
-                .map_err(StoreError::Unreadable)?;
+            let owner: ThreadId = id(&text(row, 2)?)?;
+            let ownership_generation = row.get::<_, i64>(3)?.cast_unsigned();
             let archived: Option<i64> = row.get(11)?;
             let is_sandboxed: i64 = row.get(13)?;
             let summary = ArtifactSummary {
                 id: artifact_id,
                 kind,
-                scope,
+                owner,
+                ownership_generation,
                 name: text(row, 4)?,
                 icon: row.get(5)?,
                 latest_version: row.get::<_, i64>(6)?.cast_unsigned(),
@@ -289,7 +292,7 @@ pub fn all(db: &Connection) -> Stored<Artifacts> {
 pub fn load_summary(db: &Connection, artifact: ArtifactId) -> Result<ArtifactSummary> {
     let mut query = db
         .prepare(
-            "SELECT id, kind, scope_kind, scope_id, name, icon, latest_version,
+            "SELECT id, kind, owner_thread_id, ownership_generation, name, icon, latest_version,
                     state_schema_version, state_rev, created_at_ms, updated_at_ms, archived_at_ms,
                     EXISTS (
                         SELECT 1 FROM artifact_diagnostics d
@@ -304,8 +307,8 @@ pub fn load_summary(db: &Connection, artifact: ArtifactId) -> Result<ArtifactSum
         .query_row([artifact.to_string()], |row| {
             let id_str: String = row.get(0)?;
             let kind_str: String = row.get(1)?;
-            let scope_kind: String = row.get(2)?;
-            let scope_id: String = row.get(3)?;
+            let owner_str: String = row.get(2)?;
+            let ownership_generation: i64 = row.get(3)?;
             let name: String = row.get(4)?;
             let icon: Option<String> = row.get(5)?;
             let latest_version: i64 = row.get(6)?;
@@ -319,8 +322,8 @@ pub fn load_summary(db: &Connection, artifact: ArtifactId) -> Result<ArtifactSum
             Ok((
                 id_str,
                 kind_str,
-                scope_kind,
-                scope_id,
+                owner_str,
+                ownership_generation,
                 name,
                 icon,
                 latest_version,
@@ -338,11 +341,12 @@ pub fn load_summary(db: &Connection, artifact: ArtifactId) -> Result<ArtifactSum
         .ok_or_else(|| gone(NOT_FOUND))?;
     let artifact_id: ArtifactId = id(&row.0)?;
     let kind: ArtifactKind = parse(&format!("\"{}\"", row.1))?;
-    let scope = ArtifactScope::from_parts(&row.2, &row.3).map_err(StoreError::Unreadable)?;
+    let owner: ThreadId = id(&row.2)?;
     Ok(ArtifactSummary {
         id: artifact_id,
         kind,
-        scope,
+        owner,
+        ownership_generation: row.3.cast_unsigned(),
         name: row.4,
         icon: row.5,
         latest_version: row.6.cast_unsigned(),
@@ -539,14 +543,23 @@ pub fn create(
     req: &CreateArtifactRequest,
     prepared: PreparedCreate,
 ) -> Result<CreateArtifactReply> {
-    verify_scope_exists(step, req.scope)?;
+    if matches!(
+        req.legacy_scope,
+        Some(LegacyArtifactScope::Project(_) | LegacyArtifactScope::Global)
+    ) {
+        return Err(bad(
+            "project and global artifact scopes have been removed; artifacts are owned by threads",
+        ));
+    }
+    let owner = root_of(step.index(), req.thread);
+    verify_owner_exists(step, owner)?;
     if let Some(idem) = req.idempotency_key.as_deref().filter(|s| !s.is_empty()) {
         let existing: Option<String> = step
             .tx()
             .query_row(
                 "SELECT id FROM artifacts
-                 WHERE created_by = ?1 AND scope_kind = ?2 AND scope_id = ?3 AND idempotency_key = ?4",
-                params![req.thread.to_string(), req.scope.kind_str(), req.scope.id_str(), idem],
+                 WHERE created_by = ?1 AND owner_thread_id = ?2 AND idempotency_key = ?3",
+                params![req.thread.to_string(), owner.to_string(), idem],
                 |row| row.get(0),
             )
             .optional()
@@ -580,20 +593,24 @@ pub fn create(
         .index()
         .threads
         .get(&req.thread)
-        .is_some_and(|t| t.summary.is_sandboxed);
+        .is_some_and(|t| t.summary.is_sandboxed)
+        || step
+            .index()
+            .threads
+            .get(&owner)
+            .is_some_and(|t| t.summary.is_sandboxed);
 
     step.tx()
         .execute(
             "INSERT INTO artifacts (
-                 id, kind, scope_kind, scope_id, name, icon, latest_version,
+                 id, kind, owner_thread_id, ownership_generation, name, icon, latest_version,
                  state_schema_version, state_rev, created_by, idempotency_key,
                  created_at_ms, updated_at_ms, archived_at_ms, sandbox_tainted, last_editor_thread
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, 1, 0, ?7, ?8, ?9, ?9, NULL, ?10, ?7)",
+             ) VALUES (?1, ?2, ?3, 0, ?4, ?5, 1, 1, 0, ?6, ?7, ?8, ?8, NULL, ?9, ?6)",
             params![
                 artifact_id.to_string(),
                 kind_str,
-                req.scope.kind_str(),
-                req.scope.id_str(),
+                owner.to_string(),
                 name,
                 icon,
                 req.thread.to_string(),
@@ -631,7 +648,8 @@ pub fn create(
     let summary = ArtifactSummary {
         id: artifact_id,
         kind: req.kind,
-        scope: req.scope,
+        owner,
+        ownership_generation: 0,
         name,
         icon,
         latest_version: 1,
@@ -657,6 +675,14 @@ pub fn edit(
     req: &EditArtifactRequest,
 ) -> Result<EditArtifactReply> {
     let summary = load_summary(step.tx(), req.artifact)?;
+    let caller_is_sandboxed = step
+        .index()
+        .threads
+        .get(&req.thread)
+        .is_some_and(|t| t.summary.is_sandboxed);
+    if caller_is_sandboxed && !summary.is_sandboxed {
+        return Err(bad("sandboxed thread cannot edit an untainted artifact"));
+    }
     if summary.archived_at_ms.is_some() {
         return Err(bad("archived artifact must be restored before editing"));
     }
@@ -892,6 +918,15 @@ pub fn mutate_state(
         return Err(bad("operation_id cannot be empty"));
     }
     let summary = load_summary(step.tx(), artifact)?;
+    let caller_is_sandboxed = caller_thread.is_some_and(|thread| {
+        step.index()
+            .threads
+            .get(&thread)
+            .is_some_and(|t| t.summary.is_sandboxed)
+    });
+    if caller_is_sandboxed && !summary.is_sandboxed {
+        return Err(bad("sandboxed thread cannot mutate an untainted artifact"));
+    }
     if summary.archived_at_ms.is_some() {
         return Err(bad("archived artifact state cannot be mutated"));
     }
@@ -1038,39 +1073,72 @@ pub fn manage(
         }
         None => false,
     };
+    if sandbox_tainted && !summary.is_sandboxed {
+        return Err(bad("sandboxed thread cannot modify an untainted artifact"));
+    }
     match action {
-        ManageArtifactAction::Promote { target } => {
-            if *target == ArtifactScope::Global && (summary.is_sandboxed || sandbox_tainted) {
+        ManageArtifactAction::LegacyPromote { .. } => Err(bad(
+            "artifact promote has been replaced by move; project and global scopes are no longer supported",
+        )),
+        ManageArtifactAction::Move {
+            thread,
+            expected_generation,
+        } => {
+            if actor_thread.is_some() {
                 return Err(bad(
-                    "sandboxed artifacts cannot be promoted to global scope",
+                    "moving artifacts between threads is only available from the app",
                 ));
             }
-            if *target == summary.scope {
+            if summary.archived_at_ms.is_some() {
+                return Err(bad("archived artifact cannot be moved"));
+            }
+            if summary.ownership_generation != *expected_generation {
+                return Err(RpcError::new(
+                    RpcErrorKind::MovedOn,
+                    format!(
+                        "artifact was already moved (expected generation {expected_generation}, current is {})",
+                        summary.ownership_generation
+                    ),
+                )
+                .into());
+            }
+            if *thread == summary.owner {
                 return Ok(summary);
             }
-            if matches!(target, ArtifactScope::Thread(_)) {
-                return Err(bad("cannot move an artifact back to thread scope"));
-            }
-            verify_scope_exists(step, *target)?;
+            validate_move_target(step.index(), summary.owner, *thread)?;
+            let target_sandboxed = step
+                .index()
+                .threads
+                .get(thread)
+                .is_some_and(|t| t.summary.is_sandboxed);
+            let next_generation = summary.ownership_generation + 1;
             step.tx()
                 .execute(
                     "UPDATE artifacts
-                     SET scope_kind = ?2, scope_id = ?3, idempotency_key = NULL, updated_at_ms = ?4
+                     SET owner_thread_id = ?2, ownership_generation = ?3,
+                         sandbox_tainted = sandbox_tainted | ?4,
+                         idempotency_key = NULL, updated_at_ms = ?5
                      WHERE id = ?1",
                     params![
                         artifact.to_string(),
-                        target.kind_str(),
-                        target.id_str(),
-                        now.cast_signed()
+                        thread.to_string(),
+                        next_generation.cast_signed(),
+                        i64::from(target_sandboxed),
+                        now.cast_signed(),
                     ],
                 )
                 .map_err(StoreError::from)?;
             let updated = ArtifactSummary {
-                scope: *target,
+                owner: *thread,
+                ownership_generation: next_generation,
+                is_sandboxed: summary.is_sandboxed || target_sandboxed,
                 updated_at_ms: now,
                 ..summary
             };
             publish_summary(step, &updated);
+            step.change(move |state: &mut State| {
+                state.invalidate_inspect(artifact, "artifact moved");
+            });
             emit_event(
                 step,
                 artifact,
@@ -1374,146 +1442,240 @@ pub fn delete(step: &mut Step, artifact: ArtifactId) -> Result<()> {
     Ok(())
 }
 
-pub fn plan_keep_for_thread(
-    index: &meh_link::api::Index,
-    all_below: &[(ThreadId, meh_proto::id::DeviceId)],
-) -> std::result::Result<Vec<(ArtifactId, ArtifactScope)>, String> {
-    let mut plan = Vec::new();
-    for &(thread, _) in all_below {
-        let mut owned: Vec<&ArtifactSummary> = index
-            .artifacts
-            .values()
-            .filter(|a| a.scope == ArtifactScope::Thread(thread))
-            .collect();
-        owned.sort_by_key(|a| a.id);
-        for summary in owned {
-            let dest = resolve_keep_destination(index, thread, summary.is_sandboxed).ok_or_else(
-                || {
-                    format!(
-                        "cannot keep sandboxed artifact \"{}\" because its thread has no space or project",
-                        summary.name
-                    )
-                },
-            )?;
-            plan.push((summary.id, dest));
+fn validate_eligible_move_root(index: &Index, target: ThreadId) -> Result<()> {
+    if root_of(index, target) != target {
+        return Err(bad("artifacts can only be moved to a root thread or Space"));
+    }
+    if let Some(space_id) = space_for_owner(index, target) {
+        if !index.spaces.get(&space_id).is_some_and(|s| !s.deleting) {
+            return Err(bad("target Space is being deleted"));
         }
-    }
-    Ok(plan)
-}
-
-fn resolve_keep_destination(
-    index: &meh_link::api::Index,
-    thread: ThreadId,
-    is_sandboxed: bool,
-) -> Option<ArtifactScope> {
-    let listed = index.threads.get(&thread)?;
-    if let Some(space) = listed
-        .automation
-        .and_then(|auto| auto.owner.space())
-        .filter(|space| index.spaces.get(space).is_some_and(|s| !s.deleting))
-    {
-        return Some(ArtifactScope::Space(space));
-    }
-    let parent = |id| index.threads.get(&id)?.summary.parent;
-    for ancestor in meh_link::api::ancestors(thread, parent) {
-        if let Some(space) = index
+        if index
             .threads
-            .get(&ancestor)
-            .and_then(|anc| anc.target.space())
-            .filter(|space| index.spaces.get(space).is_some_and(|s| !s.deleting))
+            .get(&target)
+            .is_some_and(|listed| listed.summary.archived.is_some() || listed.summary.has_expired())
         {
-            return Some(ArtifactScope::Space(space));
+            return Err(bad("cannot move an artifact to an archived Space"));
         }
+        return Ok(());
     }
-    if let Some(project) = listed
-        .target
-        .project()
-        .filter(|project| index.state.projects.contains_key(project))
-    {
-        return Some(ArtifactScope::Project(project));
+    let Some(listed) = index.threads.get(&target) else {
+        return Err(bad("target thread does not exist"));
+    };
+    if listed.target.space().is_some() {
+        return Err(bad("target Space does not exist or is being deleted"));
     }
-    if !is_sandboxed
-        && index
-            .state
-            .group_of(listed.target)
-            .and_then(Option::as_ref)
-            .is_none()
-    {
-        return Some(ArtifactScope::Global);
+    if listed.summary.archived.is_some() || listed.summary.has_expired() {
+        return Err(bad("cannot move an artifact to an archived thread"));
     }
-    None
+    if listed.is_hidden_automation() {
+        return Err(bad("cannot move an artifact to a hidden automation run"));
+    }
+    Ok(())
 }
 
-pub fn apply_keep_promotions(
-    step: &mut Step,
-    blobs: &BlobStore,
-    threads: &[(ThreadId, meh_proto::id::DeviceId)],
-    promotions: &[(ArtifactId, ArtifactScope)],
-) -> Result<()> {
-    for &(artifact, target) in promotions {
-        manage(
-            step,
-            blobs,
-            artifact,
-            &ManageArtifactAction::Promote { target },
-            None,
-        )?;
+fn validate_move_target(index: &Index, current_owner: ThreadId, target: ThreadId) -> Result<()> {
+    validate_eligible_move_root(index, target)?;
+    let Some(from_target) = owner_target(index, root_of(index, current_owner)) else {
+        return Err(bad("current artifact owner is unavailable"));
+    };
+    let Some(to_target) = owner_target(index, target) else {
+        return Err(bad("target thread is unavailable"));
+    };
+    if !placement::shares_a_group(&index.state, from_target, to_target) {
+        return Err(bad("cannot move an artifact across groups"));
     }
-    for &(thread, _) in threads {
-        let remaining: i64 = step
-            .tx()
-            .query_row(
-                "SELECT COUNT(*) FROM artifacts WHERE scope_kind = 'thread' AND scope_id = ?1",
-                [thread.to_string()],
-                |row| row.get(0),
-            )
-            .map_err(StoreError::from)?;
-        if remaining > 0 {
-            return Err(bad(
-                "some thread artifacts could not be promoted; thread was not deleted",
-            ));
+    Ok(())
+}
+
+pub fn affected_for_delete(
+    index: &Index,
+    deleting_threads: &BTreeSet<ThreadId>,
+) -> Vec<ArtifactSummary> {
+    let mut out: Vec<ArtifactSummary> = index
+        .artifacts
+        .values()
+        .filter(|summary| {
+            deleting_threads.contains(&summary.owner)
+                && deleting_threads.contains(&root_of(index, summary.owner))
+        })
+        .cloned()
+        .collect();
+    out.sort_by_key(|a| a.id);
+    out
+}
+
+pub fn validate_move_target_for_delete(
+    index: &Index,
+    affected: &[ArtifactSummary],
+    deleting_threads: &BTreeSet<ThreadId>,
+    target: ThreadId,
+) -> Result<()> {
+    if deleting_threads.contains(&target) {
+        return Err(bad(
+            "cannot move artifacts to a thread that is being deleted",
+        ));
+    }
+    validate_eligible_move_root(index, target)?;
+    let Some(to_target) = owner_target(index, target) else {
+        return Err(bad("target thread is unavailable"));
+    };
+    for summary in affected {
+        let Some(from_target) = owner_target(index, summary.owner) else {
+            return Err(bad("cannot verify group compatibility for artifact"));
+        };
+        if !placement::shares_a_group(&index.state, from_target, to_target) {
+            return Err(bad("cannot move artifacts across groups"));
         }
+    }
+    Ok(())
+}
+
+pub fn apply_delete_disposition(
+    step: &mut Step,
+    deleting_threads: &BTreeSet<ThreadId>,
+    disposition: &ArtifactDisposition,
+    expected_artifacts: &BTreeSet<ArtifactId>,
+) -> Result<()> {
+    let affected = load_affected_in_tx(step, deleting_threads)?;
+    if affected.iter().any(|a| !expected_artifacts.contains(&a.id)) {
+        return Err(RpcError::new(
+            RpcErrorKind::MovedOn,
+            "another artifact was added since you looked",
+        )
+        .into());
+    }
+    match disposition {
+        ArtifactDisposition::Delete => {
+            for summary in affected {
+                delete(step, summary.id)?;
+            }
+        }
+        ArtifactDisposition::Move { target } => {
+            validate_move_target_for_delete(step.index(), &affected, deleting_threads, *target)?;
+            for summary in affected {
+                move_owner_unchecked(step, summary, *target)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn load_affected_in_tx(
+    step: &Step,
+    deleting_threads: &BTreeSet<ThreadId>,
+) -> Result<Vec<ArtifactSummary>> {
+    let mut ids = Vec::new();
+    {
+        let mut query = step
+            .tx()
+            .prepare("SELECT id, owner_thread_id FROM artifacts")
+            .map_err(StoreError::from)?;
+        let mut rows = query.query([]).map_err(StoreError::from)?;
+        while let Some(row) = rows.next().map_err(StoreError::from)? {
+            let aid_str: String = row.get(0).map_err(StoreError::from)?;
+            let owner_str: String = row.get(1).map_err(StoreError::from)?;
+            let (Ok(aid), Ok(owner)) =
+                (aid_str.parse::<ArtifactId>(), owner_str.parse::<ThreadId>())
+            else {
+                continue;
+            };
+            if deleting_threads.contains(&owner)
+                && deleting_threads.contains(&root_of(step.index(), owner))
+            {
+                ids.push(aid);
+            }
+        }
+    }
+    ids.sort();
+    let mut out = Vec::with_capacity(ids.len());
+    for aid in ids {
+        out.push(load_summary(step.tx(), aid)?);
+    }
+    Ok(out)
+}
+
+fn move_owner_unchecked(
+    step: &mut Step,
+    summary: ArtifactSummary,
+    target: ThreadId,
+) -> Result<ArtifactSummary> {
+    if summary.owner == target {
+        return Ok(summary);
+    }
+    let now = step.now_ms();
+    let target_sandboxed = step
+        .index()
+        .threads
+        .get(&target)
+        .is_some_and(|t| t.summary.is_sandboxed);
+    let next_generation = summary.ownership_generation + 1;
+    let artifact = summary.id;
+    step.tx()
+        .execute(
+            "UPDATE artifacts
+             SET owner_thread_id = ?2, ownership_generation = ?3,
+                 sandbox_tainted = sandbox_tainted | ?4,
+                 idempotency_key = NULL, updated_at_ms = ?5
+             WHERE id = ?1",
+            params![
+                artifact.to_string(),
+                target.to_string(),
+                next_generation.cast_signed(),
+                i64::from(target_sandboxed),
+                now.cast_signed(),
+            ],
+        )
+        .map_err(StoreError::from)?;
+    let updated = ArtifactSummary {
+        owner: target,
+        ownership_generation: next_generation,
+        is_sandboxed: summary.is_sandboxed || target_sandboxed,
+        updated_at_ms: now,
+        ..summary
+    };
+    publish_summary(step, &updated);
+    step.change(move |state: &mut State| {
+        state.invalidate_inspect(artifact, "artifact moved");
+    });
+    emit_event(
+        step,
+        artifact,
+        ArtifactEvent::VersionUpdated {
+            summary: updated.clone(),
+        },
+    );
+    Ok(updated)
+}
+
+pub fn rehome_for_thread(step: &mut Step, from_thread: ThreadId, to_root: ThreadId) -> Result<()> {
+    if from_thread == to_root {
+        return Ok(());
+    }
+    let mut query = step
+        .tx()
+        .prepare("SELECT id FROM artifacts WHERE owner_thread_id = ?1")
+        .map_err(StoreError::from)?;
+    let ids: Vec<ArtifactId> = query
+        .query_map([from_thread.to_string()], |row| row.get::<_, String>(0))
+        .map_err(StoreError::from)?
+        .filter_map(|res| res.ok().and_then(|s| s.parse().ok()))
+        .collect();
+    drop(query);
+    for aid in ids {
+        let summary = load_summary(step.tx(), aid)?;
+        move_owner_unchecked(step, summary, to_root)?;
     }
     Ok(())
 }
 
 pub fn delete_for_thread(step: &mut Step, thread: ThreadId) -> Result<()> {
-    delete_by_scope(step, "thread", &thread.to_string())
-}
-
-pub fn delete_for_space(step: &mut Step, space: SpaceId) -> Result<()> {
-    delete_by_scope(step, "space", &space.to_string())
-}
-
-pub fn delete_for_project(step: &mut Step, project: ProjectId) -> Result<()> {
-    delete_by_scope(step, "project", &project.to_string())
-}
-
-pub fn fit(step: &mut Step) -> Result<()> {
-    let removed: Vec<ProjectId> = step
-        .index()
-        .state
-        .projects
-        .keys()
-        .filter(|project| !step.settings().projects.contains_key(*project))
-        .copied()
-        .collect();
-    for project in removed {
-        delete_for_project(step, project)?;
-    }
-    if !step.has_unread_extensions() {
-        delete_extension_notes_for_missing(step)?;
-    }
-    Ok(())
-}
-
-fn delete_by_scope(step: &mut Step, scope_kind: &str, scope_id: &str) -> Result<()> {
     let mut query = step
         .tx()
-        .prepare("SELECT id FROM artifacts WHERE scope_kind = ?1 AND scope_id = ?2")
+        .prepare("SELECT id FROM artifacts WHERE owner_thread_id = ?1")
         .map_err(StoreError::from)?;
     let ids: Vec<ArtifactId> = query
-        .query_map(params![scope_kind, scope_id], |row| row.get::<_, String>(0))
+        .query_map([thread.to_string()], |row| row.get::<_, String>(0))
         .map_err(StoreError::from)?
         .filter_map(|res| res.ok().and_then(|s| s.parse().ok()))
         .collect();
@@ -1524,15 +1686,34 @@ fn delete_by_scope(step: &mut Step, scope_kind: &str, scope_id: &str) -> Result<
     Ok(())
 }
 
-fn verify_scope_exists(step: &Step, scope: ArtifactScope) -> Result<()> {
-    let exists = match scope {
-        ArtifactScope::Thread(thread) => step.index().threads.contains_key(&thread),
-        ArtifactScope::Space(space) => step.index().spaces.get(&space).is_some_and(|s| !s.deleting),
-        ArtifactScope::Project(project) => step.settings().projects.contains_key(&project),
-        ArtifactScope::Global => true,
-    };
+pub fn fit(step: &mut Step) -> Result<()> {
+    if !step.has_unread_extensions() {
+        delete_extension_notes_for_missing(step)?;
+    }
+    let live: BTreeSet<ArtifactId> = step.index().artifacts.keys().copied().collect();
+    let stale_pins: Vec<ArtifactId> = step
+        .settings()
+        .artifacts_pinned
+        .keys()
+        .filter(|id| !live.contains(id))
+        .copied()
+        .collect();
+    if !stale_pins.is_empty() {
+        step.edit(|state| {
+            for id in stale_pins {
+                state.artifacts_pinned.remove(&id);
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+fn verify_owner_exists(step: &Step, owner: ThreadId) -> Result<()> {
+    let exists =
+        space_for_owner(step.index(), owner).is_some() || step.index().threads.contains_key(&owner);
     if !exists {
-        return Err(bad("target scope does not exist"));
+        return Err(bad("artifact owner thread does not exist"));
     }
     Ok(())
 }
@@ -1542,22 +1723,9 @@ pub fn load_routing_meta(
     artifact: ArtifactId,
 ) -> Result<(ArtifactSummary, bool, Option<ThreadId>)> {
     let summary = load_summary(db, artifact)?;
-    let row: Option<(i64, Option<String>, Option<String>)> = db
-        .query_row(
-            "SELECT sandbox_tainted, last_editor_thread, created_by
-             FROM artifacts WHERE id = ?1",
-            [artifact.to_string()],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()
-        .map_err(StoreError::from)?;
-    let Some((tainted, last_editor, created_by)) = row else {
-        return Err(gone(NOT_FOUND));
-    };
-    let target_thread = last_editor
-        .or(created_by)
-        .and_then(|raw| raw.parse::<ThreadId>().ok());
-    Ok((summary, tainted != 0, target_thread))
+    let owner = summary.owner;
+    let tainted = summary.is_sandboxed;
+    Ok((summary, tainted, Some(owner)))
 }
 
 pub struct RecordedDiagnostic {

@@ -23,8 +23,8 @@ pub use changing::{
     mark_unread, pin_thread, rename_thread, resume_goal, suggest_title,
 };
 pub use deleting::{
-    delete_thread, delete_thread_keeping_artifacts, delete_threads,
-    delete_threads_keeping_artifacts, delete_with,
+    delete_thread, delete_thread_with_artifacts, delete_threads, delete_threads_with_artifacts,
+    delete_with, delete_with_before,
 };
 pub use delivering::starts_what_waits;
 pub use disabled_policy::{refuses_what_waits, stops_there};
@@ -91,9 +91,9 @@ pub fn routes() -> Routes {
         .on(archive_thread)
         .on(restore_thread)
         .on(delete_thread)
-        .on(delete_thread_keeping_artifacts)
+        .on(delete_thread_with_artifacts)
         .on(delete_threads)
-        .on(delete_threads_keeping_artifacts)
+        .on(delete_threads_with_artifacts)
         .on(expire_threads)
         .on(count_expiring)
         .live::<SearchThreads, _, _, _>(search_threads)
@@ -107,7 +107,22 @@ pub fn threads_changed(step: &mut Step, turned: &[Turned]) -> Result<()> {
 fn is_forgotten(step: &mut Step, thread: ThreadId) -> Result<()> {
     thread_is_gone(step, thread)?;
     notifications::forget(step, thread)?;
-    artifacts::delete_for_thread(step, thread)?;
+    let is_live_space_thread = step
+        .index()
+        .spaces
+        .values()
+        .any(|space| space.thread_id == thread);
+    if !is_live_space_thread {
+        let root = meh_link::api::artifacts::root_of(step.index(), thread);
+        let root_survives = root != thread
+            && (meh_link::api::artifacts::space_for_owner(step.index(), root).is_some()
+                || step.index().threads.contains_key(&root));
+        if root_survives {
+            artifacts::rehome_for_thread(step, thread, root)?;
+        } else {
+            artifacts::delete_for_thread(step, thread)?;
+        }
+    }
     crate::components::automations::thread_is_gone(step, thread)
 }
 

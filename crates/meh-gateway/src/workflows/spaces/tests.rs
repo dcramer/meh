@@ -1871,3 +1871,115 @@ async fn a_phone_with_operate_scope_and_no_admin_can_create_a_space() {
     assert_eq!(made, office.is());
     assert_eq!(made.name, "Launch");
 }
+
+#[tokio::test]
+async fn delete_space_with_artifacts_guards_expected_before_detaching_and_forgetting_device_preserves_space_artifacts()
+ {
+    use super::delete_space_with_artifacts;
+    use crate::components::artifacts::create_for_worker;
+    use meh_link::{
+        api::{
+            artifacts::{ArtifactDisposition, CreateArtifactRequest},
+            spaces::DeleteSpaceWithArtifacts,
+        },
+        pairing::Bytes,
+    };
+    use meh_proto::artifact::{ArtifactKind, INDEX_HTML};
+    use std::collections::BTreeMap;
+
+    let mut office = Office::new();
+    let creating = office.creates(office.asked());
+    let order = office.near.is_asked(makes_folder).await;
+    office.near.answers(&office.gateway, order, &());
+    let made = soon(creating).await.unwrap().unwrap();
+    office.lists_space(|_| {});
+    let space_thread = made.thread_id;
+    let child = office.has_a_child();
+    let dest = ThreadId::made_at(88);
+    office.lists(
+        &office.far,
+        dest,
+        office.api.into(),
+        summary(office.profile),
+    );
+
+    let space_art = create_for_worker(
+        &office.gateway,
+        &CreateArtifactRequest {
+            thread: space_thread,
+            kind: ArtifactKind::Widget,
+            legacy_scope: None,
+            name: "Launch Dashboard".into(),
+            icon: None,
+            files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>Launch</h1>".to_vec()))]),
+            initial_state: None,
+            idempotency_key: None,
+        },
+        |_| Ok(()),
+    )
+    .unwrap()
+    .summary
+    .id;
+
+    office.near.reports(
+        &office.gateway,
+        Report::ThreadGone {
+            thread: space_thread,
+        },
+    );
+    assert!(
+        office.gateway.index().artifacts.contains_key(&space_art),
+        "Space artifacts must survive ThreadGone while the Space row exists"
+    );
+    office.lists_space(|_| {});
+
+    let plain_err = soon(office.deletes(false)).await.unwrap();
+    assert!(
+        plain_err.is_err(),
+        "plain DeleteSpace must refuse when Space owns artifacts"
+    );
+    assert_eq!(
+        office.gateway.index().threads[&child].summary.parent,
+        Some(space_thread),
+        "rejected plain delete must not detach children"
+    );
+
+    let stale_err = delete_space_with_artifacts(
+        office.gateway.clone(),
+        office.someone(),
+        DeleteSpaceWithArtifacts {
+            space: office.space,
+            delete_children: false,
+            expected_children: Some(BTreeSet::from([child])),
+            expected_artifacts: BTreeSet::new(),
+            disposition: ArtifactDisposition::Move { target: dest },
+        },
+    )
+    .await;
+    assert!(
+        stale_err.is_err(),
+        "stale expected_artifacts must be rejected"
+    );
+    assert_eq!(
+        office.gateway.index().threads[&child].summary.parent,
+        Some(space_thread),
+        "rejected expected_artifacts check must not detach children"
+    );
+
+    let deleting = tokio::spawn(delete_space_with_artifacts(
+        office.gateway.clone(),
+        office.someone(),
+        DeleteSpaceWithArtifacts {
+            space: office.space,
+            delete_children: false,
+            expected_children: Some(BTreeSet::from([child])),
+            expected_artifacts: BTreeSet::from([space_art]),
+            disposition: ArtifactDisposition::Move { target: dest },
+        },
+    ));
+    soon(deleting).await.unwrap().unwrap();
+    let idx = office.gateway.index();
+    assert!(idx.spaces[&office.space].deleting);
+    assert_eq!(idx.artifacts[&space_art].owner, dest);
+    assert_eq!(idx.threads[&child].summary.parent, None);
+}

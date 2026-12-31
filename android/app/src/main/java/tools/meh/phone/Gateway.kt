@@ -288,11 +288,9 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
 
     val pageGroups get() = state.rows("page_groups")
 
-    val globalArtifacts get() = state.rows("global_artifacts")
+    val hasPages get() = pageGroups.isNotEmpty()
 
-    val hasPages get() = pageGroups.isNotEmpty() || globalArtifacts.isNotEmpty()
-
-    val allPagesCount get() = pageGroups.sumOf { it.rows("pages").size } + globalArtifacts.size
+    val allPagesCount get() = pageGroups.sumOf { it.rows("pages").size }
 
     fun pageFor(where: Where): JSONObject? {
         if (where.page.isEmpty()) return null
@@ -429,6 +427,11 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     fun closeToast(id: Long) {
         toasts = toasts.filterNot { it.id == id }
         ask("close_toast", "toast" to id)
+    }
+
+    fun runToastAction(id: Long) {
+        toasts = toasts.filterNot { it.id == id }
+        ask("toast_action", "id" to id)
     }
 
     fun setToastsVisible(on: Boolean) {

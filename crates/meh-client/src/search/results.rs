@@ -353,26 +353,19 @@ fn artifacts_named(index: &Index, read: &Typed) -> Vec<Match> {
         .artifacts
         .values()
         .filter(|summary| summary.archived_at_ms.is_none())
-        .filter(|summary| match summary.scope {
-            meh_proto::artifact::ArtifactScope::Space(space) => {
-                spaces::is_shown(index, meh_proto::thread::ThreadTarget::Space(space))
-                    && index.spaces.get(&space).is_some_and(|s| !s.deleting)
-            }
-            meh_proto::artifact::ArtifactScope::Thread(thread) => index
-                .threads
-                .get(&thread)
-                .is_some_and(|listed| spaces::is_shown(index, listed.target)),
-            meh_proto::artifact::ArtifactScope::Project(project) => {
-                index.state.projects.contains_key(&project)
-            }
-            meh_proto::artifact::ArtifactScope::Global => true,
+        .filter(|summary| {
+            meh_link::api::artifacts::owner_target(
+                index,
+                meh_link::api::artifacts::root_of(index, summary.owner),
+            )
+            .is_some_and(|target| spaces::is_shown(index, target))
         })
         .filter_map(|summary| {
             let place = Place::Artifact(summary.id);
             if !read.can_list(index, place) {
                 return None;
             }
-            let kind = crate::artifact_mentions::scope_label(index, summary.scope);
+            let kind = crate::artifact_mentions::owner_label(index, summary.owner);
             let matched = score(&read.words, &summary.name, &format!("{kind} artifact"))?;
             Some(Match {
                 score: matched,

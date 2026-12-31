@@ -1,5 +1,4 @@
 use crate::{
-    artifact::ArtifactScope,
     event::{PrState, PrStatus},
     id::{ArtifactId, AutomationId, ChatId, DeviceId, ProfileId, ProjectId, SpaceId, ThreadId},
     pr::Size as PrSize,
@@ -70,14 +69,9 @@ pub enum ArtifactScopeView {
     Global,
 }
 
-impl From<ArtifactScope> for ArtifactScopeView {
-    fn from(scope: ArtifactScope) -> Self {
-        match scope {
-            ArtifactScope::Thread(id) => Self::Thread { id },
-            ArtifactScope::Space(id) => Self::Space { id },
-            ArtifactScope::Project(id) => Self::Project { id },
-            ArtifactScope::Global => Self::Global,
-        }
+impl ArtifactScopeView {
+    pub fn thread(id: ThreadId) -> Self {
+        Self::Thread { id }
     }
 }
 

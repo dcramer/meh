@@ -340,17 +340,11 @@ impl Overview {
         let artifacts: Vec<Value> = all_artifacts
             .into_iter()
             .map(|summary| {
-                let scope = match summary.scope {
-                    meh_proto::artifact::ArtifactScope::Thread(_) => "",
-                    meh_proto::artifact::ArtifactScope::Space(_) => "Space",
-                    meh_proto::artifact::ArtifactScope::Project(_) => "Project",
-                    meh_proto::artifact::ArtifactScope::Global => "Pages",
-                };
                 json!({
                     "id": summary.id,
                     "name": summary.name,
                     "icon": summary.icon.as_deref().unwrap_or("layout-grid"),
-                    "scope": scope,
+                    "scope": "",
                     "version": summary.latest_version,
                     "has_errors": summary.has_errors,
                     "archived": summary.archived_at_ms.is_some(),

@@ -10,7 +10,7 @@ use meh_link::{
     api::{exports::Picked, extensions::WriteToAccount},
 };
 use meh_proto::{
-    artifact::{ArtifactKind, ArtifactScope, ArtifactSummary, guess_mime},
+    artifact::{ArtifactKind, ArtifactSummary, guess_mime},
     event::{FileChange, PullRequest},
     extension::{ExtensionMetadata, Service, TEST, fits, fits_a_project},
     folder::{Entry, Look, PathQuery},
@@ -139,7 +139,8 @@ impl MockArtifact {
         ArtifactSummary {
             id: self.id.unwrap_or_else(|| ArtifactId::made_at(1)),
             kind: ArtifactKind::Widget,
-            scope: ArtifactScope::Global,
+            owner: meh_proto::id::ThreadId::made_at(1),
+            ownership_generation: 0,
             name: self
                 .name
                 .clone()

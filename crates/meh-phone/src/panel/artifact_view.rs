@@ -11,7 +11,7 @@ use meh_client::{
 };
 use meh_link::api::views::{GetArtifactGlances, Inside};
 use meh_proto::{
-    artifact::{ArtifactScope, ArtifactSummary, ArtifactVersion},
+    artifact::{ArtifactSummary, ArtifactVersion},
     id::{ArtifactId, DeviceId, ThreadId},
 };
 use serde_json::{Value, json};
@@ -60,7 +60,8 @@ impl PendingArtifactConfirmation {
 struct ArtifactSummarySig {
     name: String,
     icon: Option<String>,
-    scope: ArtifactScope,
+    owner: ThreadId,
+    ownership_generation: u64,
     archived_at_ms: Option<u64>,
     pinned: bool,
 }
@@ -665,53 +666,23 @@ impl ArtifactView {
             })
         });
         let scope_label: Option<String> = if thread.is_some() {
-            summary.and_then(|s| match s.scope {
-                ArtifactScope::Project(p) => Some(meh_client::project_name(&board.index, p)),
-                ArtifactScope::Global => Some("Pages".to_owned()),
-                ArtifactScope::Thread(_) | ArtifactScope::Space(_) => None,
-            })
+            None
         } else {
-            summary.and_then(|s| match s.scope {
-                ArtifactScope::Space(id) => board
-                    .index
-                    .spaces
-                    .get(&id)
-                    .map(|sp| sp.name.clone())
-                    .filter(|n| !n.is_empty()),
-                ArtifactScope::Thread(t) => board
-                    .index
-                    .threads
-                    .get(&t)
-                    .map(|l| l.summary.title.clone())
-                    .filter(|n| !n.is_empty()),
-                ArtifactScope::Project(p) => Some(meh_client::project_name(&board.index, p)),
-                ArtifactScope::Global => None,
+            summary.and_then(|s| {
+                let owner = meh_link::api::artifacts::root_of(&board.index, s.owner);
+                let name = meh_client::artifact_store::owner_display_name(&board.index, owner);
+                (!name.is_empty()).then_some(name)
             })
         };
         let parent_thread: Option<(ThreadId, String)> = if thread.is_none() {
-            summary.and_then(|s| match s.scope {
-                ArtifactScope::Space(id) => board
-                    .index
-                    .spaces
-                    .get(&id)
-                    .filter(|sp| !sp.deleting && board.index.threads.contains_key(&sp.thread_id))
-                    .map(|sp| {
-                        let name = if sp.name.is_empty() {
-                            "Space"
-                        } else {
-                            sp.name.as_str()
-                        };
-                        (sp.thread_id, format!("Open {name}"))
-                    }),
-                ArtifactScope::Thread(t) => board.index.threads.get(&t).map(|l| {
-                    let name = if l.summary.title.is_empty() {
-                        "thread"
-                    } else {
-                        l.summary.title.as_str()
-                    };
-                    (t, format!("Open {name}"))
-                }),
-                ArtifactScope::Project(_) | ArtifactScope::Global => None,
+            summary.and_then(|s| {
+                let owner = meh_link::api::artifacts::root_of(&board.index, s.owner);
+                (meh_link::api::artifacts::owner_target(&board.index, owner).is_some()
+                    && board.index.threads.contains_key(&owner))
+                .then(|| {
+                    let name = meh_client::artifact_store::owner_display_name(&board.index, owner);
+                    (owner, format!("Open {name}"))
+                })
             })
         } else {
             None
@@ -725,34 +696,19 @@ impl ArtifactView {
                             "name": dest.name,
                             "label": dest.move_label(),
                             "icon": dest.icon,
-                            "scope_kind": dest.target.kind_str(),
-                            "scope_id": dest.target.id_str(),
+                            "thread": dest.thread,
+                            "is_space": dest.is_space,
                         })
                     })
                     .collect()
             })
             .unwrap_or_default();
-        let project_id = summary.and_then(|s| match s.scope {
-            ArtifactScope::Project(p) => Some(p),
-            ArtifactScope::Thread(t) => board.index.threads.get(&t)?.target.project(),
-            ArtifactScope::Space(_) | ArtifactScope::Global => None,
+        let project_id = summary.and_then(|s| {
+            let owner = meh_link::api::artifacts::root_of(&board.index, s.owner);
+            meh_link::api::artifacts::owner_target(&board.index, owner)?.project()
         });
         let pinned = board.index.state.artifacts_pinned.get(&artifact) == Some(&true);
-        let is_thread_scoped = summary.is_some_and(|s| matches!(s.scope, ArtifactScope::Thread(_)));
-        let pin_promote_options: Vec<Value> = summary
-            .map(|s| {
-                meh_client::artifact_store::pin_promote_options(&board.index, s)
-                    .into_iter()
-                    .map(|opt| {
-                        json!({
-                            "label": opt.label,
-                            "scope_kind": opt.target.kind_str(),
-                            "scope_id": opt.target.id_str(),
-                        })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let ownership_generation = summary.map(|s| s.ownership_generation).unwrap_or(0);
         let latest_ver = summary
             .map(|s| s.latest_version)
             .or(self.loaded_version)
@@ -830,7 +786,6 @@ impl ArtifactView {
                 "thread": id,
                 "label": label,
             })),
-            "is_thread_scoped": is_thread_scoped,
             "pinned": pinned,
             "archived": summary.is_some_and(|s| s.archived_at_ms.is_some()),
             "deleted": self.deleted,
@@ -843,8 +798,8 @@ impl ArtifactView {
             "inspecting_agent": self.active_eval.as_ref().and_then(|a| a.agent_name.as_deref()),
             "eval_paused": !self.eval_allowed,
             "conflict": conflict,
+            "ownership_generation": ownership_generation,
             "move_targets": move_targets,
-            "pin_promote_options": pin_promote_options,
             "versions": versions_json,
             "versions_loading": self.versions_loading,
             "versions_error": self.versions_error,
@@ -888,7 +843,8 @@ impl ArtifactView {
                 .map(|summary| ArtifactSummarySig {
                     name: summary.name.clone(),
                     icon: summary.icon.clone(),
-                    scope: summary.scope,
+                    owner: summary.owner,
+                    ownership_generation: summary.ownership_generation,
                     archived_at_ms: summary.archived_at_ms,
                     pinned,
                 });

@@ -13,19 +13,13 @@ struct ArtifactConflict: Decodable, Equatable, Sendable {
     let pendingCount: Int
 }
 
-struct ArtifactPromote: Decodable, Equatable, Sendable {
-    let label: String
-    let scopeKind: String
-    let scopeId: String
-}
-
 struct ArtifactMoveTarget: Decodable, Equatable, Identifiable, Sendable {
     let name: String
     let label: String
     let icon: String
-    let scopeKind: String
-    let scopeId: String
-    var id: String { "\(scopeKind):\(scopeId)" }
+    let thread: String
+    let isSpace: Bool?
+    var id: String { thread }
 }
 
 struct ArtifactParentThread: Decodable, Equatable, Sendable {
@@ -92,7 +86,7 @@ struct ArtifactState: Decodable, Equatable, Sendable {
     let stateRev: Int?
     let scopeLabel: String?
     let parentThread: ArtifactParentThread?
-    let isThreadScoped: Bool?
+    let ownershipGeneration: Int?
     let pinned: Bool?
     let archived: Bool?
     let deleted: Bool?
@@ -106,7 +100,6 @@ struct ArtifactState: Decodable, Equatable, Sendable {
     let evalPaused: Bool?
     let conflict: ArtifactConflict?
     let moveTargets: [ArtifactMoveTarget]?
-    let pinPromoteOptions: [ArtifactPromote]?
     let versions: [ArtifactVersionItem]?
     let versionsLoading: Bool?
     let versionsError: String?
@@ -290,15 +283,15 @@ final class ArtifactPageController {
         version: Int? = nil,
         expectedVersion: Int? = nil,
         expectedStateRev: Int? = nil,
-        scopeKind: String? = nil,
-        scopeId: String? = nil
+        targetThread: String? = nil,
+        expectedGeneration: Int? = nil
     ) {
         var payload: [String: Any] = ["ask": "artifact_manage", "action": action]
         if let version { payload["version"] = version }
         if let expectedVersion { payload["expected_version"] = expectedVersion }
         if let expectedStateRev { payload["expected_state_rev"] = expectedStateRev }
-        if let scopeKind { payload["scope_kind"] = scopeKind }
-        if let scopeId { payload["scope_id"] = scopeId }
+        if let targetThread { payload["target_thread"] = targetThread }
+        if let expectedGeneration { payload["expected_generation"] = expectedGeneration }
         gateway?.tell(payload)
     }
 
@@ -454,7 +447,6 @@ struct ArtifactPage: View {
     let buttons: PanelButtons?
     let back: () -> Void
     var onOpenThread: ((String) -> Void)? = nil
-    @State private var showPinPromote = false
     @State private var showErrorDetails = false
     @State private var showHistory = false
     @State private var showSource = false
@@ -532,14 +524,8 @@ struct ArtifactPage: View {
                                 gateway.artifact.pin(artifact: artifactId, pinned: false)
                             }
                         } else if current.archived != true {
-                            if current.isThreadScoped != true {
-                                Button("Pin to sidebar") {
-                                    gateway.artifact.pin(artifact: artifactId, pinned: true)
-                                }
-                            } else if !(current.pinPromoteOptions ?? []).isEmpty {
-                                Button("Pin to sidebar") {
-                                    showPinPromote = true
-                                }
+                            Button("Pin to sidebar") {
+                                gateway.artifact.pin(artifact: artifactId, pinned: true)
                             }
                         }
                         let targets = current.moveTargets ?? []
@@ -547,13 +533,21 @@ struct ArtifactPage: View {
                             Menu("Move to") {
                                 ForEach(targets) { dest in
                                     Button(dest.name) {
-                                        gateway.artifact.manage(action: "promote", scopeKind: dest.scopeKind, scopeId: dest.scopeId)
+                                        gateway.artifact.manage(
+                                            action: "move",
+                                            targetThread: dest.thread,
+                                            expectedGeneration: current.ownershipGeneration
+                                        )
                                     }
                                 }
                             }
                         } else if let only = targets.first {
                             Button(only.label) {
-                                gateway.artifact.manage(action: "promote", scopeKind: only.scopeKind, scopeId: only.scopeId)
+                                gateway.artifact.manage(
+                                    action: "move",
+                                    targetThread: only.thread,
+                                    expectedGeneration: current.ownershipGeneration
+                                )
                             }
                         }
                         Button("Version history…") {
@@ -696,17 +690,6 @@ struct ArtifactPage: View {
         .background(look.ink)
         .sheet(item: confirmation) { asked in
             ConfirmAction(title: asked.question, button: asked.button) { gateway.artifact.answer(asked, true) }
-        }
-        .sheet(isPresented: $showPinPromote) {
-            ChooseAction(
-                title: "Move before pinning?",
-                says: "Thread artifacts stay inside one thread. Move “\(title)” first to pin it to the sidebar.",
-                choices: (state?.pinPromoteOptions ?? []).map { option in
-                    .init(words: option.label) {
-                        gateway.artifact.manage(
-                            action: "promote_and_pin", scopeKind: option.scopeKind, scopeId: option.scopeId)
-                    }
-                })
         }
         .sheet(isPresented: $showDeleteConfirm) {
             ConfirmAction(

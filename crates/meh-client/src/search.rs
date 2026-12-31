@@ -101,17 +101,10 @@ impl Typed {
                 let Some(summary) = index.artifacts.get(&artifact) else {
                     return false;
                 };
-                match summary.scope {
-                    meh_proto::artifact::ArtifactScope::Project(project) => only.is_in(project),
-                    meh_proto::artifact::ArtifactScope::Space(space) => {
-                        only == ThreadTarget::Space(space)
-                    }
-                    meh_proto::artifact::ArtifactScope::Thread(thread) => index
-                        .threads
-                        .get(&thread)
-                        .is_some_and(|listed| listed.target == only),
-                    meh_proto::artifact::ArtifactScope::Global => false,
-                }
+                meh_link::api::artifacts::owner_target(
+                    index,
+                    meh_link::api::artifacts::root_of(index, summary.owner),
+                ) == Some(only)
             }
             _ => false,
         })

@@ -318,7 +318,11 @@ async fn initialize_returns_dynamic_space_instructions_and_negotiates_protocol()
         first.len()
     );
     assert!(first.contains("`meh_artifacts`"), "{first}");
-    assert!(first.contains("`scope: \"space\"`"), "{first}");
+    assert!(
+        first.contains("belong to the Space automatically"),
+        "{first}"
+    );
+    assert!(!first.contains("scope: \"space\""), "{first}");
     let long_name = "a".repeat(80);
     let long_first = instructions(Some(&long_name))
         .split_once("\n\n")

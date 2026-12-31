@@ -86,10 +86,10 @@ impl Change {
     }
 
     pub fn puts_away(&self) -> bool {
-        use ToThread::{ArchiveThread, DeleteThread, DeleteThreadKeepingArtifacts};
+        use ToThread::{ArchiveThread, DeleteThread, DeleteThreadWithArtifacts};
         matches!(
             self,
-            Self::Thread(ArchiveThread(_) | DeleteThread(_) | DeleteThreadKeepingArtifacts(_))
+            Self::Thread(ArchiveThread(_) | DeleteThread(_) | DeleteThreadWithArtifacts(_))
         )
     }
 
@@ -325,7 +325,7 @@ impl Real {
     fn tell(&mut self, index: &mut Index, told: &ToThread, at_ms: u64) -> bool {
         let thread = told.thread();
         match told {
-            ToThread::DeleteThread(_) | ToThread::DeleteThreadKeepingArtifacts(_) => {
+            ToThread::DeleteThread(_) | ToThread::DeleteThreadWithArtifacts(_) => {
                 let all = family(&index.threads, thread).into_iter().chain([thread]);
                 let mut is_there = false;
                 for thread in all.collect::<Vec<_>>() {
@@ -593,7 +593,7 @@ fn means(told: &ToThread, summary: &Summary) -> Option<EventKind> {
         | ToThread::KeepThread(_)
         | ToThread::MarkPanelSeen(_)
         | ToThread::DeleteThread(_)
-        | ToThread::DeleteThreadKeepingArtifacts(_)
+        | ToThread::DeleteThreadWithArtifacts(_)
         | ToThread::EditMessage(_)
         | ToThread::RemoveMessage(_)
         | ToThread::BeginEdit(_)
@@ -634,7 +634,7 @@ impl Change {
         let did = match told {
             ToThread::ArchiveThread(_) => format!("archive {it}"),
             ToThread::RestoreThread(_) => format!("restore {it}"),
-            ToThread::DeleteThread(_) | ToThread::DeleteThreadKeepingArtifacts(_) => {
+            ToThread::DeleteThread(_) | ToThread::DeleteThreadWithArtifacts(_) => {
                 format!("delete {it}")
             }
             ToThread::RenameThread(_) => format!("rename {it}"),

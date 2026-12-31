@@ -125,8 +125,6 @@ pub struct SidebarArtifact {
 pub struct SpaceRow {
     pub id: SpaceId,
     pub icon: SpaceIcon,
-    pub artifacts: Vec<SidebarArtifact>,
-    pub total_artifacts: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -134,6 +132,8 @@ pub struct Row {
     pub thread: ThreadId,
     pub target: ThreadTarget,
     pub space: Option<SpaceRow>,
+    pub artifacts: Vec<SidebarArtifact>,
+    pub total_artifacts: usize,
     pub project_name: String,
     pub project_icon: ProjectIcon,
     pub title: String,
@@ -150,37 +150,37 @@ pub struct Showing {
     pub open_artifact: Option<meh_proto::id::ArtifactId>,
     pub other_expanded: bool,
     pub folded_groups: BTreeSet<Group>,
-    pub expanded_spaces: BTreeSet<SpaceId>,
-    pub collapsed_spaces: BTreeSet<SpaceId>,
+    pub expanded_artifacts: BTreeSet<ThreadId>,
+    pub collapsed_artifacts: BTreeSet<ThreadId>,
     pub unsent: BTreeSet<ThreadId>,
 }
 
 impl Showing {
-    pub fn is_space_active(&self, index: &Index, space: SpaceId, space_thread: ThreadId) -> bool {
+    pub fn is_thread_artifacts_active(&self, index: &Index, thread: ThreadId) -> bool {
         let open_top = self.open.and_then(|id| top_of(index, self, id));
-        if open_top == Some(space_thread) {
+        if open_top == Some(thread) {
             return true;
         }
         self.open_artifact
-            .and_then(|id| space_of_artifact(index, id))
-            == Some(space)
+            .and_then(|id| owner_of_artifact(index, id))
+            == Some(thread)
     }
 
-    pub fn is_space_expanded(&self, space: SpaceId, is_active: bool) -> bool {
-        if is_active {
-            !self.collapsed_spaces.contains(&space)
+    pub fn is_artifacts_expanded(&self, thread: ThreadId, is_space: bool, is_active: bool) -> bool {
+        if is_space && is_active {
+            !self.collapsed_artifacts.contains(&thread)
         } else {
-            self.expanded_spaces.contains(&space)
+            self.expanded_artifacts.contains(&thread)
         }
     }
 
-    pub fn toggle_space_expanded(&mut self, space: SpaceId, is_active: bool) {
-        if is_active {
-            if !self.collapsed_spaces.remove(&space) {
-                self.collapsed_spaces.insert(space);
+    pub fn toggle_artifacts_expanded(&mut self, thread: ThreadId, is_space: bool, is_active: bool) {
+        if is_space && is_active {
+            if !self.collapsed_artifacts.remove(&thread) {
+                self.collapsed_artifacts.insert(thread);
             }
-        } else if !self.expanded_spaces.remove(&space) {
-            self.expanded_spaces.insert(space);
+        } else if !self.expanded_artifacts.remove(&thread) {
+            self.expanded_artifacts.insert(thread);
         }
     }
     pub fn state(&self, thread: ThreadId, listed: &Listed) -> State {
@@ -196,18 +196,9 @@ impl Showing {
     }
 }
 
-pub fn space_of_artifact(index: &Index, artifact: meh_proto::id::ArtifactId) -> Option<SpaceId> {
+pub fn owner_of_artifact(index: &Index, artifact: meh_proto::id::ArtifactId) -> Option<ThreadId> {
     let summary = index.artifacts.get(&artifact)?;
-    match summary.scope {
-        meh_proto::artifact::ArtifactScope::Space(sid) => Some(sid),
-        meh_proto::artifact::ArtifactScope::Thread(tid) => index
-            .spaces
-            .iter()
-            .find(|(_, space)| space.thread_id == tid)
-            .map(|(&sid, _)| sid),
-        meh_proto::artifact::ArtifactScope::Project(_)
-        | meh_proto::artifact::ArtifactScope::Global => None,
-    }
+    Some(meh_link::api::artifacts::root_of(index, summary.owner))
 }
 
 pub fn top_of(index: &Index, showing: &Showing, thread: ThreadId) -> Option<ThreadId> {
@@ -238,33 +229,22 @@ const UNAVAILABLE: &str = "unavailable";
 struct Icons {
     projects: BTreeMap<ProjectId, ProjectIcon>,
     spaces: BTreeMap<SpaceId, SpaceIcon>,
-    space_artifacts: BTreeMap<SpaceId, (Vec<SidebarArtifact>, usize)>,
+    thread_artifacts: BTreeMap<ThreadId, (Vec<SidebarArtifact>, usize)>,
 }
 
 impl Icons {
     fn of(index: &Index) -> Self {
-        let mut by_thread: BTreeMap<ThreadId, SpaceId> = BTreeMap::new();
-        for (&sid, space) in &index.spaces {
-            by_thread.insert(space.thread_id, sid);
-        }
-        let mut grouped: BTreeMap<SpaceId, Vec<&meh_proto::artifact::ArtifactSummary>> =
+        let mut grouped: BTreeMap<ThreadId, Vec<&meh_proto::artifact::ArtifactSummary>> =
             BTreeMap::new();
         for summary in index.artifacts.values() {
             if summary.archived_at_ms.is_some() {
                 continue;
             }
-            let space_id = match summary.scope {
-                meh_proto::artifact::ArtifactScope::Space(sid) => Some(sid),
-                meh_proto::artifact::ArtifactScope::Thread(tid) => by_thread.get(&tid).copied(),
-                meh_proto::artifact::ArtifactScope::Project(_)
-                | meh_proto::artifact::ArtifactScope::Global => None,
-            };
-            if let Some(sid) = space_id {
-                grouped.entry(sid).or_default().push(summary);
-            }
+            let root = meh_link::api::artifacts::root_of(index, summary.owner);
+            grouped.entry(root).or_default().push(summary);
         }
-        let mut space_artifacts = BTreeMap::new();
-        for (sid, mut all) in grouped {
+        let mut thread_artifacts = BTreeMap::new();
+        for (owner, mut all) in grouped {
             all.sort_by(|a, b| {
                 b.updated_at_ms
                     .cmp(&a.updated_at_ms)
@@ -284,12 +264,12 @@ impl Icons {
                     has_errors: summary.has_errors,
                 })
                 .collect();
-            space_artifacts.insert(sid, (capped, total));
+            thread_artifacts.insert(owner, (capped, total));
         }
         Self {
             projects: project_icon::all(&index.state.projects),
             spaces: space_icon::all(&index.spaces),
-            space_artifacts,
+            thread_artifacts,
         }
     }
 
@@ -310,17 +290,14 @@ impl Icons {
     fn of_space(&self, target: ThreadTarget) -> Option<SpaceRow> {
         let id = target.space()?;
         let icon = self.spaces.get(&id)?.clone();
-        let (artifacts, total_artifacts) = self
-            .space_artifacts
-            .get(&id)
+        Some(SpaceRow { id, icon })
+    }
+
+    fn artifacts_of(&self, thread: ThreadId) -> (Vec<SidebarArtifact>, usize) {
+        self.thread_artifacts
+            .get(&thread)
             .cloned()
-            .unwrap_or_else(|| (Vec::new(), 0));
-        Some(SpaceRow {
-            id,
-            icon,
-            artifacts,
-            total_artifacts,
-        })
+            .unwrap_or_else(|| (Vec::new(), 0))
     }
 }
 
@@ -553,10 +530,13 @@ fn row(index: &Index, showing: &Showing, thread: ThreadId, icons: &Icons, now: u
     let asks = (state == State::NeedsYou)
         .then(|| subthreads::asks(index, thread, listed))
         .flatten();
+    let (artifacts, total_artifacts) = icons.artifacts_of(thread);
     Row {
         thread,
         target: listed.target,
         space: icons.of_space(listed.target),
+        artifacts,
+        total_artifacts,
         project_name: project_name(index, listed.target),
         project_icon: icons.of_project(listed.target),
         title: summary.title.clone(),
@@ -2325,9 +2305,10 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn space_rows_carry_capped_non_archived_artifacts_and_expand_when_active() {
+    fn root_thread_and_space_rows_carry_capped_artifacts_with_expected_expansion_defaults() {
         let mut bench = Bench::new();
         let (space_id, space_thread) = bench.space("Songs of Syx");
+        let ordinary_thread = bench.thread("Regular Thread", |_| {});
         for i in 0..7u64 {
             let id = meh_proto::id::ArtifactId::made_at(100 + i);
             bench.index.artifacts.insert(
@@ -2335,7 +2316,8 @@ pub(crate) mod tests {
                 meh_proto::artifact::ArtifactSummary {
                     id,
                     kind: meh_proto::artifact::ArtifactKind::Widget,
-                    scope: meh_proto::artifact::ArtifactScope::Space(space_id),
+                    owner: space_thread,
+                    ownership_generation: 0,
                     name: format!("Map {i}"),
                     icon: Some("map".into()),
                     latest_version: 1,
@@ -2349,27 +2331,57 @@ pub(crate) mod tests {
                 },
             );
         }
+        let thread_art = meh_proto::id::ArtifactId::made_at(200);
+        bench.index.artifacts.insert(
+            thread_art,
+            meh_proto::artifact::ArtifactSummary {
+                id: thread_art,
+                kind: meh_proto::artifact::ArtifactKind::Widget,
+                owner: ordinary_thread,
+                ownership_generation: 0,
+                name: "Thread Board".into(),
+                icon: Some("table".into()),
+                latest_version: 1,
+                state_schema_version: 1,
+                state_rev: 0,
+                has_errors: false,
+                is_sandboxed: false,
+                created_at_ms: 10,
+                updated_at_ms: 2000,
+                archived_at_ms: None,
+            },
+        );
         let mut showing = Showing::default();
         let list = sections(&bench.index, &showing, 0);
-        let space_row = list[0].rows[0].space.as_ref().unwrap();
-        assert_eq!(list[0].rows[0].thread, space_thread);
+        let space_row = &list[0].rows[0];
+        assert_eq!(space_row.thread, space_thread);
+        assert_eq!(space_row.space.as_ref().unwrap().id, space_id);
         assert_eq!(space_row.total_artifacts, 6);
         assert_eq!(space_row.artifacts.len(), MAX_SIDEBAR_ARTIFACTS);
         assert_eq!(space_row.artifacts[0].name, "Map 6");
         assert!(space_row.artifacts[0].has_errors);
 
-        assert!(showing.is_space_expanded(space_id, true));
-        assert!(!showing.is_space_expanded(space_id, false));
-        showing.toggle_space_expanded(space_id, true);
-        assert!(!showing.is_space_expanded(space_id, true));
-        showing.toggle_space_expanded(space_id, true);
-        assert!(showing.is_space_expanded(space_id, true));
-        assert!(!showing.is_space_expanded(space_id, false));
-        showing.toggle_space_expanded(space_id, false);
-        assert!(showing.is_space_expanded(space_id, false));
-        showing.toggle_space_expanded(space_id, false);
-        assert!(!showing.is_space_expanded(space_id, false));
-        assert!(showing.is_space_expanded(space_id, true));
+        let ordinary_row = list
+            .iter()
+            .flat_map(|s| &s.rows)
+            .find(|r| r.thread == ordinary_thread)
+            .expect("ordinary thread row");
+        assert_eq!(ordinary_row.total_artifacts, 1);
+        assert_eq!(ordinary_row.artifacts[0].name, "Thread Board");
+
+        assert!(showing.is_artifacts_expanded(space_thread, true, true));
+        assert!(!showing.is_artifacts_expanded(space_thread, true, false));
+        showing.toggle_artifacts_expanded(space_thread, true, true);
+        assert!(!showing.is_artifacts_expanded(space_thread, true, true));
+        showing.toggle_artifacts_expanded(space_thread, true, true);
+        assert!(showing.is_artifacts_expanded(space_thread, true, true));
+
+        assert!(!showing.is_artifacts_expanded(ordinary_thread, false, true));
+        assert!(!showing.is_artifacts_expanded(ordinary_thread, false, false));
+        showing.toggle_artifacts_expanded(ordinary_thread, false, true);
+        assert!(showing.is_artifacts_expanded(ordinary_thread, false, true));
+        showing.toggle_artifacts_expanded(ordinary_thread, false, true);
+        assert!(!showing.is_artifacts_expanded(ordinary_thread, false, true));
 
         let oldest_active_id = bench
             .index
@@ -2380,8 +2392,8 @@ pub(crate) mod tests {
             .id;
         assert!(!space_row.artifacts.iter().any(|a| a.id == oldest_active_id));
         assert_eq!(
-            space_of_artifact(&bench.index, oldest_active_id),
-            Some(space_id)
+            owner_of_artifact(&bench.index, oldest_active_id),
+            Some(space_thread)
         );
     }
 }

@@ -30,7 +30,7 @@ use meh_link::{
     pairing::Bytes,
 };
 use meh_proto::{
-    artifact::{ArtifactScope, ArtifactSummary, StateMutationOutcome},
+    artifact::{ArtifactSummary, StateMutationOutcome},
     id::{ArtifactId, ThreadId},
 };
 use serde::{Deserialize, Serialize};
@@ -74,8 +74,10 @@ Artifact into view for the person (in the conversation and workspace). Use `arti
 they are looking at, pointing at, or seeing in an open Artifact (viewport, camera/scroll position, \
 selection, or rendered DOM/UI state)—pass `screenshot: true` to see a live PNG image of the \
 visible viewport (great for maps, canvases, and charts) and/or `script` to read live JS/DOM state \
-(users can pause inspection at any time). Use `artifact_read`, `artifact_list`, and \
-`artifact_manage` to inspect, search, promote across scopes (including `global`), archive, or restore versions.";
+(users can pause inspection at any time). Every Artifact belongs to its root thread (including \
+Spaces, which are coordinator threads) and is shared across all subthreads in that family. Use \
+`artifact_read`, `artifact_list`, and `artifact_manage` to inspect, search, rename, archive, or \
+restore versions.";
 
 pub fn instructions() -> &'static str {
     INSTRUCTIONS
@@ -122,12 +124,6 @@ pub trait ArtifactHost: Send + Sync {
     }
 
     fn tool_meta(&self, eager: bool) -> Option<Map<String, Value>>;
-
-    fn resolve_scope(
-        &self,
-        scope: Option<&str>,
-        scope_id: Option<&str>,
-    ) -> Result<ArtifactScope, String>;
 
     fn read_source_files<'a>(
         &'a self,

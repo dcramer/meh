@@ -35,11 +35,11 @@ use meh_link::{
         skill_sources::{SetSkills, SetSource},
         skills::CheckSkills,
         spaces::{
-            CreateSpace, DeleteSpace, GetSpaceBrief, GetSpaceMemory, PutSpaceBrief, PutSpaceMemory,
-            SetSpaceIcon, SpaceIconOverride, UpdateSpace,
+            CreateSpace, DeleteSpace, DeleteSpaceWithArtifacts, GetSpaceBrief, GetSpaceMemory,
+            PutSpaceBrief, PutSpaceMemory, SetSpaceIcon, SpaceIconOverride, UpdateSpace,
         },
         threads::{
-            DeleteThreads, DeleteThreadsKeepingArtifacts, ExpireThreads, LeftAlone, ListArchived,
+            DeleteThreads, DeleteThreadsWithArtifacts, ExpireThreads, LeftAlone, ListArchived,
         },
         updates::{
             AgentNotAsked, AskedUpdate, CheckAgent, CheckForUpdates, FoundUpdates, LookForRelease,
@@ -138,6 +138,7 @@ impl Repeats for FinishSignIn {}
 impl Repeats for StartProject {}
 impl Repeats for CreateSpace {}
 impl Repeats for DeleteSpace {}
+impl Repeats for DeleteSpaceWithArtifacts {}
 impl Repeats for PutSpaceBrief {}
 impl Repeats for UpdateSpace {}
 impl Repeats for UpdateAutomation {}
@@ -194,6 +195,9 @@ acts! {
         makes old GetAutomation and ListAutomationRuns,
         again within FOR_A_DROP;
     DeleteSpace: |it, index| format!("delete {}", space_named(index, it.space)),
+        same by it.space,
+        again within FOR_A_DROP;
+    DeleteSpaceWithArtifacts: |it, index| format!("delete {}", space_named(index, it.space)),
         same by it.space,
         again within FOR_A_DROP;
     DismissAutomationFindings: |it, index| "dismiss automation findings",
@@ -494,7 +498,7 @@ impl Act for DeleteThreads {
     }
 }
 
-impl Act for DeleteThreadsKeepingArtifacts {
+impl Act for DeleteThreadsWithArtifacts {
     type Answer = LeftAlone;
 
     const NAME: &'static str = <Self as Endpoint>::NAME;

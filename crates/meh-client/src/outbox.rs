@@ -109,7 +109,6 @@ pub enum Owed {
     Remove,
     Archive,
     Delete,
-    DeleteKeepingArtifacts,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -742,8 +741,7 @@ impl Outbox {
     pub fn put_away(&mut self, told: &ToThread, index: &Index, now_ms: u64) -> bool {
         let owed = match told {
             ToThread::ArchiveThread(_) => Owed::Archive,
-            ToThread::DeleteThread(_) => Owed::Delete,
-            ToThread::DeleteThreadKeepingArtifacts(_) => Owed::DeleteKeepingArtifacts,
+            ToThread::DeleteThread(_) | ToThread::DeleteThreadWithArtifacts(_) => Owed::Delete,
             _ => return false,
         };
         let thread = told.thread();

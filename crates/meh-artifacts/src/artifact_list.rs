@@ -5,24 +5,14 @@ use serde_json::{Map, Value, json};
 
 pub const TOOL_NAME: &str = "artifact_list";
 
-const DESCRIPTION: &str = "List Artifacts in the current thread, project, space, global scope, or \
-across all scopes visible to this thread.";
+const DESCRIPTION: &str = "List Artifacts belonging to this thread (or its root Space/thread \
+family).";
 
 pub fn definition(meta: Option<Map<String, Value>>) -> Value {
     let schema = json!({
         "type": "object",
         "additionalProperties": false,
         "properties": {
-            "scope": {
-                "type": "string",
-                "enum": ["thread", "project", "space", "global", "all"],
-                "default": "thread",
-                "description": "Which scope to list (default: current thread; use \"all\" for everything visible)",
-            },
-            "scope_id": {
-                "type": "string",
-                "description": "Optional explicit thread, project, or space ID/name when scope is not \"all\"",
-            },
             "query": {
                 "type": "string",
                 "description": "Optional substring filter on artifact name",
@@ -61,8 +51,6 @@ pub fn definition(meta: Option<Map<String, Value>>) -> Value {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ListInput {
-    scope: Option<String>,
-    scope_id: Option<String>,
     query: Option<String>,
     #[serde(default)]
     include_archived: bool,
@@ -75,18 +63,9 @@ pub(crate) async fn execute(
 ) -> Result<ToolOutput, String> {
     let input: ListInput =
         serde_json::from_value(arguments).map_err(|e| format!("invalid arguments: {e}"))?;
-    let scope = match input.scope.as_deref() {
-        Some("all") => {
-            if input.scope_id.is_some() {
-                return Err("scope_id cannot be used when scope is \"all\"".to_owned());
-            }
-            None
-        }
-        other => Some(host.resolve_scope(other, input.scope_id.as_deref())?),
-    };
     let req = WorkerListArtifactsRequest {
         thread: host.thread(),
-        scope,
+        legacy_scope: None,
         query: input
             .query
             .map(|q| q.trim().to_owned())

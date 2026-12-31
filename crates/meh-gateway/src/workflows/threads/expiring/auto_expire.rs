@@ -53,9 +53,21 @@ pub async fn looks(gateway: Gateway, now_ms: u64, at: Instant) -> Did {
     })?;
     let deleted: Vec<_> = due.deleted.into_iter().rev().collect();
     for some in deleted.chunks(DELETES_AT_ONCE) {
-        gateway.with(|core| match is_still(&core.view(), expiry) {
-            true => deleting::goes(core, None, some, []),
-            false => Ok(()),
+        gateway.with(|core| {
+            let view = core.view();
+            if !is_still(&view, expiry) {
+                return Ok(());
+            }
+            let owners = artifact_owning_threads(view.index());
+            let safe: Vec<_> = some
+                .iter()
+                .copied()
+                .filter(|(tid, _)| !owners.contains(tid))
+                .collect();
+            if safe.is_empty() {
+                return Ok(());
+            }
+            deleting::goes(core, None, &safe, [])
         })?;
     }
     let mut away = BTreeSet::new();
@@ -109,11 +121,21 @@ impl Due {
     }
 }
 
+fn artifact_owning_threads(index: &meh_link::api::Index) -> BTreeSet<ThreadId> {
+    let mut owners = BTreeSet::new();
+    for artifact in index.artifacts.values() {
+        owners.insert(artifact.owner);
+        owners.insert(meh_link::api::artifacts::root_of(index, artifact.owner));
+    }
+    owners
+}
+
 fn whats_due(view: &View, expiry: Expiry, now_ms: u64) -> Result<Due> {
     let rules = RetentionPolicy {
         stays_ms: expiry.stays_ms(),
         most_bytes: expiry.bytes,
     };
+    let artifact_owners = artifact_owning_threads(view.index());
     let (mut over, mut on_each) = (BTreeMap::new(), BTreeMap::<DeviceId, Vec<_>>::new());
     let all = view.index().threads.iter();
     for (thread, listed) in all.filter(|(_, its)| its.target.space().is_none()) {
@@ -127,7 +149,12 @@ fn whats_due(view: &View, expiry: Expiry, now_ms: u64) -> Result<Due> {
             .extend(RetentionCandidate::of(*thread, summary, 0));
     }
     let families = threads::each_with_all_below(view, over.keys().copied()).into_iter();
-    let whole = families.filter(|(_, all)| all.iter().all(|(id, _)| over.contains_key(id)));
+    let whole = families.filter(|(root, all)| {
+        !artifact_owners.contains(root)
+            && all
+                .iter()
+                .all(|(id, _)| over.contains_key(id) && !artifact_owners.contains(id))
+    });
     let deleted = whole.map(|(thread, _)| (thread, over[&thread])).collect();
     let mut expire = vec![];
     for (on, mut archived) in on_each {

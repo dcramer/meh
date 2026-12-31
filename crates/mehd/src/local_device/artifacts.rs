@@ -15,11 +15,10 @@ use meh_link::{
 };
 use meh_proto::{
     artifact::{
-        ArtifactDiagnostic, ArtifactScope, ArtifactSummary, INDEX_HTML, MAX_BUNDLE_BYTES,
-        MAX_FILES_PER_VERSION, StateMutationOutcome, validate_rel_path,
+        ArtifactDiagnostic, ArtifactSummary, INDEX_HTML, MAX_BUNDLE_BYTES, MAX_FILES_PER_VERSION,
+        StateMutationOutcome, validate_rel_path,
     },
-    id::{ArtifactId, ProjectId, SpaceId, ThreadId},
-    thread::ThreadTarget,
+    id::{ArtifactId, ThreadId},
 };
 use std::{
     collections::BTreeMap,
@@ -114,96 +113,6 @@ impl LocalDevice {
             }),
             Err((err, false)) => Err(error_string(
                 crate::panels::extension::not_from_the_gateway(err),
-            )),
-        }
-    }
-
-    pub(crate) fn resolve_artifact_scope(
-        &self,
-        thread: ThreadId,
-        resolved_space: Option<SpaceId>,
-        scope: Option<&str>,
-        scope_id: Option<&str>,
-    ) -> Result<ArtifactScope, String> {
-        let kind = scope.unwrap_or("thread");
-        let target = self.worker().target(thread).map_err(error_string)?;
-        match kind {
-            "thread" => match scope_id.map(str::trim).filter(|s| !s.is_empty()) {
-                Some(raw) => raw
-                    .parse::<ThreadId>()
-                    .map(ArtifactScope::Thread)
-                    .map_err(|e| format!("invalid thread id '{raw}': {e}")),
-                None => Ok(ArtifactScope::Thread(thread)),
-            },
-            "project" => match scope_id.map(str::trim).filter(|s| !s.is_empty()) {
-                Some(raw) => {
-                    if let Ok(id) = raw.parse::<ProjectId>() {
-                        return Ok(ArtifactScope::Project(id));
-                    }
-                    let state = self.state();
-                    let matches: Vec<ProjectId> = state
-                        .projects
-                        .iter()
-                        .filter(|(_, project)| {
-                            !project.is_for_chats
-                                && (project.name.eq_ignore_ascii_case(raw)
-                                    || project
-                                        .remote
-                                        .as_deref()
-                                        .is_some_and(|r| r.eq_ignore_ascii_case(raw)))
-                        })
-                        .map(|(id, _)| *id)
-                        .collect();
-                    match matches.as_slice() {
-                        [only] => Ok(ArtifactScope::Project(*only)),
-                        [] => Err(format!("no project called '{raw}'")),
-                        _ => Err(format!(
-                            "multiple projects match '{raw}'; pass an explicit project ID"
-                        )),
-                    }
-                }
-                None => match target {
-                    ThreadTarget::Project(project) => Ok(ArtifactScope::Project(project)),
-                    _ => Err(
-                        "this thread is not in a project; pass scope_id or use scope=\"thread\""
-                            .to_owned(),
-                    ),
-                },
-            },
-            "space" => match scope_id.map(str::trim).filter(|s| !s.is_empty()) {
-                Some(raw) => {
-                    if let Ok(id) = raw.parse::<SpaceId>() {
-                        return Ok(ArtifactScope::Space(id));
-                    }
-                    let state = self.state();
-                    let matches: Vec<SpaceId> = state
-                        .spaces
-                        .iter()
-                        .filter(|(_, space)| space.name.eq_ignore_ascii_case(raw))
-                        .map(|(id, _)| *id)
-                        .collect();
-                    match matches.as_slice() {
-                        [only] => Ok(ArtifactScope::Space(*only)),
-                        [] => Err(format!("no space called '{raw}'")),
-                        _ => Err(format!(
-                            "multiple spaces match '{raw}'; pass an explicit space ID"
-                        )),
-                    }
-                }
-                None => resolved_space
-                    .or_else(|| self.space_for(thread))
-                    .map(ArtifactScope::Space)
-                    .ok_or_else(|| {
-                        "this thread is not in a space; pass scope_id or use scope=\"thread\""
-                            .to_owned()
-                    }),
-            },
-            "global" => match scope_id.map(str::trim).filter(|s| !s.is_empty()) {
-                Some(_) => Err("scope_id cannot be used when scope is \"global\"".to_owned()),
-                None => Ok(ArtifactScope::Global),
-            },
-            other => Err(format!(
-                "unknown scope '{other}'; use thread, project, space, or global"
             )),
         }
     }

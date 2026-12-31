@@ -1280,7 +1280,6 @@ impl meh_spaces::SpaceHost for SpaceToolHost {
 struct ArtifactToolHost {
     local_device: LocalDevice,
     thread: ThreadId,
-    resolved_space: Option<meh_proto::id::SpaceId>,
     call_id: Option<String>,
 }
 
@@ -1297,15 +1296,6 @@ impl meh_artifacts::ArtifactHost for ArtifactToolHost {
         eager
             .then(|| eager_tool_meta(&self.local_device, self.thread))
             .flatten()
-    }
-
-    fn resolve_scope(
-        &self,
-        scope: Option<&str>,
-        scope_id: Option<&str>,
-    ) -> Result<meh_proto::artifact::ArtifactScope, String> {
-        self.local_device
-            .resolve_artifact_scope(self.thread, self.resolved_space, scope, scope_id)
     }
 
     fn read_source_files<'a>(
@@ -1330,12 +1320,11 @@ impl meh_artifacts::ArtifactHost for ArtifactToolHost {
         Box::pin(async move {
             let reply = self.local_device.create_artifact_from_agent(req).await?;
             if reply.created {
-                let scope_label = artifact_scope_card_label(reply.summary.scope);
                 let block = Block::ResourceLink {
                     name: reply.summary.name.clone(),
                     uri: format!("meh://artifact/{}", reply.summary.id),
                     mime: Some(format!(
-                        "Created · {scope_label} · v{}",
+                        "Created · Artifact · v{}",
                         reply.summary.latest_version
                     )),
                     bytes: None,
@@ -1452,14 +1441,13 @@ impl meh_artifacts::ArtifactHost for ArtifactToolHost {
                     include_diagnostics: false,
                 })
                 .await?;
-            let scope_label = artifact_scope_card_label(reply.summary.scope);
             let detail = if reply.summary.archived_at_ms.is_some() {
                 format!(
-                    "Opened · Archived · {scope_label} · v{}",
+                    "Opened · Archived · Artifact · v{}",
                     reply.summary.latest_version
                 )
             } else {
-                format!("Opened · {scope_label} · v{}", reply.summary.latest_version)
+                format!("Opened · Artifact · v{}", reply.summary.latest_version)
             };
             let block = Block::ResourceLink {
                 name: reply.summary.name.clone(),
@@ -1527,8 +1515,8 @@ impl meh_artifacts::ArtifactHost for ArtifactToolHost {
                 html::check_artifact_bundle(html::ArtifactBundleCheck {
                     artifact_id: manifest_reply.summary.id.to_string(),
                     artifact_name: manifest_reply.summary.name.clone(),
-                    scope_kind: manifest_reply.summary.scope.kind_str().to_owned(),
-                    scope_id: manifest_reply.summary.scope.id_str(),
+                    scope_kind: "thread".to_owned(),
+                    scope_id: manifest_reply.summary.owner.to_string(),
                     version: manifest_reply.version.version,
                     files,
                     state,
@@ -1557,11 +1545,9 @@ async fn ask_artifacts_server(
     if local_device.worker().target(thread).is_err() {
         return Err(Refusal::from("meh_artifacts requires an active thread"));
     }
-    let resolved_space = local_device.resolve_space_for(thread).await;
     let host = ArtifactToolHost {
         local_device: local_device.clone(),
         thread,
-        resolved_space,
         call_id: call_id.map(str::to_owned),
     };
     let outcome = meh_artifacts::handle_request(&host, method, params).await;
@@ -3284,15 +3270,6 @@ fn page_address(text: &str) -> Result<String, String> {
     }
 }
 
-fn artifact_scope_card_label(scope: meh_proto::artifact::ArtifactScope) -> &'static str {
-    match scope {
-        meh_proto::artifact::ArtifactScope::Space(_) => "Space Artifact",
-        meh_proto::artifact::ArtifactScope::Project(_) => "Project Artifact",
-        meh_proto::artifact::ArtifactScope::Global
-        | meh_proto::artifact::ArtifactScope::Thread(_) => "Artifact",
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3759,25 +3736,5 @@ mod tests {
                 .unwrap();
             assert!(read.contains("\"Fix login\""), "{read}");
         }
-    }
-
-    #[test]
-    fn artifact_scope_card_label_avoids_global_artifact_jargon() {
-        use meh_proto::artifact::ArtifactScope;
-        use meh_proto::id::{ProjectId, SpaceId, ThreadId};
-
-        assert_eq!(
-            artifact_scope_card_label(ArtifactScope::Space(SpaceId::made_at(1))),
-            "Space Artifact"
-        );
-        assert_eq!(
-            artifact_scope_card_label(ArtifactScope::Project(ProjectId::made_at(1))),
-            "Project Artifact"
-        );
-        assert_eq!(
-            artifact_scope_card_label(ArtifactScope::Thread(ThreadId::made_at(1))),
-            "Artifact"
-        );
-        assert_eq!(artifact_scope_card_label(ArtifactScope::Global), "Artifact");
     }
 }

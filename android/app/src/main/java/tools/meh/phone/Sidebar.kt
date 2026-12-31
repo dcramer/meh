@@ -288,10 +288,9 @@ fun Sidebar(
                             val thread = row.str("thread")
                             val place = Place.Thread(thread)
                             val isRowOpen = selectedThread == thread
-                            val spaceId = row.str("space_id")
                             val rowArtifacts = row.rows("artifacts")
                             val totalArtifacts = row.optInt("total_artifacts", rowArtifacts.size)
-                            val hasArtifacts = group == "spaces" && totalArtifacts > 0
+                            val hasArtifacts = totalArtifacts > 0
                             val isExpanded = hasArtifacts && row.bool("artifacts_expanded")
                             Column(Modifier.fillMaxWidth()) {
                                 Row(
@@ -303,12 +302,12 @@ fun Sidebar(
                                             gateway, acts, row, isRowOpen
                                         ) { go(place) }
                                     }
-                                    if (hasArtifacts && spaceId.isNotEmpty()) {
+                                    if (hasArtifacts) {
                                         IconButton(
                                             if (isExpanded) "chevron-down" else "chevron-right",
                                             "${if (isExpanded) "Collapse" else "Expand"} ${row.str("title")} artifacts"
                                         ) {
-                                            gateway.ask("toggle_space_artifacts", "space" to spaceId)
+                                            gateway.ask("toggle_thread_artifacts", "thread" to thread)
                                         }
                                     }
                                 }

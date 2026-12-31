@@ -1,7 +1,7 @@
 use super::{BETWEEN, line_with_unread};
 use crate::{
     Confirm,
-    overlays::{Kind, Line, Overlay, then},
+    overlays::{Kind, Line, Overlay},
     shell::{At, Shell},
     theme::{button_ground, look},
     ui::{self, Ring as _},
@@ -9,17 +9,12 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
-    artifact_store::{global_artifacts, pin_promote_options},
     extensions::{InSidebar, Listed},
     project_name,
     sidebar::Place,
 };
-use meh_link::api::{
-    artifacts::{ManageArtifact, ManageArtifactAction, PinArtifact},
-    extensions::PinPage,
-};
+use meh_link::api::{artifacts::PinArtifact, extensions::PinPage};
 use meh_proto::{
-    artifact::ArtifactScope,
     extension::{ExtensionId, PageId},
     id::ArtifactId,
 };
@@ -66,123 +61,34 @@ impl Shell {
         &mut self,
         artifact: ArtifactId,
         pinned: bool,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !pinned {
-            self.change(
-                PinArtifact {
-                    artifact,
-                    pinned: false,
-                },
-                cx,
-            );
+        if pinned
+            && self
+                .hub
+                .read(cx)
+                .index
+                .artifacts
+                .get(&artifact)
+                .is_some_and(|summary| summary.archived_at_ms.is_some())
+        {
+            self.cant("Restore an archived artifact before pinning it.", cx);
             return;
         }
-        let promote_check = {
-            let index = &self.hub.read(cx).index;
-            index.artifacts.get(&artifact).and_then(|summary| {
-                matches!(summary.scope, ArtifactScope::Thread(_))
-                    .then(|| (summary.name.clone(), pin_promote_options(index, summary)))
-            })
-        };
-        let Some((name, options)) = promote_check else {
-            self.change(
-                PinArtifact {
-                    artifact,
-                    pinned: true,
-                },
-                cx,
-            );
-            return;
-        };
-        let mut iter = options.into_iter();
-        let Some(first) = iter.next() else {
-            self.cant(
-                "Sandboxed or grouped chat artifacts can't be pinned to the sidebar.",
-                cx,
-            );
-            return;
-        };
-        let second = iter.next();
-        let first_target = first.target;
-        self.confirm(
-            "Move before pinning?",
-            format!(
-                "Thread artifacts stay inside one thread. Move “{name}” first to pin it to the sidebar."
-            ),
-            &first.label,
-            then(move |shell, window, cx| {
-                shell.promote_and_pin_artifact(artifact, first_target, window, cx);
-            }),
-            window,
-            cx,
-        );
-        if let Some(second) = second {
-            let second_target = second.target;
-            self.offer_extra_action(
-                second.label,
-                then(move |shell, window, cx| {
-                    shell.promote_and_pin_artifact(artifact, second_target, window, cx);
-                }),
-            );
-        }
-    }
-
-    pub fn promote_and_pin_artifact(
-        &mut self,
-        artifact: ArtifactId,
-        target: ArtifactScope,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(link) = self.link(cx) else {
-            self.cant("Not connected to gateway.", cx);
-            return;
-        };
-        cx.spawn_in(window, async move |this, cx| {
-            let res = link
-                .tell(ManageArtifact {
-                    artifact,
-                    action: ManageArtifactAction::Promote { target },
-                })
-                .await;
-            let _ = this.update(cx, |shell, cx| match res {
-                Ok(_) => {
-                    shell.change(
-                        PinArtifact {
-                            artifact,
-                            pinned: true,
-                        },
-                        cx,
-                    );
-                }
-                Err(err) => {
-                    shell.cant(err.to_string(), cx);
-                }
-            });
-        })
-        .detach();
+        self.change(PinArtifact { artifact, pinned }, cx);
     }
 
     pub(crate) fn render_pages_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let all = self.in_sidebar(cx);
-        let (has_global_artifacts, on_unpinned_global) = {
-            let index = &self.hub.read(cx).index;
-            let globals = global_artifacts(index, false);
-            let on_global = matches!(self.at, At::Artifact(id) if !self.shows_trouble
-                && globals.iter().any(|s| s.id == id && index.state.artifacts_pinned.get(&id) != Some(&true)));
-            (!globals.is_empty(), on_global)
-        };
-        if !all.has_more() && !has_global_artifacts {
+        if !all.has_more() {
             return None;
         }
         let is_open = matches!(
             self.over,
             Some(Overlay::List(ref list)) if matches!(list.kind, Kind::Pages(_))
         );
-        let is_elsewhere =
-            all.all().any(|its| !its.is_pinned && self.is_at_page(its)) || on_unpinned_global;
+        let is_elsewhere = all.all().any(|its| !its.is_pinned && self.is_at_page(its));
         let on = is_open || is_elsewhere;
         let unpinned_unread = all.unpinned_unread();
         let says = match unpinned_unread {
@@ -401,7 +307,7 @@ impl Shell {
             ),
         ];
         let groups = groups.into_iter().filter(|(_, its)| !its.is_empty());
-        let mut lines: Vec<Line> = groups
+        let lines: Vec<Line> = groups
             .flat_map(|(name, its)| {
                 let lines = its.iter().map(|its| {
                     let place = its.place;
@@ -420,27 +326,6 @@ impl Shell {
                 [Line::heading(name)].into_iter().chain(lines)
             })
             .collect();
-        let globals = global_artifacts(index, false);
-        if !globals.is_empty() {
-            lines.push(Line::heading("Artifacts"));
-            for summary in globals {
-                let id = summary.id;
-                let is_pinned = index.state.artifacts_pinned.get(&id) == Some(&true);
-                let icon = ui::known_icon(summary.icon.as_deref().unwrap_or("layout-grid"));
-                lines.push(Line {
-                    icon: Some(icon),
-                    place: Some(Place::Artifact(id)),
-                    right: if is_pinned {
-                        "Pinned".to_owned()
-                    } else {
-                        format!("v{}", summary.latest_version)
-                    },
-                    ..Line::new(summary.name.clone(), move |shell, window, cx| {
-                        shell.open_artifact_from_place(id, window, cx);
-                    })
-                });
-            }
-        }
         lines
     }
 

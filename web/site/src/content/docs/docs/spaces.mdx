@@ -22,7 +22,7 @@ inside one repository and will be archived when its pull request merges, a regul
 ## Where everything lives
 
 A Space splits its state between your [gateway](/docs/gateway/) and its owner device. Shared identity, cached context, and
-Space-scoped [artifacts](/docs/artifacts/) live on the gateway so your apps and remote subthreads can reach them at any time,
+[artifacts](/docs/artifacts/) live on the gateway so your apps and remote subthreads can reach them at any time,
 while the live folder and conversation stay on one machine so there are never two copies of working memory to merge.
 
 <Sky
@@ -62,7 +62,7 @@ The gateway also keeps a cached **snapshot of `MEMORY.md`**, capped at 256 KB. A
 lets mobile apps, desktop apps, and subthreads on other workers read the Space's memory even when the owner device is asleep
 or offline.
 
-Space-scoped **[artifacts](/docs/artifacts/)** live on the gateway alongside its database, keeping their files, version history,
+A Space's **[artifacts](/docs/artifacts/)** live on the gateway alongside its database, keeping their files, version history,
 and shared JSON state available across devices and workers even while the owner device is offline. Scheduled Space automations,
 which remain behind the **Automations** toggle under **Experimental** in Advanced settings, live on the gateway as well.
 
@@ -127,9 +127,9 @@ Subthreads run on whichever online worker [placement](/docs/placement/) picks, o
 Space names.
 
 **Linked projects** do not restrict which projects in the group a Space can reach. Instead, linking projects highlights them
-in the Space's generated `AGENTS.md`, shows them as project chips in Overview on desktop and mobile, lists them in the Space
-subtitle, and lets the Space access and share interactive artifacts with those projects. A Space with zero linked projects still
-works as a general coordinator using Chat subthreads and any projects in its group.
+in the Space's generated `AGENTS.md`, shows them as project chips in Overview on desktop and mobile, and lists them in the Space
+subtitle. A Space with zero linked projects still works as a general coordinator using Chat subthreads and any projects in its
+group.
 
 The Space's generated instructions steer its agent to manage subthreads as ongoing topics rather than one-off throwaways.
 When follow-up work belongs to an open topic, the coordinator sends another message to that subthread with `thread_send`
@@ -140,14 +140,14 @@ under another thread.
 
 ## Space artifacts
 
-Use **`files/`** on the owner device for static writeups, reports, and reference documents. Use Space-scoped
-**[artifacts](/docs/artifacts/)** (`scope: "space"` through `meh_artifacts`) for interactive views such as trackers, checklists,
-maps, or dashboards with shared JSON state.
+Use **`files/`** on the owner device for static writeups, reports, and reference documents. Use
+**[artifacts](/docs/artifacts/)** through `meh_artifacts` for interactive views such as trackers, checklists, maps, or
+dashboards with shared JSON state. Any artifact created in the Space or in its subthreads belongs to the Space automatically.
 
-Because Space artifacts live on the gateway, the Space coordinator, every subthread beneath the Space on any worker, and Space
-automations can all read and update the same artifact, even while the owner device is offline. Non-archived Space artifacts
-appear in the Space's **Overview** panel and in a collapsible list right beneath the Space in the sidebar on desktop and mobile
-(up to five, with a link to Overview for the rest), and you can pin any of them to the sidebar as a standalone view.
+Because artifacts live on the gateway, the Space coordinator, every subthread beneath the Space on any worker, and Space
+automations can all read and update the same artifact, even while the owner device is offline. Non-archived artifacts appear in
+the Space's **Overview** panel and in a collapsible list right beneath the Space in the sidebar on desktop and mobile, up to
+five with a link to Overview for the rest, and you can pin any of them to the sidebar as a standalone view.
 
 ## Context sharing and `meh_spaces`
 
@@ -208,6 +208,7 @@ Once a Space has started its first turn, you can **Archive** it manually from de
 archiving them with it.
 
 **Deleting** a Space (desktop only) permanently removes its conversation, Brief, memory, and `~/.meh/spaces/<id>/` folder on the
-owner device, along with any Space artifacts or scheduled automations. If the owner device is offline, the gateway queues folder
-deletion until it reconnects. By default, deleting a Space keeps its subthreads and detaches open ones as top-level threads;
-check the option to also delete them in the confirmation dialog only if you want them deleted too.
+owner device, along with any scheduled automations. If the Space owns artifacts, the confirmation dialog lets you delete them
+(the default) or move them to another eligible thread or Space in the same group first. If the owner device is offline, the
+gateway queues folder deletion until it reconnects. By default, deleting a Space keeps its subthreads and detaches open ones as
+top-level threads; check the option to also delete them in the confirmation dialog only if you want them deleted too.

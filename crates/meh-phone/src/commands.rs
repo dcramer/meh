@@ -25,7 +25,7 @@ use meh_proto::{
     extension::{ExtensionId, PageId},
     id::{
         ArtifactId, AutomationId, AutomationRunId, DeviceId, FileId, KeyId, ProfileId, ProjectId,
-        QuestionId, SpaceId, ThreadId,
+        QuestionId, ThreadId,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -164,8 +164,11 @@ pub enum Ask {
     SetConversationView {
         view: ConversationView,
     },
-    ToggleSpaceArtifacts {
-        space: SpaceId,
+    ToggleThreadArtifacts {
+        thread: ThreadId,
+    },
+    ToastAction {
+        id: u64,
     },
     Open {
         thread: ThreadId,
@@ -309,9 +312,9 @@ pub enum Ask {
         #[serde(default)]
         expected_state_rev: Option<u64>,
         #[serde(default)]
-        scope_kind: Option<String>,
+        target_thread: Option<ThreadId>,
         #[serde(default)]
-        scope_id: Option<String>,
+        expected_generation: Option<u64>,
     },
     ArtifactListVersions,
     ArtifactPreviewVersion {
@@ -608,7 +611,8 @@ impl Ask {
                 | Self::OtherThreads { .. }
                 | Self::FoldedSections { .. }
                 | Self::SetConversationView { .. }
-                | Self::ToggleSpaceArtifacts { .. }
+                | Self::ToggleThreadArtifacts { .. }
+                | Self::ToastAction { .. }
                 | Self::PageSaid { .. }
                 | Self::PageCrashed { .. }
                 | Self::Draft { .. }
@@ -644,7 +648,7 @@ impl Ask {
                 | Self::OtherThreads { .. }
                 | Self::FoldedSections { .. }
                 | Self::SetConversationView { .. }
-                | Self::ToggleSpaceArtifacts { .. }
+                | Self::ToggleThreadArtifacts { .. }
                 | Self::Draft { .. }
                 | Self::WriteNote { .. }
                 | Self::Attach { .. }
@@ -675,7 +679,7 @@ impl Ask {
             | Self::OtherThreads { .. }
             | Self::FoldedSections { .. }
             | Self::SetConversationView { .. }
-            | Self::ToggleSpaceArtifacts { .. }
+            | Self::ToggleThreadArtifacts { .. }
             | Self::Zone { .. }
             | Self::Draft { .. }
             | Self::WriteNote { .. }
@@ -819,7 +823,8 @@ impl Ask {
             | Self::SuspendDevice { .. }
             | Self::ResumeDevice { .. }
             | Self::RemoveDevice { .. }
-            | Self::RenameDevice { .. } => WhileLocked::IsRefused,
+            | Self::RenameDevice { .. }
+            | Self::ToastAction { .. } => WhileLocked::IsRefused,
         }
     }
 }

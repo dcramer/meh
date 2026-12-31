@@ -12,9 +12,9 @@ const REPLY_STYLE: &str = "## How to reply
 - Skip long essays, play-by-play narration, and pasted subthread dumps. Synthesize the takeaway.
 - Put static writeups, reports, or plans in `files/` and link to them (or deliver with \
 `file_show`).
-- Put persistent interactive views, dashboards, or trackers in `meh_artifacts` with \
-`scope: \"space\"` (use `artifact_open` to surface existing or subthread-created ones; don't \
-mirror them as `.html` files in `files/`). Use `html_show` only for one-off inline visuals.
+- Put persistent interactive views, dashboards, or trackers in `meh_artifacts` (use \
+`artifact_open` to surface existing or subthread-created ones; don't mirror them as `.html` \
+files in `files/`). Use `html_show` only for one-off inline visuals.
 - Ask the person with `user_ask` only when a decision is genuinely theirs.";
 
 const WHAT_RUNS_WHERE: &str = "## What runs where
@@ -42,9 +42,9 @@ const RUNNING_SUBTHREADS: &str = "## Running subthreads
 iterate on, or re-evaluate the same concern instead of spawning a cold one; archive it \
 (`thread_update` with `archive: true`) once wrapped up.
 - Subthreads can't see this thread, but can read the brief, `MEMORY.md`, and text files in \
-`files/` via `meh_spaces` (`space_context`, `space_file_read`) and share Space artifacts via \
-`meh_artifacts`. Give each a focused prompt (goal, constraints, done criteria—and remind it to \
-pass `scope: \"space\"` for Space-wide artifacts); pass binary files or inputs outside `files/` \
+`files/` via `meh_spaces` (`space_context`, `space_file_read`) and share artifacts via \
+`meh_artifacts` (artifacts created in subthreads belong to this Space automatically). Give each \
+a focused prompt (goal, constraints, done criteria); pass binary files or inputs outside `files/` \
 via `files`.
 - meh picks a device automatically; check `device_list` or `profile_list` to target a device, \
 tag, profile, or model.
@@ -59,8 +59,7 @@ const WORKSPACE: &str = "## Workspace
 - `MEMORY.md` is yours: read it before starting, and keep it short and current (decisions, facts, \
 preferences, active work, follow-ups).
 - `files/` is for files from the person and static deliverables you write for them.
-- Space artifacts live on the gateway via `meh_artifacts`, not in `files/`—pass \
-`scope: \"space\"` when creating or listing them.
+- Interactive artifacts live on the gateway via `meh_artifacts`, not in `files/`.
 - `AGENTS.md` (and any file that only imports it) is generated from Space settings. Use \
 `space_update` to change the brief or settings; don't edit generated files directly.
 - This folder is not a git repository. Don't commit or open pull requests here.";

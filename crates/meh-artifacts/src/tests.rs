@@ -14,18 +14,15 @@ use meh_link::{
 };
 use meh_proto::{
     artifact::{
-        ArtifactFileMeta, ArtifactKind, ArtifactScope, ArtifactSummary, ArtifactVersion,
-        StateMutationOutcome,
+        ArtifactFileMeta, ArtifactKind, ArtifactSummary, ArtifactVersion, StateMutationOutcome,
     },
-    id::{ArtifactId, ProjectId, SpaceId, ThreadId},
+    id::{ArtifactId, ThreadId},
 };
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeMap, sync::Mutex};
 
 struct MockHost {
     thread: ThreadId,
-    project: ProjectId,
-    space: SpaceId,
     call_id: Option<String>,
     source_files: BTreeMap<String, Bytes>,
     last_create: Mutex<Option<CreateArtifactRequest>>,
@@ -43,8 +40,6 @@ impl MockHost {
     fn new() -> Self {
         Self {
             thread: ThreadId::made_at(1),
-            project: ProjectId::made_at(2),
-            space: SpaceId::made_at(3),
             call_id: Some("call-42".to_owned()),
             source_files: BTreeMap::from([
                 ("index.html".to_owned(), Bytes(b"<h1>hi</h1>".to_vec())),
@@ -67,11 +62,12 @@ impl MockHost {
         }
     }
 
-    fn sample_summary(&self, id: ArtifactId, scope: ArtifactScope) -> ArtifactSummary {
+    fn sample_summary(&self, id: ArtifactId, owner: ThreadId) -> ArtifactSummary {
         ArtifactSummary {
             id,
             kind: ArtifactKind::Widget,
-            scope,
+            owner,
+            ownership_generation: 0,
             name: "Triage".to_owned(),
             icon: Some("table".to_owned()),
             latest_version: 1,
@@ -103,41 +99,6 @@ impl ArtifactHost for MockHost {
         })
     }
 
-    fn resolve_scope(
-        &self,
-        scope: Option<&str>,
-        scope_id: Option<&str>,
-    ) -> Result<ArtifactScope, String> {
-        match scope.unwrap_or("thread") {
-            "thread" => match scope_id {
-                Some(raw) => raw
-                    .parse::<ThreadId>()
-                    .map(ArtifactScope::Thread)
-                    .map_err(|e| e.to_string()),
-                None => Ok(ArtifactScope::Thread(self.thread)),
-            },
-            "project" => match scope_id {
-                Some(raw) => raw
-                    .parse::<ProjectId>()
-                    .map(ArtifactScope::Project)
-                    .map_err(|e| e.to_string()),
-                None => Ok(ArtifactScope::Project(self.project)),
-            },
-            "space" => match scope_id {
-                Some(raw) => raw
-                    .parse::<SpaceId>()
-                    .map(ArtifactScope::Space)
-                    .map_err(|e| e.to_string()),
-                None => Ok(ArtifactScope::Space(self.space)),
-            },
-            "global" => match scope_id.map(str::trim).filter(|s| !s.is_empty()) {
-                Some(_) => Err("scope_id cannot be used when scope is \"global\"".to_owned()),
-                None => Ok(ArtifactScope::Global),
-            },
-            other => Err(format!("unknown scope: {other}")),
-        }
-    }
-
     fn read_source_files<'a>(
         &'a self,
         _source_path: String,
@@ -150,7 +111,7 @@ impl ArtifactHost for MockHost {
         &'a self,
         req: CreateArtifactRequest,
     ) -> Work<'a, Result<CreateArtifactReply, String>> {
-        let scope = req.scope;
+        let owner = req.thread;
         let name = req.name.clone();
         let icon = req.icon.clone();
         let files: BTreeMap<String, ArtifactFileMeta> = req
@@ -168,7 +129,7 @@ impl ArtifactHost for MockHost {
             })
             .collect();
         *self.last_create.lock().unwrap() = Some(req);
-        let mut summary = self.sample_summary(ArtifactId::made_at(10), scope);
+        let mut summary = self.sample_summary(ArtifactId::made_at(10), owner);
         summary.name = name;
         summary.icon = icon;
         Box::pin(async move {
@@ -187,7 +148,7 @@ impl ArtifactHost for MockHost {
         let id = req.artifact;
         let next_v = req.expected_version + 1;
         *self.last_edit.lock().unwrap() = Some(req);
-        let mut summary = self.sample_summary(id, ArtifactScope::Thread(self.thread));
+        let mut summary = self.sample_summary(id, self.thread);
         summary.latest_version = next_v;
         Box::pin(async move {
             Ok(EditArtifactReply {
@@ -201,7 +162,7 @@ impl ArtifactHost for MockHost {
         &'a self,
         req: WorkerReadArtifactRequest,
     ) -> Work<'a, Result<WorkerReadArtifactReply, String>> {
-        let summary = self.sample_summary(req.artifact, ArtifactScope::Thread(self.thread));
+        let summary = self.sample_summary(req.artifact, self.thread);
         let mut files = BTreeMap::new();
         let mut manifest = BTreeMap::new();
         manifest.insert(
@@ -268,8 +229,7 @@ impl ArtifactHost for MockHost {
         req: WorkerListArtifactsRequest,
     ) -> Work<'a, Result<ListArtifactsReply, String>> {
         *self.last_list.lock().unwrap() = Some(req);
-        let summary =
-            self.sample_summary(ArtifactId::made_at(10), ArtifactScope::Thread(self.thread));
+        let summary = self.sample_summary(ArtifactId::made_at(10), self.thread);
         Box::pin(async move {
             Ok(ListArtifactsReply {
                 artifacts: vec![summary],
@@ -283,7 +243,7 @@ impl ArtifactHost for MockHost {
     ) -> Work<'a, Result<ArtifactSummary, String>> {
         let id = req.artifact;
         *self.last_manage.lock().unwrap() = Some(req);
-        let summary = self.sample_summary(id, ArtifactScope::Project(self.project));
+        let summary = self.sample_summary(id, self.thread);
         Box::pin(async move { Ok(summary) })
     }
 
@@ -314,7 +274,7 @@ impl ArtifactHost for MockHost {
         artifact: ArtifactId,
     ) -> Work<'a, Result<ArtifactSummary, String>> {
         *self.last_open.lock().unwrap() = Some(artifact);
-        let summary = self.sample_summary(artifact, ArtifactScope::Space(self.space));
+        let summary = self.sample_summary(artifact, self.thread);
         Box::pin(async move { Ok(summary) })
     }
 }
@@ -400,8 +360,7 @@ async fn create_edit_read_state_list_manage_and_check_round_trip() {
             "name": "artifact_create",
             "arguments": {
                 "name": "From Folder",
-                "source_path": "./widget",
-                "scope": "project"
+                "source_path": "./widget"
             }
         }),
     )
@@ -409,7 +368,7 @@ async fn create_edit_read_state_list_manage_and_check_round_trip() {
     .unwrap();
     assert_eq!(from_src["isError"], false);
     let last_src = host.last_create.lock().unwrap().clone().unwrap();
-    assert_eq!(last_src.scope, ArtifactScope::Project(host.project));
+    assert_eq!(last_src.thread, host.thread);
     assert!(last_src.files.contains_key("app.js"));
 
     let bad_create = handle_request(
@@ -521,13 +480,21 @@ async fn create_edit_read_state_list_manage_and_check_round_trip() {
         "tools/call",
         json!({
             "name": "artifact_list",
-            "arguments": {"scope": "all", "query": "triage"}
+            "arguments": {"query": "triage"}
         }),
     )
     .await
     .unwrap();
     assert_eq!(listed["isError"], false);
-    assert_eq!(host.last_list.lock().unwrap().as_ref().unwrap().scope, None);
+    assert_eq!(
+        host.last_list
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .legacy_scope,
+        None
+    );
 
     let renamed = handle_request(
         &host,
@@ -736,29 +703,22 @@ async fn open_artifact_and_global_scope_round_trip() {
     assert_eq!(opened_body["opened"], true);
     assert_eq!(opened_body["id"], id.to_string());
 
-    let promoted = handle_request(
+    let bad_promote = handle_request(
         &host,
         "tools/call",
         json!({
             "name": "artifact_manage",
             "arguments": {
                 "id": id.to_string(),
-                "action": "promote",
-                "target_scope": "global"
+                "action": "promote"
             }
         }),
     )
     .await
     .unwrap();
-    assert_eq!(promoted["isError"], false);
-    assert_eq!(
-        host.last_manage.lock().unwrap().as_ref().unwrap().action,
-        ManageArtifactAction::Promote {
-            target: ArtifactScope::Global
-        }
-    );
+    assert_eq!(bad_promote["isError"], true);
 
-    let bad_global = handle_request(
+    let bad_scope = handle_request(
         &host,
         "tools/call",
         json!({
@@ -766,14 +726,13 @@ async fn open_artifact_and_global_scope_round_trip() {
             "arguments": {
                 "name": "Bad",
                 "html": "<h1>x</h1>",
-                "scope": "global",
-                "scope_id": "extra"
+                "scope": "global"
             }
         }),
     )
     .await
     .unwrap();
-    assert_eq!(bad_global["isError"], true);
+    assert_eq!(bad_scope["isError"], true);
 
     let restored = handle_request(
         &host,

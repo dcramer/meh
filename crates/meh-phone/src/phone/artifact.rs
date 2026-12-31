@@ -15,19 +15,25 @@ use meh_link::{
     client::ClientError,
 };
 use meh_proto::{
-    artifact::{ArtifactMessageOrigin, ArtifactScope, ArtifactSummary, StateMutationOutcome},
+    artifact::{ArtifactMessageOrigin, ArtifactSummary, StateMutationOutcome},
     id::{ArtifactId, DeviceId, ThreadId},
 };
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ArtifactManageAfter {
     None,
     ToastArchived,
     Toast(String),
+    Moved {
+        toast: String,
+        previous_owner: ThreadId,
+        back_label: String,
+        was_sandboxed: bool,
+        can_undo_owner: bool,
+    },
     Reload,
-    Pin,
 }
 
 impl Actor {
@@ -643,6 +649,19 @@ impl Actor {
             return;
         }
         let is_deleted = matches!(event, ArtifactEvent::Deleted);
+        let prev_owner = self
+            .board
+            .artifacts()
+            .entry(gateway, artifact)
+            .and_then(|e| e.summary.as_ref())
+            .map(|s| (s.owner, s.ownership_generation));
+        let next_owner = match &event {
+            ArtifactEvent::VersionUpdated { summary } => {
+                Some((summary.owner, summary.ownership_generation))
+            }
+            _ => None,
+        };
+        let owner_changed = prev_owner.zip(next_owner).is_some_and(|(a, b)| a != b);
         let delta = match self
             .board
             .artifacts_mut()
@@ -656,6 +675,9 @@ impl Actor {
             self.artifact.set_deleted(true);
             self.tell_artifact();
             return;
+        }
+        if owner_changed {
+            self.clear_active_eval_for_reload(artifact, "artifact moved");
         }
         if delta.reload_content {
             self.fetch_artifact();
@@ -717,12 +739,6 @@ impl Actor {
             Ok(summary) => {
                 let reload = after == ArtifactManageAfter::Reload;
                 match after {
-                    ArtifactManageAfter::Pin => {
-                        self.board.change(meh_link::api::artifacts::PinArtifact {
-                            artifact,
-                            pinned: true,
-                        });
-                    }
                     ArtifactManageAfter::ToastArchived => {
                         self.toast_words(
                             meh_client::toasts::Kind::Done,
@@ -737,6 +753,38 @@ impl Actor {
                             meh_client::toasts::Kind::Done,
                             meh_client::toasts::Words { what, more: None },
                         );
+                    }
+                    ArtifactManageAfter::Moved {
+                        toast,
+                        previous_owner,
+                        back_label,
+                        was_sandboxed,
+                        can_undo_owner,
+                    } => {
+                        let active = self.toasts_active();
+                        let newly_tainted = !was_sandboxed && summary.is_sandboxed;
+                        let what = if newly_tainted {
+                            format!("{toast} (sandboxed)")
+                        } else {
+                            toast
+                        };
+                        let action = (can_undo_owner && !newly_tainted).then_some(
+                            crate::toasts::ToastAction::UndoMoveArtifact {
+                                artifact,
+                                previous_owner,
+                                expected_generation: summary.ownership_generation,
+                                back_label,
+                            },
+                        );
+                        if let Some(said) = self.toasts.add_with_action(
+                            meh_client::toasts::Kind::Done,
+                            meh_client::toasts::Words { what, more: None },
+                            action,
+                            Instant::now(),
+                            active,
+                        ) {
+                            self.tell(said);
+                        }
                     }
                     ArtifactManageAfter::None | ArtifactManageAfter::Reload => {}
                 }
@@ -1132,14 +1180,48 @@ impl Actor {
         });
     }
 
+    pub(super) fn run_toast_action(&mut self, action: crate::toasts::ToastAction) {
+        let Some(link) = self.board.link.clone() else {
+            return;
+        };
+        match action {
+            crate::toasts::ToastAction::UndoMoveArtifact {
+                artifact,
+                previous_owner,
+                expected_generation,
+                back_label,
+            } => {
+                let generation = self.artifact.generation();
+                let done = self.done.clone();
+                self.runtime.spawn(async move {
+                    let res = link
+                        .tell(ManageArtifact {
+                            artifact,
+                            action: ManageArtifactAction::Move {
+                                thread: previous_owner,
+                                expected_generation,
+                            },
+                        })
+                        .await;
+                    let _ = done.send(Done::ArtifactManaged(
+                        generation,
+                        artifact,
+                        ArtifactManageAfter::Toast(back_label),
+                        res,
+                    ));
+                });
+            }
+        }
+    }
+
     pub(super) fn manage_artifact(
         &mut self,
         action: &str,
         version: Option<u64>,
         expected_version: Option<u64>,
         expected_state_rev: Option<u64>,
-        scope_kind: Option<&str>,
-        scope_id: Option<&str>,
+        target_thread: Option<ThreadId>,
+        expected_generation: Option<u64>,
     ) {
         let Some((_, artifact)) = self.artifact.active() else {
             return;
@@ -1175,25 +1257,34 @@ impl Actor {
                     ArtifactManageAfter::Reload,
                 )
             }),
-            "promote" => scope_kind
-                .zip(scope_id)
-                .and_then(|(k, id)| ArtifactScope::from_parts(k, id).ok())
-                .map(|target| {
-                    let toast = meh_client::artifact_store::moved_toast(&self.board.index, target);
-                    (
-                        ManageArtifactAction::Promote { target },
-                        ArtifactManageAfter::Toast(toast),
-                    )
-                }),
-            "promote_and_pin" => scope_kind
-                .zip(scope_id)
-                .and_then(|(k, id)| ArtifactScope::from_parts(k, id).ok())
-                .map(|target| {
-                    (
-                        ManageArtifactAction::Promote { target },
-                        ArtifactManageAfter::Pin,
-                    )
-                }),
+            "move" => target_thread.and_then(|target| {
+                let summary = self.board.index.artifacts.get(&artifact)?;
+                let expected = expected_generation.unwrap_or(summary.ownership_generation);
+                let previous_owner = summary.owner;
+                let was_sandboxed = summary.is_sandboxed;
+                let can_undo_owner = meh_link::api::artifacts::is_eligible_move_root(
+                    &self.board.index,
+                    previous_owner,
+                );
+                let toast = meh_client::artifact_store::moved_toast(&self.board.index, target);
+                let prev_name = meh_client::artifact_store::owner_display_name(
+                    &self.board.index,
+                    previous_owner,
+                );
+                Some((
+                    ManageArtifactAction::Move {
+                        thread: target,
+                        expected_generation: expected,
+                    },
+                    ArtifactManageAfter::Moved {
+                        toast,
+                        previous_owner,
+                        back_label: format!("Moved back to {prev_name}"),
+                        was_sandboxed,
+                        can_undo_owner,
+                    },
+                ))
+            }),
             _ => None,
         };
         let Some((manage_action, after)) = parsed else {
@@ -1410,14 +1501,15 @@ impl Actor {
                 path,
                 line,
             } => {
-                let target_thread =
-                    thread.or_else(|| match self.board.index.artifacts.get(&artifact)?.scope {
-                        ArtifactScope::Thread(t) => Some(t),
-                        ArtifactScope::Space(s) => {
-                            self.board.index.spaces.get(&s).map(|sp| sp.thread_id)
-                        }
-                        ArtifactScope::Project(_) | ArtifactScope::Global => None,
-                    });
+                let target_thread = thread.or_else(|| {
+                    let summary = self.board.index.artifacts.get(&artifact)?;
+                    let owner = meh_link::api::artifacts::root_of(&self.board.index, summary.owner);
+                    self.board
+                        .index
+                        .threads
+                        .contains_key(&owner)
+                        .then_some(owner)
+                });
                 let target_path = match line {
                     Some(n) => format!("{path}:{n}"),
                     None => path,

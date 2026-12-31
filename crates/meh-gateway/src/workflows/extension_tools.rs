@@ -44,7 +44,8 @@ const FROM_SANDBOXED_THREAD: &str =
 const FROM_SANDBOXED_ARTIFACT: &str = "sandboxed artifacts can't be published or shared externally";
 const FROM_ARCHIVED_ARTIFACT: &str = "archived artifacts can't be used here";
 const FROM_UNATTENDED: &str = "an unattended automation run cannot ask for permission";
-const FROM_SUBTHREAD_ARTIFACT: &str = "a subthread can't ask for permission. If this artifact is thread-scoped, promote it to the Space or Project first and ask the parent thread to request permission";
+const FROM_SUBTHREAD_ARTIFACT: &str =
+    "a subthread can't ask for permission. Ask the parent thread to request permission instead";
 const FROM_SUBTHREAD_GENERIC: &str = "a subthread can't ask for permission. Say in your result what's needed, and the parent thread can ask";
 const IS_ARCHIVED: &str = "this thread is archived";
 
@@ -326,7 +327,7 @@ async fn run_auto_tool(
         version: snap.version.version,
         state_rev: snap.summary.state_rev,
         updated_at_ms: snap.summary.updated_at_ms,
-        scope: snap.summary.scope.kind_str().to_owned(),
+        scope: "thread".to_owned(),
         archived: snap.summary.archived_at_ms.is_some(),
         is_sandboxed: snap.summary.is_sandboxed,
         hosts: hosts.clone(),
@@ -472,7 +473,7 @@ async fn request_gated_tool(
         version: snap.version.version,
         state_rev: snap.summary.state_rev,
         updated_at_ms: snap.summary.updated_at_ms,
-        scope: snap.summary.scope.kind_str().to_owned(),
+        scope: "thread".to_owned(),
         archived: snap.summary.archived_at_ms.is_some(),
         is_sandboxed: snap.summary.is_sandboxed,
         hosts: hosts.clone(),

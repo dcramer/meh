@@ -12,19 +12,22 @@ use crate::{
 };
 use meh_link::{
     api::{
-        Index, Listed, ThreadCommand, ThreadNews, gateway_rpc,
+        Index, Listed, ThreadCommand, ThreadNews,
+        artifacts::ArtifactDisposition,
+        gateway_rpc,
         threads::{
-            AsksAThread as _, DeleteThread, DeleteThreadKeepingArtifacts, DeleteThreads,
-            DeleteThreadsKeepingArtifacts, ExpireThreads, LeftAlone,
+            AsksAThread as _, DeleteThread, DeleteThreadWithArtifacts, DeleteThreads,
+            DeleteThreadsWithArtifacts, ExpireThreads, LeftAlone,
         },
     },
-    rpc::RpcError,
+    rpc::{RpcError, RpcErrorKind},
 };
-use meh_proto::id::{DeviceId, ThreadId};
+use meh_proto::id::{ArtifactId, DeviceId, ThreadId};
 use std::collections::{BTreeMap, BTreeSet};
 
 const IS_A_SPACE: &str = "delete the space instead";
 const OPEN_BELOW: &str = "one of its subthreads is still open";
+const HAS_ARTIFACTS: &str = "this thread owns artifacts; choose whether to delete or move them";
 
 pub fn went(view: &mut View, thread: ThreadId, before: &Listed) {
     threads::has_news(view, thread, ThreadNews::Gone);
@@ -32,15 +35,24 @@ pub fn went(view: &mut View, thread: ThreadId, before: &Listed) {
 }
 
 pub async fn delete_thread(gateway: Gateway, caller: Caller, asked: DeleteThread) -> Result<()> {
-    delete_one_thread(gateway, caller, asked.thread, asked.command(), false)
+    delete_one_thread(gateway, caller, asked.thread, asked.command(), None)
 }
 
-pub async fn delete_thread_keeping_artifacts(
+pub async fn delete_thread_with_artifacts(
     gateway: Gateway,
     caller: Caller,
-    asked: DeleteThreadKeepingArtifacts,
+    asked: DeleteThreadWithArtifacts,
 ) -> Result<()> {
-    delete_one_thread(gateway, caller, asked.thread, asked.command(), true)
+    let thread = asked.thread;
+    let disposition = asked.disposition.clone();
+    let expected = asked.expected_artifacts.clone();
+    delete_one_thread(
+        gateway,
+        caller,
+        thread,
+        asked.command(),
+        Some((disposition, expected)),
+    )
 }
 
 fn delete_one_thread(
@@ -48,9 +60,10 @@ fn delete_one_thread(
     caller: Caller,
     thread: ThreadId,
     command: ThreadCommand,
-    keep_artifacts: bool,
+    with_artifacts: Option<(ArtifactDisposition, BTreeSet<ArtifactId>)>,
 ) -> Result<()> {
-    let blobs = keep_artifacts
+    let blobs = with_artifacts
+        .is_some()
         .then(|| gateway.with(|core| core.view().mine::<artifacts::State>().blobs().clone()));
     let _gc = blobs.as_ref().map(|b| b.hold_gc());
     gateway.with(|core| {
@@ -71,19 +84,29 @@ fn delete_one_thread(
         let words = words(index, where_it_runs(&view, thread)?, &what);
         isnt_a_space(index, thread).map_err(RpcError::from)?;
         let all = threads::with_all_below(&view, thread);
-        if let Some(blobs) = blobs.as_ref() {
-            let promotions =
-                artifacts::plan_keep_for_thread(index, &all).map_err(RpcError::from)?;
-            delete_with_before(
+        let deleting_set: BTreeSet<ThreadId> = all.iter().map(|(id, _)| *id).collect();
+        match with_artifacts {
+            Some((disposition, expected_artifacts)) => delete_with_before(
                 core,
                 Some(&caller),
                 &all,
                 words,
-                |step| artifacts::apply_keep_promotions(step, blobs, &all, &promotions),
+                |step| {
+                    artifacts::apply_delete_disposition(
+                        step,
+                        &deleting_set,
+                        &disposition,
+                        &expected_artifacts,
+                    )
+                },
                 |_| Ok(()),
-            )
-        } else {
-            goes(core, Some(&caller), &all, words)
+            ),
+            None => {
+                if !artifacts::affected_for_delete(index, &deleting_set).is_empty() {
+                    return Err(RpcError::new(RpcErrorKind::MovedOn, HAS_ARTIFACTS).into());
+                }
+                goes(core, Some(&caller), &all, words)
+            }
         }
     })
 }
@@ -93,15 +116,21 @@ pub async fn delete_threads(
     caller: Caller,
     asked: DeleteThreads,
 ) -> Result<LeftAlone> {
-    delete_many_threads(gateway, caller, asked.device, &asked.archived_at_ms, false)
+    delete_many_threads(gateway, caller, asked.device, &asked.archived_at_ms, None)
 }
 
-pub async fn delete_threads_keeping_artifacts(
+pub async fn delete_threads_with_artifacts(
     gateway: Gateway,
     caller: Caller,
-    asked: DeleteThreadsKeepingArtifacts,
+    asked: DeleteThreadsWithArtifacts,
 ) -> Result<LeftAlone> {
-    delete_many_threads(gateway, caller, asked.device, &asked.archived_at_ms, true)
+    delete_many_threads(
+        gateway,
+        caller,
+        asked.device,
+        &asked.archived_at_ms,
+        Some((asked.disposition, asked.expected_artifacts)),
+    )
 }
 
 fn delete_many_threads(
@@ -109,12 +138,13 @@ fn delete_many_threads(
     caller: Caller,
     device: DeviceId,
     archived_at_ms: &BTreeMap<ThreadId, u64>,
-    keep_artifacts: bool,
+    with_artifacts: Option<(ArtifactDisposition, BTreeSet<ArtifactId>)>,
 ) -> Result<LeftAlone> {
     if archived_at_ms.len() > ExpireThreads::MOST_THREADS {
         return Err(RpcError::from(TOO_MANY).into());
     }
-    let blobs = keep_artifacts
+    let blobs = with_artifacts
+        .is_some()
         .then(|| gateway.with(|core| core.view().mine::<artifacts::State>().blobs().clone()));
     let _gc = blobs.as_ref().map(|b| b.hold_gc());
     gateway.with(|core| {
@@ -128,59 +158,84 @@ fn delete_many_threads(
         let groups = threads::each_with_all_below(&view, there);
         let mut why = BTreeMap::new();
         let mut blocked_members = BTreeSet::new();
-        let mut plans = BTreeMap::new();
+        let candidate_deleting: BTreeSet<ThreadId> = groups
+            .iter()
+            .flat_map(|(_, all)| all.iter().map(|(id, _)| *id))
+            .collect();
         for (thread, all) in &groups {
+            let family_set: BTreeSet<ThreadId> = all.iter().map(|(id, _)| *id).collect();
+            let affected = artifacts::affected_for_delete(index, &family_set);
             if let Err(stays) = is_as_seen(&view, *thread, all, device, archived_at_ms) {
                 why.insert(*thread, stays.to_owned());
-                if keep_artifacts {
+                if !affected.is_empty() {
                     blocked_members.extend(all.iter().map(|(id, _)| *id));
                 }
                 continue;
             }
-            if keep_artifacts {
-                match artifacts::plan_keep_for_thread(index, all) {
-                    Ok(promotions) => {
-                        plans.insert(*thread, promotions);
+            match &with_artifacts {
+                None => {
+                    if !affected.is_empty() {
+                        why.insert(*thread, HAS_ARTIFACTS.to_owned());
+                        blocked_members.extend(all.iter().map(|(id, _)| *id));
                     }
-                    Err(stays) => {
-                        why.insert(*thread, stays);
+                }
+                Some((disposition, expected_artifacts)) => {
+                    if affected.iter().any(|a| !expected_artifacts.contains(&a.id)) {
+                        why.insert(
+                            *thread,
+                            "another artifact was added since you looked".to_owned(),
+                        );
+                        blocked_members.extend(all.iter().map(|(id, _)| *id));
+                        continue;
+                    }
+                    if let ArtifactDisposition::Move { target } = disposition
+                        && !affected.is_empty()
+                        && let Err(err) = artifacts::validate_move_target_for_delete(
+                            index,
+                            &affected,
+                            &candidate_deleting,
+                            *target,
+                        )
+                    {
+                        why.insert(*thread, err.to_string());
                         blocked_members.extend(all.iter().map(|(id, _)| *id));
                     }
                 }
             }
         }
         let (mut goes_too, mut said) = (BTreeMap::new(), vec![]);
-        let mut all_promotions = BTreeMap::new();
         for (thread, all) in groups {
             if why.contains_key(&thread) {
                 continue;
             }
-            if keep_artifacts && blocked_members.contains(&thread) {
+            if blocked_members.contains(&thread) {
                 why.insert(
                     thread,
-                    "a parent thread couldn't be deleted while keeping its artifacts".to_owned(),
+                    "a parent thread couldn't be deleted with its artifacts".to_owned(),
                 );
                 continue;
             }
             let what = gateway_rpc::Thread::new(thread, ThreadCommand::Delete).into();
             said.extend(words(index, where_it_runs(&view, thread)?, &what));
             goes_too.extend(all);
-            if let Some(promotions) = plans.remove(&thread) {
-                for (art, dest) in promotions {
-                    all_promotions.insert(art, dest);
-                }
-            }
         }
         if !goes_too.is_empty() {
+            let deleting_set: BTreeSet<ThreadId> = goes_too.keys().copied().collect();
             let all: Vec<_> = goes_too.into_iter().collect();
-            if let Some(blobs) = blobs.as_ref() {
-                let promotions: Vec<_> = all_promotions.into_iter().collect();
+            if let Some((disposition, expected_artifacts)) = with_artifacts {
                 delete_with_before(
                     core,
                     Some(&caller),
                     &all,
                     said,
-                    |step| artifacts::apply_keep_promotions(step, blobs, &all, &promotions),
+                    |step| {
+                        artifacts::apply_delete_disposition(
+                            step,
+                            &deleting_set,
+                            &disposition,
+                            &expected_artifacts,
+                        )
+                    },
                     |_| Ok(()),
                 )?;
             } else {

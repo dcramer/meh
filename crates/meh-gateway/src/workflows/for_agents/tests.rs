@@ -258,7 +258,7 @@ fn artifact_authorization_enforces_thread_space_project_and_promotion_boundaries
         },
     };
     use meh_proto::{
-        artifact::{ArtifactKind, ArtifactScope, ArtifactSummary, INDEX_HTML},
+        artifact::{ArtifactKind, ArtifactSummary, INDEX_HTML, LegacyArtifactScope},
         id::ArtifactId,
     };
     use std::collections::{BTreeMap, BTreeSet};
@@ -281,7 +281,7 @@ fn artifact_authorization_enforces_thread_space_project_and_promotion_boundaries
     index.state.projects.insert(proj_b, Project::default());
     index.state.chats.insert(chat, ChatRoom::default());
 
-    let [t_proj, t_other, t_chat, t_space] = [1, 2, 3, 4].map(ThreadId::made_at);
+    let [t_proj, t_other, t_chat, t_space, t_space_sub] = [1, 2, 3, 4, 5].map(ThreadId::made_at);
     index
         .threads
         .insert(t_proj, Listed::new(dev_a, proj_a, summary(profile)));
@@ -294,6 +294,11 @@ fn artifact_authorization_enforces_thread_space_project_and_promotion_boundaries
     index
         .threads
         .insert(t_space, Listed::new(dev_a, space, summary(profile)));
+    let mut sub_summary = summary(profile);
+    sub_summary.parent = Some(t_space);
+    index
+        .threads
+        .insert(t_space_sub, Listed::new(dev_b, proj_a, sub_summary));
     index.spaces.insert(
         space,
         SpaceSummary {
@@ -311,15 +316,17 @@ fn artifact_authorization_enforces_thread_space_project_and_promotion_boundaries
             files_rev: 0,
         },
     );
+    index.state.spaces = meh_link::api::spaces::refs(&index.spaces);
 
-    let put_artifact = |index: &mut Index, seed: u64, scope: ArtifactScope| {
+    let put_artifact = |index: &mut Index, seed: u64, owner: ThreadId| {
         let id = ArtifactId::made_at(seed);
         index.artifacts.insert(
             id,
             ArtifactSummary {
                 id,
                 kind: ArtifactKind::Widget,
-                scope,
+                owner,
+                ownership_generation: 0,
                 name: "W".into(),
                 icon: None,
                 latest_version: 1,
@@ -334,19 +341,18 @@ fn artifact_authorization_enforces_thread_space_project_and_promotion_boundaries
         );
         id
     };
-    let art_proj_thread = put_artifact(&mut index, 10, ArtifactScope::Thread(t_proj));
-    let art_other_thread = put_artifact(&mut index, 11, ArtifactScope::Thread(t_other));
-    let art_chat_thread = put_artifact(&mut index, 12, ArtifactScope::Thread(t_chat));
-    let art_space = put_artifact(&mut index, 13, ArtifactScope::Space(space));
-    let art_proj_b = put_artifact(&mut index, 14, ArtifactScope::Project(proj_b));
+    let art_proj_thread = put_artifact(&mut index, 10, t_proj);
+    let art_other_thread = put_artifact(&mut index, 11, t_other);
+    let art_chat_thread = put_artifact(&mut index, 12, t_chat);
+    let art_space = put_artifact(&mut index, 13, t_space);
 
     let may = |dev, what: WorkerRequest| authorization::may_ask(&index, dev, &what).is_ok();
-    let create = |thread, scope| -> WorkerRequest {
+    let create = |thread, legacy_scope| -> WorkerRequest {
         worker_rpc::CreateArtifact {
             request: Box::new(CreateArtifactRequest {
                 thread,
                 kind: ArtifactKind::Widget,
-                scope,
+                legacy_scope,
                 name: "X".into(),
                 icon: None,
                 files: BTreeMap::from([(
@@ -372,51 +378,68 @@ fn artifact_authorization_enforces_thread_space_project_and_promotion_boundaries
         }
         .into()
     };
-    let promote = |thread, artifact, target| -> WorkerRequest {
+    let move_art = |thread, artifact, target| -> WorkerRequest {
         worker_rpc::ManageArtifact {
             request: WorkerManageArtifactRequest {
                 thread,
                 artifact,
-                action: ManageArtifactAction::Promote { target },
+                action: ManageArtifactAction::Move {
+                    thread: target,
+                    expected_generation: 0,
+                },
+            },
+        }
+        .into()
+    };
+    let legacy_promote = |thread, artifact, target| -> WorkerRequest {
+        worker_rpc::ManageArtifact {
+            request: WorkerManageArtifactRequest {
+                thread,
+                artifact,
+                action: ManageArtifactAction::LegacyPromote { target },
             },
         }
         .into()
     };
 
-    assert!(may(dev_a, create(t_proj, ArtifactScope::Thread(t_proj))));
-    assert!(may(dev_a, create(t_proj, ArtifactScope::Project(proj_a))));
-    assert!(!may(dev_a, create(t_proj, ArtifactScope::Project(proj_b))));
-    assert!(!may(dev_b, create(t_proj, ArtifactScope::Thread(t_proj))));
+    assert!(may(dev_a, create(t_proj, None)));
+    assert!(!may(
+        dev_a,
+        create(t_proj, Some(LegacyArtifactScope::Project(proj_a)))
+    ));
+    assert!(!may(
+        dev_a,
+        create(t_proj, Some(LegacyArtifactScope::Global))
+    ));
+    assert!(!may(dev_b, create(t_proj, None)));
 
-    assert!(may(dev_a, create(t_space, ArtifactScope::Space(space))));
-    assert!(may(dev_a, create(t_space, ArtifactScope::Project(proj_a))));
-    assert!(!may(dev_a, create(t_space, ArtifactScope::Project(proj_b))));
-    assert!(!may(dev_b, create(t_space, ArtifactScope::Space(space))));
+    assert!(may(dev_a, create(t_space, None)));
+    assert!(may(dev_b, create(t_space_sub, None)));
+    assert!(!may(dev_b, create(t_space, None)));
 
     assert!(may(dev_a, read(t_proj, art_proj_thread)));
     assert!(!may(dev_a, read(t_proj, art_other_thread)));
-    assert!(!may(dev_a, read(t_proj, art_proj_b)));
+    assert!(!may(dev_a, read(t_proj, art_space)));
     assert!(may(dev_a, read(t_space, art_space)));
+    assert!(may(dev_b, read(t_space_sub, art_space)));
+    assert!(!may(dev_a, read(t_chat, art_space)));
+    assert!(may(dev_a, read(t_chat, art_chat_thread)));
 
-    assert!(may(
+    assert!(
+        !may(dev_a, move_art(t_proj, art_proj_thread, t_space)),
+        "Move is human-only in v1"
+    );
+    assert!(!may(
         dev_a,
-        promote(t_proj, art_proj_thread, ArtifactScope::Project(proj_a))
+        legacy_promote(
+            t_proj,
+            art_proj_thread,
+            LegacyArtifactScope::Project(proj_a)
+        )
     ));
     assert!(!may(
         dev_a,
-        promote(t_proj, art_proj_thread, ArtifactScope::Project(proj_b))
-    ));
-    assert!(may(
-        dev_a,
-        promote(t_space, art_space, ArtifactScope::Project(proj_a))
-    ));
-    assert!(!may(
-        dev_a,
-        promote(t_space, art_space, ArtifactScope::Project(proj_b))
-    ));
-    assert!(!may(
-        dev_a,
-        promote(t_chat, art_chat_thread, ArtifactScope::Project(proj_a))
+        legacy_promote(t_space, art_space, LegacyArtifactScope::Global)
     ));
 }
 
@@ -731,7 +754,7 @@ fn space_access_allows_space_root_and_descendants_across_devices_and_rejects_unr
 }
 
 #[test]
-fn global_artifact_authorization_rules() {
+fn thread_owned_artifact_sandbox_automation_and_legacy_scope_rules() {
     use meh_link::api::{
         artifacts::{
             CreateArtifactRequest, ManageArtifactAction, WorkerListArtifactsRequest,
@@ -743,7 +766,7 @@ fn global_artifact_authorization_rules() {
         worker_rpc,
     };
     use meh_proto::{
-        artifact::{ArtifactKind, ArtifactScope, ArtifactSummary, INDEX_HTML, StateMutation},
+        artifact::{ArtifactKind, ArtifactSummary, INDEX_HTML, LegacyArtifactScope, StateMutation},
         id::{ArtifactId, AutomationId, AutomationRunId},
     };
     use std::collections::BTreeMap;
@@ -751,77 +774,72 @@ fn global_artifact_authorization_rules() {
     let mut index = Index::default();
     let profile = ProfileId::made_at(1);
     let project = ProjectId::made_at(2);
-    let worker_global = DeviceId::made_at(10);
-    let worker_grouped = DeviceId::made_at(11);
-    let worker_old = DeviceId::made_at(12);
+    let worker = DeviceId::made_at(10);
 
-    let thread_ok = ThreadId::made_at(30);
-    let thread_grouped = ThreadId::made_at(31);
-    let thread_old = ThreadId::made_at(32);
-    let thread_sandboxed = ThreadId::made_at(33);
-    let thread_auto = ThreadId::made_at(34);
+    let root_thread = ThreadId::made_at(30);
+    let sandboxed_child = ThreadId::made_at(33);
+    let auto_run_1 = ThreadId::made_at(34);
+    let auto_run_2 = ThreadId::made_at(35);
+    let other_auto_run = ThreadId::made_at(36);
 
-    let mut ok_info = WorkerInfo::default();
-    ok_info.threads.knows_global_artifacts = true;
-    index.workers.insert(worker_global, ok_info.clone());
-    index.workers.insert(worker_grouped, ok_info);
-    index.workers.insert(worker_old, WorkerInfo::default());
+    index.workers.insert(worker, WorkerInfo::default());
     index.state.devices.insert(
-        worker_global,
+        worker,
         Device::new(
-            "Global".into(),
+            "Worker".into(),
             DeviceKind::Computer,
             DeviceKey::generate().public(),
         ),
     );
-    index.state.devices.insert(
-        worker_grouped,
-        Device {
-            group: Some("Work".into()),
-            ..Device::new(
-                "Grouped".into(),
-                DeviceKind::Computer,
-                DeviceKey::generate().public(),
-            )
-        },
-    );
     index.state.projects.insert(project, Default::default());
 
-    index.threads.insert(
-        thread_ok,
-        Listed::new(worker_global, project, summary(profile)),
-    );
-    index.threads.insert(
-        thread_grouped,
-        Listed::new(worker_grouped, project, summary(profile)),
-    );
-    index.threads.insert(
-        thread_old,
-        Listed::new(worker_old, project, summary(profile)),
-    );
+    index
+        .threads
+        .insert(root_thread, Listed::new(worker, project, summary(profile)));
 
     let mut sb = summary(profile);
+    sb.parent = Some(root_thread);
     sb.is_sandboxed = true;
     index
         .threads
-        .insert(thread_sandboxed, Listed::new(worker_global, project, sb));
+        .insert(sandboxed_child, Listed::new(worker, project, sb));
 
-    let mut listed_auto = Listed::new(worker_global, project, summary(profile));
-    listed_auto.automation = Some(ListedAutomation {
-        id: AutomationId::made_at(50),
+    let auto_id = AutomationId::made_at(50);
+    let mut run_1 = Listed::new(worker, project, summary(profile));
+    run_1.automation = Some(ListedAutomation {
+        id: auto_id,
         run: AutomationRunId::made_at(51),
         owner: project.into(),
         promoted: false,
     });
-    index.threads.insert(thread_auto, listed_auto);
+    index.threads.insert(auto_run_1, run_1);
 
-    let global_id = ArtifactId::made_at(40);
-    let thread_art_id = ArtifactId::made_at(41);
-    let tainted_art_id = ArtifactId::made_at(42);
-    let make_summary = |id, scope, is_sandboxed| ArtifactSummary {
+    let mut run_2 = Listed::new(worker, project, summary(profile));
+    run_2.automation = Some(ListedAutomation {
+        id: auto_id,
+        run: AutomationRunId::made_at(52),
+        owner: project.into(),
+        promoted: false,
+    });
+    index.threads.insert(auto_run_2, run_2);
+
+    let mut other_run = Listed::new(worker, project, summary(profile));
+    other_run.automation = Some(ListedAutomation {
+        id: AutomationId::made_at(60),
+        run: AutomationRunId::made_at(61),
+        owner: project.into(),
+        promoted: false,
+    });
+    index.threads.insert(other_auto_run, other_run);
+
+    let clean_art = ArtifactId::made_at(41);
+    let tainted_art = ArtifactId::made_at(42);
+    let auto_art = ArtifactId::made_at(43);
+    let make_summary = |id, owner, is_sandboxed| ArtifactSummary {
         id,
         kind: ArtifactKind::Widget,
-        scope,
+        owner,
+        ownership_generation: 0,
         name: "Art".into(),
         icon: None,
         latest_version: 1,
@@ -833,24 +851,21 @@ fn global_artifact_authorization_rules() {
         updated_at_ms: 1,
         archived_at_ms: None,
     };
-    index.artifacts.insert(
-        global_id,
-        make_summary(global_id, ArtifactScope::Global, false),
-    );
-    index.artifacts.insert(
-        thread_art_id,
-        make_summary(thread_art_id, ArtifactScope::Thread(thread_ok), false),
-    );
-    index.artifacts.insert(
-        tainted_art_id,
-        make_summary(tainted_art_id, ArtifactScope::Thread(thread_ok), true),
-    );
+    index
+        .artifacts
+        .insert(clean_art, make_summary(clean_art, root_thread, false));
+    index
+        .artifacts
+        .insert(tainted_art, make_summary(tainted_art, root_thread, true));
+    index
+        .artifacts
+        .insert(auto_art, make_summary(auto_art, auto_run_1, false));
 
-    let read_global = |thread| -> WorkerRequest {
+    let read_art = |thread, artifact| -> WorkerRequest {
         worker_rpc::ReadArtifact {
             request: WorkerReadArtifactRequest {
                 thread,
-                artifact: global_id,
+                artifact,
                 version: None,
                 include_files: vec![],
                 include_state: false,
@@ -859,23 +874,27 @@ fn global_artifact_authorization_rules() {
         }
         .into()
     };
-    let list_global = |thread| -> WorkerRequest {
-        worker_rpc::ListArtifacts {
-            request: WorkerListArtifactsRequest {
+    let mutate_art = |thread, artifact| -> WorkerRequest {
+        worker_rpc::MutateArtifactState {
+            request: Box::new(WorkerMutateArtifactStateRequest {
                 thread,
-                scope: Some(ArtifactScope::Global),
-                query: None,
-                include_archived: false,
-                limit: None,
-            },
+                artifact,
+                mutation: StateMutation {
+                    operation_id: "op".into(),
+                    base_state_rev: 0,
+                    base_content_version: Some(1),
+                    state_schema_version: 1,
+                    ops: vec![],
+                },
+            }),
         }
         .into()
     };
-    let create_global = |thread| -> WorkerRequest {
+    let create_legacy_global = |thread| -> WorkerRequest {
         worker_rpc::CreateArtifact {
             request: Box::new(CreateArtifactRequest {
                 thread,
-                scope: ArtifactScope::Global,
+                legacy_scope: Some(LegacyArtifactScope::Global),
                 kind: ArtifactKind::Widget,
                 name: "G".into(),
                 icon: None,
@@ -889,95 +908,90 @@ fn global_artifact_authorization_rules() {
         }
         .into()
     };
-    let mutate_global = |thread| -> WorkerRequest {
-        worker_rpc::MutateArtifactState {
-            request: Box::new(WorkerMutateArtifactStateRequest {
-                thread,
-                artifact: global_id,
-                mutation: StateMutation {
-                    operation_id: "op".into(),
-                    base_state_rev: 0,
-                    base_content_version: Some(1),
-                    state_schema_version: 1,
-                    ops: vec![],
-                },
-            }),
-        }
-        .into()
-    };
-    let promote_to_global = |thread, artifact| -> WorkerRequest {
+    let legacy_promote = |thread, artifact| -> WorkerRequest {
         worker_rpc::ManageArtifact {
             request: WorkerManageArtifactRequest {
                 thread,
                 artifact,
-                action: ManageArtifactAction::Promote {
-                    target: ArtifactScope::Global,
+                action: ManageArtifactAction::LegacyPromote {
+                    target: LegacyArtifactScope::Global,
                 },
             },
         }
         .into()
     };
 
-    assert!(authorization::may_ask(&index, worker_global, &read_global(thread_ok)).is_ok());
-    assert!(authorization::may_ask(&index, worker_global, &list_global(thread_ok)).is_ok());
-    assert!(authorization::may_ask(&index, worker_global, &create_global(thread_ok)).is_ok());
     assert!(
-        authorization::may_ask(
-            &index,
-            worker_global,
-            &promote_to_global(thread_ok, thread_art_id)
-        )
-        .is_ok()
+        authorization::may_ask(&index, worker, &read_art(sandboxed_child, tainted_art)).is_ok()
     );
     assert!(
-        authorization::may_ask(
-            &index,
-            worker_global,
-            &promote_to_global(thread_ok, tainted_art_id)
-        )
-        .is_err()
+        authorization::may_ask(&index, worker, &mutate_art(sandboxed_child, tainted_art)).is_ok()
     );
-
-    assert!(authorization::may_ask(&index, worker_grouped, &read_global(thread_grouped)).is_err());
-    assert!(authorization::may_ask(&index, worker_old, &read_global(thread_old)).is_err());
-    assert!(authorization::may_ask(&index, worker_global, &read_global(thread_sandboxed)).is_err());
-
-    assert!(authorization::may_ask(&index, worker_global, &read_global(thread_auto)).is_ok());
-    assert!(authorization::may_ask(&index, worker_global, &list_global(thread_auto)).is_ok());
-    assert!(authorization::may_ask(&index, worker_global, &mutate_global(thread_auto)).is_ok());
-    assert!(authorization::may_ask(&index, worker_global, &create_global(thread_auto)).is_err());
+    assert!(authorization::may_ask(&index, worker, &read_art(sandboxed_child, clean_art)).is_err());
     assert!(
-        authorization::may_ask(
-            &index,
-            worker_global,
-            &promote_to_global(thread_auto, global_id)
-        )
-        .is_err()
+        authorization::may_ask(&index, worker, &mutate_art(sandboxed_child, clean_art)).is_err()
     );
 
-    let grouped_project = ProjectId::made_at(60);
-    let thread_grouped_project = ThreadId::made_at(61);
-    index.state.projects.insert(
-        grouped_project,
-        Project {
-            group: Some("Work".into()),
-            ..Project::default()
+    assert!(authorization::may_ask(&index, worker, &read_art(auto_run_2, auto_art)).is_ok());
+    assert!(authorization::may_ask(&index, worker, &mutate_art(auto_run_2, auto_art)).is_ok());
+    assert!(authorization::may_ask(&index, worker, &read_art(other_auto_run, auto_art)).is_err());
+
+    assert!(authorization::may_ask(&index, worker, &create_legacy_global(root_thread)).is_err());
+    assert!(
+        authorization::may_list_artifacts(
+            &index,
+            worker,
+            &WorkerListArtifactsRequest {
+                thread: root_thread,
+                legacy_scope: Some(LegacyArtifactScope::Global),
+                query: None,
+                include_archived: false,
+                limit: None,
+            },
+        )
+        .unwrap()
+        .is_empty()
+    );
+    assert!(
+        authorization::may_ask(&index, worker, &legacy_promote(root_thread, clean_art)).is_err()
+    );
+
+    let deleting_space = SpaceId::made_at(70);
+    let deleting_space_thread = ThreadId::made_at(71);
+    let adopted_sub = ThreadId::made_at(72);
+    let adopted_art = ArtifactId::made_at(73);
+    index.spaces.insert(
+        deleting_space,
+        meh_link::api::SpaceSummary {
+            thread_id: deleting_space_thread,
+            owner_device_id: worker,
+            name: "Closing".into(),
+            group: None,
+            icon: None,
+            linked_projects: Default::default(),
+            inputs_rev: 1,
+            has_begun: true,
+            unavailable: false,
+            deleting: true,
+            memory_hash: None,
+            files_rev: 0,
         },
     );
+    index.state.spaces = meh_link::api::spaces::refs(&index.spaces);
     index.threads.insert(
-        thread_grouped_project,
-        Listed::new(worker_global, grouped_project, summary(profile)),
+        deleting_space_thread,
+        Listed::new(worker, deleting_space, summary(profile)),
     );
+    let mut adopted_summary = summary(profile);
+    adopted_summary.parent = Some(deleting_space_thread);
+    index
+        .threads
+        .insert(adopted_sub, Listed::new(worker, project, adopted_summary));
+    index
+        .artifacts
+        .insert(adopted_art, make_summary(adopted_art, adopted_sub, false));
     assert!(
-        authorization::may_ask(&index, worker_global, &read_global(thread_grouped_project))
-            .is_err()
-    );
-    assert!(
-        authorization::may_ask(
-            &index,
-            worker_global,
-            &create_global(thread_grouped_project)
-        )
-        .is_err()
+        authorization::may_ask(&index, worker, &read_art(adopted_sub, adopted_art)).is_err(),
+        "adopted subthread artifact under a deleting Space must be rejected"
     );
 }

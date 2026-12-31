@@ -16,8 +16,7 @@ use meh_client::{
     formatting, now_ms,
 };
 use meh_link::api::threads::{
-    ArchivedThreads, DeleteThreads, DeleteThreadsKeepingArtifacts, ExpireThreads, LeftAlone,
-    PutAwayAs,
+    ArchivedThreads, DeleteThreads, DeleteThreadsWithArtifacts, ExpireThreads, LeftAlone, PutAwayAs,
 };
 use meh_proto::id::DeviceId;
 use std::sync::Arc;
@@ -234,37 +233,34 @@ impl Shell {
             return;
         };
         let index = &self.hub.read(cx).index;
-        let mut asks = its.asks_to_delete(index);
+        let asks = its.asks_to_delete(index);
         let picked = its.as_they_were();
-        let (total, unkeepable) =
-            meh_client::artifact_store::threads_owned_artifacts(index, picked.keys().copied());
-        if total == 0 || unkeepable > 0 {
-            if unkeepable > 0 {
-                asks.text.push_str(&format!(
-                    " {} sandboxed or grouped thread {} will also be deleted.",
-                    unkeepable,
-                    if unkeepable == 1 {
-                        "artifact"
-                    } else {
-                        "artifacts"
-                    }
-                ));
-            }
+        let (deleting_family, affected) =
+            meh_client::artifact_store::affected_artifacts_for_threads(
+                index,
+                picked.keys().copied(),
+            );
+        if affected.is_empty() {
             self.asks_first(asks, its.deletes(), window, cx);
             return;
         }
-        let delete_artifacts = crate::overlays::DialogOption::on(format!(
-            "Also delete {} thread {}",
-            total,
-            if total == 1 { "artifact" } else { "artifacts" }
-        ));
-        let opt = delete_artifacts.clone();
-        let deletes = its.deletes();
-        let deletes_keeping = its.deletes_keeping_artifacts();
+        let affected_owned: Vec<_> = affected.into_iter().cloned().collect();
+        let targets = meh_client::artifact_store::move_targets_for_artifacts(
+            index,
+            &affected_owned,
+            &deleting_family,
+        );
+        let expected: std::collections::BTreeSet<_> = affected_owned.iter().map(|a| a.id).collect();
+        let disposition = crate::overlays::DialogArtifactDisposition::single(
+            crate::overlays::ArtifactDispositionSet { expected, targets },
+        );
+        let chosen = disposition.clone();
+        let its_clone = its.clone();
         let does = then(move |shell, window, cx| {
             let asked = picked.clone();
-            if opt.is_on() {
-                shell.does_then(deletes.clone(), window, cx, move |shell, ended, _, cx| {
+            if let Some((disp, expected_artifacts)) = chosen.chosen(false) {
+                let deletes = its_clone.deletes_with_artifacts(disp, expected_artifacts);
+                shell.does_then(deletes, window, cx, move |shell, ended, _, cx| {
                     if let Some(ended) = ended {
                         let left = ended?;
                         shell.manages(cx, |its| its.went(&asked, &left));
@@ -273,7 +269,7 @@ impl Shell {
                 });
             } else {
                 shell.does_then(
-                    deletes_keeping.clone(),
+                    its_clone.deletes(),
                     window,
                     cx,
                     move |shell, ended, _, cx| {
@@ -295,7 +291,7 @@ impl Shell {
             window,
             cx,
         );
-        self.offer_option(delete_artifacts);
+        self.offer_artifact_disposition(disposition);
     }
 
     fn asks_first(
@@ -335,10 +331,7 @@ impl Shell {
         let device = manages.its.shows.device;
         let is_busy = self.is_doing(|its: &ExpireThreads| its.device == device, cx)
             || self.is_doing(|its: &DeleteThreads| its.device == device, cx)
-            || self.is_doing(
-                |its: &DeleteThreadsKeepingArtifacts| its.device == device,
-                cx,
-            );
+            || self.is_doing(|its: &DeleteThreadsWithArtifacts| its.device == device, cx);
         let is_off = is_busy || !manages.its.has_picked();
         let button = |label: &'static str, weight| {
             ui::button(label, label, weight, cx)

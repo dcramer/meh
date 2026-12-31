@@ -34,7 +34,7 @@ use meh_link::{
     system_load::SystemLoad,
 };
 use meh_proto::{
-    artifact::{ArtifactKind, ArtifactScope, INDEX_HTML, StateMutation, StateOp},
+    artifact::{ArtifactKind, INDEX_HTML, StateMutation, StateOp},
     content::Block,
     event::{ModelChoice, Sender},
     extension::{CODE, MANIFEST, Package},
@@ -477,7 +477,7 @@ fn next(
             request: Box::new(CreateArtifactRequest {
                 thread: parent(),
                 kind: ArtifactKind::Widget,
-                scope: ArtifactScope::Thread(parent()),
+                legacy_scope: None,
                 name: "Widget".into(),
                 icon: None,
                 files: BTreeMap::from([(
@@ -540,7 +540,7 @@ fn next(
         Some(WorkerRequest::MutateArtifactState(_)) => worker_rpc::ListArtifacts {
             request: WorkerListArtifactsRequest {
                 thread: parent(),
-                scope: None,
+                legacy_scope: None,
                 include_archived: false,
                 query: None,
                 limit: None,
@@ -900,7 +900,7 @@ async fn changes_no_setting_or_key(is_the_gateway: bool) {
         &CreateArtifactRequest {
             thread: parent(),
             kind: ArtifactKind::Widget,
-            scope: ArtifactScope::Thread(parent()),
+            legacy_scope: None,
             name: "Seeded".into(),
             icon: None,
             files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>Seed</h1>".to_vec()))]),

@@ -1,7 +1,13 @@
-use meh_link::api::{Index, automations::RunStatus, devices::DeviceIs};
+use meh_link::api::{
+    Index,
+    artifacts::{owner_target, root_of, same_artifact_family, space_for_owner},
+    automations::RunStatus,
+    devices::DeviceIs,
+};
 use meh_proto::{
-    artifact::{ArtifactScope, ArtifactSummary},
+    artifact::ArtifactSummary,
     id::{ArtifactId, AutomationId, DeviceId, ProfileId, ProjectId, SpaceId, ThreadId},
+    thread::ThreadTarget,
     ui::artifact::{
         ArtifactAutomationStatus, ArtifactAutomationView, ArtifactContextView,
         ArtifactDeviceLoadView, ArtifactDeviceStatus, ArtifactDeviceView, ArtifactIdentityView,
@@ -32,18 +38,14 @@ pub fn context_from_index(
     artifact: ArtifactSummary,
     active_thread: Option<ThreadId>,
 ) -> ArtifactQueryContext {
-    let mut space = None;
+    let owner_root = root_of(index, artifact.owner);
+    let mut space = space_for_owner(index, owner_root);
     let mut project = None;
-    match artifact.scope {
-        ArtifactScope::Space(id) => space = Some(id),
-        ArtifactScope::Project(id) => project = Some(id),
-        ArtifactScope::Thread(t) => {
-            if let Some(listed) = index.threads.get(&t) {
-                space = listed.target.space();
-                project = listed.target.project();
-            }
+    if let Some(target) = owner_target(index, owner_root) {
+        if space.is_none() {
+            space = target.space();
         }
-        ArtifactScope::Global => {}
+        project = target.project();
     }
     if let Some(t) = active_thread
         && let Some(listed) = index.threads.get(&t)
@@ -100,7 +102,7 @@ fn query_context(ctx: &ArtifactQueryContext) -> ArtifactContextView {
             name: ctx.artifact.name.clone(),
             icon: ctx.artifact.icon.clone(),
             version: ctx.artifact.latest_version,
-            scope: ArtifactScopeView::from(ctx.artifact.scope),
+            scope: ArtifactScopeView::thread(ctx.artifact.owner),
             has_errors: ctx.artifact.has_errors,
         },
         thread_id: ctx.thread,
@@ -366,37 +368,33 @@ fn query_artifacts(
     ctx: &ArtifactQueryContext,
     filter: &ArtifactsQueryFilter,
 ) -> Vec<ArtifactSummaryView> {
+    let current_anchor = ctx.thread.unwrap_or(ctx.artifact.owner);
     let mut rows: Vec<(u64, ArtifactId, ArtifactSummaryView)> = index
         .artifacts
         .values()
         .filter(|summary| filter.include_archived || summary.archived_at_ms.is_none())
         .filter(|summary| match filter.scope {
             None | Some(ArtifactScopeFilter::All) => true,
-            Some(ArtifactScopeFilter::Current) => match summary.scope {
-                ArtifactScope::Thread(t) => ctx.thread == Some(t),
-                ArtifactScope::Space(s) => ctx.space == Some(s),
-                ArtifactScope::Project(p) => ctx.project == Some(p),
-                ArtifactScope::Global => false,
-            },
-            Some(ArtifactScopeFilter::Thread) => {
-                matches!(summary.scope, ArtifactScope::Thread(_))
+            Some(ArtifactScopeFilter::Current) => {
+                same_artifact_family(index, summary.owner, current_anchor)
             }
+            Some(ArtifactScopeFilter::Thread) => true,
             Some(ArtifactScopeFilter::Space) => {
-                matches!(summary.scope, ArtifactScope::Space(_))
+                let root = root_of(index, summary.owner);
+                space_for_owner(index, root).is_some()
             }
             Some(ArtifactScopeFilter::Project) => {
-                matches!(summary.scope, ArtifactScope::Project(_))
+                let root = root_of(index, summary.owner);
+                matches!(owner_target(index, root), Some(ThreadTarget::Project(_)))
             }
-            Some(ArtifactScopeFilter::Global) => {
-                matches!(summary.scope, ArtifactScope::Global)
-            }
+            Some(ArtifactScopeFilter::Global) => false,
         })
         .map(|summary| {
             let row = ArtifactSummaryView {
                 id: summary.id,
                 name: summary.name.clone(),
                 icon: summary.icon.clone(),
-                scope: ArtifactScopeView::from(summary.scope),
+                scope: ArtifactScopeView::thread(summary.owner),
                 version: summary.latest_version,
                 updated_at_ms: summary.updated_at_ms,
                 has_errors: summary.has_errors,
@@ -573,7 +571,8 @@ mod tests {
         let art_summary = ArtifactSummary {
             id: art_id,
             kind: ArtifactKind::Widget,
-            scope: ArtifactScope::Space(space),
+            owner: thread,
+            ownership_generation: 0,
             name: "Megacity Map".into(),
             icon: Some("map".into()),
             latest_version: 2,

@@ -5,8 +5,8 @@ use serde_json::{Map, Value, json};
 pub const TOOL_NAME: &str = "artifact_open";
 
 const DESCRIPTION: &str = "Open or bring an existing Artifact into view for the person in the \
-conversation and workspace. Use when referring to an existing thread, space, project, or global \
-artifact they asked to see or reopen.";
+conversation and workspace. Use when referring to an existing artifact in this thread or Space \
+they asked to see or reopen.";
 
 pub fn definition(meta: Option<Map<String, Value>>) -> Value {
     let schema = json!({
@@ -55,7 +55,7 @@ pub(crate) async fn execute(
         "opened": true,
         "id": summary.id,
         "name": summary.name,
-        "scope": summary.scope,
+        "owner": summary.owner,
         "icon": summary.icon,
         "latest_version": summary.latest_version,
         "archived": summary.archived_at_ms.is_some(),

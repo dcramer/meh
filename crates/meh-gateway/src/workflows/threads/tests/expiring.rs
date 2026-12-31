@@ -438,3 +438,47 @@ async fn a_space_never_expires_and_is_never_deleted_by_itself() {
     let why = refused.await.unwrap().why;
     assert_eq!(why[&thread], "a space doesn't expire");
 }
+
+#[tokio::test]
+async fn artifact_owning_expired_thread_is_protected_from_auto_purge() {
+    use crate::components::artifacts::create_for_worker;
+    use meh_link::{api::artifacts::CreateArtifactRequest, pairing::Bytes};
+    use meh_proto::artifact::{ArtifactKind, INDEX_HTML};
+    use std::collections::BTreeMap;
+
+    let clock = Clock::deleting_after_90_days();
+    let (protected, _) = clock.expired(&clock.home.near, 10, 120, None);
+    let (unprotected, _) = clock.expired(&clock.home.near, 11, 120, None);
+
+    let art = create_for_worker(
+        &clock.home.gateway,
+        &CreateArtifactRequest {
+            thread: protected,
+            kind: ArtifactKind::Widget,
+            legacy_scope: None,
+            name: "Protected Widget".into(),
+            icon: None,
+            files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>Keep</h1>".to_vec()))]),
+            initial_state: None,
+            idempotency_key: None,
+        },
+        |_| Ok(()),
+    )
+    .unwrap()
+    .summary
+    .id;
+
+    soon(clock.looks()).await.unwrap();
+    assert!(
+        clock.home.is_listed(protected),
+        "artifact-owning root thread must be protected from automatic purge"
+    );
+    assert!(
+        clock.home.gateway.index().artifacts.contains_key(&art),
+        "protected thread's artifact must survive auto-expire"
+    );
+    assert!(
+        !clock.home.is_listed(unprotected),
+        "non-artifact expired thread is still purged"
+    );
+}

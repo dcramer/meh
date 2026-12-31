@@ -47,11 +47,11 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
         .spaces
         .iter()
         .filter(|(_, its)| its.deleting && devices.contains(&its.owner_device_id))
-        .map(|(space, _)| *space)
+        .map(|(space, its)| (*space, its.thread_id))
         .collect();
     spaces::forget_devices(step, devices)?;
-    for space in finishing_spaces {
-        artifacts::delete_for_space(step, space)?;
+    for (space, space_thread) in finishing_spaces {
+        artifacts::delete_for_thread(step, space_thread)?;
         let orphaned_runs =
             automations::delete_for_owner(step, meh_proto::thread::ThreadTarget::Space(space))?;
         for (tid, worker_opt) in orphaned_runs {

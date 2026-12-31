@@ -5,6 +5,7 @@ mod migrate_changes;
 pub(crate) mod migrate_secrets_file;
 #[cfg(test)]
 mod rows;
+mod thread_owned_artifacts;
 
 pub use super::base::StoreError;
 use super::{
@@ -45,7 +46,7 @@ use std::{cell::Cell, collections::BTreeMap, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-pub const STEPS: [Step; 71] = [
+pub const STEPS: [Step; 72] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -179,6 +180,7 @@ pub const STEPS: [Step; 71] = [
     Step::Sql(artifacts::EXTENSION_NOTES_TABLE),
     Step::Sql(settings::ALL_CLIENTS_HAVE_SWITCHES),
     Step::Sql(permissions::TOOL_RECEIPTS),
+    code!(thread_owned_artifacts::step),
 ];
 
 fn name_this_install(tx: &rusqlite::Transaction) -> std::result::Result<(), migrate::Failure> {
@@ -1559,7 +1561,7 @@ mod tests {
 
     #[test]
     fn a_gateway_from_before_artifact_rename_migrates_existing_rows() {
-        use meh_proto::id::{ArtifactId, ThreadId};
+        use meh_proto::id::{ArtifactId, DeviceId, ProfileId, ProjectId, ThreadId};
 
         const BEFORE: usize = 67;
         let folder = meh_testing::TestDir::new();
@@ -1568,6 +1570,20 @@ mod tests {
         let thread = ThreadId::made_at(11);
         let mut old = Connection::open(&path).unwrap();
         migrate(&mut old, None, &STEPS[..BEFORE]).unwrap();
+        let listed = serde_json::json!({
+            "project": ProjectId::made_at(1),
+            "worker": DeviceId::made_at(2),
+            "summary": {
+                "title": "Existing thread",
+                "profile": ProfileId::made_at(3),
+                "last_active_ms": 100
+            }
+        });
+        old.execute(
+            "INSERT INTO threads (id, listed) VALUES (?1, ?2)",
+            [thread.to_string(), listed.to_string()],
+        )
+        .unwrap();
         old.execute(
             "INSERT INTO living_artifacts (
                 id, kind, scope_kind, scope_id, name, icon, latest_version,
@@ -1609,6 +1625,8 @@ mod tests {
         let all = store.read(artifacts::all).unwrap();
         let summary = all.get(&artifact).expect("artifact migrated");
         assert_eq!(summary.name, "Map");
+        assert_eq!(summary.owner, thread);
+        assert_eq!(summary.ownership_generation, 0);
         assert!(summary.has_errors);
         assert!(!summary.is_sandboxed);
     }
@@ -1631,5 +1649,350 @@ mod tests {
             .read(|db| permissions::host_supports_idempotency(db, "acme.dev"))
             .unwrap();
         assert!(!idempotent);
+    }
+
+    #[test]
+    fn step_72_thread_owned_artifacts_migration_preserves_live_spaces_and_wipes_legacy_scopes() {
+        use meh_proto::id::{
+            ArtifactId, AutomationId, AutomationRunId, DeviceId, ProfileId, ProjectId, SpaceId,
+            ThreadId,
+        };
+
+        const BEFORE: usize = 71;
+        let folder = meh_testing::TestDir::new();
+        let path = folder.join("gateway.db");
+        let mut old = Connection::open(&path).unwrap();
+        migrate(&mut old, None, &STEPS[..BEFORE]).unwrap();
+
+        let device = DeviceId::made_at(1);
+        let project = ProjectId::made_at(2);
+        let profile = ProfileId::made_at(3);
+
+        let live_space = SpaceId::made_at(10);
+        let live_space_thread = ThreadId::made_at(11);
+        old.execute(
+            "INSERT INTO spaces (id, thread_id, \"group\", owner_device_id, name, icon, linked_projects, inputs_rev, has_begun, unavailable)
+             VALUES (?1, ?2, NULL, ?3, 'Unstarted Space', NULL, '[]', 1, 0, 0)",
+            rusqlite::params![live_space.to_string(), live_space_thread.to_string(), device.to_string()],
+        )
+        .unwrap();
+
+        let deleting_space = SpaceId::made_at(12);
+        let deleting_space_thread = ThreadId::made_at(13);
+        old.execute(
+            "INSERT INTO spaces (id, thread_id, \"group\", owner_device_id, name, icon, linked_projects, inputs_rev, has_begun, unavailable)
+             VALUES (?1, ?2, NULL, ?3, 'Deleting Space', NULL, '[]', 1, 1, 0)",
+            rusqlite::params![deleting_space.to_string(), deleting_space_thread.to_string(), device.to_string()],
+        )
+        .unwrap();
+        old.execute(
+            "INSERT INTO space_deletions (space_id, owner_device_id)
+             VALUES (?1, ?2)",
+            rusqlite::params![deleting_space.to_string(), device.to_string()],
+        )
+        .unwrap();
+
+        let insert_thread = |db: &Connection, tid: ThreadId, parent: Option<ThreadId>| {
+            let listed = serde_json::json!({
+                "project": project,
+                "worker": device,
+                "summary": {
+                    "title": format!("Thread {tid}"),
+                    "profile": profile,
+                    "parent": parent,
+                    "last_active_ms": 100
+                }
+            });
+            db.execute(
+                "INSERT INTO threads (id, listed) VALUES (?1, ?2)",
+                [tid.to_string(), listed.to_string()],
+            )
+            .unwrap();
+        };
+
+        let root_thread = ThreadId::made_at(20);
+        let child_thread = ThreadId::made_at(21);
+        let unpromoted_run_thread = ThreadId::made_at(22);
+        let promoted_run_thread = ThreadId::made_at(23);
+        let stranded_child = ThreadId::made_at(24);
+        insert_thread(&old, root_thread, None);
+        insert_thread(&old, child_thread, Some(root_thread));
+        insert_thread(&old, unpromoted_run_thread, None);
+        insert_thread(&old, promoted_run_thread, None);
+        insert_thread(&old, stranded_child, Some(ThreadId::made_at(888)));
+
+        let auto_id = AutomationId::made_at(30);
+        old.execute(
+            "INSERT INTO automations (id, owner_kind, owner_id, next_run_ms, definition_rev, definition_json, progress_json)
+             VALUES (?1, 'space', ?2, 1000, 1, '{}', '{}')",
+            rusqlite::params![auto_id.to_string(), live_space.to_string()],
+        )
+        .unwrap();
+        old.execute(
+            "INSERT INTO automation_runs (id, automation_id, thread_id, scheduled_for_ms, lifecycle, status, promoted_at_ms)
+             VALUES (?1, ?2, ?3, 100, 'finished', 'ok', NULL)",
+            rusqlite::params![
+                AutomationRunId::made_at(31).to_string(),
+                auto_id.to_string(),
+                unpromoted_run_thread.to_string()
+            ],
+        )
+        .unwrap();
+        old.execute(
+            "INSERT INTO automation_runs (id, automation_id, thread_id, scheduled_for_ms, lifecycle, status, promoted_at_ms)
+             VALUES (?1, ?2, ?3, 100, 'finished', 'ok', 500)",
+            rusqlite::params![
+                AutomationRunId::made_at(32).to_string(),
+                auto_id.to_string(),
+                promoted_run_thread.to_string()
+            ],
+        )
+        .unwrap();
+
+        let insert_art = |db: &Connection,
+                          id: ArtifactId,
+                          scope_kind: &str,
+                          scope_id: &str,
+                          created_by: Option<&str>,
+                          idem: Option<&str>,
+                          tainted: i64| {
+            db.execute(
+                "INSERT INTO artifacts (
+                    id, kind, scope_kind, scope_id, name, icon, latest_version,
+                    state_schema_version, state_rev, created_by, idempotency_key,
+                    created_at_ms, updated_at_ms, archived_at_ms, sandbox_tainted, last_editor_thread
+                ) VALUES (?1, 'widget', ?2, ?3, 'Art', NULL, 1, 1, 0, ?4, ?5, 100, 100, NULL, ?6, NULL)",
+                rusqlite::params![id.to_string(), scope_kind, scope_id, created_by, idem, tainted],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO artifact_versions (artifact_id, version, files_manifest_json, state_schema_version, created_at_ms)
+                 VALUES (?1, 1, '{}', 1, 100)",
+                [id.to_string()],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO artifact_state (artifact_id, state_rev, state_schema_version, state_json)
+                 VALUES (?1, 0, 1, '{}')",
+                [id.to_string()],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO artifact_receipts (artifact_id, operation_id, seq, outcome_json)
+                 VALUES (?1, 'op-1', 1, '{}')",
+                [id.to_string()],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO artifact_diagnostics (artifact_id, version, message, at_ms)
+                 VALUES (?1, 1, 'err', 100)",
+                [id.to_string()],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO artifact_extension_notes (artifact_id, extension_id, value_json)
+                 VALUES (?1, 'ext', '{}')",
+                [id.to_string()],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO settings (kind, id, json) VALUES ('artifact_pinned', ?1, 'true')",
+                [id.to_string()],
+            )
+            .unwrap();
+        };
+
+        let art_live_space = ArtifactId::made_at(100);
+        let art_deleting_space = ArtifactId::made_at(101);
+        let art_root = ArtifactId::made_at(102);
+        let art_child_collide = ArtifactId::made_at(103);
+        let art_unpromoted_run = ArtifactId::made_at(104);
+        let art_promoted_run = ArtifactId::made_at(105);
+        let art_global = ArtifactId::made_at(106);
+        let art_project = ArtifactId::made_at(107);
+        let art_orphan = ArtifactId::made_at(108);
+        let art_stranded_child = ArtifactId::made_at(109);
+
+        insert_art(
+            &old,
+            art_live_space,
+            "space",
+            &live_space.to_string(),
+            Some("t"),
+            Some("k-space"),
+            1,
+        );
+        insert_art(
+            &old,
+            art_deleting_space,
+            "space",
+            &deleting_space.to_string(),
+            None,
+            None,
+            0,
+        );
+        insert_art(
+            &old,
+            art_root,
+            "thread",
+            &root_thread.to_string(),
+            Some("same"),
+            Some("k-same"),
+            0,
+        );
+        insert_art(
+            &old,
+            art_child_collide,
+            "thread",
+            &child_thread.to_string(),
+            Some("same"),
+            Some("k-same"),
+            1,
+        );
+        insert_art(
+            &old,
+            art_unpromoted_run,
+            "thread",
+            &unpromoted_run_thread.to_string(),
+            None,
+            None,
+            0,
+        );
+        insert_art(
+            &old,
+            art_promoted_run,
+            "thread",
+            &promoted_run_thread.to_string(),
+            None,
+            None,
+            0,
+        );
+        insert_art(&old, art_global, "global", "", None, None, 0);
+        insert_art(
+            &old,
+            art_project,
+            "project",
+            &project.to_string(),
+            None,
+            None,
+            0,
+        );
+        insert_art(
+            &old,
+            art_orphan,
+            "thread",
+            &ThreadId::made_at(999).to_string(),
+            None,
+            None,
+            0,
+        );
+        insert_art(
+            &old,
+            art_stranded_child,
+            "thread",
+            &stranded_child.to_string(),
+            None,
+            None,
+            0,
+        );
+        drop(old);
+
+        let store = Store::open(&path).unwrap();
+        let all = store.read(artifacts::all).unwrap();
+
+        assert_eq!(all[&art_live_space].owner, live_space_thread);
+        assert!(all[&art_live_space].is_sandboxed);
+
+        assert_eq!(all[&art_root].owner, root_thread);
+        assert_eq!(all[&art_child_collide].owner, root_thread);
+        assert!(all[&art_child_collide].is_sandboxed);
+
+        assert_eq!(all[&art_unpromoted_run].owner, live_space_thread);
+        assert_eq!(all[&art_promoted_run].owner, promoted_run_thread);
+        assert_eq!(all[&art_stranded_child].owner, stranded_child);
+
+        for dropped in [art_deleting_space, art_global, art_project, art_orphan] {
+            assert!(
+                !all.contains_key(&dropped),
+                "expected {dropped} to be dropped"
+            );
+        }
+        drop(store);
+
+        let db = Connection::open(&path).unwrap();
+        let root_idem: Option<String> = db
+            .query_row(
+                "SELECT idempotency_key FROM artifacts WHERE id = ?1",
+                [art_root.to_string()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let child_idem: Option<String> = db
+            .query_row(
+                "SELECT idempotency_key FROM artifacts WHERE id = ?1",
+                [art_child_collide.to_string()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let space_idem: Option<String> = db
+            .query_row(
+                "SELECT idempotency_key FROM artifacts WHERE id = ?1",
+                [art_live_space.to_string()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(root_idem.as_deref(), Some("k-same"));
+        assert_eq!(child_idem, None);
+        assert_eq!(space_idem, None);
+
+        for table in [
+            "artifact_versions",
+            "artifact_state",
+            "artifact_receipts",
+            "artifact_diagnostics",
+            "artifact_extension_notes",
+        ] {
+            let orphan_children: i64 = db
+                .query_row(
+                    &format!("SELECT COUNT(*) FROM {table} WHERE artifact_id NOT IN (SELECT id FROM artifacts)"),
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(orphan_children, 0, "leaked rows in {table}");
+        }
+        let stale_pins: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM settings WHERE kind = 'artifact_pinned' AND id NOT IN (SELECT id FROM artifacts)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(stale_pins, 0, "leaked artifact_pinned settings");
+    }
+
+    #[test]
+    fn step_72_aborts_on_malformed_artifact_row() {
+        use meh_proto::id::ArtifactId;
+
+        const BEFORE: usize = 71;
+        let folder = meh_testing::TestDir::new();
+        let path = folder.join("gateway.db");
+        let mut old = Connection::open(&path).unwrap();
+        migrate(&mut old, None, &STEPS[..BEFORE]).unwrap();
+        old.execute(
+            "INSERT INTO artifacts (
+                id, kind, scope_kind, scope_id, name, latest_version,
+                state_schema_version, state_rev, created_at_ms, updated_at_ms, sandbox_tainted
+            ) VALUES (?1, 'widget', 'thread', 'not-a-ulid', 'Broken', 1, 1, 0, 100, 100, 0)",
+            [ArtifactId::made_at(1).to_string()],
+        )
+        .unwrap();
+        drop(old);
+
+        assert!(
+            Store::open(&path).is_err(),
+            "malformed artifact row must abort migration instead of silently dropping"
+        );
     }
 }

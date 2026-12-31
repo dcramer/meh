@@ -39,7 +39,9 @@ use meh_link::{
         Endpoint, ErrorCode, Index, Listed, News, PutAway, StartThread, ThreadNews, Threads,
         TurnPage, Why,
         activity::GetActivity,
-        artifacts::{ManageArtifact, ManageArtifactAction, PinArtifact, ReadArtifact},
+        artifacts::{
+            ArtifactDisposition, ManageArtifact, ManageArtifactAction, PinArtifact, ReadArtifact,
+        },
         connectors::{FinishSignIn, SignInStarted, StartSignIn},
         devices::{GetIndex, GetLoad},
         endpoint::File,
@@ -68,14 +70,15 @@ use meh_link::{
         terminals::TerminalNews,
         threads::{
             ActOnSuggestion, AnswerQuestion, ArchiveThread, AsksAThread as _, BeginEdit,
-            CancelWait, ChooseModel, ClearGoal, CountExpiring, DeleteThread, DeleteThreads,
-            DetachThread, DismissQuestion, DontResume, EditGoal, EditMessage, EventList,
-            ExpireThreads, Expiring, GetBlob, GetThread, GetVersion, GiveSecret, InterruptThread,
-            KeepNote, KeepThread, LeaveEdit, LeftAlone, LetTrialRun, ListArchived, ListEvents,
-            ListScreens, ListThings, ListTurns, LookInFolder, MarkUnread, MoveMessage, PinThread,
-            ReadThread, ReadTurn, RemoveMessage, RenameThread, RestoreThread, ResumeGoal,
-            SearchThreads, SearchTitles, SendMessage, SendPaused, StartedThread, StopTask,
-            StopThread, StopTrial, ThingPage, ThreadsFound, UseScreen,
+            CancelWait, ChooseModel, ClearGoal, CountExpiring, DeleteThread,
+            DeleteThreadWithArtifacts, DeleteThreads, DeleteThreadsWithArtifacts, DetachThread,
+            DismissQuestion, DontResume, EditGoal, EditMessage, EventList, ExpireThreads, Expiring,
+            GetBlob, GetThread, GetVersion, GiveSecret, InterruptThread, KeepNote, KeepThread,
+            LeaveEdit, LeftAlone, LetTrialRun, ListArchived, ListEvents, ListScreens, ListThings,
+            ListTurns, LookInFolder, MarkUnread, MoveMessage, PinThread, ReadThread, ReadTurn,
+            RemoveMessage, RenameThread, RestoreThread, ResumeGoal, SearchThreads, SearchTitles,
+            SendMessage, SendPaused, StartedThread, StopTask, StopThread, StopTrial, ThingPage,
+            ThreadsFound, UseScreen,
         },
         todos::{PutOff, What},
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
@@ -616,6 +619,39 @@ impl Mock {
                 }
                 reply(&LeftAlone::default())
             }
+            DeleteThreadsWithArtifacts::NAME => {
+                let asked: DeleteThreadsWithArtifacts = parse(body)?;
+                let roots: Vec<_> = asked.archived_at_ms.keys().copied().collect();
+                let (deleting, affected) =
+                    meh_client::artifact_store::affected_artifacts_for_threads(&world.index, roots);
+                let affected_ids: Vec<_> = affected.into_iter().map(|a| a.id).collect();
+                for aid in affected_ids {
+                    match asked.disposition {
+                        ArtifactDisposition::Delete => {
+                            world.index.artifacts.remove(&aid);
+                            world.broadcast(Told::News(News::Artifact {
+                                artifact: aid,
+                                summary: None,
+                            }));
+                        }
+                        ArtifactDisposition::Move { target } => {
+                            if let Some(summary) = world.index.artifacts.get_mut(&aid) {
+                                summary.owner = target;
+                                summary.ownership_generation += 1;
+                                let updated = summary.clone();
+                                world.broadcast(Told::News(News::Artifact {
+                                    artifact: aid,
+                                    summary: Some(Box::new(updated)),
+                                }));
+                            }
+                        }
+                    }
+                }
+                for thread in deleting {
+                    world.deletes(thread);
+                }
+                reply(&LeftAlone::default())
+            }
             ListNotifications::NAME => {
                 let asked: ListNotifications = parse(body)?;
                 let copied_keys = fixtures::copied_keys(&world.index, world.clock_ms);
@@ -806,9 +842,38 @@ impl Mock {
                         summary.archived_at_ms = None;
                         summary.updated_at_ms = at_ms;
                     }
-                    ManageArtifactAction::Promote { target } => {
-                        summary.scope = target;
-                        summary.updated_at_ms = at_ms;
+                    ManageArtifactAction::Move {
+                        thread,
+                        expected_generation,
+                    } => {
+                        if summary.ownership_generation != expected_generation {
+                            return Err(ClientError::Refused {
+                                code: ErrorCode::MovedOn,
+                                message: format!(
+                                    "artifact was already moved (expected generation {expected_generation}, current is {})",
+                                    summary.ownership_generation
+                                ),
+                            });
+                        }
+                        if summary.owner != thread {
+                            summary.owner = thread;
+                            summary.ownership_generation += 1;
+                            if world
+                                .index
+                                .threads
+                                .get(&thread)
+                                .is_some_and(|t| t.summary.is_sandboxed)
+                            {
+                                summary.is_sandboxed = true;
+                            }
+                            summary.updated_at_ms = at_ms;
+                        }
+                    }
+                    ManageArtifactAction::LegacyPromote { .. } => {
+                        return Err(ClientError::Refused {
+                            code: ErrorCode::Unreadable,
+                            message: "artifact promote has been replaced by move".to_owned(),
+                        });
                     }
                     ManageArtifactAction::RestoreVersion { .. }
                     | ManageArtifactAction::RestoreCheckpoint { .. } => {
@@ -1265,6 +1330,39 @@ impl Mock {
             }
             DeleteThread::NAME => {
                 self.lock().deletes(thread);
+                reply(&())
+            }
+            DeleteThreadWithArtifacts::NAME => {
+                let asked: DeleteThreadWithArtifacts = parse(body)?;
+                let mut world = self.lock();
+                let (_, affected) = meh_client::artifact_store::affected_artifacts_for_threads(
+                    &world.index,
+                    [thread],
+                );
+                let affected_ids: Vec<_> = affected.into_iter().map(|a| a.id).collect();
+                for aid in affected_ids {
+                    match asked.disposition {
+                        ArtifactDisposition::Delete => {
+                            world.index.artifacts.remove(&aid);
+                            world.broadcast(Told::News(News::Artifact {
+                                artifact: aid,
+                                summary: None,
+                            }));
+                        }
+                        ArtifactDisposition::Move { target } => {
+                            if let Some(summary) = world.index.artifacts.get_mut(&aid) {
+                                summary.owner = target;
+                                summary.ownership_generation += 1;
+                                let updated = summary.clone();
+                                world.broadcast(Told::News(News::Artifact {
+                                    artifact: aid,
+                                    summary: Some(Box::new(updated)),
+                                }));
+                            }
+                        }
+                    }
+                }
+                world.deletes(thread);
                 reply(&())
             }
             ActOnSuggestion::NAME

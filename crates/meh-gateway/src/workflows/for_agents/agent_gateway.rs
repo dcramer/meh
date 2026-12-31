@@ -102,10 +102,7 @@ impl AgentGateway {
     pub fn list_artifacts(
         &self,
         req: &meh_link::api::artifacts::WorkerListArtifactsRequest,
-        authorize: impl FnOnce(
-            &Index,
-        )
-            -> Result<std::collections::BTreeSet<meh_proto::artifact::ArtifactScope>>,
+        authorize: impl FnOnce(&Index) -> Result<std::collections::BTreeSet<meh_proto::id::ArtifactId>>,
     ) -> Result<Vec<meh_proto::artifact::ArtifactSummary>> {
         artifacts::list_for_worker(&self.gateway, req, authorize)
     }

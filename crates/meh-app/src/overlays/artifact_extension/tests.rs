@@ -8,8 +8,8 @@ use gpui_kit::*;
 use meh_client_mock::Scenario;
 use meh_link::api::views::Saw;
 use meh_proto::{
-    artifact::{ArtifactKind, ArtifactScope, ArtifactSummary},
-    id::ArtifactId,
+    artifact::{ArtifactKind, ArtifactSummary},
+    id::{ArtifactId, ThreadId},
     ui::View,
 };
 use serde_json::json;
@@ -26,7 +26,8 @@ fn add_artifact(shell: &mut Shell, cx: &mut Context<Shell>) -> ArtifactId {
                 ArtifactSummary {
                     id: artifact,
                     kind: ArtifactKind::Widget,
-                    scope: ArtifactScope::Global,
+                    owner: ThreadId::made_at(1),
+                    ownership_generation: 0,
                     name: "Release Dashboard".to_owned(),
                     icon: None,
                     latest_version: 2,

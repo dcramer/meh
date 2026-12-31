@@ -932,19 +932,10 @@ impl Shell {
                 let is_archived = summary.archived_at_ms.is_some();
                 let name = summary.name.clone();
                 let icon_name = ui::known_icon(summary.icon.as_deref().unwrap_or("layout-grid"));
-                let scope_tag = match summary.scope {
-                    meh_proto::artifact::ArtifactScope::Space(_) => Some("Space"),
-                    meh_proto::artifact::ArtifactScope::Project(_) => Some("Project"),
-                    meh_proto::artifact::ArtifactScope::Global => Some("Pages"),
-                    meh_proto::artifact::ArtifactScope::Thread(_) => None,
-                };
                 let when = formatting::ago(summary.updated_at_ms, now_ms());
                 let mut meta_parts: Vec<String> = Vec::new();
                 if is_archived {
                     meta_parts.push("Archived".to_owned());
-                }
-                if let Some(scope) = scope_tag {
-                    meta_parts.push(scope.to_owned());
                 }
                 meta_parts.push(format!("v{}", summary.latest_version));
                 if !when.is_empty() {

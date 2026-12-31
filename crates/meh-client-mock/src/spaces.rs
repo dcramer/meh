@@ -8,10 +8,10 @@ use meh_link::{
     api::{
         Endpoint, ErrorCode, Index, News, SpaceSummary,
         spaces::{
-            CreateSpace, DeleteSpace, DeleteSpaceFile, GetSpaceBrief, GetSpaceFiles,
-            GetSpaceMemory, PutSpaceBrief, PutSpaceFile, PutSpaceMemory, SendToSpace, SentToSpace,
-            SetSpaceIcon, SpaceBrief, SpaceChange, SpaceEntry, SpaceFiles, SpaceIconOverride,
-            SpaceMemory, UpdateSpace,
+            CreateSpace, DeleteSpace, DeleteSpaceFile, DeleteSpaceWithArtifacts, GetSpaceBrief,
+            GetSpaceFiles, GetSpaceMemory, PutSpaceBrief, PutSpaceFile, PutSpaceMemory,
+            SendToSpace, SentToSpace, SetSpaceIcon, SpaceBrief, SpaceChange, SpaceEntry,
+            SpaceFiles, SpaceIconOverride, SpaceMemory, UpdateSpace,
         },
     },
     client::ClientError,
@@ -27,10 +27,11 @@ use meh_proto::{
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-const HANDLED: [&str; 12] = [
+const HANDLED: [&str; 13] = [
     CreateSpace::NAME,
     UpdateSpace::NAME,
     DeleteSpace::NAME,
+    DeleteSpaceWithArtifacts::NAME,
     SetSpaceIcon::NAME,
     GetSpaceBrief::NAME,
     PutSpaceBrief::NAME,
@@ -417,32 +418,24 @@ impl Mock {
             }
             DeleteSpace::NAME => {
                 let asked: DeleteSpace = parse(body)?;
-                let its = world.space(asked.space)?;
-                let below = meh_link::api::family(&world.index.threads, its.thread_id);
-                let expected = asked.expected_children.as_ref();
-                let is_expected = |id| expected.is_none_or(|all| all.contains(id));
-                if asked.delete_children && !below.iter().all(is_expected) {
-                    let why = "it has started another thread since you looked";
-                    return Err(refused(ErrorCode::MovedOn, why));
-                }
-                for thread in below {
-                    match asked.delete_children {
-                        true => world.deletes(thread),
-                        false => {
-                            if let Some(listed) = world.index.threads.get_mut(&thread) {
-                                listed.changes(|summary| {
-                                    summary.parent =
-                                        summary.parent.filter(|parent| *parent != its.thread_id);
-                                });
-                                let listed = Box::new(listed.clone());
-                                world.broadcast(Told::News(News::Thread { thread, listed }));
-                            }
-                        }
-                    }
-                }
-                world.deletes(its.thread_id);
-                world.spaces.icons.remove(&asked.space);
-                world.says_space(asked.space, None);
+                delete_space_mock(
+                    &mut world,
+                    asked.space,
+                    asked.delete_children,
+                    asked.expected_children,
+                    None,
+                )?;
+                reply(&())
+            }
+            DeleteSpaceWithArtifacts::NAME => {
+                let asked: DeleteSpaceWithArtifacts = parse(body)?;
+                delete_space_mock(
+                    &mut world,
+                    asked.space,
+                    asked.delete_children,
+                    asked.expected_children,
+                    Some(asked.disposition),
+                )?;
                 reply(&())
             }
             SendToSpace::NAME => {
@@ -479,4 +472,69 @@ impl Mock {
             _ => reply(&()),
         }
     }
+}
+
+fn delete_space_mock(
+    world: &mut World,
+    space: SpaceId,
+    delete_children: bool,
+    expected_children: Option<std::collections::BTreeSet<ThreadId>>,
+    disposition: Option<meh_link::api::artifacts::ArtifactDisposition>,
+) -> std::result::Result<(), ClientError> {
+    let its = world.space(space)?;
+    let below = meh_link::api::family(&world.index.threads, its.thread_id);
+    let expected = expected_children.as_ref();
+    let is_expected = |id| expected.is_none_or(|all| all.contains(id));
+    if delete_children && !below.iter().all(is_expected) {
+        let why = "it has started another thread since you looked";
+        return Err(refused(ErrorCode::MovedOn, why));
+    }
+    let (_, affected) = meh_client::artifact_store::affected_artifacts_for_space(
+        &world.index,
+        space,
+        delete_children,
+    );
+    let affected_ids: Vec<_> = affected.into_iter().map(|a| a.id).collect();
+    if let Some(disp) = disposition {
+        for aid in affected_ids {
+            match disp {
+                meh_link::api::artifacts::ArtifactDisposition::Delete => {
+                    world.index.artifacts.remove(&aid);
+                    world.broadcast(Told::News(News::Artifact {
+                        artifact: aid,
+                        summary: None,
+                    }));
+                }
+                meh_link::api::artifacts::ArtifactDisposition::Move { target } => {
+                    if let Some(summary) = world.index.artifacts.get_mut(&aid) {
+                        summary.owner = target;
+                        summary.ownership_generation += 1;
+                        let updated = summary.clone();
+                        world.broadcast(Told::News(News::Artifact {
+                            artifact: aid,
+                            summary: Some(Box::new(updated)),
+                        }));
+                    }
+                }
+            }
+        }
+    }
+    for thread in below {
+        match delete_children {
+            true => world.deletes(thread),
+            false => {
+                if let Some(listed) = world.index.threads.get_mut(&thread) {
+                    listed.changes(|summary| {
+                        summary.parent = summary.parent.filter(|parent| *parent != its.thread_id);
+                    });
+                    let listed = Box::new(listed.clone());
+                    world.broadcast(Told::News(News::Thread { thread, listed }));
+                }
+            }
+        }
+    }
+    world.deletes(its.thread_id);
+    world.spaces.icons.remove(&space);
+    world.says_space(space, None);
+    Ok(())
 }

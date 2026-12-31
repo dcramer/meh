@@ -1252,29 +1252,46 @@ pub async fn prune_old_runs(gateway: &Gateway) {
         return;
     }
     gateway.with(|core| {
-        let to_delete_threads: Vec<_> = {
+        let (prunable, to_delete_threads): (Vec<_>, Vec<_>) = {
             let view = core.view();
-            candidates
+            let index = view.index();
+            let mut artifact_owners = std::collections::BTreeSet::new();
+            for artifact in index.artifacts.values() {
+                artifact_owners.insert(artifact.owner);
+                artifact_owners.insert(meh_link::api::artifacts::root_of(index, artifact.owner));
+            }
+            let prunable: Vec<_> = candidates
+                .iter()
+                .copied()
+                .filter(|(_, thread_id)| {
+                    thread_id.is_none_or(|tid| !artifact_owners.contains(&tid))
+                })
+                .collect();
+            let to_delete_threads: Vec<_> = prunable
                 .iter()
                 .filter_map(|(_, thread_id)| {
                     let tid = (*thread_id)?;
-                    let listed = view.index().threads.get(&tid)?;
+                    let listed = index.threads.get(&tid)?;
                     listed
                         .is_hidden_automation()
                         .then_some((tid, listed.worker))
                 })
-                .collect()
+                .collect();
+            (prunable, to_delete_threads)
         };
+        if prunable.is_empty() {
+            return;
+        }
         if !to_delete_threads.is_empty() {
             let _ = delete_with(core, None, &to_delete_threads, [], |step| {
-                for (run_id, _) in &candidates {
+                for (run_id, _) in &prunable {
                     automations::delete_pruned_run(step, *run_id)?;
                 }
                 Ok(())
             });
         } else {
             let _ = core.save(While::ItsTheGateway, Keep::Soon, |step| {
-                for (run_id, _) in &candidates {
+                for (run_id, _) in &prunable {
                     automations::delete_pruned_run(step, *run_id)?;
                 }
                 Ok(())

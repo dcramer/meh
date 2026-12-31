@@ -6,7 +6,7 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
-    artifact_store::{move_targets, moved_toast, pin_promote_options},
+    artifact_store::{move_targets, moved_toast, owner_display_name},
     cards::CardId,
     tabs::{Key, RowTab, SplitOpen, Tab},
     views::{needs_a_newer_gateway, places},
@@ -15,10 +15,7 @@ use meh_link::api::{
     artifacts::{ManageArtifact, ManageArtifactAction, ReadArtifact},
     views::Inside,
 };
-use meh_proto::{
-    artifact::ArtifactScope,
-    id::{ArtifactId, ThreadId},
-};
+use meh_proto::id::{ArtifactId, ThreadId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ArtifactMenuPlace {
@@ -330,10 +327,10 @@ impl Shell {
         .detach();
     }
 
-    pub(crate) fn promote_artifact(
+    pub(crate) fn move_artifact(
         &mut self,
         artifact: ArtifactId,
-        target: ArtifactScope,
+        target: ThreadId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -341,16 +338,75 @@ impl Shell {
             self.cant("Not connected to gateway.", cx);
             return;
         };
-        let label = moved_toast(&self.hub.read(cx).index, target);
+        let (
+            expected_generation,
+            previous_owner,
+            was_sandboxed,
+            can_undo_owner,
+            dest_label,
+            prev_label,
+        ) = {
+            let index = &self.hub.read(cx).index;
+            let Some(summary) = index.artifacts.get(&artifact) else {
+                return;
+            };
+            (
+                summary.ownership_generation,
+                summary.owner,
+                summary.is_sandboxed,
+                meh_link::api::artifacts::is_eligible_move_root(index, summary.owner),
+                moved_toast(index, target),
+                owner_display_name(index, summary.owner),
+            )
+        };
+        let undo_link = link.clone();
         cx.spawn_in(window, async move |this, cx| {
             let res = link
                 .tell(ManageArtifact {
                     artifact,
-                    action: ManageArtifactAction::Promote { target },
+                    action: ManageArtifactAction::Move {
+                        thread: target,
+                        expected_generation,
+                    },
                 })
                 .await;
             let _ = this.update(cx, |shell, cx| match res {
-                Ok(_) => shell.done_unseen(label, cx),
+                Ok(updated) => {
+                    let newly_tainted = !was_sandboxed && updated.is_sandboxed;
+                    if !can_undo_owner || newly_tainted {
+                        let msg = if newly_tainted {
+                            format!("{dest_label} (sandboxed)")
+                        } else {
+                            dest_label
+                        };
+                        shell.done_unseen(msg, cx);
+                        return;
+                    }
+                    let undo_generation = updated.ownership_generation;
+                    let undo = std::rc::Rc::new(
+                        move |_shell: &mut Shell, _window: &mut Window, cx: &mut Context<Shell>| {
+                            let link = undo_link.clone();
+                            let back_label = format!("Moved back to {prev_label}");
+                            cx.spawn(async move |this, cx| {
+                                let res = link
+                                    .tell(ManageArtifact {
+                                        artifact,
+                                        action: ManageArtifactAction::Move {
+                                            thread: previous_owner,
+                                            expected_generation: undo_generation,
+                                        },
+                                    })
+                                    .await;
+                                let _ = this.update(cx, |shell, cx| match res {
+                                    Ok(_) => shell.done_unseen(back_label, cx),
+                                    Err(err) => shell.cant(err.to_string(), cx),
+                                });
+                            })
+                            .detach();
+                        },
+                    );
+                    shell.done_with_action(dest_label, None, "Undo", undo, cx);
+                }
                 Err(err) => shell.cant(err.to_string(), cx),
             });
         })
@@ -460,10 +516,7 @@ impl Shell {
             let summary = index.artifacts.get(&artifact)?.clone();
             let is_archived = summary.archived_at_ms.is_some();
             let is_pinned = index.state.artifacts_pinned.get(&artifact) == Some(&true);
-            let can_pin = is_pinned
-                || (!is_archived
-                    && (!matches!(summary.scope, ArtifactScope::Thread(_))
-                        || !pin_promote_options(index, &summary).is_empty()));
+            let can_pin = is_pinned || !is_archived;
 
             let targets = move_targets(index, &summary);
 
@@ -682,23 +735,23 @@ impl Shell {
             let move_lines: Vec<Line> = targets
                 .into_iter()
                 .map(|dest| {
-                    let target = dest.target;
+                    let target = dest.thread;
                     Line {
                         icon: Some(dest.icon),
                         ..Line::new(dest.name, move |shell, window, cx| {
-                            shell.promote_artifact(artifact, target, window, cx);
+                            shell.move_artifact(artifact, target, window, cx);
                         })
                     }
                 })
                 .collect();
             organize_inspect.push(Line::submenu("Move to", Some("arrow-right"), move_lines));
         } else if let Some(dest) = targets.into_iter().next() {
-            let target = dest.target;
+            let target = dest.thread;
             let label = dest.move_label();
             organize_inspect.push(Line {
                 icon: Some(dest.icon),
                 ..Line::new(label, move |shell, window, cx| {
-                    shell.promote_artifact(artifact, target, window, cx);
+                    shell.move_artifact(artifact, target, window, cx);
                 })
             });
         }
@@ -934,7 +987,7 @@ mod tests {
         use meh_client_mock::Scenario;
         use meh_link::api::views::{Inside, Place};
         use meh_proto::{
-            artifact::{ArtifactKind, ArtifactScope, ArtifactSummary},
+            artifact::{ArtifactKind, ArtifactSummary},
             event::{Checks, PrState, PrStatus, PullRequest},
             id::ArtifactId,
         };
@@ -977,7 +1030,8 @@ mod tests {
                                         ArtifactSummary {
                                             id: artifact_id,
                                             kind: ArtifactKind::Widget,
-                                            scope: ArtifactScope::Thread(project_thread),
+                                            owner: project_thread,
+                                            ownership_generation: 0,
                                             name: "Status Board".to_owned(),
                                             icon: Some("layout-grid".to_owned()),
                                             latest_version: 2,
@@ -1060,7 +1114,7 @@ mod tests {
                                 );
                                 assert!(
                                     titles.contains(&"Move to"),
-                                    "expected Move to submenu for thread+pages targets in {place:?}: {titles:?}"
+                                    "expected Move to submenu for same-group targets in {place:?}: {titles:?}"
                                 );
                                 let move_sub = lines
                                     .iter()
@@ -1072,8 +1126,12 @@ mod tests {
                                     .map(|l| l.title.as_str())
                                     .collect();
                                 assert!(
-                                    move_titles.contains(&"Pages"),
-                                    "expected Pages destination in Move to submenu: {move_titles:?}"
+                                    !move_titles.contains(&"Pages"),
+                                    "Pages must not be a Move to destination: {move_titles:?}"
+                                );
+                                assert!(
+                                    !move_titles.is_empty(),
+                                    "expected same-group Move to destinations: {move_titles:?}"
                                 );
                                 let inspect = lines
                                     .iter()
@@ -1347,7 +1405,7 @@ mod tests {
         use crate::overlays::Overlay;
         use meh_client_mock::Scenario;
         use meh_proto::{
-            artifact::{ArtifactKind, ArtifactScope, ArtifactSummary, MAX_NAME_LEN},
+            artifact::{ArtifactKind, ArtifactSummary, MAX_NAME_LEN},
             id::ArtifactId,
         };
 
@@ -1377,7 +1435,8 @@ mod tests {
                             let summary = ArtifactSummary {
                                 id: artifact_id,
                                 kind: ArtifactKind::Widget,
-                                scope: ArtifactScope::Thread(project_thread),
+                                owner: project_thread,
+                                ownership_generation: 0,
                                 name: "Status Board".to_owned(),
                                 icon: Some("layout-grid".to_owned()),
                                 latest_version: 1,
