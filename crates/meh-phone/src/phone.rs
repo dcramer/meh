@@ -86,7 +86,9 @@ use meh_link::{
         automations::DismissAutomationFindings,
         extensions::PinPage,
         notifications::SayHere,
-        profiles::{AddProfile, GetAccounts, GroupProfile, RemoveProfile, RenameProfile},
+        profiles::{
+            AddProfile, GetAccounts, GroupProfile, RemoveProfile, RenameProfile, SetProfileEnv,
+        },
         settings::{Change, SetHeardAs, SetWord},
         sign_ins::SignInTo,
         threads::{SuggestTitle, ThreadsFound},
@@ -1894,6 +1896,20 @@ impl Actor {
             }
             Ask::GroupProfile { profile, group } => {
                 self.board.change(GroupProfile { profile, group })
+            }
+            Ask::SetProfileEnv {
+                profile,
+                name,
+                value,
+            } => {
+                return self.change_words(
+                    id,
+                    SetProfileEnv {
+                        profile,
+                        name,
+                        value,
+                    },
+                );
             }
             Ask::RemoveProfile { profile } => self.board.change(RemoveProfile { profile }),
             Ask::PinPage {

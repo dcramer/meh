@@ -234,6 +234,73 @@ impl Setting for GroupProfile {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetProfileEnv {
+    pub profile: ProfileId,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+}
+
+endpoint!(SetProfileEnv: PUT "/v2/profiles/{profile}/env" (profile), Manage => ());
+
+impl Setting for SetProfileEnv {
+    fn apply(&self, state: &mut State, _: u64) -> Result<(), CantSet> {
+        if !state.profiles.contains_key(&self.profile) {
+            return Err(CantSet::Gone("profile"));
+        }
+        if let Some(value) = &self.value {
+            meh_proto::profile::validate_profile_env_entry(&self.name, value)
+                .map_err(CantSet::because)?;
+        }
+        let ids = state.with_the_same_key(self.profile);
+        if let Some(value) = &self.value {
+            let max = meh_proto::profile::MAX_PROFILE_ENV_ENTRIES;
+            for id in &ids {
+                let current = state.profile_env.get(id);
+                let has_key = current.is_some_and(|env| env.contains_key(&self.name));
+                let count = current.map_or(0, std::collections::BTreeMap::len);
+                if !has_key && count >= max {
+                    return Err(CantSet::because(format!(
+                        "A profile can have at most {max} environment variables."
+                    )));
+                }
+            }
+            for id in ids {
+                state
+                    .profile_env
+                    .entry(id)
+                    .or_default()
+                    .insert(self.name.clone(), value.clone());
+            }
+        } else {
+            for id in ids {
+                if let Some(env) = state.profile_env.get_mut(&id) {
+                    env.remove(&self.name);
+                    if env.is_empty() {
+                        state.profile_env.remove(&id);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn describe(&self, state: &State) -> String {
+        let profile = state.profile_name(self.profile);
+        match self.value {
+            Some(_) => format!(
+                "set environment variable {} for profile {profile}",
+                self.name
+            ),
+            None => format!(
+                "removed environment variable {} for profile {profile}",
+                self.name
+            ),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoveProfile {
     pub profile: ProfileId,
@@ -281,5 +348,130 @@ mod tests {
         };
         let shown = format!("{add:?} {finish:?} {code:?}");
         assert!(!shown.contains("hush"), "{shown}");
+    }
+
+    #[test]
+    fn set_profile_env_validates_shares_across_key_and_cleans_up_on_remove() {
+        let mut state = State::default();
+        let (first, second, key) = (
+            ProfileId::made_at(1),
+            ProfileId::made_at(2),
+            meh_proto::id::KeyId::made_at(1),
+        );
+        let place = |at: &str| serde_json::json!({"url": format!("https://api.acme.dev/{at}")});
+        let kept = meh_proto::extension::InstalledExtension::without_files(
+            &meh_proto::extension::Package::new(
+                serde_json::json!({
+                    "name": "acme-provider",
+                    "extensions": {
+                        "tools.meh": {
+                            "api": 21,
+                            "name": "Acme",
+                            "icon": "box",
+                            "provider": {
+                                "apis": {
+                                    "messages": place("v1"),
+                                    "responses": place("v1")
+                                },
+                                "models": place("models"),
+                                "check": place("key")
+                            }
+                        }
+                    }
+                })
+                .to_string(),
+                "",
+            ),
+        );
+        state.extensions.insert("acme-provider".to_owned(), kept);
+        for (slug, api) in [("claude", "messages"), ("codex", "responses")] {
+            let ext = meh_proto::extension::InstalledExtension::without_files(
+                &meh_proto::extension::Package::new(
+                    serde_json::json!({
+                        "name": slug,
+                        "extensions": {
+                            "tools.meh": {
+                                "api": 21,
+                                "name": slug,
+                                "icon": "box",
+                                "agent": {"in_meh": slug, "speaks": [api]}
+                            }
+                        }
+                    })
+                    .to_string(),
+                    "",
+                ),
+            );
+            state.extensions.insert(slug.to_owned(), ext);
+        }
+        let profile = crate::shared::Profile {
+            name: "Acme".into(),
+            harness: Harness::ClaudeCode,
+            account: Account::at_provider("acme-provider", key, "sk-acme-1234"),
+            group: None,
+        };
+        state.add_key(key, vec![(first, profile)]).unwrap();
+
+        assert!(
+            serde_json::from_value::<SetProfileEnv>(serde_json::json!({"profile": first})).is_err()
+        );
+
+        let bad = SetProfileEnv {
+            profile: first,
+            name: "PATH".to_owned(),
+            value: Some("/tmp".to_owned()),
+        };
+        assert!(bad.apply(&mut state, 1).is_err());
+
+        let first_var = SetProfileEnv {
+            profile: first,
+            name: "ACME_WINDOW".to_owned(),
+            value: Some("400000".to_owned()),
+        };
+        let second_var = SetProfileEnv {
+            profile: first,
+            name: "ACME_TIMEOUT".to_owned(),
+            value: Some("90000".to_owned()),
+        };
+        first_var.apply(&mut state, 1).unwrap();
+        second_var.apply(&mut state, 1).unwrap();
+        assert_eq!(
+            state.profile_env(first),
+            [
+                ("ACME_TIMEOUT".to_owned(), "90000".to_owned()),
+                ("ACME_WINDOW".to_owned(), "400000".to_owned()),
+            ]
+            .into()
+        );
+
+        state.turn_agent(key, Harness::Codex, second, true).unwrap();
+        assert_eq!(state.profile_env(second), state.profile_env(first));
+
+        let remove_one = SetProfileEnv {
+            profile: first,
+            name: "ACME_TIMEOUT".to_owned(),
+            value: None,
+        };
+        remove_one.apply(&mut state, 2).unwrap();
+        assert_eq!(
+            state.profile_env(first),
+            [("ACME_WINDOW".to_owned(), "400000".to_owned())].into()
+        );
+        assert_eq!(state.profile_env(second), state.profile_env(first));
+
+        let remove_last = SetProfileEnv {
+            profile: first,
+            name: "ACME_WINDOW".to_owned(),
+            value: None,
+        };
+        remove_last.apply(&mut state, 3).unwrap();
+        assert!(state.profile_env.is_empty());
+
+        first_var.apply(&mut state, 4).unwrap();
+        assert_eq!(state.profile_env.len(), 2);
+        RemoveProfile { profile: first }
+            .apply(&mut state, 5)
+            .unwrap();
+        assert!(state.profile_env.is_empty());
     }
 }

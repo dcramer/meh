@@ -930,6 +930,12 @@ pub struct State {
         deserialize_with = "lenient_de::known",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
+    pub profile_env: BTreeMap<ProfileId, BTreeMap<String, String>>,
+    #[serde(
+        default,
+        deserialize_with = "lenient_de::known",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
     pub prompt_projects: BTreeMap<ExtensionId, PromptProjects>,
     #[serde(
         default,

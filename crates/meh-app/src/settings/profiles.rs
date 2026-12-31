@@ -1,7 +1,9 @@
 mod agent;
+mod env;
 mod key;
 mod models;
 
+pub use env::ProfileEnv;
 pub use models::{SEARCH, Unfolded};
 
 use crate::{
@@ -265,7 +267,12 @@ impl Shell {
         limits::summary(&self.hub.read(cx).index.profile(id, now), credit, now)
     }
 
-    pub fn render_profile(&self, id: ProfileId, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub fn render_profile(
+        &mut self,
+        id: ProfileId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let index = &self.hub.read(cx).index;
         let Some(profile) = index.state.profiles.get(&id).cloned() else {
             return vec![];
@@ -277,7 +284,7 @@ impl Shell {
                 shell.show_profile_menu(id, at, window, cx)
             }));
         if let Some(key) = profile.account.provider_key() {
-            return self.render_key((id, key), &profile, more.into_any_element(), cx);
+            return self.render_key((id, key), &profile, more.into_any_element(), window, cx);
         }
         let waits = index.profile(id, meh_client::now_ms()).needs_sign_in;
         let mut wanted = sign_ins::of_profile(index, id);
@@ -307,6 +314,7 @@ impl Shell {
         content.extend(self.render_limits_of(id, &profile, cx));
         content.push(self.render_used(id, cx));
         content.push(group([self.group_row(Grouped::Profile(id), cx)]));
+        content.push(self.render_profile_env(id, window, cx));
         content.extend(self.render_agent(profile.harness, cx));
         content
     }

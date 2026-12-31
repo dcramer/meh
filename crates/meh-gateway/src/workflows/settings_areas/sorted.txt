@@ -135,6 +135,7 @@ Yours alone
   SendThreadsTo
   SetConnectorKey
   SetExport
+  SetProfileEnv
   SetSource
   SetSpaceIcon
   SettleQuestion

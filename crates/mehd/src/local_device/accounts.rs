@@ -497,6 +497,7 @@ impl LocalDevice {
         id: ProfileId,
         profile: &Profile,
     ) -> Option<SignInSpec> {
+        let env = meh_proto::profile::filter_profile_env(&state.profile_env(id));
         if let Some(key) = profile.account.provider_key() {
             let its = at_its_provider(state, profile)?;
             let session = provider_of(state, &profile.account)?.session_header;
@@ -515,6 +516,7 @@ impl LocalDevice {
                     headers: headers.unwrap_or_default(),
                     ..its
                 }),
+                env,
                 ..SignInSpec::default()
             });
         }
@@ -529,12 +531,14 @@ impl LocalDevice {
                 home: Some(self.0.home.accounts().join(name)),
                 api_key,
                 plan,
+                env,
                 ..SignInSpec::default()
             });
         }
         let place = places.iter().find(|place| place.is_for(profile))?;
         Some(SignInSpec {
             who: Some(profile.account.clone()),
+            env,
             ..place.sign_in(state)
         })
     }
@@ -606,6 +610,9 @@ impl LocalDevice {
                 let sign_in = SignInSpec {
                     home: Place::usual(profile.harness, &self.0.home.accounts()).folder,
                     who: Some(profile.account.clone()),
+                    env: meh_proto::profile::filter_profile_env(
+                        &held.settings.state().profile_env(*id),
+                    ),
                     ..SignInSpec::default()
                 };
                 let catalog = &self.0.catalog;
@@ -1224,5 +1231,68 @@ mod tests {
         let local_device = test_worker::restart_local_device(&local_device);
         local_device.set_state(state);
         assert!(local_device.used_agents().is_empty());
+    }
+
+    #[test]
+    fn profile_env_flows_into_sign_in_spec_with_blocked_keys_stripped() {
+        #[derive(Default)]
+        struct Expected(Mutex<BTreeMap<ProfileId, SignInSpec>>);
+
+        impl Catalog for Expected {
+            fn prepare(&self, _: Launch) -> Reply<'_, Prepared, NotStarted> {
+                unreachable!()
+            }
+            fn set_profile(&self, _: ProfileId, _: Harness, _: SignInSpec) {}
+            fn expect_sign_in(&self, id: ProfileId, _: Harness, sign_in: SignInSpec) {
+                self.0.lock().unwrap().insert(id, sign_in);
+            }
+            fn inspect<'a>(&'a self, _: Harness, _: &'a SignInSpec) -> Reply<'a, Inspected> {
+                unreachable!()
+            }
+            fn sign_in(&self, _: Harness, _: Option<&Path>) -> Result<Command, String> {
+                unreachable!()
+            }
+        }
+
+        let folder = meh_testing::TestDir::new();
+        let catalog = Arc::new(Expected::default());
+        let local_device = test_worker::local_device_with_catalog(&folder, catalog.clone());
+        let id = ProfileId::made_at(1);
+        let account = Account::Subscription {
+            email: Some("dana@acme.dev".into()),
+            plan: None,
+            organization: None,
+        };
+        let profile = Profile {
+            name: "Acme".into(),
+            harness: Harness::ClaudeCode,
+            account: account.clone(),
+            group: None,
+        };
+        let place = Place {
+            account: Some(account),
+            ..Place::usual(Harness::ClaudeCode, &local_device.0.home.accounts())
+        };
+        let mut state = State::default();
+        state.profiles.insert(id, profile.clone());
+        state.profile_env.insert(
+            id,
+            [
+                ("ACME_AUTO_COMPACT".to_owned(), "400000".to_owned()),
+                ("PATH".to_owned(), "/evil".to_owned()),
+                ("ANTHROPIC_API_KEY".to_owned(), "sk-evil".to_owned()),
+            ]
+            .into(),
+        );
+        let expected: BTreeMap<String, String> =
+            [("ACME_AUTO_COMPACT".to_owned(), "400000".to_owned())].into();
+        let sign_in = local_device
+            .sign_in(&state, &[place], id, &profile)
+            .unwrap();
+        assert_eq!(sign_in.env, expected);
+
+        local_device.set_state(state);
+        let waited = catalog.0.lock().unwrap().get(&id).cloned().unwrap();
+        assert_eq!(waited.env, expected);
     }
 }

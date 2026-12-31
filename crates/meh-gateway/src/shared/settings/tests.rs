@@ -114,7 +114,8 @@ fn some_of_each(state: &mut State) {
     state.devices.insert(DeviceId::made_at(1), device());
     state.projects.insert(ProjectId::made_at(1), project);
     state.connectors.insert(ConnectorId::made_at(1), connector);
-    state.profiles.insert(ProfileId::made_at(1), profile);
+    let profile_id = ProfileId::made_at(1);
+    state.profiles.insert(profile_id, profile);
     state.skills.insert("acme/skills".into(), skills);
     let repository = ExtensionRepository::default();
     let repositories = &mut state.extension_repositories;
@@ -157,6 +158,10 @@ fn some_of_each(state: &mut State) {
     state
         .options_on
         .insert("own:agent".parse().unwrap(), options);
+    state.profile_env.insert(
+        profile_id,
+        [("ACME_WINDOW".to_owned(), "400000".to_owned())].into(),
+    );
     state.prompt_projects.insert(
         "own:agent".parse().unwrap(),
         PromptProjects {
@@ -194,6 +199,7 @@ fn each_is_a_row_and_what_goes_back_to_the_usual_has_none() {
         "that one's page isn't pinned",
         "which of one's named pages are pinned",
         "which of one's options are on",
+        "a profile's environment variables",
         "which project a prompt source uses",
         "diagnostics",
         "updates",

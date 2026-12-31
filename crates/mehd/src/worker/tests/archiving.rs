@@ -127,6 +127,7 @@ async fn an_archived_thread_stays_until_its_agent_has_stopped() {
             program_version: None,
             program_match: None,
             paid_with: None,
+            env_hash: None,
             capabilities: Capabilities::default(),
             in_turn: false,
             ended: false,

@@ -63,6 +63,9 @@ pub trait Catalog: Send + Sync {
     fn paid_with(&self, _: ProfileId) -> Option<String> {
         None
     }
+    fn env_hash(&self, _: ProfileId) -> Option<String> {
+        None
+    }
     fn ask<'a>(&'a self, _: &'a Asks) -> Reply<'a, Known> {
         Box::pin(async { Err("this agent can't say what it heard".to_owned()) })
     }

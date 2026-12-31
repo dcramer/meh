@@ -361,6 +361,7 @@ impl Bench {
             program_version: None,
             program_match: None,
             paid_with: None,
+            env_hash: None,
             capabilities: Capabilities {
                 steer: true,
                 steers_at_once: true,

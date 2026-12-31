@@ -384,3 +384,18 @@ async fn a_replaced_key_is_used_from_the_next_turn_also_with_something_in_the_ba
     let session = Some("session-1".to_owned());
     assert_eq!(bench.launches(), [None, session]);
 }
+
+#[tokio::test]
+async fn a_changed_profile_env_restarts_an_idle_agent_on_the_next_turn() {
+    let mut bench = Bench::new();
+    bench.fake.0.lock().unwrap().env = [("ACME_WINDOW".to_owned(), "200000".to_owned())].into();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.finish().await;
+    bench.fake.0.lock().unwrap().env = [("ACME_WINDOW".to_owned(), "400000".to_owned())].into();
+    bench.say_as_a_person(thread, "two").await;
+    bench.started().await;
+    bench.finish().await;
+    assert_eq!(bench.fake.heard(), ["send one", "close ", "send two"]);
+    assert_eq!(bench.launches(), [None, Some("session-1".to_owned())]);
+}

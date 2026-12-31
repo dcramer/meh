@@ -310,6 +310,12 @@ struct AgentUpdateInfo: Codable, Equatable, Sendable {
     let behind: [AgentUpdateBehind]
 }
 
+struct ProfileEnvVar: Codable, Identifiable, Equatable, Sendable {
+    let name: String
+    let value: String
+    var id: String { name }
+}
+
 struct ProfileInfo: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let name: String
@@ -318,6 +324,7 @@ struct ProfileInfo: Codable, Identifiable, Equatable, Sendable {
     let icon: String
     let account: String
     let group: String?
+    let env: [ProfileEnvVar]
     let needs: String?
     let says: String
     let isLow: Bool

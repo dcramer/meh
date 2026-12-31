@@ -144,6 +144,7 @@ GET    /v2/permissions/{permission}/skill operate  ReadRequestedSkill
 GET    /v2/permissions/{permission}/skill/file operate  ReadRequestedSkillFile
 POST   /v2/profiles                     manage   AddProfile
 DELETE /v2/profiles/{profile}           manage   RemoveProfile
+PUT    /v2/profiles/{profile}/env       manage   SetProfileEnv
 PUT    /v2/profiles/{profile}/group     manage   GroupProfile
 PUT    /v2/profiles/{profile}/name      manage   RenameProfile
 POST   /v2/projects                     admin    AddProject

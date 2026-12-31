@@ -97,6 +97,7 @@ struct Script {
     is_busy: bool,
     is_outdated: bool,
     key: Option<String>,
+    env: BTreeMap<String, String>,
     closes_after: Option<Arc<tokio::sync::Notify>>,
     starts_after: Option<Arc<tokio::sync::Notify>>,
     starting: usize,
@@ -578,16 +579,30 @@ impl RunnerSession for FakeSession {
 
 impl Catalog for Fake {
     fn prepare(&self, launch: Launch) -> Reply<'_, Prepared, NotStarted> {
-        fake_session::ready(StartSession {
-            paid_with: self.0.lock().unwrap().key.clone(),
-            ..launch.pretend(Harness::ClaudeCode)
-        })
+        let (paid_with, env) = {
+            let script = self.0.lock().unwrap();
+            (script.key.clone(), script.env.clone())
+        };
+        let mut spec = launch.pretend(Harness::ClaudeCode);
+        spec.paid_with = paid_with;
+        spec.sign_in.env = env;
+        fake_session::ready(spec)
     }
     fn is_outdated(&self, _: Harness, _: Option<meh_link::release::Version>) -> bool {
         self.0.lock().unwrap().is_outdated
     }
     fn paid_with(&self, _: ProfileId) -> Option<String> {
         self.0.lock().unwrap().key.clone()
+    }
+    fn env_hash(&self, _: ProfileId) -> Option<String> {
+        let env = self.0.lock().unwrap().env.clone();
+        Some(
+            SignInSpec {
+                env,
+                ..SignInSpec::default()
+            }
+            .env_hash(),
+        )
     }
     fn ask<'a>(&'a self, asks: &'a Asks) -> Reply<'a, Known> {
         let answers_after = {

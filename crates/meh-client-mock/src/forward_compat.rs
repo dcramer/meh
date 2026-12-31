@@ -225,6 +225,7 @@ fn index_with_everything() -> Index {
         "picture": "A1", "from": "A1", "opens": ["change"]}]);
     all["state"]["asked_skills"] = json!({"acme/skills": {"X": {"at_ms": 1}}});
     all["state"]["options_on"] = json!({"coverage": ["X"]});
+    all["state"]["profile_env"] = json!({profile.clone(): {"ACME_WINDOW": "400000"}});
     all["state"]["named_pages_pinned"] = json!({"coverage": {"traces": true}});
     all["state"]["artifacts_pinned"] = json!({ArtifactId::made_at(1).to_string(): true});
     all["state"]["prompt_projects"] = json!({
@@ -378,6 +379,7 @@ fn index_with_everything() -> Index {
             named_pages_pinned,
             artifacts_pinned,
             options_on,
+            profile_env,
             prompt_projects,
             skills,
             asked_skills,

@@ -152,14 +152,7 @@ impl Agents {
         if !self.runtime.has_sandbox(thread)? {
             return Ok(None);
         }
-        let on_its_plan = |(of, its): (Harness, SignInSpec)| {
-            let its = SignInSpec {
-                on_plan: true,
-                who: its.who,
-                ..SignInSpec::default()
-            };
-            (of, its)
-        };
+        let on_its_plan = |(of, its): (Harness, SignInSpec)| (of, sandbox_plan_sign_in(its));
         let waits = self.waits_for_a_sign_in(id).map(on_its_plan);
         let its = waits.map_or_else(|| self.profile(id), Ok)?;
         Ok((!its.1.is_lent()).then_some(its))
@@ -439,6 +432,12 @@ impl Catalog for Agents {
         self.profile(profile).ok()?.1.paid_with()
     }
 
+    fn env_hash(&self, profile: ProfileId) -> Option<String> {
+        self.waits_for_a_sign_in(profile)
+            .or_else(|| self.profile(profile).ok())
+            .map(|(_, sign_in)| sign_in.env_hash())
+    }
+
     fn ask<'a>(&'a self, asks: &'a Asks) -> Reply<'a, Known> {
         Box::pin(async {
             let known = tokio::time::timeout(ANSWERS_WITHIN, self.ask_its_session(asks)).await;
@@ -688,6 +687,15 @@ fn for_a_shell(path: &Path) -> String {
         path
     } else {
         format!("'{}'", path.replace('\'', r"'\''"))
+    }
+}
+
+fn sandbox_plan_sign_in(its: SignInSpec) -> SignInSpec {
+    SignInSpec {
+        on_plan: true,
+        who: its.who,
+        env: its.env,
+        ..SignInSpec::default()
     }
 }
 
@@ -1082,5 +1090,24 @@ mod tests {
                 "HOME=/home/sam/.meh/accounts/antigravity agy logout"
             );
         }
+    }
+
+    #[test]
+    fn sandbox_plan_sign_in_preserves_profile_env() {
+        let env: BTreeMap<String, String> =
+            [("ACME_WINDOW".to_owned(), "400000".to_owned())].into();
+        let spec = sandbox_plan_sign_in(SignInSpec {
+            home: Some(PathBuf::from("/host/only")),
+            who: Some(meh_proto::profile::Account::Subscription {
+                email: Some("dana@acme.dev".into()),
+                plan: None,
+                organization: None,
+            }),
+            env: env.clone(),
+            ..SignInSpec::default()
+        });
+        assert!(spec.on_plan);
+        assert!(spec.home.is_none());
+        assert_eq!(spec.env, env);
     }
 }

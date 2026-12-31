@@ -407,6 +407,7 @@ pub struct Dialog {
     scroll: ScrollHandle,
     pub field: Option<Entity<InputState>>,
     pub require_change_from: Option<String>,
+    keeps_verbatim: bool,
     pub suggest: Option<Suggest>,
     other: Other,
     extra_action: Option<(String, Then)>,
@@ -429,6 +430,7 @@ impl Dialog {
             scroll: ScrollHandle::new(),
             field: None,
             require_change_from: None,
+            keeps_verbatim: false,
             suggest: None,
             other: Other::Cancel,
             extra_action: None,
@@ -443,6 +445,9 @@ impl Dialog {
         let Some(field) = &self.field else {
             return true;
         };
+        if self.keeps_verbatim {
+            return true;
+        }
         let typed = field.read(cx).value();
         let trimmed = typed.trim();
         if trimmed.is_empty() {
@@ -1117,6 +1122,32 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.ask_for_field(title, value, button, false, run, window, cx);
+    }
+
+    pub fn ask_for_verbatim<A: Into<Answer>>(
+        &mut self,
+        title: impl Into<String>,
+        value: &str,
+        button: &str,
+        run: impl Fn(&mut Self, String, &mut Window, &mut Context<Self>) -> A + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ask_for_field(title, value, button, true, run, window, cx);
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "a dialog needs all of them")]
+    fn ask_for_field<A: Into<Answer>>(
+        &mut self,
+        title: impl Into<String>,
+        value: &str,
+        button: &str,
+        keeps_verbatim: bool,
+        run: impl Fn(&mut Self, String, &mut Window, &mut Context<Self>) -> A + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.make_way(window, cx);
         let field = self.new_field("", value, window, cx);
         field.update(cx, |field, cx| {
@@ -1125,6 +1156,7 @@ impl Shell {
         });
         self.over = Some(Overlay::Dialog(Dialog {
             field: Some(field),
+            keeps_verbatim,
             button: button.into(),
             then: Rc::new(move |shell, typed, window, cx| run(shell, typed, window, cx).into()),
             ..Dialog::new(Confirmation::new(self.next_opened()), title)
@@ -1328,10 +1360,13 @@ impl Shell {
         let Some(Overlay::Dialog(dialog)) = &self.over else {
             return;
         };
-        let typed = dialog
-            .field
-            .as_ref()
-            .map(|field| field.read(cx).value().trim().to_owned());
+        let typed = dialog.field.as_ref().map(|field| {
+            let value = field.read(cx).value();
+            match dialog.keeps_verbatim {
+                true => value.to_string(),
+                false => value.trim().to_owned(),
+            }
+        });
         let is_ready = dialog.confirmation.is_ready()
             && dialog.field_is_ready(cx)
             && dialog

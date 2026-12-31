@@ -10,7 +10,7 @@ use meh_link::{
         members::{
             RemoveDevice, ReplaceDevice, ResumeDevice, SettleQuestion, SuspendDevice, TurnScope,
         },
-        profiles::{GroupProfile, RemoveProfile, RenameProfile},
+        profiles::{GroupProfile, RemoveProfile, RenameProfile, SetProfileEnv},
         projects::RemoveProject,
         provider_keys::{TurnKeysAgent, TurnKeysModels},
         settings::{Change, ChangeSettings, Grouped, Named, SetHeardAs, SetWord},
@@ -68,6 +68,7 @@ wanted!(
     RemoveProject,
     RenameProfile,
     GroupProfile,
+    SetProfileEnv,
     RemoveProfile,
     ChangeConnector,
     RemoveConnector,

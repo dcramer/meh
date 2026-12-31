@@ -118,10 +118,12 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
     var signingIn by rememberSaveable(id) { mutableStateOf<String?>(null) }
     var pickingModels by rememberSaveable(id) { mutableStateOf(false) }
     var dialog by remember { mutableStateOf<String?>(null) }
+    var editingEnv by remember { mutableStateOf<Pair<String, String>?>(null) }
     var menu by remember { mutableStateOf(false) }
 
     var isAskingAgent by rememberSaveable(id) { mutableStateOf(false) }
     var trouble by remember { mutableStateOf<String?>(null) }
+    var envTrouble by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     FollowUsage(gateway, "profile")
 
@@ -144,6 +146,19 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
 
     fun group(value: String?) {
         gateway.ask("group_profile", "profile" to id, "group" to value)
+    }
+
+    suspend fun setEnv(envName: String, envValue: String?): String? {
+        return try {
+            val payload = json("ask" to "set_profile_env", "profile" to id, "name" to envName)
+            if (envValue != null) payload.put("value", envValue)
+            gateway.request(payload)
+            null
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            error.message ?: "Couldn't reach your gateway."
+        }
     }
 
     SettingsPage(name, back, profile.str("account"), spacing = 28.dp, trailing = {
@@ -206,6 +221,7 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
         profile.obj("limits")?.let { LimitsGroup(it, pace) }
         if (used != null) UsedByDay(usage.str("period"), used)
         val devices = profile.rows("devices")
+        val env = profile.rows("env")
         val update = profile.obj("agent_update")
         if (gateway.manages || devices.isNotEmpty() || update != null) RowGroup("Setup") {
             if (gateway.manages) GroupRow(gateway, profile.str("group"), { dialog = "group" }, ::group)
@@ -220,6 +236,50 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
                 }
             }
         }
+        if (gateway.manages || env.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                RowGroup("Environment") {
+                    for (entry in env) {
+                        val envKey = entry.str("name")
+                        val envVal = entry.str("value")
+                        Panel {
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(
+                                    Modifier.weight(1f).then(
+                                        if (gateway.manages) Modifier.press { editingEnv = envKey to envVal } else Modifier
+                                    ),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(envKey, style = Type.code, color = look.text)
+                                    Text(envVal.ifEmpty { "\"\"" }, style = Type.control, color = look.quiet)
+                                }
+                                if (gateway.manages) {
+                                    IconButton("x", "Remove $envKey") {
+                                        envTrouble = null
+                                        scope.launch {
+                                            envTrouble = setEnv(envKey, null)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (gateway.manages) {
+                        Setting("Add variable", leading = { Icon("plus", 14.dp, look.quiet) }) {
+                            envTrouble = null
+                            dialog = "add_env"
+                        }
+                    }
+                }
+                Text(
+                    "Passed to the agent on every device. Not for secrets.",
+                    style = Type.control,
+                    color = look.quiet,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+                envTrouble?.let { FailedLine(it) }
+            }
+        }
         if (key != null) KeySections(gateway, key, name)
         trouble?.let { FailedLine(it) }
     }
@@ -228,11 +288,17 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
             gateway.ask("rename_profile", "profile" to id, "name" to it)
         }
         "group" -> NameDialog("New group", "Save", "Group name", "", { dialog = null }, ::group)
+        "add_env" -> EnvDialog({ dialog = null }, ::setEnv)
         "remove" -> ConfirmAction("Remove $name?", "Remove profile", { dialog = null }, {
             gateway.ask("remove_profile", "profile" to id)
             back()
         }) {
             Text(profile.str("remove_summary"), style = Type.reading, color = look.quiet)
+        }
+    }
+    editingEnv?.let { (envKey, envVal) ->
+        EnvValueDialog("Value for $envKey", envVal, { editingEnv = null }) { updated ->
+            setEnv(envKey, updated)
         }
     }
     signingIn?.let { device ->
@@ -374,6 +440,64 @@ internal fun NameDialog(
         close()
     }) {
         ProfileField(label, label, typed, focused = true) { typed = it }
+    }
+}
+
+@Composable
+private fun EnvDialog(close: () -> Unit, add: suspend (String, String) -> String?) {
+    var key by remember { mutableStateOf("") }
+    var value by remember { mutableStateOf("") }
+    var trouble by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    ConfirmAction("Add environment variable", "Add", close, {
+        val trimmed = key.trim()
+        if (trimmed.isEmpty() || saving) return@ConfirmAction
+        saving = true
+        trouble = null
+        scope.launch {
+            val error = add(trimmed, value)
+            saving = false
+            if (error == null) close() else trouble = error
+        }
+    }) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            ProfileField("Name", "NAME", key, focused = true) {
+                key = it
+                trouble = null
+            }
+            ProfileField("Value", "Value", value) {
+                value = it
+                trouble = null
+            }
+            trouble?.let { FailedLine(it) }
+        }
+    }
+}
+
+@Composable
+private fun EnvValueDialog(title: String, initial: String, close: () -> Unit, save: suspend (String) -> String?) {
+    var value by remember { mutableStateOf(initial) }
+    var trouble by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    ConfirmAction(title, "Save", close, {
+        if (saving) return@ConfirmAction
+        saving = true
+        trouble = null
+        scope.launch {
+            val error = save(value)
+            saving = false
+            if (error == null) close() else trouble = error
+        }
+    }) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            ProfileField("Value", "Value", value, focused = true) {
+                value = it
+                trouble = null
+            }
+            trouble?.let { FailedLine(it) }
+        }
     }
 }
 

@@ -32,7 +32,7 @@ A request's scope goes by the worst it can lead to. Take the first that covers i
 | --- | --- |
 | **`read`** | Seeing what isn't a secret, and what a client says about itself, such as when it rings |
 | **`operate`** | What an agent could do in a thread, starting and cancelling included, and a new project or space. It loses no thread for good |
-| **`manage`** | The accounts, agents, skills and speech words that are there: signing in, installing and updating meh's agents, turning skills on, approving their new versions, and editing names and words for speech to text. It brings no command of its own |
+| **`manage`** | The accounts, agents, skills and speech words that are there: signing in, installing and updating meh's agents, turning skills on, approving their new versions, and editing names, profile environment variables and words for speech to text |
 | **`admin`** | Everything else: whatever runs a command that somebody chose, sends data elsewhere, lets a device in, changes what a client may do, moves the gateway, picks the update channel or deletes a thread |
 | **`work`** | Running threads, over `/link/`, and calling their connectors, over `/mcp` |
 | **`install`** | Uploading local builds over `/v2/builds*` |

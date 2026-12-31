@@ -102,6 +102,7 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
         named_pages_pinned,
         artifacts_pinned,
         options_on,
+        profile_env,
         prompt_projects,
         skills,
         asked_skills,
@@ -147,7 +148,12 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
             && named_pages_pinned.is_empty()
             && artifacts_pinned.is_empty()
     );
-    assert!(asked_skills.is_empty() && options_on.is_empty() && prompt_projects.is_empty());
+    assert!(
+        asked_skills.is_empty()
+            && options_on.is_empty()
+            && profile_env.is_empty()
+            && prompt_projects.is_empty()
+    );
     assert!(extension_repositories.is_empty());
 
     let after = include_str!("after.txt");

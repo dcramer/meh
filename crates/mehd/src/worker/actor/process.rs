@@ -54,6 +54,7 @@ struct Runs {
     program_version: Option<Version>,
     program_match: Option<ProgramMatch>,
     paid_with: Option<String>,
+    env_hash: Option<String>,
     _hold: Option<Program>,
     outputs: UnboundedReceiver<SessionOutput>,
     fresh: Option<Fresh>,
@@ -96,6 +97,7 @@ async fn start_one(
     };
     let (thread, harness, program_version) = (spec.thread, spec.harness, spec.program.version);
     let paid_with = spec.paid_with.clone();
+    let env_hash = Some(spec.sign_in.env_hash());
     match runtime.start_session(*spec, program_match.clone()).await {
         Ok(StartResult::Started(started)) => Ok(PreparedStart::Started(Box::new(Runs {
             run_id: started.run_id,
@@ -107,6 +109,7 @@ async fn start_one(
             program_version,
             program_match,
             paid_with,
+            env_hash,
             _hold: hold,
             outputs: started.outputs,
             fresh: None,
@@ -158,6 +161,7 @@ impl Process {
             program_version: attached.program_version,
             program_match: attached.program_match,
             paid_with: attached.paid_with,
+            env_hash: attached.env_hash,
             _hold: None,
             outputs: attached.outputs,
             fresh: None,
@@ -279,11 +283,18 @@ impl Process {
     pub(super) fn wants_replacement(
         &self,
         lacks_new_tools: bool,
+        env_now: Option<String>,
         catalog: &dyn Catalog,
         runtime: &dyn Runtime,
     ) -> bool {
         self.runs().is_some_and(|runs| {
+            let env_changed = runs
+                .env_hash
+                .as_ref()
+                .zip(env_now)
+                .is_some_and(|(before, now)| *before != now);
             let is_old = lacks_new_tools
+                || env_changed
                 || catalog.is_outdated(runs.harness, runs.program_version)
                 || runtime.is_runner_old(&runs.runner_id);
             is_old && runs.fresh.is_none() && runs.outputs.is_empty()

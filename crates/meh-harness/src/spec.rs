@@ -159,6 +159,8 @@ pub struct SignInSpec {
     pub who: Option<Account>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept_in: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
 }
 
 impl SignInSpec {
@@ -188,6 +190,17 @@ impl SignInSpec {
         let offers = offers.map(|its| format!("\n{}", its.id));
         let all = format!("{api}\n{key}{}", offers.collect::<String>());
         Some(sum_of(all.as_bytes())[..16].to_owned())
+    }
+
+    pub fn env_hash(&self) -> String {
+        let mut bytes = Vec::new();
+        for (name, value) in meh_proto::profile::filter_profile_env(&self.env) {
+            bytes.extend_from_slice(name.as_bytes());
+            bytes.push(0);
+            bytes.extend_from_slice(value.as_bytes());
+            bytes.push(0);
+        }
+        sum_of(&bytes)[..16].to_owned()
     }
 }
 

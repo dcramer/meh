@@ -98,10 +98,11 @@ impl Actor {
             return Some(CloseWhen::Always);
         }
         let has_more = !self.summary.background.is_empty() || !self.summary.wake_ups.is_empty();
+        let env_now = catalog.env_hash(self.summary.profile);
         let is_outdated = !has_more
             && self
                 .process
-                .wants_replacement(self.local.renewal.is_due, catalog, runtime);
+                .wants_replacement(self.local.renewal.is_due, env_now, catalog, runtime);
         is_outdated.then_some(CloseWhen::MakeWay)
     }
 

@@ -10,7 +10,10 @@ use meh_proto::{
     profile::{Account, AuthMethods, Harness},
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, fmt};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+};
 
 pub const MOST_MODELS: usize = 100;
 const LONGEST_MODEL: usize = 200;
@@ -152,11 +155,16 @@ impl State {
         Ok(())
     }
 
+    pub fn profile_env(&self, id: ProfileId) -> BTreeMap<String, String> {
+        self.profile_env.get(&id).cloned().unwrap_or_default()
+    }
+
     pub fn remove_profile(&mut self, id: ProfileId) {
         let its = self.profiles.get(&id);
         let key = its.and_then(|its| its.account.provider_key());
         for id in self.with_the_same_key(id) {
             self.profiles.remove(&id);
+            self.profile_env.remove(&id);
         }
         if let Some(key) = key {
             self.keys.remove(&key);
@@ -237,8 +245,11 @@ impl State {
         if !on {
             return Ok(());
         }
-        let any = self.paid_with(key).next().map(|(_, its)| its.clone());
-        let like = any.ok_or(CantSet::Gone("key"))?;
+        let any = self
+            .paid_with(key)
+            .next()
+            .map(|(id, its)| (*id, its.clone()));
+        let (like_id, like) = any.ok_or(CantSet::Gone("key"))?;
         let provider = like.account.provider().unwrap_or_default();
         if !self.may_use(agent, provider) {
             let provider = self.provider_name(provider);
@@ -253,6 +264,11 @@ impl State {
             ..like
         };
         self.profiles.insert(new, profile);
+        if let Some(env) = self.profile_env.get(&like_id).cloned()
+            && !env.is_empty()
+        {
+            self.profile_env.insert(new, env);
+        }
         Ok(())
     }
 

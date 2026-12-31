@@ -118,6 +118,7 @@ function environment({ config_dir, settings_from, as_it_is, on_plan, api_key, pr
   const own = variablesInSettings({ config_dir, settings_from });
   const isKept = ([name]) => as_it_is || KEPT_VARIABLES.includes(name);
   Object.assign(result, Object.fromEntries(Object.entries(own).filter(isKept)), env);
+  delete result.CLAUDECODE;
   if (!as_it_is) {
     delete result.ANTHROPIC_API_KEY;
     delete result.ANTHROPIC_AUTH_TOKEN;

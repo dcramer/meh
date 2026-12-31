@@ -296,6 +296,8 @@ pub struct SessionInventory {
     pub program_match: Option<ProgramMatch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paid_with: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env_hash: Option<String>,
     #[serde(default)]
     pub capabilities: Capabilities,
     #[serde(default)]
@@ -994,6 +996,7 @@ mod tests {
                         }),
                         as_it_is: false,
                         on_plan: true,
+                        env: BTreeMap::new(),
                     },
                     folder: PathBuf::from("/work"),
                     title: Some("Fix".to_owned()),
@@ -1401,6 +1404,7 @@ mod tests {
                     program_version: Some(Version::new(0, 150, 0)),
                     program_match: None,
                     paid_with: None,
+                    env_hash: None,
                     capabilities: Capabilities {
                         steer: true,
                         steers_at_once: false,

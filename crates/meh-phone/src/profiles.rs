@@ -177,6 +177,11 @@ fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
         &says,
         mark_aloud.as_deref(),
     );
+    let env: Vec<_> = state
+        .profile_env(id)
+        .into_iter()
+        .map(|(name, value)| json!({"name": name, "value": value}))
+        .collect();
     json!({
         "id": id,
         "name": profile.name,
@@ -188,6 +193,7 @@ fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
         "same": state.with_the_same_key(id),
         "account": account,
         "group": profile.group,
+        "env": env,
         "needs": needs,
         "says": says,
         "is_low": left.is_low && needs.is_none(),
@@ -593,6 +599,24 @@ mod tests {
         assert_eq!(
             all[0]["aloud"],
             json!("OpenRouter, Billed per use, No model is on")
+        );
+        assert_eq!(all[0]["env"], json!([]));
+
+        index.state.profile_env.insert(
+            id,
+            [
+                ("B_VAR".to_owned(), "two".to_owned()),
+                ("A_VAR".to_owned(), "one".to_owned()),
+            ]
+            .into(),
+        );
+        let with_env = list(&index);
+        assert_eq!(
+            with_env[0]["env"],
+            json!([
+                {"name": "A_VAR", "value": "one"},
+                {"name": "B_VAR", "value": "two"},
+            ])
         );
     }
 

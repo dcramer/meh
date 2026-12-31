@@ -1,11 +1,16 @@
 mod auth_methods;
 mod built_in;
 mod custom_harness;
+mod env;
 
 use crate::id::KeyId;
 pub(crate) use auth_methods::Way;
 pub use auth_methods::{AuthMethods, BillingKind, OAuthFlow, OAuthSite, SandboxAuth};
 use custom_harness::CustomHarness;
+pub use env::{
+    MAX_PROFILE_ENV_ENTRIES, MAX_PROFILE_ENV_NAME_LEN, MAX_PROFILE_ENV_VALUE_LEN,
+    filter_profile_env, validate_profile_env, validate_profile_env_entry,
+};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 use std::{fmt, str::FromStr};
 

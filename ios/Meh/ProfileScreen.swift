@@ -7,12 +7,17 @@ struct ProfileScreen: View {
     @State private var newName = ""
     @State private var namingGroup = false
     @State private var newGroup = ""
+    @State private var addingEnv = false
+    @State private var editingEnv: ProfileEnvVar?
+    @State private var envName = ""
+    @State private var envValue = ""
     @State private var removing = false
     @State private var signInDevice: String?
     @State private var signingInAgain = false
     @State private var pickingModels = false
     @State private var isAskingAgent = false
     @State private var trouble: String?
+    @State private var envTrouble: String?
     @Environment(\.column) private var column
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
@@ -104,6 +109,16 @@ struct ProfileScreen: View {
                         if gateway.manages || !profile.devices.isEmpty || profile.agentUpdate != nil {
                             RowGroup(title: "Setup") { setup(of: profile) }
                         }
+                        if gateway.manages || !profile.env.isEmpty {
+                            VStack(alignment: .leading, spacing: 8) {
+                                RowGroup(title: "Environment") { environmentRows(of: profile) }
+                                Text("Passed to the agent on every device. Not for secrets.")
+                                    .font(.sans(Size.note))
+                                    .foregroundStyle(look.quiet)
+                                    .padding(.horizontal, 4)
+                                if let envTrouble { FailedLine(words: envTrouble) }
+                            }
+                        }
                         if let key = profile.key { KeySections(key: key, name: profile.name) }
                         if let trouble { FailedLine(words: trouble) }
                     }
@@ -130,6 +145,36 @@ struct ProfileScreen: View {
                     Button("Save") {
                         let trimmed = newGroup.trimmingCharacters(in: .whitespacesAndNewlines)
                         if !trimmed.isEmpty { setGroup(trimmed) }
+                    }
+                }
+                .alert("Add environment variable", isPresented: $addingEnv) {
+                    TextField("NAME", text: $envName)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                    TextField("Value", text: $envValue)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                    Button("Cancel", role: .cancel) {}
+                    Button("Add") {
+                        let trimmed = envName.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmed.isEmpty {
+                            setEnv(name: trimmed, value: envValue)
+                        }
+                    }
+                }
+                .alert(
+                    editingEnv.map { "Value for \($0.name)" } ?? "Edit variable",
+                    isPresented: Binding(get: { editingEnv != nil }, set: { if !$0 { editingEnv = nil } })
+                ) {
+                    TextField("Value", text: $envValue)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                    Button("Cancel", role: .cancel) { editingEnv = nil }
+                    Button("Save") {
+                        if let current = editingEnv {
+                            setEnv(name: current.name, value: envValue)
+                            editingEnv = nil
+                        }
                     }
                 }
                 .confirmationDialog(
@@ -177,6 +222,79 @@ struct ProfileScreen: View {
         var ask: [String: Any] = ["ask": "group_profile", "profile": id]
         if let group { ask["group"] = group }
         gateway.tell(ask)
+    }
+
+    private func setEnv(name: String, value: String?) {
+        envTrouble = nil
+        Task {
+            do {
+                var ask: [String: Any] = ["ask": "set_profile_env", "profile": id, "name": name]
+                if let value { ask["value"] = value }
+                _ = try await gateway.ask(ask)
+            } catch {
+                envTrouble = error.localizedDescription
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func environmentRows(of profile: ProfileInfo) -> some View {
+        ForEach(profile.env) { entry in
+            Panel(isSlim: true) {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(entry.name)
+                            .font(.code)
+                            .foregroundStyle(look.text)
+                            .lineLimit(1)
+                        Text(entry.value.isEmpty ? "\"\"" : entry.value)
+                            .font(.sans(Size.note))
+                            .foregroundStyle(look.quiet)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        guard gateway.manages else { return }
+                        envValue = entry.value
+                        editingEnv = entry
+                    }
+                    if gateway.manages {
+                        Button {
+                            setEnv(name: entry.name, value: nil)
+                        } label: {
+                            Icon(name: "x", size: 14)
+                                .foregroundStyle(look.quiet)
+                                .frame(width: Size.row, height: Size.row)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Remove \(entry.name)")
+                        .named("Remove \(entry.name)")
+                    }
+                }
+            }
+        }
+        if gateway.manages {
+            Button {
+                envName = ""
+                envValue = ""
+                addingEnv = true
+            } label: {
+                Panel(isSlim: true) {
+                    HStack(spacing: 8) {
+                        Icon(name: "plus", size: 14)
+                            .foregroundStyle(look.quiet)
+                        Text("Add variable")
+                            .font(.sans(Size.control, .medium))
+                            .foregroundStyle(look.text)
+                        Spacer(minLength: 0)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .named("Add variable")
+        }
     }
 
     @ViewBuilder

@@ -425,6 +425,12 @@ pub enum Ask {
         #[serde(default)]
         group: Option<String>,
     },
+    SetProfileEnv {
+        profile: ProfileId,
+        name: String,
+        #[serde(default)]
+        value: Option<String>,
+    },
     RemoveProfile {
         profile: ProfileId,
     },
@@ -784,6 +790,7 @@ impl Ask {
             | Self::RenameProfile { .. }
             | Self::SuggestTitle { .. }
             | Self::GroupProfile { .. }
+            | Self::SetProfileEnv { .. }
             | Self::RemoveProfile { .. }
             | Self::InstallAgent { .. }
             | Self::CheckAgent { .. }

@@ -42,10 +42,11 @@ impl Shell {
     }
 
     pub(super) fn render_key(
-        &self,
+        &mut self,
         (id, key): (ProfileId, KeyId),
         profile: &Profile,
         more: AnyElement,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let state = &self.hub.read(cx).index.state;
@@ -65,6 +66,7 @@ impl Shell {
         content.push(section("Agents that may use it", agents));
         let models = self.models_row(key, cx);
         content.push(group([models, self.group_row(Grouped::Profile(id), cx)]));
+        content.push(self.render_profile_env(id, window, cx));
         content
     }
 

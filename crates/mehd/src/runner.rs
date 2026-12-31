@@ -172,6 +172,7 @@ pub struct AttachedSession {
     pub program_version: Option<Version>,
     pub program_match: Option<ProgramMatch>,
     pub paid_with: Option<String>,
+    pub env_hash: Option<String>,
     pub capabilities: Capabilities,
     pub in_turn: bool,
     pub ended: bool,

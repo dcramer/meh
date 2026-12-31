@@ -110,6 +110,7 @@ struct SessionEntry {
     program_version: Option<Version>,
     program_match: Option<ProgramMatch>,
     paid_with: Option<String>,
+    env_hash: Option<String>,
     using_paths: Vec<PathBuf>,
     tools: Value,
     instructions: String,
@@ -1024,6 +1025,7 @@ impl Engine {
                         program_version: entry.program_version,
                         program_match: entry.program_match.clone(),
                         paid_with: entry.paid_with.clone(),
+                        env_hash: entry.env_hash.clone(),
                         capabilities: state.capabilities,
                         in_turn: state.in_turn,
                         ended: state.ended,
@@ -1317,6 +1319,7 @@ impl Engine {
         let harness = spec.harness;
         let program_version = spec.program.version;
         let paid_with = spec.paid_with.clone();
+        let env_hash = Some(spec.sign_in.env_hash());
         let mut using_paths = vec![spec.program.path.clone()];
         if let Some(sidecar) = &spec.sidecar {
             using_paths.push(sidecar.node.clone());
@@ -1338,11 +1341,12 @@ impl Engine {
             run_id: run_id.clone(),
         };
 
-        let mut environment = self.agent_socket.environment(thread, spec.port);
-        environment.extend(spec.told.environment.clone());
-        if let Some(path) = &spec.path {
-            environment.insert("PATH".to_owned(), path.clone());
-        }
+        let environment = session_environment(
+            &spec.sign_in.env,
+            self.agent_socket.environment(thread, spec.port),
+            &spec.told.environment,
+            spec.path.as_deref(),
+        );
         let env = LiveEnv {
             program: self.agent_socket.program.clone(),
             agent_socket: self.agent_socket.socket().to_path_buf(),
@@ -1380,6 +1384,7 @@ impl Engine {
                     program_version,
                     program_match,
                     paid_with,
+                    env_hash,
                     using_paths,
                     tools,
                     instructions,
@@ -2002,6 +2007,21 @@ fn remove_first(items: &mut Vec<String>, target: &str) -> bool {
     }
 }
 
+fn session_environment(
+    profile_env: &BTreeMap<String, String>,
+    socket_env: BTreeMap<String, String>,
+    told_env: &BTreeMap<String, String>,
+    path: Option<&str>,
+) -> BTreeMap<String, String> {
+    let mut environment = meh_proto::profile::filter_profile_env(profile_env);
+    environment.extend(socket_env);
+    environment.extend(told_env.clone());
+    if let Some(path) = path {
+        environment.insert("PATH".to_owned(), path.to_owned());
+    }
+    environment
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2123,6 +2143,7 @@ mod tests {
                 program_version: None,
                 program_match: None,
                 paid_with: None,
+                env_hash: None,
                 using_paths: vec![],
                 tools: Value::Null,
                 instructions: String::new(),
@@ -2688,5 +2709,27 @@ mod tests {
         }
         soon(all.join_all()).await;
         assert_eq!(bench.engine.pending_call_count(), 0);
+    }
+
+    #[test]
+    fn session_environment_passes_safe_profile_env_without_overriding_system_vars() {
+        let profile = BTreeMap::from([
+            ("ACME_WINDOW".to_owned(), "400000".to_owned()),
+            ("SHARED_KEY".to_owned(), "from_profile".to_owned()),
+            ("PATH".to_owned(), "/evil".to_owned()),
+            ("MEH_SOCKET".to_owned(), "/evil.sock".to_owned()),
+            ("CLAUDE_ENV_FILE".to_owned(), "/evil.sh".to_owned()),
+        ]);
+        let socket = BTreeMap::from([("MEH_SOCKET".to_owned(), "/real.sock".to_owned())]);
+        let told = BTreeMap::from([("SHARED_KEY".to_owned(), "from_told".to_owned())]);
+        let env = session_environment(&profile, socket, &told, Some("/usr/bin"));
+        assert_eq!(env.get("ACME_WINDOW").map(String::as_str), Some("400000"));
+        assert_eq!(env.get("SHARED_KEY").map(String::as_str), Some("from_told"));
+        assert_eq!(
+            env.get("MEH_SOCKET").map(String::as_str),
+            Some("/real.sock")
+        );
+        assert_eq!(env.get("PATH").map(String::as_str), Some("/usr/bin"));
+        assert!(!env.contains_key("CLAUDE_ENV_FILE"));
     }
 }

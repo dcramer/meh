@@ -301,6 +301,7 @@ impl SandboxLauncher {
             settings_from: None,
             who: spec.sign_in.who.filter(|_| kept_in.is_some()),
             kept_in,
+            env: meh_proto::profile::filter_profile_env(&spec.sign_in.env),
         };
         Ok(spec)
     }

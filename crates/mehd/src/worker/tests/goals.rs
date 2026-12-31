@@ -624,6 +624,7 @@ async fn stuck_after_a_restart(did_something: bool) -> Option<StuckBy> {
             program_version: None,
             program_match: None,
             paid_with: None,
+            env_hash: None,
             capabilities: Capabilities::default(),
             in_turn: true,
             ended: false,

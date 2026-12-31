@@ -147,6 +147,7 @@ fn session(run: &str, thread: ThreadId) -> SessionInventory {
         program_version: None,
         program_match: None,
         paid_with: None,
+        env_hash: None,
         capabilities: super::super::Capabilities::default(),
         in_turn: false,
         ended: false,

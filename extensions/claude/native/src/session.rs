@@ -160,6 +160,9 @@ impl Sidecar {
     ) -> Result<String, String> {
         let ask_id = self.runs.fetch_add(1, Ordering::Relaxed);
         let mut cancel_on_drop = CancelAskOnDrop(Some((self.peer.clone(), ask_id)));
+        let ask_env = path
+            .map(|path| json!({"PATH": path}))
+            .unwrap_or_else(|| json!({}));
         let params = json!({
             "ask_id": ask_id,
             "claude_code": claude,
@@ -173,7 +176,7 @@ impl Sidecar {
             "session": session,
             "prompt": prompt,
             "expected_pay": expected_pay(sign_in),
-            "env": path.map(|path| ("PATH", path)).into_iter().collect::<BTreeMap<_, _>>(),
+            "env": ask_env,
         });
         let reply = self
             .peer
