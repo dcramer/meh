@@ -23,8 +23,8 @@ use std::{
 };
 
 pub const MOST_IN_OVERVIEW: usize = 5;
-pub const MOST_DONE_IN_SPACE_OVERVIEW: usize = 3;
-pub const MOST_DONE_WHEN_IDLE_IN_SPACE_OVERVIEW: usize = 5;
+pub const MOST_DONE: usize = 3;
+pub const MOST_DONE_WHEN_IDLE: usize = 5;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(rename = "SubthreadDevice"))]
@@ -66,6 +66,7 @@ pub struct Now {
 pub enum Group {
     NeedsYou,
     Working,
+    Failed,
     Done,
 }
 
@@ -74,6 +75,7 @@ impl Group {
         match self {
             Self::NeedsYou => "Needs you",
             Self::Working => "Working",
+            Self::Failed => "Failed",
             Self::Done => "Done",
         }
     }
@@ -82,6 +84,7 @@ impl Group {
         match self {
             Self::NeedsYou => "needs_you",
             Self::Working => "working",
+            Self::Failed => "failed",
             Self::Done => "done",
         }
     }
@@ -286,10 +289,9 @@ fn panel_row(
             need.since_ms,
         )
     } else if has_unsent {
-        let group = if matches!(status_state, State::Working | State::Later) {
-            Group::Working
-        } else {
-            Group::Done
+        let group = match status_state {
+            State::Working | State::Later => Group::Working,
+            _ => over(true, summary),
         };
         (
             group,
@@ -318,7 +320,13 @@ fn panel_row(
         let failed = listed.status.went == Went::Failed;
         let state = if failed { State::Failed } else { State::Quiet };
         let says = if failed { "failed" } else { "" };
-        (Group::Done, state, says, None, summary.last_active_ms)
+        (
+            over(failed, summary),
+            state,
+            says,
+            None,
+            summary.last_active_ms,
+        )
     };
     let age = if listed.status.is_away {
         "offline".to_owned()
@@ -340,6 +348,13 @@ fn panel_row(
     (row, order_ms)
 }
 
+fn over(has_failed: bool, summary: &Summary) -> Group {
+    match has_failed && summary.archived.is_none() {
+        true => Group::Failed,
+        false => Group::Done,
+    }
+}
+
 fn sort_needs_you(rows: &mut [(Row, u64)]) {
     rows.sort_unstable_by_key(|(row, since_ms)| (*since_ms, row.thread));
 }
@@ -354,7 +369,7 @@ fn sort_working(rows: &mut [(Row, u64)]) {
     });
 }
 
-fn sort_done(rows: &mut [(Row, u64)]) {
+fn sort_newest_first(rows: &mut [(Row, u64)]) {
     rows.sort_unstable_by_key(|(row, active_ms)| (Reverse(*active_ms), Reverse(row.thread)));
 }
 
@@ -380,7 +395,7 @@ pub fn section(
         match row.group {
             Group::NeedsYou => needs.push((row, order_ms)),
             Group::Working => working.push((row, order_ms)),
-            Group::Done => {}
+            Group::Failed | Group::Done => {}
         }
     }
     if total == 0 {
@@ -412,6 +427,7 @@ pub fn space_section(
     let mut total = 0;
     let mut needs = vec![];
     let mut working = vec![];
+    let mut failed = vec![];
     let mut done = vec![];
     for (&id, listed) in &index.threads {
         if crate::automations::is_unpromoted_run(listed) || listed.summary.parent != Some(parent) {
@@ -422,16 +438,15 @@ pub fn space_section(
         match row.group {
             Group::NeedsYou => needs.push((row, order_ms)),
             Group::Working => working.push((row, order_ms)),
+            Group::Failed => failed.push((row, order_ms)),
             Group::Done if listed.summary.archived.is_none() => done.push((row, order_ms)),
             Group::Done => {}
         }
     }
-    if total == 0 {
-        return None;
-    }
     sort_needs_you(&mut needs);
     sort_working(&mut working);
-    sort_done(&mut done);
+    sort_newest_first(&mut failed);
+    sort_newest_first(&mut done);
     let needs_rows: Vec<_> = needs
         .into_iter()
         .take(MOST_IN_OVERVIEW)
@@ -445,18 +460,20 @@ pub fn space_section(
         .collect();
     let active_shown = needs_rows.len() + working_rows.len();
     let done_cap = if active_shown == 0 {
-        MOST_DONE_WHEN_IDLE_IN_SPACE_OVERVIEW
+        MOST_DONE_WHEN_IDLE
     } else {
-        MOST_DONE_IN_SPACE_OVERVIEW
+        MOST_DONE
     };
     let done_rows: Vec<_> = done
         .into_iter()
         .take(done_cap)
         .map(|(row, _)| row)
         .collect();
+    let failed_rows = failed.into_iter().map(|(row, _)| row).collect();
     let groups: Vec<_> = [
         (Group::NeedsYou, needs_rows),
         (Group::Working, working_rows),
+        (Group::Failed, failed_rows),
         (Group::Done, done_rows),
     ]
     .into_iter()
@@ -467,6 +484,9 @@ pub fn space_section(
         rows,
     })
     .collect();
+    if groups.is_empty() {
+        return None;
+    }
     let shown: usize = groups.iter().map(|group| group.rows.len()).sum();
     let all = (total > shown).then(|| format!("All {total}"));
     Some(SpaceSection { groups, total, all })
@@ -487,6 +507,7 @@ pub fn all(
     let mut total = 0;
     let mut needs = vec![];
     let mut working = vec![];
+    let mut failed = vec![];
     let mut done = vec![];
     for (&id, listed) in &index.threads {
         if crate::automations::is_unpromoted_run(listed) || listed.summary.parent != Some(parent) {
@@ -502,15 +523,18 @@ pub fn all(
         match row.group {
             Group::NeedsYou => needs.push((row, order_ms)),
             Group::Working => working.push((row, order_ms)),
+            Group::Failed => failed.push((row, order_ms)),
             Group::Done => done.push((row, order_ms)),
         }
     }
     sort_needs_you(&mut needs);
     sort_working(&mut working);
-    sort_done(&mut done);
+    sort_newest_first(&mut failed);
+    sort_newest_first(&mut done);
     let groups: Vec<_> = [
         (Group::NeedsYou, needs),
         (Group::Working, working),
+        (Group::Failed, failed),
         (Group::Done, done),
     ]
     .into_iter()
@@ -865,7 +889,7 @@ mod tests {
         let listed = all(&bench.index, parent, &BTreeSet::new(), "", now);
         assert_eq!(listed.total, 6);
         assert_eq!(listed.search, "Search 6 subthreads");
-        assert_eq!(listed.groups.len(), 3);
+        assert_eq!(listed.groups.len(), 4);
         assert_eq!(listed.groups[0].name, "Needs you");
         assert_eq!(listed.groups[0].rows[0].thread, asks);
 
@@ -879,18 +903,24 @@ mod tests {
             vec![(runs, State::Working), (waits, State::Later)]
         );
 
-        assert_eq!(listed.groups[2].name, "Done");
+        assert_eq!(listed.groups[2].name, "Failed");
         assert_eq!(
             listed.groups[2]
                 .rows
                 .iter()
                 .map(|r| (r.thread, r.state))
                 .collect::<Vec<_>>(),
-            vec![
-                (failed, State::Failed),
-                (unread, State::Quiet),
-                (older, State::Quiet),
-            ]
+            vec![(failed, State::Failed)]
+        );
+
+        assert_eq!(listed.groups[3].name, "Done");
+        assert_eq!(
+            listed.groups[3]
+                .rows
+                .iter()
+                .map(|r| (r.thread, r.state))
+                .collect::<Vec<_>>(),
+            vec![(unread, State::Quiet), (older, State::Quiet)]
         );
 
         let found = all(&bench.index, parent, &BTreeSet::new(), "windows", now);
@@ -1028,18 +1058,16 @@ mod tests {
             s.archived = Some(meh_proto::event::Archived::ByHand);
             s.last_active_ms = now - 60_000;
         });
-        let sec = space_section(&bench.index, space_thread, &unsent, now).unwrap();
-        assert!(sec.groups.is_empty());
-        assert_eq!(sec.total, 1);
-        assert_eq!(sec.all.as_deref(), Some("All 1"));
+        assert_eq!(
+            space_section(&bench.index, space_thread, &unsent, now),
+            None,
+            "a heading with nothing under it says nothing"
+        );
 
         let mut done_ids = vec![];
         for i in 0..6u64 {
             let id = bench.thread(&format!("Done {i}"), |s| {
                 s.parent = Some(space_thread);
-                if i == 1 {
-                    s.patch("failed", true);
-                }
                 s.last_active_ms = now - (i + 2) * 60_000;
             });
             done_ids.push(id);
@@ -1055,9 +1083,8 @@ mod tests {
                 .iter()
                 .map(|r| r.thread)
                 .collect::<Vec<_>>(),
-            done_ids[..MOST_DONE_WHEN_IDLE_IN_SPACE_OVERVIEW]
+            done_ids[..MOST_DONE_WHEN_IDLE]
         );
-        assert_eq!(idle.groups[0].rows[1].state, State::Failed);
         assert!(
             !idle.groups[0]
                 .rows
@@ -1093,7 +1120,7 @@ mod tests {
             vec![
                 (Group::NeedsYou, "Needs you", 1),
                 (Group::Working, "Working", 1),
-                (Group::Done, "Done", MOST_DONE_IN_SPACE_OVERVIEW),
+                (Group::Done, "Done", MOST_DONE),
             ]
         );
         assert_eq!(active.groups[0].rows[0].thread, ask);
@@ -1104,9 +1131,52 @@ mod tests {
                 .iter()
                 .map(|r| r.thread)
                 .collect::<Vec<_>>(),
-            done_ids[..MOST_DONE_IN_SPACE_OVERVIEW]
+            done_ids[..MOST_DONE]
         );
         assert_eq!(active.all.as_deref(), Some("All 9"));
+    }
+
+    #[test]
+    fn failed_subthreads_always_show_before_whats_done() {
+        let mut bench = Bench::new();
+        let now = 200 * 60_000;
+        let parent = bench.thread("Release", |_| {});
+        let mut child = |title: &str, minutes: u64, failed: bool| {
+            bench.thread(title, |s| {
+                s.parent = Some(parent);
+                s.patch("failed", failed);
+                s.last_active_ms = now - minutes * 60_000;
+            })
+        };
+        let done: Vec<_> = (1..=4).map(|at| child("Done", at, false)).collect();
+        let failed: Vec<_> = (50..57).map(|at| child("Failed", at, true)).collect();
+        let unsent = child("Unsent", 60, false);
+        let put_away = child("Put away", 1, true);
+        let working: Vec<_> = (1..=6).map(|at| child("Working", at, false)).collect();
+        for id in &working {
+            let its = bench.index.threads.get_mut(id).unwrap();
+            its.changes(|s| s.patch("running", true));
+        }
+        let its = bench.index.threads.get_mut(&put_away).unwrap();
+        its.changes(|s| s.archived = Some(meh_proto::event::Archived::ByHand));
+
+        let not_sent = BTreeSet::from([unsent]);
+        let sec = space_section(&bench.index, parent, &not_sent, now).unwrap();
+        let threads = |at: usize| {
+            let rows = sec.groups[at].rows.iter();
+            rows.map(|row| row.thread).collect::<Vec<_>>()
+        };
+        let names: Vec<_> = sec.groups.iter().map(|its| its.name).collect();
+        assert_eq!(names, ["Working", "Failed", "Done"]);
+        assert_eq!(sec.groups[1].group.key(), "failed");
+        assert_eq!(threads(0), working[..MOST_IN_OVERVIEW]);
+        let every_failed: Vec<_> = failed.into_iter().chain([unsent]).collect();
+        assert_eq!(threads(1), every_failed, "however many, and however old");
+        assert_eq!(threads(2), done[..MOST_DONE]);
+        assert_eq!(sec.all.as_deref(), Some("All 19"));
+
+        let listed = all(&bench.index, parent, &not_sent, "put away", now);
+        assert_eq!(listed.groups[0].group, Group::Done);
     }
 
     #[test]
