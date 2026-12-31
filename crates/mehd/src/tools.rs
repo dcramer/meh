@@ -1182,7 +1182,10 @@ fn failure_problem(error: RpcError) -> CliError {
     }
 }
 
-fn eager_tool_meta(local_device: &LocalDevice, thread: ThreadId) -> Option<Map<String, Value>> {
+pub fn on_device_of(
+    local_device: &LocalDevice,
+    thread: ThreadId,
+) -> Option<Box<dyn meh_harness::OnDevice>> {
     let summary = local_device.worker().summary(thread).ok()?;
     let harness = local_device
         .state()
@@ -1190,7 +1193,11 @@ fn eager_tool_meta(local_device: &LocalDevice, thread: ThreadId) -> Option<Map<S
         .get(&summary.profile)
         .map(|profile| profile.harness)
         .or_else(|| local_device.catalog().harness(summary.profile))?;
-    crate::harness::on_device(harness).tool_meta(meh_harness::ToolLoading::Eager)
+    Some(crate::harness::on_device(harness))
+}
+
+fn eager_tool_meta(local_device: &LocalDevice, thread: ThreadId) -> Option<Map<String, Value>> {
+    on_device_of(local_device, thread)?.tool_meta(meh_harness::ToolLoading::Eager)
 }
 
 async fn finish_in_process_call(

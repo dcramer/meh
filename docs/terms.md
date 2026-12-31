@@ -18,7 +18,8 @@ What isn't on a list is refused before the agent sees it: `RULES` and `SETTINGS`
 `antigravity/native/src/param_allowlist.rs`, and `MAY_SET` in `agents/claude.mjs`. **Before you add to one,** find the option in the
 maker's documentation and check it against the terms below. Never `developerInstructions`, `baseInstructions`,
 `dynamicTools` or session/request `_meta`: they change the prompt or the tools. Documented per-tool MCP `_meta`
-on meh's own tools, such as Anthropic's `anthropic/alwaysLoad`, is allowed.
+on meh's own tools is allowed: Anthropic's `anthropic/alwaysLoad`, and Google's `antigravity/alwaysLoad`, which is in the release notes
+of 1.3.3.
 
 **Four of Claude Code's tools are off,** with the SDK's documented `disallowedTools`. `EnterWorktree`, because meh makes the
 worktrees. `AskUserQuestion`, `EnterPlanMode` and `ExitPlanMode`, because they hold a turn open until a person answers, and
@@ -44,7 +45,9 @@ them in a file, so what matters most is in the tools' descriptions too.
 
 What connectors say of themselves goes together in the `instructions` of `meh_connectors`, with their names first. Codex lists only
 its first line, up to 250 characters, so the first sentence of each is there too if it fits. It gives the rest with each tool it
-looks up. Claude Code cuts it at 4,096.
+looks up. Claude Code cuts it at 4,096. Antigravity shows none of it, so there `meh_connectors` has a tool `instructions` that's
+always in view if one has something to say. Its description has the first sentence of each, 1,024 bytes in all, and a call gives the
+rest. meh never marks a connector's own tools.
 
 ## Skills
 
