@@ -167,7 +167,6 @@ impl Shell {
         let mut content = Vec::with_capacity(4);
         if let Some(note) = note {
             let note = ui::text(note, cx)
-                .mt(px(-10.))
                 .text_size(ui::text::NOTE)
                 .text_color(look(cx).quiet);
             content.push(note.into_any_element());

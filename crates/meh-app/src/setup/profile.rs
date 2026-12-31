@@ -1644,9 +1644,7 @@ impl Shell {
             None => self.next_button("Done", true, cx),
         };
         let content = vec![
-            ui::quiet(WHAT_MODELS_ARE_FOR, cx)
-                .mt(px(-10.))
-                .into_any_element(),
+            ui::quiet(WHAT_MODELS_ARE_FOR, cx).into_any_element(),
             search.into_any_element(),
             models.into_any_element(),
             self.foot(on, vec![done], cx),
