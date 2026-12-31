@@ -41,8 +41,12 @@ impl Actor {
     pub(super) fn start_unheard(&mut self) {
         self.tries_again = false;
         let signed_out = self.signed_out();
+        let mut local = self.next_local();
+        let (choice, usage) = self.settle_forced_usage(&mut local);
         self.happened(Change {
-            events: vec![EventKind::TurnStarted, signed_out, stopped()],
+            events: vec![EventKind::TurnStarted, signed_out, stopped(usage)],
+            local: Some(local),
+            turn_choice: Some(choice),
             ..Change::default()
         });
     }

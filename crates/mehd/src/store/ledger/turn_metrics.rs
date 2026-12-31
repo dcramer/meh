@@ -141,7 +141,7 @@ impl Reads<'_> {
                  SELECT number, turn, turn ->> '$.thread' AS thread FROM (
                      SELECT number, iif(json_valid(turn), turn, '{}') AS turn FROM used
                      ORDER BY number DESC LIMIT ?1))
-             SELECT turn FROM newest LEFT JOIN commits_counted AS counted
+             SELECT number, turn FROM newest LEFT JOIN commits_counted AS counted
                  ON counted.thread = newest.thread
              WHERE turn ->> '$.made' IS NULL AND (?2 IS NULL OR newest.thread = ?2)
                  AND turn ->> '$.ended_ms' > max(?3, coalesce(counted.since_ms, 0))
@@ -150,11 +150,17 @@ impl Reads<'_> {
         let only = only.map(|thread| thread.to_string());
         let since = now_ms.saturating_sub(MADE_UP_FOR_WITHIN_MS).cast_signed();
         let turns = query.query_map(params![MOST_LOOKED_THROUGH, only, since], |row| {
-            row.get::<_, String>(0)
+            Ok((row.get::<_, i64>(0)? as u64, row.get::<_, String>(1)?))
         })?;
         let mut found = vec![];
         for turn in turns {
-            found.extend(serde_json::from_str::<TurnUsed>(&turn?).ok());
+            let (number, body) = turn?;
+            match super::read_turn(number, &body) {
+                Ok(turn) => found.push(turn),
+                Err(error) => {
+                    tracing::warn!("exception.message" = %error, number, "left out a turn that can't be read");
+                }
+            }
         }
         Ok(found)
     }

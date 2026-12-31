@@ -74,6 +74,8 @@ struct SessionState {
     capabilities: super::Capabilities,
     in_turn: bool,
     ended: bool,
+    drained: bool,
+    closing: bool,
     dismissed: bool,
     pending_question: Option<QuestionId>,
     pending_form: bool,
@@ -91,6 +93,8 @@ impl SessionState {
             capabilities,
             in_turn: false,
             ended: false,
+            drained: false,
+            closing: false,
             dismissed: false,
             pending_question: None,
             pending_form: false,
@@ -1591,6 +1595,7 @@ impl Engine {
             }
         };
         self.push_durable(&entry, DurableOutput::Ended { error });
+        entry.state.lock().unwrap().drained = true;
         entry.drained.notify_waiters();
     }
 
@@ -1720,7 +1725,15 @@ impl Engine {
                 result: Err(NotSent::Stopped),
             };
         };
-        entry.state.lock().unwrap().in_flight.push(handover.clone());
+        {
+            let mut state = entry.state.lock().unwrap();
+            if state.closing {
+                return RunnerReply::SendResult {
+                    result: Err(NotSent::Stopped),
+                };
+            }
+            state.in_flight.push(handover.clone());
+        }
         let taken = entry.agent.send(&handover, &content, &choice);
         let taken = timeout(TAKES_A_MESSAGE_WITHIN, taken).await;
         let result = taken.unwrap_or(Err(NotSent::Unsure));
@@ -1766,7 +1779,15 @@ impl Engine {
                 result: Err(NotSent::Stopped),
             };
         };
-        entry.state.lock().unwrap().in_flight.push(handover.clone());
+        {
+            let mut state = entry.state.lock().unwrap();
+            if state.closing {
+                return RunnerReply::SendResult {
+                    result: Err(NotSent::Stopped),
+                };
+            }
+            state.in_flight.push(handover.clone());
+        }
         let taken = timeout(
             TAKES_A_MESSAGE_WITHIN,
             entry.agent.steer(&handover, &content),
@@ -1816,7 +1837,15 @@ impl Engine {
             };
         };
         let handover = question.to_string();
-        entry.state.lock().unwrap().in_flight.push(handover.clone());
+        {
+            let mut state = entry.state.lock().unwrap();
+            if state.closing {
+                return RunnerReply::SendResult {
+                    result: Err(NotSent::Stopped),
+                };
+            }
+            state.in_flight.push(handover.clone());
+        }
         let sending = match dismissed {
             true => entry.agent.dismiss(question, answer),
             false => entry.agent.answer(question, answer),
@@ -1852,11 +1881,11 @@ impl Engine {
     async fn move_to_background(&self, run_id: &str) -> RunnerReply {
         let entry = self.sessions.lock().unwrap().get(run_id).cloned();
         let value = match entry {
-            Some(entry) => {
+            Some(entry) if !entry.state.lock().unwrap().closing => {
                 let moved = timeout(ANSWERS_WITHIN, entry.agent.move_to_background()).await;
                 matches!(moved, Ok(Ok(true)))
             }
-            None => false,
+            Some(_) | None => false,
         };
         RunnerReply::Bool { value }
     }
@@ -1868,6 +1897,12 @@ impl Engine {
                 is_read: false,
             };
         };
+        if entry.state.lock().unwrap().closing {
+            return RunnerReply::GiveBack {
+                is_back: false,
+                is_read: false,
+            };
+        }
         let given = timeout(ANSWERS_WITHIN, entry.agent.give_back(&handover)).await;
         let is_back = matches!(given, Ok(Ok(GivenBack::Back)));
         let is_read = matches!(given, Ok(Ok(GivenBack::Read)));
@@ -1883,6 +1918,11 @@ impl Engine {
                 outcome: InterruptOutcome::NotRunning,
             };
         };
+        if entry.state.lock().unwrap().closing {
+            return RunnerReply::Interrupt {
+                outcome: InterruptOutcome::NotRunning,
+            };
+        }
         if has_unread && entry.agent.may_begin_what_it_hasnt_read() {
             return RunnerReply::Interrupt {
                 outcome: InterruptOutcome::MustEnd,
@@ -1902,6 +1942,11 @@ impl Engine {
                 message: "that session isn't running".to_owned(),
             };
         };
+        if entry.state.lock().unwrap().closing {
+            return RunnerReply::Error {
+                message: "that session isn't running".to_owned(),
+            };
+        }
         match timeout(ANSWERS_WITHIN, entry.agent.stop_task(task)).await {
             Ok(Ok(())) => RunnerReply::Ok,
             Ok(Err(message)) => RunnerReply::Error { message },
@@ -1927,23 +1972,50 @@ impl Engine {
     }
 
     async fn close_and_dismiss(&self, entry: &SessionEntry) -> Result<(), String> {
-        let result = timeout(ENDS_WITHIN, entry.agent.close())
-            .await
-            .unwrap_or(Ok(()));
-        let drained = entry.drained.notified();
-        tokio::pin!(drained);
-        drained.as_mut().enable();
-        if !entry.state.lock().unwrap().ended {
-            let _ = timeout(DRAINS_WITHIN, drained).await;
-        }
-        {
-            let mut sessions = self.sessions.lock().unwrap();
-            if !self.forgets_session(&mut sessions, &entry.run_id) {
-                return result;
+        entry.state.lock().unwrap().closing = true;
+        let closed = timeout(ENDS_WITHIN, entry.agent.close()).await;
+        let closed_cleanly = matches!(closed, Ok(Ok(())));
+        let result = match closed {
+            Ok(result) => result,
+            Err(_) => Ok(()),
+        };
+        if closed_cleanly {
+            let already_drained = entry.state.lock().unwrap().drained;
+            if !already_drained {
+                let drained = entry.drained.notified();
+                tokio::pin!(drained);
+                drained.as_mut().enable();
+                let is_drained = entry.state.lock().unwrap().drained;
+                let drained = is_drained || timeout(ENDS_WITHIN, drained).await.is_ok();
+                if !drained {
+                    return result;
+                }
             }
-            entry.state.lock().unwrap().dismissed = true;
+        } else {
+            let drained = entry.drained.notified();
+            tokio::pin!(drained);
+            drained.as_mut().enable();
+            let is_drained = entry.state.lock().unwrap().drained;
+            if !is_drained {
+                let _ = timeout(DRAINS_WITHIN, drained).await;
+            }
         }
-        self.push_using_paths();
+        let removed = {
+            let mut sessions = self.sessions.lock().unwrap();
+            let (ended, unacked_empty) = {
+                let mut state = entry.state.lock().unwrap();
+                state.dismissed = true;
+                (state.ended, state.unacked.is_empty())
+            };
+            if !closed_cleanly || (ended && unacked_empty) {
+                self.forgets_session(&mut sessions, &entry.run_id)
+            } else {
+                false
+            }
+        };
+        if removed {
+            self.push_using_paths();
+        }
         result
     }
 
@@ -2454,7 +2526,6 @@ mod tests {
                 drop(say);
             };
             soon(async { tokio::join!(finish, flush) }).await;
-            assert!(bench.engine.is_empty());
             for (seq, output) in [
                 (1, DurableOutput::Event(message)),
                 (2, DurableOutput::Ended { error }),
@@ -2473,11 +2544,93 @@ mod tests {
                     })
                 );
             }
+            assert!(!bench.engine.is_empty(), "kept until it's acknowledged");
+            bench.engine.ack("run", 2);
+            assert!(bench.engine.is_empty());
             assert!(matches!(
                 soon(pushed.recv()).await,
                 Some(RunnerPush::UsingPaths { .. })
             ));
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_turn_finished_that_arrives_while_closing_is_not_lost() {
+        let bench = Bench::new();
+        let closed = Arc::new(Notify::new());
+        let say = bench.runs("run", Agent::Closes(closed.clone()));
+        let (push, mut pushed) = mpsc::unbounded_channel();
+        let _mehd = bench.is_attached(
+            || Value::Null,
+            move |body| {
+                push.send(serde_json::from_value::<RunnerPush>(body).unwrap())
+                    .unwrap()
+            },
+        );
+        let counted = UsageTotals::from(meh_proto::event::Usage {
+            output: 10,
+            ..meh_proto::event::Usage::default()
+        });
+        let finished = EventKind::turn_finished(TurnEnd::Finished, counted.clone());
+        let expected = counted.clone();
+        let flush = async move {
+            closed.notified().await;
+            tokio::time::sleep(DRAINS_WITHIN + Duration::from_millis(50)).await;
+            say.send(Output::TurnFinished {
+                end: TurnEnd::Finished,
+                usage: Box::new(counted.clone()),
+                counted: Box::new(counted),
+            })
+            .unwrap();
+            drop(say);
+        };
+        let closing = bench.engine.close_session("run", CloseWhen::Always);
+        let (reply, ()) = soon(async { tokio::join!(closing, flush) }).await;
+        assert!(matches!(
+            reply,
+            RunnerReply::Close {
+                outcome: CloseOutcome::Closed
+            }
+        ));
+        let first = soon(pushed.recv()).await.unwrap();
+        match first {
+            RunnerPush::SessionOutput {
+                run_id,
+                output:
+                    SessionOutput::Durable(NumberedOutput {
+                        seq,
+                        output: DurableOutput::Event(kind),
+                        counted: Some(checkpoint),
+                        ..
+                    }),
+                ..
+            } => {
+                assert_eq!(run_id, "run");
+                assert_eq!(seq, 1);
+                assert_eq!(kind, finished);
+                assert_eq!(*checkpoint, expected);
+            }
+            other => panic!("unexpected push: {other:?}"),
+        }
+        let second = soon(pushed.recv()).await.unwrap();
+        assert!(matches!(
+            second,
+            RunnerPush::SessionOutput {
+                output: SessionOutput::Durable(NumberedOutput {
+                    seq: 2,
+                    output: DurableOutput::Ended { error: None },
+                    ..
+                }),
+                ..
+            }
+        ));
+        assert!(!bench.engine.is_empty(), "kept until acknowledged");
+        bench.engine.ack("run", 2);
+        assert!(bench.engine.is_empty());
+        assert!(matches!(
+            soon(pushed.recv()).await,
+            Some(RunnerPush::UsingPaths { .. })
+        ));
     }
 
     #[tokio::test(start_paused = true)]

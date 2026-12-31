@@ -46,6 +46,7 @@ pub fn note(
     db: &Connection,
     thread: ThreadId,
     summary: &Summary,
+    choice: &ModelChoice,
     under_way: Option<ActiveTurn>,
     event: &Event,
     says_when_blocked: bool,
@@ -57,7 +58,7 @@ pub fn note(
         target: read_target(db, thread)?,
         profile: summary.profile,
     };
-    let Some(turn) = its.turn(&summary.choice, under_way, event) else {
+    let Some(turn) = its.turn(choice, under_way, event) else {
         return Ok(());
     };
     write(
@@ -117,6 +118,12 @@ fn write(db: &Connection, turn: &TurnUsed) -> Result<()> {
     db.prepare_cached("INSERT INTO used (turn) VALUES (?1)")?
         .execute([serde_json::to_string(turn)?])?;
     Ok(())
+}
+
+pub(super) fn read_turn(number: u64, body: &str) -> serde_json::Result<TurnUsed> {
+    let mut turn: TurnUsed = serde_json::from_str(body)?;
+    turn.number = number;
+    Ok(turn)
 }
 
 fn turns_from_before(tx: &Transaction) -> Result<Vec<TurnUsed>> {
@@ -257,8 +264,8 @@ impl Reads<'_> {
             && let Some(row) = rows.next()?
         {
             let number = row.get::<_, i64>(0)? as u64;
-            match serde_json::from_str::<TurnUsed>(&row.get::<_, String>(1)?) {
-                Ok(turn) => turns.push(TurnUsed { number, ..turn }),
+            match read_turn(number, &row.get::<_, String>(1)?) {
+                Ok(turn) => turns.push(turn),
                 Err(error) => {
                     tracing::warn!("exception.message" = %error, number, "left out a turn that can't be read");
                 }

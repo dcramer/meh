@@ -58,8 +58,35 @@ struct Runs {
     _hold: Option<Program>,
     outputs: UnboundedReceiver<SessionOutput>,
     fresh: Option<Fresh>,
-    counted: Option<UsageTotals>,
+    accounting: SessionAccounting,
     has_ended: bool,
+}
+
+#[derive(Default)]
+struct SessionAccounting {
+    crash_checkpoint: Option<UsageTotals>,
+}
+
+impl SessionAccounting {
+    fn launched(&mut self, counted: UsageTotals) {
+        self.crash_checkpoint = Some(counted);
+    }
+
+    fn authoritative(&mut self, counted: UsageTotals) {
+        self.crash_checkpoint = Some(counted);
+    }
+
+    fn closed_cleanly(&mut self) {
+        self.crash_checkpoint = None;
+    }
+
+    fn changed_session(&mut self, counted: UsageTotals) {
+        self.crash_checkpoint = Some(counted);
+    }
+
+    fn disconnected(&mut self) -> Option<UsageTotals> {
+        self.crash_checkpoint.take()
+    }
 }
 
 impl Runs {
@@ -113,7 +140,7 @@ async fn start_one(
             _hold: hold,
             outputs: started.outputs,
             fresh: None,
-            counted: None,
+            accounting: SessionAccounting::default(),
             has_ended: false,
         }))),
         Ok(StartResult::NotSignedIn) => Ok(PreparedStart::NotSignedIn),
@@ -151,6 +178,8 @@ impl Process {
 
     pub(super) fn attach(&mut self, attached: AttachedSession, counted: UsageTotals) {
         self.says_when_blocked = attached.capabilities.says_when_blocked;
+        let mut accounting = SessionAccounting::default();
+        accounting.authoritative(counted);
         self.state = State::Runs(Box::new(Runs {
             run_id: attached.run_id,
             runner_id: attached.runner_id,
@@ -165,7 +194,7 @@ impl Process {
             _hold: None,
             outputs: attached.outputs,
             fresh: None,
-            counted: Some(counted),
+            accounting,
             has_ended: false,
         }));
     }
@@ -270,13 +299,20 @@ impl Process {
 
     pub(super) fn is_told_the_first(&mut self, counted: UsageTotals) {
         if let Some(runs) = self.runs_mut() {
-            (runs.fresh, runs.counted) = (None, Some(counted));
+            runs.fresh = None;
+            runs.accounting.launched(counted);
         }
     }
 
     pub(super) fn counts_from(&mut self, counted: UsageTotals) {
         if let Some(runs) = self.runs_mut() {
-            runs.counted = Some(counted);
+            runs.accounting.authoritative(counted);
+        }
+    }
+
+    pub(super) fn changed_session(&mut self, counted: UsageTotals) {
+        if let Some(runs) = self.runs_mut() {
+            runs.accounting.changed_session(counted);
         }
     }
 
@@ -324,8 +360,8 @@ impl Process {
 
     pub(super) fn leave(&mut self) -> Option<UsageTotals> {
         match std::mem::take(&mut self.state) {
-            State::Runs(runs) => {
-                let counted = runs.counted.clone();
+            State::Runs(mut runs) => {
+                let counted = runs.accounting.disconnected();
                 if !runs.has_ended {
                     let (is_left, leaving) = watch::channel(());
                     self.leaving = Some(leaving);
@@ -368,7 +404,7 @@ impl Process {
         match closed {
             Ok(Ok(CloseOutcome::Busy)) => (CloseOutcome::Busy, true),
             Ok(Ok(outcome)) => {
-                runs.counted = None;
+                runs.accounting.closed_cleanly();
                 (outcome, true)
             }
             Ok(Err(_)) | Err(_) => (CloseOutcome::Closed, false),

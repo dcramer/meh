@@ -226,6 +226,21 @@ fn only_recent_turns_since_the_last_count_are_made_up_for() {
 }
 
 #[test]
+fn commits_uncounted_keeps_the_authoritative_turn_number() {
+    let mut store = Store::in_memory().unwrap();
+    let (thread, _) = with_thread(&mut store);
+    for (at_ms, kind) in (1..).zip(two_turns()) {
+        store.append(thread, at_ms, kind).unwrap();
+    }
+    let uncounted = store.reads().commits_uncounted(None, 20).unwrap();
+    let all = store.reads().used_after(0, 9).unwrap();
+    let numbers: Vec<_> = uncounted.iter().map(|turn| turn.number).collect();
+    let expected: Vec<_> = all.iter().map(|turn| turn.number).collect();
+    assert_eq!(numbers, expected);
+    assert!(numbers.iter().all(|number| *number > 0));
+}
+
+#[test]
 fn an_odd_turn_or_event_doesnt_keep_mehd_from_starting() {
     let mut store = Store::in_memory().unwrap();
     let (thread, _) = with_thread(&mut store);

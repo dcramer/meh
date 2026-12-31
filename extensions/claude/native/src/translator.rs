@@ -1352,7 +1352,7 @@ fn single_window(windows: HashSet<u64>) -> Option<u64> {
 fn context_window(result: &Value, model: &str) -> Option<u64> {
     let models = result["modelUsage"].as_object()?;
     let positive = |usage: &Value| usage["contextWindow"].as_u64().filter(|window| *window > 0);
-    if let Some(window) = models.get(model).and_then(|usage| positive(usage)) {
+    if let Some(window) = models.get(model).and_then(positive) {
         return Some(window);
     }
     let matching = |wanted: &str, normalize: fn(&str) -> String| -> HashSet<u64> {

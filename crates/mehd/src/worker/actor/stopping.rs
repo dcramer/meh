@@ -89,7 +89,7 @@ impl Actor {
         }
         change.items.extend(read);
         if is_about_to {
-            change.and(self.ends_with(&local.hold, None));
+            change.and(self.ends_with(&mut local, None));
         }
         change.local = Some(local);
         self.happened(change);
@@ -172,20 +172,28 @@ impl Actor {
         !self.handed.is_empty() || !self.next_local().just_heard.is_empty()
     }
 
-    pub(super) fn ends_with(&self, hold: &Hold, by: Option<Sender>) -> Change {
-        let archives = hold.archives().map(|why| EventKind::Archived { why, by });
+    pub(super) fn ends_with(&mut self, local: &mut Local, by: Option<Sender>) -> Change {
+        let archives = local.hold.archives();
         let PersistedFlags {
             running, goes_on, ..
         } = self.summary.as_stored();
         let ends_a_turn = archives.is_none() || running || goes_on;
-        let ends = ends_a_turn.then(stopped).into_iter();
-        let mut items = vec![ItemChange::WithdrawAll(GO_ON)];
-        items.extend(archives.is_some().then_some(ItemChange::WithdrawAll(GOAL)));
-        Change {
-            events: ends.chain(archives).collect(),
-            items,
+        let mut change = Change {
+            items: vec![ItemChange::WithdrawAll(GO_ON)],
             ..Change::default()
+        };
+        change
+            .items
+            .extend(archives.is_some().then_some(ItemChange::WithdrawAll(GOAL)));
+        if ends_a_turn {
+            let (choice, usage) = self.settle_forced_usage(local);
+            change.turn_choice = Some(choice);
+            change.events.push(stopped(usage));
         }
+        change
+            .events
+            .extend(archives.map(|why| EventKind::Archived { why, by }));
+        change
     }
 
     pub(super) async fn archive_as_thread(&mut self, from: Sender) -> Result<()> {
@@ -258,7 +266,7 @@ impl Actor {
         }
         self.halt().await;
         let mut change = self.clear_background_work(None);
-        change.and(self.ends_with(&local.hold, by));
+        change.and(self.ends_with(&mut local, by));
         change.local = Some(local);
         if !was_running {
             return self.commit(change);

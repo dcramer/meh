@@ -107,6 +107,7 @@ impl Actor {
         self.cancel_calls();
         self.native = None;
         self.drops_its_interrupt(local);
+        local.accounting.interrupted();
         if let Some(counted) = self.process.leave() {
             local.counted = counted;
         }
@@ -154,8 +155,9 @@ impl Actor {
     }
 
     fn pause_or_finish_stop(&mut self, local: &mut Local, by: CutOff, wait: Duration) -> Change {
+        local.accounting.interrupted();
         if local.hold.is_stopping() {
-            return self.ends_with(&local.hold, None);
+            return self.ends_with(local, None);
         }
         local.hold.next_turn_is_free |= self.summary.as_stored().running;
         let wait = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
@@ -219,7 +221,9 @@ impl Actor {
             change
                 .items
                 .extend(self.resume_items_for_session(&local, by));
-            change.events.push(failed(&error));
+            let (choice, usage) = self.settle_forced_usage(&mut local);
+            change.turn_choice = Some(choice);
+            change.events.push(failed(&error, usage));
             local.hold.set(WaitsForYou::CutOff);
         }
         change.local = Some(local);

@@ -204,14 +204,16 @@ impl Actor {
         self.end(false).await;
         self.slot = place;
         let mut change = self.clear_background_work(Some("Stopped this in the background"));
+        let mut local = self.next_local();
+        let (choice, usage) = self.settle_forced_usage(&mut local);
+        change.turn_choice = Some(choice);
         change.events.push(EventKind::TurnFinished {
             end: TurnEnd::Interrupted,
-            usage: Default::default(),
+            usage,
             nothing_for_you: false,
             goes_on: true,
         });
         change.items.push(ItemChange::WithdrawAll(GO_ON));
-        let mut local = self.next_local();
         if let Some(interrupt) = &mut local.interrupt {
             let read = interrupt.takes_read_since().into_iter();
             change.items.extend(read.map(told_again));

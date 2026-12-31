@@ -1,3 +1,4 @@
+mod accounting;
 mod approval;
 mod archive_guard;
 mod clock_guard;
@@ -15,6 +16,7 @@ mod staleness;
 mod waits;
 mod worktree;
 
+pub use accounting::TurnAccounting;
 pub use approval::Approval;
 pub use archive_guard::{ArchiveBlocker, archive_blocker};
 pub use clock_guard::SteadyClock;

@@ -4,6 +4,7 @@ use super::{
         WRITE_AGAIN,
         delivery::MAX_NOTES_CHARS,
         folder::{CLEANUP_LIMIT, SETUP_LIMIT},
+        interrupting::GIVES_WAY_WITHIN,
         process::STARTS_WITHIN,
         recovery::MAX_INTERRUPTION_RETRIES,
         session_handoff::{MOST_DONE, MOST_SAID},
@@ -768,6 +769,17 @@ impl Runtime for Fake {
 
 fn finished(end: TurnEnd) -> EventKind {
     EventKind::turn_finished(end, Usage::default())
+}
+
+fn responded(output: u64) -> EventKind {
+    EventKind::Responded(meh_proto::event::Response {
+        model: Some("m".into()),
+        usage: Some(Usage {
+            output,
+            ..Usage::default()
+        }),
+        ..Default::default()
+    })
 }
 
 fn one_turn() -> Limits {
@@ -1844,6 +1856,164 @@ async fn a_context_figure_is_logged_once_and_goes_with_the_session_it_was_about(
     bench.started_over().await;
     let summary = bench.until(is_context).await;
     assert_eq!(summary.context, Some(ContextUsed::default()));
+}
+
+#[tokio::test]
+async fn forced_stop_keeps_observed_usage() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.fake.say(responded(10));
+    bench
+        .until(|kind| matches!(kind, EventKind::Responded(_)))
+        .await;
+    bench
+        .worker
+        .archive(thread, Archived::ByHand)
+        .await
+        .unwrap();
+    bench.is_settled().await;
+    let summary = bench.worker.summary(thread).unwrap();
+    assert_eq!(summary.usage.output, 10);
+    let local = bench.worker.local(thread).unwrap();
+    assert_eq!(local.counted.all.output, 10);
+    let turns = bench.worker.used_after(0, 9).unwrap();
+    assert_eq!(turns.last().unwrap().usage.all.output, 10);
+}
+
+#[tokio::test(start_paused = true)]
+async fn interrupt_timeout_keeps_observed_usage() {
+    let mut bench = Bench::new();
+    {
+        let mut script = bench.fake.0.lock().unwrap();
+        script.steerable = true;
+        script.steers_at_once = true;
+        script.reads_late = true;
+        script.gives_nothing_back = true;
+        script.wont_stop = true;
+    }
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.say_as_a_person(thread, "two").await;
+    bench.is_settled().await;
+    bench.fake.say(responded(10));
+    bench
+        .until(|kind| matches!(kind, EventKind::Responded(_)))
+        .await;
+    bench.worker.interrupt(thread, vec![], false).await.unwrap();
+    tokio::time::sleep(GIVES_WAY_WITHIN).await;
+    bench.is_settled().await;
+    let summary = bench.worker.summary(thread).unwrap();
+    assert_eq!(summary.usage.output, 10);
+    let local = bench.worker.local(thread).unwrap();
+    assert_eq!(local.counted.all.output, 10);
+    let turns = bench.worker.used_after(0, 9).unwrap();
+    assert_eq!(turns.last().unwrap().usage.all.output, 10);
+}
+
+#[tokio::test]
+async fn duplicate_session_preserves_checkpoint_and_receipts() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.fake.say(EventKind::context_used(ContextUsed {
+        tokens: 50,
+        window: Some(1_000),
+        model: Some("m".into()),
+    }));
+    bench
+        .until(|kind| matches!(kind, EventKind::ContextUsed(_)))
+        .await;
+    let usage = Usage {
+        output: 100,
+        ..Usage::default()
+    };
+    bench
+        .fake
+        .say(EventKind::turn_finished(TurnEnd::Finished, usage));
+    bench.until(is_over).await;
+    bench.is_settled().await;
+    let before = bench.worker.local(thread).unwrap();
+    assert_eq!(before.session.as_deref(), Some("session-1"));
+    assert_eq!(before.counted.all.output, 100);
+    let context = bench.worker.summary(thread).unwrap().context;
+    assert!(context.is_some());
+    let contexts = bench.times(thread, |kind| matches!(kind, EventKind::ContextUsed(_)));
+    bench
+        .fake
+        .durable(DurableOutput::Session("session-1".into()));
+    bench.is_settled().await;
+    let after = bench.worker.local(thread).unwrap();
+    assert_eq!(after.session, before.session);
+    assert_eq!(after.counted, before.counted);
+    assert_eq!(
+        after.run.as_ref().map(|run| &run.id),
+        before.run.as_ref().map(|run| &run.id)
+    );
+    assert_eq!(bench.worker.summary(thread).unwrap().context, context);
+    assert_eq!(
+        bench.times(thread, |kind| matches!(kind, EventKind::ContextUsed(_))),
+        contexts
+    );
+}
+
+#[tokio::test]
+async fn choice_changed_during_turn_applies_to_next_turn() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    let next = ModelChoice {
+        model: "n".into(),
+        effort: Some("high".into()),
+    };
+    bench.worker.choose(thread, next.clone()).await.unwrap();
+    bench.is_settled().await;
+    bench.finish().await;
+    bench.say_as_a_person(thread, "two").await;
+    bench.started().await;
+    bench.finish().await;
+    let turns = bench.worker.used_after(0, 9).unwrap();
+    assert_eq!(turns.len(), 2);
+    assert_eq!(turns[0].choice.model, "m");
+    assert_eq!(turns[1].choice, next);
+}
+
+#[tokio::test]
+async fn session_reset_after_compaction_clears_context_window() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.fake.say(EventKind::context_used(ContextUsed {
+        tokens: 400,
+        window: Some(200_000),
+        model: Some("large".into()),
+    }));
+    bench
+        .until(|kind| matches!(kind, EventKind::ContextUsed(_)))
+        .await;
+    bench.fake.say(EventKind::Compacted);
+    bench.until(|kind| *kind == EventKind::Compacted).await;
+    let summary = bench.worker.summary(thread).unwrap();
+    assert_eq!(
+        summary.context,
+        Some(ContextUsed {
+            tokens: 0,
+            window: Some(200_000),
+            model: Some("large".into()),
+        })
+    );
+    let contexts = bench.times(thread, |kind| matches!(kind, EventKind::ContextUsed(_)));
+    bench
+        .fake
+        .durable(DurableOutput::Session("session-7".into()));
+    let summary = bench
+        .until(|kind| matches!(kind, EventKind::ContextUsed(_)))
+        .await;
+    assert_eq!(summary.context, Some(ContextUsed::default()));
+    assert_eq!(
+        bench.times(thread, |kind| matches!(kind, EventKind::ContextUsed(_))),
+        contexts + 1
+    );
 }
 
 #[tokio::test]

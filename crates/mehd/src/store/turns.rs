@@ -66,8 +66,40 @@ pub fn note(db: &Connection, thread: ThreadId, event: &Event) -> Result<()> {
         return Ok(());
     }
     let first = last_finished(db, thread)? + 1;
-    let events = between(db, thread, first, event.seq as i64)?;
+    let events = match between(db, thread, first, event.seq as i64) {
+        Ok(events) => events,
+        Err(StoreError::Json(error)) => {
+            tracing::warn!("exception.message" = %error, "left a damaged line out of a turn's outline");
+            readable_between(db, thread, first, event.seq as i64)?
+        }
+        Err(error) => return Err(error),
+    };
     keep(db, thread, events, lines)
+}
+
+fn readable_between(
+    db: &Connection,
+    thread: ThreadId,
+    first: i64,
+    last: i64,
+) -> Result<Vec<Event>> {
+    let mut query = db.prepare_cached(
+        "SELECT body FROM events WHERE thread = ?1 AND seq BETWEEN ?2 AND ?3
+         AND json_valid(body) ORDER BY seq",
+    )?;
+    let rows = query.query_map(params![thread.to_string(), first, last], |row| {
+        row.get::<_, String>(0)
+    })?;
+    let mut events = vec![];
+    for body in rows {
+        match serde_json::from_str::<Event>(&body?) {
+            Ok(event) => events.push(event),
+            Err(error) => {
+                tracing::warn!("exception.message" = %error, "left a line that can't be read out of a turn's outline");
+            }
+        }
+    }
+    Ok(events)
 }
 
 fn lines(outline: Vec<Event>) -> Vec<Line> {
@@ -418,7 +450,7 @@ fn between(db: &Connection, thread: ThreadId, first: i64, last: i64) -> Result<V
 fn said_from(db: &Connection, thread: ThreadId, first: i64, last: i64) -> Result<Vec<Event>> {
     let mut query = db.prepare_cached(
         "SELECT body FROM events WHERE thread = ?1 AND seq BETWEEN ?2 AND ?3
-         AND body ->> '$.kind' <> 'step' ORDER BY seq",
+         AND iif(json_valid(body), body ->> '$.kind' <> 'step', 0) ORDER BY seq",
     )?;
     let rows = query.query_map(params![thread.to_string(), first, last], |row| {
         row.get::<_, String>(0)
@@ -439,7 +471,8 @@ impl Store {
     pub fn has_taken_a_step(&self, thread: ThreadId) -> Result<bool> {
         let mut query = self.db.prepare_cached(
             "SELECT EXISTS (SELECT 1 FROM events WHERE thread = ?1 AND seq > ?2
-             AND body ->> '$.kind' = 'step' AND body ->> '$.id' <> ?3)",
+             AND iif(json_valid(body), body ->> '$.kind' = 'step'
+                 AND body ->> '$.id' <> ?3, 0))",
         )?;
         let since = last_finished(&self.db, thread)?;
         let asked = params![thread.to_string(), since, SETUP_STEP];

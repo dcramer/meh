@@ -7,8 +7,9 @@ use crate::{
 };
 use meh_daemon_common::formatting::format_sentence;
 use meh_proto::{
-    event::{CutOff, Event, EventKind, TurnEnd, Usage},
+    event::{CutOff, Event, EventKind, TurnEnd},
     thread::WaitsForYou,
+    usage_totals::UsageTotals,
 };
 
 type Stored<T> = std::result::Result<T, StoreError>;
@@ -187,9 +188,12 @@ impl Actor {
         {
             self.report(error);
             change.events.clear();
+            change.turn_choice = None;
             if let Some(local) = &mut change.local {
                 local.elicitation = self.local.elicitation;
                 local.native_form = self.local.native_form;
+                local.counted = self.local.counted.clone();
+                local.accounting = self.local.accounting.clone();
             }
             written = self.at_all_costs(|store| store.commit(thread, at_ms, &change));
         }
@@ -246,7 +250,9 @@ impl Actor {
         let mut local = self.next_local();
         local.hold.set(WaitsForYou::NoRoom);
         let mut change = self.clear_background_work(None);
-        change.events.push(failed(&error));
+        let (choice, usage) = self.settle_forced_usage(&mut local);
+        change.turn_choice = Some(choice);
+        change.events.push(failed(&error, usage));
         change.local = Some(local);
         self.happened(change);
         self.out_of_room = false;
@@ -372,17 +378,17 @@ impl Actor {
     }
 }
 
-pub(super) fn failed(error: &str) -> EventKind {
+pub(super) fn failed(error: &str, usage: UsageTotals) -> EventKind {
     EventKind::turn_finished(
         TurnEnd::Failed {
             error: format_sentence(error),
         },
-        Usage::default(),
+        usage,
     )
 }
 
-pub(super) fn stopped() -> EventKind {
-    EventKind::turn_finished(TurnEnd::Interrupted, Usage::default())
+pub(super) fn stopped(usage: UsageTotals) -> EventKind {
+    EventKind::turn_finished(TurnEnd::Interrupted, usage)
 }
 
 pub(super) fn didnt_get(name: &str, why: &str) -> EventKind {

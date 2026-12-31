@@ -47,7 +47,7 @@ use meh_proto::{
 };
 use meh_thread::{
     Approval, ClientCursor, Edits, GoalTurns, Hold, Interrupt, ItsPullRequest, Question,
-    RetryCounts, StaleReason, Withdraws,
+    RetryCounts, StaleReason, TurnAccounting, Withdraws,
 };
 use output::{Output, Printed, Stays, expiry::ExpiryState, migration, that_stayed};
 pub use output::{STEPS as OUTPUT_STEPS, migration::MadeSmall};
@@ -372,6 +372,8 @@ pub struct Local {
     pub starts_over: bool,
     #[serde(default)]
     pub counted: UsageTotals,
+    #[serde(default, skip_serializing_if = "TurnAccounting::is_empty")]
+    pub accounting: TurnAccounting,
     #[serde(default)]
     pub has_no_plans: bool,
     #[serde(default)]
@@ -448,6 +450,7 @@ pub struct Change {
     pub pull_requests: Vec<ItsPullRequest>,
     pub tool_calls: Vec<SavedToolCall>,
     pub says_when_blocked: bool,
+    pub turn_choice: Option<meh_proto::event::ModelChoice>,
 }
 
 impl Change {
@@ -457,6 +460,7 @@ impl Change {
             && self.local.is_none()
             && self.pull_requests.is_empty()
             && self.tool_calls.is_empty()
+            && self.turn_choice.is_none()
     }
 
     pub fn and(&mut self, next: Self) {
@@ -479,6 +483,7 @@ impl Change {
         self.pull_requests.extend(next.pull_requests);
         self.tool_calls.extend(next.tool_calls);
         self.says_when_blocked |= next.says_when_blocked;
+        self.turn_choice = next.turn_choice.or(self.turn_choice.take());
     }
 }
 
@@ -1267,10 +1272,12 @@ fn add(
     turns::note(db, thread, &event)?;
     artifacts::record_event(db, thread, &event)?;
     if is_counted && matches!(event.kind, EventKind::TurnFinished { .. }) {
+        let choice = change.turn_choice.as_ref().unwrap_or(&summary.choice);
         ledger::note(
             db,
             thread,
             summary,
+            choice,
             under_way,
             &event,
             change.says_when_blocked,

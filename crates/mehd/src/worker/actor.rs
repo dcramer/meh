@@ -1,3 +1,4 @@
+mod accounting;
 mod agent_events;
 pub(super) mod delivery;
 mod elicitation;
@@ -1339,8 +1340,13 @@ impl Actor {
         self.finish_unpacking().await;
         self.halt().await;
         let mut ends = self.clear_background_work(None);
-        ends.events
-            .extend(self.summary.as_stored().running.then(stopped));
+        if self.summary.as_stored().running {
+            let mut local = self.next_local();
+            let (choice, usage) = self.settle_forced_usage(&mut local);
+            ends.turn_choice = Some(choice);
+            ends.events.push(stopped(usage));
+            ends.local = Some(local);
+        }
         self.happened(ends);
         self.forget_secrets();
         let has_folder = !self.has_no_folder().await;
@@ -1426,16 +1432,18 @@ impl Actor {
                         self.agent_did(kind, form, counted);
                     }
                     DurableOutput::Session(session) => {
-                        let mut local = self.next_local();
-                        local.leave_session();
-                        local.session = Some(session.clone());
-                        self.process.set_session_id(session);
-                        self.process.counts_from(local.counted.clone());
-                        self.happened(Change {
-                            events: self.forgets_the_context().into_iter().collect(),
-                            local: Some(local),
-                            ..Change::default()
-                        });
+                        if self.next_local().session.as_deref() != Some(session.as_str()) {
+                            let mut local = self.next_local();
+                            local.leave_session();
+                            local.session = Some(session.clone());
+                            self.process.set_session_id(session);
+                            self.process.changed_session(local.counted.clone());
+                            self.happened(Change {
+                                events: self.forgets_the_context().into_iter().collect(),
+                                local: Some(local),
+                                ..Change::default()
+                            });
+                        }
                     }
                     DurableOutput::HasNoPlans(has_none) => {
                         let mut local = self.next_local();
@@ -1548,8 +1556,10 @@ impl Actor {
         }
         let mut local = self.next_local();
         local.hold.set(WaitsForYou::Failed);
+        let (choice, usage) = self.settle_forced_usage(&mut local);
         let mut change = requeue_handover_and_withdraw_history(&handover);
-        change.events.push(failed(&error.to_string()));
+        change.turn_choice = Some(choice);
+        change.events.push(failed(&error.to_string(), usage));
         change.local = Some(local);
         self.happened(change);
     }
@@ -1638,6 +1648,12 @@ impl Actor {
                 .map(Box::new);
         }
         let mut local = self.next_local();
+        if matches!(kind, EventKind::TurnStarted) && local.accounting.choice.is_none() {
+            local.accounting.begin(self.summary.choice.clone());
+        }
+        if let EventKind::Responded(response) = &kind {
+            local.accounting.observe(response);
+        }
         let mut change = Change::default();
         let changes_what_comes_next = matches!(
             kind,
@@ -1681,6 +1697,8 @@ impl Actor {
                 let goes_on = self.goes_on_after(end, &mut local, &mut change);
                 change.and(self.confirm_heard_handovers(&mut local));
                 change.and(self.mark_answers_heard());
+                let reported_choice = local.accounting.finish_reported(usage);
+                let turn_choice = reported_choice.unwrap_or_else(|| self.summary.choice.clone());
                 let synced = counted.is_some();
                 match counted {
                     Some(total) => local.counted = *total,
@@ -1709,6 +1727,7 @@ impl Actor {
                     && self.is_quiet_turn(is_wake_up);
                 change.events.extend(asked);
                 change.events.extend(stuck);
+                change.turn_choice = Some(turn_choice);
                 change.events.push(EventKind::TurnFinished {
                     end: end.clone(),
                     usage: usage.clone(),
@@ -1765,7 +1784,7 @@ impl Actor {
 
     fn forgets_the_context(&self) -> Option<EventKind> {
         let used = self.summary.context.as_ref();
-        let is_known = used.is_some_and(|used| used.tokens > 0);
+        let is_known = used.is_some_and(|used| used != &ContextUsed::default());
         is_known.then(|| EventKind::ContextUsed(ContextUsed::default()))
     }
 

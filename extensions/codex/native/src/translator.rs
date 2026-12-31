@@ -54,7 +54,7 @@ impl Tokens {
         }
     }
 
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "kept alongside the other token helpers")]
     fn and(self, more: Self) -> Self {
         Self {
             input: self.input.saturating_add(more.input),
@@ -422,18 +422,17 @@ impl Translator {
             ("thread/tokenUsage/updated", Some(helper)) => {
                 let helper = helper.clone();
                 let turn_id = params["turnId"].as_str().filter(|id| !id.is_empty());
-                if let Some(state) = self.helper_turns.get(&helper) {
-                    if let Some(turn_id) = turn_id {
-                        if state.finished_turns.contains(turn_id) {
-                            return vec![];
-                        }
-                        if state.active {
-                            if let Some(active_id) = state.id.as_deref() {
-                                if active_id != turn_id {
-                                    return vec![];
-                                }
-                            }
-                        }
+                if let Some(state) = self.helper_turns.get(&helper)
+                    && let Some(turn_id) = turn_id
+                {
+                    if state.finished_turns.contains(turn_id) {
+                        return vec![];
+                    }
+                    if state.active
+                        && let Some(active_id) = state.id.as_deref()
+                        && active_id != turn_id
+                    {
+                        return vec![];
                     }
                 }
                 let snapshot = TokenSnapshot::of(&params["tokenUsage"]);
@@ -520,12 +519,11 @@ impl Translator {
                 self.turn_completed(&params["turn"], now_ms)
             }
             ("model/rerouted", helper) => {
-                if helper.is_none() {
-                    if let Some(model) =
+                if helper.is_none()
+                    && let Some(model) =
                         params["toModel"].as_str().filter(|model| !model.is_empty())
-                    {
-                        self.rerouted_model = Some(model.to_owned());
-                    }
+                {
+                    self.rerouted_model = Some(model.to_owned());
                 }
                 vec![Output::Event(EventKind::blocked(rerouted(params)))]
             }

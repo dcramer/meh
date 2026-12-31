@@ -313,7 +313,7 @@ impl Actor {
     }
 
     async fn launch_and_send(&mut self, mut batch: DeliveryBatch, is_counted: bool) {
-        let before = self.next_local();
+        let mut before = self.next_local();
         let mut local = before.clone();
         let fresh = self.process.fresh();
         if let Some(fresh) = fresh {
@@ -337,6 +337,8 @@ impl Actor {
         batch.space_note = self.tell_of_space(&mut local, is_new);
         let handover = new_uuid();
         local.wakes += u32::from(is_counted);
+        let choice = self.summary.choice.clone();
+        local.accounting.begin(choice.clone());
         if !self.record_turn_handover(&mut local, &batch, so_far.is_some(), &handover) {
             if is_new {
                 self.process.leave();
@@ -344,7 +346,6 @@ impl Actor {
             return;
         }
         self.fetch_subthread_commits(&batch).await;
-        let choice = self.summary.choice.clone();
         let sent = loop {
             let mut content = match self.build_turn_content(&batch) {
                 Ok(content) => content,
@@ -404,8 +405,10 @@ impl Actor {
         if is_new {
             self.process.leave();
         }
+        let (choice, usage) = self.settle_forced_usage(&mut before);
         let mut change = Change {
             local: Some(before),
+            turn_choice: Some(choice),
             ..Change::default()
         };
         let refused = batch.primary.first();
@@ -421,7 +424,7 @@ impl Actor {
         let local = change.local.as_ref();
         let stuck = local.and_then(|local| self.fails_its_goal(local));
         change.events.extend(stuck);
-        change.events.push(failed(&error.to_string()));
+        change.events.push(failed(&error.to_string(), usage));
         self.happened(change);
     }
 
@@ -492,9 +495,11 @@ impl Actor {
     pub(super) fn fail_turn_start(&mut self, error: &str) {
         let mut local = self.next_local();
         local.hold.set(WaitsForYou::Failed);
+        let (choice, usage) = self.settle_forced_usage(&mut local);
         self.happened(Change {
-            events: vec![failed(error)],
+            events: vec![failed(error, usage)],
             local: Some(local),
+            turn_choice: Some(choice),
             ..Change::default()
         });
     }

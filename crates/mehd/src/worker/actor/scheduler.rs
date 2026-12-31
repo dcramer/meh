@@ -47,7 +47,14 @@ impl Actor {
             NextStep::Interrupt => self.interrupts_its_turn().await,
             NextStep::EndTurn => {
                 self.release_slot().await;
-                self.record(stopped());
+                let mut local = self.next_local();
+                let (choice, usage) = self.settle_forced_usage(&mut local);
+                self.happened(crate::store::Change {
+                    events: vec![stopped(usage)],
+                    local: Some(local),
+                    turn_choice: Some(choice),
+                    ..Default::default()
+                });
             }
             NextStep::Hold { why, items } => {
                 self.hold(why, &these(items));
