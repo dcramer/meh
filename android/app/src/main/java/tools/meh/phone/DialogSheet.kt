@@ -99,7 +99,7 @@ internal fun DialogButton(
     val look = LocalLook.current
     val (ground, ink) = when (weight) {
         DialogWeight.Main -> look.text to look.ink
-        DialogWeight.Danger -> look.failed to look.ink
+        DialogWeight.Danger -> look.danger to look.onDanger
         DialogWeight.SubtleDanger -> look.failed.copy(alpha = 0.11f) to look.failed
         DialogWeight.Plain -> look.raise2 to look.text
         DialogWeight.Quiet -> look.pop to look.quiet

@@ -120,7 +120,7 @@ fun PanelButton(
     val icon = button.str("icon")
     if (icon.isNotEmpty()) return IconButton(icon, button.str("label"), action = press)
     val bg = when {
-        danger && primary -> look.failed
+        danger && primary -> look.danger
         danger && quiet -> androidx.compose.ui.graphics.Color.Transparent
         danger -> look.failed.copy(alpha = 0.11f)
         primary -> look.text
@@ -128,7 +128,7 @@ fun PanelButton(
         else -> look.raise2
     }
     val fg = when {
-        danger && primary -> look.ink
+        danger && primary -> look.onDanger
         danger -> look.failed
         primary -> look.ink
         quiet -> look.quiet

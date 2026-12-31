@@ -6,7 +6,7 @@ enum DialogWeight {
     func ground(_ look: Look) -> Color {
         switch self {
         case .main: look.text
-        case .danger: look.failed
+        case .danger: look.danger
         case .subtleDanger: look.failed.opacity(0.11)
         case .plain: look.raise2
         case .quiet, .quietDanger: .clear
@@ -16,7 +16,7 @@ enum DialogWeight {
     func ink(_ look: Look) -> Color {
         switch self {
         case .main: look.ink
-        case .danger: look.ink
+        case .danger: look.onDanger
         case .subtleDanger, .quietDanger: look.failed
         case .plain: look.text
         case .quiet: look.quiet

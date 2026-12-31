@@ -53,6 +53,8 @@ colours!(
     needs_you,
     news,
     failed,
+    danger,
+    on_danger,
     added,
     removed,
     open,
@@ -293,6 +295,8 @@ impl ThemePalette {
             words.readable(WORDS, &[row(colour)])
         };
         let (news, failed) = (says(palette.cyan), says(palette.red));
+        let on_danger = Colour(0xffffff);
+        let danger = palette.red.readable(WORDS, &[on_danger]);
         let (added, removed) = (counts(palette.green), counts(palette.red));
         let (added_row, removed_row) = (row(added), row(removed));
         let diff_grounds = [ink, panel, added_row, removed_row];
@@ -368,6 +372,8 @@ impl ThemePalette {
                 needs_you: mark(palette.yellow),
                 news,
                 failed,
+                danger,
+                on_danger,
                 added,
                 removed,
                 open,

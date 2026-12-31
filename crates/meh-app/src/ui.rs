@@ -744,8 +744,8 @@ pub fn button_on(
         Weight::Danger => base
             .ring_outside(look)
             .px(px(BUTTON_SIDES + BUTTON_EDGE))
-            .bg(look.failed)
-            .text_color(look.ink)
+            .bg(look.danger)
+            .text_color(look.on_danger)
             .font_weight(FontWeight::SEMIBOLD)
             .hover(|style| style.opacity(0.9)),
         Weight::SubtleDanger => {
@@ -1348,7 +1348,8 @@ pub fn stop_mark(colour: Rgba) -> Div {
 pub fn working(is: bool, on: Weight, cx: &App) -> Option<AnyElement> {
     let look = look(cx);
     let colour = match on {
-        Weight::Main | Weight::Danger => look.ink,
+        Weight::Main => look.ink,
+        Weight::Danger => look.on_danger,
         Weight::SubtleDanger => look.failed,
         Weight::Plain | Weight::Quiet => look.text,
     };

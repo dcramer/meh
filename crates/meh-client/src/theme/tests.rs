@@ -163,6 +163,20 @@ fn what_a_colour_means_can_be_seen_and_told_from_the_others() {
 }
 
 #[test]
+fn a_button_that_destroys_is_light_on_red_and_stands_out() {
+    for (name, ThemePalette { colours: its, .. }) in all() {
+        let (fill, words) = (its.danger, its.on_danger);
+        let found = words.contrast(fill);
+        assert!(found >= 4.5, "{name}: {words} on {fill} is {found}");
+        assert!(
+            fill.apart(its.pop) >= 0.15,
+            "{name}: {fill} fades into {}",
+            its.pop
+        );
+    }
+}
+
+#[test]
 fn a_toast_can_be_read() {
     for (name, look) in all() {
         let its = look.other_way_round();
