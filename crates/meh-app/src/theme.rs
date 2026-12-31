@@ -1,8 +1,11 @@
 use crate::mascot_renderer::Sky;
-use gpui_kit::{component::Theme as Component, *};
+use gpui_kit::{
+    component::{Theme as Component, input::CursorBlink},
+    *,
+};
 use meh_client::theme::{self, Colour, Colours, Engraved, Syntax, Theme};
 use meh_proto::pr::display::Tone;
-use std::ops::Deref;
+use std::{ops::Deref, time::Duration};
 
 #[derive(Clone, Copy)]
 pub struct AppTheme {
@@ -24,6 +27,9 @@ impl Deref for AppTheme {
         &self.colours
     }
 }
+
+const CARET_BLINKS_EVERY: Duration = Duration::from_millis(500);
+const CARET_RESTS_AFTER: Duration = Duration::from_secs(10);
 
 pub const SANS: &str = "Geist";
 pub const MONO: &str = "Geist Mono";
@@ -148,6 +154,8 @@ pub fn apply(theme: Theme, cx: &mut App) {
         theme.radius = px(6.);
         theme.radius_lg = px(10.);
         theme.focus_ring = false;
+        theme.cursor_blink =
+            CursorBlink::blinking(CARET_BLINKS_EVERY).with_idle_timeout(CARET_RESTS_AFTER);
         let colors = &mut theme.colors;
         colors.background = look.ink.into();
         colors.foreground = look.text.into();
