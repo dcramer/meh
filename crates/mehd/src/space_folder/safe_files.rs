@@ -62,6 +62,17 @@ impl Read {
     }
 }
 
+fn unfinished_name() -> String {
+    format!(".{:016x}.new", rand::random::<u64>())
+}
+
+pub fn is_unfinished(name: &str) -> bool {
+    let random = name
+        .strip_prefix('.')
+        .and_then(|its| its.strip_suffix(".new"));
+    random.is_some_and(|its| its.len() == 16 && its.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
+
 fn mode(bits: u32) -> Mode {
     Mode::from_raw_mode(bits as RawMode)
 }
@@ -212,6 +223,13 @@ impl Folder {
         }
     }
 
+    pub fn move_folder(&self, name: &str, to: &Self, new_name: &str) -> Result<()> {
+        self.folder(name)?;
+        renameat(&self.0, name, &to.0, new_name).map_err(|error| refused(name, error))?;
+        fsync(&to.0).map_err(io::Error::from)?;
+        Ok(fsync(&self.0).map_err(io::Error::from)?)
+    }
+
     pub fn replace_file(&self, name: &str, bytes: &[u8], bits: u32) -> Result<()> {
         let stat = self.stat(name)?;
         if stat.is_some_and(|stat| type_of(&stat) != FileType::RegularFile) {
@@ -221,7 +239,7 @@ impl Folder {
     }
 
     pub fn replace(&self, name: &str, bytes: &[u8], bits: u32) -> Result<()> {
-        let new_name = format!(".{:016x}.new", rand::random::<u64>());
+        let new_name = unfinished_name();
         let written = self.write_new(&new_name, bytes, bits);
         let replaced = written.and_then(|()| {
             let renamed = renameat(&self.0, &new_name, &self.0, name);

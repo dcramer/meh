@@ -257,6 +257,27 @@ async fn meh_artifacts_mcp_server_creates_edits_reads_mutates_and_manages_end_to
         "explicit icon: null must clear the icon across the worker RPC boundary: {cleared_icon_json}"
     );
 
+    std::fs::write(editable_path.join("styles.css"), "body { color: red; }").unwrap();
+    let edit = |version: u64| {
+        call(
+            "artifact_edit",
+            json!({
+                "id": id,
+                "expected_version": version,
+                "edits": [{"old": "Slow Queries", "new": "Slowest Queries"}]
+            }),
+        )
+    };
+    let before = cleared_icon_json["latest_version"].as_u64().unwrap();
+    let refused = edit(before).await;
+    let why = refused["content"][0]["text"].as_str().unwrap();
+    assert!(why.contains("version conflict"), "{refused}");
+    let edited = edit(before + 1).await;
+    assert_eq!(edited["isError"], false, "{edited}");
+    let in_folder = |name: &str| std::fs::read_to_string(editable_path.join(name)).unwrap();
+    assert!(in_folder("index.html").contains("Slowest Queries"));
+    assert_eq!(in_folder("styles.css"), "body { color: red; }");
+
     let workdir = local_device.worker().habitat(thread).unwrap().work_dir();
     let folder = workdir.join("my-artifact");
     std::fs::create_dir_all(folder.join("src")).unwrap();

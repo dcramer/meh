@@ -2,7 +2,7 @@ use super::*;
 use meh_proto::artifact::{FileEdit, StateOp};
 use meh_testing::TestDir;
 use serde_json::json;
-use std::fs;
+use std::{fs, os::unix::fs::PermissionsExt as _};
 
 fn sample_create_req(thread: ThreadId, html: &str) -> CreateArtifactRequest {
     CreateArtifactRequest {
@@ -315,4 +315,259 @@ fn read_editable_bundle_rejects_oversized_file_upfront() {
         err.contains("exceeds") || err.contains("limit") || err.contains("too big"),
         "unexpected error: {err}"
     );
+}
+
+struct Kept {
+    dir: TestDir,
+    store: WorkerArtifactStore,
+    owner: ThreadId,
+    artifact: ArtifactId,
+}
+
+impl Kept {
+    fn new() -> Self {
+        let dir = TestDir::new();
+        let home = Home(dir.as_path().to_path_buf());
+        let owner = ThreadId::made_at(31);
+        let store = WorkerArtifactStore::open(home, DeviceId::made_at(4)).unwrap();
+        let location = ArtifactLocation { owner, space: None };
+        let create = sample_create_req(owner, "<h1>v1</h1>");
+        let (created, _) = store.create(location, false, &create, 1000).unwrap();
+        let artifact = created.reply.summary.id;
+        Self {
+            dir,
+            store,
+            owner,
+            artifact,
+        }
+    }
+
+    fn home(&self) -> Home {
+        Home(self.dir.as_path().to_path_buf())
+    }
+
+    fn folder_of(&self, owner: ThreadId) -> PathBuf {
+        self.home().thread_artifact_dir(owner, self.artifact)
+    }
+
+    fn index_html(&self) -> PathBuf {
+        self.folder_of(self.owner).join(INDEX_HTML)
+    }
+
+    fn restarts(&mut self) {
+        self.store = WorkerArtifactStore::open(self.home(), DeviceId::made_at(4)).unwrap();
+    }
+
+    fn by_hand(&self, change: &str) {
+        by_hand(&self.home(), change);
+    }
+
+    fn version(&self) -> u64 {
+        self.store.artifact_summaries()[&self.artifact].latest_version
+    }
+
+    fn saves(&self) -> Result<Option<WorkerArtifactEvent>, RpcError> {
+        self.store.save_folder(self.artifact, None, 1500)
+    }
+
+    fn moves_to(&self, to: ThreadId) -> Result<WorkerArtifactManaged, RpcError> {
+        let summary = &self.store.artifact_summaries()[&self.artifact];
+        let action = ManageArtifactAction::Move {
+            thread: to,
+            expected_generation: summary.ownership_generation,
+        };
+        let target = MoveArtifactTarget {
+            owner: to,
+            space: None,
+            target_sandboxed: false,
+            allow_archived: true,
+        };
+        let moved = self
+            .store
+            .manage(self.artifact, &action, None, false, Some(target), 2000);
+        moved.map(|(managed, _)| managed)
+    }
+}
+
+#[test]
+fn a_move_takes_the_folder_along_with_what_isnt_saved_in_it() {
+    let kept = Kept::new();
+    let to = ThreadId::made_at(32);
+    kept.by_hand("UPDATE artifacts SET sandbox_tainted = 1");
+    fs::write(kept.index_html(), "<h1>by hand</h1>").unwrap();
+    assert!(kept.saves().is_err());
+
+    let in_the_way = kept.home().thread_artifacts().join(to.to_string());
+    fs::write(&in_the_way, "theirs").unwrap();
+    let refused = kept.moves_to(to).unwrap_err().to_string();
+    assert!(refused.contains("couldn't move its folder"), "{refused}");
+    assert_eq!(fs::read_to_string(&in_the_way).unwrap(), "theirs");
+    assert!(kept.index_html().exists());
+
+    fs::remove_file(&in_the_way).unwrap();
+    assert_eq!(kept.moves_to(to).unwrap().summary.owner, to);
+    let new = kept.folder_of(to).join(INDEX_HTML);
+    assert_eq!(fs::read_to_string(&new).unwrap(), "<h1>by hand</h1>");
+    assert!(!kept.folder_of(kept.owner).exists());
+
+    fs::remove_dir_all(kept.folder_of(to)).unwrap();
+    kept.moves_to(kept.owner).unwrap();
+    let back = fs::read_to_string(kept.index_html()).unwrap();
+    assert_eq!(back, "<h1>v1</h1>");
+}
+
+#[test]
+fn a_folder_that_cant_be_saved_says_so_and_stays() {
+    let kept = Kept::new();
+    fs::write(kept.index_html(), "<h1>by hand</h1>").unwrap();
+    let link = kept.folder_of(kept.owner).join("link");
+    std::os::unix::fs::symlink("index.html", &link).unwrap();
+    let refused = kept.saves().unwrap_err().to_string();
+    assert!(refused.contains("symlinks"), "{refused}");
+    let html = fs::read_to_string(kept.index_html()).unwrap();
+    assert_eq!(html, "<h1>by hand</h1>");
+    fs::remove_file(link).unwrap();
+    assert!(kept.saves().unwrap().is_some());
+}
+
+fn by_hand(home: &Home, change: &str) {
+    let db = Connection::open(home.worker_artifacts_db()).unwrap();
+    db.execute_batch(change).unwrap();
+}
+
+#[test]
+fn a_restart_before_the_folder_was_written_doesnt_undo_the_new_version() {
+    let mut kept = Kept::new();
+    fs::write(kept.index_html(), "<h1>v2</h1>").unwrap();
+    assert!(kept.saves().unwrap().is_some());
+
+    fs::write(kept.index_html(), "<h1>v1</h1>").unwrap();
+    kept.by_hand("UPDATE artifacts SET folder_version = 1");
+    kept.restarts();
+    let html = fs::read_to_string(kept.index_html()).unwrap();
+    assert_eq!(html, "<h1>v2</h1>");
+    assert!(kept.saves().unwrap().is_none());
+    assert_eq!(kept.version(), 2);
+
+    kept.by_hand("UPDATE artifacts SET folder_version = 1");
+    fs::write(kept.index_html(), "<h1>while it was off</h1>").unwrap();
+    kept.restarts();
+    let html = fs::read_to_string(kept.index_html()).unwrap();
+    assert_eq!(html, "<h1>while it was off</h1>");
+    assert_eq!(kept.version(), 3);
+    assert!(kept.saves().unwrap().is_none());
+}
+
+#[test]
+fn a_stop_while_a_file_was_written_doesnt_bring_back_the_old_version() {
+    let mut kept = Kept::new();
+    fs::write(kept.index_html(), "<h1>v2</h1>").unwrap();
+    assert!(kept.saves().unwrap().is_some());
+
+    fs::write(kept.index_html(), "<h1>v1</h1>").unwrap();
+    let half = kept.folder_of(kept.owner).join(".0123456789abcdef.new");
+    fs::write(&half, "<h1>v").unwrap();
+    kept.by_hand("UPDATE artifacts SET folder_version = 1");
+    kept.restarts();
+    let html = fs::read_to_string(kept.index_html()).unwrap();
+    assert_eq!(html, "<h1>v2</h1>");
+    assert_eq!(kept.version(), 2);
+    assert!(!half.exists());
+}
+
+#[test]
+fn a_folder_that_cant_be_written_isnt_taken_for_the_newest_version() {
+    let kept = Kept::new();
+    let folder = kept.folder_of(kept.owner);
+    fs::write(folder.join("old.js"), "old").unwrap();
+    assert!(kept.saves().unwrap().is_some());
+    fs::remove_file(folder.join("old.js")).unwrap();
+    assert!(kept.saves().unwrap().is_some());
+
+    fs::write(folder.join("old.js"), "old").unwrap();
+    kept.by_hand("UPDATE artifacts SET folder_version = 2");
+    let allow = |bits| fs::set_permissions(&folder, fs::Permissions::from_mode(bits)).unwrap();
+    allow(0o500);
+    let refused = kept.saves().unwrap_err().to_string();
+    allow(0o700);
+    assert!(refused.contains("can't be written"), "{refused}");
+    assert!(kept.saves().unwrap().is_none());
+    assert!(!folder.join("old.js").exists());
+    assert_eq!(kept.version(), 3);
+}
+
+#[test]
+fn a_move_that_stopped_halfway_keeps_what_isnt_saved_in_the_folder() {
+    let kept = Kept::new();
+    let to = ThreadId::made_at(32);
+    kept.by_hand("UPDATE artifacts SET sandbox_tainted = 1");
+    fs::write(kept.index_html(), "<h1>by hand</h1>").unwrap();
+    let new = kept.folder_of(to);
+    fs::create_dir_all(new.parent().unwrap()).unwrap();
+    fs::rename(kept.folder_of(kept.owner), &new).unwrap();
+    kept.moves_to(to).unwrap();
+    let html = fs::read_to_string(new.join(INDEX_HTML)).unwrap();
+    assert_eq!(html, "<h1>by hand</h1>");
+}
+
+#[test]
+fn a_file_can_become_a_folder_and_a_folder_a_file() {
+    let kept = Kept::new();
+    let lib = kept.folder_of(kept.owner).join("lib");
+    let edits = |put: &str, delete: &str| {
+        let req = EditArtifactRequest {
+            thread: kept.owner,
+            artifact: kept.artifact,
+            expected_version: kept.version(),
+            expected_state_rev: None,
+            file: None,
+            edits: Vec::new(),
+            put_files: BTreeMap::from([(put.to_owned(), Bytes(b"x".to_vec()))]),
+            delete_files: vec![delete.to_owned()],
+            replace_files: false,
+            from_folder: false,
+            note: None,
+            next_state_schema_version: None,
+            state_ops: Vec::new(),
+            save_checkpoint: false,
+        };
+        kept.store.edit(false, &req, 1500).unwrap();
+        assert!(kept.saves().unwrap().is_none());
+    };
+    edits("lib", "none");
+    assert!(lib.is_file());
+    edits("lib/index.js", "lib");
+    assert!(lib.join("index.js").is_file());
+    edits("lib", "lib/index.js");
+    assert!(lib.is_file());
+}
+
+#[test]
+fn what_changed_in_a_folder_before_an_update_is_still_saved_after_it() {
+    let mut kept = Kept::new();
+    kept.by_hand(
+        "ALTER TABLE artifacts DROP COLUMN folder_version;
+         PRAGMA user_version = 1;",
+    );
+    fs::write(kept.index_html(), "<h1>by hand</h1>").unwrap();
+    kept.restarts();
+    let html = fs::read_to_string(kept.index_html()).unwrap();
+    assert_eq!(html, "<h1>by hand</h1>");
+    assert!(kept.saves().unwrap().is_some());
+}
+
+#[test]
+fn an_artifact_is_only_deleted_together_with_its_folder() {
+    let kept = Kept::new();
+    let folder = kept.home().thread_artifacts().join(kept.owner.to_string());
+    let aside = kept.dir.join("aside");
+    fs::rename(&folder, &aside).unwrap();
+    std::os::unix::fs::symlink(&aside, &folder).unwrap();
+    assert!(kept.store.delete(kept.artifact).is_err());
+    assert!(kept.store.artifact_ids().contains(&kept.artifact));
+
+    fs::remove_file(&folder).unwrap();
+    fs::rename(&aside, &folder).unwrap();
+    assert!(kept.store.delete(kept.artifact).unwrap().is_some());
+    assert!(!folder.exists());
 }

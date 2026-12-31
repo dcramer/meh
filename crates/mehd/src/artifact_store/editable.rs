@@ -1,6 +1,9 @@
 use super::blobs::BlobStore;
-use crate::space_folder::safe_files::Folder;
-use meh_daemon_common::{files::ONLY_YOU, home::Home};
+use crate::space_folder::{
+    SpaceFolderError,
+    safe_files::{Folder, is_unfinished},
+};
+use meh_daemon_common::{files::ONLY_YOU, formatting::error_string, home::Home};
 use meh_proto::{
     artifact::{ArtifactManifest, MAX_BUNDLE_BYTES, MAX_FILES_PER_VERSION, validate_rel_path},
     id::{ArtifactId, SpaceId, ThreadId},
@@ -25,6 +28,10 @@ pub struct EditableTarget {
 }
 
 impl EditableTarget {
+    pub fn is_same_folder(&self, other: &Self) -> bool {
+        self.rel_segments() == other.rel_segments()
+    }
+
     fn rel_segments(&self) -> Vec<String> {
         match self.space {
             Some(space_id) => vec![
@@ -101,8 +108,12 @@ pub fn materialize_bundle(
     blobs: &BlobStore,
 ) -> Result<(), String> {
     let root = open_or_create_target(home, target)?;
-
     let mut wanted_files: BTreeSet<String> = BTreeSet::new();
+    for rel_path in manifest.keys() {
+        wanted_files.insert(validate_rel_path(rel_path)?);
+    }
+    prune_extra_entries(&root, "", &wanted_files, 0)?;
+
     for (rel_path, meta) in manifest {
         let clean = validate_rel_path(rel_path)?;
         let bytes = blobs
@@ -130,10 +141,7 @@ pub fn materialize_bundle(
                 .replace_file(file_name, &bytes, WRITABLE_FILE)
                 .map_err(|e| format!("couldn't write artifact file {clean}: {e}"))?;
         }
-        wanted_files.insert(clean);
     }
-
-    prune_extra_entries(&root, "", &wanted_files, 0)?;
     Ok(())
 }
 
@@ -149,6 +157,7 @@ fn prune_extra_entries(
     let entries = folder
         .list_raw()
         .map_err(|e| format!("couldn't list artifact folder: {e}"))?;
+    let not_removed = |e| format!("couldn't clear the artifact folder: {e}");
     let mut has_kept = false;
     for (name, ftype) in entries {
         let rel = if prefix.is_empty() {
@@ -161,7 +170,7 @@ fn prune_extra_entries(
                 if wanted_files.contains(&rel) {
                     has_kept = true;
                 } else {
-                    let _ = folder.remove(&name);
+                    folder.remove(&name).map_err(not_removed)?;
                 }
             }
             FileType::Directory => {
@@ -170,17 +179,17 @@ fn prune_extra_entries(
                     .iter()
                     .any(|wanted| wanted.starts_with(&prefix_slash));
                 if !has_wanted_descendant {
-                    let _ = folder.remove(&name);
+                    folder.remove(&name).map_err(not_removed)?;
                 } else if let Ok(child) = folder.folder(&name) {
                     if prune_extra_entries(&child, &rel, wanted_files, depth + 1)? {
                         has_kept = true;
                     } else {
-                        let _ = folder.remove(&name);
+                        folder.remove(&name).map_err(not_removed)?;
                     }
                 }
             }
             _ => {
-                let _ = folder.remove(&name);
+                folder.remove(&name).map_err(not_removed)?;
             }
         }
     }
@@ -191,8 +200,17 @@ pub fn read_editable_bundle(
     home: &Home,
     target: EditableTarget,
 ) -> Result<BTreeMap<String, Vec<u8>>, String> {
-    let root = open_existing_target(home, target)?
-        .ok_or_else(|| "artifact folder is missing on disk".to_owned())?;
+    read_existing_bundle(home, target)?
+        .ok_or_else(|| "artifact folder is missing or empty".to_owned())
+}
+
+pub fn read_existing_bundle(
+    home: &Home,
+    target: EditableTarget,
+) -> Result<Option<BTreeMap<String, Vec<u8>>>, String> {
+    let Some(root) = open_existing_target(home, target)? else {
+        return Ok(None);
+    };
     let mut files = BTreeMap::new();
     let mut total_bytes = 0usize;
     let mut seen_entries = 0usize;
@@ -204,10 +222,7 @@ pub fn read_editable_bundle(
         &mut total_bytes,
         &mut files,
     )?;
-    if files.is_empty() {
-        return Err("artifact folder is empty".to_owned());
-    }
-    Ok(files)
+    Ok((!files.is_empty()).then_some(files))
 }
 
 fn walk_bundle_dir(
@@ -227,6 +242,9 @@ fn walk_bundle_dir(
         .list_raw()
         .map_err(|e| format!("couldn't read artifact folder: {e}"))?;
     for (name, ftype) in entries {
+        if is_unfinished(&name) {
+            continue;
+        }
         *seen_entries += 1;
         if *seen_entries > MAX_WALK_ENTRIES {
             return Err("artifact folder has too many entries".to_owned());
@@ -272,41 +290,60 @@ fn walk_bundle_dir(
     Ok(())
 }
 
-pub fn remove_editable_dir(home: &Home, target: EditableTarget) {
-    let segs = target.rel_segments();
-    let Some((leaf, ancestors)) = segs.split_last() else {
-        return;
+fn open_parent(
+    home: &Home,
+    target: EditableTarget,
+) -> Result<Option<(Folder, String)>, SpaceFolderError> {
+    let mut segs = target.rel_segments();
+    let leaf = segs.pop().unwrap_or_default();
+    let Some(mut current) = Folder::open(&home.0)? else {
+        return Ok(None);
     };
-    let Ok(Some(mut current)) = open_home_root(home, false) else {
-        return;
-    };
-    let mut stack: Vec<(Folder, String)> = Vec::new();
-    for seg in ancestors {
-        let Ok(next) = current.folder(seg) else {
-            return;
-        };
-        stack.push((current, seg.clone()));
-        current = next;
+    for seg in &segs {
+        if !current.has(seg)? {
+            return Ok(None);
+        }
+        current = current.folder(seg)?;
     }
-    let _ = current.remove(leaf);
-    if current.list_raw().is_ok_and(|entries| entries.is_empty())
-        && let Some((grandparent, parent_name)) = stack.pop()
-    {
-        let _ = grandparent.remove(&parent_name);
-    }
+    Ok(Some((current, leaf)))
 }
 
-pub fn relocate_editable_dir(
-    home: &Home,
-    old_target: EditableTarget,
-    new_target: EditableTarget,
-    manifest: &ArtifactManifest,
-    blobs: &BlobStore,
-) -> Result<(), String> {
-    if old_target == new_target {
+pub fn remove_editable_dir(home: &Home, target: EditableTarget) -> Result<(), SpaceFolderError> {
+    let Some((parent, leaf)) = open_parent(home, target)? else {
         return Ok(());
-    }
-    materialize_bundle(home, new_target, manifest, blobs)?;
-    remove_editable_dir(home, old_target);
+    };
+    parent.remove(&leaf)?;
+    remove_empty_parent(home, target);
     Ok(())
+}
+
+pub fn move_editable_dir(
+    home: &Home,
+    from: EditableTarget,
+    to: EditableTarget,
+) -> Result<bool, String> {
+    let has_folder = |target| open_existing_target(home, target).map(|its| its.is_some());
+    if !has_folder(from)? {
+        return has_folder(to);
+    }
+    let (old_parent, old_name) = open_parent(home, from)
+        .map_err(error_string)?
+        .ok_or("the folder is gone")?;
+    open_or_create_target(home, to)?;
+    let (new_parent, new_name) = open_parent(home, to)
+        .map_err(error_string)?
+        .ok_or("the new folder is gone")?;
+    new_parent.remove(&new_name).map_err(error_string)?;
+    old_parent
+        .move_folder(&old_name, &new_parent, &new_name)
+        .map_err(error_string)?;
+    remove_empty_parent(home, from);
+    Ok(true)
+}
+
+fn remove_empty_parent(home: &Home, target: EditableTarget) {
+    let folder = editable_dir(home, target.owner, target.space, target.artifact);
+    if let Some(parent) = folder.parent() {
+        let _ = std::fs::remove_dir(parent);
+    }
 }

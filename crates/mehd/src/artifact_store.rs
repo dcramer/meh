@@ -100,7 +100,15 @@ CREATE TABLE artifact_receipts (
 ) STRICT, WITHOUT ROWID;
 ";
 
-const STEPS: [Step; 1] = [Step::Sql(SCHEMA_V1)];
+const FOLDER_VERSION: &str = "
+ALTER TABLE artifacts ADD COLUMN folder_version INTEGER NOT NULL DEFAULT 0;
+UPDATE artifacts SET folder_version = latest_version;
+";
+
+const UNSAVED_FOLDER: &str =
+    "its folder has changes that only an agent's edit with from_folder saves";
+
+const STEPS: [Step; 2] = [Step::Sql(SCHEMA_V1), Step::Sql(FOLDER_VERSION)];
 
 #[derive(Debug, Serialize, Deserialize)]
 struct AppliedReceipt {
@@ -116,6 +124,7 @@ struct Inner {
 #[derive(Clone)]
 pub struct WorkerArtifactStore {
     inner: Arc<BlockingMutex<Inner>>,
+    folders: Arc<BlockingMutex<()>>,
     blobs: BlobStore,
     home: Home,
     own_device: DeviceId,
@@ -188,13 +197,75 @@ impl WorkerArtifactStore {
         };
 
         let blobs = BlobStore::new(home.worker_artifacts_blobs());
-        Ok(Self {
+        let store = Self {
             inner: Arc::new(BlockingMutex::new(Inner { db, last_seq: 0 })),
+            folders: Arc::new(BlockingMutex::new(())),
             blobs,
             home,
             own_device,
             generation,
-        })
+        };
+        store.finish_folders();
+        Ok(store)
+    }
+
+    fn finish_folders(&self) {
+        let unfinished: Vec<ArtifactId> = {
+            let guard = self.inner.lock();
+            let query = "SELECT id FROM artifacts WHERE folder_version != latest_version";
+            let Ok(mut stmt) = guard.db.prepare(query) else {
+                return;
+            };
+            let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(0)) else {
+                return;
+            };
+            rows.filter_map(|id| id.ok()?.parse().ok()).collect()
+        };
+        for artifact in unfinished {
+            if let Err(err) = self.save_folder(artifact, None, crate::now_ms()) {
+                tracing::warn!(%artifact, %err, "couldn't finish an artifact's folder");
+            }
+        }
+    }
+
+    pub fn finish_folder(
+        &self,
+        artifact: ArtifactId,
+        now_ms: u64,
+    ) -> Result<Option<WorkerArtifactEvent>, RpcError> {
+        let latest = {
+            let guard = self.inner.lock();
+            let (summary, _) = load_summary_row(&guard.db, self.own_device, artifact)?;
+            (summary.latest_version, folder_version(&guard.db, artifact)?)
+        };
+        match latest {
+            (latest, in_folder) if latest == in_folder => Ok(None),
+            _ => self.save_folder(artifact, None, now_ms),
+        }
+    }
+
+    fn note_folder_version(&self, artifact: ArtifactId, version: u64) -> Result<(), RpcError> {
+        let guard = self.inner.lock();
+        let noted = guard.db.execute(
+            "UPDATE artifacts SET folder_version = ?2 WHERE id = ?1",
+            params![artifact.to_string(), version.cast_signed()],
+        );
+        noted.map(drop).map_err(sql_err)
+    }
+
+    fn write_folder(
+        &self,
+        folder: editable::EditableTarget,
+        manifest: &ArtifactManifest,
+        version: u64,
+    ) -> Result<(), RpcError> {
+        let artifact = folder.artifact;
+        editable::materialize_bundle(&self.home, folder, manifest, &self.blobs)
+            .map_err(|why| bad(format!("its folder can't be written: {why}")))
+            .and_then(|()| self.note_folder_version(artifact, version))
+            .inspect_err(|err| {
+                tracing::warn!(%artifact, %err, "couldn't write an artifact's folder");
+            })
     }
 
     pub fn generation(&self) -> u64 {
@@ -282,6 +353,7 @@ impl WorkerArtifactStore {
         }
         let name = normalize_name(&req.name).map_err(bad)?;
         let icon = normalize_icon(req.icon.as_deref()).map_err(bad)?;
+        let _folders = self.folders.lock();
         let _gc = self.blobs.hold_gc();
         let manifest = validate_and_store_files(&self.blobs, req.kind, &req.files)?;
         let initial_state = req
@@ -391,9 +463,7 @@ impl WorkerArtifactStore {
             space: location.space,
             artifact: artifact_id,
         };
-        if let Err(err) = editable::materialize_bundle(&self.home, target, &manifest, &self.blobs) {
-            tracing::warn!(%artifact_id, %err, "failed to materialize editable artifact folder");
-        }
+        let _ = self.write_folder(target, &manifest, 1);
 
         let summary = ArtifactSummary {
             id: artifact_id,
@@ -436,6 +506,16 @@ impl WorkerArtifactStore {
     }
 
     pub fn edit(
+        &self,
+        caller_sandboxed: bool,
+        req: &EditArtifactRequest,
+        now_ms: u64,
+    ) -> Result<(WorkerArtifactEdited, Option<WorkerArtifactEvent>), RpcError> {
+        let _folders = self.folders.lock();
+        self.edit_alone(caller_sandboxed, req, now_ms)
+    }
+
+    fn edit_alone(
         &self,
         caller_sandboxed: bool,
         req: &EditArtifactRequest,
@@ -694,11 +774,7 @@ impl WorkerArtifactStore {
         let seq = inner.last_seq;
         drop(guard);
 
-        if let Err(err) =
-            editable::materialize_bundle(&self.home, editable_target, &next_manifest, &self.blobs)
-        {
-            tracing::warn!(artifact = %req.artifact, %err, "failed to sync editable artifact folder");
-        }
+        let _ = self.write_folder(editable_target, &next_manifest, next_version);
 
         let updated = ArtifactSummary {
             latest_version: next_version,
@@ -1031,6 +1107,7 @@ impl WorkerArtifactStore {
         move_target: Option<MoveArtifactTarget>,
         now_ms: u64,
     ) -> Result<(WorkerArtifactManaged, Option<WorkerArtifactEvent>), RpcError> {
+        let _folders = self.folders.lock();
         let _gc = self.blobs.hold_gc();
         let mut guard = self.inner.lock();
         let inner = &mut *guard;
@@ -1089,8 +1166,21 @@ impl WorkerArtifactStore {
                     ));
                 }
                 let latest_ver = load_version_row(&tx, artifact, summary.latest_version)?;
+                let old_target = editable::EditableTarget {
+                    owner: summary.owner,
+                    space: old_space,
+                    artifact,
+                };
+                let new_target = editable::EditableTarget {
+                    owner: target.owner,
+                    space: target.space,
+                    artifact,
+                };
+                let has_its_folder = old_target.is_same_folder(&new_target)
+                    || editable::move_editable_dir(&self.home, old_target, new_target)
+                        .map_err(|why| bad(format!("couldn't move its folder: {why}")))?;
                 let next_generation = summary.ownership_generation + 1;
-                tx.execute(
+                let moved = tx.execute(
                     "UPDATE artifacts
                      SET owner_thread_id = ?2, space_id = ?3, ownership_generation = ?4,
                          sandbox_tainted = sandbox_tainted | ?5,
@@ -1104,32 +1194,18 @@ impl WorkerArtifactStore {
                         i64::from(target.target_sandboxed),
                         now_ms.cast_signed(),
                     ],
-                )
-                .map_err(sql_err)?;
-                tx.commit().map_err(sql_err)?;
+                );
+                if let Err(err) = moved.and_then(|_| tx.commit()) {
+                    let _ = editable::move_editable_dir(&self.home, new_target, old_target);
+                    return Err(sql_err(err));
+                }
                 inner.last_seq = inner.last_seq.saturating_add(1);
                 let seq = inner.last_seq;
                 drop(guard);
 
-                let old_target = editable::EditableTarget {
-                    owner: summary.owner,
-                    space: old_space,
-                    artifact,
-                };
-                let new_target = editable::EditableTarget {
-                    owner: target.owner,
-                    space: target.space,
-                    artifact,
-                };
-                if let Err(err) = editable::relocate_editable_dir(
-                    &self.home,
-                    old_target,
-                    new_target,
-                    &latest_ver.files,
-                    &self.blobs,
-                ) {
-                    tracing::warn!(%artifact, %err, "failed to relocate editable artifact folder");
-                    editable::remove_editable_dir(&self.home, old_target);
+                if !has_its_folder {
+                    let _ =
+                        self.write_folder(new_target, &latest_ver.files, summary.latest_version);
                 }
 
                 let updated = ArtifactSummary {
@@ -1434,14 +1510,7 @@ impl WorkerArtifactStore {
                     space: old_space,
                     artifact,
                 };
-                if let Err(err) = editable::materialize_bundle(
-                    &self.home,
-                    editable_target,
-                    &target_ver.files,
-                    &self.blobs,
-                ) {
-                    tracing::warn!(%artifact, %err, "failed to sync restored editable folder");
-                }
+                let _ = self.write_folder(editable_target, &target_ver.files, next_version);
 
                 let updated = ArtifactSummary {
                     latest_version: next_version,
@@ -1476,16 +1545,25 @@ impl WorkerArtifactStore {
     }
 
     pub fn delete(&self, artifact: ArtifactId) -> Result<Option<WorkerArtifactEvent>, RpcError> {
+        let _folders = self.folders.lock();
         let mut guard = self.inner.lock();
         let inner = &mut *guard;
         let tx = inner
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(sql_err)?;
-        let existing = load_summary_row(&tx, self.own_device, artifact).ok();
-        let Some((summary, space)) = existing else {
-            return Ok(None);
+        let (summary, space) = match load_summary_row(&tx, self.own_device, artifact) {
+            Ok(existing) => existing,
+            Err(error) if error.kind == RpcErrorKind::Gone => return Ok(None),
+            Err(error) => return Err(error),
         };
+        let folder = editable::EditableTarget {
+            owner: summary.owner,
+            space,
+            artifact,
+        };
+        editable::remove_editable_dir(&self.home, folder)
+            .map_err(|err| bad(format!("couldn't remove its folder: {err}")))?;
         let key = artifact.to_string();
         for sql in [
             "DELETE FROM artifacts WHERE id = ?1",
@@ -1499,13 +1577,6 @@ impl WorkerArtifactStore {
         inner.last_seq = inner.last_seq.saturating_add(1);
         let seq = inner.last_seq;
         drop(guard);
-
-        let editable_target = editable::EditableTarget {
-            owner: summary.owner,
-            space,
-            artifact,
-        };
-        editable::remove_editable_dir(&self.home, editable_target);
 
         Ok(Some(WorkerArtifactEvent {
             artifact,
@@ -1522,85 +1593,106 @@ impl WorkerArtifactStore {
         editing_thread: ThreadId,
         now_ms: u64,
     ) -> Vec<WorkerArtifactEvent> {
-        let candidates: Vec<(ArtifactId, Option<SpaceId>, u64)> = {
+        let _folders = self.folders.lock();
+        let candidates: Vec<ArtifactId> = {
             let guard = self.inner.lock();
-            let mut stmt = match guard.db.prepare(
-                "SELECT id, space_id, latest_version FROM artifacts
-                 WHERE owner_thread_id = ?1 AND archived_at_ms IS NULL AND sandbox_tainted = 0",
-            ) {
+            let mut stmt = match guard
+                .db
+                .prepare("SELECT id FROM artifacts WHERE owner_thread_id = ?1")
+            {
                 Ok(stmt) => stmt,
                 Err(_) => return Vec::new(),
             };
-            let rows = match stmt.query_map([owner.to_string()], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, i64>(2)?,
-                ))
-            }) {
+            let rows = match stmt.query_map([owner.to_string()], |row| row.get::<_, String>(0)) {
                 Ok(rows) => rows,
                 Err(_) => return Vec::new(),
             };
-            rows.filter_map(|r| {
-                let (id_s, space_s, ver) = r.ok()?;
-                let aid: ArtifactId = id_s.parse().ok()?;
-                let space = space_s.and_then(|s| s.parse().ok());
-                Some((aid, space, ver.cast_unsigned()))
+            rows.filter_map(|id| id.ok()?.parse().ok()).collect()
+        };
+        candidates
+            .into_iter()
+            .filter_map(|artifact| {
+                let saved = self.save_folder_alone(artifact, Some(editing_thread), now_ms);
+                saved.unwrap_or_else(|err| {
+                    tracing::debug!(%artifact, %err, "skipped an artifact's folder at turn end");
+                    None
+                })
             })
             .collect()
-        };
+    }
 
-        let mut events = Vec::new();
-        for (artifact, space, expected_version) in candidates {
-            let editable_target = editable::EditableTarget {
-                owner,
-                space,
-                artifact,
+    pub fn save_folder(
+        &self,
+        artifact: ArtifactId,
+        editing_thread: Option<ThreadId>,
+        now_ms: u64,
+    ) -> Result<Option<WorkerArtifactEvent>, RpcError> {
+        let _folders = self.folders.lock();
+        self.save_folder_alone(artifact, editing_thread, now_ms)
+    }
+
+    fn save_folder_alone(
+        &self,
+        artifact: ArtifactId,
+        editing_thread: Option<ThreadId>,
+        now_ms: u64,
+    ) -> Result<Option<WorkerArtifactEvent>, RpcError> {
+        let (summary, space, latest, written) = {
+            let guard = self.inner.lock();
+            let (summary, space) = load_summary_row(&guard.db, self.own_device, artifact)?;
+            let latest = load_version_row(&guard.db, artifact, summary.latest_version)?;
+            let written = match folder_version(&guard.db, artifact)? {
+                version if version == summary.latest_version => None,
+                version => Some(load_version_row(&guard.db, artifact, version).ok()),
             };
-            let Ok(folder_files) = editable::read_editable_bundle(&self.home, editable_target)
-            else {
-                continue;
+            (summary, space, latest, written)
+        };
+        let folder = editable::EditableTarget {
+            owner: summary.owner,
+            space,
+            artifact,
+        };
+        let in_folder = editable::read_existing_bundle(&self.home, folder)
+            .map_err(|why| bad(format!("its folder can't be saved: {why}")))?;
+        if let Some(before) = &written {
+            let before = before.as_ref().map(|its| &its.files);
+            let is_ours = |(path, bytes): (&String, &Vec<u8>)| {
+                has_file(&latest.files, path, bytes)
+                    || before.is_some_and(|files| has_file(files, path, bytes))
             };
-            if !folder_files.contains_key(INDEX_HTML) {
-                continue;
-            }
-            let current_manifest = {
-                let guard = self.inner.lock();
-                load_version_row(&guard.db, artifact, expected_version)
-                    .ok()
-                    .map(|v| v.files)
-            };
-            let Some(current_manifest) = current_manifest else {
-                continue;
-            };
-            if manifests_match_bytes(&current_manifest, &folder_files) {
-                continue;
-            }
-            let req = EditArtifactRequest {
-                thread: editing_thread,
-                artifact,
-                expected_version,
-                expected_state_rev: None,
-                file: None,
-                edits: Vec::new(),
-                put_files: BTreeMap::new(),
-                delete_files: Vec::new(),
-                replace_files: false,
-                from_folder: true,
-                note: Some("Updated files on disk".to_owned()),
-                next_state_schema_version: None,
-                state_ops: Vec::new(),
-                save_checkpoint: false,
-            };
-            match self.edit(false, &req, now_ms) {
-                Ok((_edited, Some(event))) => events.push(event),
-                Ok((_, None)) => {}
-                Err(err) => {
-                    tracing::debug!(%artifact, %err, "skipped turn-end artifact folder sync");
-                }
+            if in_folder.iter().flatten().all(is_ours) {
+                self.write_folder(folder, &latest.files, summary.latest_version)?;
+                return Ok(None);
             }
         }
-        events
+        if in_folder.is_none_or(|its| manifests_match_bytes(&latest.files, &its)) {
+            return Ok(None);
+        }
+        if summary.archived_at_ms.is_some() || summary.is_sandboxed {
+            return Err(bad(UNSAVED_FOLDER));
+        }
+        if written.is_some() {
+            self.note_folder_version(artifact, summary.latest_version)?;
+        }
+        let req = EditArtifactRequest {
+            thread: editing_thread.unwrap_or(summary.owner),
+            artifact,
+            expected_version: summary.latest_version,
+            expected_state_rev: None,
+            file: None,
+            edits: Vec::new(),
+            put_files: BTreeMap::new(),
+            delete_files: Vec::new(),
+            replace_files: false,
+            from_folder: true,
+            note: Some("Updated files on disk".to_owned()),
+            next_state_schema_version: None,
+            state_ops: Vec::new(),
+            save_checkpoint: false,
+        };
+        self.edit_alone(false, &req, now_ms)
+            .map(|(_, event)| event)
+            .map_err(|why| bad(format!("its folder can't be saved: {why}")))
     }
 
     pub fn gc_blobs(&self) -> Result<usize, String> {
@@ -1615,19 +1707,17 @@ impl WorkerArtifactStore {
     }
 }
 
+fn has_file(manifest: &ArtifactManifest, path: &str, bytes: &[u8]) -> bool {
+    manifest
+        .get(path)
+        .is_some_and(|meta| meta.bytes as usize == bytes.len() && meta.hash == sha256_hex(bytes))
+}
+
 fn manifests_match_bytes(manifest: &ArtifactManifest, files: &BTreeMap<String, Vec<u8>>) -> bool {
-    if manifest.len() != files.len() {
-        return false;
-    }
-    for (path, bytes) in files {
-        let Some(meta) = manifest.get(path) else {
-            return false;
-        };
-        if meta.bytes as usize != bytes.len() || meta.hash != sha256_hex(bytes) {
-            return false;
-        }
-    }
-    true
+    manifest.len() == files.len()
+        && files
+            .iter()
+            .all(|(path, bytes)| has_file(manifest, path, bytes))
 }
 
 fn load_summary_row(
@@ -1692,6 +1782,17 @@ fn load_summary_row(
         },
         space,
     ))
+}
+
+fn folder_version(db: &Connection, artifact: ArtifactId) -> Result<u64, RpcError> {
+    let version: i64 = db
+        .query_row(
+            "SELECT folder_version FROM artifacts WHERE id = ?1",
+            [artifact.to_string()],
+            |row| row.get(0),
+        )
+        .map_err(sql_err)?;
+    Ok(version.cast_unsigned())
 }
 
 fn load_version_row(

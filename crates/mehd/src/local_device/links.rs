@@ -554,9 +554,11 @@ impl LocalDevice {
         if self.worker().is_sandboxed(thread).unwrap_or(true) {
             return false;
         }
-        let root = self.local_root_thread(thread);
-        let dir = self.home().thread_artifacts().join(root.to_string());
-        is_within_safe_root(canonical, &self.home().0, &dir) && !has_git_component(canonical)
+        let is_of = |owner: ThreadId| {
+            let folder = self.home().thread_artifacts().join(owner.to_string());
+            is_within_safe_root(canonical, &self.home().0, &folder)
+        };
+        self.thread_and_those_above(thread).into_iter().any(is_of) && !has_git_component(canonical)
     }
 
     fn check_meh_home_path(&self, thread: ThreadId, canonical: &Path) -> Result<(), Denied> {

@@ -1,9 +1,10 @@
 use super::LocalDevice;
 use crate::{
+    artifact_store::WorkerArtifactStore,
     habitat::{ExportLimits, expand_home, read_up_to},
     now_ms,
 };
-use meh_daemon_common::formatting::error_string;
+use meh_daemon_common::{formatting::error_string, log_error};
 use meh_link::{
     api::{
         Report,
@@ -11,7 +12,7 @@ use meh_link::{
             ArtifactBlobSelection, ArtifactLocation, CreateArtifactReply, CreateArtifactRequest,
             EditArtifactReply, EditArtifactRequest, EvalArtifactOutcome, ListArtifactVersionsReply,
             ListArtifactsReply, ManageArtifactAction, MoveArtifactTarget, WorkerArtifactCreated,
-            WorkerArtifactData, WorkerArtifactEdited, WorkerArtifactManaged,
+            WorkerArtifactData, WorkerArtifactEdited, WorkerArtifactEvent, WorkerArtifactManaged,
             WorkerArtifactStateMutated, WorkerEvalArtifactRequest, WorkerListArtifactsRequest,
             WorkerManageArtifactRequest, WorkerMutateArtifactStateRequest, WorkerReadArtifactReply,
             WorkerReadArtifactRequest,
@@ -36,6 +37,18 @@ use std::{
 };
 
 impl LocalDevice {
+    fn report_artifact_events(&self, events: impl IntoIterator<Item = WorkerArtifactEvent>) {
+        let mut events = events.into_iter().peekable();
+        if events.peek().is_some() {
+            self.report_artifact_ids();
+        }
+        for event in events {
+            self.report(Report::ArtifactEvent {
+                event: Box::new(event),
+            });
+        }
+    }
+
     fn report_artifact_ids(&self) {
         let summaries = self.0.artifacts.artifact_summaries();
         let ids = summaries.keys().copied().collect();
@@ -72,12 +85,7 @@ impl LocalDevice {
         })
         .await
         .map_err(|e| RpcError::from(error_string(e)))??;
-        if let Some(event) = event {
-            self.report_artifact_ids();
-            self.report(Report::ArtifactEvent {
-                event: Box::new(event),
-            });
-        }
+        self.report_artifact_events(event);
         Ok(reply)
     }
 
@@ -86,18 +94,34 @@ impl LocalDevice {
         caller_sandboxed: bool,
         request: EditArtifactRequest,
     ) -> Result<WorkerArtifactEdited, RpcError> {
+        let (artifact, thread) = (request.artifact, request.thread);
+        let from_folder = request.from_folder;
+        self.with_artifact_folder(move |store| match from_folder {
+            true => store.finish_folder(artifact, now_ms()),
+            false => store.save_folder(artifact, Some(thread), now_ms()),
+        })
+        .await?;
         let store = self.0.artifacts.clone();
         let (reply, event) =
             meh_telemetry::blocking(move || store.edit(caller_sandboxed, &request, now_ms()))
                 .await
                 .map_err(|e| RpcError::from(error_string(e)))??;
-        if let Some(event) = event {
-            self.report_artifact_ids();
-            self.report(Report::ArtifactEvent {
-                event: Box::new(event),
-            });
-        }
+        self.report_artifact_events(event);
         Ok(reply)
+    }
+
+    async fn with_artifact_folder(
+        &self,
+        saves: impl FnOnce(&WorkerArtifactStore) -> Result<Option<WorkerArtifactEvent>, RpcError>
+        + Send
+        + 'static,
+    ) -> Result<(), RpcError> {
+        let store = self.0.artifacts.clone();
+        let event = meh_telemetry::blocking(move || saves(&store))
+            .await
+            .map_err(|e| RpcError::from(error_string(e)))??;
+        self.report_artifact_events(event);
+        Ok(())
     }
 
     pub(super) async fn worker_read_artifact(
@@ -153,12 +177,7 @@ impl LocalDevice {
         })
         .await
         .map_err(|e| RpcError::from(error_string(e)))??;
-        if let Some(event) = event {
-            self.report_artifact_ids();
-            self.report(Report::ArtifactEvent {
-                event: Box::new(event),
-            });
-        }
+        self.report_artifact_events(event);
         Ok(reply)
     }
 
@@ -170,6 +189,21 @@ impl LocalDevice {
         actor_sandboxed: bool,
         move_target: Option<MoveArtifactTarget>,
     ) -> Result<WorkerArtifactManaged, RpcError> {
+        let saves =
+            move |store: &WorkerArtifactStore| store.save_folder(artifact, actor_thread, now_ms());
+        match &action {
+            ManageArtifactAction::RestoreVersion { .. }
+            | ManageArtifactAction::RestoreCheckpoint { .. } => {
+                self.with_artifact_folder(saves).await?;
+            }
+            ManageArtifactAction::Move { .. } | ManageArtifactAction::Archive => {
+                let saved = self.with_artifact_folder(saves).await;
+                log_error("couldn't save an artifact's folder", saved);
+            }
+            ManageArtifactAction::LegacyPromote { .. }
+            | ManageArtifactAction::RestoreArchived
+            | ManageArtifactAction::Rename { .. } => {}
+        }
         let store = self.0.artifacts.clone();
         let (reply, event) = meh_telemetry::blocking(move || {
             store.manage(
@@ -183,12 +217,7 @@ impl LocalDevice {
         })
         .await
         .map_err(|e| RpcError::from(error_string(e)))??;
-        if let Some(event) = event {
-            self.report_artifact_ids();
-            self.report(Report::ArtifactEvent {
-                event: Box::new(event),
-            });
-        }
+        self.report_artifact_events(event);
         Ok(reply)
     }
 
@@ -200,12 +229,7 @@ impl LocalDevice {
         let event = meh_telemetry::blocking(move || store.delete(artifact))
             .await
             .map_err(|e| RpcError::from(error_string(e)))??;
-        if let Some(event) = event {
-            self.report_artifact_ids();
-            self.report(Report::ArtifactEvent {
-                event: Box::new(event),
-            });
-        }
+        self.report_artifact_events(event);
         Ok(())
     }
 
@@ -217,35 +241,27 @@ impl LocalDevice {
         if self.worker().is_sandboxed(thread).unwrap_or(true) {
             return;
         }
-        let owner = self.local_root_thread(thread);
+        let owners = self.thread_and_those_above(thread);
         let store = self.0.artifacts.clone();
-        let events =
-            meh_telemetry::blocking(move || store.sync_editable_for_owner(owner, thread, now_ms()))
-                .await
-                .unwrap_or_default();
-        if !events.is_empty() {
-            self.report_artifact_ids();
-        }
-        for event in events {
-            self.report(Report::ArtifactEvent {
-                event: Box::new(event),
-            });
-        }
+        let events = meh_telemetry::blocking(move || {
+            let of_owner = |owner| store.sync_editable_for_owner(owner, thread, now_ms());
+            owners.into_iter().flat_map(of_owner).collect::<Vec<_>>()
+        })
+        .await
+        .unwrap_or_default();
+        self.report_artifact_events(events);
     }
 
-    pub(super) fn local_root_thread(&self, thread: ThreadId) -> ThreadId {
-        let mut cur = thread;
-        let mut seen = std::collections::BTreeSet::new();
-        for _ in 0..meh_link::api::artifacts::MAX_ROOT_DEPTH {
-            if !seen.insert(cur) {
-                break;
-            }
-            match self.worker().summary(cur).ok().and_then(|s| s.parent) {
-                Some(parent) => cur = parent,
-                None => break,
-            }
+    pub(super) fn thread_and_those_above(&self, thread: ThreadId) -> Vec<ThreadId> {
+        let mut line = vec![thread];
+        while line.len() < meh_link::api::artifacts::MAX_ROOT_DEPTH
+            && let Some(last) = line.last()
+            && let Some(parent) = self.worker().summary(*last).ok().and_then(|its| its.parent)
+            && !line.contains(&parent)
+        {
+            line.push(parent);
         }
-        cur
+        line
     }
 
     pub(super) async fn gc_artifact_blobs(&self) -> Result<(), crate::worker::WorkerError> {
