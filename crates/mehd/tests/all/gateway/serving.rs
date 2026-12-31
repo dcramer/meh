@@ -463,13 +463,11 @@ async fn a_thread_keeps_the_connectors_it_began_with_and_one_thats_removed_fails
 
     bench.remote.local_device.mcp_proxy().on_agent_start(thread);
     let again = bench.tools(thread).await;
-    assert!(again.contains(&"tracker-2_find".to_owned()), "{again:?}");
+    assert!(again.contains(&"tracker2_find".to_owned()), "{again:?}");
     let refused = bench.ask(thread, "tools/call", call("tracker_find")).await;
     assert_eq!(refused.unwrap_err(), "there's no tool called tracker_find");
     assert_eq!(bench.service.times("tools/call"), called);
-    let own = bench
-        .ask(thread, "tools/call", call("tracker-2_find"))
-        .await;
+    let own = bench.ask(thread, "tools/call", call("tracker2_find")).await;
     assert_eq!(text(&own.unwrap()), "through the gateway");
 }
 

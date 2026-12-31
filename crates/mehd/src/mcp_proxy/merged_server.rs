@@ -6,7 +6,6 @@ use super::{
 use crate::{local_device::LocalDevice, log_error, rpc, store::connector_names::Names};
 use meh_daemon_common::{
     mcp::{Answer, Refusal},
-    mcp_servers::server_names::assign_name,
     mcp_servers::{ServerCapabilities, ServerSource},
 };
 use meh_harness::{OnDevice, ToolLoading};
@@ -69,6 +68,7 @@ struct Backend {
 #[derive(PartialEq)]
 struct PrefixedTool {
     name: String,
+    former_name: String,
     backend: usize,
     definition: Value,
 }
@@ -96,7 +96,7 @@ impl MergedServer {
             .into_iter()
             .map(|(target, caps)| {
                 (
-                    assign_name(&target.name, target.route_key(), assigned_names),
+                    names::assign_prefix(&target.name, target.route_key(), assigned_names),
                     target,
                     caps,
                 )
@@ -111,6 +111,7 @@ impl MergedServer {
         let mut capabilities = Map::from_iter([("tools".to_owned(), json!({}))]);
         let (mut backends, mut tools) = (vec![], vec![]);
         let mut taken = legacy_skills::reserved_tool_names(server);
+        let mut former_taken = taken.clone();
         let mut schemes = BTreeSet::new();
         for (backend, (prefix, target, caps)) in servers.into_iter().enumerate() {
             let server_caps = caps.hello["capabilities"].clone();
@@ -120,17 +121,16 @@ impl MergedServer {
                     merged.extend(spec.clone());
                 }
             }
-            let prefixed = caps.tools.into_iter().map(|definition| {
-                let name = definition["name"].as_str().unwrap_or_default();
-                let name = names::in_one_server(
-                    max_name_len,
-                    &prefix,
-                    target.route_key(),
-                    name,
-                    &mut taken,
-                );
+            let assigned = names::assign_tool_names(&caps.tools);
+            let prefixed = caps.tools.into_iter().zip(assigned);
+            let prefixed = prefixed.map(|(definition, name)| {
+                let in_one_server = |name: &str, taken: &mut BTreeSet<String>| {
+                    names::in_one_server(max_name_len, &prefix, target.route_key(), name, taken)
+                };
+                let own = definition["name"].as_str().unwrap_or_default();
                 PrefixedTool {
-                    name,
+                    name: in_one_server(&name, &mut taken),
+                    former_name: in_one_server(own, &mut former_taken),
                     backend,
                     definition,
                 }
@@ -200,7 +200,7 @@ impl MergedServer {
             .iter()
             .filter(|tool| is_visible_to(&tool.definition, "model"));
         let name = name.as_str().unwrap_or("that");
-        if let Some(tool) = tools.find(|tool| tool.name == name) {
+        if let Some(tool) = tools.find(|tool| tool.name == name || tool.former_name == name) {
             return Ok(ResolvedTool {
                 backend: &self.backends[tool.backend],
                 original_name: tool.definition["name"].clone(),
@@ -367,19 +367,16 @@ impl McpProxy {
                 .find(|config| resolved.backend.target.matches_config(config))?;
             return Some((config.source, original));
         }
-        let config = servers.into_iter().find(|config| {
-            config.name == server && ServerTarget::for_config(config).route_key.is_none()
-        })?;
+        let config = local_device.extension_server(thread, server)?;
         let advertised = self
             .advertised
             .lock()
             .unwrap()
-            .get(&(thread, server.to_owned()))
+            .get(&(thread, config.name.clone()))
             .cloned()?;
-        let is_advertised = advertised.tools.iter().any(|definition| {
-            is_visible_to(definition, "model") && definition["name"].as_str() == Some(tool)
-        });
-        is_advertised.then_some((config.source, tool.to_owned()))
+        let tool = names::find_tool(&advertised.tools, tool);
+        let tool = tool.filter(|definition| is_visible_to(definition, "model"))?;
+        Some((config.source, tool["name"].as_str()?.to_owned()))
     }
 
     pub(super) fn resolve_tool_resource_server(
@@ -427,9 +424,7 @@ impl McpProxy {
                 .is_some_and(|caps| caps.hello["capabilities"]["resources"].is_object());
             return Some((config, Some(names::scheme(prefix)), supports_resources));
         }
-        let config = servers.into_iter().find(|config| {
-            config.name == server && ServerTarget::for_config(config).route_key.is_none()
-        })?;
+        let config = local_device.extension_server(thread, server)?;
         let supports_resources = self
             .advertised
             .lock()
@@ -843,7 +838,46 @@ mod tests {
         assert_eq!(legacy[1], full);
         let ours = Names::from([("skill".to_owned(), "meh".to_owned())]);
         let legacy = tool_names(CONNECTORS_BEFORE, ours);
-        assert_eq!(legacy[0], "skill-2_load");
+        assert_eq!(legacy[0], "skill2_load");
+    }
+
+    #[test]
+    fn a_tool_keeps_its_old_name_and_never_gets_another_connectors_call() {
+        let tool = |name: &str| vec![json!({"name": name})];
+        let servers = vec![
+            test_server(1, "pub-test", tool("ping")),
+            test_server(2, "pub", tool("test_ping")),
+            test_server(3, "Google Drive", tool("list-files")),
+            test_server(4, "日本語", tool("instructions")),
+        ];
+        let mut assigned = Names::new();
+        let mut merged = |servers: &[(ServerTarget, ServerCapabilities)]| {
+            let collected = CollectedServers {
+                servers: servers.to_vec(),
+                ..CollectedServers::default()
+            };
+            MergedServer::build(CONNECTORS, collected, &mut assigned)
+        };
+        let all = merged(&servers);
+        let given: Vec<_> = all.tools.iter().map(|tool| &*tool.name).collect();
+        let expected = [
+            "pub_test_ping",
+            "pub2_test_ping",
+            "google_drive_list_files",
+            "connector_instructions",
+        ];
+        assert_eq!(given, expected);
+        let own = |merged: &MergedServer, name: &str| {
+            let tool = merged.resolve_tool(&json!(name)).ok()?;
+            Some(tool.original_name.as_str().unwrap().to_owned())
+        };
+        for name in ["google_drive_list_files", "google_drive_list-files"] {
+            assert_eq!(own(&all, name).as_deref(), Some("list-files"));
+        }
+
+        let without_the_first = merged(&servers[1..]);
+        assert_eq!(own(&without_the_first, "pub_test_ping"), None);
+        assert_eq!(without_the_first.tools[0].name, "pub2_test_ping");
     }
 
     #[test]

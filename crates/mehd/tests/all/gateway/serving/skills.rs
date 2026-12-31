@@ -567,11 +567,11 @@ async fn a_running_agents_shortened_names_last_whichever_server_is_asked_first()
         let mut names = listed["tools"].as_array().unwrap().iter();
         let name = names.find_map(|tool| {
             let name = tool["name"].as_str().unwrap();
-            (name.starts_with("the-one") && name.contains("_find")).then(|| name.to_owned())
+            (name.starts_with("the_one") && name.contains("_find")).then(|| name.to_owned())
         });
         name.unwrap()
     };
-    let whole = "the-one-with-a-name-that-hardly-ends_find";
+    let whole = "the_one_with_a_name_that_hardly_ends_find";
     assert!(its(CONNECTORS).await.len() < whole.len());
     let before = its(CONNECTORS_BEFORE).await;
     assert_eq!(before, whole);

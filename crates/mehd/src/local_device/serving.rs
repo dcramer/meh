@@ -1,7 +1,7 @@
 use super::{LocalDevice, leased_secrets::server_secrets_from};
 use crate::{
     connector_cache::ConnectorCache,
-    mcp_proxy::{self, ServerTarget},
+    mcp_proxy::{self, ServerTarget, names::extension_server_name},
 };
 use meh_daemon_common::{
     formatting::error_string,
@@ -40,6 +40,13 @@ impl LocalDevice {
         servers.find(|serving| target.matches_config(serving))
     }
 
+    pub fn extension_server(&self, thread: ThreadId, name: &str) -> Option<ServerConfig> {
+        self.servers(thread).into_iter().find(|serving| {
+            matches!(serving.source, ServerSource::Extension { .. })
+                && (serving.name == name || extension_server_name(&serving.name) == name)
+        })
+    }
+
     pub fn serves(&self, thread: ThreadId, serving: &ServerConfig) -> bool {
         self.servers(thread).contains(serving)
     }
@@ -73,7 +80,7 @@ impl LocalDevice {
             .into_iter()
             .filter(|serving| !self.lacks_something(serving))
             .map(|its| match its.source {
-                ServerSource::Extension { .. } => its.name,
+                ServerSource::Extension { .. } => extension_server_name(&its.name),
                 ServerSource::Connector(_)
                 | ServerSource::Service { .. }
                 | ServerSource::ExtensionTools { .. } => CONNECTORS.to_owned(),

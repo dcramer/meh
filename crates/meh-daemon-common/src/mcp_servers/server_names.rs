@@ -14,3 +14,19 @@ pub fn assign_name(
     assigned.insert(name.clone(), leads.to_owned());
     name
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_stays_with_the_connector_that_had_it() {
+        let mut assigned = BTreeMap::new();
+        let mut name = |leads: &str| assign_name("Tracker", leads, &mut assigned);
+        assert_eq!(name("connector/1"), "tracker");
+        assert_eq!(name("connector/2"), "tracker-2");
+        assert_eq!(name("connector/3"), "tracker-3");
+        assert_eq!(name("connector/1"), "tracker");
+        assert_eq!(name("connector/2"), "tracker-2");
+    }
+}

@@ -1,14 +1,96 @@
 use crate::store::connector_names::Names;
 use meh_link::{
     icons::sum_of,
-    servers::{MEH, as_agents_know, plain_name},
+    servers::{MEH, as_agents_know, plain_name, reserved_names},
 };
-use std::collections::BTreeSet;
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    iter::once,
+};
 
 const LONGEST_WITH_ITS_SERVER: usize = 64 - "mcp___meh__".len();
 const LONGEST_CONNECTOR: usize = 20;
 const SUM: usize = 6;
 const OF_MEHS_TOOLS: &str = "skill";
+
+pub fn snake_case(name: &str) -> String {
+    let words = name.split(|c: char| !c.is_ascii_alphanumeric());
+    let words: Vec<_> = words.filter(|word| !word.is_empty()).collect();
+    words.join("_")
+}
+
+fn assign_snake_case(own_names: &[&str]) -> Vec<String> {
+    let mut wanted = BTreeMap::<_, BTreeSet<_>>::new();
+    for own in own_names {
+        wanted.entry(snake_case(own)).or_default().insert(*own);
+    }
+    let assign = |own: &&str| {
+        let name = snake_case(own);
+        let is_free = !name.is_empty() && !own_names.contains(&&*name) && wanted[&name].len() == 1;
+        if is_free { name } else { (*own).to_owned() }
+    };
+    own_names.iter().map(assign).collect()
+}
+
+pub fn assign_prefix(connector: &str, leads: &str, assigned: &mut Names) -> String {
+    let former = as_agents_know(connector);
+    let mut formers = once(former.clone())
+        .chain((2..).map(|n| format!("{former}-{n}")))
+        .map_while(|name| assigned.get_key_value(&name));
+    if let Some((name, _)) = formers.find(|(_, its)| *its == leads) {
+        return name.clone();
+    }
+    let own = match snake_case(&former) {
+        own if own.is_empty() => "connector".to_owned(),
+        own => own,
+    };
+    let joined = own.replace('_', "");
+    let others = (2..).flat_map(|n| [format!("{own}{n}"), format!("{joined}{n}")]);
+    let start_of = |name: &str| name.replace('-', "_") + "_";
+    let is_free = |name: &String| {
+        let start = start_of(name);
+        let mut others = assigned.iter().filter(|(_, its)| *its != leads);
+        !others.any(|(other, _)| {
+            let other = start_of(other);
+            start.starts_with(&other) || other.starts_with(&start)
+        })
+    };
+    let mut names = once(own.clone()).chain(others);
+    let name = names.find(is_free).expect("there's always another number");
+    assigned.insert(name.clone(), leads.to_owned());
+    name
+}
+
+pub fn extension_server_name(own: &str) -> String {
+    let name = own.replace('-', "_");
+    let is_ours = name.ends_with("_meh") || reserved_names().any(|ours| ours == name);
+    let keeps_its_own = is_ours || name.contains("__");
+    if keeps_its_own { own.to_owned() } else { name }
+}
+
+pub fn assign_tool_names(tools: &[Value]) -> Vec<String> {
+    let own_names = tools.iter().map(|tool| tool["name"].as_str());
+    let own_names: Vec<_> = own_names.map(Option::unwrap_or_default).collect();
+    assign_snake_case(&own_names)
+}
+
+pub fn rename_tools(tools: &[Value]) -> Vec<Value> {
+    let renamed = tools.iter().zip(assign_tool_names(tools));
+    let renamed = renamed.map(|(tool, name)| {
+        let mut tool = tool.clone();
+        tool["name"] = name.into();
+        tool
+    });
+    renamed.collect()
+}
+
+pub fn find_tool<'a>(tools: &'a [Value], name: &str) -> Option<&'a Value> {
+    tools.iter().find(|tool| tool["name"] == name).or_else(|| {
+        let mut renamed = tools.iter().zip(assign_tool_names(tools));
+        renamed.find_map(|(tool, its)| (its == name).then_some(tool))
+    })
+}
 
 pub fn longest_in(server: &str) -> usize {
     LONGEST_WITH_ITS_SERVER - server.len()
@@ -53,8 +135,8 @@ pub fn in_one_server(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_daemon_common::mcp_servers::server_names::assign_name;
     use meh_link::servers::{CONNECTORS, CONNECTORS_BEFORE};
+    use serde_json::json;
 
     const LONGEST: usize = 39;
 
@@ -121,14 +203,75 @@ mod tests {
     }
 
     #[test]
-    fn a_name_that_a_thread_knows_stays_with_the_connector_that_had_it() {
-        let mut began_with = Names::new();
-        let mut name = |leads: &str| assign_name("Tracker", leads, &mut began_with);
-        assert_eq!(name("connector/1"), "tracker");
-        assert_eq!(name("connector/2"), "tracker-2");
-        assert_eq!(name("connector/3"), "tracker-3");
-        assert_eq!(name("connector/1"), "tracker");
-        assert_eq!(name("connector/2"), "tracker-2");
+    fn a_name_in_snake_case_has_only_letters_digits_and_single_underscores() {
+        for (name, given) in [
+            ("add-contact-to-segment", "add_contact_to_segment"),
+            ("my--linear.app__x_", "my_linear_app_x"),
+            ("getIssue", "getIssue"),
+        ] {
+            assert_eq!(snake_case(name), given);
+        }
+    }
+
+    #[test]
+    fn a_tool_is_found_by_both_of_its_names_and_never_by_anothers() {
+        let named = |name: &str| json!({"name": name});
+        let own = ["long-press", "list-files", "list.files", "a-b", "a_b"].map(named);
+        let given = ["long_press", "list-files", "list.files", "a-b", "a_b"].map(named);
+        assert_eq!(rename_tools(&own), given);
+        let [mut own_reversed, mut given_reversed] = [own.clone(), given.clone()];
+        own_reversed.reverse();
+        given_reversed.reverse();
+        assert_eq!(rename_tools(&own_reversed), given_reversed);
+        for names in [&own, &given] {
+            for (tool, name) in own.iter().zip(names) {
+                let found = find_tool(&own, name["name"].as_str().unwrap());
+                assert_eq!(found, Some(tool), "{name}");
+            }
+        }
+        for unknown in ["long.press", "list_files"] {
+            assert_eq!(find_tool(&own, unknown), None);
+        }
+    }
+
+    #[test]
+    fn a_prefix_in_snake_case_stays_with_its_connector_and_never_starts_anothers() {
+        let mut assigned = Names::new();
+        let mut prefix = |name: &str, leads: &str| assign_prefix(name, leads, &mut assigned);
+        for _ in 0..2 {
+            assert_eq!(prefix("Google Drive", "1"), "google_drive");
+            assert_eq!(prefix("google-drive", "2"), "google_drive2");
+            assert_eq!(prefix("pub", "3"), "pub");
+            assert_eq!(prefix("pub-test", "4"), "pubtest2");
+            assert_eq!(prefix("my_test", "5"), "my_test");
+            assert_eq!(prefix("my", "6"), "my2");
+            assert_eq!(prefix("my-test", "8"), "my_test2");
+            assert_eq!(prefix("日本語", "7"), "connector");
+        }
+    }
+
+    #[test]
+    fn a_thread_from_before_keeps_the_prefixes_it_knows() {
+        let saved = [("tracker", "1"), ("tracker-2", "2"), ("my-notes", "3")];
+        let saved = saved.map(|(name, leads)| (name.to_owned(), leads.to_owned()));
+        let mut assigned = Names::from(saved.clone());
+        let mut prefix = |name: &str, leads: &str| assign_prefix(name, leads, &mut assigned);
+        assert_eq!(prefix("Tracker", "2"), "tracker-2");
+        assert_eq!(prefix("My notes", "3"), "my-notes");
+        assert_eq!(prefix("Tracker", "4"), "tracker2");
+        assert_eq!(prefix("My notes", "5"), "my_notes2");
+    }
+
+    #[test]
+    fn an_extensions_server_keeps_its_name_if_the_new_one_would_be_misread() {
+        for (own, given) in [
+            ("ios-simulator", "ios_simulator"),
+            ("meh-connectors", "meh-connectors"),
+            ("docs-meh", "docs-meh"),
+            ("docs--search", "docs--search"),
+        ] {
+            assert_eq!(extension_server_name(own), given);
+        }
     }
 
     #[test]

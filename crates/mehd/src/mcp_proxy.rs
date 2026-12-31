@@ -859,7 +859,10 @@ impl McpProxy {
                 .handle_merged_request(local_device, thread, called, method, params)
                 .await;
         }
-        let target = &ServerTarget::by_name(name);
+        let target = &match local_device.extension_server(thread, name) {
+            Some(config) => ServerTarget::for_config(&config),
+            None => ServerTarget::by_name(name),
+        };
         let config = local_device.serves_as(thread, target);
         if config.is_some_and(|config| ServerTarget::for_config(&config).route_key.is_some()) {
             return Err(format!("{name} is one of the {CONNECTORS}").into());
@@ -872,11 +875,8 @@ impl McpProxy {
             "ping" => Ok(json!({})),
             "tools/list" => {
                 let advertised = self.get_advertised(local_device, thread, target).await?;
-                let tools = advertised
-                    .tools
-                    .iter()
-                    .filter(|tool| is_visible_to(tool, "model"));
-                let tools: Vec<_> = tools.collect();
+                let mut tools = names::rename_tools(&advertised.tools);
+                tools.retain(|tool| is_visible_to(tool, "model"));
                 Ok(json!({"tools": tools}))
             }
             "tools/call" => {
@@ -977,7 +977,7 @@ impl McpProxy {
         local_device: &LocalDevice,
         thread: ThreadId,
         call: ToolCall<'_>,
-        params: Value,
+        mut params: Value,
     ) -> Answer {
         let server = self
             .connect_server(local_device, thread, call.target)
@@ -990,6 +990,7 @@ impl McpProxy {
                     .await?
             }
         };
+        params["name"] = tool["name"].clone();
         let mut active = local_device.worker().connector_call(thread);
         let request = server_connection::Request {
             params: params.clone(),
@@ -1463,9 +1464,11 @@ impl Server {
         params: &Value,
         audience: &str,
     ) -> Result<Value, Refusal> {
-        let by_name = |tools: Vec<Value>| {
-            let mut tools = tools.into_iter();
-            tools.find(|tool| tool["name"] == params["name"])
+        let by_name = |tools: Vec<Value>| match (audience, params["name"].as_str()) {
+            ("model", Some(name)) => names::find_tool(&tools, name).cloned(),
+            _ => tools
+                .into_iter()
+                .find(|tool| tool["name"] == params["name"]),
         };
         let known = self
             .connection

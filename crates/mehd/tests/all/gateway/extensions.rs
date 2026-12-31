@@ -138,6 +138,43 @@ impl Remote {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_agent_gets_snake_case_names_and_an_older_one_keeps_using_the_servers_own() {
+    let remote = remote().await;
+    remote.ready().await;
+    let toy = include_str!("toy.mjs").replace("  who: ", "  \"who-is-it\": ");
+    let mut toy = package(&toy);
+    let its = json!({"command": "node", "args": ["${PLUGIN_ROOT}/toy.mjs"]});
+    let servers = json!({"mcpServers": {"toy-box": its}}).to_string();
+    toy.files.insert(SERVERS.to_owned(), servers.into());
+    change(&remote.app, [Asks::Extension(toy)]).await;
+    let thread = remote.start("One").await;
+    meh_testing::until(
+        async || remote.local_device.mcp_servers(thread),
+        |all| all.iter().any(|name| name == "toy_box"),
+    )
+    .await;
+
+    let mcp_proxy = remote.local_device.mcp_proxy();
+    let ask = |server: &'static str, method: &'static str, params: Value| {
+        mcp_proxy.handle_agent_request(&remote.local_device, thread, server, method, params)
+    };
+    let listed = ask("toy_box", "tools/list", json!({})).await.unwrap();
+    let listed = listed["tools"].as_array().unwrap();
+    let is_listed = |name: &str| listed.iter().any(|tool| tool["name"] == name);
+    assert!(is_listed("who_is_it") && !is_listed("who-is-it"));
+
+    let mut answers = vec![];
+    for (server, tool) in [("toy_box", "who_is_it"), ("toy-box", "who-is-it")] {
+        let answer = ask(server, "tools/call", json!({"name": tool})).await;
+        answers.push(answer.unwrap()["content"][0]["text"].clone());
+        let found = mcp_proxy.resolve_tool_source(&remote.local_device, thread, server, tool);
+        let (source, own) = found.unwrap();
+        assert_eq!((source.extension(), &*own), (Some(TOY), "who-is-it"));
+    }
+    assert_eq!(answers[0], answers[1], "one server answers both");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_extension_brings_tools_and_a_screen_for_as_long_as_it_is_on() {
     let remote = remote().await;
     remote.has_a_toy().await;

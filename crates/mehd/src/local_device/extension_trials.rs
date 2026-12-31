@@ -3,6 +3,7 @@ use crate::{
     cli_error::{self, CliError},
     habitat::resolve_within_root,
     log_error,
+    mcp_proxy::names::extension_server_name,
     panels::extension::not_from_the_gateway,
     tools::html::{self, PageShots},
     worker::WorkerError,
@@ -139,9 +140,9 @@ impl ExtensionTrials {
 
     pub fn serves_as(&self, thread: ThreadId, name: &str) -> bool {
         let agreed = self.agreed.lock().unwrap();
-        agreed
-            .get(&thread)
-            .is_some_and(|it| it.serving.name == name)
+        agreed.get(&thread).is_some_and(|it| {
+            it.serving.name == name || extension_server_name(&it.serving.name) == name
+        })
     }
 }
 
