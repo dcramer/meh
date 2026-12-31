@@ -3,6 +3,7 @@ use crate::{
     TranslatorConfig,
     config_options::{self, SessionConfig},
     default_mcp_tool_parser, protocol as acp,
+    translator::UsageLayout,
 };
 use meh_harness::{
     Output, adapter_protocol as wire, now_ms,
@@ -751,7 +752,7 @@ async fn handle_start(
     let (acp_peer, acp_incoming) =
         rpc::connect(spawned.reader, spawned.writer, adapter.terms_rules());
 
-    let translator = Translator::new(
+    let mut translator = Translator::new(
         start.folder.clone(),
         TranslatorConfig {
             agent_name: adapter.name().to_owned(),
@@ -760,8 +761,18 @@ async fn handle_start(
             hide_elicited_tool: None,
             qualify_mcp_tool_name: true,
             raw_input_path_keys: &["Path", "path"],
+            initial_usage_layout: UsageLayout::default(),
+            usage_update_splits_message: false,
         },
     );
+    if start.session.is_some() {
+        translator.set_cost_baseline(
+            start
+                .before
+                .as_ref()
+                .and_then(|before| before.used.all.cost_micros),
+        );
+    }
     let state = Arc::new(Mutex::new(SessionState {
         session_id: start.session.clone(),
         pending_load: None,
@@ -887,6 +898,10 @@ async fn handle_start(
         }
         *config.lock().unwrap() = cfg;
     }
+    let model = meh_harness::models::chosen(&start.choice.model)
+        .map(str::to_owned)
+        .or_else(|| model_from_opened(&opened));
+    state.lock().unwrap().translator.set_model(model);
 
     let steering = match adapter.steering_mode(&caps) {
         SteeringMode::SessionSteering if caps.steering_supported => SteeringMode::SessionSteering,
@@ -924,6 +939,19 @@ async fn handle_start(
         acp_closed,
     };
     Ok((started, session))
+}
+
+fn model_from_opened(opened: &Value) -> Option<String> {
+    config_options::current(
+        &opened["configOptions"],
+        config_options::MODEL_CATEGORY,
+        config_options::MODEL_IDS,
+    )
+    .or_else(|| {
+        opened["models"]["currentModelId"]
+            .as_str()
+            .map(str::to_owned)
+    })
 }
 
 async fn resume_session(
@@ -1012,6 +1040,9 @@ async fn finish_say(
     if state.pending_turn.as_ref().is_none_or(|p| p.cancelled) {
         let _ = host_peer.fail(request_id, wire::STOPPED, "stopped before sending");
         return;
+    }
+    if let Some(model) = meh_harness::models::chosen(&prepared.choice.model) {
+        state.translator.set_model(Some(model.to_owned()));
     }
     let acp_request_id = match session.acp_peer.request_in_order(
         "session/prompt",
@@ -1141,10 +1172,18 @@ async fn run_acp_pump(
                         .as_deref()
                         .is_none_or(|id| params["sessionId"].as_str() == Some(id));
                     if matches {
+                        let options = update["configOptions"].clone();
                         config
                             .lock()
                             .unwrap()
-                            .update_config_options(update["configOptions"].clone());
+                            .update_config_options(options.clone());
+                        if let Some(model) = config_options::current(
+                            &options,
+                            config_options::MODEL_CATEGORY,
+                            config_options::MODEL_IDS,
+                        ) {
+                            state.lock().unwrap().translator.set_model(Some(model));
+                        }
                     }
                     continue;
                 }
@@ -1220,14 +1259,10 @@ async fn run_acp_pump(
                     let turn = guard.active_turn.take().unwrap();
                     let mut out = guard.translator.finish_message();
                     if matches!(result, Err(RpcError::Closed | RpcError::Unanswered)) {
-                        if turn.was_stopped && turn.heard {
-                            out.extend(guard.translator.finish(true, now_ms()));
-                            (out, guard.names_threads, false)
-                        } else {
-                            out.extend(guard.translator.is_gone(now_ms()));
-                            out.push(Output::CutOff(format!("{agent_name} stopped unexpectedly")));
-                            (out, guard.names_threads, true)
-                        }
+                        let (end, is_cut_off) =
+                            end_turn_on_eof(&agent_name, &mut guard.translator, &turn, now_ms());
+                        out.extend(end);
+                        (out, guard.names_threads, is_cut_off)
                     } else {
                         let settled = if !turn.heard {
                             match &result {
@@ -1272,13 +1307,7 @@ async fn run_acp_pump(
             acp_closed.notify_one();
             return;
         };
-        let out = if turn.was_stopped && turn.heard {
-            guard.translator.finish(true, now_ms())
-        } else {
-            let mut out = guard.translator.is_gone(now_ms());
-            out.push(Output::CutOff(format!("{agent_name} stopped unexpectedly")));
-            out
-        };
+        let (out, _) = end_turn_on_eof(&agent_name, &mut guard.translator, &turn, now_ms());
         (out, guard.names_threads)
     };
     emit_outputs(&host_peer, outputs, names_threads);
@@ -1761,6 +1790,26 @@ fn map_start_rpc_error(name: &str, error: RpcError) -> BridgeError {
     }
 }
 
+fn end_turn_on_eof(
+    agent_name: &str,
+    translator: &mut Translator,
+    turn: &ActiveTurn,
+    now_ms: u64,
+) -> (Vec<Output>, bool) {
+    if turn.was_stopped && turn.heard {
+        (translator.finish(true, now_ms), false)
+    } else {
+        let mut out = translator.is_gone(now_ms);
+        let message = if turn.was_stopped {
+            format!("{agent_name} was stopped")
+        } else {
+            format!("{agent_name} stopped unexpectedly")
+        };
+        out.push(Output::CutOff(message));
+        (out, true)
+    }
+}
+
 fn emit_outputs(host_peer: &Peer, outputs: Vec<Output>, names_threads: bool) {
     for output in outputs {
         if let Some(said) = output_to_said(output, names_threads) {
@@ -1820,6 +1869,7 @@ fn output_to_said(output: Output, names_threads: bool) -> Option<wire::Said> {
             input: step.mcp.and_then(|mcp| mcp.input),
         })),
         Output::Event(EventKind::Plan { items }) => Some(wire::Said::Plan { items }),
+        Output::Event(EventKind::Compacted) => Some(wire::Said::Compacted),
         Output::Event(EventKind::Responded(response)) => Some(wire::Said::Used(wire::Used {
             model: response.model,
             usage: response.usage,

@@ -262,6 +262,10 @@ async fn acp_rules_permit_every_outbound_acp_method_across_session_and_probe() {
             json!({"readTextFile": false, "writeTextFile": false})
         );
         assert_eq!(init["params"]["clientCapabilities"]["terminal"], false);
+        assert_eq!(
+            init["params"]["clientCapabilities"]["session"],
+            json!({"compaction": {}})
+        );
         acp.answer(
             &init,
             json!({
@@ -962,7 +966,7 @@ async fn acp_all_session_updates_tool_kinds_permissions_and_client_method_refusa
     assert!(events.iter().any(|(m, _)| m == "used"));
     let context = (
         "context_used".to_owned(),
-        json!({"tokens": 100, "window": 1000}),
+        json!({"tokens": 100, "window": 1000, "model": "acme-1"}),
     );
     assert!(events.contains(&context));
     assert!(
@@ -1343,4 +1347,401 @@ async fn acp_auth_status_variants_and_local_way_env_preservation() {
     }
     let expected_user = std::env::var("USER").unwrap_or_default();
     assert_eq!(out, format!("USER={expected_user}|HOME="));
+}
+
+#[tokio::test]
+async fn acp_compaction_updates_emit_once_and_summary_chunks_are_ignored() {
+    let ((host_r, host_w), (bridge_r, bridge_w)) = pipe_pair();
+    let ((acp_cr, acp_cw), (acp_sr, acp_sw)) = pipe_pair();
+    let adapter = SpecAdapter::new(vec![(acp_cr, acp_cw)]);
+    let bridge = tokio::spawn(run_session(adapter, bridge_r, bridge_w));
+
+    let (host_peer, mut host_in) = rpc::connect(host_r, host_w, None);
+    let mut acp = FakeAcp::new(acp_sr, acp_sw);
+    let acp_task = tokio::spawn(async move {
+        let init = acp.hears("initialize").await;
+        acp.answer(&init, json!({"protocolVersion": 1})).await;
+        let new = acp.hears("session/new").await;
+        acp.answer(
+            &new,
+            json!({"sessionId": SESSION, "configOptions": config_opts("acme-1", "high")}),
+        )
+        .await;
+        let prompt = acp.hears("session/prompt").await;
+        let compaction = |id: &str, status: &str| {
+            json!({
+                "sessionUpdate": "compaction_update",
+                "compactionId": id,
+                "status": status
+            })
+        };
+        acp.update(compaction("c1", "in_progress")).await;
+        acp.update(json!({
+            "sessionUpdate": "compaction_summary_chunk",
+            "content": {"type": "text", "text": "short summary"}
+        }))
+        .await;
+        acp.update(compaction("c1", "completed")).await;
+        acp.update(compaction("c1", "completed")).await;
+        acp.update(compaction("c2", "in_progress")).await;
+        acp.update(compaction("c2", "failed")).await;
+        acp.update(compaction("c2", "completed")).await;
+        acp.update(compaction("c3", "in_progress")).await;
+        acp.update(compaction("c3", "cancelled")).await;
+        acp.update(compaction("c3", "completed")).await;
+        acp.answer(&prompt, json!({"stopReason": "end_turn"})).await;
+        acp
+    });
+
+    meh_testing::soon(host_peer.request(wire::START, start_params(None)))
+        .await
+        .unwrap();
+    let (rests, _) = next_notification(&mut host_in).await;
+    assert_eq!(rests, "rests");
+    meh_testing::soon(host_peer.request(
+        wire::SAY,
+        json!({
+            "message": "m1",
+            "content": [{"type": "text", "text": "Compact"}],
+            "choice": {"model": "acme-1", "effort": "high"}
+        }),
+    ))
+    .await
+    .unwrap();
+    let (began, _) = next_notification(&mut host_in).await;
+    assert_eq!(began, "turn_began");
+    let events = collect_until_turn_ended(&mut host_in).await;
+    assert_eq!(
+        events.iter().filter(|(m, _)| m == "compacted").count(),
+        1,
+        "{events:?}"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|(_, p)| p.to_string().contains("short summary"))
+    );
+
+    drop(host_peer);
+    drop(meh_testing::soon(acp_task).await.unwrap());
+    meh_testing::soon(bridge).await.unwrap();
+}
+
+#[tokio::test]
+async fn usage_update_between_same_message_chunks_keeps_one_message_and_normalizes_size() {
+    let ((host_r, host_w), (bridge_r, bridge_w)) = pipe_pair();
+    let ((acp_cr, acp_cw), (acp_sr, acp_sw)) = pipe_pair();
+    let adapter = SpecAdapter::new(vec![(acp_cr, acp_cw)]);
+    let bridge = tokio::spawn(run_session(adapter, bridge_r, bridge_w));
+
+    let (host_peer, mut host_in) = rpc::connect(host_r, host_w, None);
+    let mut acp = FakeAcp::new(acp_sr, acp_sw);
+    let acp_task = tokio::spawn(async move {
+        let init = acp.hears("initialize").await;
+        acp.answer(&init, json!({"protocolVersion": 1})).await;
+        let new = acp.hears("session/new").await;
+        acp.answer(
+            &new,
+            json!({"sessionId": SESSION, "configOptions": config_opts("acme-1", "high")}),
+        )
+        .await;
+        let prompt = acp.hears("session/prompt").await;
+        acp.update(json!({
+            "sessionUpdate": "agent_message_chunk",
+            "messageId": "m",
+            "content": {"type": "text", "text": "Hello "}
+        }))
+        .await;
+        acp.update(json!({
+            "sessionUpdate": "usage_update",
+            "used": 5,
+            "size": 100
+        }))
+        .await;
+        acp.update(json!({
+            "sessionUpdate": "agent_message_chunk",
+            "messageId": "m",
+            "content": {"type": "text", "text": "world"}
+        }))
+        .await;
+        acp.update(json!({
+            "sessionUpdate": "usage_update",
+            "used": 6,
+            "size": 0
+        }))
+        .await;
+        acp.answer(&prompt, json!({"stopReason": "end_turn"})).await;
+        acp
+    });
+
+    meh_testing::soon(host_peer.request(wire::START, start_params(None)))
+        .await
+        .unwrap();
+    let (rests, _) = next_notification(&mut host_in).await;
+    assert_eq!(rests, "rests");
+    meh_testing::soon(host_peer.request(
+        wire::SAY,
+        json!({
+            "message": "m1",
+            "content": [{"type": "text", "text": "Say hi"}],
+            "choice": {"model": "acme-1", "effort": "high"}
+        }),
+    ))
+    .await
+    .unwrap();
+    let (began, _) = next_notification(&mut host_in).await;
+    assert_eq!(began, "turn_began");
+    let events = collect_until_turn_ended(&mut host_in).await;
+    let wrote: Vec<_> = events
+        .iter()
+        .filter(|(m, _)| m == "wrote")
+        .map(|(_, p)| p["text"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(wrote, ["Hello world"]);
+    let context: Vec<_> = events
+        .iter()
+        .filter_map(|(m, p)| (m == "context_used").then_some(p.clone()))
+        .collect();
+    assert_eq!(
+        context,
+        [
+            json!({"tokens": 5, "window": 100, "model": "acme-1"}),
+            json!({"tokens": 6, "model": "acme-1"})
+        ]
+    );
+
+    drop(host_peer);
+    drop(meh_testing::soon(acp_task).await.unwrap());
+    meh_testing::soon(bridge).await.unwrap();
+}
+
+#[tokio::test]
+async fn bridge_resets_usage_layout_when_the_model_changes() {
+    let ((host_r, host_w), (bridge_r, bridge_w)) = pipe_pair();
+    let ((acp_cr, acp_cw), (acp_sr, acp_sw)) = pipe_pair();
+    let adapter = SpecAdapter::new(vec![(acp_cr, acp_cw)]);
+    let bridge = tokio::spawn(run_session(adapter, bridge_r, bridge_w));
+
+    let (host_peer, mut host_in) = rpc::connect(host_r, host_w, None);
+    let mut acp = FakeAcp::new(acp_sr, acp_sw);
+    let acp_task = tokio::spawn(async move {
+        let init = acp.hears("initialize").await;
+        acp.answer(&init, json!({"protocolVersion": 1})).await;
+        let new = acp.hears("session/new").await;
+        acp.answer(
+            &new,
+            json!({"sessionId": SESSION, "configOptions": config_opts("acme-1", "high")}),
+        )
+        .await;
+        let prompt = acp.hears("session/prompt").await;
+        acp.answer(
+            &prompt,
+            json!({
+                "stopReason": "end_turn",
+                "usage": {
+                    "inputTokens": 100,
+                    "outputTokens": 20,
+                    "cachedReadTokens": 60,
+                    "totalTokens": 180
+                }
+            }),
+        )
+        .await;
+        let prompt = acp.hears("session/prompt").await;
+        acp.answer(
+            &prompt,
+            json!({
+                "stopReason": "end_turn",
+                "usage": {
+                    "inputTokens": 100,
+                    "outputTokens": 20,
+                    "cachedReadTokens": 60
+                }
+            }),
+        )
+        .await;
+        let prompt = acp.hears("session/prompt").await;
+        acp.update(json!({
+            "sessionUpdate": "config_option_update",
+            "configOptions": config_opts("acme-2", "high")
+        }))
+        .await;
+        acp.answer(
+            &prompt,
+            json!({
+                "stopReason": "end_turn",
+                "usage": {
+                    "inputTokens": 100,
+                    "outputTokens": 20,
+                    "cachedReadTokens": 60
+                }
+            }),
+        )
+        .await;
+        acp
+    });
+
+    meh_testing::soon(host_peer.request(wire::START, start_params(None)))
+        .await
+        .unwrap();
+    let (rests, _) = next_notification(&mut host_in).await;
+    assert_eq!(rests, "rests");
+    let mut inputs = vec![];
+    for say_model in ["acme-1", "acme-1", ""] {
+        meh_testing::soon(host_peer.request(
+            wire::SAY,
+            json!({
+                "message": "m1",
+                "content": [{"type": "text", "text": "Hi"}],
+                "choice": {"model": say_model, "effort": "high"}
+            }),
+        ))
+        .await
+        .unwrap();
+        let (began, _) = next_notification(&mut host_in).await;
+        assert_eq!(began, "turn_began");
+        let events = collect_until_turn_ended(&mut host_in).await;
+        let ended = events
+            .iter()
+            .find_map(|(m, p)| (m == "turn_ended").then_some(p))
+            .unwrap();
+        inputs.push(ended["used"]["input"].as_u64().unwrap());
+    }
+    assert_eq!(inputs, [100, 100, 40]);
+
+    drop(host_peer);
+    drop(meh_testing::soon(acp_task).await.unwrap());
+    meh_testing::soon(bridge).await.unwrap();
+}
+
+#[tokio::test]
+async fn resumed_usage_update_cost_starts_from_the_before_baseline() {
+    let ((host_r, host_w), (bridge_r, bridge_w)) = pipe_pair();
+    let ((acp_cr, acp_cw), (acp_sr, acp_sw)) = pipe_pair();
+    let adapter = SpecAdapter::new(vec![(acp_cr, acp_cw)]);
+    let bridge = tokio::spawn(run_session(adapter, bridge_r, bridge_w));
+
+    let (host_peer, mut host_in) = rpc::connect(host_r, host_w, None);
+    let mut acp = FakeAcp::new(acp_sr, acp_sw);
+    let acp_task = tokio::spawn(async move {
+        let init = acp.hears("initialize").await;
+        acp.answer(
+            &init,
+            json!({
+                "protocolVersion": 1,
+                "agentCapabilities": {"sessionCapabilities": {"resume": {}}}
+            }),
+        )
+        .await;
+        let resume = acp.hears("session/resume").await;
+        acp.answer(
+            &resume,
+            json!({"configOptions": config_opts("acme-1", "high")}),
+        )
+        .await;
+        let prompt = acp.hears("session/prompt").await;
+        acp.update(json!({
+            "sessionUpdate": "usage_update",
+            "used": 10,
+            "size": 100,
+            "cost": {"amount": 0.015, "currency": "USD"}
+        }))
+        .await;
+        acp.answer(&prompt, json!({"stopReason": "end_turn"})).await;
+        acp
+    });
+
+    let mut start = start_params(Some(SESSION));
+    start["before"] = json!({
+        "used": {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "cost_micros": 10000},
+        "plans_nothing": false
+    });
+    meh_testing::soon(host_peer.request(wire::START, start))
+        .await
+        .unwrap();
+    let (rests, _) = next_notification(&mut host_in).await;
+    assert_eq!(rests, "rests");
+    meh_testing::soon(host_peer.request(
+        wire::SAY,
+        json!({
+            "message": "m1",
+            "content": [{"type": "text", "text": "Hi"}],
+            "choice": {"model": "acme-1", "effort": "high"}
+        }),
+    ))
+    .await
+    .unwrap();
+    let (began, _) = next_notification(&mut host_in).await;
+    assert_eq!(began, "turn_began");
+    let events = collect_until_turn_ended(&mut host_in).await;
+    let ended = events
+        .iter()
+        .find_map(|(m, p)| (m == "turn_ended").then_some(p))
+        .unwrap();
+    assert_eq!(ended["used"]["cost_micros"], 5_000);
+
+    drop(host_peer);
+    drop(meh_testing::soon(acp_task).await.unwrap());
+    meh_testing::soon(bridge).await.unwrap();
+}
+
+#[tokio::test]
+async fn json_rpc_refusal_after_an_accepted_reply_keeps_the_turn_usage() {
+    let ((host_r, host_w), (bridge_r, bridge_w)) = pipe_pair();
+    let ((acp_cr, acp_cw), (acp_sr, acp_sw)) = pipe_pair();
+    let adapter = SpecAdapter::new(vec![(acp_cr, acp_cw)]);
+    let bridge = tokio::spawn(run_session(adapter, bridge_r, bridge_w));
+
+    let (host_peer, mut host_in) = rpc::connect(host_r, host_w, None);
+    let mut acp = FakeAcp::new(acp_sr, acp_sw);
+    let acp_task = tokio::spawn(async move {
+        let init = acp.hears("initialize").await;
+        acp.answer(&init, json!({"protocolVersion": 1})).await;
+        let new = acp.hears("session/new").await;
+        acp.answer(
+            &new,
+            json!({"sessionId": SESSION, "configOptions": config_opts("acme-1", "high")}),
+        )
+        .await;
+        let prompt = acp.hears("session/prompt").await;
+        acp.answer(
+            &prompt,
+            json!({
+                "stopReason": "end_turn",
+                "usage": {"inputTokens": 11, "outputTokens": 4}
+            }),
+        )
+        .await;
+        acp.refuse(&prompt, INTERNAL, "late refusal").await;
+        acp
+    });
+
+    meh_testing::soon(host_peer.request(wire::START, start_params(None)))
+        .await
+        .unwrap();
+    let (rests, _) = next_notification(&mut host_in).await;
+    assert_eq!(rests, "rests");
+    meh_testing::soon(host_peer.request(
+        wire::SAY,
+        json!({
+            "message": "m1",
+            "content": [{"type": "text", "text": "Hi"}],
+            "choice": {"model": "acme-1", "effort": "high"}
+        }),
+    ))
+    .await
+    .unwrap();
+    let (began, _) = next_notification(&mut host_in).await;
+    assert_eq!(began, "turn_began");
+    let events = collect_until_turn_ended(&mut host_in).await;
+    let ended = events
+        .iter()
+        .find_map(|(m, p)| (m == "turn_ended").then_some(p))
+        .unwrap();
+    assert_eq!(ended["used"]["input"], 11);
+    assert_eq!(ended["used"]["output"], 4);
+
+    drop(host_peer);
+    drop(meh_testing::soon(acp_task).await.unwrap());
+    meh_testing::soon(bridge).await.unwrap();
 }

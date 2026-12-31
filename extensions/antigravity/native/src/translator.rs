@@ -1,3 +1,4 @@
+use meh_acp::translator::UsageLayout;
 use meh_acp::{Translator, TranslatorConfig, static_mcp_tool_parser};
 use meh_harness::Capabilities;
 use meh_link::servers::parse_prefixed_tool;
@@ -22,6 +23,12 @@ pub fn translator(folder: impl Into<PathBuf>) -> Translator {
             hide_elicited_tool: Some("ask_question"),
             qualify_mcp_tool_name: false,
             raw_input_path_keys: &["Path"],
+            initial_usage_layout: UsageLayout {
+                thought_in_output: Some(true),
+                cache_read_in_input: Some(false),
+                ..UsageLayout::default()
+            },
+            usage_update_splits_message: true,
         },
     )
 }
@@ -222,5 +229,38 @@ mod tests {
         ));
         assert_eq!(resets_in("Resets in 36m46s."), Some((36 * 60 + 46) * 1000));
         assert_eq!(resets_in("Resets in a while"), None);
+    }
+
+    #[test]
+    fn first_cached_reply_keeps_cache_read_out_of_input() {
+        let used = |usage: Value| {
+            let mut agent = translator("/work/api");
+            agent.reply(Ok(json!({"stopReason": "end_turn", "usage": usage})));
+            match events(agent.finish(false, NOW)).pop() {
+                Some(EventKind::TurnFinished { end, usage, .. }) => {
+                    assert_eq!(end, TurnEnd::Finished);
+                    (
+                        usage.all.input,
+                        usage.all.output,
+                        usage.all.cache_read,
+                        usage.all.cache_write,
+                    )
+                }
+                other => panic!("{other:?}"),
+            }
+        };
+        let cached = json!({
+            "inputTokens": 20000,
+            "outputTokens": 100,
+            "cachedReadTokens": 15000,
+            "thoughtTokens": 80
+        });
+        assert_eq!(used(cached.clone()), (20000, 100, 15000, 0));
+        let mut zero_total = cached.clone();
+        zero_total["totalTokens"] = json!(0);
+        assert_eq!(used(zero_total), (20000, 100, 15000, 0));
+        let mut exact_total = cached;
+        exact_total["totalTokens"] = json!(35100);
+        assert_eq!(used(exact_total), (20000, 100, 15000, 0));
     }
 }

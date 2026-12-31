@@ -317,6 +317,20 @@ fn before_it_got_this(error: SessionError) -> SessionError {
     }
 }
 
+fn current_model(config: &Value) -> Option<String> {
+    config_options::current(
+        config,
+        config_options::MODEL_CATEGORY,
+        config_options::MODEL_IDS,
+    )
+}
+
+fn effective_model(config: &Value, choice: &ModelChoice) -> Option<String> {
+    meh_harness::models::chosen(&choice.model)
+        .map(str::to_owned)
+        .or_else(|| current_model(config))
+}
+
 pub struct Options {
     pub folder: PathBuf,
     pub resume: Option<String>,
@@ -362,6 +376,7 @@ struct State {
     elicitations: VecDeque<PendingElicitation>,
     in_flight_answers: Vec<(Option<String>, Vec<String>)>,
     last_question_ms: u64,
+    model: Option<String>,
 }
 
 impl State {
@@ -692,6 +707,7 @@ impl Session {
             asked["additionalDirectories"] = json!(given);
         }
         let own_names = own_names(given);
+        let is_resume = options.resume.is_some();
         let (mut opened, id) = match options.resume {
             Some(id) => {
                 asked["sessionId"] = json!(id);
@@ -705,12 +721,21 @@ impl Session {
         };
         let mut config = opened["configOptions"].take();
         config_options::apply_choice(&peer, &id, &mut config, &options.choice).await?;
+        let model = effective_model(&config, &options.choice);
+        let mut translator = translator(options.folder.clone());
+        translator.set_model(model.clone());
+        if is_resume {
+            translator.set_cost_baseline(None);
+        }
         let (outputs, receiver) = mpsc::unbounded_channel();
-        let state = Arc::new(Mutex::new(State::default()));
+        let state = Arc::new(Mutex::new(State {
+            model,
+            ..State::default()
+        }));
         let wake = Arc::new(Notify::new());
         let pump = Pump {
             peer: peer.clone(),
-            translator: translator(options.folder.clone()),
+            translator,
             session: id.clone(),
             state: state.clone(),
             wake: wake.clone(),
@@ -752,8 +777,10 @@ impl Session {
             .await
             .map_err(SessionError::from);
         chosen.map_err(before_it_got_this)?;
+        let model = effective_model(&options, choice);
         let prompt = self.input(content);
         let mut state = self.state.lock().unwrap();
+        state.model = model;
         state.was_stopped = false;
         state.suppress_autonomous_until = None;
         state.adopted_autonomous = false;
@@ -1006,6 +1033,13 @@ impl Pump {
     }
 
     fn update(&mut self, update: &Value) {
+        if update["sessionUpdate"] == "config_option_update"
+            && update.get("configOptions").is_some_and(Value::is_array)
+            && let Some(model) = current_model(&update["configOptions"])
+        {
+            self.state.lock().unwrap().model = Some(model);
+        }
+        self.sync_model();
         let now = now_ms();
         let (heard, asked_ms, may_continue, started_autonomous, skip_suppressed, was_schedule) = {
             let mut state = self.state.lock().unwrap();
@@ -1059,6 +1093,8 @@ impl Pump {
             return;
         }
         if may_continue && heard.is_empty() {
+            let outputs = self.translator.observe_usage_update(update);
+            self.tell(outputs);
             return;
         }
         if started_autonomous {
@@ -1092,6 +1128,11 @@ impl Pump {
             self.tell(vec![Output::Event(EventKind::TurnStarted)]);
         }
         self.tell(outputs);
+    }
+
+    fn sync_model(&mut self) {
+        let model = self.state.lock().unwrap().model.clone();
+        self.translator.set_model(model);
     }
 
     fn finish_autonomous_turn(&mut self) {
@@ -1138,6 +1179,7 @@ impl Pump {
     fn reply(&mut self, id: u64, result: std::result::Result<Value, RpcError>) {
         let state = self.state.clone();
         let mut state = state.lock().unwrap();
+        self.translator.set_model(state.model.clone());
         let Some(at) = state.asked.iter().position(|asked| asked.id == id) else {
             return;
         };
@@ -3538,5 +3580,240 @@ mod tests {
         let (said, ()) = tokio::join!(asking, server);
         assert_eq!(said.unwrap(), "Fix token refresh");
         assert_eq!(session.get().map(String::as_str), Some(SESSION));
+    }
+
+    async fn next_turn_usage(
+        outputs: &mut mpsc::UnboundedReceiver<Output>,
+    ) -> meh_proto::usage_totals::UsageTotals {
+        loop {
+            if let Some(Output::Event(EventKind::TurnFinished { usage, .. })) =
+                meh_testing::soon(outputs.recv()).await
+            {
+                return usage;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn cached_replies_use_antigravity_layout_and_reset_on_model_switch() {
+        let (session, mut outputs, mut agy) = started().await;
+        session
+            .send(HANDOVER, &says("Hi"), &choice("", None))
+            .await
+            .unwrap();
+        let prompt = agy.hears("session/prompt").await;
+        agy.answer(
+            &prompt,
+            json!({
+                "stopReason": "end_turn",
+                "usage": {
+                    "inputTokens": 20000,
+                    "outputTokens": 100,
+                    "cachedReadTokens": 15000,
+                    "thoughtTokens": 80
+                }
+            }),
+        )
+        .await;
+        let usage = next_turn_usage(&mut outputs).await;
+        assert_eq!(
+            (
+                usage.all.input,
+                usage.all.output,
+                usage.all.cache_read,
+                usage.all.cache_write
+            ),
+            (20000, 100, 15000, 0)
+        );
+
+        session
+            .send(HANDOVER, &says("Hi"), &choice("", None))
+            .await
+            .unwrap();
+        let prompt = agy.hears("session/prompt").await;
+        agy.answer(
+            &prompt,
+            json!({
+                "stopReason": "end_turn",
+                "usage": {
+                    "inputTokens": 138,
+                    "outputTokens": 17,
+                    "cachedReadTokens": 10,
+                    "cachedWriteTokens": 5,
+                    "totalTokens": 155
+                }
+            }),
+        )
+        .await;
+        let usage = next_turn_usage(&mut outputs).await;
+        assert_eq!((usage.all.input, usage.all.output), (123, 17));
+
+        session
+            .send(HANDOVER, &says("Hi"), &choice("", None))
+            .await
+            .unwrap();
+        let prompt = agy.hears("session/prompt").await;
+        agy.answer(
+            &prompt,
+            json!({
+                "stopReason": "end_turn",
+                "usage": {
+                    "inputTokens": 100,
+                    "outputTokens": 20,
+                    "cachedReadTokens": 60
+                }
+            }),
+        )
+        .await;
+        let usage = next_turn_usage(&mut outputs).await;
+        assert_eq!(usage.all.input, 40, "same model keeps learned layout");
+
+        let hi = says("Hi");
+        let pro = choice("pro", None);
+        let (sent, prompt) = tokio::join!(session.send(HANDOVER, &hi, &pro), async {
+            let set = agy.hears("session/set_config_option").await;
+            assert_eq!(set["params"]["configId"], "model");
+            agy.answer(&set, json!({"configOptions": config("pro", "")}))
+                .await;
+            agy.hears("session/prompt").await
+        });
+        sent.unwrap();
+        agy.answer(
+            &prompt,
+            json!({
+                "stopReason": "end_turn",
+                "usage": {
+                    "inputTokens": 100,
+                    "outputTokens": 20,
+                    "cachedReadTokens": 60
+                }
+            }),
+        )
+        .await;
+        let usage = next_turn_usage(&mut outputs).await;
+        assert_eq!(usage.all.input, 100, "model switch resets learned layout");
+    }
+
+    #[tokio::test]
+    async fn a_waiting_steer_mid_sentence_keeps_both_the_sentence_and_context() {
+        let (session, mut outputs, mut agy) = started().await;
+        let (ask, any) = (says("How do I update it?"), choice("", None));
+        session.send(HANDOVER, &ask, &any).await.unwrap();
+        let first = agy.hears("session/prompt").await;
+        agy.writes("If a CLI has no built-in updater (e.g").await;
+        assert_eq!(hears_next(&mut outputs).await, heard(HANDOVER.to_owned()));
+        session.steer(LATER, &says("And on Windows?")).unwrap();
+        let steer = agy.hears("session/prompt").await;
+
+        agy.update(json!({"sessionUpdate": "usage_update", "used": 10, "size": 100}))
+            .await;
+        let context = loop {
+            match meh_testing::soon(outputs.recv()).await.unwrap() {
+                Output::Event(EventKind::ContextUsed(used)) => break used,
+                other => assert!(
+                    !matches!(other, Output::Event(EventKind::AgentMessage { .. })),
+                    "usage update split the sentence: {other:?}"
+                ),
+            }
+        };
+        assert_eq!(
+            context,
+            meh_proto::event::ContextUsed {
+                tokens: 10,
+                window: Some(100),
+                model: Some("flash".to_owned())
+            }
+        );
+
+        agy.writes(". an npm package): update it yourself.").await;
+        agy.update(json!({"sessionUpdate": "usage_update", "used": 12, "size": 100}))
+            .await;
+        agy.update(json!({"sessionUpdate": "agent_thought_chunk",
+            "content": {"type": "text", "text": "Now Windows."}}))
+            .await;
+        agy.writes("Same on Windows.").await;
+        for asked in [Some(first), Some(steer)].into_iter().flatten() {
+            agy.answer(&asked, json!({"stopReason": "end_turn"})).await;
+        }
+        let mut transcript = vec![];
+        loop {
+            match meh_testing::soon(outputs.recv()).await.unwrap() {
+                Output::Event(EventKind::TurnFinished { .. }) => break,
+                Output::Event(said @ EventKind::AgentMessage { .. }) => {
+                    transcript.push(text(&said).to_owned());
+                }
+                Output::Heard { handover, .. } => transcript.push(format!("<{handover}>")),
+                _ => {}
+            }
+        }
+        assert_eq!(
+            transcript,
+            [
+                "If a CLI has no built-in updater (e.g. an npm package): update it yourself.",
+                "<second>",
+                "Same on Windows."
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn usage_update_cost_reaches_the_turn_usage() {
+        let (session, mut outputs, mut agy) = started().await;
+        session
+            .send(HANDOVER, &says("Hi"), &choice("", None))
+            .await
+            .unwrap();
+        let prompt = agy.hears("session/prompt").await;
+        for amount in [0.01, 0.015, 0.015] {
+            agy.update(json!({
+                "sessionUpdate": "usage_update",
+                "used": 10,
+                "size": 100,
+                "cost": {"amount": amount, "currency": "USD"}
+            }))
+            .await;
+        }
+        agy.answer(&prompt, json!({"stopReason": "end_turn"})).await;
+        let usage = next_turn_usage(&mut outputs).await;
+        assert_eq!(usage.all.cost_micros, Some(15_000));
+
+        session
+            .send(HANDOVER, &says("Hi"), &choice("", None))
+            .await
+            .unwrap();
+        let prompt = agy.hears("session/prompt").await;
+        agy.update(json!({
+            "sessionUpdate": "usage_update",
+            "used": 20,
+            "size": 100,
+            "cost": {"amount": 0.020, "currency": "USD"}
+        }))
+        .await;
+        agy.answer(&prompt, json!({"stopReason": "end_turn"})).await;
+        let usage = next_turn_usage(&mut outputs).await;
+        assert_eq!(usage.all.cost_micros, Some(5_000));
+    }
+
+    #[tokio::test]
+    async fn json_rpc_refusal_after_an_accepted_reply_keeps_its_usage() {
+        let (session, mut outputs, mut agy) = started().await;
+        session
+            .send(HANDOVER, &says("Fix it."), &choice("", None))
+            .await
+            .unwrap();
+        let first = agy.hears("session/prompt").await;
+        session.steer(LATER, &says("And test it.")).unwrap();
+        let second = agy.hears("session/prompt").await;
+        agy.answer(
+            &first,
+            json!({
+                "stopReason": "end_turn",
+                "usage": {"inputTokens": 10, "outputTokens": 2}
+            }),
+        )
+        .await;
+        agy.refuse(&second, rpc::INVALID_PARAMS, "too late").await;
+        let usage = next_turn_usage(&mut outputs).await;
+        assert_eq!((usage.all.input, usage.all.output), (10, 2));
     }
 }

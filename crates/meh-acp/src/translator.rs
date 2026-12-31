@@ -54,6 +54,8 @@ pub struct TranslatorConfig {
     pub hide_elicited_tool: Option<&'static str>,
     pub qualify_mcp_tool_name: bool,
     pub raw_input_path_keys: &'static [&'static str],
+    pub initial_usage_layout: UsageLayout,
+    pub usage_update_splits_message: bool,
 }
 
 impl TranslatorConfig {
@@ -65,6 +67,8 @@ impl TranslatorConfig {
             hide_elicited_tool: None,
             qualify_mcp_tool_name: true,
             raw_input_path_keys: &["Path", "path"],
+            initial_usage_layout: UsageLayout::default(),
+            usage_update_splits_message: true,
         }
     }
 }
@@ -75,21 +79,47 @@ struct Said {
     text: String,
 }
 
-#[derive(Clone, Copy, Default)]
-struct UsageLayout {
-    thought_in_output: Option<bool>,
-    cache_read_in_input: Option<bool>,
-    cache_write_in_input: Option<bool>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UsageLayout {
+    pub thought_in_output: Option<bool>,
+    pub cache_read_in_input: Option<bool>,
+    pub cache_write_in_input: Option<bool>,
+}
+
+impl Default for UsageLayout {
+    fn default() -> Self {
+        Self {
+            thought_in_output: None,
+            cache_read_in_input: Some(true),
+            cache_write_in_input: Some(true),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
 struct RawUsage {
-    input: u64,
-    output: u64,
+    input: Option<u64>,
+    output: Option<u64>,
     cached: u64,
     cache_write: u64,
     thought: u64,
     total: u64,
+}
+
+impl RawUsage {
+    fn input(&self) -> u64 {
+        self.input.unwrap_or(0)
+    }
+
+    fn output(&self) -> u64 {
+        self.output.unwrap_or(0)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CompactionState {
+    InProgress,
+    Finished,
 }
 
 pub struct Translator {
@@ -101,6 +131,9 @@ pub struct Translator {
     elicited_calls: HashSet<String>,
     used: Usage,
     usage_layout: UsageLayout,
+    model: Option<String>,
+    cost_baseline: Option<u64>,
+    compactions: HashMap<String, CompactionState>,
     response_timing: ResponseTiming,
     end: Result<TurnEnd, RpcError>,
     was_blocked: bool,
@@ -108,6 +141,7 @@ pub struct Translator {
 
 impl Translator {
     pub fn new(folder: impl Into<PathBuf>, config: TranslatorConfig) -> Self {
+        let usage_layout = config.initial_usage_layout;
         Self {
             folder: folder.into(),
             config,
@@ -116,11 +150,26 @@ impl Translator {
             calls: HashMap::new(),
             elicited_calls: HashSet::new(),
             used: Usage::default(),
-            usage_layout: UsageLayout::default(),
+            usage_layout,
+            model: None,
+            cost_baseline: Some(0),
+            compactions: HashMap::new(),
             response_timing: ResponseTiming::default(),
             end: Ok(TurnEnd::Finished),
             was_blocked: false,
         }
+    }
+
+    pub fn set_model(&mut self, model: Option<String>) {
+        let model = model.filter(|model| !model.is_empty());
+        if self.model != model {
+            self.model = model;
+            self.usage_layout = self.config.initial_usage_layout;
+        }
+    }
+
+    pub fn set_cost_baseline(&mut self, cost_micros: Option<u64>) {
+        self.cost_baseline = cost_micros;
     }
 
     pub fn mark_elicited(&mut self, tool_call_id: &str) {
@@ -164,16 +213,75 @@ impl Translator {
                 .collect(),
             Some("usage_update") => {
                 self.thought.clear();
-                let mut outputs = self.finish_message();
+                let mut outputs = if self.config.usage_update_splits_message {
+                    self.finish_message()
+                } else {
+                    Vec::new()
+                };
                 outputs.extend(told(self.response_timing.has_responded(now_ms)));
-                outputs.extend(update["used"].as_u64().map(|tokens| {
-                    Output::Event(EventKind::ContextUsed(ContextUsed {
-                        tokens,
-                        window: update["size"].as_u64(),
-                        model: None,
-                    }))
-                }));
+                outputs.extend(self.observe_usage_update(update));
                 outputs
+            }
+            Some("compaction_update") => self.compaction_update(update),
+            Some("compaction_summary_chunk") => vec![],
+            _ => vec![],
+        }
+    }
+
+    pub fn observe_usage_update(&mut self, update: &Value) -> Vec<Output> {
+        self.observe_cost(update);
+        update["used"]
+            .as_u64()
+            .map(|tokens| {
+                Output::Event(EventKind::ContextUsed(ContextUsed {
+                    tokens,
+                    window: update["size"].as_u64().filter(|size| *size > 0),
+                    model: self.model.clone(),
+                }))
+            })
+            .into_iter()
+            .collect()
+    }
+
+    fn observe_cost(&mut self, update: &Value) {
+        let Some(micros) = usd_micros(&update["cost"]) else {
+            return;
+        };
+        let delta = match self.cost_baseline {
+            Some(baseline) if micros >= baseline => micros - baseline,
+            Some(_) => micros,
+            None => 0,
+        };
+        self.cost_baseline = Some(micros);
+        self.used.add(&Usage {
+            cost_micros: Some(delta),
+            ..Usage::default()
+        });
+    }
+
+    fn compaction_update(&mut self, update: &Value) -> Vec<Output> {
+        let id = update["compactionId"].as_str().unwrap_or_default();
+        match update["status"].as_str() {
+            Some("in_progress") => {
+                self.compactions
+                    .entry(id.to_owned())
+                    .or_insert(CompactionState::InProgress);
+                vec![]
+            }
+            Some("completed") => {
+                let previous = self
+                    .compactions
+                    .insert(id.to_owned(), CompactionState::Finished);
+                if previous == Some(CompactionState::Finished) {
+                    vec![]
+                } else {
+                    told([EventKind::Compacted])
+                }
+            }
+            Some("failed" | "cancelled" | "canceled") => {
+                self.compactions
+                    .insert(id.to_owned(), CompactionState::Finished);
+                vec![]
             }
             _ => vec![],
         }
@@ -244,17 +352,21 @@ impl Translator {
     }
 
     fn count(&mut self, reply: &Value) {
-        let count = |key: &str| reply["usage"][key].as_u64().unwrap_or(0);
+        let count = |key: &str| reply["usage"][key].as_u64();
         let raw = RawUsage {
             input: count("inputTokens"),
             output: count("outputTokens"),
-            cached: count("cachedReadTokens"),
-            cache_write: count("cachedWriteTokens").max(count("cacheWriteTokens")),
-            thought: count("thoughtTokens"),
-            total: count("totalTokens"),
+            cached: count("cachedReadTokens")
+                .or_else(|| count("cacheReadTokens"))
+                .unwrap_or(0),
+            cache_write: count("cachedWriteTokens")
+                .or_else(|| count("cacheWriteTokens"))
+                .unwrap_or(0),
+            thought: count("thoughtTokens").unwrap_or(0),
+            total: count("totalTokens").unwrap_or(0),
         };
 
-        if raw.thought > 0 && raw.output < raw.thought {
+        if raw.thought > 0 && raw.output.is_some_and(|output| output < raw.thought) {
             self.usage_layout.thought_in_output = Some(false);
         }
 
@@ -284,14 +396,16 @@ impl Translator {
             predicted: u128,
         }
 
+        let input = raw.input();
+        let output = raw.output();
         let mut thought_opts = [None, None];
         let mut thought_len = 0;
-        if raw.thought == 0 || raw.output >= raw.thought {
-            thought_opts[thought_len] = Some((true, raw.output));
+        if raw.thought == 0 || output >= raw.thought {
+            thought_opts[thought_len] = Some((true, output));
             thought_len += 1;
         }
         if raw.thought > 0 {
-            thought_opts[thought_len] = Some((false, raw.output.saturating_add(raw.thought)));
+            thought_opts[thought_len] = Some((false, output.saturating_add(raw.thought)));
             thought_len += 1;
         }
 
@@ -309,9 +423,9 @@ impl Translator {
         let mut candidates = Vec::with_capacity(8);
         for &(thought_in_output, resolved_output) in thought_opts[..thought_len].iter().flatten() {
             let out_u128 = if thought_in_output {
-                u128::from(raw.output)
+                u128::from(output)
             } else {
-                u128::from(raw.output) + u128::from(raw.thought)
+                u128::from(output) + u128::from(raw.thought)
             };
             for &cache_read_in_input in read_opts {
                 for &cache_write_in_input in write_opts {
@@ -324,7 +438,7 @@ impl Translator {
                     let Some(subtracted) = sub_read.checked_add(sub_write) else {
                         continue;
                     };
-                    let Some(uncached_input) = raw.input.checked_sub(subtracted) else {
+                    let Some(uncached_input) = input.checked_sub(subtracted) else {
                         continue;
                     };
                     let predicted = u128::from(uncached_input)
@@ -389,21 +503,24 @@ impl Translator {
             .filter(|candidate| candidate.predicted == total_u128);
         if let Some(first) = exact.next() {
             let rest: Vec<_> = exact.collect();
-            if raw.thought > 0
+            if raw.output.is_some()
+                && raw.thought > 0
                 && rest
                     .iter()
                     .all(|candidate| candidate.thought_in_output == first.thought_in_output)
             {
                 self.usage_layout.thought_in_output = Some(first.thought_in_output);
             }
-            if raw.cached > 0
+            if raw.input.is_some()
+                && raw.cached > 0
                 && rest
                     .iter()
                     .all(|candidate| candidate.cache_read_in_input == first.cache_read_in_input)
             {
                 self.usage_layout.cache_read_in_input = Some(first.cache_read_in_input);
             }
-            if raw.cache_write > 0
+            if raw.input.is_some()
+                && raw.cache_write > 0
                 && rest
                     .iter()
                     .all(|candidate| candidate.cache_write_in_input == first.cache_write_in_input)
@@ -416,17 +533,19 @@ impl Translator {
     }
 
     fn resolve_usage_without_total(&self, raw: RawUsage) -> (u64, u64) {
+        let input = raw.input();
+        let output = raw.output();
         let thought_in_output = if raw.thought == 0 {
             true
-        } else if raw.output < raw.thought {
+        } else if output < raw.thought {
             false
         } else {
             self.usage_layout.thought_in_output.unwrap_or(true)
         };
         let resolved_output = if thought_in_output {
-            raw.output
+            output
         } else {
-            raw.output.saturating_add(raw.thought)
+            output.saturating_add(raw.thought)
         };
 
         let sub_read = if raw.cached > 0 && self.usage_layout.cache_read_in_input.unwrap_or(true) {
@@ -442,8 +561,8 @@ impl Translator {
             };
         let uncached_input = sub_read
             .checked_add(sub_write)
-            .and_then(|subtracted| raw.input.checked_sub(subtracted))
-            .unwrap_or(raw.input);
+            .and_then(|subtracted| input.checked_sub(subtracted))
+            .unwrap_or(input);
 
         (uncached_input, resolved_output)
     }
@@ -680,6 +799,22 @@ impl Translator {
 
 fn told(kinds: impl IntoIterator<Item = EventKind>) -> Vec<Output> {
     kinds.into_iter().map(Output::Event).collect()
+}
+
+fn usd_micros(cost: &Value) -> Option<u64> {
+    let currency = cost["currency"].as_str()?;
+    if !currency.eq_ignore_ascii_case("USD") {
+        return None;
+    }
+    micros_from_usd(cost["amount"].as_f64()?)
+}
+
+fn micros_from_usd(amount: f64) -> Option<u64> {
+    if !amount.is_finite() || amount < 0.0 || amount >= 1e9 {
+        return None;
+    }
+    let micros = (amount * 1_000_000.0).round();
+    (micros.is_finite() && micros >= 0.0 && micros < u64::MAX as f64).then_some(micros as u64)
 }
 
 fn plan_item(entry: &Value) -> Option<PlanItem> {
@@ -1401,5 +1536,489 @@ mod tests {
             direct_step.mcp,
             StepMcp::from_server("acme", "deploy", Some(json!({"env": "prod"})))
         );
+    }
+
+    fn final_usage(agent: &mut Translator) -> (TurnEnd, meh_proto::event::Usage) {
+        match events(agent.finish(false, NOW)).pop() {
+            Some(EventKind::TurnFinished { end, usage, .. }) => (end, usage.all),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn generic_layout_keeps_inclusive_cache_defaults() {
+        let used = |usage: Value| {
+            let mut agent = translator();
+            agent.reply(Ok(json!({"stopReason": "end_turn", "usage": usage})));
+            let (_, usage) = final_usage(&mut agent);
+            (
+                usage.input,
+                usage.output,
+                usage.cache_read,
+                usage.cache_write,
+            )
+        };
+        assert_eq!(
+            used(json!({
+                "inputTokens": 100,
+                "outputTokens": 20,
+                "cachedReadTokens": 60,
+                "thoughtTokens": 5
+            })),
+            (40, 20, 60, 0)
+        );
+        assert_eq!(
+            used(json!({
+                "inputTokens": 100,
+                "outputTokens": 20,
+                "cachedReadTokens": 60,
+                "thoughtTokens": 5,
+                "totalTokens": 0
+            })),
+            (40, 20, 60, 0)
+        );
+    }
+
+    #[test]
+    fn changing_model_resets_learned_layout_but_same_model_keeps_it() {
+        let mut agent = translator();
+        agent.set_model(Some("one".into()));
+        agent.reply(Ok(json!({
+            "stopReason": "end_turn",
+            "usage": {
+                "inputTokens": 100,
+                "outputTokens": 20,
+                "cachedReadTokens": 60,
+                "totalTokens": 180
+            }
+        })));
+        assert_eq!(final_usage(&mut agent).1.input, 100);
+
+        agent.reply(Ok(json!({
+            "stopReason": "end_turn",
+            "usage": {
+                "inputTokens": 100,
+                "outputTokens": 20,
+                "cachedReadTokens": 60
+            }
+        })));
+        assert_eq!(final_usage(&mut agent).1.input, 100);
+
+        agent.set_model(Some("two".into()));
+        agent.reply(Ok(json!({
+            "stopReason": "end_turn",
+            "usage": {
+                "inputTokens": 100,
+                "outputTokens": 20,
+                "cachedReadTokens": 60
+            }
+        })));
+        assert_eq!(final_usage(&mut agent).1.input, 40);
+
+        agent.set_model(Some("thought".into()));
+        agent.reply(Ok(json!({
+            "stopReason": "end_turn",
+            "usage": {
+                "inputTokens": 100,
+                "outputTokens": 20,
+                "cachedReadTokens": 60,
+                "thoughtTokens": 5,
+                "totalTokens": 125
+            }
+        })));
+        let (_, usage) = final_usage(&mut agent);
+        assert_eq!((usage.input, usage.output), (40, 25));
+
+        agent.reply(Ok(json!({
+            "stopReason": "end_turn",
+            "usage": {
+                "inputTokens": 100,
+                "outputTokens": 20,
+                "cachedReadTokens": 60,
+                "thoughtTokens": 5
+            }
+        })));
+        assert_eq!(final_usage(&mut agent).1.output, 25);
+
+        agent.set_model(Some("other".into()));
+        agent.reply(Ok(json!({
+            "stopReason": "end_turn",
+            "usage": {
+                "inputTokens": 100,
+                "outputTokens": 20,
+                "cachedReadTokens": 60,
+                "thoughtTokens": 5
+            }
+        })));
+        assert_eq!(final_usage(&mut agent).1.output, 20);
+    }
+
+    #[test]
+    fn missing_output_tokens_does_not_poison_the_thought_layout() {
+        for usage in [
+            json!({"inputTokens": 5, "thoughtTokens": 10}),
+            json!({"inputTokens": 5, "outputTokens": null, "thoughtTokens": 10}),
+            json!({
+                "inputTokens": 5,
+                "thoughtTokens": 10,
+                "totalTokens": 15
+            }),
+        ] {
+            let mut agent = translator();
+            agent.reply(Ok(json!({"stopReason": "end_turn", "usage": usage})));
+            let (_, usage) = final_usage(&mut agent);
+            assert_eq!((usage.input, usage.output), (5, 10), "{usage:?}");
+
+            agent.reply(Ok(json!({
+                "stopReason": "end_turn",
+                "usage": {
+                    "inputTokens": 5,
+                    "outputTokens": 100,
+                    "thoughtTokens": 20
+                }
+            })));
+            assert_eq!(final_usage(&mut agent).1.output, 100);
+        }
+
+        let mut agent = translator();
+        agent.reply(Ok(json!({
+            "stopReason": "end_turn",
+            "usage": {
+                "inputTokens": 5,
+                "outputTokens": 5,
+                "thoughtTokens": 50
+            }
+        })));
+        assert_eq!(final_usage(&mut agent).1.output, 55);
+        agent.reply(Ok(json!({
+            "stopReason": "end_turn",
+            "usage": {
+                "inputTokens": 5,
+                "outputTokens": 100,
+                "thoughtTokens": 20
+            }
+        })));
+        assert_eq!(final_usage(&mut agent).1.output, 120);
+    }
+
+    #[test]
+    fn cumulative_usage_cost_is_counted_as_incremental_usd() {
+        let update = |amount: f64| {
+            json!({
+                "sessionUpdate": "usage_update",
+                "used": 1,
+                "size": 100,
+                "cost": {"amount": amount, "currency": "USD"}
+            })
+        };
+        let mut agent = translator();
+        for amount in [0.01, 0.015, 0.015] {
+            agent.observe_usage_update(&update(amount));
+        }
+        assert_eq!(
+            final_usage(&mut agent).1.cost_micros,
+            Some(15_000),
+            "first turn"
+        );
+        agent.observe_usage_update(&update(0.020));
+        assert_eq!(
+            final_usage(&mut agent).1.cost_micros,
+            Some(5_000),
+            "next turn"
+        );
+
+        for cost in [
+            json!({"amount": 0.5, "currency": "EUR"}),
+            json!({"amount": 0.5, "currency": "credits"}),
+            json!({"amount": -1.0, "currency": "USD"}),
+            json!({"amount": 1e9, "currency": "USD"}),
+            json!({"amount": "bad", "currency": "USD"}),
+            json!({"currency": "USD"}),
+        ] {
+            let mut agent = translator();
+            agent.observe_usage_update(&json!({
+                "sessionUpdate": "usage_update",
+                "cost": cost
+            }));
+            assert_eq!(final_usage(&mut agent).1.cost_micros, None, "{cost:?}");
+        }
+
+        let mut agent = translator();
+        agent.observe_usage_update(&json!({
+            "sessionUpdate": "usage_update",
+            "cost": {"amount": 0.1, "currency": "usd"}
+        }));
+        assert_eq!(final_usage(&mut agent).1.cost_micros, Some(100_000));
+
+        let mut agent = translator();
+        agent.observe_usage_update(&update(0.015));
+        agent.observe_usage_update(&update(0.002));
+        assert_eq!(
+            final_usage(&mut agent).1.cost_micros,
+            Some(17_000),
+            "counter reset does not underflow"
+        );
+        agent.observe_usage_update(&update(0.003));
+        assert_eq!(final_usage(&mut agent).1.cost_micros, Some(1_000));
+
+        let mut agent = translator();
+        agent.set_cost_baseline(None);
+        agent.observe_usage_update(&update(0.05));
+        assert_eq!(final_usage(&mut agent).1.cost_micros, Some(0));
+        agent.observe_usage_update(&update(0.06));
+        assert_eq!(final_usage(&mut agent).1.cost_micros, Some(10_000));
+
+        let mut agent = translator();
+        agent.set_cost_baseline(Some(10_000));
+        agent.observe_usage_update(&update(0.015));
+        assert_eq!(final_usage(&mut agent).1.cost_micros, Some(5_000));
+
+        assert_eq!(micros_from_usd(f64::NAN), None);
+        assert_eq!(micros_from_usd(f64::INFINITY), None);
+        assert_eq!(micros_from_usd(-1.0), None);
+        assert_eq!(micros_from_usd(0.01), Some(10_000));
+    }
+
+    #[test]
+    fn cache_fields_prefer_canonical_names_over_aliases() {
+        let used = |usage: Value| {
+            let mut agent = translator();
+            agent.reply(Ok(json!({"stopReason": "end_turn", "usage": usage})));
+            let (_, usage) = final_usage(&mut agent);
+            (
+                usage.input,
+                usage.output,
+                usage.cache_read,
+                usage.cache_write,
+            )
+        };
+        assert_eq!(
+            used(json!({
+                "inputTokens": 100,
+                "outputTokens": 20,
+                "cachedReadTokens": 60,
+                "cachedWriteTokens": 5
+            })),
+            (35, 20, 60, 5)
+        );
+        assert_eq!(
+            used(json!({
+                "inputTokens": 100,
+                "outputTokens": 20,
+                "cacheReadTokens": 60,
+                "cacheWriteTokens": 5
+            })),
+            (35, 20, 60, 5)
+        );
+        assert_eq!(
+            used(json!({
+                "inputTokens": 100,
+                "outputTokens": 20,
+                "cachedReadTokens": 0,
+                "cacheReadTokens": 60,
+                "cachedWriteTokens": 0,
+                "cacheWriteTokens": 5
+            })),
+            (100, 20, 0, 0)
+        );
+        assert_eq!(
+            used(json!({
+                "inputTokens": 100,
+                "outputTokens": 20,
+                "cachedReadTokens": 10,
+                "cacheReadTokens": 60,
+                "cachedWriteTokens": 5,
+                "cacheWriteTokens": 50
+            })),
+            (85, 20, 10, 5)
+        );
+    }
+
+    #[test]
+    fn context_used_carries_the_effective_model_and_normalizes_zero_size() {
+        let mut agent = translator();
+        agent.set_model(Some("one".into()));
+        let first = match events(agent.observe_usage_update(&json!({
+            "sessionUpdate": "usage_update",
+            "used": 10,
+            "size": 100
+        })))
+        .remove(0)
+        {
+            EventKind::ContextUsed(used) => used,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            first,
+            ContextUsed {
+                tokens: 10,
+                window: Some(100),
+                model: Some("one".into())
+            }
+        );
+
+        let next = match events(agent.observe_usage_update(&json!({
+            "sessionUpdate": "usage_update",
+            "used": 20,
+            "size": 0
+        })))
+        .remove(0)
+        {
+            EventKind::ContextUsed(used) => used,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            next,
+            ContextUsed {
+                tokens: 20,
+                window: None,
+                model: Some("one".into())
+            }
+        );
+        assert_eq!(
+            next.clone().or_window_of(Some(&first)).window,
+            Some(100),
+            "the same model keeps its known window"
+        );
+
+        agent.set_model(Some("two".into()));
+        let switched = match events(agent.observe_usage_update(&json!({
+            "sessionUpdate": "usage_update",
+            "used": 30,
+            "size": 0
+        })))
+        .remove(0)
+        {
+            EventKind::ContextUsed(used) => used,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            switched,
+            ContextUsed {
+                tokens: 30,
+                window: None,
+                model: Some("two".into())
+            }
+        );
+        assert_eq!(
+            switched.or_window_of(Some(&next)).window,
+            None,
+            "another model cannot inherit the previous window"
+        );
+    }
+
+    #[test]
+    fn observing_usage_update_does_not_finish_the_message_or_timing() {
+        let mut agent = translator();
+        agent.begins(NOW);
+        agent.update(&chunk("Hello", Some("m")), NOW);
+        let outputs = agent.observe_usage_update(&json!({
+            "sessionUpdate": "usage_update",
+            "used": 10,
+            "size": 100
+        }));
+        assert_eq!(
+            outputs,
+            [Output::Event(EventKind::ContextUsed(ContextUsed {
+                tokens: 10,
+                window: Some(100),
+                model: None
+            }))]
+        );
+        let rest = events(agent.finish(false, NOW));
+        assert!(rest.iter().any(
+            |kind| matches!(kind, EventKind::AgentMessage { content, .. }
+                    if content == &[Block::text("Hello")])
+        ));
+    }
+
+    #[test]
+    fn usage_update_between_same_message_chunks_does_not_split_when_configured() {
+        let mut config = TranslatorConfig::generic("Acme", vec![]);
+        config.usage_update_splits_message = false;
+        let mut agent = Translator::new("/work/api", config);
+        let first = agent.update(&chunk("Hello ", Some("m")), NOW);
+        assert!(matches!(
+            first.as_slice(),
+            [Output::Live(Live::Text { .. })]
+        ));
+        assert_eq!(
+            agent.update(
+                &json!({"sessionUpdate": "usage_update", "used": 1, "size": 10}),
+                NOW
+            ),
+            [Output::Event(EventKind::ContextUsed(ContextUsed {
+                tokens: 1,
+                window: Some(10),
+                model: None
+            }))]
+        );
+        assert!(
+            agent
+                .update(&chunk("world", Some("m")), NOW)
+                .iter()
+                .all(|output| matches!(output, Output::Live(Live::Text { .. })))
+        );
+        let rest = events(agent.finish(false, NOW));
+        assert!(rest.iter().any(
+            |kind| matches!(kind, EventKind::AgentMessage { content, .. }
+                    if content == &[Block::text("Hello world")])
+        ));
+    }
+
+    #[test]
+    fn compaction_update_emits_one_compacted_for_each_completed_id() {
+        let mut agent = translator();
+        let update = |id: &str, status: &str| {
+            json!({
+                "sessionUpdate": "compaction_update",
+                "compactionId": id,
+                "status": status
+            })
+        };
+        assert!(agent.update(&update("c1", "in_progress"), NOW).is_empty());
+        assert!(
+            agent
+                .update(
+                    &json!({
+                        "sessionUpdate": "compaction_summary_chunk",
+                        "content": {"type": "text", "text": "summary"}
+                    }),
+                    NOW
+                )
+                .is_empty()
+        );
+        assert_eq!(
+            agent.update(&update("c1", "completed"), NOW),
+            [Output::Event(EventKind::Compacted)]
+        );
+        assert!(agent.update(&update("c1", "completed"), NOW).is_empty());
+        assert_eq!(
+            agent.update(&update("c1", "completed"), NOW),
+            Vec::<Output>::new()
+        );
+        for status in ["failed", "cancelled"] {
+            let id = format!("bad-{status}");
+            assert!(agent.update(&update(&id, "in_progress"), NOW).is_empty());
+            assert!(agent.update(&update(&id, status), NOW).is_empty());
+            assert!(agent.update(&update(&id, "completed"), NOW).is_empty());
+        }
+        assert_eq!(
+            agent.update(&update("c2", "completed"), NOW),
+            [Output::Event(EventKind::Compacted)]
+        );
+    }
+
+    #[test]
+    fn a_json_rpc_refusal_after_an_accepted_reply_keeps_its_usage() {
+        let mut agent = translator();
+        agent.reply(Ok(json!({
+            "stopReason": "end_turn",
+            "usage": {"inputTokens": 7, "outputTokens": 3, "totalTokens": 10}
+        })));
+        agent.reply(Err(RpcError::Refused(1, "busy".into(), Value::Null)));
+        let (end, usage) = final_usage(&mut agent);
+        assert!(matches!(end, TurnEnd::Failed { .. }));
+        assert_eq!((usage.input, usage.output), (7, 3));
     }
 }

@@ -98,6 +98,7 @@ pub async fn initialize(
         json!({"readTextFile": false, "writeTextFile": false}),
     );
     client_caps.insert("terminal".to_owned(), Value::Bool(false));
+    client_caps.insert("session".to_owned(), json!({"compaction": {}}));
     if capabilities.elicitation_form {
         client_caps.insert("elicitation".to_owned(), json!({"form": {}}));
     }

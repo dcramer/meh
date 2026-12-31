@@ -450,6 +450,12 @@ async fn refused_resume_falls_back_to_load_and_suppresses_replayed_updates() {
             "configOptions": config_with_effort("acme-1", "high")
         }))
         .await;
+        acp.update(json!({
+            "sessionUpdate": "compaction_update",
+            "compactionId": "replayed",
+            "status": "completed"
+        }))
+        .await;
         acp.expect_permission_cancelled().await;
 
         acp.answer(&load, json!({})).await;
@@ -1806,4 +1812,68 @@ fn ensure_seed_files_is_idempotent_and_preserves_existing_files() {
         std::fs::read_to_string(home.join("settings.json")).unwrap(),
         r#"{"custom":1}"#
     );
+}
+
+#[tokio::test]
+async fn stop_before_activity_then_eof_is_cancellation_aware() {
+    let ((host_r, host_w), (bridge_r, bridge_w)) = pipe_pair();
+    let ((acp_client_r, acp_client_w), (acp_server_r, acp_server_w)) = pipe_pair();
+    let adapter = MockAdapter::new(vec![(acp_client_r, acp_client_w)]);
+    let bridge = tokio::spawn(run_session(adapter, bridge_r, bridge_w));
+
+    let (host_peer, mut host_in) = rpc::connect(host_r, host_w, None);
+    let mut acp = FakeAcp::new(acp_server_r, acp_server_w);
+    let prompt_seen = Arc::new(Notify::new());
+    let prompt_seen_acp = prompt_seen.clone();
+    let release = Arc::new(Notify::new());
+    let release_acp = release.clone();
+    let acp_task = tokio::spawn(async move {
+        let init = acp.hears("initialize").await;
+        acp.answer(&init, json!({"protocolVersion": 1})).await;
+        let new = acp.hears("session/new").await;
+        acp.answer(
+            &new,
+            json!({
+                "sessionId": SESSION,
+                "configOptions": config_with_effort("acme-1", "high")
+            }),
+        )
+        .await;
+        let _prompt = acp.hears("session/prompt").await;
+        prompt_seen_acp.notify_one();
+        release_acp.notified().await;
+        drop(acp);
+    });
+
+    meh_testing::soon(host_peer.request(wire::START, start_params(None)))
+        .await
+        .unwrap();
+    let (rests, _) = next_notification(&mut host_in).await;
+    assert_eq!(rests, "rests");
+    meh_testing::soon(host_peer.request(
+        wire::SAY,
+        json!({
+            "message": "m1",
+            "content": [{"type": "text", "text": "Work"}],
+            "choice": {"model": "acme-1", "effort": "high"}
+        }),
+    ))
+    .await
+    .unwrap();
+    let (began, _) = next_notification(&mut host_in).await;
+    assert_eq!(began, "turn_began");
+    meh_testing::soon(prompt_seen.notified()).await;
+    meh_testing::soon(host_peer.request(wire::STOP, Value::Null))
+        .await
+        .unwrap();
+    release.notify_one();
+    let (method, params) = next_notification(&mut host_in).await;
+    assert_eq!(method, "cut_off");
+    let error = params["error"].as_str().unwrap();
+    assert!(error.contains("stopped"), "{error}");
+    assert!(!error.contains("unexpectedly"), "{error}");
+
+    drop(host_peer);
+    meh_testing::soon(acp_task).await.unwrap();
+    meh_testing::soon(bridge).await.unwrap();
 }
