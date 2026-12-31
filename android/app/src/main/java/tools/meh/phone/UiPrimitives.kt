@@ -13,6 +13,8 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -98,21 +100,32 @@ object Motion {
     }
 }
 
-fun Modifier.press(enabled: Boolean = true, action: () -> Unit): Modifier = composed {
+@OptIn(ExperimentalFoundationApi::class)
+fun Modifier.press(
+    enabled: Boolean = true,
+    role: Role? = Role.Button,
+    longPress: (() -> Unit)? = null,
+    fades: Boolean = true,
+    action: () -> Unit
+): Modifier = composed {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val opacity by animateFloatAsState(
-        if (pressed) 0.7f else 1f,
+        if (pressed && fades) 0.7f else 1f,
         tween(if (LocalStill.current) 0 else Motion.quick, easing = Motion.curve)
     )
-    graphicsLayer { alpha = opacity }.clickable(
-        interactionSource = source,
-        indication = null,
-        role = Role.Button,
-        enabled = enabled,
-        onClick = action
-    )
+    val drawn = graphicsLayer { alpha = opacity }
+    if (longPress == null) {
+        drawn.clickable(source, null, enabled, role = role, onClick = action)
+    } else {
+        drawn.combinedClickable(source, null, enabled, role = role, onLongClick = longPress, onClick = action)
+    }
 }
+
+fun Modifier.closesMenu(close: () -> Unit) =
+    clickable(null, null, onClick = close).semantics { contentDescription = "Close the menu" }
+
+fun Modifier.blockTapsBehind() = clickable(null, null) {}
 
 fun Modifier.leadsTo(focus: FocusRequester) = focusProperties { onEnter = { focus.requestFocus() } }.focusGroup()
 
@@ -518,7 +531,7 @@ private fun Round(
     val drawn = if (isWithin) talkSize.within else talkSize.height
     val ground = if (!isMain) look.raise else if (isOff) look.raise3 else look.text
     Box(
-        Modifier.size(touched).clip(CircleShape).press(!isOff, action).padding((touched - drawn) / 2)
+        Modifier.size(touched).clip(CircleShape).press(!isOff, action = action).padding((touched - drawn) / 2)
             .background(ground, CircleShape).semantics { contentDescription = name },
         contentAlignment = Alignment.Center
     ) {
@@ -665,7 +678,7 @@ fun PlainButton(words: String, says: String? = null, isOn: Boolean = true, actio
     Box(
         Modifier.alpha(if (isOn) 1f else 0.5f).heightIn(min = Size.row)
             .background(look.raise2, RoundedCornerShape(Rounded.control))
-            .press(isOn, action).semantics { if (says != null) contentDescription = says }
+            .press(isOn, action = action).semantics { if (says != null) contentDescription = says }
             .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -677,7 +690,7 @@ fun PlainButton(words: String, says: String? = null, isOn: Boolean = true, actio
 fun SubmitButton(words: String, enabled: Boolean = true, modifier: Modifier = Modifier.fillMaxWidth(), action: () -> Unit) {
     val look = LocalLook.current
     Box(
-        modifier.heightIn(min = Size.row).press(enabled, action)
+        modifier.heightIn(min = Size.row).press(enabled, action = action)
             .background(if (enabled) look.text else look.raise3, RoundedCornerShape(Rounded.control)),
         contentAlignment = Alignment.Center
     ) {

@@ -225,11 +225,12 @@ private struct InteractivePop: UIViewControllerRepresentable {
 
 struct Press: ButtonStyle {
     var whenOff = 1.0
+    var whenPressed = 0.7
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .opacity(configuration.isPressed ? 0.7 : isEnabled ? 1 : whenOff)
+            .opacity(configuration.isPressed ? whenPressed : isEnabled ? 1 : whenOff)
             .animation(Motion.quick, value: configuration.isPressed)
     }
 }
@@ -697,7 +698,7 @@ struct IconSegments<Value: Hashable>: View {
                             in: RoundedRectangle(cornerRadius: Rounded.control))
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(Press())
                 .accessibilityLabel(one.name)
                 .accessibilityAddTraits(isOn ? .isSelected : [])
                 .named(one.name)
@@ -730,7 +731,7 @@ struct WordSegments: View {
                             in: RoundedRectangle(cornerRadius: Rounded.control))
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(Press())
                 .accessibilityAddTraits(isOn ? .isSelected : [])
                 .named(words)
             }

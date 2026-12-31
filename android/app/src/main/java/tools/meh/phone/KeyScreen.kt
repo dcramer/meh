@@ -108,7 +108,7 @@ internal fun LimitsGroup(limits: JSONObject, pace: String) {
 internal fun AgentRow(agent: JSONObject, on: Boolean, turn: () -> Unit) {
     val look = LocalLook.current
     val canTurn = !agent.bool("is_turned_off")
-    Box(Modifier.press(canTurn, turn).semantics(mergeDescendants = true) {
+    Box(Modifier.press(canTurn, action = turn).semantics(mergeDescendants = true) {
         role = Role.Switch
         toggleableState = ToggleableState(on)
     }) {
@@ -247,7 +247,7 @@ private fun FamilyRow(family: JSONObject, open: Boolean, fold: () -> Unit, tick:
         Panel {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    Modifier.width(20.dp).requiredSize(Size.row).alpha(if (canTurn) 1f else 0.5f).press(canTurn, tick).semantics {
+                    Modifier.width(20.dp).requiredSize(Size.row).alpha(if (canTurn) 1f else 0.5f).press(canTurn, action = tick).semantics {
                         contentDescription = "All $name models"
                         role = Role.Checkbox
                         toggleableState = when (ticked) {

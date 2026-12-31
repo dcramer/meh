@@ -584,7 +584,7 @@ struct ArtifactPage: View {
                     }
                     .menuIndicator(.hidden)
                     .menuStyle(.button)
-                    .buttonStyle(.plain)
+                    .buttonStyle(Press())
                     .accessibilityLabel("Artifact actions")
                     .named("Artifact actions")
                 }
@@ -622,6 +622,7 @@ struct ArtifactPage: View {
                         Button(showErrorDetails ? "Hide" : "Details") {
                             showErrorDetails.toggle()
                         }
+                        .buttonStyle(Press())
                         .font(.note)
                         .foregroundStyle(look.quiet)
                         if gateway.canOperate {
@@ -742,16 +743,14 @@ struct ArtifactPage: View {
                                 }
                                 Spacer()
                                 if !isCurrent {
-                                    Button("Preview") {
+                                    DialogButton(words: "Preview", weight: .plain, isWide: false) {
                                         gateway.artifact.previewVersion(ver.version)
                                         showHistory = false
                                     }
-                                    .buttonStyle(.bordered)
-                                    Button("Restore") {
+                                    DialogButton(words: "Restore…", weight: .plain, isWide: false) {
                                         pendingRestore = ver
                                         showHistory = false
                                     }
-                                    .buttonStyle(.borderedProminent)
                                 }
                             }
                         }
@@ -774,10 +773,12 @@ struct ArtifactPage: View {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 ForEach(files) { file in
-                                    Button(file.name) {
+                                    DialogButton(
+                                        words: file.name, weight: file.name == current?.name ? .plain : .quiet,
+                                        isWide: false
+                                    ) {
                                         selectedSourceFile = file.name
                                     }
-                                    .buttonStyle(.bordered)
                                 }
                             }
                             .padding(.horizontal, 14)

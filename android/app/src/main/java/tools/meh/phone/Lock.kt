@@ -199,7 +199,7 @@ private fun LockButton(words: String, lock: PhoneLock, action: () -> Unit) {
     val look = LocalLook.current
     Box(
         Modifier.fillMaxWidth().heightIn(min = Size.row).background(look.text, RoundedCornerShape(Rounded.control))
-            .press(!lock.checking, action),
+            .press(!lock.checking, action = action),
         contentAlignment = Alignment.Center
     ) {
         Text(words, style = Type.sans(Size.control, FontWeight.SemiBold), color = look.ink)

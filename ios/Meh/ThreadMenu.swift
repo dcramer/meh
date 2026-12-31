@@ -80,7 +80,7 @@ struct PullRequestButton<Words: View>: View {
             Menu { PullRequestChoices(pr: pr) } label: { label() }
                 .menuIndicator(.hidden)
                 .menuStyle(.button)
-                .buttonStyle(.plain)
+                .buttonStyle(Press())
         }
     }
 }

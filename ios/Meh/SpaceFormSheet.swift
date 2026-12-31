@@ -183,6 +183,8 @@ struct SpaceFormSheet: View {
                 .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
                 .contentShape(Rectangle())
             }
+            .menuStyle(.button)
+            .buttonStyle(Press(whenOff: 0.5))
             .disabled(form.submitting)
             .accessibilityLabel("Device, \(form.deviceName ?? "none")")
             .named("Device")
@@ -238,6 +240,8 @@ struct SpaceFormSheet: View {
                     .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
                     .contentShape(Rectangle())
                 }
+                .menuStyle(.button)
+                .buttonStyle(Press(whenOff: 0.5))
                 .disabled(form.submitting)
                 .accessibilityLabel("Group, \(form.groupLabel)")
                 .named("Group")

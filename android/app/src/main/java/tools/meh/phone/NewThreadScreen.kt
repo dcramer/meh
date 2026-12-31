@@ -235,7 +235,7 @@ private fun StartingAt(name: String, choices: JSONObject?, choosing: Choosing) {
     val hasChoices = choices?.rows("lists").orEmpty().isNotEmpty()
     Column(
         Modifier.height(Size.bar.grown).onGloballyPositioned { choosing.title = it.boundsInRoot() }.getsFocusBackFrom(choosing.isOpen)
-            .press(hasChoices, choosing::open).semantics {
+            .press(hasChoices, action = choosing::open).semantics {
                 heading()
                 contentDescription = title?.str("said") ?: name
             },

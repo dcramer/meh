@@ -409,7 +409,7 @@ private fun ReloadIconButton(isReloading: Boolean, action: () -> Unit) {
     Box(
         Modifier
             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-            .press(!isReloading, action)
+            .press(!isReloading, action = action)
             .semantics { contentDescription = "Reload" },
         contentAlignment = Alignment.Center
     ) {

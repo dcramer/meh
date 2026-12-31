@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -129,7 +128,7 @@ fun PickButton(on: OnPanel, pick: JSONObject, modifier: Modifier = Modifier) {
     }
     LaunchedEffect(its != null) { if (its != null && on.gateway.taps("pick")) opens() }
     Row(
-        modifier.height(Size.row).onGloballyPositioned { its = it }.press(!(hasAction && on.waits) && !on.isBusy, ::opens)
+        modifier.height(Size.row).onGloballyPositioned { its = it }.press(!(hasAction && on.waits) && !on.isBusy, action = ::opens)
             .semantics(mergeDescendants = true) {
                 contentDescription = label
                 stateDescription = says
@@ -195,7 +194,7 @@ private fun OpenPick(menu: PickMenu, pick: JSONObject) {
     BackHandler(!LocalUnderThreads.current, menu::close)
     Spacer(
         Modifier.fillMaxSize().graphicsLayer { alpha = shown.value }.background(look.ink.copy(alpha = 0.6f))
-            .clickable(null, null, onClick = menu::close).semantics { contentDescription = "Close the menu" }
+            .closesMenu(menu::close)
     )
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val lines = remember(pick) { pick.rows("lines") }

@@ -265,7 +265,7 @@ private struct MeterSegment: View {
             .background(segmentGround, in: RoundedRectangle(cornerRadius: Rounded.control))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(Press(whenOff: 0.5))
         .disabled(!isInteractive)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? .isSelected : [])

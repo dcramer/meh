@@ -59,7 +59,7 @@ fun MenuChoice(
 ) {
     val look = LocalLook.current
     Row(
-        Modifier.fillMaxWidth().heightIn(min = Size.row).press(enabled, action)
+        Modifier.fillMaxWidth().heightIn(min = Size.row).press(enabled, action = action)
             .padding(horizontal = 16.dp, vertical = 5.dp)
             .semantics(mergeDescendants = true) { if (isOn != null) selected = isOn },
         verticalAlignment = Alignment.CenterVertically,

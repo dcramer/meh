@@ -158,7 +158,7 @@ struct Sidebar: View {
                                             .holdsText(Size.thread)
                                             .contentShape(Rectangle())
                                         }
-                                        .buttonStyle(.plain)
+                                        .buttonStyle(Press())
                                         Menu {
                                             Button("Open") { go(.artifact(item.id, item.name)) }
                                             if gateway.canOperate {
@@ -178,6 +178,8 @@ struct Sidebar: View {
                                                 .frame(width: 44, height: 44)
                                                 .contentShape(Rectangle())
                                         }
+                                        .menuStyle(.button)
+                                        .buttonStyle(Press())
                                         .accessibilityLabel("More for \(item.name)")
                                     }
                                     .background {
@@ -334,7 +336,7 @@ struct Sidebar: View {
                             .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(Press())
                     .accessibilityLabel("\(isExpanded ? "Collapse" : "Expand") \(row.title) artifacts")
                 }
             }
@@ -366,7 +368,7 @@ struct Sidebar: View {
                                 .frame(minHeight: 44)
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(Press())
                             Menu {
                                 Button("Open") { go(.artifact(art.id, art.name)) }
                                 if gateway.canOperate {
@@ -388,6 +390,8 @@ struct Sidebar: View {
                                     .frame(width: 44, height: 44)
                                     .contentShape(Rectangle())
                             }
+                            .menuStyle(.button)
+                            .buttonStyle(Press())
                             .accessibilityLabel("More for \(art.name)")
                         }
                         .background(
@@ -411,7 +415,7 @@ struct Sidebar: View {
                                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(Press())
                     }
                 }
                 .padding(.leading, 10)
@@ -732,7 +736,7 @@ private struct SectionToggle: View {
             .holdsText(Size.thread)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(Press())
         .accessibilityLabel(says)
         .named(section.name)
     }
@@ -777,7 +781,7 @@ private struct PageRow: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(Press())
         .contextMenu {
             Button {
                 gateway.pinPage(extension: page.extensionId, page: page.page, pinned: false)
@@ -1128,7 +1132,7 @@ private struct RowView: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(Press())
         .contextMenu { ThreadMenu(thread: row.thread) }
         .accessibilityLabel(row.aloud)
         .accessibilityAddTraits(isOpen ? .isSelected : [])
@@ -1190,7 +1194,7 @@ private struct FoundRow: View {
             .holdsText(Size.thread)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(Press())
         .accessibilityLabel(found.said)
         .named(found.title)
     }

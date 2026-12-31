@@ -5,7 +5,6 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,7 +25,6 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntSize
@@ -140,8 +138,7 @@ fun ThreadCardOver(
             path = card.path
         }
         Canvas(
-            Modifier.fillMaxSize().focusProperties { canFocus = false }.clickable(null, null, onClick = card::close)
-                .semantics { contentDescription = "Close the menu" }
+            Modifier.fillMaxSize().focusProperties { canFocus = false }.closesMenu(card::close)
         ) {
             val lit = Path().apply {
                 addRoundRect(RoundRect(card.button.deflate(7.dp.toPx()), CornerRadius(Rounded.control.toPx())))

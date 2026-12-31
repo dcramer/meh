@@ -69,7 +69,7 @@ private fun ChoiceButton(
     val row = choiceRowHeight()
     val height = if (wraps) Modifier.heightIn(min = row) else Modifier.height(row)
     Box(
-        Modifier.fillMaxWidth().then(height).press(enabled, action).semantics {
+        Modifier.fillMaxWidth().then(height).press(enabled, action = action).semantics {
             contentDescription = said
             if (isChosen != null) selected = isChosen
         }.background(ground, RoundedCornerShape(Rounded.card)),

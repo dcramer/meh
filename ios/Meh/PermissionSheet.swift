@@ -453,7 +453,7 @@ struct PermissionSheet: View {
                     .frame(width: Size.row, height: Size.row)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(Press(whenOff: 0.5))
                 .disabled(sheet.busy)
                 .accessibilityLabel("Include \(skill.name)")
                 .accessibilityValue(skill.checked ? "On" : "Off")
@@ -487,7 +487,7 @@ struct PermissionSheet: View {
                     .frame(minHeight: Size.row)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(Press())
             }
         }
     }

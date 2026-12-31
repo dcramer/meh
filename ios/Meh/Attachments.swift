@@ -248,7 +248,7 @@ struct AttachButton: View {
         }
         .menuIndicator(.hidden)
         .menuStyle(.button)
-        .buttonStyle(.plain)
+        .buttonStyle(Press())
         .accessibilityLabel("Attach files")
         .named("Attach files")
         .fullScreenCover(item: $cameraTarget) { target in

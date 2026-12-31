@@ -409,7 +409,7 @@ private struct NextBar: View {
             .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.card))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(Press())
         .padding(.horizontal, column.besideGround)
         .padding(.top, 6)
         .named("Next")

@@ -51,7 +51,7 @@ struct ProfileScreen: View {
                         }
                         .menuIndicator(.hidden)
                         .menuStyle(.button)
-                        .buttonStyle(.plain)
+                        .buttonStyle(Press())
                         .accessibilityLabel("More")
                         .named("More")
                     }
@@ -201,22 +201,24 @@ struct ProfileScreen: View {
         ForEach(profile.env) { entry in
             Panel(isSlim: true) {
                 HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(entry.name)
-                            .font(.code)
-                            .foregroundStyle(look.text)
-                            .lineLimit(1)
-                        Text(entry.value.isEmpty ? "\"\"" : entry.value)
-                            .font(.sans(Size.note))
-                            .foregroundStyle(look.quiet)
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        guard gateway.manages else { return }
+                    Button {
                         editingEnv = entry
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(entry.name)
+                                .font(.code)
+                                .foregroundStyle(look.text)
+                                .lineLimit(1)
+                            Text(entry.value.isEmpty ? "\"\"" : entry.value)
+                                .font(.sans(Size.note))
+                                .foregroundStyle(look.quiet)
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(Press())
+                    .disabled(!gateway.manages)
                     if gateway.manages {
                         Button {
                             setEnv(name: entry.name, value: nil)
@@ -226,7 +228,7 @@ struct ProfileScreen: View {
                                 .frame(width: Size.row, height: Size.row)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(Press())
                         .accessibilityLabel("Remove \(entry.name)")
                         .named("Remove \(entry.name)")
                     }
@@ -248,7 +250,7 @@ struct ProfileScreen: View {
                     }
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(Press())
             .named("Add variable")
         }
     }
@@ -296,7 +298,7 @@ struct ProfileScreen: View {
                 }
                 .menuIndicator(.hidden)
                 .menuStyle(.button)
-                .buttonStyle(.plain)
+                .buttonStyle(Press())
                 .named("Group")
             }
         }
@@ -744,6 +746,8 @@ struct AddProfileSheet: View {
                             } label: {
                                 MenuLabel(words: "Switch")
                             }
+                            .menuStyle(.button)
+                            .buttonStyle(Press())
                             .named("Switch device")
                         }
                     }
@@ -784,6 +788,8 @@ struct AddProfileSheet: View {
                             } label: {
                                 MenuLabel(words: group ?? "None")
                             }
+                            .menuStyle(.button)
+                            .buttonStyle(Press())
                         }
                     }
                 }

@@ -28,7 +28,7 @@ fun PanelRow(on: OnPanel, row: JSONObject) {
         LaunchedEffect(Unit) { if (on.gateway.taps(kind) || on.gateway.taps(row.str("title"))) opens() }
     }
     val buttons = row.rows("buttons")
-    val press = if (opens == null) Modifier else Modifier.press(!on.waits, opens)
+    val press = if (opens == null) Modifier else Modifier.press(!on.waits, action = opens)
     val indent = 14.dp * row.optInt("indent").coerceAtLeast(0)
     val timing = row.obj("timing")
     Column(Modifier.fillMaxWidth().background(LocalLook.current.panel)) {

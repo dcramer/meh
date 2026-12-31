@@ -216,7 +216,7 @@ private struct ReplyRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(Press())
                 .accessibilityLabel(reply.accessibleLabel)
                 IconButton(icon: "x", name: "Cancel reply") { gateway.clearReply(in: draft) }
             }

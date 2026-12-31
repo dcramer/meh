@@ -173,7 +173,7 @@ struct OpenPick: View {
                 Button(action: menu.close) {
                     look.ink.opacity(0.6).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(Press(whenPressed: 1))
                 .padding(-veilReach)
                 .ignoresSafeArea()
                 .keyboardShortcut(.cancelAction)

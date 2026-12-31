@@ -108,7 +108,7 @@ internal fun DialogButton(
     Box(
         modifier.alpha(if (isOn) 1f else 0.5f).heightIn(min = Size.row)
             .background(ground, RoundedCornerShape(Rounded.control))
-            .press(isOn, action).padding(horizontal = 14.dp, vertical = 8.dp),
+            .press(isOn, action = action).padding(horizontal = 14.dp, vertical = 8.dp),
         Alignment.Center
     ) {
         Text(

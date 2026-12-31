@@ -3,11 +3,9 @@ package tools.meh.phone
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -71,12 +69,6 @@ fun ThreadBar(column: ReadingColumn, action: (() -> Unit)? = null, content: @Com
         verticalAlignment = if (action == null) Alignment.Top else Alignment.CenterVertically,
         content = content
     )
-}
-
-@Composable
-private fun Modifier.blockTapsBehind(): Modifier {
-    val source = remember { MutableInteractionSource() }
-    return clickable(interactionSource = source, indication = null) {}
 }
 
 @Composable

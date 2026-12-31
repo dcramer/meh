@@ -179,7 +179,7 @@ struct QuietButton: View {
                 .foregroundStyle(look.quiet)
                 .holdsText()
         }
-        .buttonStyle(.plain)
+        .buttonStyle(Press())
         .named(words)
     }
 }

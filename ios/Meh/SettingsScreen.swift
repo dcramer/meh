@@ -344,7 +344,7 @@ struct DeviceScreen: View {
                         }
                         .menuIndicator(.hidden)
                         .menuStyle(.button)
-                        .buttonStyle(.plain)
+                        .buttonStyle(Press())
                         .accessibilityLabel("More")
                         .named("More")
                     }

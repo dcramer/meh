@@ -1,13 +1,8 @@
 package tools.meh.phone
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -498,26 +493,12 @@ fun Sidebar(
                 }
                 if (gateway.canOperate) {
                     var newMenu by remember { mutableStateOf(false) }
-                    val source = remember { MutableInteractionSource() }
-                    val pressed by source.collectIsPressedAsState()
-                    val opacity by animateFloatAsState(
-                        if (pressed) 0.7f else 1f,
-                        tween(if (LocalStill.current) 0 else Motion.quick, easing = Motion.curve)
-                    )
+                    val openMenu = { newMenu = true }
                     Box {
                         Box(
                             Modifier.size(barHeight).clip(CircleShape)
-                                .graphicsLayer { alpha = opacity }
+                                .press(longPress = openMenu.takeIf { gateway.canCreateSpace }) { go(Place.New) }
                                 .background(look.text, CircleShape)
-                                .combinedClickable(
-                                    interactionSource = source,
-                                    indication = null,
-                                    role = Role.Button,
-                                    onClick = { go(Place.New) },
-                                    onLongClick = if (gateway.canCreateSpace) {
-                                        { newMenu = true }
-                                    } else null
-                                )
                                 .semantics {
                                     contentDescription = "New thread"
                                     if (trail.place == Place.New) selected = true
@@ -584,12 +565,7 @@ private fun PageRow(gateway: Gateway, page: JSONObject, active: Boolean, action:
             Modifier.fillMaxWidth().heightIn(min = Size.thread.grown)
                 .padding(top = Size.betweenThreads)
                 .pick(active, look, Rounded.control)
-                .combinedClickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = action,
-                    onLongClick = { menu = true }
-                )
+                .press(longPress = { menu = true }, action = action)
                 .padding(horizontal = Edge.icon),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -769,10 +745,8 @@ private fun ThreadRow(
         Row(
             Modifier.fillMaxWidth().heightIn(min = height.grown)
                 .pick(active, look, Rounded.control)
-                .combinedClickable(
-                    interactionSource = remember { MutableInteractionSource() }, indication = null,
-                    onClick = choose, onLongClick = { menu = true }
-                ).clearAndSetSemantics { contentDescription = row.str("aloud") }
+                .press(longPress = { menu = true }, action = choose)
+                .clearAndSetSemantics { contentDescription = row.str("aloud") }
                 .padding(horizontal = Edge.icon)
                 .padding(vertical = if (isTwoLine) 9.dp else 0.dp),
             verticalAlignment = if (isTwoLine) Alignment.Top else Alignment.CenterVertically,

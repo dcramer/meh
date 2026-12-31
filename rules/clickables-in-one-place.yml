@@ -19,3 +19,41 @@ rule:
             field: arguments
             regex: '\bPointingHand\b'
     - pattern: $TYPE::cursor_pointer
+---
+id: clickables-in-one-place-swift
+language: swift
+severity: error
+message: >-
+  What someone can tap looks and answers the same everywhere: give the button .buttonStyle(Press()), or use a part that has
+  it, such as DialogButton. If it has to look different, give that part a variant.
+files:
+  - 'ios/Meh/**'
+rule:
+  any:
+    - pattern: $ON.buttonStyle(.plain)
+    - pattern: $ON.buttonStyle(.bordered)
+    - pattern: $ON.buttonStyle(.borderedProminent)
+    - pattern: $ON.buttonStyle(.borderless)
+---
+id: clickables-in-one-place-kotlin
+language: kotlin
+severity: error
+message: >-
+  What someone can tap looks and answers the same everywhere: use Modifier.press, which also takes a long press and a role,
+  or a part that has it, such as DialogButton or IconButton. Modifier.closesMenu is for what's behind an open menu.
+files:
+  - 'android/app/src/main/java/**'
+ignores:
+  - 'android/app/src/main/java/tools/meh/phone/UiPrimitives.kt'
+rule:
+  kind: call_expression
+  any:
+    - has:
+        kind: navigation_expression
+        has:
+          kind: navigation_suffix
+          stopBy: neighbor
+          regex: '^\??\.(clickable|combinedClickable|toggleable|triStateToggleable|selectable)$'
+    - has:
+        kind: simple_identifier
+        regex: '^(clickable|combinedClickable|toggleable|triStateToggleable|selectable|Button|TextButton|OutlinedButton|ElevatedButton|FilledTonalButton)$'

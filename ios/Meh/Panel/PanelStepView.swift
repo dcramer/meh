@@ -213,7 +213,7 @@ private struct PanelTrailBar: View {
                                 .foregroundStyle(look.quiet)
                                 .lineLimit(1)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(Press(whenOff: 0.5))
                         .disabled(on.waits)
                         .named(step.label)
                     } else {

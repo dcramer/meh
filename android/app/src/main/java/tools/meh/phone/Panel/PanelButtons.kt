@@ -137,7 +137,7 @@ fun PanelButton(
     Box(
         Modifier.alpha(if (isOn) 1f else 0.5f).then(if (isWide) Modifier.fillMaxWidth() else Modifier).heightIn(min = Size.row.grown)
             .background(bg, RoundedCornerShape(Rounded.control))
-            .press(isOn && (isLocal || !on.waits), press).padding(horizontal = 14.dp, vertical = 8.dp),
+            .press(isOn && (isLocal || !on.waits), action = press).padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
         val weight = when {

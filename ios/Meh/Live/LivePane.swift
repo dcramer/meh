@@ -243,7 +243,7 @@ private struct WhatItLacks: View {
         }
         .menuIndicator(.hidden)
         .menuStyle(.button)
-        .buttonStyle(.plain)
+        .buttonStyle(Press())
         .accessibilityLabel(words)
         .named(words)
     }
@@ -268,7 +268,7 @@ private struct LiveButton: View {
             }
             .menuIndicator(.hidden)
             .menuStyle(.button)
-            .buttonStyle(.plain)
+            .buttonStyle(Press())
             .accessibilityLabel(button.name)
             .named(button.name)
         } else {

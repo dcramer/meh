@@ -146,7 +146,7 @@ struct ChoiceMenu: View {
                         .contentShape(Rectangle())
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(Press(whenPressed: 1))
             .ignoresSafeArea()
             .accessibilityLabel("Close the menu")
             .named("Close the menu")

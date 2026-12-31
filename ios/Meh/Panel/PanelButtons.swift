@@ -223,7 +223,7 @@ struct PanelFooterView: View {
         }
         .menuIndicator(.hidden)
         .menuStyle(.button)
-        .buttonStyle(.plain)
+        .buttonStyle(Press())
         .named("More…")
     }
 

@@ -108,7 +108,7 @@ struct OverviewPage: View {
                                     .opacity(isArchived ? 0.65 : 1)
                                     .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(Press())
                             }
                         }
                         .padding(.horizontal, 12)

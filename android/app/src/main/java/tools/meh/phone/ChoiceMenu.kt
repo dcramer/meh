@@ -7,7 +7,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -28,7 +27,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -154,8 +152,7 @@ fun ChoiceMenu(gateway: Gateway, choosing: Choosing, focus: FocusRequester) {
         val now = if (isShown) choosing.cards(row) else emptyList()
         if (isShown) last.see(now)
         Canvas(
-            Modifier.fillMaxSize().focusProperties { canFocus = false }.clickable(null, null, onClick = choosing::close)
-                .semantics { contentDescription = "Close the menu" }
+            Modifier.fillMaxSize().focusProperties { canFocus = false }.closesMenu(choosing::close)
         ) {
             val lit = choosing.title
             clipRect(lit.left, lit.top, lit.right, lit.bottom, ClipOp.Difference) { drawRect(look.ink, alpha = 0.6f) }

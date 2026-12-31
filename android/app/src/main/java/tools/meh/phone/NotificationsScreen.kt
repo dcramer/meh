@@ -3,11 +3,9 @@ package tools.meh.phone
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -261,6 +259,7 @@ internal fun SwipeRow(
 ) {
     val look = LocalLook.current
     var menu by remember { mutableStateOf(false) }
+    val openMenu = { menu = true }
     var revealed by remember { mutableStateOf(false) }
     var dragged by remember { mutableStateOf<Float?>(null) }
     val width = with(LocalDensity.current) { (116.dp * actions.size).toPx() }
@@ -291,11 +290,13 @@ internal fun SwipeRow(
                         revealed = (dragged ?: offset) + velocity * 0.2f < -width * 0.5f
                         dragged = null
                     }
-                ).combinedClickable(
-                    interactionSource = remember { MutableInteractionSource() }, indication = null,
-                    onClick = { if (revealed) revealed = false else open?.invoke() },
-                    onLongClick = if (actions.isEmpty()) null else ({ menu = true })
-                ).then(modifier).heightIn(min = height).padding(inside),
+                ).press(
+                    role = if (open == null) null else Role.Button,
+                    longPress = openMenu.takeIf { actions.isNotEmpty() },
+                    fades = open != null
+                ) {
+                    if (revealed) revealed = false else open?.invoke()
+                }.then(modifier).heightIn(min = height).padding(inside),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
