@@ -243,7 +243,9 @@ impl Sandboxed {
         let runtime = multi_runtime.runtime();
         let limits = Limits::default();
         let worker = Worker::start_with_attached(store, agents, runtime, limits, attached);
-        multi_runtime.begin_all(acked, BTreeMap::new()).await;
+        multi_runtime
+            .begin_all(acked, mehd::runner::TokenBundle::default())
+            .await;
         Running {
             multi_runtime,
             worker: worker.unwrap(),

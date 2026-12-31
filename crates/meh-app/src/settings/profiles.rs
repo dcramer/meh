@@ -378,7 +378,10 @@ impl Shell {
                 Some(why) => why,
                 None => match key {
                     Some(key) if why_its_refused(index, key).is_some() => {
-                        "Needs another key".to_owned()
+                        match provider_keys::is_oauth(&index.state, key) {
+                            true => "Sign in again".to_owned(),
+                            false => "Needs another key".to_owned(),
+                        }
                     }
                     None if seen.needs_sign_in => "Not signed in".to_owned(),
                     _ => self.limit_summary(id, its, cx).in_full(),
@@ -482,14 +485,14 @@ impl Shell {
                 cx,
             );
         })];
-        if profile.account.provider_key().is_some() {
-            lines.push(Line::new("Replace key…", move |shell, window, cx| {
-                shell.ask_for_another_key(id, window, cx)
-            }));
-        }
-        if matches!(profile.account, Account::ChatGpt { .. }) {
+        if profile.account.is_oauth_provider() || matches!(profile.account, Account::ChatGpt { .. })
+        {
             lines.push(Line::new("Sign in again", move |shell, window, cx| {
                 shell.sign_in_to(id, window, cx)
+            }));
+        } else if profile.account.provider_key().is_some() {
+            lines.push(Line::new("Replace key…", move |shell, window, cx| {
+                shell.ask_for_another_key(id, window, cx)
             }));
         }
         let index = &self.hub.read(cx).index;

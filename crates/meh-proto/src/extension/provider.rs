@@ -12,6 +12,19 @@ const LONGEST_HEADER: usize = 60;
 const LONGEST_VALUE: usize = 200;
 const MOST_WINDOWS: usize = 4;
 const LONGEST_WINDOW: usize = 20;
+const MOST_SCOPES: usize = 100;
+const MOST_EXTRA_PARAMS: usize = 8;
+const LONGEST_CLIENT: usize = 128;
+const RESERVED_OAUTH_PARAMS: [&str; 8] = [
+    "client_id",
+    "client_secret",
+    "grant_type",
+    "device_code",
+    "refresh_token",
+    "scope",
+    "code",
+    "redirect_uri",
+];
 const MEHS_OWN: &str = "meh-";
 const CARRIES_A_KEY: [&str; 3] = ["authorization", "x-api-key", "x-goog-api-key"];
 const NOT_FOR_A_KEY: [&str; 16] = [
@@ -219,6 +232,216 @@ impl TryFrom<SaidLimits> for Limits {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TokenBody {
+    #[default]
+    Form,
+    Json,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ExtraParam {
+    Bool(bool),
+    Text(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "SaidIdentity")]
+pub struct ProviderIdentity {
+    pub url: String,
+    pub subject: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SaidIdentity {
+    url: String,
+    subject: String,
+    #[serde(default)]
+    account: Option<String>,
+    #[serde(default)]
+    label: Option<String>,
+    #[serde(default)]
+    workspace: Option<String>,
+}
+
+impl TryFrom<SaidIdentity> for ProviderIdentity {
+    type Error = String;
+
+    fn try_from(said: SaidIdentity) -> Result<Self, String> {
+        let SaidIdentity {
+            url,
+            subject,
+            account,
+            label,
+            workspace,
+        } = said;
+        if let Err(why) = host_of(&url) {
+            return Err(format!("provider: oauth.identity.url {why}"));
+        }
+        if !is_a_pointer(&subject) {
+            return Err(
+                "provider: oauth.identity.subject needs a JSON pointer, such as /id".into(),
+            );
+        }
+        for (name, pointer) in [
+            ("account", account.as_deref()),
+            ("label", label.as_deref()),
+            ("workspace", workspace.as_deref()),
+        ] {
+            if let Some(pointer) = pointer
+                && !is_a_pointer(pointer)
+            {
+                return Err(format!(
+                    "provider: oauth.identity.{name} needs a JSON pointer, such as /name"
+                ));
+            }
+        }
+        Ok(Self {
+            url,
+            subject,
+            account,
+            label,
+            workspace,
+        })
+    }
+}
+
+impl ProviderIdentity {
+    pub fn host(&self) -> &str {
+        host_of(&self.url).unwrap_or_default()
+    }
+}
+
+fn default_allow_key() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "SaidOAuth")]
+pub struct ProviderOAuth {
+    pub device_authorization: String,
+    pub token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revocation: Option<String>,
+    pub client: String,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub scopes: BTreeSet<String>,
+    #[serde(default)]
+    pub body: TokenBody,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra_params: BTreeMap<String, ExtraParam>,
+    pub identity: ProviderIdentity,
+    #[serde(default = "default_allow_key")]
+    pub allow_key: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SaidOAuth {
+    device_authorization: String,
+    token: String,
+    #[serde(default)]
+    revocation: Option<String>,
+    client: String,
+    #[serde(default)]
+    scopes: BTreeSet<String>,
+    #[serde(default)]
+    body: TokenBody,
+    #[serde(default)]
+    extra_params: BTreeMap<String, ExtraParam>,
+    identity: ProviderIdentity,
+    #[serde(default = "default_allow_key")]
+    allow_key: bool,
+}
+
+impl TryFrom<SaidOAuth> for ProviderOAuth {
+    type Error = String;
+
+    fn try_from(said: SaidOAuth) -> Result<Self, String> {
+        let SaidOAuth {
+            device_authorization,
+            token,
+            revocation,
+            client,
+            scopes,
+            body,
+            extra_params,
+            identity,
+            allow_key,
+        } = said;
+        let auth_host = host_of(&device_authorization)
+            .map_err(|why| format!("provider: oauth.device_authorization {why}"))?;
+        let token_host = host_of(&token).map_err(|why| format!("provider: oauth.token {why}"))?;
+        if token_host != auth_host {
+            return Err(
+                "provider: oauth.device_authorization and oauth.token need the same host".into(),
+            );
+        }
+        if let Some(revocation) = &revocation {
+            let rev_host =
+                host_of(revocation).map_err(|why| format!("provider: oauth.revocation {why}"))?;
+            if rev_host != auth_host {
+                return Err(
+                    "provider: oauth.revocation needs the same host as oauth.device_authorization"
+                        .into(),
+                );
+            }
+        }
+        if client.is_empty() || client.len() > LONGEST_CLIENT || !is_plain(&client) {
+            return Err("provider: oauth.client must be a non-empty plain identifier".into());
+        }
+        if scopes.len() > MOST_SCOPES || !scopes.iter().all(|s| !s.is_empty() && is_plain(s)) {
+            return Err("provider: oauth.scopes can have at most 100 plain entries".into());
+        }
+        if extra_params.len() > MOST_EXTRA_PARAMS {
+            return Err("provider: oauth.extra_params can have at most 8 entries".into());
+        }
+        for (name, value) in &extra_params {
+            let valid_name = !name.is_empty()
+                && name.len() <= LONGEST_HEADER
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+            if !valid_name || RESERVED_OAUTH_PARAMS.contains(&name.as_str()) {
+                return Err(format!("provider: oauth.extra_params cannot set {name:?}"));
+            }
+            if let ExtraParam::Text(text) = value
+                && (text.len() > LONGEST_VALUE || !is_a_value(text))
+            {
+                return Err(format!(
+                    "provider: oauth.extra_params.{name} has an invalid value"
+                ));
+            }
+        }
+        Ok(Self {
+            device_authorization,
+            token,
+            revocation,
+            client,
+            scopes,
+            body,
+            extra_params,
+            identity,
+            allow_key,
+        })
+    }
+}
+
+impl ProviderOAuth {
+    pub fn host(&self) -> &str {
+        host_of(&self.device_authorization).unwrap_or_default()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "Said")]
 pub struct Provider {
@@ -231,6 +454,7 @@ pub struct Provider {
     pub add_credit: Option<String>,
     pub limits: Option<Limits>,
     pub session_header: Option<String>,
+    pub oauth: Option<ProviderOAuth>,
 }
 
 #[derive(Deserialize)]
@@ -251,6 +475,8 @@ struct Said {
     limits: Option<Limits>,
     #[serde(default)]
     session_header: Option<String>,
+    #[serde(default)]
+    oauth: Option<ProviderOAuth>,
 }
 
 impl TryFrom<Said> for Provider {
@@ -267,6 +493,7 @@ impl TryFrom<Said> for Provider {
             add_credit,
             limits,
             session_header,
+            oauth,
         } = said;
         let is_blank = |its: &Option<String>| its.as_ref().is_some_and(|its| its.trim().is_empty());
         if is_blank(&name) || is_blank(&icon) {
@@ -293,6 +520,22 @@ impl TryFrom<Said> for Provider {
         {
             return Err(format!("provider: a session can't be sent as {name}"));
         }
+        if let Some(oauth) = &oauth {
+            let mut allowed_hosts: BTreeSet<&str> = apis
+                .values()
+                .chain([&models, &check])
+                .chain(credit.as_ref().map(|c| &c.place))
+                .chain(limits.as_ref().map(|l| &l.place))
+                .map(Place::host)
+                .collect();
+            allowed_hosts.insert(oauth.host());
+            if !allowed_hosts.contains(oauth.identity.host()) {
+                return Err(
+                    "provider: oauth.identity.url must be on the oauth host or a provider host"
+                        .into(),
+                );
+            }
+        }
         Ok(Self {
             name,
             icon,
@@ -303,6 +546,7 @@ impl TryFrom<Said> for Provider {
             add_credit,
             limits,
             session_header,
+            oauth,
         })
     }
 }
@@ -313,7 +557,12 @@ impl Provider {
         let limits = self.limits.as_ref().map(|limits| &limits.place);
         let others = [Some(&self.models), Some(&self.check), credit, limits];
         let all = self.apis.values().chain(others.into_iter().flatten());
-        all.map(Place::host).collect()
+        let mut hosts: BTreeSet<&str> = all.map(Place::host).collect();
+        if let Some(oauth) = &self.oauth {
+            hosts.insert(oauth.host());
+            hosts.insert(oauth.identity.host());
+        }
+        hosts
     }
 
     pub fn is_called_its_own(&self) -> bool {
@@ -322,6 +571,14 @@ impl Provider {
 
     pub fn is_a_plan(&self) -> bool {
         self.limits.is_some() || self.session_header.is_some()
+    }
+
+    pub fn has_oauth(&self) -> bool {
+        self.oauth.is_some()
+    }
+
+    pub fn allows_key(&self) -> bool {
+        self.oauth.as_ref().is_none_or(|oauth| oauth.allow_key)
     }
 }
 
@@ -535,5 +792,74 @@ mod tests {
         );
         let kept = InstalledExtension::without_files(&acme);
         assert!(kept.provider().is_some() && !kept.runs_a_program() && !kept.is_an_agent());
+    }
+
+    #[test]
+    fn provider_oauth_validates_hosts_params_and_projects_cleanly_for_older_workers() {
+        let oauth = || {
+            json!({
+                "device_authorization": "https://auth.acme.dev/device/code",
+                "token": "https://auth.acme.dev/device/token",
+                "revocation": "https://auth.acme.dev/oauth/revoke",
+                "client": "meh",
+                "body": "json",
+                "extra_params": {"supports_org_scope": true},
+                "identity": {
+                    "url": "https://auth.acme.dev/api/v2/me",
+                    "subject": "/credential/user/id",
+                    "account": "/workspace/id",
+                    "label": "/credential/user/email",
+                    "workspace": "/workspace/name",
+                },
+            })
+        };
+        let mut full = said();
+        full["oauth"] = oauth();
+        let parsed: Provider = serde_json::from_value(full.clone()).unwrap();
+        assert!(parsed.has_oauth() && parsed.allows_key());
+        assert!(parsed.hosts().contains("auth.acme.dev"));
+
+        let pkg = Package::new(
+            json!({"extensions": {"tools.meh": {"api": API, "name": "Acme", "provider": full}}})
+                .to_string(),
+            "",
+        );
+        assert_eq!(pkg.is_all_known(), Ok(()));
+        let kept = InstalledExtension::without_files(&pkg).with_files_of(&pkg);
+        let stripped = kept.without_provider_oauth().unwrap();
+        assert!(!stripped.provider().unwrap().has_oauth());
+        let older = kept.as_known_to(17).unwrap();
+        assert!(!older.provider().unwrap().has_oauth());
+
+        for (field, value, why) in [
+            ("token", json!("https://other.acme.dev/token"), "same host"),
+            (
+                "revocation",
+                json!("https://other.acme.dev/revoke"),
+                "same host",
+            ),
+            ("client", json!(""), "non-empty"),
+            ("extra_params", json!({"client_id": "bad"}), "cannot set"),
+            ("extra_params", json!({"grant_type": "bad"}), "cannot set"),
+            (
+                "identity",
+                json!({"url": "https://evil.dev/me", "subject": "/id"}),
+                "oauth host or a provider host",
+            ),
+            (
+                "identity",
+                json!({"url": "https://auth.acme.dev/me", "subject": "id"}),
+                "JSON pointer",
+            ),
+        ] {
+            let mut bad = said();
+            let mut bad_oauth = oauth();
+            bad_oauth[field] = value;
+            bad["oauth"] = bad_oauth;
+            let err = serde_json::from_value::<Provider>(bad)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains(why), "{field}: {err}");
+        }
     }
 }

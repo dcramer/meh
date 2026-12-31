@@ -20,7 +20,7 @@ use crate::{
     runner::{AdapterSpec, ProviderSpec, SignInSpec, StartSession},
 };
 pub use accounts::Accounts;
-pub use credential_proxy::Door;
+pub(crate) use credential_proxy::{Door, TokenLookup};
 use meh_daemon_common::{internet::Internet, ports::Block};
 use meh_harness::Program;
 use meh_proto::profile::Account;
@@ -56,6 +56,7 @@ async fn opens(
     its: ProviderSpec,
     internet: Internet,
     in_a_sandbox: bool,
+    lookup: Option<TokenLookup>,
 ) -> Result<(Door, Provider), String> {
     let (id, name, models) = (its.id.clone(), its.name.clone(), its.offers.clone());
     let apis = its.apis.clone();
@@ -64,7 +65,15 @@ async fn opens(
         true => Block::of_this_sandbox().map_err(failed)?,
         false => None,
     };
-    let door = Door::open(its, internet, block).await.map_err(failed)?;
+    let live_lookup = if in_a_sandbox || its.delivery == meh_harness::ProviderDelivery::SandboxProxy
+    {
+        None
+    } else {
+        lookup
+    };
+    let door = Door::open_live(its, internet, block, live_lookup)
+        .await
+        .map_err(failed)?;
     let provider = Provider {
         id,
         name,
@@ -106,11 +115,12 @@ async fn runs(
     asked_for: &str,
     folder: &Path,
     environment: &Environment,
+    lookup: Option<TokenLookup>,
 ) -> Result<Runs, String> {
     let name = &adapter.name;
     let (door, provider) = match provider.cloned() {
         Some(provider) => {
-            let (door, provider) = opens(provider, internet, adapter.in_a_sandbox).await?;
+            let (door, provider) = opens(provider, internet, adapter.in_a_sandbox, lookup).await?;
             (Some(door), Some(provider))
         }
         None => (None, None),
@@ -144,6 +154,7 @@ pub(crate) async fn start(
     adapter: AdapterSpec,
     spec: StartSession,
     environment: Environment,
+    lookup: Option<TokenLookup>,
 ) -> Result<LiveStart, String> {
     let internet = match adapter.in_a_sandbox {
         true => Internet::through_sandbox_proxy(),
@@ -158,6 +169,7 @@ pub(crate) async fn start(
         "session",
         folder,
         &environment,
+        lookup,
     )
     .await?;
     let process = Arc::new(its.process);
@@ -265,7 +277,16 @@ impl Probing {
         let apart = looks_at_one.then(|| away(adapter)).transpose()?;
         let adapter = apart.as_ref().unwrap_or(adapter);
         let provider = sign_in.and_then(|its| its.provider.as_ref());
-        let its = runs(adapter, provider, internet, "probe", &folder, environment).await?;
+        let its = runs(
+            adapter,
+            provider,
+            internet,
+            "probe",
+            &folder,
+            environment,
+            None,
+        )
+        .await?;
         let open = Open {
             protocol: adapter.protocol.max(KEYS_ONLY),
             program: program.path.clone(),

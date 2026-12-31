@@ -59,11 +59,21 @@ pub fn plans(state: &State, agents: &[Harness]) -> Vec<(Harness, BillingKind, Au
     ways.collect()
 }
 
+pub fn oauth_providers(state: &State) -> Vec<Provider> {
+    providers(state)
+        .into_iter()
+        .filter(|its| its.has_oauth)
+        .collect()
+}
+
 pub fn keys(state: &State, agents: &[Harness]) -> Vec<KeyFrom> {
     let makers = agents.iter().copied();
     let makers = makers.filter(|agent| state.ways(*agent).takes(&Account::unknown_key()));
     let makers = makers.map(|agent| KeyFrom::maker(state, agent));
-    let providers = providers(state).into_iter().map(KeyFrom::Provider);
+    let providers = providers(state)
+        .into_iter()
+        .filter(|its| its.allows_key)
+        .map(KeyFrom::Provider);
     makers.chain(providers).collect()
 }
 

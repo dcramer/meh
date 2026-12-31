@@ -157,6 +157,11 @@ enum Done {
         Result<OAuthCallbackServer, String>,
     ),
     AgentSignInBegan(ProfileId, Option<Ended<u64>>),
+    ProviderSignInBegan(
+        String,
+        ProfileId,
+        Option<Ended<meh_link::api::provider_keys::ProviderSignInStarted>>,
+    ),
     CodeSent(ProfileId, Option<u64>, Option<Ended<()>>),
     Opened(u64, u64, ThreadId, Result<Opened, (String, String)>),
     Clicked(Option<ThreadId>, Option<Ended<Clicked>>),
@@ -1013,6 +1018,12 @@ impl Actor {
             }
             Done::AgentSignInBegan(profile, began) => {
                 let said = self.sign_ins.began(&mut self.board, profile, began);
+                self.tell_each(said);
+            }
+            Done::ProviderSignInBegan(provider, profile, began) => {
+                let said = self
+                    .sign_ins
+                    .provider_began(&mut self.board, provider, profile, began);
                 self.tell_each(said);
             }
             Done::CodeSent(profile, id, sent) => {
@@ -2012,6 +2023,19 @@ impl Actor {
                 return self.tell_each(said);
             }
             Ask::EndAgentSignIn => self.sign_ins.ends(&mut self.board),
+            Ask::StartProviderSignIn(to) => {
+                let asked = match to.asks() {
+                    Ok(asked) => asked,
+                    Err(why) => return self.reply(id, Err(why)),
+                };
+                let (provider, profile) = (asked.provider.clone(), asked.profile);
+                let said = self.sign_ins.starts_provider(&asked);
+                self.tell(said);
+                self.does_then(asked, move |began| {
+                    Done::ProviderSignInBegan(provider, profile, began)
+                });
+            }
+            Ask::EndProviderSignIn => self.sign_ins.ends_provider(&mut self.board),
             Ask::StartChatGptSignIn { profile } => {
                 let done = self.done.clone();
                 self.runtime.spawn(async move {

@@ -240,7 +240,10 @@ impl Bench {
     }
 
     pub fn set_plan_token(runners: &Mutex<Vec<Arc<Runners>>>, token: String) {
-        let tokens = BTreeMap::from([(A_CHATGPT_PLAN.to_owned(), token)]);
+        let tokens = mehd::runner::TokenBundle::from_map(BTreeMap::from([(
+            A_CHATGPT_PLAN.to_owned(),
+            token,
+        )]));
         for runner in runners.lock().unwrap().iter() {
             runner.set_tokens(tokens.clone());
         }
@@ -259,11 +262,14 @@ impl Bench {
         );
         if self.on_a_chatgpt_plan {
             let token = self.openai.account.lock().unwrap().key.clone();
-            runners.set_tokens(BTreeMap::from([(A_CHATGPT_PLAN.to_owned(), token)]));
+            runners.set_tokens(mehd::runner::TokenBundle::from_map(BTreeMap::from([(
+                A_CHATGPT_PLAN.to_owned(),
+                token,
+            )])));
         }
         if let Some(its) = &self.sign_in.provider {
             let lent = (its.lent_as.clone(), its.key.clone());
-            runners.set_tokens(BTreeMap::from([lent]));
+            runners.set_tokens(mehd::runner::TokenBundle::from_map(BTreeMap::from([lent])));
         }
         self.runners.known.lock().unwrap().push(runners.clone());
         let runtime = runners.runtime();
@@ -292,7 +298,9 @@ impl Bench {
         let store_acked = acked_runs(&store);
         let worker =
             Worker::start_attached(store, agents.clone(), runners.runtime(), attached).unwrap();
-        runners.begin_all(store_acked, BTreeMap::new()).await;
+        runners
+            .begin_all(store_acked, mehd::runner::TokenBundle::default())
+            .await;
         (agents, worker, runners)
     }
 

@@ -52,7 +52,8 @@ fn could_change_any(news: &News) -> bool {
         | News::Updates { .. }
         | News::NewestAgents { .. }
         | News::NewestCommands { .. }
-        | News::Service { .. } => true,
+        | News::Service { .. }
+        | News::OAuthExpired { .. } => true,
         News::DeviceIs { .. }
         | News::ProfileIs { .. }
         | News::ExtensionIs { .. }
@@ -70,6 +71,7 @@ fn could_change_any(news: &News) -> bool {
         | News::NotOnTheList { .. }
         | News::SignIns { .. }
         | News::AgentSignIn { .. }
+        | News::ProviderSignIn { .. }
         | News::Icons { .. }
         | News::ConnectorTools { .. }
         | News::Connector { .. }

@@ -91,6 +91,22 @@ impl LocalDevice {
         let key = profile.and_then(|profile| self.lent_key_for_profile(id, &profile));
         key.ok_or_else(|| "this device has no sign-in for that profile".to_owned())
     }
+
+    fn is_oauth_provider_expired(&self, id: ProfileId) -> bool {
+        let (has_received, profile) = {
+            let held = self.0.held.lock().unwrap();
+            (
+                held.keys.has_received(),
+                held.settings.state().profiles.get(&id).cloned(),
+            )
+        };
+        if !has_received {
+            return false;
+        }
+        profile.is_some_and(|profile| {
+            profile.account.is_oauth_provider() && self.lent_key_for_profile(id, &profile).is_none()
+        })
+    }
 }
 
 #[derive(Default)]
@@ -121,6 +137,12 @@ impl ProxyHost for SandboxHost {
             .ok_or_else(|| NOT_STARTED_ERROR.to_owned());
         let key = local_device.and_then(|local_device| local_device.model_key(profile));
         Box::pin(async { key })
+    }
+
+    fn model_key_expired(&self, profile: ProfileId) -> bool {
+        self.local_device
+            .get()
+            .is_some_and(|local_device| local_device.is_oauth_provider_expired(profile))
     }
 
     fn on_blocked(&self, thread: ThreadId, blocked: BlockedRequest) {

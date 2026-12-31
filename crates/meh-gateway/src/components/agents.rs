@@ -11,14 +11,35 @@ mod store;
 mod tests;
 mod unmanaged_sign_ins;
 
-pub use chatgpt::{Error as ChatGptError, OpenAi, keep_unsaved, renew_now, token_to_lend};
+pub use chatgpt::{Error as ChatGptError, OpenAi, token_to_lend};
 pub use profiles::{brings_profiles, learns_organizations};
-pub use providers::{details, threads_changed};
+pub use providers::{details, threads_changed, token_to_lend as provider_token_to_lend};
+
+pub fn keep_unsaved(gateway: &crate::Gateway) -> Result<()> {
+    let first = chatgpt::keep_unsaved(gateway);
+    let second = providers::keep_unsaved(gateway);
+    first.and(second)
+}
+
+pub async fn renew_now(gateway: &crate::Gateway) {
+    chatgpt::renew_now(gateway).await;
+    providers::renew_now(gateway).await;
+}
+
+pub async fn wait_in_flight_provider_refreshes(gateway: &crate::Gateway) {
+    providers::oauth::wait_in_flight(gateway).await;
+}
+
+pub fn has_said_what_it_has(view: &mut View, worker: DeviceId) {
+    unmanaged_sign_ins::has_said_what_it_has(view, worker);
+    providers::follow_oauth(view);
+}
+
 pub use quotas::quota_read;
 pub use requests::routes;
-pub use unmanaged_sign_ins::{has_said_what_it_has, heard, is_set_up_again};
 #[cfg(test)]
 pub use unmanaged_sign_ins::{have_some_leftover, is_leftover};
+pub use unmanaged_sign_ins::{heard, is_set_up_again};
 
 use crate::{Result, Step, View, base::Tx};
 use meh_harness::adapter_protocol::MOST_MODELS;
@@ -59,6 +80,7 @@ pub struct State {
     lists: providers::Lists,
     credits: providers::Credits,
     limits_asked: providers::LastAsked,
+    provider_oauth: providers::OAuthState,
     couldnt_say: BTreeSet<(ProfileId, DeviceId)>,
     found: Vec<FoundModels>,
     chatgpt: ChatGpt,
@@ -94,6 +116,7 @@ pub fn load(tx: &Tx, openai: OpenAi) -> Result<State> {
         lists: providers::load(tx)?,
         credits: BTreeMap::new(),
         limits_asked: BTreeMap::new(),
+        provider_oauth: providers::OAuthState::default(),
         couldnt_say: BTreeSet::new(),
         found: vec![],
         chatgpt: ChatGpt::at(openai),
@@ -104,6 +127,7 @@ pub fn load(tx: &Tx, openai: OpenAi) -> Result<State> {
 pub fn show(view: &mut View) {
     models_follow(view);
     chatgpt::follow(view);
+    providers::follow_oauth(view);
 }
 
 pub fn models_follow(view: &mut View) -> bool {
@@ -127,6 +151,7 @@ pub fn models_follow(view: &mut View) -> bool {
 pub fn follow(view: &mut View) {
     unmanaged_sign_ins::follow(view);
     chatgpt::follow(view);
+    providers::follow_oauth(view);
 }
 
 pub fn connected(view: &mut View, worker: DeviceId) {
@@ -138,6 +163,7 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
     unmanaged_sign_ins::replace_device(step, old, new)?;
     forget_found(step, &[old]);
     chatgpt::forget(step, &[old]);
+    providers::forget_devices(step, &[old]);
     signing_in::forget(step, &[old], &[]);
     models_forgotten(step, &[old], &[])
 }
@@ -148,6 +174,7 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
     forget_found(step, devices);
     providers::forget(step)?;
     chatgpt::forget(step, devices);
+    providers::forget_devices(step, devices);
     signing_in::forget(step, devices, profiles);
     models_forgotten(step, devices, profiles)
 }

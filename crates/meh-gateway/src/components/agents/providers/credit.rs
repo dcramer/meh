@@ -48,12 +48,32 @@ fn fresh<'a>(view: &'a View, key: KeyId, now: u64) -> Option<&'a Said> {
     (now.abs_diff(*as_of_ms) < FRESH_MS).then_some(said)
 }
 
-pub(super) async fn learn(gateway: Gateway, key: KeyId, asking: Asking) -> Result<()> {
-    let said = left(&asking).await.map_err(|why| why.to_string());
+pub(super) async fn learn(gateway: Gateway, key: KeyId, mut asking: Asking) -> Result<()> {
+    let said = match left(&asking).await {
+        Ok(res) => Ok(res),
+        Err((reqwest::StatusCode::UNAUTHORIZED, _)) if asking.is_oauth => {
+            let mark = meh_daemon_common::secrets::mark_of(&asking.secret);
+            match super::oauth::refresh_single_flight(gateway.clone(), key, Some(&mark)).await {
+                Ok(fresh) => {
+                    asking.secret = fresh;
+                    left(&asking).await.map_err(|(_, why)| why.to_string())
+                }
+                Err(why) => Err(why.to_string()),
+            }
+        }
+        Err((_, why)) => Err(why.to_string()),
+    };
     gateway.with(|core| {
         let (mut view, now) = (core.view(), now_ms());
-        let is = view.secrets().get(&SecretId::Provider { key });
-        if is.is_none_or(|is| is.reveal() != asking.secret) {
+        let matches = if asking.is_oauth {
+            super::oauth::current_access(&view, key)
+                .is_some_and(|(access, _)| access == asking.secret)
+        } else {
+            view.secrets()
+                .get(&SecretId::Provider { key })
+                .is_some_and(|is| is.reveal() == asking.secret)
+        };
+        if !matches {
             return Err(refused("that key was just replaced or removed. Try again"));
         }
         let its = &mut view.mine_mut::<Agents>().credits;
@@ -63,19 +83,27 @@ pub(super) async fn learn(gateway: Gateway, key: KeyId, asking: Asking) -> Resul
     })
 }
 
-async fn left(asking: &Asking) -> Result<Option<CreditLeft>> {
+async fn left(
+    asking: &Asking,
+) -> std::result::Result<Option<CreditLeft>, (reqwest::StatusCode, crate::GatewayError)> {
     let Asking {
         http,
         provider,
         name,
         secret,
+        ..
     } = asking;
     let Some(credit) = &provider.credit else {
         return Ok(None);
     };
-    let (status, json) = ask(http, &credit.place, secret).await?;
+    let (status, json) = ask(http, &credit.place, secret)
+        .await
+        .map_err(|err| (reqwest::StatusCode::BAD_GATEWAY, err))?;
     if !status.is_success() {
-        return Err(refused(format!("{name} answered {}", status.as_u16())));
+        return Err((
+            status,
+            refused(format!("{name} answered {}", status.as_u16())),
+        ));
     }
     Ok(json.pointer(&credit.left).and_then(in_cents))
 }

@@ -147,7 +147,8 @@ end
     let newer = Version::new(99, 0, 0);
     let next = Runners::with_version(home, program, Arc::new(Nobody), newer);
     next.attach_all(false).await.unwrap();
-    next.begin_all(BTreeMap::new(), BTreeMap::new()).await;
+    next.begin_all(BTreeMap::new(), mehd::runner::TokenBundle::default())
+        .await;
     meh_testing::until(async || old.into_iter().any(runs), |runs| !runs).await;
     assert!(!runs(nobodys));
     assert!(runs(server) && runs(its));

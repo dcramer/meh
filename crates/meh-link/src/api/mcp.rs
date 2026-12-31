@@ -17,6 +17,7 @@ pub struct Links {
     pub knows_mixed_choices: bool,
     pub asks_for_views: bool,
     pub knows_chats: bool,
+    pub knows_provider_oauth: bool,
 }
 
 impl Links {
@@ -26,6 +27,7 @@ impl Links {
         knows_mixed_choices: true,
         asks_for_views: true,
         knows_chats: true,
+        knows_provider_oauth: true,
     };
 
     pub fn stops_agents_itself(self) -> bool {

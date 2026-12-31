@@ -555,6 +555,8 @@ impl News {
             | Self::SlowMove { .. }
             | Self::PanelsOpened { .. }
             | Self::PagesUnread { .. }
+            | Self::ProviderSignIn { .. }
+            | Self::OAuthExpired { .. }
             | Self::Moved { .. } => {}
         }
     }
@@ -614,6 +616,8 @@ impl News {
             | Self::SlowMove { .. }
             | Self::PanelsOpened { .. }
             | Self::PagesUnread { .. }
+            | Self::ProviderSignIn { .. }
+            | Self::OAuthExpired { .. }
             | Self::Moved { .. } => {}
         }
     }

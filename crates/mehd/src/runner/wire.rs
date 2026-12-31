@@ -432,6 +432,10 @@ pub struct TerminalSpec {
     pub removed_env: Vec<String>,
 }
 
+fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum RunnerRequest {
@@ -441,10 +445,22 @@ pub enum RunnerRequest {
         tokens: BTreeMap<String, String>,
         #[serde(default)]
         acked: BTreeMap<RunId, u64>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        expiries_ms: BTreeMap<String, u64>,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        generation: u64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        synced: bool,
     },
     SetTokens {
         #[serde(default)]
         tokens: BTreeMap<String, String>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        expiries_ms: BTreeMap<String, u64>,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        generation: u64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        synced: bool,
     },
     PrepareDetach,
     StartSession {
@@ -952,12 +968,27 @@ mod tests {
             &RunnerRequest::Begin {
                 tokens: BTreeMap::from([("chatgpt-1".to_owned(), "tok".to_owned())]),
                 acked: BTreeMap::from([("run-1".to_owned(), 4)]),
+                expiries_ms: BTreeMap::new(),
+                generation: 0,
+                synced: false,
             },
         );
         assert_wire_json(
             r#"{"op":"set_tokens","tokens":{"chatgpt-1":"tok-2"}}"#,
             &RunnerRequest::SetTokens {
                 tokens: BTreeMap::from([("chatgpt-1".to_owned(), "tok-2".to_owned())]),
+                expiries_ms: BTreeMap::new(),
+                generation: 0,
+                synced: false,
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"set_tokens","tokens":{"provider/01K":"tok-3"},"expiries_ms":{"provider/01K":9999},"generation":7,"synced":true}"#,
+            &RunnerRequest::SetTokens {
+                tokens: BTreeMap::from([("provider/01K".to_owned(), "tok-3".to_owned())]),
+                expiries_ms: BTreeMap::from([("provider/01K".to_owned(), 9999)]),
+                generation: 7,
+                synced: true,
             },
         );
         assert_wire_json(r#"{"op":"prepare_detach"}"#, &RunnerRequest::PrepareDetach);

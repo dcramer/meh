@@ -184,7 +184,7 @@ async fn a_key_that_was_renewed_is_used_at_once() {
     let (status, said) = opened.says_no(opened.asks_codex("/v1/responses")).await;
     assert!(
         status == 502 && said.contains("Sign in to ChatGPT again"),
-        "{said}"
+        "{status}: {said}"
     );
     assert!(company.heard().is_empty());
 }

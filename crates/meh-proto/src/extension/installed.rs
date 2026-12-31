@@ -90,6 +90,7 @@ fn leaves_out_what_is_newer(
     said: &mut NormalizedManifest,
     api: u32,
     drop_html: bool,
+    drop_provider_oauth: bool,
 ) -> Option<()> {
     let ours = Ours::try_from(said.clone()).ok()?;
     let is_newer = |kind: &Api| !kind.is_known_to(api);
@@ -111,6 +112,9 @@ fn leaves_out_what_is_newer(
     if api < SINCE_NAMED_PROVIDERS {
         leaves_out("provider", "name");
         leaves_out("provider", "icon");
+    }
+    if api < super::SINCE_PROVIDER_OAUTH || drop_provider_oauth {
+        leaves_out("provider", "oauth");
     }
     if api < ONE_SHAPE && ours.agent.as_ref().is_some_and(Agent::runs_in_a_sandbox) {
         leaves_out("agent", "sandbox");
@@ -341,13 +345,38 @@ impl InstalledExtension {
         }
     }
 
-    fn manifest_for(&self, api: u32) -> Option<String> {
-        self.manifest_for_with(api, false)
+    pub fn without_provider_oauth(&self) -> Option<Self> {
+        let has_oauth = self.provider().is_some_and(|provider| provider.has_oauth());
+        if !has_oauth {
+            return Some(self.clone());
+        }
+        let manifest: Arc<str> = self.manifest_for_with(API, false, true)?.into();
+        let mark = self.package().map_or_else(
+            || Package::new(&*manifest, "").mark(),
+            |mut pkg| {
+                pkg.manifest = Arc::clone(&manifest);
+                pkg.mark()
+            },
+        );
+        Some(Self {
+            manifest,
+            mark,
+            ..self.clone()
+        })
     }
 
-    fn manifest_for_with(&self, api: u32, drop_html: bool) -> Option<String> {
+    fn manifest_for(&self, api: u32) -> Option<String> {
+        self.manifest_for_with(api, false, false)
+    }
+
+    fn manifest_for_with(
+        &self,
+        api: u32,
+        drop_html: bool,
+        drop_provider_oauth: bool,
+    ) -> Option<String> {
         let mut manifest = Manifest::read(&self.manifest).ok()?;
-        leaves_out_what_is_newer(&mut manifest.said, api, drop_html)?;
+        leaves_out_what_is_newer(&mut manifest.said, api, drop_html, drop_provider_oauth)?;
         let ours = Ours::try_from(manifest.said.clone()).ok()?;
         if ours.mistake.is_some() {
             return None;
@@ -380,7 +409,10 @@ impl InstalledExtension {
             return None;
         }
         let build = |drop_html: bool| -> Result<Package, bool> {
-            let manifest: Arc<str> = self.manifest_for_with(api, drop_html).ok_or(false)?.into();
+            let manifest: Arc<str> = self
+                .manifest_for_with(api, drop_html, false)
+                .ok_or(false)?
+                .into();
             let is_in_the_old_shape = |manifest: &str| {
                 let ours = ours_in(manifest);
                 ours.is_ok_and(|ours| ours.is_in_the_old_shape())

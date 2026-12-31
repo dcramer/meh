@@ -336,6 +336,7 @@ struct ProfileInfo: Codable, Identifiable, Equatable, Sendable {
     let signInButton: String?
     let signInOn: String?
     let isShared: Bool
+    let isOauthProvider: Bool?
     let canSignInAgain: Bool
     let signInMethod: String?
     let devices: [ProfileDevice]
@@ -392,6 +393,15 @@ struct AgentSignInState: Codable, Equatable, Sendable {
     let url: String?
     let code: String?
     let refused: String?
+    let profile: String?
+    let why: String?
+}
+
+struct ProviderSignInState: Codable, Equatable, Sendable {
+    let provider: String
+    let stage: String
+    let url: String?
+    let code: String?
     let profile: String?
     let why: String?
 }
@@ -589,6 +599,7 @@ final class Gateway {
     var signInSheet: SignInSheet?
     var chatGptCallback: String?
     var agentSignIn: AgentSignInState?
+    var providerSignIn: ProviderSignInState?
     var panelOpen: OpenPanel?
     private var openScreens: OpenScreens?
     private(set) var start: StartChoices?
@@ -1221,6 +1232,7 @@ final class Gateway {
                 chatGptCallback = back
             }
         case "agent_sign_in": agentSignIn = Self.read(AgentSignInState.self, from: data)
+        case "provider_sign_in": providerSignIn = Self.read(ProviderSignInState.self, from: data)
         case "screens": openScreens = Self.read(OpenScreens.self, from: data)
         case "glass": livePicture?.does("goes")
         case "open_panel": panelOpen = Self.read(OpenPanel.self, from: data)

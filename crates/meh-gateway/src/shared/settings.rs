@@ -12,8 +12,8 @@ use crate::{
     },
 };
 use meh_daemon_common::secrets::{
-    EXPORT_KEY, chatgpt_name, connector_secrets, is_of_a_known_kind, key_of, may_be_a_profiles,
-    provider_key, sign_in,
+    EXPORT_KEY, chatgpt_name, connector_secrets, is_of_a_known_kind, may_be_a_profiles,
+    provider_key, provider_session, sign_in, stored_secret_of,
 };
 use meh_link::{
     habitat::HabitatKind,
@@ -226,6 +226,11 @@ impl MayName {
             return Self::Nothing;
         };
         match profile::Account::deserialize(account.take()) {
+            Ok(profile::Account::Provider {
+                key,
+                account: Some(_),
+                ..
+            }) => Self::WhatEndsWith(provider_session(key)),
             Ok(profile::Account::Provider { key, .. }) => Self::WhatEndsWith(provider_key(key)),
             Ok(profile::Account::ChatGpt { id, .. }) => Self::WhatEndsWith(chatgpt_name(&id)),
             Ok(
@@ -730,7 +735,7 @@ pub fn went<K: Copy + Ord, V>(before: &BTreeMap<K, V>, now: &BTreeMap<K, V>) -> 
 
 pub fn secrets_used(state: &State) -> BTreeSet<String> {
     let keys = state.profiles.iter();
-    let keys = keys.filter_map(|(id, profile)| key_of(*id, profile));
+    let keys = keys.filter_map(|(id, profile)| stored_secret_of(*id, profile));
     let connectors = state.connectors.iter();
     let connectors = connectors.flat_map(|(id, connector)| connector_secrets(*id, connector));
     let export = state.export.as_ref().map(|export| &export.to);

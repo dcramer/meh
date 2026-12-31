@@ -160,7 +160,9 @@ impl Daemon {
         sandbox_host.connect(local_device.clone());
         installer.asks(local_device.asks_for_agents());
         local_device.installs_commands_with(installer.clone());
-        runners.begin_all(store_acked, local_device.tokens()).await;
+        runners
+            .begin_all(store_acked, local_device.token_bundle())
+            .await;
 
         let hosts = matches!(config.role, Role::Gateway { .. });
         let (own, name) = (config.device, config.name.clone());

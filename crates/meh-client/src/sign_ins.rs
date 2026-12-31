@@ -57,6 +57,9 @@ fn whose_key(index: &Index, profile: ProfileId) -> Option<String> {
     let its = index.state.profiles.get(&profile)?;
     match &its.account {
         Account::ApiKey { .. } => Some(shown(&index.state, its.harness).key.from),
+        Account::Provider {
+            account: Some(_), ..
+        } => None,
         account => Some(index.state.provider_name(account.provider()?)),
     }
 }
@@ -67,7 +70,10 @@ pub fn key_refused(index: &Index, profile: ProfileId) -> Option<String> {
 }
 
 pub fn has_key(account: &Account) -> bool {
-    matches!(account, Account::ApiKey { .. } | Account::Provider { .. })
+    matches!(
+        account,
+        Account::ApiKey { .. } | Account::Provider { account: None, .. }
+    )
 }
 
 pub fn button(account: &Account) -> &'static str {

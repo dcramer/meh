@@ -717,6 +717,9 @@ pub fn what_removing_does(index: &Index, id: ProfileId) -> String {
 pub fn what_stays(account: &Account) -> &'static str {
     match account {
         Account::ChatGpt { .. } => "Your gateway signs out of ChatGPT.",
+        Account::Provider {
+            account: Some(_), ..
+        } => "Your gateway signs out of this account.",
         Account::ApiKey { .. } | Account::Provider { .. } => {
             "Your gateway deletes its copy of the key."
         }

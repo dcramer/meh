@@ -26,6 +26,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 const PROVIDER: &str = "provider";
+const PROVIDER_OAUTH: &str = "provider_oauth";
 pub fn list(index: &Index) -> Vec<Value> {
     let mut all: Vec<_> = provider_keys::listed(&index.state)
         .into_iter()
@@ -77,11 +78,28 @@ pub fn ways_to_pay(state: &State) -> Value {
                 "detail": way.detail,
             })
         });
+    let oauth_providers = billing_options::oauth_providers(state);
     let keys = billing_options::keys(state, &agents);
     json!({
         "plans": plans.collect::<Vec<_>>(),
+        "oauth_providers": oauth_providers.iter().map(|its| oauth_provider_choice(state, its)).collect::<Vec<_>>(),
         "whose_keys": (!keys.is_empty()).then(|| billing_options::whose_keys(&keys)),
         "keys": keys.iter().map(|from| key_from(state, from)).collect::<Vec<_>>(),
+    })
+}
+
+fn oauth_provider_choice(state: &State, its: &provider_keys::Provider) -> Value {
+    let agents = its.agents.iter().map(
+        |agent| json!({"harness": agent.slug(), "name": agent.name(), "icon": agent_icon(*agent)}),
+    );
+    json!({
+        "id": its.id,
+        "name": its.name,
+        "icon": provider_icon(state, &its.id),
+        "needs_a_name": its.has_one_already,
+        "allows_key": its.allows_key,
+        "says": billing_options::names(&its.agents),
+        "agents": agents.collect::<Vec<_>>(),
     })
 }
 
@@ -202,8 +220,11 @@ fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
         "sign_in_button": can_sign_in.then(|| sign_ins::button(&profile.account)),
         "sign_in_on": sign_in_on.map(|device| device.id),
         "is_shared": profile.account.is_shared(),
-        "can_sign_in_again": matches!(profile.account, Account::ChatGpt { .. }),
+        "is_oauth_provider": profile.account.is_oauth_provider(),
+        "can_sign_in_again": matches!(profile.account, Account::ChatGpt { .. })
+            || profile.account.is_oauth_provider(),
         "sign_in_method": match key {
+            Some(_) if profile.account.is_oauth_provider() => Some(PROVIDER_OAUTH),
             Some(_) => Some(PROVIDER),
             None => method.map(BillingKind::name),
         },

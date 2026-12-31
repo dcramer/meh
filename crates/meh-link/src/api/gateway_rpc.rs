@@ -52,6 +52,7 @@ impl Lend {
             lent: Lent::default(),
             signed_in_ms: BTreeMap::new(),
             offers: BTreeMap::new(),
+            expiries_ms: BTreeMap::new(),
         }
     }
 }
@@ -68,6 +69,8 @@ requests! {
             signed_in_ms: BTreeMap<ConnectorId, u64>,
             #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
             offers: BTreeMap<String, Vec<OfferedModel>>,
+            #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+            expiries_ms: BTreeMap<String, u64>,
         } => ();
         TryChatGpt { account: Account, lent: Lent } => FoundAccount;
         LookAtConnector { connector: ConnectorId, lent: Lent } => ConnectorUse;

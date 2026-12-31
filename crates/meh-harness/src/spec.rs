@@ -110,6 +110,15 @@ pub struct PlanSpec {
     pub api: String,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderDelivery {
+    #[default]
+    Direct,
+    HostProxy,
+    SandboxProxy,
+}
+
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProviderSpec {
@@ -126,6 +135,10 @@ pub struct ProviderSpec {
     pub offers: Vec<OfferedModel>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub headers: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_oauth: bool,
+    #[serde(default)]
+    pub delivery: ProviderDelivery,
 }
 
 pub fn says_its_session(header: &str, of: &str) -> BTreeMap<String, String> {
@@ -184,7 +197,13 @@ impl SignInSpec {
 
     pub fn paid_with(&self) -> Option<String> {
         let provider = self.provider.as_ref();
-        let provider = provider.map(|its| (its.api.as_str(), its.key.as_str()));
+        let provider = provider.map(|its| {
+            let identity = match its.is_oauth {
+                true => its.lent_as.as_str(),
+                false => its.key.as_str(),
+            };
+            (its.api.as_str(), identity)
+        });
         let (api, key) = provider.or_else(|| Some(("", self.api_key.as_deref()?)))?;
         let offers = self.provider.iter().flat_map(|its| &its.offers);
         let offers = offers.map(|its| format!("\n{}", its.id));
@@ -260,5 +279,41 @@ impl From<RpcError> for NotSent {
             RpcError::Unanswered => Self::Unsure,
             error => Self::Refused(error.to_string()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oauth_provider_paid_with_stays_stable_across_token_rotation() {
+        let mut oauth = SignInSpec {
+            provider: Some(ProviderSpec {
+                api: "https://opencode.ai/inference/go/anthropic".into(),
+                key: "oc_at_first".into(),
+                lent_as: "provider/01KEY".into(),
+                is_oauth: true,
+                ..ProviderSpec::default()
+            }),
+            ..SignInSpec::default()
+        };
+        let first = oauth.paid_with();
+        oauth.provider.as_mut().unwrap().key = "oc_at_second".into();
+        assert_eq!(oauth.paid_with(), first);
+
+        let mut static_key = SignInSpec {
+            provider: Some(ProviderSpec {
+                api: "https://opencode.ai/inference/go/anthropic".into(),
+                key: "oc_sk_first".into(),
+                lent_as: "provider/01KEY".into(),
+                is_oauth: false,
+                ..ProviderSpec::default()
+            }),
+            ..SignInSpec::default()
+        };
+        let first_static = static_key.paid_with();
+        static_key.provider.as_mut().unwrap().key = "oc_sk_second".into();
+        assert_ne!(static_key.paid_with(), first_static);
     }
 }

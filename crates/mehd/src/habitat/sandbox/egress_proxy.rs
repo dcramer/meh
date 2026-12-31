@@ -65,6 +65,9 @@ pub trait ProxyHost: Send + Sync {
     }
     fn branch(&self, thread: ThreadId) -> Option<String>;
     fn model_key(&self, profile: ProfileId) -> Reply<'_, String>;
+    fn model_key_expired(&self, _profile: ProfileId) -> bool {
+        false
+    }
     fn on_blocked(&self, thread: ThreadId, blocked: BlockedRequest);
     fn on_git_push(&self, thread: ThreadId);
 

@@ -287,7 +287,9 @@ impl SandboxLauncher {
         let provider = spec.sign_in.provider.map(|its| ProviderSpec {
             api: network.proxy.models_base_url().unwrap_or_default(),
             key: network.proxy.placeholder().to_owned(),
+            lent_as: String::new(),
             apis: network.proxy.rewrite_provider_apis(&its.apis),
+            delivery: meh_harness::ProviderDelivery::SandboxProxy,
             ..its
         });
         spec.sign_in = SignInSpec {

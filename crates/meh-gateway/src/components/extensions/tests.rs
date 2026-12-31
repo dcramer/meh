@@ -732,7 +732,12 @@ fn as_an_older_one_gets_it(gateway: &Gateway, api: u32) -> [shared::State; 2] {
         let package = &view.mine::<State>().packages[&kept.mark].package;
         *kept = kept.clone().with_files_of(package);
     }
-    without_newer_for(&view, &mut device, api);
+    without_newer_for(
+        &view,
+        &mut device,
+        api,
+        api >= meh_proto::extension::SINCE_PROVIDER_OAUTH,
+    );
     as_known_to_a_client(&view, &mut app, api);
     [device, app]
 }
@@ -816,7 +821,13 @@ async fn an_older_device_and_app_keep_all_that_ours_bring() {
                     assert!(all.all(|field| known.contains(&&**field)), "{its}");
                 }
                 if id != "pi" {
-                    assert_eq!(older.provider(), kept.provider(), "{id}");
+                    let mut expected = kept.provider();
+                    if api < meh_proto::extension::SINCE_PROVIDER_OAUTH
+                        && let Some(its) = expected.as_mut()
+                    {
+                        its.oauth = None;
+                    }
+                    assert_eq!(older.provider(), expected, "{id}");
                 }
             }
         }
@@ -893,7 +904,7 @@ async fn a_device_that_doesnt_know_what_one_is_made_for_hears_that_its_off_but_t
     worker.comes_back(gateway);
     worker.is_asked(hears(true)).await;
     assert!(gateway.index().state.has_on(TOY), "it's on for the others");
-    let path = "/link/orders?asks_for_tools=true&knows_extensions=21&knows_mixed_choices=true&asks_for_views=true&knows_chats=true";
+    let path = "/link/orders?asks_for_tools=true&knows_extensions=21&knows_mixed_choices=true&asks_for_views=true&knows_chats=true&knows_provider_oauth=true";
     assert_eq!(Links::OURS.path(), path);
 }
 

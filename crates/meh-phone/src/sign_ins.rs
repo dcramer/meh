@@ -13,6 +13,9 @@ use meh_link::{
             EndAgentSignIn, FinishChatGptSignIn, GetAccounts, SendAgentSignInCode, SignInToAgent,
             StartChatGptSignIn,
         },
+        provider_keys::{
+            EndProviderSignIn, ProviderSignInIs, ProviderSignInStarted, StartProviderSignIn,
+        },
         sign_ins::SignInTo,
     },
     client::ClientError,
@@ -20,22 +23,31 @@ use meh_link::{
     shared::{State, ToolOwner},
 };
 use meh_proto::{
-    id::{DeviceId, ProfileId},
-    profile::Account,
+    id::{DeviceId, KeyId, ProfileId},
+    profile::{Account, Harness},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{collections::BTreeSet, time::Duration};
 
 const WAITS_FOR_THE_BROWSER: Duration = Duration::from_secs(10 * 60);
 
 pub const ISNT_OPEN: &str = "That sign-in isn't open any more";
+
+struct ActiveProviderSignIn {
+    provider: String,
+    profile: ProfileId,
+    run: Option<u64>,
+    seen_in_index: bool,
+    last: Option<Value>,
+}
 
 #[derive(Default)]
 pub struct SignIns {
     waits: Option<SignInTo>,
     in_browser: Option<ToolOwner>,
     agent: Option<AgentSignIn>,
+    provider: Option<ActiveProviderSignIn>,
 }
 
 impl SignIns {
@@ -124,6 +136,9 @@ impl SignIns {
         if let Some(its) = &mut self.agent {
             its.is_cut_off();
         }
+        if let Some(its) = &mut self.provider {
+            its.seen_in_index = true;
+        }
     }
 
     pub fn follow(&mut self, index: &Index) -> Option<Value> {
@@ -161,6 +176,190 @@ impl SignIns {
             self.agent = None;
         }
         Some(said)
+    }
+
+    pub fn starts_provider(&mut self, asked: &StartProviderSignIn) -> Value {
+        let said = json!({
+            "heard": "provider_sign_in",
+            "provider": asked.provider,
+            "stage": "starting",
+        });
+        self.provider = Some(ActiveProviderSignIn {
+            provider: asked.provider.clone(),
+            profile: asked.profile,
+            run: None,
+            seen_in_index: false,
+            last: Some(said.clone()),
+        });
+        said
+    }
+
+    pub fn provider_began(
+        &mut self,
+        board: &mut ClientState,
+        provider: String,
+        profile: ProfileId,
+        began: Option<Ended<ProviderSignInStarted>>,
+    ) -> Option<Value> {
+        let matches = self
+            .provider
+            .as_ref()
+            .is_some_and(|its| its.provider == provider && its.profile == profile);
+        if !matches {
+            if let Some(Ok(started)) = began {
+                board.ends_provider_sign_in(EndProviderSignIn {
+                    provider,
+                    run: started.run,
+                });
+            }
+            return None;
+        }
+        match began {
+            Some(Ok(started)) => {
+                if let Some(its) = self.provider.as_mut() {
+                    its.run = Some(started.run);
+                }
+                if let Some(followed) = self.follow_provider(&board.index) {
+                    return Some(followed);
+                }
+                let said = json!({
+                    "heard": "provider_sign_in",
+                    "provider": provider,
+                    "run": started.run,
+                    "url": started.url,
+                    "code": started.code,
+                    "stage": "waiting",
+                });
+                if let Some(its) = self.provider.as_mut() {
+                    its.last = Some(said.clone());
+                }
+                Some(said)
+            }
+            Some(Err(why)) => {
+                self.provider = None;
+                Some(json!({
+                    "heard": "provider_sign_in",
+                    "provider": provider,
+                    "stage": "failed",
+                    "why": why.words(),
+                }))
+            }
+            None => {
+                self.provider = None;
+                Some(json!({
+                    "heard": "provider_sign_in",
+                    "provider": provider,
+                    "stage": "failed",
+                    "why": ISNT_OPEN,
+                }))
+            }
+        }
+    }
+
+    pub fn follow_provider(&mut self, index: &Index) -> Option<Value> {
+        let active = self.provider.as_mut()?;
+        let run = active.run?;
+        let Some(its) = meh_client::provider_keys::provider_sign_in(index, run) else {
+            if active.seen_in_index {
+                let provider = active.provider.clone();
+                self.provider = None;
+                return Some(json!({
+                    "heard": "provider_sign_in",
+                    "provider": provider,
+                    "run": run,
+                    "stage": "failed",
+                    "why": ISNT_OPEN,
+                }));
+            }
+            return None;
+        };
+        active.seen_in_index = true;
+        let said = match &its.is {
+            ProviderSignInIs::Waiting => json!({
+                "heard": "provider_sign_in",
+                "provider": its.provider,
+                "run": its.run,
+                "url": its.url,
+                "code": its.code,
+                "stage": "waiting",
+            }),
+            ProviderSignInIs::Checking => json!({
+                "heard": "provider_sign_in",
+                "provider": its.provider,
+                "run": its.run,
+                "url": its.url,
+                "code": its.code,
+                "stage": "checking",
+            }),
+            ProviderSignInIs::Done { profile, .. } => json!({
+                "heard": "provider_sign_in",
+                "provider": its.provider,
+                "run": its.run,
+                "stage": "done",
+                "profile": profile,
+            }),
+            ProviderSignInIs::Failed { why } => json!({
+                "heard": "provider_sign_in",
+                "provider": its.provider,
+                "run": its.run,
+                "stage": "failed",
+                "why": why,
+            }),
+            ProviderSignInIs::Unknown => return None,
+        };
+        if active.last.as_ref() == Some(&said) {
+            return None;
+        }
+        active.last = Some(said.clone());
+        if its.is.is_over() {
+            self.provider = None;
+        }
+        Some(said)
+    }
+
+    pub fn ends_provider(&mut self, board: &mut ClientState) {
+        if let Some(active) = self.provider.take()
+            && let Some(run) = active.run
+        {
+            board.ends_provider_sign_in(EndProviderSignIn {
+                provider: active.provider,
+                run,
+            });
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ToAProvider {
+    provider: String,
+    #[serde(default)]
+    profile: Option<ProfileId>,
+    #[serde(default)]
+    key: Option<KeyId>,
+    #[serde(default)]
+    group: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    agents: BTreeSet<String>,
+}
+
+impl ToAProvider {
+    pub fn asks(self) -> Result<StartProviderSignIn, String> {
+        let agents = self
+            .agents
+            .iter()
+            .map(|slug| profiles::agent(slug))
+            .collect::<Result<BTreeSet<Harness>, _>>()?;
+        let profile = profiles::or_a_new_one(self.profile);
+        Ok(StartProviderSignIn {
+            provider: self.provider,
+            profile,
+            key: self.key,
+            group: self.group,
+            name: self.name,
+            agents,
+        })
     }
 }
 

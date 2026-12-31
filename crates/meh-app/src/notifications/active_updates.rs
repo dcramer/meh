@@ -163,6 +163,7 @@ mod tests {
             provider: "openrouter".into(),
             key: KeyId::made_at(1),
             ends: String::new(),
+            account: None,
         };
         assert_eq!(
             adds(with_a_key, agent, key),

@@ -162,3 +162,73 @@ impl Setting for TurnKeysModels {
         self.change().describe(state)
     }
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartProviderSignIn {
+    pub provider: String,
+    pub profile: ProfileId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<KeyId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub agents: BTreeSet<Harness>,
+}
+
+endpoint!(
+    StartProviderSignIn: POST "/v2/providers/{provider}/sign-in" (provider), Manage => ProviderSignInStarted
+);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderSignInStarted {
+    pub run: u64,
+    pub url: String,
+    pub code: String,
+    pub expires_at_ms: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EndProviderSignIn {
+    pub provider: String,
+    pub run: u64,
+}
+
+endpoint!(
+    EndProviderSignIn: DELETE "/v2/providers/{provider}/sign-in/{run}" (provider, run), Manage => ()
+);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderSignIn {
+    pub run: u64,
+    pub provider: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<KeyId>,
+    pub url: String,
+    pub code: String,
+    pub expires_at_ms: u64,
+    pub is: ProviderSignInIs,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "stage", rename_all = "snake_case")]
+pub enum ProviderSignInIs {
+    Waiting,
+    Checking,
+    Done {
+        profile: ProfileId,
+        key: KeyId,
+    },
+    Failed {
+        why: String,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+impl ProviderSignInIs {
+    pub fn is_over(&self) -> bool {
+        matches!(self, Self::Done { .. } | Self::Failed { .. })
+    }
+}

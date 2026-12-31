@@ -1,7 +1,9 @@
 use super::LocalDevice;
+use crate::runner::TokenBundle;
 use meh_daemon_common::{
     mcp::{Refusal, Token},
     mcp_servers::{ServerConfig, ServerSecrets},
+    now_ms,
     secrets::{is_chatgpt, is_provider_key, key_of},
 };
 use meh_link::{
@@ -14,11 +16,27 @@ use std::{
     sync::Mutex,
 };
 
-pub(super) struct LentKeys(Mutex<Lend>);
+struct LentState {
+    lend: Lend,
+    generation: u64,
+    synced: bool,
+}
+
+impl Default for LentState {
+    fn default() -> Self {
+        Self {
+            lend: Lend::nothing(),
+            generation: 0,
+            synced: false,
+        }
+    }
+}
+
+pub(super) struct LentKeys(Mutex<LentState>);
 
 impl Default for LentKeys {
     fn default() -> Self {
-        Self(Mutex::new(Lend::nothing()))
+        Self(Mutex::new(LentState::default()))
     }
 }
 
@@ -28,7 +46,7 @@ impl LentKeys {
     }
 
     pub(super) fn snapshot(&self) -> Lent {
-        self.0.lock().unwrap().lent.clone()
+        self.0.lock().unwrap().lend.lent.clone()
     }
 }
 
@@ -68,10 +86,20 @@ fn is_agent_token_key(name: &str) -> bool {
     is_chatgpt(name) || is_provider_key(name)
 }
 
+fn unexpired_token(lend: &Lend, name: &str) -> Option<String> {
+    if let Some(&ends_ms) = lend.expiries_ms.get(name)
+        && now_ms() >= ends_ms
+    {
+        return None;
+    }
+    lend.lent.0.get(name).cloned()
+}
+
 impl LocalDevice {
     pub(super) fn lent_key_for_profile(&self, id: ProfileId, profile: &Profile) -> Option<String> {
-        let lent = &self.0.lent_keys.0.lock().unwrap().lent.0;
-        lent.get(&key_of(id, profile)?).cloned()
+        let state = self.0.lent_keys.0.lock().unwrap();
+        let name = key_of(id, profile)?;
+        unexpired_token(&state.lend, &name)
     }
 
     pub(super) fn lent_model_offers(
@@ -84,7 +112,7 @@ impl LocalDevice {
             return vec![];
         };
         let lent = self.0.lent_keys.0.lock().unwrap();
-        let all = lent.offers.get(key).into_iter().flatten();
+        let all = lent.lend.offers.get(key).into_iter().flatten();
         let its = all.filter(|its| agent.runs(&its.apis, its.maker()));
         its.cloned().collect()
     }
@@ -110,28 +138,67 @@ impl LocalDevice {
         let is_lent = |key: &String| lend.lent.0.values().any(|lent| lent == key);
         held.keys.refused.retain(is_lent);
         held.keys.received = received;
-        *self.0.lent_keys.0.lock().unwrap() = lend;
+        {
+            let mut state = self.0.lent_keys.0.lock().unwrap();
+            state.generation = state.generation.saturating_add(1).max(1);
+            state.synced = received;
+            state.lend = lend;
+        }
         self.match_up(&mut held);
         drop(held);
-        self.0.runtime.set_tokens(self.tokens());
+        self.0.runtime.set_tokens(self.token_bundle());
         self.0.agents.notify_one();
     }
 
     pub fn token(&self, name: &str) -> Option<String> {
-        let lent = &self.0.lent_keys.0.lock().unwrap().lent;
-        is_agent_token_key(name).then(|| lent.0.get(name).cloned())?
+        let state = self.0.lent_keys.0.lock().unwrap();
+        is_agent_token_key(name).then(|| unexpired_token(&state.lend, name))?
     }
 
     pub fn tokens(&self) -> BTreeMap<String, String> {
-        let lent = &self.0.lent_keys.0.lock().unwrap().lent;
-        let its = lent.0.iter().filter(|(name, _)| is_agent_token_key(name));
-        its.map(|(name, token)| (name.clone(), token.clone()))
+        let state = self.0.lent_keys.0.lock().unwrap();
+        state
+            .lend
+            .lent
+            .0
+            .iter()
+            .filter(|(name, _)| is_agent_token_key(name))
+            .filter_map(|(name, _)| Some((name.clone(), unexpired_token(&state.lend, name)?)))
             .collect()
     }
 
+    pub fn token_bundle(&self) -> TokenBundle {
+        let state = self.0.lent_keys.0.lock().unwrap();
+        let tokens: BTreeMap<String, String> = state
+            .lend
+            .lent
+            .0
+            .iter()
+            .filter(|(name, _)| is_agent_token_key(name))
+            .filter_map(|(name, _)| Some((name.clone(), unexpired_token(&state.lend, name)?)))
+            .collect();
+        let expiries_ms = state
+            .lend
+            .expiries_ms
+            .iter()
+            .filter(|(name, _)| tokens.contains_key(*name))
+            .map(|(name, &ends)| (name.clone(), ends))
+            .collect();
+        TokenBundle {
+            tokens,
+            expiries_ms,
+            generation: state.generation,
+            synced: state.synced,
+        }
+    }
+
     pub(super) fn extend_lent_keys(&self, lent: Lent) {
-        self.0.lent_keys.0.lock().unwrap().lent.0.extend(lent.0);
-        self.0.runtime.set_tokens(self.tokens());
+        {
+            let mut state = self.0.lent_keys.0.lock().unwrap();
+            state.generation = state.generation.saturating_add(1).max(1);
+            state.lend.lent.0.extend(lent.0);
+        }
+        self.0.runtime.set_tokens(self.token_bundle());
     }
 
     pub fn credentials_for_server(
@@ -141,7 +208,7 @@ impl LocalDevice {
         if serving.runs_through_gateway() {
             return Ok(ServerCredentials::default());
         }
-        let lend = self.0.lent_keys.0.lock().unwrap();
+        let lend = &self.0.lent_keys.0.lock().unwrap().lend;
         let (secrets, token) = server_secrets_from(serving, &lend.lent)?;
         let signed_in_ms = serving.connector_id();
         let signed_in_ms = signed_in_ms.and_then(|id| lend.signed_in_ms.get(&id).copied());

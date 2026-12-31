@@ -111,6 +111,12 @@ fn for_any_model(readings: &[Reading], now_ms: u64) -> Vec<&Reading> {
 }
 
 fn needs_sign_in(index: &Index, profile: ProfileId) -> bool {
+    if let Some(its) = index.state.profiles.get(&profile)
+        && its.account.is_oauth_provider()
+        && let Some(key) = its.account.provider_key()
+    {
+        return index.oauth_expired.contains(&key);
+    }
     let workers = index.workers.iter();
     let mut could = workers
         .filter(|(id, _)| placement::could_run(index, **id, profile))

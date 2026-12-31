@@ -3,8 +3,8 @@ use super::{
     db::{Stored, Tx, text},
 };
 use meh_daemon_common::secrets::{
-    EXPORT_KEY, chatgpt_account, chatgpt_name, connector_secret, is_chatgpt, profile_key,
-    provider_key, sign_in, whose_sign_in,
+    EXPORT_KEY, chatgpt_account, chatgpt_name, connector_secret, is_chatgpt, is_provider_session,
+    profile_key, provider_key, provider_session, provider_session_key, sign_in, whose_sign_in,
 };
 use meh_link::shared::ToolOwner;
 use meh_proto::id::{ConnectorId, DeviceId, KeyId, ProfileId};
@@ -62,6 +62,9 @@ pub enum SecretId {
     Provider {
         key: KeyId,
     },
+    ProviderSession {
+        key: KeyId,
+    },
     ChatGpt {
         account: String,
     },
@@ -80,6 +83,7 @@ impl fmt::Display for SecretId {
             Self::Export => EXPORT_KEY.to_owned(),
             Self::Key { profile } => profile_key(*profile),
             Self::Provider { key } => provider_key(*key),
+            Self::ProviderSession { key } => provider_session(*key),
             Self::ChatGpt { account } => chatgpt_name(account),
             Self::Connector { connector, name } => connector_secret(*connector, name),
             Self::SignIn { whose } => sign_in(*whose),
@@ -192,6 +196,12 @@ impl Secrets {
         self.held.keys().filter_map(|name| chatgpt_account(name))
     }
 
+    pub fn provider_sessions(&self) -> impl Iterator<Item = KeyId> {
+        self.held
+            .keys()
+            .filter_map(|name| provider_session_key(name))
+    }
+
     pub fn take(&mut self, changed: Changed) {
         put(&mut self.held, changed.held);
         put(&mut self.ending, changed.ending);
@@ -264,7 +274,8 @@ impl<'a> StagedSecrets<'a> {
     }
 
     fn is_no_longer(&mut self, name: &str, instead: Option<&Secret>) -> Option<EndingId> {
-        let has_to_end = whose_sign_in(name).is_some() || (is_chatgpt(name) && instead.is_none());
+        let has_to_end = whose_sign_in(name).is_some()
+            || ((is_chatgpt(name) || is_provider_session(name)) && instead.is_none());
         let before = self.called(name).filter(|_| has_to_end);
         let before = before.filter(|before| Some(*before) != instead)?.clone();
         Some(self.ends(name.to_owned(), before))
@@ -286,6 +297,10 @@ impl<'a> StagedSecrets<'a> {
 
     pub fn must_end(&mut self, id: &SecretId, value: String) {
         self.ends(id.to_string(), Secret(value));
+    }
+
+    pub fn must_end_id(&mut self, id: &SecretId, value: String) -> EndingId {
+        self.ends(id.to_string(), Secret(value))
     }
 
     pub fn renew_to_end(&mut self, id: EndingId, value: String) {

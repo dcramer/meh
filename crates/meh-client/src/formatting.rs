@@ -77,8 +77,28 @@ pub fn dollars(micros: u64) -> String {
     format!("${}.{:02}", grouped(cents / 100), cents % 100)
 }
 
+fn oauth_provider_label(account: &meh_proto::profile::ProviderAccount) -> String {
+    match (&account.workspace, &account.label) {
+        (Some(w), Some(l)) if !w.eq_ignore_ascii_case(l) => format!("{w}, {l}"),
+        (Some(w), _) => w.clone(),
+        (None, Some(l)) => l.clone(),
+        (None, None) => "Signed in".into(),
+    }
+}
+
 pub fn pays_with(state: &State, profile: &Profile) -> String {
     match &profile.account {
+        Account::Provider {
+            provider,
+            account: Some(account),
+            ..
+        } => {
+            format!(
+                "{}, {}",
+                state.provider_name(provider),
+                oauth_provider_label(account)
+            )
+        }
         Account::Provider { provider, ends, .. } => {
             format!("{}, key ending in {ends}", state.provider_name(provider))
         }
@@ -88,6 +108,10 @@ pub fn pays_with(state: &State, profile: &Profile) -> String {
 
 pub fn plan_or_key(state: &State, profile: &Profile) -> String {
     match &profile.account {
+        Account::Provider {
+            account: Some(account),
+            ..
+        } => oauth_provider_label(account),
         Account::Provider { ends, .. } => format!("Key …{ends}"),
         Account::ApiKey { ends, .. } if !ends.is_empty() => format!("Key …{ends}"),
         Account::ChatGpt { .. } => "ChatGPT plan".into(),
@@ -130,6 +154,10 @@ pub fn account(state: &State, of: Harness, account: &Account) -> String {
             format!("Agent Platform, {project} in {location}")
         }
         Account::OnDevice { way } => state.ways(of).name_of(way),
+        Account::Provider {
+            account: Some(account),
+            ..
+        } => oauth_provider_label(account),
         Account::Provider { ends, .. } => format!("Key ending in {ends}"),
         Account::ApiKey { organization, ends } => {
             let key = if ends.is_empty() {

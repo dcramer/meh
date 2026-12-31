@@ -31,6 +31,7 @@ use meh_link::{
             StartChatGptSignIn,
         },
         projects::{AddProject, StartProject, UseProjectFolder},
+        provider_keys::{EndProviderSignIn, StartProviderSignIn},
         settings::ChangeSettings,
         skill_sources::{SetSkills, SetSource},
         skills::CheckSkills,
@@ -133,6 +134,7 @@ const WAITS_FOR_THE_BROWSER: Duration = Duration::from_secs(10 * 60);
 
 impl Repeats for AddConnector {}
 impl Repeats for EndAgentSignIn {}
+impl Repeats for EndProviderSignIn {}
 impl Repeats for FinishChatGptSignIn {}
 impl Repeats for FinishSignIn {}
 impl Repeats for StartProject {}
@@ -203,6 +205,8 @@ acts! {
     DismissAutomationFindings: |it, index| "dismiss automation findings",
         makes old ListAutomationRuns,
         again within FOR_A_DROP;
+    EndProviderSignIn: |it, index| format!("cancel sign-in to {}", index.state.provider_name(&it.provider)),
+        same by (&it.provider, it.run);
     FinishChatGptSignIn: |it, index| "sign in to ChatGPT",
         again within FOR_A_DROP,
         while away: true;
@@ -251,6 +255,8 @@ acts! {
         same by it.connector;
     StartChatGptSignIn: |it, index| "sign in to ChatGPT",
         replaces ();
+    StartProviderSignIn: |it, index| format!("sign in to {}", index.state.provider_name(&it.provider)),
+        replaces &it.provider;
     StartProject: |it, index| "start that project",
         again within FOR_A_DROP;
     TryConnector: |it, index| format!("check {}", named(index, it.connector)),

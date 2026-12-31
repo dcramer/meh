@@ -305,11 +305,17 @@ async fn sandbox_cannot_call_tools_for_another_thread() {
 #[tokio::test]
 async fn sandbox_never_receives_host_tokens() {
     let it = Setting::new().await;
-    let tokens = BTreeMap::from([("work".to_owned(), "a-real-token".to_owned())]);
+    let tokens = crate::runner::TokenBundle::from_map(BTreeMap::from([(
+        "work".to_owned(),
+        "a-real-token".to_owned(),
+    )]));
     it.multi_runtime
         .begin_all(BTreeMap::new(), tokens.clone())
         .await;
-    let more = BTreeMap::from([("work".to_owned(), "a-newer-token".to_owned())]);
+    let more = crate::runner::TokenBundle::from_map(BTreeMap::from([(
+        "work".to_owned(),
+        "a-newer-token".to_owned(),
+    )]));
     it.multi_runtime.runtime().set_tokens(more);
     it.multi_runtime.prepare_detach().await;
     let asked = it.liar.asked.lock().unwrap();
@@ -325,7 +331,9 @@ async fn sandbox_receives_only_acked_seqs_for_its_own_thread() {
     let saved = [(it.its, "its", 3), (it.other, "not-its", 7)];
     let saved = saved.map(|(thread, run, seq)| (thread, (run.to_owned(), seq)));
     let saved = BTreeMap::from(saved);
-    it.multi_runtime.begin_all(saved, BTreeMap::new()).await;
+    it.multi_runtime
+        .begin_all(saved, crate::runner::TokenBundle::default())
+        .await;
     let asked = it.liar.asked.lock().unwrap();
     let begins = asked.iter().find(|asked| asked["op"] == "begin").unwrap();
     assert_eq!(begins["acked"], json!({ "its": 3 }));

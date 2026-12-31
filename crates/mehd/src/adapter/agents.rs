@@ -155,7 +155,42 @@ impl Agents {
         let on_its_plan = |(of, its): (Harness, SignInSpec)| (of, sandbox_plan_sign_in(its));
         let waits = self.waits_for_a_sign_in(id).map(on_its_plan);
         let its = waits.map_or_else(|| self.profile(id), Ok)?;
-        Ok((!its.1.is_lent()).then_some(its))
+        Ok((!its.1.is_lent()
+            && !its
+                .1
+                .who
+                .as_ref()
+                .is_some_and(meh_proto::profile::Account::is_shared))
+        .then_some(its))
+    }
+
+    async fn with_host_proxy_if_needed(
+        harness: Harness,
+        sign_in: SignInSpec,
+    ) -> Result<(SignInSpec, Option<crate::harness::adapted::Door>), String> {
+        if uses_adapter(harness) {
+            return Ok((sign_in, None));
+        }
+        let mut sign_in = sign_in;
+        let Some(provider) = sign_in.provider.as_mut() else {
+            return Ok((sign_in, None));
+        };
+        if provider.delivery != meh_harness::ProviderDelivery::HostProxy || provider.apis.is_empty()
+        {
+            return Ok((sign_in, None));
+        }
+        let api_kind = *provider.apis.keys().next().unwrap();
+        let door = crate::harness::adapted::Door::open(
+            provider.clone(),
+            meh_daemon_common::internet::Internet::usual(),
+            None,
+        )
+        .await
+        .map_err(|error| format!("couldn't open provider proxy: {error}"))?;
+        provider.api = door.url_for(api_kind);
+        provider.key = door.word().to_owned();
+        provider.headers.clear();
+        Ok((sign_in, Some(door)))
     }
 
     async fn write_title(
@@ -167,6 +202,7 @@ impl Agents {
     ) -> Result<String, String> {
         let (harness, sign_in) = self.profile(profile)?;
         let sign_in = sign_in.for_thread(thread);
+        let (sign_in, _door) = Self::with_host_proxy_if_needed(harness, sign_in).await?;
         let asked = title::ask_avoiding(asked, avoid);
         let probe = self.probes.of(harness);
         let asking = probe.answer_once(&self.shop, &sign_in, model, &asked);
@@ -187,6 +223,7 @@ impl Agents {
         self.shop.programs.need(harness).await?;
         let probe = self.probes.of(harness);
         let sign_in = self.with_the_persons_settings(harness, sign_in.clone());
+        let (sign_in, _door) = Self::with_host_proxy_if_needed(harness, sign_in).await?;
         let (account, mut models) = probe.inspect(&self.shop, &sign_in).await?;
         meh_harness::models::mark_older_by_name(&mut models);
         Ok((account, models))
@@ -508,11 +545,12 @@ impl Catalog for Agents {
             let agent = harness.short_name();
             return format!("Sign in to {agent} on {device} for sandboxes");
         }
-        if let Some((harness, _)) = self.waits_for_a_sign_in(profile) {
-            return format!("Sign in to {} on {device}", harness.short_name());
-        }
-        let Ok((harness, sign_in)) = self.profile(profile) else {
-            return "Sign in again".to_owned();
+        let (harness, sign_in, is_waiting) = match self.waits_for_a_sign_in(profile) {
+            Some((harness, sign_in)) => (harness, sign_in, true),
+            None => match self.profile(profile) {
+                Ok((harness, sign_in)) => (harness, sign_in, false),
+                Err(_) => return "Sign in again".to_owned(),
+            },
         };
         let agent = harness.short_name();
         match sign_in {
@@ -523,13 +561,22 @@ impl Catalog for Agents {
             SignInSpec {
                 provider: Some(its),
                 ..
+            } if its.is_oauth => format!("Sign in to {} again", its.name),
+            SignInSpec {
+                provider: Some(its),
+                ..
             } => format!("Enter a new key for {}", its.name),
             SignInSpec {
                 api_key: Some(_), ..
+            }
+            | SignInSpec {
+                who: Some(meh_proto::profile::Account::ApiKey { .. }),
+                ..
             } => format!("Enter a new API key for {agent}"),
             SignInSpec { as_it_is: true, .. } => {
                 format!("{agent} couldn't sign in the way {device} is set up. Fix that there")
             }
+            _ if is_waiting => format!("Sign in to {agent} on {device}"),
             _ => format!("Sign in to {agent} on {device} again"),
         }
     }
@@ -1130,5 +1177,35 @@ mod tests {
         assert!(spec.on_plan);
         assert!(spec.home.is_none());
         assert_eq!(spec.env, env);
+    }
+
+    #[tokio::test]
+    async fn host_proxy_helper_skips_adapted_agents_so_key_and_headers_stay_intact() {
+        let pi = Harness::added("pi").unwrap();
+        let spec = SignInSpec {
+            provider: Some(crate::runner::ProviderSpec {
+                id: "openrouter".into(),
+                name: "OpenRouter".into(),
+                api: "https://openrouter.ai/api/v1".into(),
+                apis: [(
+                    meh_proto::extension::Api::Messages,
+                    "https://openrouter.ai/api/v1".into(),
+                )]
+                .into(),
+                key: "sk-or-real-key".into(),
+                headers: [("x-session".into(), "abc".into())].into(),
+                delivery: meh_harness::ProviderDelivery::HostProxy,
+                ..crate::runner::ProviderSpec::default()
+            }),
+            ..SignInSpec::default()
+        };
+        let (out, door) = Agents::with_host_proxy_if_needed(pi, spec).await.unwrap();
+        assert!(door.is_none());
+        let provider = out.provider.unwrap();
+        assert_eq!(provider.key, "sk-or-real-key");
+        assert_eq!(
+            provider.headers.get("x-session").map(String::as_str),
+            Some("abc")
+        );
     }
 }

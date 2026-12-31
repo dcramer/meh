@@ -190,3 +190,97 @@ fn a_page_you_closed_opens_again_and_goes_with_its_gateway() {
     assert_eq!(pages(&bench), [Value::Null]);
     assert!(bench.actor.sign_ins.in_browser().is_none());
 }
+
+#[test]
+fn the_sheet_follows_provider_oauth_sign_in() {
+    use meh_link::api::provider_keys::{ProviderSignIn, ProviderSignInIs, ProviderSignInStarted};
+    use meh_proto::id::KeyId;
+
+    let mut bench = bench();
+    let profile = ProfileId::made_at(12);
+    let key = KeyId::made_at(3);
+    let stages = |bench: &mut Bench| -> Vec<Value> {
+        bench
+            .heard()
+            .into_iter()
+            .filter(|said| said["heard"] == "provider_sign_in")
+            .collect()
+    };
+    bench.ask(json!({
+        "ask": "start_provider_sign_in",
+        "provider": "opencode-go",
+        "profile": profile,
+    }));
+    let initial = stages(&mut bench);
+    assert_eq!(initial[0]["stage"], "starting");
+
+    bench.actor.finished(Done::ProviderSignInBegan(
+        "opencode-go".into(),
+        profile,
+        Some(Ok(Arc::new(ProviderSignInStarted {
+            run: 42,
+            url: "https://opencode.ai/console/device?user_code=ABCD".into(),
+            code: "ABCD".into(),
+            expires_at_ms: 999_999,
+        }))),
+    ));
+    let waiting = stages(&mut bench);
+    assert_eq!(waiting[0]["stage"], "waiting");
+    assert_eq!(waiting[0]["code"], "ABCD");
+
+    bench.actor.told(Told::News(News::ProviderSignIn {
+        run: 42,
+        is: Some(ProviderSignIn {
+            run: 42,
+            provider: "opencode-go".into(),
+            key: None,
+            url: "https://opencode.ai/console/device?user_code=ABCD".into(),
+            code: "ABCD".into(),
+            expires_at_ms: 999_999,
+            is: ProviderSignInIs::Done { profile, key },
+        }),
+    }));
+    let done = stages(&mut bench);
+    assert_eq!(done[0]["stage"], "done");
+    assert_eq!(done[0]["profile"], json!(profile));
+}
+
+#[test]
+fn a_gateway_restart_fails_an_open_provider_oauth_sign_in() {
+    use meh_link::api::provider_keys::ProviderSignInStarted;
+
+    let mut bench = bench();
+    let profile = ProfileId::made_at(13);
+    let stages = |bench: &mut Bench| -> Vec<Value> {
+        bench
+            .heard()
+            .into_iter()
+            .filter(|said| said["heard"] == "provider_sign_in")
+            .collect()
+    };
+    bench.ask(json!({
+        "ask": "start_provider_sign_in",
+        "provider": "opencode-go",
+        "profile": profile,
+    }));
+    let _ = stages(&mut bench);
+    bench.actor.finished(Done::ProviderSignInBegan(
+        "opencode-go".into(),
+        profile,
+        Some(Ok(Arc::new(ProviderSignInStarted {
+            run: 77,
+            url: "https://opencode.ai/console/device?user_code=WXYZ".into(),
+            code: "WXYZ".into(),
+            expires_at_ms: 999_999,
+        }))),
+    ));
+    let _ = stages(&mut bench);
+
+    bench.actor.sign_ins.is_cut_off();
+    bench.actor.told(Told::News(News::All {
+        index: Box::new(Index::default()),
+    }));
+    let failed = stages(&mut bench);
+    assert_eq!(failed[0]["stage"], "failed");
+    assert_eq!(failed[0]["why"], "That sign-in isn't open any more");
+}

@@ -35,7 +35,7 @@ struct ProfileScreen: View {
                             Button("Rename") {
                                 renaming = true
                             }
-                            if profile.key != nil {
+                            if profile.key != nil && profile.isOauthProvider != true {
                                 Button("Replace key…") { signingInAgain = true }
                             }
                             if profile.canSignInAgain {
@@ -482,6 +482,7 @@ private enum SignInStep: Equatable {
     case keys
     case key
     case provider
+    case providerOAuth
     case models(ofProfile: String)
     case cloud
     case checking
@@ -515,6 +516,8 @@ struct AddProfileSheet: View {
     @State private var foundAccounts: [FoundAccount] = []
     @State private var code = ""
     @State private var picked: KeyChoice?
+    @State private var pickedOAuth: OAuthProviderChoice?
+    @State private var providerOAuthStarted = false
     @State private var apiKey = ""
     @State private var keyName = ""
     @State private var keyAgents: Set<String> = []
@@ -590,6 +593,8 @@ struct AddProfileSheet: View {
             "Add an API key"
         case .key, .provider:
             if let existing { "Replace the key of \(existing.name)" } else { keyChoice?.title ?? "Add an API key" }
+        case .providerOAuth:
+            "Sign in to \(pickedOAuth?.name ?? existing?.name ?? "provider")"
         case .models:
             newKey.map { "Models in \($0.name)" } ?? "Models"
         case .cloud:
@@ -662,6 +667,9 @@ struct AddProfileSheet: View {
         .onChange(of: gateway.agentSignIn) { _, its in
             if case .oauth = step, let its { hearOAuth(its) }
         }
+        .onChange(of: gateway.providerSignIn) { _, its in
+            if case .providerOAuth = step, let its { hearProviderOAuth(its) }
+        }
         .onChange(of: gateway.chatGptCallback) { _, back in
             if case .chatgpt = step, let back {
                 gateway.chatGptCallback = nil
@@ -687,6 +695,8 @@ struct AddProfileSheet: View {
             keyView
         case .provider:
             providerView
+        case .providerOAuth:
+            providerOAuthView
         case .models:
             waiting("Getting its models")
         case .cloud:
@@ -761,6 +771,13 @@ struct AddProfileSheet: View {
                     wayRow(icon: plan.icon, name: plan.name, detail: plan.detail) {
                         harness = plan.harness
                         pickWay(plan.by)
+                    }
+                }
+                if existing == nil {
+                    ForEach(gateway.waysToPay?.oauthProviders ?? []) { provider in
+                        wayRow(icon: provider.icon, name: provider.name, detail: "Sign in in your browser") {
+                            pickOAuthProvider(provider)
+                        }
                     }
                 }
                 if let key = itsMakersKey {
@@ -944,6 +961,72 @@ struct AddProfileSheet: View {
         }
     }
 
+    @ViewBuilder
+    private var providerOAuthView: some View {
+        let site = pickedOAuth?.name ?? existing?.name ?? "the provider"
+        if providerOAuthStarted {
+            let state = gateway.providerSignIn
+            VStack(alignment: .leading, spacing: 18) {
+                switch state?.stage ?? "starting" {
+                case "starting":
+                    waiting("Getting the page to sign in on…")
+                case "waiting":
+                    if let deviceCode = state?.code, let urlString = state?.url, let url = URL(string: urlString) {
+                        Text("Sign in on \(site)'s page in Safari, and enter this code there.")
+                            .font(.reading)
+                            .foregroundStyle(look.quiet)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Panel {
+                            BesideOrBelow(spacing: 8) {
+                                Text(deviceCode)
+                                    .font(.mono(Size.title, .semibold))
+                                    .kerning(3)
+                                    .foregroundStyle(look.text)
+                                    .textSelection(.enabled)
+                            } second: {
+                                PlainButton(words: "Copy code") { UIPasteboard.general.string = deviceCode }
+                            }
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                        MainButton(words: "Open \(site) sign-in page") { openURL(url) }
+                        waiting("Waiting for you to finish there…")
+                    } else {
+                        waiting("Waiting for you to finish there…")
+                    }
+                case "checking":
+                    waiting("Checking who's signed in…")
+                default:
+                    waiting("Finishing sign-in…")
+                }
+            }
+        } else if existing != nil {
+            MainButton(words: "Try again") { startProviderOAuth() }
+        } else if let choice = pickedOAuth {
+            let lacks = (choice.needsAName && keyName.isBlank) || keyAgents.isEmpty
+            VStack(alignment: .leading, spacing: 16) {
+                if choice.needsAName { Field(words: "Name", text: $keyName, prompt: "Such as Work") }
+                Text("Sign in to \(choice.name) in Safari. Your gateway keeps the sign-in for all your devices.")
+                    .font(.reading)
+                    .foregroundStyle(look.quiet)
+                    .fixedSize(horizontal: false, vertical: true)
+                RowGroup(title: "Agents that may use it") {
+                    ForEach(choice.agents) { agent in
+                        AgentRow(agent: agent, isOn: keyAgents.contains(agent.harness)) {
+                            keyAgents.formSymmetricDifference([agent.harness])
+                        }
+                    }
+                }
+                MainButton(words: "Sign in") { startProviderOAuth() }
+                    .disabled(lacks)
+                if choice.allowsKey, let keyChoice = gateway.waysToPay?.keys.first(where: { $0.id == choice.id }) {
+                    PlainButton(words: "Use an API key instead") {
+                        pickKey(keyChoice)
+                    }
+                }
+            }
+        }
+    }
+
     private var keyField: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("API key")
@@ -984,7 +1067,10 @@ struct AddProfileSheet: View {
         deviceId = initialDevice ?? onlineWorkers.first?.id ?? ""
         harness = existing?.harness ?? ""
         group = existing?.group
-        if existing?.signInMethod == "provider" {
+        if existing?.signInMethod == "provider_oauth" {
+            step = .providerOAuth
+            startProviderOAuth()
+        } else if existing?.signInMethod == "provider" {
             step = .provider
         } else if let existing, let method = existing.signInMethod, !deviceId.isEmpty {
             pickWay(method)
@@ -1250,8 +1336,65 @@ struct AddProfileSheet: View {
         if let profileId { onDone(profileId) }
     }
 
+    private func pickOAuthProvider(_ provider: OAuthProviderChoice) {
+        trouble = nil
+        pickedOAuth = provider
+        keyName = ""
+        keyAgents = Set(provider.agents.map(\.harness))
+        providerOAuthStarted = false
+        step = .providerOAuth
+    }
+
+    private func startProviderOAuth() {
+        guard let provider = existing?.provider ?? pickedOAuth?.id else { return }
+        trouble = nil
+        gateway.providerSignIn = nil
+        providerOAuthStarted = true
+        Task {
+            var ask: [String: Any] = [
+                "ask": "start_provider_sign_in",
+                "provider": provider,
+            ]
+            if let existing {
+                ask["profile"] = existing.id
+                if let key = existing.key { ask["key"] = key }
+            } else {
+                ask["agents"] = Array(keyAgents)
+                if !keyName.isBlank { ask["name"] = keyName.trimmingCharacters(in: .whitespacesAndNewlines) }
+            }
+            if let group { ask["group"] = group }
+            do {
+                try await gateway.ask(ask)
+            } catch {
+                trouble = error.localizedDescription
+                providerOAuthStarted = false
+            }
+        }
+    }
+
+    private func hearProviderOAuth(_ its: ProviderSignInState) {
+        switch its.stage {
+        case "done":
+            providerOAuthStarted = false
+            if let added = its.profile, existing == nil {
+                step = .models(ofProfile: added)
+            } else {
+                finishSuccess(profileId: its.profile)
+            }
+        case "failed":
+            providerOAuthStarted = false
+            trouble = its.why
+        default:
+            break
+        }
+    }
+
     private func endOAuth() {
         if case .oauth = step { gateway.tell(["ask": "end_agent_sign_in"]) }
+        if case .providerOAuth = step, providerOAuthStarted {
+            providerOAuthStarted = false
+            gateway.tell(["ask": "end_provider_sign_in"])
+        }
     }
 
     private func goBack() {
@@ -1259,6 +1402,7 @@ struct AddProfileSheet: View {
         trouble = nil
         let isWithinKeys = step == .provider || (step == .key && picked != nil)
         picked = nil
+        pickedOAuth = nil
         leaveKey(for: isWithinKeys ? .keys : .choose)
     }
 

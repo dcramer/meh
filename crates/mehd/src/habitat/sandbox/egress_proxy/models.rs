@@ -53,6 +53,9 @@ impl ProxyState {
         }
         let key = match self.host.model_key(self.config.profile).await {
             Ok(key) => key,
+            Err(why) if self.host.model_key_expired(self.config.profile) => {
+                return text_response(StatusCode::UNAUTHORIZED, &why);
+            }
             Err(why) => return bad_gateway(&why),
         };
         let path = uri.path_and_query().map_or("/", |path| path.as_str());

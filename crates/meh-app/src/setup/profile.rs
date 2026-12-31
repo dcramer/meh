@@ -39,6 +39,7 @@ use meh_link::{
             AddProfile, AgentSignInIs, FinishChatGptSignIn, GetAccounts, ProfileSource,
             SignedInAccount, StartChatGptSignIn,
         },
+        provider_keys::{EndProviderSignIn, ProviderSignInIs, StartProviderSignIn},
         sign_ins::SignInTo,
         todos::What,
     },
@@ -104,12 +105,45 @@ impl ItsKey {
     }
 }
 
+#[derive(Clone)]
+struct ProviderOAuthFlow {
+    its: Provider,
+    key: Option<KeyId>,
+    name: Entity<InputState>,
+    agents: BTreeSet<Harness>,
+    run: Option<u64>,
+    url: Option<String>,
+    code: Option<String>,
+    stage: ProviderSignInIs,
+    starting: bool,
+    opened_browser: bool,
+    seen_in_index: bool,
+}
+
+impl ProviderOAuthFlow {
+    fn name(&self, cx: &App) -> Option<String> {
+        let name = self.name.read(cx).value().trim().to_owned();
+        Some(name).filter(|name| !name.is_empty())
+    }
+
+    fn lacks(&self, cx: &App) -> Option<&'static str> {
+        if self.key.is_some() {
+            return None;
+        }
+        if self.its.has_one_already && self.name(cx).is_none() {
+            return Some("Enter a name");
+        }
+        self.agents.is_empty().then_some("Pick an agent")
+    }
+}
+
 enum Stage {
     SetUp,
     Devices,
     Kind,
     Keys,
     Provider(ItsKey),
+    ProviderOAuth(ProviderOAuthFlow),
     Models(ProfileId),
     Installing,
     Key,
@@ -266,7 +300,12 @@ impl Shell {
 
     pub fn sign_in_to(&mut self, profile: ProfileId, window: &mut Window, cx: &mut Context<Self>) {
         let index = &self.hub.read(cx).index;
-        let its = index.state.profiles.get(&profile);
+        let its = index.state.profiles.get(&profile).cloned();
+        if let Some(its) = its.as_ref()
+            && its.account.is_oauth_provider()
+        {
+            return self.sign_in_to_oauth_provider(profile, its, window, cx);
+        }
         if its.is_some_and(|its| its.account.provider_key().is_some()) {
             return self.ask_for_another_key(profile, window, cx);
         }
@@ -303,6 +342,9 @@ impl Shell {
         else {
             return;
         };
+        if shared.account.is_oauth_provider() {
+            return self.sign_in_to_oauth_provider(profile, &shared, window, cx);
+        }
         if shared.account.provider_key().is_some() {
             return self.ask_for_another_key(profile, window, cx);
         }
@@ -652,6 +694,15 @@ impl Shell {
                 self.waits_for_an_answer();
                 self.tries(from, Stage::Provider(asked), window, cx);
             }
+            Stage::ProviderOAuth(flow) => {
+                if flow.run.is_some() || flow.starting {
+                    return;
+                }
+                if flow.lacks(cx).is_some() {
+                    return;
+                }
+                self.start_provider_oauth(window, cx);
+            }
             Stage::Kind | Stage::Keys => self.begin(window, cx),
             Stage::Browser { .. } if !typed.is_empty() => self.back_from_chatgpt(typed, window, cx),
             Stage::Key if typed.is_empty() => {}
@@ -745,6 +796,7 @@ impl Shell {
 
     fn pick_an_account_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.end_handoff(cx);
+        self.end_provider_oauth(cx);
         if let Some(adding) = self.adding() {
             adding.goes_to(adding.first_of(match adding.stage {
                 Stage::Provider(_) | Stage::Key => Stage::Keys,
@@ -784,6 +836,10 @@ impl Shell {
             Stage::Provider(asked) => (
                 KeyFrom::Provider(asked.its.clone()).title(),
                 self.render_provider(asked, cx),
+            ),
+            Stage::ProviderOAuth(flow) => (
+                format!("Sign in to {}", flow.its.name),
+                self.render_provider_oauth(flow, cx),
             ),
             Stage::Models(_) => self.render_pick_models(cx),
             Stage::Handoff(its) if *its.is() == AgentSignInIs::Installing => {
@@ -887,8 +943,22 @@ impl Shell {
     fn render_kind(&self, adding: &Adding, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let on = self.agents_that_run(adding, cx);
         let agents: Vec<_> = on.keys().copied().collect();
-        let keys = billing_options::keys(&self.hub.read(cx).index.state, &agents);
+        let state = &self.hub.read(cx).index.state;
+        let oauth_providers = billing_options::oauth_providers(state);
+        let keys = billing_options::keys(state, &agents);
         let mut ways = self.ways(adding, &on, cx);
+        for (at, provider) in oauth_providers.into_iter().enumerate() {
+            let name = provider.name.clone();
+            let runs = billing_options::names(&provider.agents);
+            let open = cx.listener(move |shell, _, window, cx| {
+                shell.asks_for_provider_oauth(provider.clone(), window, cx);
+            });
+            let row = Row::new(name)
+                .detail("Sign in in your browser")
+                .state(runs, cx)
+                .on_one_line();
+            ways.push(row.opens(("oauth-provider", at), open).render(cx));
+        }
         if !keys.is_empty() {
             let open = cx.listener(|shell, _, _, cx| shell.shows(Stage::Keys, cx));
             let row = Row::new("API key").detail(billing_options::whose_keys(&keys));
@@ -1086,6 +1156,438 @@ impl Shell {
                 .then(|| agents.into_any_element()),
         );
         content.push(self.foot(lacks, vec![next], cx));
+        content
+    }
+
+    fn sign_in_to_oauth_provider(
+        &mut self,
+        profile: ProfileId,
+        shared: &Profile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(provider_id) = shared.account.provider() else {
+            return;
+        };
+        let Some(key) = shared.account.provider_key() else {
+            return;
+        };
+        let state = &self.hub.read(cx).index.state;
+        let provider = meh_client::provider_keys::providers(state)
+            .into_iter()
+            .find(|p| p.id == provider_id)
+            .unwrap_or_else(|| Provider {
+                id: provider_id.to_owned(),
+                name: state.provider_name(provider_id),
+                icon: meh_client::provider_keys::provider_icon(state, provider_id),
+                agents: vec![],
+                has_one_already: true,
+                has_oauth: true,
+                allows_key: false,
+            });
+        let worker = self
+            .worker(cx)
+            .or_else(|| self.link(cx).map(|link| link.paired().gateway))
+            .unwrap_or_else(|| DeviceId::made_at(1));
+        let mut adding = Adding::new(&self.hub.read(cx).board, worker, shared.harness);
+        adding.again = Some(profile);
+        let name = new_field("", window, cx);
+        adding.goes_to(Stage::ProviderOAuth(ProviderOAuthFlow {
+            its: provider,
+            key: Some(key),
+            name,
+            agents: BTreeSet::new(),
+            run: None,
+            url: None,
+            code: None,
+            stage: ProviderSignInIs::Waiting,
+            starting: false,
+            opened_browser: false,
+            seen_in_index: false,
+        }));
+        self.setup = Some(Setup::profile(adding, shared.group.clone(), window, cx));
+        self.leave_over(window, cx);
+        self.let_go_of_page(cx);
+        self.start_provider_oauth(window, cx);
+        cx.notify();
+    }
+
+    fn asks_for_provider_oauth(
+        &mut self,
+        its: Provider,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.trouble_is_over();
+        self.asks_for_the_agent(cx);
+        let only = self.lists_models_for();
+        let name = new_field("Such as Work", window, cx);
+        if its.has_one_already {
+            name.update(cx, |field, cx| field.focus(window, cx));
+        }
+        let agents = its
+            .agents
+            .iter()
+            .copied()
+            .filter(|agent| only.is_none_or(|only| only == *agent))
+            .collect();
+        self.shows(
+            Stage::ProviderOAuth(ProviderOAuthFlow {
+                its,
+                key: None,
+                name,
+                agents,
+                run: None,
+                url: None,
+                code: None,
+                stage: ProviderSignInIs::Waiting,
+                starting: false,
+                opened_browser: false,
+                seen_in_index: false,
+            }),
+            cx,
+        );
+    }
+
+    fn start_provider_oauth(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.trouble_is_over();
+        let group = self.setup.as_ref().and_then(|setup| setup.group.clone());
+        let (profile, at, asked) = {
+            let Some(adding) = self.adding() else {
+                return;
+            };
+            let profile = adding.profile();
+            let at = adding.at;
+            let Stage::ProviderOAuth(flow) = &mut adding.stage else {
+                return;
+            };
+            flow.starting = true;
+            flow.run = None;
+            flow.url = None;
+            flow.code = None;
+            flow.stage = ProviderSignInIs::Waiting;
+            flow.opened_browser = false;
+            flow.seen_in_index = false;
+            let asked = StartProviderSignIn {
+                provider: flow.its.id.clone(),
+                profile,
+                key: flow.key,
+                group,
+                name: if flow.key.is_some() {
+                    None
+                } else {
+                    flow.name(cx)
+                },
+                agents: if flow.key.is_some() {
+                    BTreeSet::new()
+                } else {
+                    flow.agents.clone()
+                },
+            };
+            (profile, at, asked)
+        };
+        let _ = profile;
+        let provider = asked.provider.clone();
+        let hub = self.hub.clone();
+        let doing = hub.update(cx, |hub, cx| hub.does(asked, cx));
+        cx.spawn_in(window, async move |shell, cx| {
+            let started = doing.ended().await;
+            doing.is_heard();
+            let run = started
+                .as_ref()
+                .and_then(|r| r.as_ref().ok())
+                .map(|s| s.run);
+            let kept = shell
+                .update_in(cx, |shell, window, cx| {
+                    if !shell.is_still_at(at) {
+                        return false;
+                    }
+                    let Some(adding) = shell.adding() else {
+                        return false;
+                    };
+                    let Stage::ProviderOAuth(flow) = &mut adding.stage else {
+                        return false;
+                    };
+                    flow.starting = false;
+                    match started {
+                        Some(Ok(started)) => {
+                            flow.run = Some(started.run);
+                            flow.url = Some(started.url.clone());
+                            flow.code = Some(started.code.clone());
+                            flow.stage = ProviderSignInIs::Waiting;
+                            flow.opened_browser = true;
+                            cx.open_url(&started.url);
+                            shell.follow_provider_oauth(window, cx);
+                            cx.notify();
+                            true
+                        }
+                        Some(Err(why)) => {
+                            if let Some(setup) = &mut shell.setup {
+                                setup.trouble = Some(why.words());
+                            }
+                            cx.notify();
+                            false
+                        }
+                        None => {
+                            cx.notify();
+                            false
+                        }
+                    }
+                })
+                .unwrap_or(false);
+            if let Some(run) = run.filter(|_| !kept) {
+                hub.update(cx, |hub, _| {
+                    hub.board
+                        .ends_provider_sign_in(EndProviderSignIn { provider, run })
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn follow_provider_oauth(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let hub = self.hub.clone();
+        let is_online = hub.read(cx).status == crate::app_state::Status::Online;
+        let state = {
+            let Some(adding) = self.adding() else {
+                return;
+            };
+            let Stage::ProviderOAuth(flow) = &mut adding.stage else {
+                return;
+            };
+            let Some(run) = flow.run else {
+                return;
+            };
+            if !is_online {
+                flow.seen_in_index = true;
+                return;
+            }
+            let index = &hub.read(cx).index;
+            let found = meh_client::provider_keys::provider_sign_in(index, run).cloned();
+            if found.is_some() {
+                flow.seen_in_index = true;
+            }
+            (found, flow.seen_in_index)
+        };
+        let (Some(its), _) = state else {
+            if state.1 {
+                if let Some(adding) = self.adding()
+                    && let Stage::ProviderOAuth(flow) = &mut adding.stage
+                {
+                    flow.run = None;
+                    flow.starting = false;
+                    flow.url = None;
+                    flow.code = None;
+                    flow.opened_browser = false;
+                    flow.seen_in_index = false;
+                    flow.stage = ProviderSignInIs::Waiting;
+                }
+                if let Some(setup) = &mut self.setup {
+                    setup.trouble = Some("That sign-in isn't open any more".to_owned());
+                }
+                cx.notify();
+            }
+            return;
+        };
+        match its.is {
+            ProviderSignInIs::Waiting => {
+                if let Some(adding) = self.adding()
+                    && let Stage::ProviderOAuth(flow) = &mut adding.stage
+                {
+                    flow.url = Some(its.url.clone());
+                    flow.code = Some(its.code.clone());
+                    flow.stage = ProviderSignInIs::Waiting;
+                    if !flow.opened_browser {
+                        flow.opened_browser = true;
+                        cx.open_url(&its.url);
+                    }
+                }
+            }
+            ProviderSignInIs::Checking => {
+                if let Some(adding) = self.adding()
+                    && let Stage::ProviderOAuth(flow) = &mut adding.stage
+                {
+                    flow.stage = ProviderSignInIs::Checking;
+                }
+            }
+            ProviderSignInIs::Done { profile, .. } => {
+                let is_reauth = self
+                    .adding()
+                    .and_then(|adding| match &mut adding.stage {
+                        Stage::ProviderOAuth(flow) => {
+                            flow.run = None;
+                            flow.stage = ProviderSignInIs::Done {
+                                profile,
+                                key: KeyId::made_at(1),
+                            };
+                            Some(flow.key.is_some())
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or(false);
+                if is_reauth {
+                    self.use_profile(profile, window, cx);
+                } else {
+                    self.picks_models(profile, window, cx);
+                }
+                return;
+            }
+            ProviderSignInIs::Failed { why } => {
+                if let Some(adding) = self.adding()
+                    && let Stage::ProviderOAuth(flow) = &mut adding.stage
+                {
+                    flow.run = None;
+                    flow.starting = false;
+                    flow.url = None;
+                    flow.code = None;
+                    flow.opened_browser = false;
+                    flow.stage = ProviderSignInIs::Waiting;
+                }
+                if let Some(setup) = &mut self.setup {
+                    setup.trouble = Some(why);
+                }
+            }
+            ProviderSignInIs::Unknown => {}
+        }
+        cx.notify();
+    }
+
+    pub fn end_provider_oauth(&mut self, cx: &mut Context<Self>) {
+        let ending = self.adding().and_then(|adding| match &mut adding.stage {
+            Stage::ProviderOAuth(flow) if !flow.stage.is_over() => {
+                let run = flow.run.take()?;
+                Some(EndProviderSignIn {
+                    provider: flow.its.id.clone(),
+                    run,
+                })
+            }
+            _ => None,
+        });
+        if let Some(ending) = ending {
+            self.hub
+                .update(cx, |hub, _| hub.board.ends_provider_sign_in(ending));
+        }
+    }
+
+    fn render_provider_oauth(
+        &self,
+        flow: &ProviderOAuthFlow,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        if flow.starting {
+            return vec![
+                busy("Getting the page to sign in on", cx),
+                self.foot(None, vec![], cx),
+            ];
+        }
+        if flow.run.is_some() {
+            match flow.stage {
+                ProviderSignInIs::Checking => {
+                    return vec![
+                        busy("Checking who's signed in", cx),
+                        self.foot(None, vec![], cx),
+                    ];
+                }
+                ProviderSignInIs::Waiting => {
+                    let mut content = vec![
+                        text(
+                            "Sign in on the page that just opened in your browser, and enter this code there.",
+                            cx,
+                        )
+                        .into_any_element(),
+                    ];
+                    if let Some(code) = &flow.code {
+                        content.push(self.command_box(code.clone(), cx));
+                    }
+                    content.push(busy("Waiting for you to finish there", cx));
+                    let left = flow.url.clone().map(|url| {
+                        ui::button("open-page", "Open the page again", Weight::Quiet, cx)
+                            .hangs_left()
+                            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
+                            .into_any_element()
+                    });
+                    content.push(self.foot(left, vec![], cx));
+                    return content;
+                }
+                _ => {
+                    return vec![busy("Finishing sign-in", cx), self.foot(None, vec![], cx)];
+                }
+            }
+        }
+        if flow.key.is_some() {
+            let again = self.next_button("Try again", true, cx);
+            return vec![self.foot(None, vec![again], cx)];
+        }
+        let chips = flow.its.agents.iter().map(|agent| {
+            let agent = *agent;
+            let on = flow.agents.contains(&agent);
+            ui::choice(agent.slug(), agent.name(), on, cx)
+                .role(Role::CheckBox)
+                .aria_selected(on)
+                .flex_row_reverse()
+                .gap(px(7.))
+                .child(ui::agent(agent, &look(cx)))
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    if let Some(Stage::ProviderOAuth(flow)) = shell.adding().map(|it| &mut it.stage)
+                        && !flow.agents.remove(&agent)
+                    {
+                        flow.agents.insert(agent);
+                    }
+                    cx.notify();
+                }))
+        });
+        let chips = div().flex().flex_wrap().gap(px(4.)).children(chips);
+        let agents = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(ui::label("Agents that may use it", cx))
+            .child(chips);
+        let lacks = flow.lacks(cx);
+        let next = self.next_button("Sign in", lacks.is_none(), cx);
+        let left = match lacks {
+            Some(lacks) => Some(ui::quiet(lacks, cx).into_any_element()),
+            None if flow.its.allows_key => {
+                let provider = flow.its.clone();
+                Some(
+                    ui::button("use-api-key", "Use an API key instead", Weight::Quiet, cx)
+                        .hangs_left()
+                        .on_click(cx.listener(move |shell, _, window, cx| {
+                            shell.asks_for_a_key(
+                                KeyFrom::Provider(provider.clone()),
+                                None,
+                                window,
+                                cx,
+                            );
+                        }))
+                        .into_any_element(),
+                )
+            }
+            None => None,
+        };
+        let mut content: Vec<AnyElement> = flow
+            .its
+            .has_one_already
+            .then(|| field("Name", &flow.name, cx))
+            .into_iter()
+            .collect();
+        content.push(
+            text(
+                format!(
+                    "Sign in to {} in your browser. Your gateway keeps the sign-in for all your devices.",
+                    flow.its.name
+                ),
+                cx,
+            )
+            .into_any_element(),
+        );
+        content.extend(
+            self.lists_models_for()
+                .is_none()
+                .then(|| agents.into_any_element()),
+        );
+        content.push(self.foot(left, vec![next], cx));
         content
     }
 

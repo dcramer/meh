@@ -27,6 +27,8 @@ const SHOWN_IN: [HeaderName; 3] = [
     HeaderName::from_static("x-goog-api-key"),
 ];
 
+pub type TokenLookup = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
 pub struct Door {
     word: String,
     port: u16,
@@ -38,6 +40,7 @@ struct Inside {
     service: ProviderSpec,
     internet: Internet,
     space: tokio::sync::Semaphore,
+    lookup: Option<(String, TokenLookup)>,
 }
 
 fn name(api: Api) -> &'static str {
@@ -84,17 +87,30 @@ impl Door {
         internet: Internet,
         block: Option<Block>,
     ) -> io::Result<Self> {
+        Self::open_live(service, internet, block, None).await
+    }
+
+    pub async fn open_live(
+        service: ProviderSpec,
+        internet: Internet,
+        block: Option<Block>,
+        lookup: Option<TokenLookup>,
+    ) -> io::Result<Self> {
         let listener = match block {
             Some(block) => block.listens().await?,
             None => TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?,
         };
         let port = listener.local_addr()?.port();
         let word = format!("meh-{:032x}", rand::random::<u128>());
+        let live_lookup = lookup.and_then(|lookup| {
+            (!service.lent_as.is_empty()).then(|| (service.lent_as.clone(), lookup))
+        });
         let inside = Arc::new(Inside {
             word: word.clone(),
             service,
             internet,
             space: tokio::sync::Semaphore::new(MOST_AT_ONCE),
+            lookup: live_lookup,
         });
         let router = Router::new().fallback(answers).with_state(inside);
         let serves = async { drop(axum::serve(listener, router).await) };
@@ -104,6 +120,10 @@ impl Door {
             port,
             serving,
         })
+    }
+
+    pub fn url_for(&self, api: Api) -> String {
+        format!("http://127.0.0.1:{}/{}", self.port, name(api))
     }
 
     pub fn word(&self) -> &str {
@@ -168,14 +188,24 @@ impl Inside {
         let Ok(_place) = self.space.try_acquire() else {
             return text_response(StatusCode::SERVICE_UNAVAILABLE, "that's too much at once");
         };
-        let key = &self.service.key;
+        let key = match &self.lookup {
+            Some((name, lookup)) => match lookup(name) {
+                Some(token) => token,
+                None => {
+                    return text_response(
+                        StatusCode::UNAUTHORIZED,
+                        "this account's sign-in expired or was removed",
+                    );
+                }
+            },
+            None => self.service.key.clone(),
+        };
         let its_own = self.service.headers.iter();
         let its_own = its_own.filter_map(|(name, is)| Some((name.parse().ok()?, is.clone())));
         let signs_in = (AUTHORIZATION, format!("Bearer {key}"));
         let sender = self.internet.sender();
-        let proxy = sender.and_then(|sender| {
-            CredentialProxy::new(sender, &at, its_own.chain([signs_in]), [key.clone()])
-        });
+        let proxy = sender
+            .and_then(|sender| CredentialProxy::new(sender, &at, its_own.chain([signs_in]), [key]));
         let Some(proxy) = proxy else {
             return failed("meh can't reach models from here");
         };
@@ -353,5 +383,60 @@ mod tests {
             |is_closed| *is_closed,
         )
         .await;
+    }
+
+    #[tokio::test]
+    async fn door_open_live_rotates_tokens_and_returns_401_when_withdrawn() {
+        let (internet, heard) = a_service().await;
+        let current = Arc::new(Mutex::new(Some("tok-1".to_owned())));
+        let lookup: TokenLookup = {
+            let current = current.clone();
+            Arc::new(move |name| {
+                assert_eq!(name, "provider/key-1");
+                current.lock().unwrap().clone()
+            })
+        };
+        let service = ProviderSpec {
+            lent_as: "provider/key-1".to_owned(),
+            ..acme()
+        };
+        let door = Door::open_live(service, internet, None, Some(lookup))
+            .await
+            .unwrap();
+
+        let status = asks(&door, "/messages/v1/messages")
+            .bearer_auth(door.word())
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            heard.lock().unwrap().pop().unwrap().1[AUTHORIZATION],
+            "Bearer tok-1"
+        );
+
+        *current.lock().unwrap() = Some("tok-2".to_owned());
+        let status = asks(&door, "/messages/v1/messages")
+            .bearer_auth(door.word())
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            heard.lock().unwrap().pop().unwrap().1[AUTHORIZATION],
+            "Bearer tok-2"
+        );
+
+        *current.lock().unwrap() = None;
+        let status = asks(&door, "/messages/v1/messages")
+            .bearer_auth(door.word())
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert!(heard.lock().unwrap().is_empty());
     }
 }

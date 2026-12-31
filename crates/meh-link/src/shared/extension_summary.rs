@@ -64,7 +64,11 @@ pub struct AgentSummary {
     pub makers: BTreeSet<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProviderSummary {
     pub name: String,
@@ -74,6 +78,25 @@ pub struct ProviderSummary {
     pub tells_credit: bool,
     pub add_credit: Option<String>,
     pub has_limits: bool,
+    #[serde(default)]
+    pub has_oauth: bool,
+    #[serde(default = "default_true")]
+    pub allows_key: bool,
+}
+
+impl Default for ProviderSummary {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            icon: None,
+            agents: Vec::new(),
+            tells_credit: false,
+            add_credit: None,
+            has_limits: false,
+            has_oauth: false,
+            allows_key: true,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -213,6 +236,8 @@ impl ProviderSummary {
             tells_credit: says.is_some_and(|its| its.credit.is_some() || its.add_credit.is_some()),
             add_credit: says.and_then(|its| its.add_credit.clone()),
             has_limits: says.is_some_and(|its| its.limits.is_some()),
+            has_oauth: says.is_some_and(Provider::has_oauth),
+            allows_key: says.is_none_or(Provider::allows_key),
         })
     }
 }

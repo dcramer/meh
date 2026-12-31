@@ -158,6 +158,8 @@ impl HiddenSpaces {
             | News::Quota { .. }
             | News::Models { .. }
             | News::AgentSignIn { .. }
+            | News::ProviderSignIn { .. }
+            | News::OAuthExpired { .. }
             | News::SignIns { .. }
             | News::DeviceIs { .. }
             | News::ProfileIs { .. }

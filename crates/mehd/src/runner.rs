@@ -274,6 +274,25 @@ impl From<NoAnswer> for WorkerError {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TokenBundle {
+    pub tokens: BTreeMap<String, String>,
+    pub expiries_ms: BTreeMap<String, u64>,
+    pub generation: u64,
+    pub synced: bool,
+}
+
+impl TokenBundle {
+    pub fn from_map(tokens: BTreeMap<String, String>) -> Self {
+        Self {
+            tokens,
+            expiries_ms: BTreeMap::new(),
+            generation: 0,
+            synced: false,
+        }
+    }
+}
+
 pub trait Runtime: Send + Sync {
     fn start_session(
         &self,
@@ -342,7 +361,7 @@ pub trait Runtime: Send + Sync {
     fn open_harnesses(&self) -> BTreeSet<Harness> {
         BTreeSet::new()
     }
-    fn set_tokens(&self, _tokens: BTreeMap<String, String>) {}
+    fn set_tokens(&self, _tokens: TokenBundle) {}
 
     fn start_local_server(&self, _spec: LocalServerSpec) -> Reply<'_, StartedLocalServer, Refusal> {
         Box::pin(async { Err("local servers aren't supported".into()) })

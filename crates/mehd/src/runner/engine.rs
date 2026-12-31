@@ -115,6 +115,7 @@ struct SessionEntry {
     tools: Value,
     instructions: String,
     agent: Arc<dyn LiveAgent>,
+    _door: Option<adapted::Door>,
     state: Mutex<SessionState>,
     drained: Notify,
     may_go_on: Notify,
@@ -247,6 +248,52 @@ impl Drop for PendingDoorGuard<'_> {
     }
 }
 
+#[derive(Default)]
+struct RunnerTokens {
+    tokens: BTreeMap<String, String>,
+    expiries_ms: BTreeMap<String, u64>,
+    generation: u64,
+    synced: bool,
+}
+
+impl RunnerTokens {
+    fn apply(
+        &mut self,
+        tokens: BTreeMap<String, String>,
+        expiries_ms: BTreeMap<String, u64>,
+        generation: u64,
+        synced: bool,
+        is_begin: bool,
+    ) {
+        if is_begin {
+            self.generation = 0;
+        }
+        if is_begin && !synced && self.synced && tokens.is_empty() {
+            return;
+        }
+        if generation > 0 && generation < self.generation {
+            return;
+        }
+        self.tokens = tokens;
+        self.expiries_ms = expiries_ms;
+        if generation > 0 {
+            self.generation = generation;
+        }
+        if synced {
+            self.synced = true;
+        }
+    }
+
+    fn live(&self, name: &str) -> Option<String> {
+        if let Some(&ends_ms) = self.expiries_ms.get(name)
+            && meh_daemon_common::now_ms() >= ends_ms
+        {
+            return None;
+        }
+        self.tokens.get(name).cloned()
+    }
+}
+
 pub struct Engine {
     home: Home,
     runner_id: String,
@@ -255,7 +302,7 @@ pub struct Engine {
     agent_socket: Arc<AgentSocket>,
     harnesses: LiveHarnesses,
     services: Arc<LocalServices>,
-    tokens: Mutex<BTreeMap<String, String>>,
+    tokens: Arc<Mutex<RunnerTokens>>,
     attached: Mutex<Option<AttachedLink>>,
     next_conn_id: AtomicU64,
     sessions: Mutex<HashMap<RunId, Arc<SessionEntry>>>,
@@ -354,7 +401,7 @@ impl Engine {
                 agent_socket,
                 harnesses,
                 services,
-                tokens: Mutex::default(),
+                tokens: Arc::new(Mutex::default()),
                 attached: Mutex::default(),
                 next_conn_id: AtomicU64::new(0),
                 sessions: Mutex::default(),
@@ -504,7 +551,7 @@ impl Engine {
                 match method.as_str() {
                     "token" => {
                         let name = params["name"].as_str().unwrap_or_default();
-                        let token = engine.tokens.lock().unwrap().get(name).cloned();
+                        let token = engine.tokens.lock().unwrap().live(name);
                         let why = "your gateway hasn't lent this device that sign-in";
                         token.map(Value::String).ok_or_else(|| why.to_owned())
                     }
@@ -542,9 +589,23 @@ impl Engine {
     ) -> RunnerReply {
         match req {
             RunnerRequest::Attach(attach) => self.attach(conn_id, conn.clone(), attach),
-            RunnerRequest::Begin { tokens, acked } => self.begin(conn_id, tokens, acked),
-            RunnerRequest::SetTokens { tokens } => {
-                *self.tokens.lock().unwrap() = tokens;
+            RunnerRequest::Begin {
+                tokens,
+                acked,
+                expiries_ms,
+                generation,
+                synced,
+            } => self.begin(conn_id, tokens, expiries_ms, generation, synced, acked),
+            RunnerRequest::SetTokens {
+                tokens,
+                expiries_ms,
+                generation,
+                synced,
+            } => {
+                self.tokens
+                    .lock()
+                    .unwrap()
+                    .apply(tokens, expiries_ms, generation, synced, false);
                 RunnerReply::Ok
             }
             RunnerRequest::PrepareDetach => {
@@ -903,9 +964,15 @@ impl Engine {
         self: &Arc<Self>,
         conn_id: u64,
         tokens: BTreeMap<String, String>,
+        expiries_ms: BTreeMap<String, u64>,
+        generation: u64,
+        synced: bool,
         acked: BTreeMap<RunId, u64>,
     ) -> RunnerReply {
-        *self.tokens.lock().unwrap() = tokens;
+        self.tokens
+            .lock()
+            .unwrap()
+            .apply(tokens, expiries_ms, generation, synced, true);
         let (conn, replays, paths_changed) = {
             let mut attached = self.attached.lock().unwrap();
             let Some(link) = attached.as_mut().filter(|link| link.id == conn_id) else {
@@ -1354,9 +1421,38 @@ impl Engine {
         };
         let shared = shared_skills(&self.home, harness, &spec.folder).await;
         spec.skills.extend(shared);
+        let tokens_handle = Arc::clone(&self.tokens);
+        let lookup: adapted::TokenLookup =
+            Arc::new(move |name: &str| tokens_handle.lock().unwrap().live(name));
+        let mut host_door = None;
         let starting = match spec.adapter.take() {
-            Some(adapter) => adapted::start(&env, adapter, spec, environment).await,
+            Some(adapter) => adapted::start(&env, adapter, spec, environment, Some(lookup)).await,
             None => {
+                if let Some(provider) = spec.sign_in.provider.as_mut()
+                    && provider.delivery == meh_harness::ProviderDelivery::HostProxy
+                    && !provider.apis.is_empty()
+                {
+                    let api_kind = *provider.apis.keys().next().unwrap();
+                    let door = adapted::Door::open_live(
+                        provider.clone(),
+                        meh_daemon_common::internet::Internet::usual(),
+                        None,
+                        Some(lookup),
+                    )
+                    .await
+                    .map_err(|error| format!("couldn't open provider proxy: {error}"));
+                    match door {
+                        Ok(door) => {
+                            provider.api = door.url_for(api_kind);
+                            provider.key = door.word().to_owned();
+                            provider.headers.clear();
+                            host_door = Some(door);
+                        }
+                        Err(error) => {
+                            return RunnerReply::StartSession(StartOutcome::Failed(error));
+                        }
+                    }
+                }
                 let its = self.harnesses.of(harness);
                 match its {
                     Some(its) => its.start(&env, spec, environment).await,
@@ -1389,6 +1485,7 @@ impl Engine {
                     tools,
                     instructions,
                     agent: Arc::from(agent),
+                    _door: host_door,
                     state: Mutex::new(SessionState::of(session_id.clone(), capabilities)),
                     drained: Notify::new(),
                     may_go_on: Notify::new(),
@@ -2148,6 +2245,7 @@ mod tests {
                 tools: Value::Null,
                 instructions: String::new(),
                 agent: Arc::new(agent),
+                _door: None,
                 state: Mutex::new(SessionState::of(
                     "session".into(),
                     super::super::Capabilities::default(),
@@ -2204,7 +2302,14 @@ mod tests {
         }
 
         fn begins(&self) {
-            self.engine.begin(1, BTreeMap::new(), BTreeMap::new());
+            self.engine.begin(
+                1,
+                BTreeMap::new(),
+                BTreeMap::new(),
+                0,
+                false,
+                BTreeMap::new(),
+            );
         }
     }
 
@@ -2703,7 +2808,14 @@ mod tests {
                         _ = call => {}
                         () = meh_testing::pretend_it_takes(given_up) => {}
                     }
-                    engine.begin(1, BTreeMap::new(), BTreeMap::new());
+                    engine.begin(
+                        1,
+                        BTreeMap::new(),
+                        BTreeMap::new(),
+                        0,
+                        false,
+                        BTreeMap::new(),
+                    );
                 }
             });
         }
@@ -2731,5 +2843,53 @@ mod tests {
         );
         assert_eq!(env.get("PATH").map(String::as_str), Some("/usr/bin"));
         assert!(!env.contains_key("CLAUDE_ENV_FILE"));
+    }
+
+    #[test]
+    fn runner_tokens_enforces_monotonic_generation_expiry_and_unsynced_begin() {
+        let mut tokens = RunnerTokens::default();
+        let far_future = now_ms().saturating_add(60_000);
+        tokens.apply(
+            BTreeMap::from([("k".to_owned(), "tok-2".to_owned())]),
+            BTreeMap::from([("k".to_owned(), far_future)]),
+            2,
+            true,
+            false,
+        );
+        assert_eq!(tokens.live("k").as_deref(), Some("tok-2"));
+
+        tokens.apply(
+            BTreeMap::from([("k".to_owned(), "tok-1".to_owned())]),
+            BTreeMap::new(),
+            1,
+            true,
+            false,
+        );
+        assert_eq!(tokens.live("k").as_deref(), Some("tok-2"));
+
+        tokens.apply(BTreeMap::new(), BTreeMap::new(), 0, false, true);
+        assert_eq!(tokens.live("k").as_deref(), Some("tok-2"));
+
+        tokens.apply(
+            BTreeMap::from([("k".to_owned(), "tok-new-daemon".to_owned())]),
+            BTreeMap::from([("k".to_owned(), far_future)]),
+            1,
+            true,
+            false,
+        );
+        assert_eq!(tokens.live("k").as_deref(), Some("tok-new-daemon"));
+
+        tokens.apply(BTreeMap::new(), BTreeMap::new(), 1, true, true);
+        assert_eq!(tokens.live("k"), None);
+
+        let past = now_ms().saturating_sub(1);
+        tokens.apply(
+            BTreeMap::from([("k".to_owned(), "tok-expired".to_owned())]),
+            BTreeMap::from([("k".to_owned(), past)]),
+            2,
+            true,
+            false,
+        );
+        assert_eq!(tokens.live("k"), None);
     }
 }

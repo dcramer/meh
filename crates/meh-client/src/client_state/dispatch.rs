@@ -99,6 +99,13 @@ impl ClientState {
         self.says_until_its_heard(ending);
     }
 
+    pub fn ends_provider_sign_in(
+        &mut self,
+        ending: meh_link::api::provider_keys::EndProviderSignIn,
+    ) {
+        self.says_until_its_heard(ending);
+    }
+
     pub fn is_doing<A: Act>(&self, which: impl Fn(&A) -> bool) -> bool {
         self.acts.is_going(which)
     }

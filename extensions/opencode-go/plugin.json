@@ -5,7 +5,7 @@
   "homepage": "https://opencode.ai/go",
   "extensions": {
     "tools.meh": {
-      "api": 11,
+      "api": 21,
       "name": "OpenCode Go",
       "icon": "opencode-go",
       "display": { "experimental": true },
@@ -23,7 +23,22 @@
           "used": "/percent",
           "resets": "/resetsAt"
         },
-        "session_header": "x-opencode-session"
+        "session_header": "x-opencode-session",
+        "oauth": {
+          "device_authorization": "https://opencode.ai/console/auth/device/code",
+          "token": "https://opencode.ai/console/auth/device/token",
+          "revocation": "https://opencode.ai/console/auth/oauth/revoke",
+          "client": "meh",
+          "body": "json",
+          "extra_params": { "supports_org_scope": true },
+          "identity": {
+            "url": "https://opencode.ai/console/api/v2/me",
+            "subject": "/credential/user/id",
+            "account": "/workspace/id",
+            "label": "/credential/user/email",
+            "workspace": "/workspace/name"
+          }
+        }
       }
     }
   }

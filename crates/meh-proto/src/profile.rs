@@ -173,6 +173,18 @@ pub struct Organization {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+pub struct ProviderAccount {
+    pub subject: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Account {
     Subscription {
@@ -190,7 +202,10 @@ pub enum Account {
     Provider {
         key: KeyId,
         provider: String,
+        #[serde(default)]
         ends: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<Box<ProviderAccount>>,
     },
     ChatGpt {
         id: String,
@@ -246,6 +261,33 @@ impl Account {
             key: id,
             provider: provider.to_owned(),
             ends: end_of(key),
+            account: None,
+        }
+    }
+
+    pub fn at_provider_oauth(provider: &str, id: KeyId, account: ProviderAccount) -> Self {
+        Self::Provider {
+            key: id,
+            provider: provider.to_owned(),
+            ends: String::new(),
+            account: Some(Box::new(account)),
+        }
+    }
+
+    pub fn is_oauth_provider(&self) -> bool {
+        matches!(
+            self,
+            Self::Provider {
+                account: Some(_),
+                ..
+            }
+        )
+    }
+
+    pub fn provider_account(&self) -> Option<&ProviderAccount> {
+        match self {
+            Self::Provider { account, .. } => account.as_deref(),
+            _ => None,
         }
     }
 

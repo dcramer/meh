@@ -32,8 +32,25 @@ pub(super) struct Asks {
 
 type Found = BTreeMap<What, Asks>;
 
+fn canonical_profile_for_key(index: &Index, key: meh_proto::id::KeyId) -> Option<ProfileId> {
+    let active = index
+        .state
+        .paid_with(key)
+        .filter(|(id, _)| index.state.is_on(**id))
+        .map(|(id, _)| *id)
+        .min();
+    active.or_else(|| index.state.paid_with(key).map(|(id, _)| *id).min())
+}
+
 fn to(index: &Index, profile: ProfileId, device: DeviceId) -> Option<SignInTo> {
     let account = &index.state.profiles.get(&profile)?.account;
+    if let Some(key) = account.provider_key() {
+        let canonical = canonical_profile_for_key(index, key).unwrap_or(profile);
+        return Some(SignInTo::Profile {
+            profile: canonical,
+            on: None,
+        });
+    }
     let on = (!account.is_shared()).then_some(device);
     Some(SignInTo::Profile { profile, on })
 }
@@ -87,6 +104,9 @@ fn of_profiles(index: &Index, found: &mut Found) {
         listed.iter().any(is_its)
     };
     for (id, profile) in &index.state.profiles {
+        if profile.account.is_oauth_provider() {
+            continue;
+        }
         let is_elsewhere = matches!(profile.account, Account::OnDevice { .. });
         let mut could = could_have(index, *id).peekable();
         let nobody_has_it = could.peek().is_some()
@@ -95,8 +115,24 @@ fn of_profiles(index: &Index, found: &mut Found) {
                 .values()
                 .all(|info| !info.is_signed_in_any_habitat(*id));
         if nobody_has_it && !is_elsewhere && !is_listed(*id) {
+            let profile_id = profile
+                .account
+                .provider_key()
+                .and_then(|key| canonical_profile_for_key(index, key))
+                .unwrap_or(*id);
+            if !is_listed(profile_id) {
+                let to = SignInTo::Profile {
+                    profile: profile_id,
+                    on: None,
+                };
+                found.entry(What::SignIn(to)).or_default();
+            }
+        }
+    }
+    for key in &index.oauth_expired {
+        if let Some(profile_id) = canonical_profile_for_key(index, *key) {
             let to = SignInTo::Profile {
-                profile: *id,
+                profile: profile_id,
                 on: None,
             };
             found.entry(What::SignIn(to)).or_default();

@@ -182,6 +182,7 @@ mod tests {
             key: crate::id::KeyId::made_at(1),
             provider: "acme".to_owned(),
             ends: "1234".to_owned(),
+            account: None,
         };
         assert!(none.takes(&provider));
         assert_eq!(none.in_a_sandbox(&provider), SandboxAuth::ThroughMeh);

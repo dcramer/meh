@@ -2,8 +2,19 @@ import SwiftUI
 
 struct WaysToPay: Codable, Equatable, Sendable {
     let plans: [PlanChoice]
+    let oauthProviders: [OAuthProviderChoice]?
     let whoseKeys: String?
     let keys: [KeyChoice]
+}
+
+struct OAuthProviderChoice: Codable, Identifiable, Equatable, Sendable {
+    let id: String
+    let name: String
+    let icon: String
+    let needsAName: Bool
+    let allowsKey: Bool
+    let says: String
+    let agents: [KeyAgent]
 }
 
 struct PlanChoice: Codable, Equatable, Sendable {

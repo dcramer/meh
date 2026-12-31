@@ -205,6 +205,8 @@ pub struct Provider {
     pub icon: String,
     pub agents: Vec<Harness>,
     pub has_one_already: bool,
+    pub has_oauth: bool,
+    pub allows_key: bool,
 }
 
 pub fn providers(state: &State) -> Vec<Provider> {
@@ -220,11 +222,26 @@ pub fn providers(state: &State) -> Vec<Provider> {
             icon: provider_icon(state, id),
             agents,
             has_one_already: used.any(|its| its.account.provider() == Some(id)),
+            has_oauth: its.has_oauth,
+            allows_key: its.allows_key,
         })
     });
     let mut all: Vec<_> = all.collect();
     all.sort_by_key(|its| its.name.to_lowercase());
     all
+}
+
+pub fn is_oauth(state: &State, key: KeyId) -> bool {
+    state
+        .paid_with(key)
+        .any(|(_, its)| its.account.is_oauth_provider())
+}
+
+pub fn provider_sign_in(
+    index: &Index,
+    run: u64,
+) -> Option<&meh_link::api::provider_keys::ProviderSignIn> {
+    index.provider_sign_ins.get(&run.to_string())
 }
 
 pub fn provider_icon(state: &State, id: &str) -> String {

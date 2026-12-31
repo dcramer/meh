@@ -302,22 +302,23 @@ async fn service_settings(
         (Some(of), _) => (
             Whose::ThePlans,
             &of.api,
-            plan::token_command(program, socket, &of.name),
+            Some(plan::token_command(program, socket, &of.name)),
         ),
+        (None, Some(of)) if of.delivery == meh_harness::ProviderDelivery::HostProxy => {
+            (Whose::AProviders, &of.api, None)
+        }
         (None, Some(of)) => (
             Whose::AProviders,
             &of.api,
-            plan::token_command(program, socket, &of.lent_as),
+            Some(plan::token_command(program, socket, &of.lent_as)),
         ),
         (None, None) => return Ok(vec![]),
     };
-    Ok(plan::settings(
-        &whose,
-        api,
-        &Token::From(&token),
-        Some(&models),
-        headers,
-    ))
+    let token = match &token {
+        Some(command) => Token::From(command),
+        None => Token::In(KEY_INSIDE),
+    };
+    Ok(plan::settings(&whose, api, &token, Some(&models), headers))
 }
 
 async fn spare(shop: &dyn Shop, sign_in: &SignInSpec, checking: bool) -> Result<Spare, String> {

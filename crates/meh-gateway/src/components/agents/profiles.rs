@@ -102,6 +102,13 @@ pub(super) fn is_another(its: &Profile, found: &Account) -> GatewayError {
         account if account.has_the_email_of(found) => {
             format!("that's another organization, not the one {name} uses")
         }
+        Account::Provider {
+            account: Some(account),
+            ..
+        } => match account.label.as_deref().or(account.workspace.as_deref()) {
+            Some(label) => format!("that isn't {label}, the account {name} uses"),
+            None => format!("that isn't the account {name} uses"),
+        },
         Account::ApiKey { .. } | Account::Provider { .. } => {
             format!("that's another key, not the one {name} uses")
         }
@@ -122,6 +129,11 @@ pub(super) fn is_another(its: &Profile, found: &Account) -> GatewayError {
 pub(super) fn secret_of(profile: ProfileId, account: &Account) -> Option<SecretId> {
     match account {
         Account::ApiKey { .. } => Some(SecretId::Key { profile }),
+        Account::Provider {
+            key,
+            account: Some(_),
+            ..
+        } => Some(SecretId::ProviderSession { key: *key }),
         Account::Provider { key, .. } => Some(SecretId::Provider { key: *key }),
         Account::ChatGpt { id, .. } => Some(SecretId::ChatGpt {
             account: id.clone(),
@@ -221,6 +233,16 @@ pub(super) fn name_for(state: &State, harness: Harness, account: &Account) -> St
             organization: Some(name),
             ..
         } => format!("{name} API"),
+        Account::Provider {
+            account: Some(account),
+            ..
+        } => account
+            .workspace
+            .as_deref()
+            .or(account.label.as_deref())
+            .filter(|text| !text.trim().is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| "account".into()),
         Account::ApiKey { ends, .. } | Account::Provider { ends, .. } => format!("key {ends}"),
         Account::AgentPlatform { project, .. } => project.clone(),
         Account::ChatGpt { .. } => "ChatGPT plan".into(),

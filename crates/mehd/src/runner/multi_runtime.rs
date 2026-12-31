@@ -372,7 +372,7 @@ impl MultiRuntime {
     pub async fn begin_all(
         &self,
         acked: BTreeMap<ThreadId, (RunId, u64)>,
-        tokens: BTreeMap<String, String>,
+        tokens: super::TokenBundle,
     ) {
         let mut sandbox_runners: BTreeMap<_, _> =
             self.sandbox_runners_snapshot().into_iter().collect();
@@ -397,7 +397,7 @@ impl MultiRuntime {
                 tracing::warn!(%thread, "exception.message" = %error, "couldn't open a sandbox's door");
             }
             runners
-                .begin_all(acked_for(Some(thread)), BTreeMap::new())
+                .begin_all(acked_for(Some(thread)), super::TokenBundle::default())
                 .await;
         }
     }
@@ -604,7 +604,7 @@ impl Runtime for Arc<MultiRuntime> {
         all.flat_map(|runners| runners.open_harnesses()).collect()
     }
 
-    fn set_tokens(&self, tokens: BTreeMap<String, String>) {
+    fn set_tokens(&self, tokens: super::TokenBundle) {
         self.host_runners.set_tokens(tokens);
     }
 

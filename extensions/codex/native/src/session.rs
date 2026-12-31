@@ -453,6 +453,11 @@ pub fn spawn(
     if let Some(home) = &sign_in.home {
         command.env("CODEX_HOME", home);
     }
+    if let Some(provider) = &sign_in.provider
+        && provider.delivery == meh_harness::ProviderDelivery::HostProxy
+    {
+        command.env(super::KEY_INSIDE, &provider.key);
+    }
     let mut child = command.spawn()?;
     rpc::log_errors("Codex", &mut child);
     Ok(child)

@@ -20,6 +20,8 @@ pub fn routes() -> Routes {
         .on(set::<RemoveProfile>)
         .on(providers::get_models)
         .on(providers::get_credit)
+        .on(providers::start_oauth)
+        .on(providers::end_oauth)
         .on(set::<TurnKeysAgent>)
         .on(set::<TurnKeysModels>)
 }

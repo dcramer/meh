@@ -763,6 +763,7 @@ impl Shell {
 
     pub fn close_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.end_handoff(cx);
+        self.end_provider_oauth(cx);
         self.leave_bring(cx);
         self.setup = self
             .setup

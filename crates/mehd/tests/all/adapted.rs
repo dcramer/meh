@@ -412,7 +412,9 @@ impl<'a> Place<'a> {
             None => Runners::new(home, mehd, meh.clone()),
         };
         runners.attach_all(false).await.unwrap();
-        runners.begin_all(BTreeMap::new(), BTreeMap::new()).await;
+        runners
+            .begin_all(BTreeMap::new(), mehd::runner::TokenBundle::default())
+            .await;
         Self {
             agent,
             folder,

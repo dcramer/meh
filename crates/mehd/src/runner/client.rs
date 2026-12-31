@@ -182,7 +182,8 @@ struct RunnersState {
     starting_scripts: usize,
     starting_terminals: usize,
     using_paths: HashMap<String, Vec<PathBuf>>,
-    tokens: BTreeMap<String, String>,
+    tokens: super::TokenBundle,
+    token_sync: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
     in_flight_host_calls: usize,
     detaching: bool,
     attached_until: Option<Instant>,
@@ -606,7 +607,7 @@ impl Runners {
     pub async fn begin_all(
         self: &Arc<Self>,
         acked: BTreeMap<RunId, u64>,
-        tokens: BTreeMap<String, String>,
+        tokens: super::TokenBundle,
     ) {
         let runners: Vec<Arc<ConnectedRunner>> = {
             let mut state = self.state.lock().unwrap();
@@ -618,8 +619,11 @@ impl Runners {
         };
         for runner in runners {
             let req = RunnerRequest::Begin {
-                tokens: tokens.clone(),
+                tokens: tokens.tokens.clone(),
                 acked: acked.clone(),
+                expiries_ms: tokens.expiries_ms.clone(),
+                generation: tokens.generation,
+                synced: tokens.synced,
             };
             if !matches!(
                 tokio::time::timeout(
@@ -1268,8 +1272,11 @@ impl Runners {
         };
         let tokens = self.state.lock().unwrap().tokens.clone();
         let begin_req = RunnerRequest::Begin {
-            tokens,
+            tokens: tokens.tokens.clone(),
             acked: BTreeMap::new(),
+            expiries_ms: tokens.expiries_ms.clone(),
+            generation: tokens.generation,
+            synced: tokens.synced,
         };
         match tokio::time::timeout(
             ATTACH_TIMEOUT,
@@ -1305,6 +1312,10 @@ impl Runners {
         });
         self.register_connected(runner.clone(), inv.using_paths);
         self.state.lock().unwrap().own_runner = Some(runner.id.clone());
+        let latest = self.state.lock().unwrap().tokens.clone();
+        if latest != tokens {
+            self.push_tokens_to_runner(runner.clone());
+        }
         Ok(runner)
     }
 
@@ -1379,6 +1390,32 @@ impl Runners {
         if let Some(runner_id) = runner_id {
             self.spawn_drain_check(runner_id);
         }
+    }
+
+    fn push_tokens_to_runner(self: &Arc<Self>, runner: Arc<ConnectedRunner>) {
+        let lock = {
+            let mut state = self.state.lock().unwrap();
+            state
+                .token_sync
+                .entry(runner.id.clone())
+                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+                .clone()
+        };
+        let runners = self.clone();
+        tokio::spawn(async move {
+            let _guard = lock.lock().await;
+            let latest = runners.state.lock().unwrap().tokens.clone();
+            let req = RunnerRequest::SetTokens {
+                tokens: latest.tokens,
+                expiries_ms: latest.expiries_ms,
+                generation: latest.generation,
+                synced: latest.synced,
+            };
+            let _ = runner
+                .conn
+                .request::<RunnerRequest, RunnerReply>(&req)
+                .await;
+        });
     }
 }
 
@@ -1895,23 +1932,17 @@ impl Runtime for Arc<Runners> {
             .collect()
     }
 
-    fn set_tokens(&self, tokens: BTreeMap<String, String>) {
+    fn set_tokens(&self, tokens: super::TokenBundle) {
         let runners: Vec<Arc<ConnectedRunner>> = {
             let mut state = self.state.lock().unwrap();
             if state.tokens == tokens {
                 return;
             }
-            state.tokens = tokens.clone();
+            state.tokens = tokens;
             state.runners.values().cloned().collect()
         };
         for runner in runners {
-            let tokens = tokens.clone();
-            tokio::spawn(async move {
-                let _ = runner
-                    .conn
-                    .request::<RunnerRequest, RunnerReply>(&RunnerRequest::SetTokens { tokens })
-                    .await;
-            });
+            self.push_tokens_to_runner(runner);
         }
     }
 
@@ -2622,7 +2653,9 @@ mod tests {
         runners.attach_all(false).await.unwrap();
         meh_testing::soon(newer).await.unwrap();
 
-        runners.begin_all(BTreeMap::new(), BTreeMap::new()).await;
+        runners
+            .begin_all(BTreeMap::new(), crate::runner::TokenBundle::default())
+            .await;
         meh_testing::soon(older).await.unwrap();
         assert!(!runner_socket(&run_dir, "newer").exists());
         assert!(!runner_socket(&run_dir, "older").exists());

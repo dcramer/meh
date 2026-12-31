@@ -61,6 +61,7 @@ fn could_use<'a>(view: &'a View, worker: DeviceId) -> Vec<(&'a ProfileId, &'a Pr
         .filter(|(id, _)| placement::could_run(index, worker, **id))
         .filter(|(_, its)| Harness::IN_MEH.contains(&its.harness) || knows(its.harness.slug()))
         .filter(|(_, its)| its.account.provider().is_none_or(knows_provider))
+        .filter(|(_, its)| !its.account.is_oauth_provider() || links.knows_provider_oauth)
         .collect()
 }
 
@@ -71,7 +72,23 @@ fn has_a_use_for(view: &View, worker: DeviceId, profiles: &Its) -> Lend {
     let keys = keys.filter_map(|(id, profile)| key_of(**id, profile));
     let knows_providers = links.knows_providers();
     let keys = keys.filter(|name| knows_providers || !is_provider_key(name));
-    let held = |name: String| {
+    let oauth_keys: BTreeMap<String, meh_proto::id::KeyId> = profiles
+        .iter()
+        .filter_map(|(_, its)| {
+            let key = its.account.provider_key()?;
+            its.account
+                .is_oauth_provider()
+                .then(|| (provider_key(key), key))
+        })
+        .collect();
+    let mut expiries_ms = BTreeMap::new();
+    let mut held = |name: String| -> Option<(String, String)> {
+        if let Some(&key) = oauth_keys.get(&name) {
+            let (token, ends_ms) =
+                agents::provider_token_to_lend(view.mine(), view.secrets(), key)?;
+            expiries_ms.insert(name.clone(), ends_ms);
+            return Some((name, token));
+        }
         let kept = match is_chatgpt(&name) {
             true => agents::token_to_lend(view.mine(), view.secrets(), &name),
             false => sign_ins::to_lend(index, view.secrets(), &name),
@@ -89,9 +106,13 @@ fn has_a_use_for(view: &View, worker: DeviceId, profiles: &Its) -> Lend {
     });
     let theirs = connectors.iter();
     let theirs = theirs.flat_map(|(id, connector)| connector_secrets(**id, connector));
+    let all = keys.chain(theirs);
+    let lent: BTreeMap<_, _> = all.filter_map(&mut held).collect();
     let provider_keys = profiles.iter().filter_map(|(_, its)| {
         let is_for_it = knows_providers && uses_adapter(its.harness);
-        its.account.provider_key().filter(|_| is_for_it)
+        its.account
+            .provider_key()
+            .filter(|key| is_for_it && lent.contains_key(&provider_key(*key)))
     });
     let offers = provider_keys.map(|key| {
         (
@@ -100,12 +121,11 @@ fn has_a_use_for(view: &View, worker: DeviceId, profiles: &Its) -> Lend {
         )
     });
     let offers = offers.collect();
-    let all = keys.chain(theirs);
-    let lent: BTreeMap<_, _> = all.filter_map(held).collect();
     Lend {
         lent: Lent(lent),
         signed_in_ms: signed_in_ms.collect(),
         offers,
+        expiries_ms,
     }
 }
 

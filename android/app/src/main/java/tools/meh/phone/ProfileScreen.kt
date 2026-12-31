@@ -169,7 +169,7 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
                     menu = false
                     dialog = "rename"
                 }
-                if (key != null) {
+                if (key != null && !profile.bool("is_oauth_provider")) {
                     MenuChoice("Replace key…") {
                         menu = false
                         signingIn = ""

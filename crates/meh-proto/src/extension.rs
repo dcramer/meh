@@ -59,7 +59,9 @@ pub use package::{Package, PageSource, ToFetch};
 pub use page::{MAX_PAGES, Page, PageOf};
 pub use panel::Panel;
 pub use program::{Program, Runs, Server, Service, in_root};
-pub use provider::{Api, Credit, Limits, Place, Provider};
+pub use provider::{
+    Api, Credit, ExtraParam, Limits, Place, Provider, ProviderIdentity, ProviderOAuth, TokenBody,
+};
 pub use resources::Resources;
 pub use scopes::{Reads, Scopes, scopes_in};
 pub use server::{AroundServer, FoundPrograms, Needs, PROGRAMS, RequiredProgram, RunsOn, lacking};
@@ -120,6 +122,7 @@ pub const SINCE_DISCOVER: u32 = 21;
 const SINCE_SELF_HOSTABLE: u32 = 21;
 pub const SINCE_ARTIFACTS: u32 = 21;
 const SINCE_RESOURCES: u32 = 21;
+pub const SINCE_PROVIDER_OAUTH: u32 = 21;
 pub const MAX_WIDGETS: usize = 32;
 pub const MAX_WIDGET_TOOL_NAME: usize = 128;
 pub const MAX_ARTIFACT_FOLDERS: usize = 16;
@@ -521,6 +524,11 @@ impl Ours {
                 provider(Provider::is_called_its_own),
                 "a provider with a name or an icon",
                 SINCE_NAMED_PROVIDERS,
+            ),
+            (
+                provider(Provider::has_oauth),
+                "a provider with oauth",
+                SINCE_PROVIDER_OAUTH,
             ),
             (
                 newest_kind.is_some(),

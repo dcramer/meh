@@ -16,6 +16,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 pub const EXPORT_KEY: &str = "export/";
 const PROVIDER_KEYS: &str = "provider/";
+const PROVIDER_SESSIONS: &str = "provider-session/";
 
 fn chatgpt() -> String {
     format!(
@@ -34,6 +35,18 @@ pub fn provider_key(key: KeyId) -> String {
 
 pub fn is_provider_key(name: &str) -> bool {
     name.starts_with(PROVIDER_KEYS)
+}
+
+pub fn provider_session(key: KeyId) -> String {
+    format!("{PROVIDER_SESSIONS}{key}")
+}
+
+pub fn is_provider_session(name: &str) -> bool {
+    name.starts_with(PROVIDER_SESSIONS)
+}
+
+pub fn provider_session_key(name: &str) -> Option<KeyId> {
+    name.strip_prefix(PROVIDER_SESSIONS)?.parse().ok()
 }
 
 pub fn key_name(harness: Harness, ends: &str) -> String {
@@ -76,6 +89,7 @@ pub fn is_of_a_known_kind(name: &str) -> bool {
                 || [
                     "key",
                     "provider",
+                    "provider-session",
                     "connector",
                     "sign-in",
                     "account",
@@ -92,7 +106,7 @@ pub fn is_of_a_known_kind(name: &str) -> bool {
 }
 
 pub fn may_be_a_profiles(name: &str) -> bool {
-    !name.contains('/') || is_provider_key(name)
+    !name.contains('/') || is_provider_key(name) || is_provider_session(name)
 }
 
 pub fn key_of(id: ProfileId, profile: &Profile) -> Option<String> {
@@ -100,6 +114,17 @@ pub fn key_of(id: ProfileId, profile: &Profile) -> Option<String> {
         Account::ApiKey { .. } => Some(profile_key(id)),
         Account::Provider { key, .. } => Some(provider_key(*key)),
         _ => account_name(profile),
+    }
+}
+
+pub fn stored_secret_of(id: ProfileId, profile: &Profile) -> Option<String> {
+    match &profile.account {
+        Account::Provider {
+            key,
+            account: Some(_),
+            ..
+        } => Some(provider_session(*key)),
+        _ => key_of(id, profile),
     }
 }
 
@@ -183,5 +208,11 @@ mod tests {
             location: "global".into(),
         };
         assert_eq!(cloud_name(&cloud), "antigravity-cloud-acme-1-in-global");
+        let key = KeyId::made_at(7);
+        let session = provider_session(key);
+        assert!(is_provider_session(&session));
+        assert_eq!(provider_session_key(&session), Some(key));
+        assert!(is_of_a_known_kind(&session));
+        assert!(may_be_a_profiles(&session));
     }
 }

@@ -1,3 +1,5 @@
+mod oauth;
+
 use super::*;
 use crate::{
     shared::{access::Caller, threads::Turned},

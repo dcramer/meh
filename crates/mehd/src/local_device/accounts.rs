@@ -125,9 +125,26 @@ fn at_its_provider(state: &State, profile: &Profile) -> Option<ProviderSpec> {
     let GetsToItsModels::ThroughMeh { service, .. } = its else {
         return None;
     };
+    let api_url = service.over_https();
+    let apis = state
+        .extensions
+        .get(profile.harness.slug())
+        .and_then(|ext| meh_proto::extension::ours_in(&ext.manifest).ok())
+        .and_then(|ours| ours.agent)
+        .map(|agent| {
+            provider
+                .apis
+                .keys()
+                .copied()
+                .filter(|api| agent.speaks(*api))
+                .map(|api| (api, api_url.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
     Some(ProviderSpec {
         name: state.provider_name(id),
-        api: service.over_https(),
+        api: api_url,
+        apis,
         models: key.map(|key| key.models.clone()).unwrap_or_default(),
         ..ProviderSpec::default()
     })
@@ -507,6 +524,12 @@ impl LocalDevice {
                 true => self.lent_model_offers(&lent_as, state, profile.harness),
                 false => vec![],
             };
+            let is_oauth = profile.account.is_oauth_provider();
+            let delivery = if is_oauth || uses_adapter(profile.harness) {
+                meh_harness::ProviderDelivery::HostProxy
+            } else {
+                meh_harness::ProviderDelivery::Direct
+            };
             return Some(SignInSpec {
                 home: Some(self.0.home.accounts().join(account_name(profile)?)),
                 provider: Some(ProviderSpec {
@@ -514,6 +537,8 @@ impl LocalDevice {
                     lent_as,
                     offers,
                     headers: headers.unwrap_or_default(),
+                    is_oauth,
+                    delivery,
                     ..its
                 }),
                 env,
@@ -584,7 +609,8 @@ impl LocalDevice {
     }
 
     pub(super) fn match_up(&self, held: &mut Held) {
-        let (mut profiles, mut refused) = (BTreeSet::new(), BTreeSet::new());
+        let (mut profiles, mut refused, mut withdrawn) =
+            (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
         let mut sign_outs = BTreeMap::new();
         for (id, profile) in &held.settings.state().profiles {
             if let Some(sign_in) = self.sign_in(held.settings.state(), &held.places, *id, profile) {
@@ -617,7 +643,37 @@ impl LocalDevice {
                 };
                 let catalog = &self.0.catalog;
                 catalog.expect_sign_in(*id, profile.harness, sign_in);
+            } else if profile.account.is_shared() {
+                withdrawn.insert(*id);
+                let state = held.settings.state();
+                let scrubbed = match &profile.account {
+                    Account::ChatGpt { id: account_id, .. } => SignInSpec {
+                        plan: Some(self.0.catalog.plan(&chatgpt_name(account_id))),
+                        who: Some(profile.account.clone()),
+                        ..SignInSpec::default()
+                    },
+                    Account::Provider { provider, .. } => SignInSpec {
+                        provider: Some(ProviderSpec {
+                            id: provider.clone(),
+                            name: state.provider_name(provider),
+                            is_oauth: profile.account.is_oauth_provider(),
+                            ..ProviderSpec::default()
+                        }),
+                        who: Some(profile.account.clone()),
+                        ..SignInSpec::default()
+                    },
+                    _ => SignInSpec {
+                        who: Some(profile.account.clone()),
+                        ..SignInSpec::default()
+                    },
+                };
+                self.0
+                    .catalog
+                    .expect_sign_in(*id, profile.harness, scrubbed);
             }
+        }
+        if !withdrawn.is_empty() {
+            self.0.catalog.forget_keys(&withdrawn);
         }
         let organizations = organizations_missing(held);
         let here = |id: &&ProjectId| held.checkouts.of(**id).is_some_and(|path| path.is_dir());

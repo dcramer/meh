@@ -359,6 +359,8 @@ impl Actor {
                 self.board.hears(news);
                 let sign_in = self.sign_ins.follow(&self.board.index);
                 self.tell_each(sign_in);
+                let provider_sign_in = self.sign_ins.follow_provider(&self.board.index);
+                self.tell_each(provider_sign_in);
                 self.keep_up_with_skills();
                 if learns || spaces_changed {
                     self.follow_diagnostics();

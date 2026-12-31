@@ -91,10 +91,15 @@ impl Shell {
             return Some(group([row.control(add_back).render(cx)]));
         }
         let row = Row::new(provider_keys::why_its_refused(index, key)?).lead(needs_you(cx));
-        let replace = ui::button("replace-key", "Replace key", Weight::Plain, cx).on_click(
-            cx.listener(move |shell, _, window, cx| shell.ask_for_another_key(id, window, cx)),
-        );
-        Some(group([row.control(replace).render(cx)]))
+        let action = if provider_keys::is_oauth(&index.state, key) {
+            ui::button("sign-in-again", "Sign in again", Weight::Plain, cx)
+                .on_click(cx.listener(move |shell, _, window, cx| shell.sign_in_to(id, window, cx)))
+        } else {
+            ui::button("replace-key", "Replace key", Weight::Plain, cx).on_click(
+                cx.listener(move |shell, _, window, cx| shell.ask_for_another_key(id, window, cx)),
+            )
+        };
+        Some(group([row.control(action).render(cx)]))
     }
 
     fn render_credit(&self, key: KeyId, cx: &mut Context<Self>) -> Option<AnyElement> {

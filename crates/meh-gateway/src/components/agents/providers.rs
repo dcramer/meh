@@ -2,6 +2,7 @@ mod catalog;
 mod credit;
 mod families;
 mod limits;
+pub(super) mod oauth;
 #[cfg(test)]
 mod tests;
 
@@ -70,6 +71,11 @@ pub(super) type Lists = BTreeMap<KeyId, List>;
 pub(super) use credit::{Credits, get_credit};
 pub(super) use limits::LastAsked;
 pub use limits::threads_changed;
+pub use oauth::token_to_lend;
+pub(super) use oauth::{
+    OAuthState, end as end_oauth, follow as follow_oauth, forget_devices, keep_unsaved, renew_now,
+    start as start_oauth,
+};
 
 pub(super) fn load(tx: &Tx) -> Stored<Lists> {
     stored_values::load_all(tx, ValueKind::ProviderModels)
@@ -80,6 +86,7 @@ struct Asking {
     provider: Provider,
     name: String,
     secret: String,
+    is_oauth: bool,
 }
 
 fn job(key: KeyId) -> JobKey {
@@ -107,16 +114,30 @@ fn guarded(view: &View) -> Result<ScopedHttpClient> {
 fn asking(view: &View, key: KeyId) -> Result<Asking> {
     let settings = &view.index().state;
     let its = settings.paid_with(key).next();
-    let id = its.and_then(|(_, its)| its.account.provider());
-    let id = id.ok_or_else(|| refused("that key was removed"))?;
+    let (_, profile) = its.ok_or_else(|| refused("that key was removed"))?;
+    let id = profile
+        .account
+        .provider()
+        .ok_or_else(|| refused("that key was removed"))?;
     let (provider, name) = provider_of(settings, id)?;
-    let secret = view.secrets().get(&SecretId::Provider { key });
-    let secret = secret.ok_or_else(|| refused(format!("{name} has no key")))?;
+    let is_oauth = profile.account.is_oauth_provider();
+    let secret = if is_oauth {
+        oauth::current_access(view, key)
+            .map(|(access, _)| access)
+            .ok_or_else(|| refused(format!("{name} wants you to sign in again")))?
+    } else {
+        view.secrets()
+            .get(&SecretId::Provider { key })
+            .ok_or_else(|| refused(format!("{name} has no key")))?
+            .reveal()
+            .to_owned()
+    };
     Ok(Asking {
         http: guarded(view)?,
         provider,
         name,
-        secret: secret.reveal().to_owned(),
+        secret,
+        is_oauth,
     })
 }
 
@@ -193,6 +214,18 @@ pub(super) async fn add(
         let view = core.view();
         let settings = &view.index().state;
         let (provider, name) = provider_of(settings, &extension)?;
+        if !provider.allows_key() {
+            return Err(refused(format!("{name} signs in through the browser")));
+        }
+        if settings
+            .profiles
+            .get(&id)
+            .is_some_and(|p| p.account.is_oauth_provider())
+        {
+            return Err(refused(
+                "this account signs in through the browser, not an API key",
+            ));
+        }
         let held = held_by(settings, id, |its| view.secrets().as_kept(its));
         Result::Ok((guarded(&view)?, provider, name, held))
     })?;
@@ -267,6 +300,11 @@ fn is_there(step: &mut Step, asked: Asked, extension: &str, secret: &Secret) -> 
     }
     let settings = step.settings();
     if let Some(its) = settings.profiles.get(&id) {
+        if its.account.is_oauth_provider() {
+            return Err(refused(
+                "this account signs in through the browser, not an API key",
+            ));
+        }
         let before = its.account.provider_key();
         let is_its = its.account.provider() == Some(extension);
         let before = before.filter(|_| is_its);
@@ -366,22 +404,38 @@ pub(super) fn follow(view: &mut View) {
     limits::follow(view);
 }
 
+async fn lists_with_status(
+    http: &ScopedHttpClient,
+    provider: &Provider,
+    name: &str,
+    secret: &str,
+) -> std::result::Result<List, (StatusCode, crate::GatewayError)> {
+    let (status, json) = ask(http, &provider.models, secret)
+        .await
+        .map_err(|err| (StatusCode::BAD_GATEWAY, err))?;
+    if !status.is_success() {
+        return Err((
+            status,
+            refused(format!("{name} answered {}", status.as_u16())),
+        ));
+    }
+    let as_of_ms = now_ms();
+    let models = catalog::read(provider, &json, as_of_ms);
+    match models.is_empty() {
+        true => Err((status, refused(format!("{name} listed no models")))),
+        false => Ok(List { models, as_of_ms }),
+    }
+}
+
 async fn lists(
     http: &ScopedHttpClient,
     provider: &Provider,
     name: &str,
     secret: &str,
 ) -> Result<List> {
-    let (status, json) = ask(http, &provider.models, secret).await?;
-    if !status.is_success() {
-        return Err(refused(format!("{name} answered {}", status.as_u16())));
-    }
-    let as_of_ms = now_ms();
-    let models = catalog::read(provider, &json, as_of_ms);
-    match models.is_empty() {
-        true => Err(refused(format!("{name} listed no models"))),
-        false => Ok(List { models, as_of_ms }),
-    }
+    lists_with_status(http, provider, name, secret)
+        .await
+        .map_err(|(_, err)| err)
 }
 
 async fn look(gateway: Gateway, key: KeyId) -> Did {
@@ -389,9 +443,18 @@ async fn look(gateway: Gateway, key: KeyId) -> Did {
         http,
         provider,
         name,
-        secret,
+        mut secret,
+        is_oauth,
     } = gateway.with(|core| asking(&core.view(), key))?;
-    let list = lists(&http, &provider, &name, &secret).await?;
+    let list = match lists_with_status(&http, &provider, &name, &secret).await {
+        Ok(list) => list,
+        Err((StatusCode::UNAUTHORIZED, _)) if is_oauth => {
+            let mark = meh_daemon_common::secrets::mark_of(&secret);
+            secret = oauth::refresh_single_flight(gateway.clone(), key, Some(&mark)).await?;
+            lists(&http, &provider, &name, &secret).await?
+        }
+        Err((_, err)) => return Err(err.into()),
+    };
     gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::Soon, |step| {
             is_listed(step, key, &secret, list)
@@ -401,9 +464,14 @@ async fn look(gateway: Gateway, key: KeyId) -> Did {
 }
 
 fn is_its_secret(step: &mut Step, key: KeyId, secret: &str) -> bool {
+    if !step.settings().keys.contains_key(&key) {
+        return false;
+    }
+    if oauth::is_oauth_key(step.settings(), key) {
+        return oauth::secret_matches(step, key, secret);
+    }
     let is = step.secrets().get(&SecretId::Provider { key });
-    let is_the_same = is.is_some_and(|is| is.reveal() == secret);
-    is_the_same && step.settings().keys.contains_key(&key)
+    is.is_some_and(|is| is.reveal() == secret)
 }
 
 fn is_listed(step: &mut Step, key: KeyId, secret: &str, list: List) -> Result<()> {
@@ -437,8 +505,13 @@ fn now_lists(step: &mut Step, key: KeyId, list: Option<List>) -> Result<()> {
 pub(super) fn forget(step: &mut Step) -> Result<()> {
     let (settings, unread) = (step.settings(), step.unread_keys());
     let its = step.mine::<Agents>();
-    let known = its.lists.keys().chain(its.credits.keys());
-    let known: BTreeSet<_> = known.chain(its.limits_asked.keys()).copied().collect();
+    let known = its
+        .lists
+        .keys()
+        .chain(its.credits.keys())
+        .chain(its.limits_asked.keys())
+        .chain(its.provider_oauth.unsaved_keys());
+    let known: BTreeSet<_> = known.copied().collect();
     let gone = known
         .into_iter()
         .filter(|key| !settings.keys.contains_key(key) && !unread.contains(key));
@@ -447,6 +520,7 @@ pub(super) fn forget(step: &mut Step) -> Result<()> {
         stored_values::set(step.tx(), ValueKind::ProviderModels, key, None::<&List>)?;
     }
     if !gone.is_empty() {
+        oauth::forget_keys(step, &gone);
         step.change(move |state: &mut Agents| {
             state.lists.retain(|key, _| !gone.contains(key));
             state.credits.retain(|key, _| !gone.contains(key));

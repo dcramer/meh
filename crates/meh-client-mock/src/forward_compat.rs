@@ -232,7 +232,7 @@ fn index_with_everything() -> Index {
         "coverage": {"installation": "1-0", "account_since_ms": 1, "sources": {"S": project}},
     });
     all["state"]["extensions_used_in"] = json!({"coverage": {"chats": false}});
-    all["state"]["keys"] = json!({key: {"models": ["X"], "off": [profile]}});
+    all["state"]["keys"] = json!({&key: {"models": ["X"], "off": [profile]}});
     all["state"]["words"] = json!({"X": {"heard_as": ["X"]}});
     all["state"]["no_push_relay"] = json!(true);
     all["state"]["no_basic_telemetry"] = json!(true);
@@ -293,6 +293,12 @@ fn index_with_everything() -> Index {
     });
     all["knows_chats"] = json!(true);
     all["knows_extensions"] = json!(meh_proto::extension::API);
+    all["provider_sign_ins"] = json!({"1": {
+        "run": 1, "provider": "opencode-go", "key": &key,
+        "url": "https://opencode.ai/console/device?user_code=ABCD",
+        "code": "ABCD", "expires_at_ms": 100, "is": {"stage": "waiting"},
+    }});
+    all["oauth_expired"] = json!([&key]);
     all["state"]["extension_facts"] = facts_of_all();
     let read: Index = serde_json::from_value(all).unwrap();
     are_full!(
@@ -329,6 +335,8 @@ fn index_with_everything() -> Index {
             pages_unread,
             models,
             agent_sign_ins,
+            provider_sign_ins,
+            oauth_expired,
             connector_tools,
             connectors,
             services,

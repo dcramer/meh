@@ -302,6 +302,7 @@ impl Gateway {
             while let Some(running) = one_running() {
                 let _ = running.ends().await;
             }
+            crate::components::agents::wait_in_flight_provider_refreshes(self).await;
         };
         let finished = tokio::time::timeout(limit, all_end).await;
         log_error("sign-ins took too long to finish", finished);
@@ -309,7 +310,11 @@ impl Gateway {
 
     pub async fn stops_within(&self, limit: Duration) -> Still {
         let mut still = self.hold_work();
-        let finished = tokio::time::timeout(limit, still.waits()).await;
+        let all_end = async {
+            still.waits().await;
+            crate::components::agents::wait_in_flight_provider_refreshes(self).await;
+        };
+        let finished = tokio::time::timeout(limit, all_end).await;
         log_error("sign-ins took too long to finish", finished);
         log_error(
             "couldn't save sign-ins before stopping",

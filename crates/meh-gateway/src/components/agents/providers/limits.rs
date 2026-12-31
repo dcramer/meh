@@ -148,12 +148,18 @@ pub(super) async fn look(gateway: Gateway, key: KeyId) -> Did {
         http,
         provider,
         name,
-        secret,
-    } = &asking;
+        mut secret,
+        is_oauth,
+    } = asking;
     let Some(limits) = &provider.limits else {
         return Ok(Next::Never);
     };
-    let (status, json) = ask(http, &limits.place, secret).await?;
+    let (mut status, mut json) = ask(&http, &limits.place, &secret).await?;
+    if status == reqwest::StatusCode::UNAUTHORIZED && is_oauth {
+        let mark = meh_daemon_common::secrets::mark_of(&secret);
+        secret = super::oauth::refresh_single_flight(gateway.clone(), key, Some(&mark)).await?;
+        (status, json) = ask(&http, &limits.place, &secret).await?;
+    }
     if !status.is_success() {
         return Err(refused(format!("{name} answered {}", status.as_u16())).into());
     }
@@ -163,7 +169,7 @@ pub(super) async fn look(gateway: Gateway, key: KeyId) -> Did {
     }
     gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::Soon, |step| {
-            is_read(step, key, secret, &readings)
+            is_read(step, key, &secret, &readings)
         })?;
         let view = core.view();
         let asked = view.mine::<Agents>().limits_asked.get(&key);

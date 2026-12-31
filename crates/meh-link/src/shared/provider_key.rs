@@ -217,6 +217,9 @@ impl State {
         mut all: Vec<(ProfileId, Profile)>,
     ) -> Result<(), CantSet> {
         has_room(self.keys.len(), "keys")?;
+        if all.iter().any(|(id, _)| self.profiles.contains_key(id)) {
+            return Err(CantSet::because("that profile already exists"));
+        }
         for (_, its) in &mut all {
             its.name = named(&its.name)?;
         }

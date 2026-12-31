@@ -35,7 +35,12 @@ pub fn tell_settings(view: &mut View, workers: Vec<DeviceId>) {
         if !its.asks_for_views {
             extensions::without_those_it_has(&mut state);
         }
-        extensions::without_newer_for(view, &mut state, its.knows_extensions);
+        extensions::without_newer_for(
+            view,
+            &mut state,
+            its.knows_extensions,
+            its.knows_provider_oauth,
+        );
         extensions::show_what_needs_newer_meh(view, worker);
         extensions::only_the_chosen(&mut state, view.index(), worker);
         state.runs_on.clear();
