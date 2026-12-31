@@ -1,0 +1,75 @@
+id: text-sizes-in-one-place-rust
+language: rust
+severity: error
+message: >-
+  Text sizes have names, once for every app, in meh_client::sizes. Use ui::text::BODY, CONTROL, LABEL, NOTE or FINE, or a
+  part that sets it, such as ui::quiet, ui::label or ui::heading. Only a number or word that's a picture of its own, over
+  16, has its own size.
+files:
+  - 'crates/meh-app/src/**'
+ignores:
+  - 'crates/meh-app/src/ui/**'
+rule:
+  pattern: $ON.text_size(px($SIZE))
+constraints:
+  SIZE:
+    regex: '^(\d|1[0-6])(\.\d*)?$'
+---
+id: corners-in-one-place-rust
+language: rust
+severity: error
+message: >-
+  Corners have names, once for every app, in meh_client::corners. Use ui::corner::SMALL, CONTROL, CARD or POPUP, or
+  rounded_full() for a pill or a dot. Only a mark of a few pixels has its own, under 4.
+files:
+  - 'crates/meh-app/src/**'
+ignores:
+  - 'crates/meh-app/src/ui/**'
+rule:
+  any:
+    - pattern: $ON.rounded(px($CORNER))
+    - pattern: $ON.rounded_t(px($CORNER))
+    - pattern: $ON.rounded_b(px($CORNER))
+    - pattern: $ON.rounded_l(px($CORNER))
+    - pattern: $ON.rounded_r(px($CORNER))
+constraints:
+  CORNER:
+    regex: '^([4-9]|\d{2,})(\.\d*)?$'
+---
+id: text-sizes-in-one-place-swift
+language: swift
+severity: error
+message: >-
+  Text sizes have names, once for every app, in Size (generated from meh_client::sizes by mise types). Use Size.* or a
+  lettering that has one, such as .label or .note, instead of a number. Only a number or word that's a picture of its own,
+  over 15, has its own size.
+files:
+  - 'ios/Meh/**'
+rule:
+  any:
+    - pattern: .sans($SIZE)
+    - pattern: .sans($SIZE, $$$)
+    - pattern: .mono($SIZE)
+    - pattern: .mono($SIZE, $$$)
+constraints:
+  SIZE:
+    regex: '^(\d|1[0-5])(\.\d+)?$'
+---
+id: text-sizes-in-one-place-kotlin
+language: kotlin
+severity: error
+message: >-
+  Text sizes have names, once for every app, in Size (generated from meh_client::sizes by mise types). Use Size.* or a
+  style that has one, such as Type.label or Type.note, instead of a number. Only a number or word that's a picture of its
+  own, over 15, has its own size.
+files:
+  - 'android/app/src/main/java/tools/meh/phone/**'
+rule:
+  any:
+    - pattern: Type.sans($SIZE)
+    - pattern: Type.sans($SIZE, $$$)
+    - pattern: Type.mono($SIZE)
+    - pattern: Type.mono($SIZE, $$$)
+constraints:
+  SIZE:
+    regex: '^(\d|1[0-5])(\.\d+)?\.sp$'

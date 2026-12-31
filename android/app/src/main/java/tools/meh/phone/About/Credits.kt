@@ -79,9 +79,9 @@ internal fun CreditsScreen(theme: Theme, back: () -> Unit, openLicenses: () -> U
     }
 }
 
-private val job = Type.sans(12.sp, FontWeight.Medium).copy(lineHeight = 16.sp)
-private val name = Type.sans(14.sp, FontWeight.SemiBold).copy(lineHeight = 20.sp)
-private val maker = Type.sans(13.sp).copy(lineHeight = 17.sp)
+private val job = Type.sans(Size.note, FontWeight.Medium).copy(lineHeight = 16.sp)
+private val name = Type.sans(Size.control, FontWeight.SemiBold).copy(lineHeight = 20.sp)
+private val maker = Type.sans(Size.label).copy(lineHeight = 17.sp)
 
 private fun slab(size: TextUnit, line: TextUnit) =
     Type.greeting.copy(fontSize = size, lineHeight = line, letterSpacing = (-0.03).em)
