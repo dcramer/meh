@@ -58,11 +58,25 @@ pub(super) struct FilesView {
     space: SpaceId,
     hub: Entity<AppState>,
     path: String,
+    target_lines: Option<(u32, u32)>,
+    scrolled_to_target: bool,
     live: Option<LiveQuery<GetSpaceFiles>>,
     picture: Option<(String, Arc<Image>)>,
     markdown: Option<ParsedFileMarkdown>,
     text_selection: Option<(String, TextSelectionHandle, Subscription)>,
     scroll: ScrollHandle,
+}
+
+fn parse_target_lines(value: Option<&Value>) -> Option<(u32, u32)> {
+    let from = value?.get("line")?.as_u64()? as u32;
+    if from == 0 {
+        return None;
+    }
+    let to = value
+        .and_then(|it| it.get("to")?.as_u64())
+        .map(|to| (to as u32).max(from))
+        .unwrap_or(from);
+    Some((from, to))
 }
 
 impl EventEmitter<CardEvent> for FilesView {}
@@ -78,11 +92,14 @@ impl FilesView {
         cx.observe(&hub, |_, _, cx| cx.notify()).detach();
         cx.on_release(|view, cx| view.clear_picture(cx)).detach();
         let path = saved.and_then(|it| it.get("path")?.as_str());
+        let target_lines = parse_target_lines(saved);
         Self {
             thread,
             space,
             hub,
             path: path.unwrap_or_default().to_owned(),
+            target_lines,
+            scrolled_to_target: false,
             live: None,
             picture: None,
             markdown: None,
@@ -99,6 +116,20 @@ impl FilesView {
             return None;
         };
         matches!(&*answer, SpaceFiles::File { .. }).then(|| self.path.clone())
+    }
+
+    pub(super) fn reply_path(&self) -> Option<String> {
+        self.open_file_path().map(|path| format!("files/{path}"))
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn current_path(&self) -> &str {
+        &self.path
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn target_lines(&self) -> Option<(u32, u32)> {
+        self.target_lines
     }
 
     pub(super) fn saved_state(&self) -> Value {
@@ -139,11 +170,23 @@ impl FilesView {
         }
     }
 
-    pub(super) fn open_path(&mut self, path: String, cx: &mut Context<Self>) {
+    pub(super) fn open_path_at(
+        &mut self,
+        path: String,
+        target_lines: Option<(u32, u32)>,
+        cx: &mut Context<Self>,
+    ) {
         if self.path == path && self.live.is_some() {
+            if target_lines.is_some() || self.target_lines != target_lines {
+                self.target_lines = target_lines;
+                self.scrolled_to_target = false;
+                cx.notify();
+            }
             return;
         }
         self.path = path;
+        self.target_lines = target_lines;
+        self.scrolled_to_target = false;
         self.clear_picture(cx);
         self.markdown = None;
         self.text_selection = None;
@@ -157,6 +200,8 @@ impl FilesView {
 
     fn goes_to(&mut self, path: String, cx: &mut Context<Self>) {
         self.path = path;
+        self.target_lines = None;
+        self.scrolled_to_target = false;
         self.clear_picture(cx);
         self.markdown = None;
         self.text_selection = None;
@@ -270,9 +315,16 @@ impl FilesView {
                 let rendered = ui::parsed_markdown(&parsed.view, heading, ground, cx, follow);
                 let parsed_view = parsed.view.clone();
                 let source = parsed.source.clone();
-                let path = self.path.clone();
+                let path = format!("files/{}", self.path);
                 let thread = self.thread;
                 let entity = cx.entity();
+                if let Some((from, _)) = self.target_lines
+                    && !self.scrolled_to_target
+                {
+                    self.scrolled_to_target = true;
+                    self.scroll
+                        .set_offset(point(px(0.), px(-((from.saturating_sub(1) as f32) * 20.))));
+                }
                 div()
                     .child(rendered)
                     .on_mouse_down(MouseButton::Right, move |event, window, cx| {
@@ -334,10 +386,17 @@ impl FilesView {
                 let handle = self.text_selection.as_ref().unwrap().1.clone();
                 let look = look(cx);
                 let raw_text = Rc::new(text.to_owned());
-                let path = Rc::new(self.path.clone());
+                let path = Rc::new(format!("files/{}", self.path));
                 let thread = self.thread;
                 let entity = cx.entity();
                 let menu_handle = handle.clone();
+                if let Some((from, _)) = self.target_lines
+                    && !self.scrolled_to_target
+                {
+                    self.scrolled_to_target = true;
+                    self.scroll
+                        .set_offset(point(px(0.), px(-((from.saturating_sub(1) as f32) * 20.))));
+                }
                 div()
                     .font_family(MONO)
                     .text_size(px(12.))
@@ -576,6 +635,28 @@ mod tests {
                         .then_some(())
                 })
                 .await;
+                cx.update(|cx| {
+                    assert_eq!(
+                        view.read(cx).reply_path().as_deref(),
+                        Some("files/shopping.md"),
+                        "Space file replies must prefix files/ so they cannot collide with Space docs"
+                    );
+                });
+                window
+                    .update(cx, |_, _, cx| {
+                        view.update(cx, |view, cx| {
+                            view.open_path_at("shopping.md".into(), Some((2, 4)), cx);
+                            assert_eq!(view.current_path(), "shopping.md");
+                            assert_eq!(view.target_lines(), Some((2, 4)));
+                            view.scrolled_to_target = true;
+                            view.open_path_at("shopping.md".into(), Some((2, 4)), cx);
+                            assert!(
+                                !view.scrolled_to_target,
+                                "re-opening the same file and line range must re-scroll"
+                            );
+                        });
+                    })
+                    .unwrap();
 
                 let put = link.tell(PutSpaceFile {
                     space,
@@ -615,7 +696,7 @@ mod tests {
                 window
                     .update(cx, |_, _, cx| {
                         view.update(cx, |view, cx| {
-                            view.open_path("space-icon.png".into(), cx);
+                            view.open_path_at("space-icon.png".into(), None, cx);
                         });
                     })
                     .unwrap();

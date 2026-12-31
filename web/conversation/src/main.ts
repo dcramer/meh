@@ -957,6 +957,9 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
       if (!thread || !summary || viewMode === wantedView) return;
       viewMode = wantedView;
       root.dataset.view = viewMode;
+      for (const key of [...opened]) {
+        if (key.startsWith("work ")) opened.delete(key);
+      }
       setThought(liveThoughtText);
       menu.close();
       closePicker?.();

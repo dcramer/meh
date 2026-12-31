@@ -456,7 +456,7 @@ test("summary mode preserves transcript spacing across empty turns, cards, PR ch
   assert.deepEqual(proactiveFailTab.errors, []);
 });
 
-test("revealed fold on a quiet turn survives viewMode round-trip and resize without disappearing", async () => {
+test("revealed fold on a quiet turn survives scroll-away and resize without disappearing, and mode toggle clears stale fold keys", async () => {
   const kinds: EventKind[] = [
     { kind: "user_message", id: "u0", content: [{ type: "text", text: "Kick off" }], device: "d1", queued: false },
     { kind: "turn_started" },
@@ -486,15 +486,23 @@ test("revealed fold on a quiet turn survives viewMode round-trip and resize with
     const box = document.querySelector(".scroll");
     box.scrollTop = box.scrollHeight;
     ${atRest}
-    meh.hear({ tell: "viewMode", view: "transcript" });
     ${frame}
-    meh.hear({ tell: "viewMode", view: "summary" });
-    ${frame}
+  `);
+  await tab.size(700, 320);
+  await tab.run(`${frame}`);
+  await tab.run(`
+    const box = document.querySelector(".scroll");
     box.scrollTop = 0;
+    ${frame}
     ${atRest}
     ${frame}
   `);
-  assert.match(await tab.run<string>(`return document.querySelector(".log").innerText`), /Unique quiet marker/, "opened fold on quiet turn remains mountable after mode round-trip");
+  assert.match(await tab.run<string>(`return document.querySelector(".log").innerText`), /Unique quiet marker/, "opened fold on quiet turn remains mountable after scroll-away and resize");
+
+  await tab.run(`meh.hear({ tell: "viewMode", view: "transcript" }); ${frame}`);
+  await tab.run(`document.querySelector(".fold > button").click(); ${frame}`);
+  await tab.run(`meh.hear({ tell: "viewMode", view: "summary" }); ${frame}`);
+  assert.equal(await tab.run<number>(`return document.querySelectorAll(".log .fold").length`), 0, "switching Transcript -> Summary clears stale work fold keys");
   assert.deepEqual(tab.errors, []);
 });
 
@@ -543,5 +551,112 @@ test("virtualized empty turns in summary mode do not create phantom marginTop ga
   `);
   assert.ok(topGaps.length >= 2);
   for (const gap of topGaps) assert.equal(gap, 24, `expected 24px gap at top, got ${gap}`);
+  assert.deepEqual(tab.errors, []);
+});
+
+test("searching a pre-turn from-thread message in summary mode reveals it instead of jumping to an empty turn", async () => {
+  const events = makeEvents(1, [
+    { kind: "user_message", id: "u1", content: [{ type: "text", text: "Kick off" }], device: "d1", queued: false },
+    { kind: "turn_started" },
+    { kind: "agent_message", id: "m1", content: [{ type: "text", text: "Started." }] },
+    { kind: "turn_finished", outcome: "finished", usage: { input: 0, output: 0, cache_read: 0, cache_write: 0 } },
+    {
+      kind: "user_message",
+      id: "sub-orphan",
+      content: [{ type: "text", text: 'From the thread "Helper", not the person:\n\nNeedle in pre-turn message.' }],
+      device: null,
+      from: { thread: "t-helper", title: "Helper" },
+      queued: false,
+    },
+  ]);
+  const { tab } = await openInSummary(events);
+  assert.equal(await tab.run<number>(`return document.querySelectorAll('[data-key="sub-orphan"]').length`), 0, "hidden before search");
+  await tab.run(`meh.hear({ tell: "find", seq: 5, words: ["Needle"] }); ${frame}`);
+  const revealed = await tab.run<{ found: boolean; height: number; text: string }>(`
+    const node = document.querySelector('[data-key="sub-orphan"]');
+    return {
+      found: !!node,
+      height: node ? node.getBoundingClientRect().height : 0,
+      text: node ? node.innerText : "",
+    };
+  `);
+  assert.equal(revealed.found, true, "pre-turn from-thread message is rendered on find");
+  assert.ok(revealed.height > 10, `revealed message has real height, got ${revealed.height}`);
+  assert.match(revealed.text, /Needle in pre-turn message/);
+  assert.deepEqual(tab.errors, []);
+});
+
+test("collapsing a revealed settled summary fold anchors cleanly without jumping scroll", async () => {
+  const filler = many(8, NOW).events;
+  const start = filler.length + 1;
+  const tallWork = Array.from({ length: 12 }, (_, i) => `Detailed step note paragraph ${i + 1} with enough lines to make the expanded fold taller than the viewport.`).join("\n\n");
+  const targetTurn = makeEvents(start, [
+    { kind: "user_message", id: "u-anchor", content: [{ type: "text", text: "Anchor prompt above fold" }], device: "d1", queued: false },
+    { kind: "turn_started" },
+    { kind: "agent_message", id: "m-work", content: [{ type: "text", text: tallWork }] },
+    { kind: "step", id: "s-work", action: "read", subject: "notes.md", status: "done" },
+    { kind: "agent_message", id: "m-answer", content: [{ type: "text", text: LONG_ANALYSIS }] },
+    { kind: "turn_finished", outcome: "finished", usage: { input: 0, output: 0, cache_read: 0, cache_write: 0 } },
+  ]);
+  const trailing = many(6, NOW + 1_000_000).events.map((event, idx) => ({
+    ...event,
+    seq: start + targetTurn.length + idx,
+  }));
+  const events = [...filler, ...targetTurn, ...trailing];
+  const { tab } = await openInSummary(events, { height: 340 });
+  await tab.run(`meh.hear({ tell: "find", seq: ${start + 2}, words: ["Detailed"] }); ${frame}`);
+  await tab.run(`
+    const fold = document.querySelector(".fold");
+    const box = document.querySelector(".scroll");
+    box.scrollTop += fold.getBoundingClientRect().top - box.getBoundingClientRect().top - 60;
+    ${atRest}
+  `);
+  const before = await tab.run<number>(`return document.querySelector('[data-key="u-anchor"]').getBoundingClientRect().top`);
+  await tab.run(`document.querySelector(".fold > button").click(); ${frame}`);
+  const after = await tab.run<number>(`return document.querySelector('[data-key="u-anchor"]').getBoundingClientRect().top`);
+  assert.ok(Math.abs(after - before) < 2, `collapsing settled summary fold jumped scroll: ${before} -> ${after}`);
+  assert.equal(await tab.run<number>(`return document.querySelectorAll(".log .fold").length`), 0);
+  assert.deepEqual(tab.errors, []);
+});
+
+test("clicking a sent file reply quote includes line range for code/text files and omits it for markdown", async () => {
+  const events = makeEvents(1, [
+    {
+      kind: "user_message",
+      id: "u-file-reply",
+      content: [{ type: "text", text: "Please check these lines." }],
+      device: "d1",
+      queued: false,
+      reply_to: {
+        to: { is: "file", path: "files/notes.txt", name: "notes.txt" },
+        part: { is: "selection", from: 12, to: 18 },
+        excerpt: "important section",
+      },
+    },
+    {
+      kind: "user_message",
+      id: "u-md-reply",
+      content: [{ type: "text", text: "Please check this heading." }],
+      device: "d1",
+      queued: false,
+      reply_to: {
+        to: { is: "file", path: "docs/plan.md", name: "plan.md" },
+        part: { is: "selection", from: 7, to: 7 },
+        excerpt: "heading text",
+      },
+    },
+    { kind: "turn_started" },
+    { kind: "agent_message", id: "m-file-reply", content: [{ type: "text", text: "Checked." }] },
+    { kind: "turn_finished", outcome: "finished", usage: { input: 0, output: 0, cache_read: 0, cache_write: 0 } },
+  ]);
+  const { tab } = await openInSummary(events);
+  await tab.run(`for (const btn of document.querySelectorAll(".reply-quote")) btn.click();`);
+  const openCalls = await tab.run<{ call: string; name?: string; detail?: string }[]>(
+    `return posted.filter((msg) => msg.call === "openPanel" && msg.name === "file")`,
+  );
+  assert.deepEqual(
+    openCalls.map((call) => call.detail),
+    ["files/notes.txt:12-18", "docs/plan.md"],
+  );
   assert.deepEqual(tab.errors, []);
 });

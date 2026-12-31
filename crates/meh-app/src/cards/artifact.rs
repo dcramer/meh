@@ -1801,8 +1801,13 @@ impl ArtifactCardView {
         }
     }
 
-    fn trigger_header_ask(&self, in_tab: bool, cx: &mut Context<Self>) -> bool {
-        if !self.shows_header_ask(in_tab, cx) {
+    fn trigger_header_ask(
+        &self,
+        in_tab: bool,
+        ambient_suppressed: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.shows_header_ask(in_tab, ambient_suppressed, cx) {
             return false;
         }
         let name = self
@@ -1819,7 +1824,7 @@ impl ArtifactCardView {
         true
     }
 
-    fn shows_header_ask(&self, in_tab: bool, cx: &App) -> bool {
+    fn shows_header_ask(&self, in_tab: bool, ambient_suppressed: bool, cx: &App) -> bool {
         if self.deleted || !self.hub.read(cx).may(meh_link::api::Scope::Operate) {
             return false;
         }
@@ -1830,7 +1835,7 @@ impl ArtifactCardView {
                     thread,
                 ) =>
             {
-                !in_tab
+                !in_tab || ambient_suppressed
             }
             _ => true,
         }
@@ -1907,35 +1912,38 @@ impl ArtifactCardView {
             })
             .collect();
         let in_tab = ctx.in_tab;
-        let ask_btn = self.shows_header_ask(in_tab, cx).then(|| {
-            div()
-                .id("artifact-header-ask")
-                .named("Ask about artifact")
-                .flex_none()
-                .h(px(26.))
-                .px(px(8.))
-                .rounded(px(6.))
-                .flex()
-                .items_center()
-                .gap(px(5.))
-                .cursor_pointer()
-                .hover(move |s| s.bg(rgb(colours.raise_2.0)))
-                .child(
-                    ui::icon("message-square")
-                        .size(px(13.))
-                        .text_color(rgb(colours.quiet.0)),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(rgb(colours.quiet.0))
-                        .child("Ask"),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.trigger_header_ask(in_tab, cx);
-                }))
-                .into_any_element()
-        });
+        let ambient_suppressed = ctx.ambient_suppressed;
+        let ask_btn = self
+            .shows_header_ask(in_tab, ambient_suppressed, cx)
+            .then(|| {
+                div()
+                    .id("artifact-header-ask")
+                    .named("Ask about artifact")
+                    .flex_none()
+                    .h(px(26.))
+                    .px(px(8.))
+                    .rounded(px(6.))
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(rgb(colours.raise_2.0)))
+                    .child(
+                        ui::icon("message-square")
+                            .size(px(13.))
+                            .text_color(rgb(colours.quiet.0)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(colours.quiet.0))
+                            .child("Ask"),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.trigger_header_ask(in_tab, ambient_suppressed, cx);
+                    }))
+                    .into_any_element()
+            });
         let menu_btn = div()
             .id("artifact-header-menu")
             .named("Artifact actions")
@@ -2035,7 +2043,7 @@ impl ArtifactCardView {
         for (_, _, _, says, _) in self.ext_glance_items(cx).into_iter().take(2) {
             width += 16. + 13. + 5. + says.chars().count() as f32 * 6.8 + 4.;
         }
-        if self.shows_header_ask(in_tab, cx) {
+        if self.shows_header_ask(in_tab, false, cx) {
             width += 54. + 4.;
         }
         width
@@ -3202,14 +3210,22 @@ impl OpenCard for ArtifactCard {
     }
 
     #[cfg(test)]
-    fn shows_header_ask_for_test(&self, in_tab: bool, cx: &App) -> bool {
-        self.entity.read(cx).shows_header_ask(in_tab, cx)
+    fn shows_header_ask_for_test(&self, in_tab: bool, ambient_suppressed: bool, cx: &App) -> bool {
+        self.entity
+            .read(cx)
+            .shows_header_ask(in_tab, ambient_suppressed, cx)
     }
 
     #[cfg(test)]
-    fn trigger_header_ask_for_test(&self, in_tab: bool, cx: &mut App) -> bool {
-        self.entity
-            .update(cx, |view, cx| view.trigger_header_ask(in_tab, cx))
+    fn trigger_header_ask_for_test(
+        &self,
+        in_tab: bool,
+        ambient_suppressed: bool,
+        cx: &mut App,
+    ) -> bool {
+        self.entity.update(cx, |view, cx| {
+            view.trigger_header_ask(in_tab, ambient_suppressed, cx)
+        })
     }
 }
 

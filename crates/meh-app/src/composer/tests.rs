@@ -593,8 +593,12 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
                 );
                 let card = s.cards.get(&art_card_id).expect("main-tab artifact card");
                 assert!(
-                    !card.shows_header_ask_for_test(true, cx),
-                    "full-width main-tab artifact must omit redundant Ask button"
+                    !card.shows_header_ask_for_test(true, false, cx),
+                    "full-width main-tab artifact must omit redundant Ask button while ambient is active"
+                );
+                assert!(
+                    card.shows_header_ask_for_test(true, true, cx),
+                    "full-width main-tab artifact must re-show Ask button after ambient is dismissed"
                 );
             })
             .unwrap();
@@ -666,14 +670,104 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
                     let ambient = shell
                         .active_ambient_reply(window, cx)
                         .expect("reopening main tab restores ambient_reply");
-                    shell
-                        .suppressed_ambient
-                        .insert((home_thread, ambient_suppression_key(&ambient.to)));
+                    shell.suppress_ambient(
+                        home_thread,
+                        ambient_suppression_key(&ambient.to),
+                        Some(art_key.clone()),
+                    );
+                    assert!(shell.active_ambient_reply(window, cx).is_none());
+                    let card = shell
+                        .cards
+                        .get(&art_card_id)
+                        .expect("main-tab artifact card after dismiss");
+                    assert!(
+                        card.shows_header_ask_for_test(true, true, cx),
+                        "dismissing ambient context on full-screen artifact re-enables Ask"
+                    );
+                    assert!(
+                        card.trigger_header_ask_for_test(true, true, cx),
+                        "clicking Ask on dismissed full-screen artifact re-attaches reply"
+                    );
+                });
+            })
+            .unwrap();
+        draws(2, window, cx).await;
+        window
+            .update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    assert_eq!(
+                        shell.explicit_reply_to(cx),
+                        Some(ReplyTo::artifact(art_id, "City Map".into()))
+                    );
+                    assert!(shell.clear_reply_to(window, cx));
                     assert!(shell.active_ambient_reply(window, cx).is_none());
                 });
             })
             .unwrap();
         assert_eq!(send_and_take_reply("after x dismiss", window, cx), None);
+
+        window
+            .update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    let before_transcript = shell.hub.read(cx).prefs.space_transcript;
+                    shell.toggle_conversation_view(window, cx);
+                    assert_eq!(
+                        shell.hub.read(cx).prefs.space_transcript,
+                        before_transcript,
+                        "⌘⇧O must not toggle summary/transcript while a main tab covers the conversation"
+                    );
+
+                    shell.open_space_files(Some("shopping.md".into()), true, window, cx);
+                });
+            })
+            .unwrap();
+        draws(2, window, cx).await;
+        window
+            .update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    let files_key = Key::Space(SpacePanel::Files);
+                    let shopping_key = AmbientSuppressionKey::File("files/shopping.md".into());
+                    shell.suppress_ambient(home_thread, shopping_key.clone(), Some(files_key.clone()));
+                    assert!(shell.is_ambient_suppressed(
+                        home_thread,
+                        &meh_proto::event::ReplyTarget::File {
+                            path: "files/shopping.md".into(),
+                            name: "shopping.md".into(),
+                        },
+                    ));
+                    shell.open_space_files(Some("other.md".into()), true, window, cx);
+                    shell.close_main_tab(&files_key, window, cx);
+                    assert!(
+                        !shell.is_ambient_suppressed(
+                            home_thread,
+                            &meh_proto::event::ReplyTarget::File {
+                                path: "files/shopping.md".into(),
+                                name: "shopping.md".into(),
+                            },
+                        ),
+                        "closing Space Files tab must clear previously suppressed file A even after switching to file B"
+                    );
+                });
+            })
+            .unwrap();
+
+        window
+            .update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.open_tab_where(Tab::artifact(&summary), true, window, cx);
+                    shell.select_main_tab(None, window, cx);
+                    assert!(!shell.is_on_main_tab());
+                    assert!(shell.side.tabs.has_main(&art_key));
+                    shell.open_artifact_from_tool(home_thread, art_id, window, cx);
+                    assert!(
+                        !shell.is_on_main_tab(),
+                        "open_artifact_from_tool must not yank user from conversation into an existing full-screen main tab"
+                    );
+                    shell.open_tab_where(Tab::artifact(&summary), true, window, cx);
+                });
+            })
+            .unwrap();
+        draws(2, window, cx).await;
 
         window
             .update(cx, |_, window, cx| {
@@ -697,10 +791,10 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
                         .get(&art_card_id)
                         .expect("split-pane artifact card");
                     assert!(
-                        card.shows_header_ask_for_test(false, cx),
+                        card.shows_header_ask_for_test(false, false, cx),
                         "split-pane artifact must show Ask action"
                     );
-                    assert!(card.trigger_header_ask_for_test(false, cx));
+                    assert!(card.trigger_header_ask_for_test(false, false, cx));
                 });
             })
             .unwrap();
@@ -745,10 +839,10 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
                         .expect("standalone artifact mounted");
                     assert_eq!(*id, art_id);
                     assert!(crate::cards::OpenCard::shows_header_ask_for_test(
-                        card, true, cx
+                        card, true, false, cx
                     ));
                     assert!(crate::cards::OpenCard::trigger_header_ask_for_test(
-                        card, true, cx
+                        card, true, false, cx
                     ));
                 });
             })
@@ -1089,8 +1183,8 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
                         .cards
                         .get(&art_card_id)
                         .expect("split-pane artifact card on expired thread");
-                    assert!(card.shows_header_ask_for_test(false, cx));
-                    assert!(card.trigger_header_ask_for_test(false, cx));
+                    assert!(card.shows_header_ask_for_test(false, false, cx));
+                    assert!(card.trigger_header_ask_for_test(false, false, cx));
                 });
             })
             .unwrap();

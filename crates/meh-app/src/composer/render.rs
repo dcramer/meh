@@ -531,16 +531,18 @@ impl Shell {
             .size(px(22.))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 if is_open_only {
-                    shell
-                        .suppressed_ambient
-                        .insert((thread, ambient_key.clone()));
+                    let tab_key = shell.active_card_id(window).map(|id| id.key);
+                    shell.suppress_ambient(thread, ambient_key.clone(), tab_key);
                     cx.notify();
                 } else {
-                    if let Some((active_thread, ambient)) = shell.raw_ambient_reply(window, cx) {
-                        shell.suppressed_ambient.insert((
+                    if let Some((active_thread, tab_key, ambient)) =
+                        shell.raw_ambient_reply(window, cx)
+                    {
+                        shell.suppress_ambient(
                             active_thread,
                             crate::composer::ambient_suppression_key(&ambient.to),
-                        ));
+                            Some(tab_key),
+                        );
                     }
                     shell.hub.update(cx, |hub, cx| {
                         hub.set_reply_to(&Of::Thread(thread), None, cx)

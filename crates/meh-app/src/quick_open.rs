@@ -245,9 +245,11 @@ impl Shell {
                 _ => true,
             },
         );
+        let space_icons = space_icon::all(&index.spaces);
+        let project_icons = meh_client::project_icon::all(&index.state.projects);
         let lines = groups.into_iter().flat_map(|group| {
             let found = group.found.into_iter();
-            let found = found.map(|found| self.found_line(found, cx));
+            let found = found.map(|found| self.found_line(found, &project_icons, &space_icons, cx));
             [Line::heading(group.name)].into_iter().chain(found)
         });
         let mut lines: Vec<_> = lines.collect();
@@ -257,19 +259,29 @@ impl Shell {
         lines
     }
 
-    fn found_line(&self, found: Found, cx: &App) -> Line {
+    fn found_line(
+        &self,
+        found: Found,
+        project_icons: &std::collections::BTreeMap<
+            meh_proto::id::ProjectId,
+            meh_client::project_icon::ProjectIcon,
+        >,
+        space_icons: &std::collections::BTreeMap<
+            meh_proto::id::SpaceId,
+            meh_client::space_icon::SpaceIcon,
+        >,
+        cx: &App,
+    ) -> Line {
         let place = found.place;
         let project_icon = match place {
-            Place::Project(id) | Place::ProjectSettings(id) => {
-                meh_client::project_icon::of(&self.hub.read(cx).index.state.projects, id)
-            }
+            Place::Project(id) | Place::ProjectSettings(id) => project_icons.get(&id).cloned(),
             _ => None,
         };
         let space_icon = match place {
             Place::Thread(thread) => {
                 let index = &self.hub.read(cx).index;
                 let its = spaces::of_thread(index, thread);
-                its.and_then(|(id, _)| space_icon::of(&index.spaces, id))
+                its.and_then(|(id, _)| space_icons.get(&id).cloned())
             }
             _ => None,
         };

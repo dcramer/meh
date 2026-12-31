@@ -242,6 +242,7 @@ impl Shell {
                     self.close_main_tab(key, window, cx);
                     had
                 } else {
+                    self.clear_suppressed_ambient_for_tab(*owner, key, cx);
                     let removed =
                         self.update_thread_tabs(*owner, |tabs| tabs.close_main(key).is_some(), cx);
                     if removed {
@@ -478,6 +479,23 @@ impl Shell {
         self.open_split_tab_at(tab, None, mode, window, cx);
     }
 
+    pub(crate) fn open_auto_split_tab(
+        &mut self,
+        tab: Tab,
+        mode: SplitOpen,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_on_main_tab()
+            || self.is_narrow_workspace(window)
+            || self.side.tabs.has_main(&tab.key)
+            || self.existing_sibling_tab(&tab.key, cx).is_some()
+        {
+            return;
+        }
+        self.open_split_tab(tab, mode, window, cx);
+    }
+
     pub(crate) fn open_space_document(
         &mut self,
         panel: SpacePanel,
@@ -486,7 +504,19 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let initial = Some(json!({ "edit": edit }));
+        self.open_space_document_at(panel, edit, false, in_tab, window, cx);
+    }
+
+    pub(crate) fn open_space_document_at(
+        &mut self,
+        panel: SpacePanel,
+        edit: bool,
+        preview: bool,
+        in_tab: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let initial = Some(json!({ "edit": edit, "preview": preview }));
         self.open_where(
             Tab::space(panel),
             initial,
@@ -497,6 +527,7 @@ impl Shell {
         );
     }
 
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn open_space_files(
         &mut self,
         path: Option<String>,
@@ -504,7 +535,21 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let at = path.map(|path| json!({ "path": path }));
+        self.open_space_files_at(path, None, in_tab, window, cx);
+    }
+
+    pub(crate) fn open_space_files_at(
+        &mut self,
+        path: Option<String>,
+        lines: Option<(u32, u32)>,
+        in_tab: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = path.map(|path| match lines {
+            Some((from, to)) => json!({ "path": path, "line": from, "to": to }),
+            None => json!({ "path": path }),
+        });
         self.open_where(
             Tab::space(SpacePanel::Files),
             at,
@@ -798,11 +843,8 @@ impl Shell {
     }
 
     pub fn close_split_tab(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(thread) = self.side.thread
-            && let Some(card) = self.cards.get(&CardId::new(thread, key.clone()))
-            && let Some(ambient) = card.ambient_reply(cx)
-        {
-            self.clear_suppressed_ambient_for(thread, &ambient.to);
+        if let Some(thread) = self.side.thread {
+            self.clear_suppressed_ambient_for_tab(thread, key, cx);
         }
         if self.side.tabs.close_split(key).is_none() {
             return;
@@ -822,11 +864,8 @@ impl Shell {
     }
 
     pub fn close_main_tab(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(thread) = self.side.thread
-            && let Some(card) = self.cards.get(&CardId::new(thread, key.clone()))
-            && let Some(ambient) = card.ambient_reply(cx)
-        {
-            self.clear_suppressed_ambient_for(thread, &ambient.to);
+        if let Some(thread) = self.side.thread {
+            self.clear_suppressed_ambient_for_tab(thread, key, cx);
         }
         let was_active = self
             .side
@@ -1250,6 +1289,7 @@ impl Shell {
 
     pub(super) fn leave_closed(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(thread) = self.side.thread {
+            self.clear_suppressed_ambient_for_tab(thread, key, cx);
             self.cards.forget(&CardId::new(thread, key.clone()));
         }
         if let Key::File(path) | Key::Picture(path) = key {

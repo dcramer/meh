@@ -368,3 +368,29 @@ test("an earlier failed turn stays visible after a later succeeding turn in summ
   assert.ok(shown(turns.all[0]!, "summary").some((item) => item.is === "failed"));
   assert.deepEqual(keys(shown(turns.all[1]!, "summary")), ["u2", "m2"]);
 });
+
+test("pre-turn from-thread messages stay hidden by default in summary mode but remain revealable via stretch.work", () => {
+  const preTurnMsg: EventKind = {
+    kind: "user_message",
+    id: "sub-orphan",
+    content: [{ type: "text", text: 'From the thread "Helper", not the person:\n\nUnique searchable finding.' }],
+    device: null,
+    from: { thread: "t-helper", title: "Helper" },
+    queued: false,
+  };
+  const turns = turnsOf(
+    you("u1", "Start"),
+    started,
+    said("m1", "Working on it."),
+    finished,
+    preTurnMsg,
+  );
+  assert.equal(turns.all.length, 2);
+  const orphan = turns.all[1]!;
+  assert.equal(orphan.begun, false);
+  assert.deepEqual(shown(orphan, "summary"), [], "hidden by default in summary mode");
+  const folded = work(orphan, "summary");
+  assert.equal(folded.length, 1);
+  assert.equal(folded[0]!.key, "sub-orphan", "available in stretch.work so search reveal can open it");
+  assert.equal(presentation(orphan, "transcript").stretches.length, 0, "transcript mode stays unchanged");
+});

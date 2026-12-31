@@ -1192,30 +1192,16 @@ impl Shell {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .relative()
                             .flex()
                             .items_center()
                             .gap(px(5.))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .group_hover(group.clone(), |s| s.mr(px(20.)))
-                                    .child(art_name),
-                            )
+                            .child(div().flex_1().min_w_0().truncate().child(art_name))
                             .when(art.has_errors, |el| {
-                                el.child(
-                                    ui::dot(look.failed)
-                                        .size(px(5.5))
-                                        .flex_none()
-                                        .group_hover(group.clone(), |s| s.invisible()),
-                                )
+                                el.child(ui::dot(look.failed).size(px(5.5)).flex_none())
                             })
                             .child(
                                 div()
-                                    .absolute()
-                                    .right(px(-2.))
+                                    .flex_none()
                                     .invisible()
                                     .group_hover(group, |s| s.visible())
                                     .child(more),

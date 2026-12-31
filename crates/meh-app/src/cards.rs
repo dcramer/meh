@@ -57,6 +57,7 @@ pub struct CardCtx<'w, 'a> {
 pub struct RenderCardCtx<'a> {
     pub width: f32,
     pub in_tab: bool,
+    pub ambient_suppressed: bool,
     pub holes: &'a ui::Holes,
     pub spots: &'a ui::Spots,
     pub title: &'a str,
@@ -341,12 +342,22 @@ pub trait OpenCard {
     fn reconnected(&mut self, _window: &mut Window, _cx: &mut App) {}
 
     #[cfg(test)]
-    fn shows_header_ask_for_test(&self, _in_tab: bool, _cx: &App) -> bool {
+    fn shows_header_ask_for_test(
+        &self,
+        _in_tab: bool,
+        _ambient_suppressed: bool,
+        _cx: &App,
+    ) -> bool {
         false
     }
 
     #[cfg(test)]
-    fn trigger_header_ask_for_test(&self, _in_tab: bool, _cx: &mut App) -> bool {
+    fn trigger_header_ask_for_test(
+        &self,
+        _in_tab: bool,
+        _ambient_suppressed: bool,
+        _cx: &mut App,
+    ) -> bool {
         false
     }
 }

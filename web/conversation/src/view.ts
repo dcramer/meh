@@ -98,7 +98,10 @@ export class Conversation {
   }
 
   reveal(spot: Spot): HTMLElement {
-    return this.#bring(this.#turns!.all.lastIndexOf(spot.turn)).reveal(spot);
+    const view = this.#bring(this.#turns!.all.lastIndexOf(spot.turn));
+    const target = view.reveal(spot);
+    view.measure();
+    return target;
   }
 
   first(): Anchor | null {

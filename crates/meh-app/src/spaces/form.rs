@@ -61,6 +61,7 @@ pub struct SpaceForm {
     letters: Entity<InputState>,
     brief: Entity<TextareaState>,
     picked: Option<Picked>,
+    icon_rev: u64,
     is_uploading: bool,
     is_renaming: bool,
     trouble: Option<String>,
@@ -180,6 +181,7 @@ impl SpaceForm {
             letters,
             brief,
             picked: None,
+            icon_rev: 0,
             is_uploading: false,
             is_renaming: false,
             trouble: None,
@@ -416,7 +418,13 @@ impl SpaceForm {
         self.saves(window, cx);
     }
 
+    fn next_icon_rev(&mut self) -> u64 {
+        self.icon_rev = self.icon_rev.wrapping_add(1);
+        self.icon_rev
+    }
+
     fn drops_image(&mut self) {
+        self.next_icon_rev();
         self.its.icon.base.image = None;
         self.picked = None;
         if let Some(existing) = &mut self.existing {
@@ -458,7 +466,7 @@ impl SpaceForm {
                     form.ends_saving(window, cx);
                 }
                 ended => {
-                    form.goes_back(window, cx);
+                    form.goes_back(&sent, window, cx);
                     form.ends_saving(window, cx);
                     form.trouble = ended.and_then(Result::err).map(|why| why.words());
                 }
@@ -471,15 +479,27 @@ impl SpaceForm {
         cx.notify();
     }
 
-    fn goes_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn goes_back(&mut self, sent: &NewSpace, window: &mut Window, cx: &mut Context<Self>) {
         let space = self.its.id;
-        let now = self.hub.read(cx).index.spaces.get(&space).cloned();
+        let now = self
+            .hub
+            .read(cx)
+            .index
+            .spaces
+            .get(&space)
+            .cloned()
+            .or_else(|| {
+                self.existing
+                    .as_ref()
+                    .map(|existing| existing.saved.clone())
+            });
         if let Some(now) = now {
-            self.shows(NewSpace::of(space, &now), now, window, cx);
+            self.merges(sent, now, window, cx);
         }
     }
 
     fn chooses_an_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rev = self.next_icon_rev();
         let asked = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -496,18 +516,34 @@ impl SpaceForm {
             let read = cx
                 .background_spawn(async move { crate::icons::read_icon_upload(&path) })
                 .await;
-            let _ = form.update_in(cx, |form, window, cx| match read {
-                Ok(bytes) => form.takes_an_image(bytes, window, cx),
-                Err(why) => {
-                    form.trouble = Some(why);
-                    cx.notify();
-                }
+            let _ = form.update_in(cx, |form, window, cx| {
+                form.apply_picked_image(rev, read, window, cx);
             });
         })
         .detach();
     }
 
+    fn apply_picked_image(
+        &mut self,
+        rev: u64,
+        read: Result<Vec<u8>, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.icon_rev != rev {
+            return;
+        }
+        match read {
+            Ok(bytes) => self.takes_an_image(bytes, window, cx),
+            Err(why) => {
+                self.trouble = Some(why);
+                cx.notify();
+            }
+        }
+    }
+
     fn takes_an_image(&mut self, bytes: Vec<u8>, window: &mut Window, cx: &mut Context<Self>) {
+        self.next_icon_rev();
         self.trouble = None;
         cx.notify();
         if self.existing.is_some() {
@@ -1217,6 +1253,42 @@ mod window_tests {
                 (cleared && blue_evicted).then_some(())
             })
             .await;
+
+            window
+                .update(cx, |_, window, cx| {
+                    form.update(cx, |form, cx| {
+                        let before_name = form.its.name.clone();
+                        let mut sent = form.its.clone();
+                        sent.name = "Failed rename".to_owned();
+                        form.its.name = "Failed rename".to_owned();
+                        form.its.icon.base.tint = Some(2);
+                        form.goes_back(&sent, window, cx);
+                        assert_eq!(
+                            form.its.name, before_name,
+                            "the failed field reverts to server state"
+                        );
+                        assert_eq!(
+                            form.its.icon.base.tint,
+                            Some(2),
+                            "queued edit made while failed save was in flight must survive goes_back()"
+                        );
+
+                        let stale_rev = form.next_icon_rev();
+                        form.picks(|icon| icon.glyph = Some("sparkles".into()), window, cx);
+                        assert_ne!(form.icon_rev, stale_rev);
+                        form.apply_picked_image(stale_rev, Ok(red.clone()), window, cx);
+                        assert_eq!(
+                            form.its.icon.glyph.as_deref(),
+                            Some("sparkles"),
+                            "stale async image picker read must not overwrite a newer icon edit"
+                        );
+                        assert!(
+                            !form.is_uploading,
+                            "stale async image picker read must not trigger an upload"
+                        );
+                    });
+                })
+                .unwrap();
         });
     }
 }

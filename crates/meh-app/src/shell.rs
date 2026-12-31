@@ -275,8 +275,10 @@ pub struct Shell {
     pub taking_keys: Task<()>,
     pub escape: EscapeKey,
     pub prompt_enter_guard: PromptEnterGuard,
-    pub(crate) suppressed_ambient:
-        std::collections::HashSet<(ThreadId, crate::composer::AmbientSuppressionKey)>,
+    pub(crate) suppressed_ambient: std::collections::HashMap<
+        (ThreadId, crate::composer::AmbientSuppressionKey),
+        Option<meh_client::tabs::Key>,
+    >,
     pub talk: Option<Talk>,
     pub talk_key: TalkKey,
     pub(crate) standalone_artifact: Option<(ArtifactId, crate::cards::artifact::ArtifactCard)>,
@@ -635,7 +637,7 @@ impl Shell {
             grip: titlebar::Grip::default(),
             escape: EscapeKey::default(),
             prompt_enter_guard: PromptEnterGuard::default(),
-            suppressed_ambient: std::collections::HashSet::new(),
+            suppressed_ambient: std::collections::HashMap::new(),
             talk: None,
             talk_key: TalkKey::default(),
             standalone_artifact: None,
@@ -2153,8 +2155,10 @@ impl Shell {
         if title.is_none() && place.is_none() && !is_space_main {
             return None;
         }
-        let room = f32::from(self.room.get());
-        let compact_toggle = room > 0. && room < 540.;
+        let room = self
+            .widths(window)
+            .main_pane(self.is_right_pane_visible(window));
+        let compact_toggle = room < 540.;
         let toggle = is_space_main
             .then(|| self.render_conversation_view_toggle(space_transcript, compact_toggle, cx));
         Some(
@@ -2179,12 +2183,14 @@ impl Shell {
                         .gap(px(3.))
                         .children(title.map(|title| {
                             div()
+                                .id("pane-info-title")
                                 .min_w_0()
                                 .truncate()
                                 .text_size(px(15.))
                                 .line_height(px(20.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(look.text)
+                                .tooltip(ui::tip(title.clone(), &self.holes))
                                 .child(title)
                         }))
                         .children(place.map(|line| div().min_w_0().child(line))),
@@ -2288,7 +2294,14 @@ impl Shell {
         cx.notify();
     }
 
-    fn toggle_conversation_view(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_conversation_view(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.over.is_some()
+            || self.is_covered(cx)
+            || self.shows_trouble
+            || self.is_side_alone(window)
+        {
+            return;
+        }
         let At::Thread(thread) = self.at else { return };
         let hub = self.hub.read(cx);
         if !spaces::is_main_thread(&hub.index, thread) {
@@ -3078,9 +3091,11 @@ impl Render for Shell {
             .on_action(cx.listener(|shell, _: &ToggleSidePanel, window, cx| {
                 shell.toggle_side_panel(window, cx)
             }))
-            .on_action(cx.listener(|shell, _: &ToggleConversationView, _, cx| {
-                shell.toggle_conversation_view(cx)
-            }))
+            .on_action(
+                cx.listener(|shell, _: &ToggleConversationView, window, cx| {
+                    shell.toggle_conversation_view(window, cx)
+                }),
+            )
             .on_action(cx.listener(|shell, _: &MoveTab, window, cx| shell.move_tab(window, cx)))
             .on_action(
                 cx.listener(|shell, _: &NextWaiting, window, cx| shell.next_waiting(window, cx)),

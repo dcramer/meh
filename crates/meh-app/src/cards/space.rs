@@ -1,7 +1,10 @@
 mod document;
 mod files;
 
-use self::{document::DocumentView, files::FilesView};
+use self::{
+    document::{DocumentView, OpenMode},
+    files::FilesView,
+};
 use super::{OpenCard, OpenCardArgs, RenderCardCtx, watch};
 use crate::{panel::layout, shell::Shell, spaces::SpaceForm};
 use gpui_kit::*;
@@ -50,9 +53,20 @@ impl SpaceCard {
             .as_ref()
             .and_then(|at| at.get("edit")?.as_bool())
             .unwrap_or(false);
+        let preview = initial_at
+            .as_ref()
+            .and_then(|at| at.get("preview")?.as_bool())
+            .unwrap_or(false);
+        let mode = if edit {
+            OpenMode::Edit
+        } else if preview {
+            OpenMode::Preview
+        } else {
+            OpenMode::View
+        };
         let document = |is, window: &mut Window, cx: &mut Context<Shell>| {
             let view =
-                cx.new(|cx| DocumentView::new(is, thread, space, edit, hub.clone(), window, cx));
+                cx.new(|cx| DocumentView::new(is, thread, space, mode, hub.clone(), window, cx));
             (watch(&view, window, cx), View::Document(view))
         };
         let (watching, view) = match panel {
@@ -61,8 +75,8 @@ impl SpaceCard {
             SpacePanel::Files => {
                 let initial = initial_at
                     .as_ref()
-                    .and_then(|at| at.get("path")?.as_str())
-                    .map(|path| serde_json::json!({ "path": path }));
+                    .filter(|at| at.get("path").and_then(Value::as_str).is_some())
+                    .cloned();
                 let view = cx.new(|cx| {
                     FilesView::new(thread, space, hub, initial.as_ref().or(saved.as_ref()), cx)
                 });
@@ -128,7 +142,7 @@ impl OpenCard for SpaceCard {
                 Some(ReplyTo::open_file(name.to_owned(), name.to_owned()))
             }
             View::Files(view) => {
-                let path = view.read(cx).open_file_path()?;
+                let path = view.read(cx).reply_path()?;
                 let name = client_files::name_of(&path);
                 Some(ReplyTo::open_file(path, name))
             }
@@ -142,10 +156,26 @@ impl OpenCard for SpaceCard {
                 if let Some(edit) = at.get("edit").and_then(Value::as_bool) {
                     view.update(cx, |view, cx| view.set_editing(edit, window, cx));
                 }
+                if let Some(preview) = at.get("preview").and_then(Value::as_bool) {
+                    view.update(cx, |view, cx| view.set_preview(preview, cx));
+                }
             }
             View::Files(view) => {
                 if let Some(path) = at.get("path").and_then(Value::as_str) {
-                    view.update(cx, |view, cx| view.open_path(path.to_owned(), cx));
+                    let lines = at
+                        .get("line")
+                        .and_then(Value::as_u64)
+                        .filter(|&from| from > 0)
+                        .map(|from| {
+                            let from = from as u32;
+                            let to = at
+                                .get("to")
+                                .and_then(Value::as_u64)
+                                .map(|to| (to as u32).max(from))
+                                .unwrap_or(from);
+                            (from, to)
+                        });
+                    view.update(cx, |view, cx| view.open_path_at(path.to_owned(), lines, cx));
                 }
             }
             View::Settings { .. } => {}

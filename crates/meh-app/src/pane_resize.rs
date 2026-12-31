@@ -116,6 +116,19 @@ impl Widths {
         (usable * self.split_ratio()).clamp(NARROWEST_SPLIT, max_split)
     }
 
+    pub fn main_pane(self, right_pane_visible: bool) -> f32 {
+        let pane = if self.sidebar_hidden {
+            self.window - GAP * 2.
+        } else {
+            self.window - self.sidebar() - GAP
+        };
+        if right_pane_visible {
+            (pane - (self.right_pane() + GAP * 2.)).max(0.)
+        } else {
+            pane.max(0.)
+        }
+    }
+
     pub fn side_drop_width(self, pane_open: bool) -> f32 {
         let full = self.right_pane() + GAP * 3.;
         if pane_open {

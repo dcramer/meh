@@ -211,7 +211,7 @@ function partitionLead(turn: Turn, compact: boolean): { kept: Item[]; folded: It
       item.is === "waited" ||
       item.is === "contact"
     ) {
-      if (turn.begun) folded.push(item);
+      folded.push(item);
       continue;
     }
     if (item.is === "subthreads") {
@@ -219,10 +219,10 @@ function partitionLead(turn: Turn, compact: boolean): { kept: Item[]; folded: It
       const unpinned = item.results.filter((result) => !isPinnedResult(result));
       if (pinned.length && unpinned.length) {
         kept.push({ ...item, results: pinned });
-        if (turn.begun) folded.push({ ...item, key: `${item.key} folded`, results: unpinned });
+        folded.push({ ...item, key: `${item.key} folded`, results: unpinned });
       } else if (pinned.length) {
         kept.push(item);
-      } else if (turn.begun) {
+      } else {
         folded.push(item);
       }
       continue;
@@ -241,8 +241,22 @@ export function lead(turn: Turn, options?: StretchOptions): Item[] {
 }
 
 export function stretches(turn: Turn, options?: StretchOptions): Stretch[] {
-  if (!turn.begun) return [];
   const compact = !!options?.compact;
+  if (!turn.begun) {
+    if (!compact) return [];
+    const folded = partitionLead(turn, true).folded;
+    if (!folded.length) return [];
+    return [{
+      key: turn.key,
+      settled: true,
+      items: folded,
+      until: null,
+      work: new Set(folded),
+      answer: null,
+      plan: null,
+      workedMs: 0,
+    }];
+  }
   const found: Stretch[] = [];
   let items: Item[] = [];
   let steered = false;

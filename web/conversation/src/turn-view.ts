@@ -134,12 +134,24 @@ export class TurnView {
   #toggle(fold: Fold, key: string) {
     const { opened, keep, view } = this.#context;
     const willDetach = view === "summary" && opened.has(key) && !!fold.settled;
-    const anchor = willDetach ? (fold.el.nextElementSibling ?? fold.el) : fold.el;
+    const anchor = willDetach ? this.#stableAnchor(fold) : fold.el;
     keep(anchor, () => {
       if (opened.delete(key)) close([...fold.work].flatMap((item) => (item.is === "steps" ? shownSteps(item) : [])), opened);
       else opened.add(key);
       this.#draw(false);
     });
+  }
+
+  #stableAnchor(fold: Fold): Element {
+    const detaching = new Set<Element>([fold.el]);
+    for (const item of fold.work) {
+      const node = this.#items.get(item.key)?.view.el;
+      if (node) detaching.add(node);
+    }
+    for (let prev = fold.el.previousElementSibling; prev; prev = prev.previousElementSibling) {
+      if (!detaching.has(prev)) return prev;
+    }
+    return this.el;
   }
 
   #stays(item: Item): boolean {

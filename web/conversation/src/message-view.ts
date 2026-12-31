@@ -25,6 +25,20 @@ const SHORT = { chars: 300, lines: 6 };
 const HIDES_AT_LEAST = { yours: 2, theirs: 60 };
 const NOT_WORDS = ".md > :not(p, ul, ol, blockquote, h2, h3, h4, h5, h6)";
 
+function replyFileLineSuffix(path: string, part: ReplyTo["part"]): string {
+  if (!part || /\.(?:md|markdown|mdx)$/i.test(path)) return "";
+  if (part.is === "lines" && part.from > 0) {
+    return part.to > part.from ? `${part.from}-${part.to}` : String(part.from);
+  }
+  if (part.is === "selection" && part.from && part.from > 0) {
+    return part.to && part.to > part.from ? `${part.from}-${part.to}` : String(part.from);
+  }
+  if (part.is === "prose" && part.line && part.line > 0) {
+    return String(part.line);
+  }
+  return "";
+}
+
 const views = new WeakMap<Element, MessageView>();
 
 export const messageAt = (node: Element | null) => views.get(node?.closest(".entry") ?? document.body) ?? null;
@@ -129,10 +143,11 @@ export class MessageView implements ItemView {
             const ref = parseArtifactRef(replyTo.to.at);
             if (ref) this.#context.openWhole(ref, true);
           } else if (replyTo.to.is === "file" && replyTo.to.path) {
+            const line = replyFileLineSuffix(replyTo.to.path, replyTo.part);
             this.#context.send({
               call: "openPanel",
               name: "file",
-              detail: replyTo.to.path,
+              detail: line ? `${replyTo.to.path}:${line}` : replyTo.to.path,
               ...(this.#context.hasPanel && { inTab: true }),
             });
           } else if (replyTo.to.is === "artifact" && replyTo.to.id) {

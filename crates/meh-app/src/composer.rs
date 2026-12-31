@@ -600,7 +600,7 @@ impl Shell {
         &self,
         window: &Window,
         cx: &App,
-    ) -> Option<(ThreadId, meh_proto::event::ReplyTo)> {
+    ) -> Option<(ThreadId, meh_client::tabs::Key, meh_proto::event::ReplyTo)> {
         let At::Thread(thread) = self.at else {
             return None;
         };
@@ -612,27 +612,74 @@ impl Shell {
             return None;
         }
         let reply = self.cards.get(&id)?.ambient_reply(cx)?;
-        Some((thread, reply))
+        Some((thread, id.key, reply))
+    }
+
+    pub(crate) fn is_ambient_suppressed(
+        &self,
+        thread: ThreadId,
+        target: &meh_proto::event::ReplyTarget,
+    ) -> bool {
+        self.suppressed_ambient
+            .contains_key(&(thread, ambient_suppression_key(target)))
+    }
+
+    pub(crate) fn suppress_ambient(
+        &mut self,
+        thread: ThreadId,
+        key: AmbientSuppressionKey,
+        tab: Option<meh_client::tabs::Key>,
+    ) -> bool {
+        self.suppressed_ambient.insert((thread, key), tab).is_none()
     }
 
     fn active_ambient_reply(&self, window: &Window, cx: &App) -> Option<meh_proto::event::ReplyTo> {
-        let (thread, reply) = self.raw_ambient_reply(window, cx)?;
-        if self
-            .suppressed_ambient
-            .contains(&(thread, ambient_suppression_key(&reply.to)))
-        {
+        let (thread, _, reply) = self.raw_ambient_reply(window, cx)?;
+        if self.is_ambient_suppressed(thread, &reply.to) {
             return None;
         }
         Some(reply)
     }
 
-    pub(crate) fn clear_suppressed_ambient_for(
+    pub(crate) fn clear_suppressed_ambient_for_tab(
         &mut self,
         thread: ThreadId,
-        target: &meh_proto::event::ReplyTarget,
+        tab_key: &meh_client::tabs::Key,
+        cx: &App,
     ) {
-        self.suppressed_ambient
-            .remove(&(thread, ambient_suppression_key(target)));
+        if let Some(card) = self
+            .cards
+            .get(&meh_client::cards::CardId::new(thread, tab_key.clone()))
+            && let Some(ambient) = card.ambient_reply(cx)
+        {
+            self.suppressed_ambient
+                .remove(&(thread, ambient_suppression_key(&ambient.to)));
+        }
+        self.suppressed_ambient.retain(|(entry_thread, target), owner| {
+            if *entry_thread != thread {
+                return true;
+            }
+            if owner
+                .as_ref()
+                .is_some_and(|key| meh_client::tabs::is_same_key(key, tab_key))
+            {
+                return false;
+            }
+            match tab_key {
+                meh_client::tabs::Key::Space(meh_client::tabs::SpacePanel::Files) => {
+                    !matches!(target, AmbientSuppressionKey::File(path) if path.starts_with("files/"))
+                }
+                meh_client::tabs::Key::Space(meh_client::tabs::SpacePanel::Brief) => !matches!(
+                    target,
+                    AmbientSuppressionKey::File(path) if path == "BRIEF.md" || path == "AGENTS.md"
+                ),
+                meh_client::tabs::Key::Space(meh_client::tabs::SpacePanel::Memory) => !matches!(
+                    target,
+                    AmbientSuppressionKey::File(path) if path == meh_client::spaces::MEMORY_FILE
+                ),
+                _ => true,
+            }
+        });
     }
 
     fn reply_to(&self, window: &Window, cx: &App) -> Option<meh_proto::event::ReplyTo> {
@@ -646,9 +693,12 @@ impl Shell {
             return false;
         };
         if self.hub.read(cx).drafts().reply_to(&of).is_some() {
-            if let Some((active_thread, ambient)) = self.raw_ambient_reply(window, cx) {
-                self.suppressed_ambient
-                    .insert((active_thread, ambient_suppression_key(&ambient.to)));
+            if let Some((active_thread, tab_key, ambient)) = self.raw_ambient_reply(window, cx) {
+                self.suppress_ambient(
+                    active_thread,
+                    ambient_suppression_key(&ambient.to),
+                    Some(tab_key),
+                );
             }
             self.hub
                 .update(cx, |hub, cx| hub.set_reply_to(&of, None, cx));
@@ -656,10 +706,8 @@ impl Shell {
         }
         if self.composer.is_focused(window, cx)
             && self.hub.read(cx).drafts().artifact_origin(&of).is_none()
-            && let Some((thread, reply)) = self.raw_ambient_reply(window, cx)
-            && self
-                .suppressed_ambient
-                .insert((thread, ambient_suppression_key(&reply.to)))
+            && let Some((thread, tab_key, reply)) = self.raw_ambient_reply(window, cx)
+            && self.suppress_ambient(thread, ambient_suppression_key(&reply.to), Some(tab_key))
         {
             cx.notify();
             return true;

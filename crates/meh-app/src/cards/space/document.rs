@@ -10,12 +10,15 @@ use crate::{
     ui::{self, Weight},
     ui_inspector,
 };
-use gpui_kit::component::{
-    input::{InputEvent, Textarea, TextareaState},
-    text::TextViewState,
+use gpui_kit::{
+    base::{ElementExt as _, SelectableText, TextSelectionHandle},
+    component::{
+        input::{InputEvent, Textarea, TextareaState},
+        text::TextViewState,
+    },
+    prelude::FluentBuilder as _,
+    *,
 };
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::*;
 use meh_client::{
     actions::{Act, NotDone},
     query::{Fresh, LiveQuery, Shows},
@@ -32,6 +35,7 @@ use meh_proto::id::{SpaceId, ThreadId};
 
 const SAVE_FIRST: &str = "Save to see your changes here.";
 const CHANGED_MEANWHILE: &str = "It changed since you began.";
+const SHOWING_THEIRS: &str = "Their version. Your draft is still kept.";
 
 pub(super) fn query_note(is: Fresh) -> Option<String> {
     match is {
@@ -99,23 +103,33 @@ pub(super) struct DocumentView {
     edited: Option<Edited>,
     in_field: String,
     in_field_hash: Option<String>,
-    is_saving: bool,
+    saving: Option<Edited>,
     editing: bool,
     wants_focus: bool,
     shows_preview: bool,
+    inspecting_theirs: bool,
     parsed: Option<ParsedMarkdown>,
+    theirs_selection: Option<(String, TextSelectionHandle, Subscription)>,
     trouble: Option<String>,
     scroll: ScrollHandle,
+    theirs_scroll: ScrollHandle,
 }
 
 impl EventEmitter<CardEvent> for DocumentView {}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum OpenMode {
+    View,
+    Edit,
+    Preview,
+}
 
 impl DocumentView {
     pub(super) fn new(
         is: Document,
         thread: ThreadId,
         space: SpaceId,
-        edit: bool,
+        mode: OpenMode,
         hub: Entity<AppState>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -136,7 +150,9 @@ impl DocumentView {
         cx.observe(&hub, |_, _, cx| cx.notify()).detach();
         let draft = hub.read(cx).board.drafts().text(&is.draft(thread));
         let edited = Edited::read(draft);
+        let edit = mode == OpenMode::Edit;
         let editing = edit || edited.is_some();
+        let shows_preview = is == Document::Brief && mode == OpenMode::Preview;
         Self {
             is,
             thread,
@@ -149,25 +165,52 @@ impl DocumentView {
             edited,
             in_field: String::new(),
             in_field_hash: None,
-            is_saving: false,
+            saving: None,
             editing,
             wants_focus: edit,
-            shows_preview: false,
+            shows_preview,
+            inspecting_theirs: false,
             parsed: None,
+            theirs_selection: None,
             trouble: None,
             scroll: ScrollHandle::new(),
+            theirs_scroll: ScrollHandle::new(),
         }
     }
 
+    fn is_saving(&self) -> bool {
+        self.saving.is_some()
+    }
+
     pub(super) fn file_name(&self) -> &'static str {
-        match self.is {
-            Document::Brief => "BRIEF.md",
-            Document::Memory => MEMORY_FILE,
+        match (self.is, self.shows_preview) {
+            (Document::Brief, true) => "AGENTS.md",
+            (Document::Brief, false) => "BRIEF.md",
+            (Document::Memory, _) => MEMORY_FILE,
         }
     }
 
     pub(super) fn has_content(&self) -> bool {
-        self.stands.saved().is_some()
+        let Some(saved) = self.stands.saved() else {
+            return false;
+        };
+        let source = match self.shows_preview {
+            true => &saved.preview,
+            false => &saved.text,
+        };
+        !source.trim().is_empty()
+    }
+
+    pub(super) fn set_preview(&mut self, preview: bool, cx: &mut Context<Self>) {
+        if self.is != Document::Brief {
+            return;
+        }
+        self.shows_preview = preview;
+        if preview {
+            self.inspecting_theirs = false;
+        }
+        self.sync_markdown(cx);
+        cx.notify();
     }
 
     pub(super) fn set_editing(&mut self, edit: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -176,6 +219,7 @@ impl DocumentView {
         } else if self.edited.is_none() {
             self.editing = false;
             self.shows_preview = false;
+            self.inspecting_theirs = false;
             self.wants_focus = false;
             cx.notify();
         }
@@ -184,6 +228,7 @@ impl DocumentView {
     fn start_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editing = true;
         self.shows_preview = false;
+        self.inspecting_theirs = false;
         self.trouble = None;
         if self.stands.can_edit() {
             self.wants_focus = false;
@@ -195,9 +240,10 @@ impl DocumentView {
     }
 
     fn cancel_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_saving {
+        if self.is_saving() {
             return;
         }
+        self.inspecting_theirs = false;
         self.trouble = None;
         if self.edited.is_some() {
             self.follows_draft(None, cx);
@@ -349,8 +395,17 @@ impl DocumentView {
             }
             self.in_field_hash = Some(hash.clone());
         }
+        if !self.is_behind() {
+            self.inspecting_theirs = false;
+            self.theirs_selection = None;
+        }
         self.sync_markdown(cx);
-        if self.wants_focus && self.editing && !self.shows_preview && self.stands.can_edit() {
+        if self.wants_focus
+            && self.editing
+            && !self.shows_preview
+            && !self.inspecting_theirs
+            && self.stands.can_edit()
+        {
             self.wants_focus = false;
             self.field.update(cx, |field, cx| field.focus(window, cx));
         }
@@ -368,7 +423,7 @@ impl DocumentView {
                 .clone()
                 .unwrap_or_else(|| saved.hash.clone()),
         };
-        let is_as_saved = text == saved.text;
+        let is_as_saved = self.saving.is_none() && text == saved.text;
         self.in_field.clone_from(&text);
         self.trouble = None;
         let edited = (!is_as_saved).then_some(Edited { base_hash, text });
@@ -402,6 +457,8 @@ impl DocumentView {
         let Some(hash) = self.stands.saved().map(|saved| saved.hash.clone()) else {
             return;
         };
+        self.inspecting_theirs = false;
+        self.theirs_selection = None;
         if let Some(edited) = self.edited.clone() {
             self.trouble = None;
             let edited = Edited {
@@ -410,6 +467,39 @@ impl DocumentView {
             };
             self.replaces_draft(edited, cx);
         }
+    }
+
+    fn inspect_theirs(&mut self, cx: &mut Context<Self>) {
+        if !self.is_behind() {
+            return;
+        }
+        self.inspecting_theirs = true;
+        self.theirs_scroll.set_offset(point(px(0.), px(0.)));
+        cx.notify();
+    }
+
+    fn back_to_yours(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.inspecting_theirs = false;
+        self.theirs_selection = None;
+        if self.stands.can_edit() {
+            self.field.update(cx, |field, cx| field.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    fn take_theirs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.inspecting_theirs = false;
+        self.theirs_selection = None;
+        self.trouble = None;
+        self.follows_draft(None, cx);
+        if let Some(saved) = self.stands.saved() {
+            self.in_field = saved.text.clone();
+            self.in_field_hash = Some(saved.hash.clone());
+            let text = saved.text.clone();
+            self.field
+                .update(cx, |field, cx| field.set_value(text, window, cx));
+        }
+        cx.notify();
     }
 
     fn why_not_saved(&self) -> Option<&'static str> {
@@ -430,7 +520,7 @@ impl DocumentView {
 
     fn can_save(&self) -> bool {
         let is_open = matches!(self.stands, Stands::Editable { is_held: false, .. });
-        is_open && self.edited.is_some() && !self.is_saving && !self.is_behind()
+        is_open && self.edited.is_some() && !self.is_saving() && !self.is_behind()
     }
 
     fn saves(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -482,8 +572,9 @@ impl DocumentView {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        (self.is_saving, self.trouble) = (true, None);
         let sent = self.edited.clone();
+        self.saving = sent.clone();
+        self.trouble = None;
         let doing = self.hub.update(cx, |hub, cx| hub.does(act, cx));
         cx.spawn_in(window, async move |view, cx| {
             let ended = doing.ended().await;
@@ -503,10 +594,12 @@ impl DocumentView {
         ended: Option<Result<Saved, NotDone>>,
         cx: &mut Context<Self>,
     ) {
-        self.is_saving = false;
+        self.saving = None;
         match ended {
             Some(Ok(saved)) => {
-                let since = self.edited.clone().filter(|now| Some(now) != sent.as_ref());
+                let since = self.edited.clone().filter(|now| {
+                    sent.as_ref().is_none_or(|sent| now.text != sent.text) && now.text != saved.text
+                });
                 let since = since.map(|now| Edited {
                     base_hash: saved.hash.clone(),
                     ..now
@@ -523,13 +616,28 @@ impl DocumentView {
                 self.sync_markdown(cx);
             }
             Some(Err(why)) => {
+                if self.edited.as_ref().is_some_and(|edited| {
+                    self.stands.saved().is_some_and(|saved| {
+                        edited.text == saved.text && !edited.is_behind(&saved.hash)
+                    })
+                }) {
+                    self.follows_draft(None, cx);
+                }
                 if why.code == Some(ErrorCode::MovedOn) {
                     self.asks_again();
                 } else {
                     self.trouble = Some(why.words());
                 }
             }
-            None => {}
+            None => {
+                if self.edited.as_ref().is_some_and(|edited| {
+                    self.stands.saved().is_some_and(|saved| {
+                        edited.text == saved.text && !edited.is_behind(&saved.hash)
+                    })
+                }) {
+                    self.follows_draft(None, cx);
+                }
+            }
         }
         cx.notify();
     }
@@ -540,6 +648,10 @@ impl DocumentView {
                 segment(id, words, self.shows_preview == is_preview, cx).on_click(cx.listener(
                     move |view, _, _, cx| {
                         view.shows_preview = is_preview;
+                        if is_preview {
+                            view.inspecting_theirs = false;
+                        }
+                        view.sync_markdown(cx);
                         cx.notify();
                     },
                 ))
@@ -580,12 +692,13 @@ impl DocumentView {
             Some(edit.into_any_element())
         } else if self.edited.is_some() {
             let can_save = self.can_save();
+            let is_saving = self.is_saving();
             let cancel = ui::button("cancel-document", "Cancel", Weight::Quiet, cx)
-                .when(self.is_saving, |button| button.opacity(0.5))
+                .when(is_saving, |button| button.opacity(0.5))
                 .on_click(cx.listener(|view, _, window, cx| view.cancel_editing(window, cx)));
             let save = ui::button("save-document", "Save", Weight::Main, cx)
                 .children(ui_inspector::off(!can_save))
-                .children(ui::working(self.is_saving, Weight::Main, cx))
+                .children(ui::working(is_saving, Weight::Main, cx))
                 .when(!can_save, |button| button.opacity(0.5))
                 .on_click(cx.listener(|view, _, window, cx| view.saves(window, cx)));
             Some(
@@ -619,9 +732,25 @@ impl DocumentView {
     }
 
     fn render_behind(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        (self.is_behind() && self.editing && !self.shows_preview && !self.is_saving).then(|| {
-            let theirs = ui::button("take-theirs", "Show theirs", Weight::Plain, cx)
-                .on_click(cx.listener(|view, _, _, cx| view.follows_draft(None, cx)));
+        (self.is_behind() && self.editing && !self.shows_preview && !self.is_saving()).then(|| {
+            if self.inspecting_theirs {
+                let back = ui::button("back-to-yours", "Back to yours", Weight::Plain, cx)
+                    .on_click(cx.listener(|view, _, window, cx| view.back_to_yours(window, cx)));
+                let replace = ui::button("replace-yours", "Replace yours", Weight::Plain, cx)
+                    .on_click(cx.listener(|view, _, window, cx| view.take_theirs(window, cx)));
+                return div()
+                    .flex()
+                    .flex_none()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().flex_1().child(SHOWING_THEIRS))
+                    .child(back)
+                    .child(replace)
+                    .into_any_element();
+            }
+            let theirs = ui::button("show-theirs", "Show theirs", Weight::Plain, cx)
+                .on_click(cx.listener(|view, _, _, cx| view.inspect_theirs(cx)));
             let mine = ui::button("keep-mine", "Keep yours", Weight::Plain, cx)
                 .on_click(cx.listener(|view, _, _, cx| view.keeps_mine(cx)));
             div()
@@ -635,6 +764,46 @@ impl DocumentView {
                 .child(mine)
                 .into_any_element()
         })
+    }
+
+    fn render_theirs(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(saved) = self.stands.saved() else {
+            return ui::quiet("Their version is empty.", cx).into_any_element();
+        };
+        if saved.text.trim().is_empty() {
+            self.theirs_selection = None;
+            return ui::quiet("Their version is empty.", cx).into_any_element();
+        }
+        let key = format!("{}:{}", saved.hash, saved.text.len());
+        let is_same = self
+            .theirs_selection
+            .as_ref()
+            .is_some_and(|(cached, ..)| *cached == key);
+        if !is_same {
+            let handle = TextSelectionHandle::new(saved.text.clone(), cx);
+            let refresh = handle.refresh_window_on_change(window, cx);
+            self.theirs_selection = Some((key, handle, refresh));
+        }
+        let handle = self.theirs_selection.as_ref().unwrap().1.clone();
+        let text = saved.text.clone();
+        let look = look(cx);
+        let body = div()
+            .w_full()
+            .p(px(12.))
+            .rounded(px(8.))
+            .bg(look.raise)
+            .text_size(ui::CONTROL)
+            .line_height(relative(1.5))
+            .text_color(look.text)
+            .child(SelectableText::with_handle(
+                "document-theirs-text",
+                handle,
+                text,
+            ))
+            .contain_text_selection("document-theirs-sel");
+        ui::vertical_scroll("document-theirs", &self.theirs_scroll, body)
+            .flex_1()
+            .into_any_element()
     }
 
     fn render_markdown(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -748,6 +917,7 @@ impl DocumentView {
             Stands::Loading { is_slow } => is_slow.then(|| ui::busy("Loading", cx)),
             Stands::Not { why } => Some(ui::quiet(why.clone(), cx).into_any_element()),
             _ if self.shows_markdown() => Some(self.render_markdown(cx)),
+            _ if self.inspecting_theirs && self.is_behind() => Some(self.render_theirs(window, cx)),
             _ => Some(self.render_field()),
         };
         let trouble = self.trouble.as_deref().map(|why| ui::trouble_line(why, cx));
@@ -852,7 +1022,8 @@ mod tests {
             let view = window.update(cx, |_, window, cx| {
                 cx.new(|cx| {
                     let is = Document::Brief;
-                    let mut view = DocumentView::new(is, thread, space, true, hub, window, cx);
+                    let mut view =
+                        DocumentView::new(is, thread, space, OpenMode::Edit, hub, window, cx);
                     view.shown(cx);
                     view
                 })
@@ -895,7 +1066,7 @@ mod tests {
             view.saves(window, cx);
         });
         its.waits("it's saved", cx, |view, _| {
-            view.edited.is_none() && !view.is_saving
+            view.edited.is_none() && !view.is_saving()
         })
         .await;
         its.does(cx, |view, _, cx| {
@@ -908,7 +1079,8 @@ mod tests {
         its.does(cx, |view, window, cx| view.saves(window, cx));
         its.types("Mine, and more", cx);
         other.types("Typed next to it", cx);
-        its.waits("it's saved", cx, |view, _| !view.is_saving).await;
+        its.waits("it's saved", cx, |view, _| !view.is_saving())
+            .await;
         its.does(cx, |view, _, cx| {
             assert_eq!(Its::text(view, cx), "Mine, and more");
             let drafts = view.hub.read(cx).board.drafts();
@@ -923,7 +1095,7 @@ mod tests {
                         Document::Brief,
                         thread,
                         space,
-                        true,
+                        OpenMode::Edit,
                         hub.clone(),
                         window,
                         cx,
@@ -1005,8 +1177,9 @@ mod tests {
                 let view = window
                     .update(cx, |_, window, cx| {
                         cx.new(|cx| {
+                            let mode = if edit { OpenMode::Edit } else { OpenMode::View };
                             let mut view =
-                                DocumentView::new(is, thread, space, edit, hub, window, cx);
+                                DocumentView::new(is, thread, space, mode, hub, window, cx);
                             view.shown(cx);
                             view
                         })
@@ -1053,7 +1226,7 @@ mod tests {
         mem.types("# Updated\n\n- Fresh note", cx);
         mem.does(cx, |view, window, cx| view.saves(window, cx));
         mem.waits("memory saved", cx, |view, _| {
-            !view.is_saving && view.edited.is_none()
+            !view.is_saving() && view.edited.is_none()
         })
         .await;
         mem.does(cx, |view, _, _| {
@@ -1091,6 +1264,130 @@ mod tests {
             assert!(view.shows_markdown());
             assert!(view.parsed.is_some());
             assert!(view.status_note().is_some());
+        });
+    }
+
+    #[test]
+    fn save_undo_race_safe_show_theirs_and_preview_attribution() {
+        let name = "cards::space::document::tests::save_undo_race_safe_show_theirs_and_preview_attribution";
+        runs_in_a_window(name, Scenario::Spaces, async |shell, window, cx| {
+            let hub = cx.update(|cx| shell.read(cx).hub.clone());
+            let (space, thread) = cx.update(|cx| {
+                let spaces = &hub.read(cx).index.spaces;
+                let home = spaces.iter().find(|(_, its)| its.name == "Home").unwrap();
+                (*home.0, home.1.thread_id)
+            });
+            let view = window
+                .update(cx, |_, window, cx| {
+                    cx.new(|cx| {
+                        let mut view = DocumentView::new(
+                            Document::Brief,
+                            thread,
+                            space,
+                            OpenMode::Edit,
+                            hub.clone(),
+                            window,
+                            cx,
+                        );
+                        view.shown(cx);
+                        view
+                    })
+                })
+                .unwrap();
+            let its = Its { view, window };
+            its.waits("brief ready", cx, |view, _| view.stands.can_edit())
+                .await;
+
+            let original = its.does(cx, |view, _, cx| Its::text(view, cx));
+            its.types("Draft B", cx);
+            its.does(cx, |view, window, cx| {
+                view.saves(window, cx);
+                assert!(view.is_saving());
+            });
+            its.types(&original, cx);
+            its.does(cx, |view, _, _| {
+                assert_eq!(
+                    view.edited.as_ref().map(|e| e.text.as_str()),
+                    Some(original.as_str()),
+                    "undoing back to pre-save text during an in-flight save must not clear self.edited"
+                );
+            });
+            its.waits("save B completes", cx, |view, _| !view.is_saving())
+                .await;
+            its.does(cx, |view, _, cx| {
+                assert!(
+                    view.editing,
+                    "undo during in-flight save must remain in editing mode"
+                );
+                assert_eq!(
+                    Its::text(view, cx),
+                    original,
+                    "completing save B must not overwrite the user's undo back to A"
+                );
+                assert_eq!(
+                    view.edited.as_ref().map(|e| e.text.as_str()),
+                    Some(original.as_str())
+                );
+                assert_eq!(
+                    view.edited.as_ref().map(|e| e.base_hash.as_str()),
+                    view.stands.saved().map(|s| s.hash.as_str())
+                );
+            });
+
+            let saved_hash = its.does(cx, |view, _, _| view.stands.saved().unwrap().hash.clone());
+            its.types("My careful local draft", cx);
+            let puts = PutSpaceBrief {
+                space,
+                text: "Remote update".to_owned(),
+                expected_hash: saved_hash,
+            };
+            cx.update(|cx| hub.update(cx, |hub, cx| drop(hub.does(puts, cx))));
+            its.waits("conflict arrives", cx, |view, _| view.is_behind())
+                .await;
+            its.does(cx, |view, _, cx| {
+                view.inspect_theirs(cx);
+                assert!(view.inspecting_theirs);
+                assert_eq!(
+                    view.edited.as_ref().map(|e| e.text.as_str()),
+                    Some("My careful local draft"),
+                    "clicking Show theirs must keep the local draft intact"
+                );
+                assert_eq!(Its::text(view, cx), "My careful local draft");
+            });
+            its.does(cx, |view, window, cx| {
+                view.back_to_yours(window, cx);
+                assert!(!view.inspecting_theirs);
+                assert_eq!(
+                    view.edited.as_ref().map(|e| e.text.as_str()),
+                    Some("My careful local draft")
+                );
+            });
+            its.does(cx, |view, window, cx| {
+                view.inspect_theirs(cx);
+                view.take_theirs(window, cx);
+                assert!(!view.inspecting_theirs);
+                assert!(view.edited.is_none());
+                assert_eq!(Its::text(view, cx), "Remote update");
+            });
+
+            its.does(cx, |view, _, cx| {
+                assert_eq!(view.file_name(), "BRIEF.md");
+                assert!(view.has_content());
+                view.set_preview(true, cx);
+                assert_eq!(
+                    view.file_name(),
+                    "AGENTS.md",
+                    "generated AGENTS.md preview must not be attributed to BRIEF.md"
+                );
+                view.set_preview(false, cx);
+                if let Stands::Editable { saved, .. } = &mut view.stands {
+                    saved.text = "   \n".to_owned();
+                }
+                assert!(
+                    !view.has_content(),
+                    "empty or whitespace-only saved documents must not qualify for ambient context"
+                );
+            });
         });
     }
 }

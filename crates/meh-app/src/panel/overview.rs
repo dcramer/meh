@@ -53,6 +53,7 @@ enum SpaceDocumentPreview {
 struct SpaceDocumentCard {
     panel: SpacePanel,
     preview: SpaceDocumentPreview,
+    note: Option<String>,
     can_edit: bool,
     has_draft: bool,
 }
@@ -336,18 +337,21 @@ impl Shell {
                 (SpaceDocumentPreview::Empty, true)
             }
         };
-        let (memory_preview, memory_can_edit) = match memory_now {
+        let (memory_preview, memory_note, memory_can_edit) = match memory_now {
             Some(Memory::Live { memory, .. }) => match sync_preview(
                 &mut self.side.space_memory_preview,
                 &memory.content_hash,
                 &memory.text,
                 cx,
             ) {
-                Some((view, truncated)) => {
-                    (SpaceDocumentPreview::Markdown { view, truncated }, true)
-                }
+                Some((view, truncated)) => (
+                    SpaceDocumentPreview::Markdown { view, truncated },
+                    None,
+                    true,
+                ),
                 None => (
                     SpaceDocumentPreview::Message("Nothing in MEMORY.md yet.".to_owned()),
+                    None,
                     true,
                 ),
             },
@@ -357,28 +361,35 @@ impl Shell {
                 &memory.text,
                 cx,
             ) {
-                Some((view, truncated)) => {
-                    (SpaceDocumentPreview::Markdown { view, truncated }, false)
-                }
-                None => (SpaceDocumentPreview::Message(says), false),
+                Some((view, truncated)) => (
+                    SpaceDocumentPreview::Markdown { view, truncated },
+                    (!says.is_empty()).then_some(says),
+                    false,
+                ),
+                None => (SpaceDocumentPreview::Message(says), None, false),
             },
             Some(Memory::Unknown { why } | Memory::Not { why }) => {
                 self.side.space_memory_preview = None;
-                (SpaceDocumentPreview::Message(why), false)
+                (SpaceDocumentPreview::Message(why), None, false)
             }
             Some(Memory::NotYet { is_slow: true }) => {
                 self.side.space_memory_preview = None;
-                (SpaceDocumentPreview::Message("Loading…".to_owned()), false)
+                (
+                    SpaceDocumentPreview::Message("Loading…".to_owned()),
+                    None,
+                    false,
+                )
             }
             _ => {
                 self.side.space_memory_preview = None;
-                (SpaceDocumentPreview::Empty, false)
+                (SpaceDocumentPreview::Empty, None, false)
             }
         };
         let brief = self.render_space_document_card(
             SpaceDocumentCard {
                 panel: SpacePanel::Brief,
                 preview: brief_preview,
+                note: None,
                 can_edit: brief_can_edit,
                 has_draft: brief_draft,
             },
@@ -389,6 +400,7 @@ impl Shell {
             SpaceDocumentCard {
                 panel: SpacePanel::Memory,
                 preview: memory_preview,
+                note: memory_note,
                 can_edit: memory_can_edit,
                 has_draft: memory_draft,
             },
@@ -423,6 +435,7 @@ impl Shell {
         let SpaceDocumentCard {
             panel,
             preview,
+            note: status_note,
             can_edit,
             has_draft,
         } = card;
@@ -533,6 +546,16 @@ impl Shell {
             ),
             SpaceDocumentPreview::Empty => None,
         };
+        let status_note = status_note.map(|says| {
+            div()
+                .text_size(px(12.))
+                .line_height(px(16.))
+                .text_color(look.quiet)
+                .overflow_hidden()
+                .text_ellipsis()
+                .line_clamp(2)
+                .child(says)
+        });
         let drag = self.make_dragged_tab(tab, DragFrom::Overview, None, None, window, cx);
         div()
             .id(SharedString::from(format!("space-panel-{name}")))
@@ -549,6 +572,7 @@ impl Shell {
             .hover(move |style| style.bg(look.raise_2))
             .ring(look.focus)
             .child(head)
+            .children(status_note)
             .children(body)
             .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
                 let in_tab = event.modifiers().secondary(cx);
@@ -1018,16 +1042,8 @@ impl Shell {
                                 div()
                                     .truncate()
                                     .text_size(px(11.5))
-                                    .text_color(if summary.has_errors && !is_archived {
-                                        look.failed
-                                    } else {
-                                        look.quiet
-                                    })
-                                    .child(if summary.has_errors && !is_archived {
-                                        format!("Error · {subtitle}")
-                                    } else {
-                                        subtitle
-                                    }),
+                                    .text_color(look.quiet)
+                                    .child(subtitle),
                             ),
                     )
                     .children(pin_btn)

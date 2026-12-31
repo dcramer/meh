@@ -1023,10 +1023,8 @@ impl Shell {
         };
         if let Some(first) = newly_created.into_iter().max_by_key(|s| s.updated_at_ms)
             && self.at == At::Thread(thread)
-            && !self.is_on_main_tab()
-            && !self.is_narrow_workspace(window)
         {
-            self.open_split_tab(
+            self.open_auto_split_tab(
                 meh_client::tabs::Tab::artifact(&first),
                 meh_client::tabs::SplitOpen::Pinned,
                 window,
@@ -1650,9 +1648,16 @@ impl Shell {
             }
             hub.read(cx).index.state.icon_of_screens(by)
         };
+        let ambient_suppressed = in_tab
+            && self
+                .cards
+                .get(id)
+                .and_then(|card| card.ambient_reply(cx))
+                .is_some_and(|reply| self.is_ambient_suppressed(id.thread, &reply.to));
         let ctx = RenderCardCtx {
             width,
             in_tab,
+            ambient_suppressed,
             holes: &holes,
             spots: &spots,
             title: &title,
@@ -2197,10 +2202,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.at != At::Thread(thread)
-            || self.is_on_main_tab()
-            || self.is_narrow_workspace(window)
-        {
+        if self.at != At::Thread(thread) {
             return;
         }
         let Some(summary) = self.hub.read(cx).index.artifacts.get(&artifact).cloned() else {
@@ -2209,7 +2211,7 @@ impl Shell {
         if summary.archived_at_ms.is_some() {
             return;
         }
-        self.open_split_tab(
+        self.open_auto_split_tab(
             meh_client::tabs::Tab::artifact(&summary),
             meh_client::tabs::SplitOpen::Pinned,
             window,
@@ -2384,6 +2386,7 @@ impl Shell {
         let ctx = RenderCardCtx {
             width: f32::from(self.room.get()),
             in_tab: true,
+            ambient_suppressed: false,
             holes: &self.holes,
             spots: &self.spots,
             title: &title,
@@ -2452,6 +2455,7 @@ impl Shell {
         let ctx = RenderCardCtx {
             width: f32::from(self.room.get()),
             in_tab: true,
+            ambient_suppressed: false,
             holes: &self.holes,
             spots: &self.spots,
             title: &title,

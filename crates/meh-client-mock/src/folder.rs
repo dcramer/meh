@@ -235,7 +235,9 @@ fn answer(files: &[(&str, &str)], look: &Look) -> Option<Value> {
             let (path, line) = path
                 .split_once("#L")
                 .or_else(|| path.split_once(':'))
-                .map_or((path, None), |(path, number)| (path, number.parse().ok()));
+                .map_or((path, None), |(path, number)| {
+                    (path, number.split('-').next().and_then(|n| n.parse().ok()))
+                });
             let folder = format!("{path}/");
             files
                 .iter()
