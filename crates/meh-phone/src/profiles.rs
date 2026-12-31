@@ -621,7 +621,7 @@ mod tests {
         assert_eq!(all[0]["needs_you"], json!(true));
         assert_eq!(
             all[0]["aloud"],
-            json!("OpenRouter, Billed per use, No model is on")
+            json!("OpenRouter, Billed per use, No model selected")
         );
         assert_eq!(all[0]["env"], json!([]));
 

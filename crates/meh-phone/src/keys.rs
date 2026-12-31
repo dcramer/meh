@@ -226,7 +226,7 @@ mod tests {
         assert_eq!(keys.news(&board, true, 0), None);
         keys.looks_at(&board, Some(key));
         let said = keys.news(&board, true, 0).expect("its page");
-        assert_eq!(said["on"], "2 on");
+        assert_eq!(said["on"], "2 selected");
         assert_eq!(said["credit"], "Asking");
         assert_eq!(said["waits"], "Getting its models");
         assert_eq!(said["agents"][1]["is_on"], true);

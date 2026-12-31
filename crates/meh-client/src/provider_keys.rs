@@ -164,8 +164,8 @@ pub fn about_agent(index: &Index, its: &KeysAgent) -> Option<String> {
     let on = its.profile.filter(|_| its.is_on);
     let has_none = on.is_some_and(|id| needs_a_model(index, id).is_some());
     match (&its.only, has_none) {
-        (Some(only), true) => Some(format!("{only}. None on")),
-        (None, true) => Some("No models on".to_owned()),
+        (Some(only), true) => Some(format!("{only}. None selected")),
+        (None, true) => Some("No models selected".to_owned()),
         (only, false) => only.clone(),
     }
 }
@@ -381,7 +381,7 @@ fn family(its: &Family, on: &BTreeSet<String>, now_ms: u64) -> FamilyRow {
     let says = match count {
         _ if all_train => TRAINS.to_owned(),
         0 => String::new(),
-        count => format!("{count} on"),
+        count => format!("{count} selected"),
     };
     FamilyRow {
         name: its.name.clone(),
@@ -410,7 +410,7 @@ fn not_available(on: &BTreeSet<String>, listed: &KeysModels) -> Option<FamilyRow
     };
     (!gone.is_empty()).then(|| FamilyRow {
         name: "Not available".to_owned(),
-        says: format!("{} on", gone.len()),
+        says: format!("{} selected", gone.len()),
         ticked: Ticked::All,
         front: gone.iter().map(row).collect(),
         older: vec![],
@@ -443,8 +443,8 @@ impl Models {
 
 pub fn how_many_on(state: &State, key: KeyId) -> String {
     match state.keys.get(&key).map_or(0, |its| its.models.len()) {
-        on if on >= MOST_MODELS => format!("{on} of {MOST_MODELS} on"),
-        on => format!("{on} on"),
+        on if on >= MOST_MODELS => format!("{on} of {MOST_MODELS} selected"),
+        on => format!("{on} selected"),
     }
 }
 
@@ -453,7 +453,7 @@ pub fn how_many_listed_on(state: &State, key: KeyId, listed: &Shows<KeysModels>)
     let listed = listed.here().into_iter().flat_map(|its| &its.families);
     let mut all: Vec<_> = listed.flat_map(|family| &family.models).collect();
     all.retain(|its| on.is_some_and(|on| on.contains(&its.is.id)));
-    format!("{} on", all.len())
+    format!("{} selected", all.len())
 }
 
 pub fn cant_list(listed: &Shows<KeysModels>) -> bool {
@@ -490,7 +490,7 @@ pub fn no_model_is_on(state: &State, profile: ProfileId) -> String {
     let key = key.and_then(|key| state.keys.get(&key));
     match its.filter(|_| key.is_some_and(|key| !key.models.is_empty())) {
         Some(its) => format!("No model for {} is on", its.harness.name()),
-        None => "No model is on".to_owned(),
+        None => "No model selected".to_owned(),
     }
 }
 

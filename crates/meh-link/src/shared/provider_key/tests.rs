@@ -163,7 +163,7 @@ fn models_are_on_one_by_one_and_there_is_a_limit() {
     let many: Vec<_> = (0..MOST_MODELS).map(|n| format!("acme/{n}")).collect();
     let many: Vec<_> = many.iter().map(String::as_str).collect();
     let why = turn(&many, true).unwrap_err().to_string();
-    assert_eq!(why, "You can turn 100 models on at most.");
+    assert_eq!(why, "You can select at most 100 models.");
 }
 
 #[test]

@@ -206,7 +206,7 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
                 Panel {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         StateMark("needs_you")
-                        Text("No model is on", Modifier.weight(1f), style = Type.sans(Size.control, FontWeight.Medium), color = look.text)
+                        Text("No model selected", Modifier.weight(1f), style = Type.sans(Size.control, FontWeight.Medium), color = look.text)
                         if (gateway.manages) {
                             PlainButton("Choose models") { pickingModels = true }
                         }

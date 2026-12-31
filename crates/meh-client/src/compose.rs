@@ -1831,7 +1831,7 @@ mod tests {
             Some(claude),
             "the key shows, not a sign-in"
         );
-        assert_eq!(says(&bench), "No model is on");
+        assert_eq!(says(&bench), "No model selected");
 
         offers(&mut bench, other, vec![model("some")]);
         let its = bench.index.state.keys.get_mut(&key).unwrap();

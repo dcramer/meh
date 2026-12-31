@@ -82,7 +82,7 @@ struct ProfileScreen: View {
                                 HStack(spacing: 12) {
                                     StateMark(state: .needsYou)
                                     BesideOrBelow(spacing: 12) {
-                                        Text("No model is on")
+                                        Text("No model selected")
                                             .font(.sans(Size.control, .medium))
                                             .foregroundStyle(look.text)
                                     } second: {

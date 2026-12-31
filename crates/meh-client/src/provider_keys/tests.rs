@@ -183,16 +183,16 @@ fn a_family_is_ticked_as_a_whole_and_older_ones_only_by_themselves() {
 
     turn(&mut state, ["opus-1".to_owned()].into(), true);
     let one = seen(&state);
-    assert_eq!((&*one.says, one.ticked), ("1 on", Ticked::Some));
+    assert_eq!((&*one.says, one.ticked), ("1 selected", Ticked::Some));
     turn(&mut state, one.turns.0, one.turns.1);
     let all = seen(&state);
-    assert_eq!((&*all.says, all.ticked), ("3 on", Ticked::All));
+    assert_eq!((&*all.says, all.ticked), ("3 selected", Ticked::All));
     turn(&mut state, all.turns.0, all.turns.1);
     assert_eq!(seen(&state).ticked, Ticked::None);
 
     let gone = ["gone".to_owned(), "opus-2".to_owned()];
     turn(&mut state, gone.into(), true);
-    assert_eq!(how_many_on(&state, key), "2 on");
+    assert_eq!(how_many_on(&state, key), "2 selected");
     let found = models(&state, key, &listed, NOW);
     let found = found.found("opus 2");
     assert_eq!(found[0].name, "Opus 2");
@@ -261,7 +261,7 @@ fn an_agent_of_a_key_says_if_it_has_no_model_on() {
         let its = agents(&index.state, key).swap_remove(at);
         about_agent(index, &its)
     };
-    let none = "Its Claude models. None on";
+    let none = "Its Claude models. None selected";
     assert_eq!(says(&index, 0).as_deref(), Some(none));
     assert_eq!(says(&index, 1).as_deref(), Some("Its GPT models"), "off");
     assert!(no_agent_has_a_model(&index, key));
@@ -304,10 +304,10 @@ fn a_full_key_only_turns_models_off_also_ones_that_are_gone() {
     let [_, qwen, last] = &seen(&state)[..] else {
         panic!("the gone ones are apart")
     };
-    assert_eq!((&*last.name, &*last.says), ("Not available", "97 on"));
+    assert_eq!((&*last.name, &*last.says), ("Not available", "97 selected"));
     assert_eq!(qwen.turns.0.len(), 2, "as many as there is room for");
     turn(&mut state, qwen.turns.0.clone(), true);
-    assert_eq!(how_many_on(&state, key), "100 of 100 on");
+    assert_eq!(how_many_on(&state, key), "100 of 100 selected");
 
     let [opus, qwen, last] = &seen(&state)[..] else {
         panic!("they stay")
@@ -317,7 +317,7 @@ fn a_full_key_only_turns_models_off_also_ones_that_are_gone() {
     assert_eq!(opus.turns, (["opus-0".to_owned()].into(), false));
     assert_eq!((qwen.ticked, qwen.turns.1), (Ticked::Some, false));
     turn(&mut state, last.turns.0.clone(), last.turns.1);
-    assert_eq!(how_many_on(&state, key), "3 on");
+    assert_eq!(how_many_on(&state, key), "3 selected");
     assert_eq!(seen(&state).len(), 2);
 }
 

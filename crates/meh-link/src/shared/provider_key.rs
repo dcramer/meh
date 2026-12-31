@@ -295,7 +295,7 @@ impl State {
         }
         let all: BTreeSet<_> = now.union(models).cloned().collect();
         if all.len() > MOST_MODELS {
-            let why = format!("You can turn {MOST_MODELS} models on at most.");
+            let why = format!("You can select at most {MOST_MODELS} models.");
             return Err(CantSet::Refused(why));
         }
         *now = all;
