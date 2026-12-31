@@ -215,7 +215,7 @@ class Trail(initial: Place, drawer: Boolean) {
 
     private fun shows(next: PanelAt) {
         panel = next
-        val one = next.one?.takeUnless { it.str("panel") == "screen" || it.has("thing") }
+        val one = next.one?.takeUnless { it.str("panel") == "screen" || it.has("thing") || it.has("artifact") }
         looking = one?.let { Looking.of(thread.orEmpty(), it) }
     }
 
