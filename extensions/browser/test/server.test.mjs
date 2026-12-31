@@ -52,8 +52,9 @@ const from = (endpoint) => {
     await new Promise((done) => (socket.onopen = done));
     const answered = new Promise((done) => (socket.onmessage = done));
     socket.send(JSON.stringify({ id: 1, method, params }));
-    await answered;
+    const { data } = await answered;
     socket.close();
+    return JSON.parse(data).result;
   };
   const touch = async ({ id, y }) => {
     const at = { x: 30, y, button: "left", clickCount: 1 };
@@ -76,6 +77,16 @@ const pretendTools = (endpoint) => {
       return "dropped";
     },
     endpoint: () => endpoint,
+    identity: async ({ url }) => {
+      const { id } = JSON.parse(await ask(`new?${url}`, "PUT"));
+      const expression = `new Promise((done) => document.readyState === "complete" ? done() : addEventListener("load", done)).then(async () => {
+        const permission = await Notification.requestPermission();
+        print();
+        return JSON.stringify({ url: location.href, userAgent: navigator.userAgent, webdriver: navigator.webdriver, permission });
+      })`;
+      const { result } = await sends(id, "Runtime.evaluate", { expression, awaitPromise: true, userGesture: true });
+      return result.value;
+    },
     fill: async ({ id }) => {
       const expression = `document.querySelector("textarea").dispatchEvent(new Event("input", { bubbles: true }))`;
       await sends(id, "Runtime.evaluate", { expression });
@@ -514,15 +525,16 @@ const tests = ({ name, path }) => {
   });
 };
 
-const startsWith = async (it, { name, path }, withGpu) => {
+const startsWith = async (it, { name, path }, withGpu, xvfb) => {
   const folder = mkdtempSync(join(tmpdir(), "meh-browser-"));
   const [log, chrome] = [join(folder, "starts"), join(folder, "chrome")];
   const script = `#!/bin/sh\necho "$$ $*" >> "${log}"\ncase "$*" in *--use-angle*) ${withGpu};; esac\nexec "$REAL_CHROME" "$@"\n`;
   writeFileSync(chrome, script, { mode: 0o755 });
+  if (xvfb) writeFileSync(join(folder, "Xvfb"), `#!/bin/sh\n${xvfb}\n`, { mode: 0o755 });
   const listening = createServer((socket) => socket.resume());
   await new Promise((done) => listening.listen(join(folder, "screen"), done));
   const server = spawn(process.execPath, [join(import.meta.dirname, "..", "server.mjs"), "video_stream.mjs", process.execPath, import.meta.filename, "tools"], {
-    env: { ...process.env, REAL_CHROME: path, NODE_TEST_CONTEXT: "", PLUGIN_DATA: folder, MEH_SCREEN: join(folder, "screen"), MEH_PROGRAMS: JSON.stringify({ [name]: chrome }) },
+    env: { ...process.env, REAL_CHROME: path, NODE_TEST_CONTEXT: "", PLUGIN_DATA: folder, MEH_SCREEN: join(folder, "screen"), MEH_PROGRAMS: JSON.stringify({ [name]: chrome }), ...(xvfb && { PATH: `${folder}${delimiter}${process.env.PATH}` }) },
     stdio: ["pipe", "pipe", "inherit"],
   });
   const isOver = new Promise((done) => server.once("exit", done));
@@ -536,9 +548,9 @@ const startsWith = async (it, { name, path }, withGpu) => {
     rmSync(folder, { recursive: true, force: true, maxRetries: 10 });
   });
   const answers = createInterface({ input: server.stdout });
-  const call = async (name) => {
+  const call = async (name, its = {}) => {
     const answered = new Promise((done) => answers.once("line", done));
-    server.stdin.write(`${JSON.stringify({ id: 1, method: "tools/call", params: { name, arguments: {} } })}\n`);
+    server.stdin.write(`${JSON.stringify({ id: 1, method: "tools/call", params: { name, arguments: its } })}\n`);
     return JSON.parse(await answered).result.content[0].text;
   };
   const starts = () => {
@@ -578,6 +590,29 @@ const testsGpu = (browser) => {
     process.kill(running(), "SIGKILL");
     await comes(async () => (await call("endpoint")) && starts().length, { is: (count) => count > 1 });
     assert.deepEqual(starts().map(({ usesGpu }) => usesGpu), [true, false]);
+  });
+
+  const hasDisplay = !spawnSync("Xvfb", ["-help"]).error;
+  const identity = async (it, xvfb) => {
+    const site = createSite((_, answer) => answer.setHeader("content-type", "text/html").end("<title>ready</title>"));
+    await new Promise((done) => site.listen(0, "127.0.0.1", done));
+    it.after(() => site.close());
+    const { call } = await startsWith(it, browser, ":", xvfb);
+    const url = `http://127.0.0.1:${site.address().port}/`;
+    const seen = JSON.parse(await call("identity", { url }));
+    assert.equal(seen.url, url);
+    return seen;
+  };
+
+  test("a page sees a normal Chrome, and no prompt holds it up", { skip: !hasDisplay && "needs Xvfb" }, async (it) => {
+    const { userAgent, webdriver, permission } = await identity(it);
+    assert.doesNotMatch(userAgent, /Headless/);
+    assert.equal(webdriver, false);
+    assert.equal(permission, "denied");
+  });
+
+  test("when the hidden display doesn't start, the browser runs without it", async (it) => {
+    assert.match((await identity(it, "exit 1")).userAgent, /Headless/);
   });
 
   test("ending it while Chrome starts leaves no Chrome", async (it) => {

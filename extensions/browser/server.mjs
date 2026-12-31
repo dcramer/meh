@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -9,6 +9,8 @@ const IDLE_MS = 10 * 60 * 1000;
 const STARTS_WITHIN_MS = 20_000;
 const GPU_ANSWERS_WITHIN_MS = 5_000;
 const GPU_FLAGS = ["--enable-features=Vulkan", "--use-angle=gl-egl"];
+const DISPLAY_STARTS_WITHIN_MS = 5_000;
+const DISPLAY_SIZE = "1920x1080x24";
 const CLOSES_WITHIN_MS = 2_000;
 const FRAMES_ANSWER_WITHIN_MS = 300;
 const POINTS_WITHIN_MS = 1500;
@@ -663,7 +665,9 @@ const goesOn = (link, page) => {
 };
 
 let usesGpu = process.platform === "linux";
+let usesDisplay = process.platform === "linux";
 let launching;
+let display;
 let isEnding = false;
 
 const kill = (its) =>
@@ -698,14 +702,53 @@ const launchWithGpu = async () => {
   await kill(its);
 };
 
+const startDisplay = async () => {
+  const args = ["-displayfd", "3", "-screen", "0", DISPLAY_SIZE, "-nolisten", "tcp"];
+  const its = spawn("Xvfb", args, { stdio: ["ignore", "ignore", "ignore", "pipe"] });
+  display = its;
+  const number = new Promise((done, failed) => {
+    let said = "";
+    its.stdio[3].setEncoding("utf8").on("data", (more) => {
+      said += more;
+      if (said.endsWith("\n")) done(said.trim());
+    });
+    its.once("error", failed);
+    its.once("exit", () => failed(new Error("The display closed.")));
+  });
+  const name = await within(DISPLAY_STARTS_WITHIN_MS, number);
+  if (name) return { its, name: `:${name}` };
+  usesDisplay = false;
+  await kill(its);
+};
+
 const launch = async (flags) => {
+  const hidden = usesDisplay && !isEnding ? await startDisplay() : undefined;
+  try {
+    return await launchChrome(flags, hidden);
+  } catch (error) {
+    if (hidden) await kill(hidden.its);
+    throw error;
+  }
+};
+
+const disablePrinting = (profile) => {
+  const folder = join(profile, "Default");
+  const file = join(folder, "Preferences");
+  mkdirSync(folder, { recursive: true });
+  const preferences = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+  if (preferences.printing?.enabled === false) return;
+  writeFileSync(file, JSON.stringify({ ...preferences, printing: { ...preferences.printing, enabled: false } }));
+};
+
+const launchChrome = async (flags, hidden) => {
   if (isEnding) throw new Error("The browser is closing.");
   const profile = join(data, "profile");
   mkdirSync(profile, { recursive: true });
+  if (hidden) disablePrinting(profile);
   const its = spawn(
     CHROME,
     [
-      "--headless=new",
+      ...(hidden ? ["--ozone-platform=x11", "--deny-permission-prompts"] : ["--headless=new"]),
       `--remote-debugging-port=${port}`,
       `--user-data-dir=${profile}`,
       `--window-size=${SIZE.width},${SIZE.height}`,
@@ -716,7 +759,7 @@ const launch = async (flags) => {
       ...flags,
       BLANK,
     ],
-    { stdio: ["ignore", "ignore", "pipe"] },
+    { stdio: ["ignore", "ignore", "pipe"], env: hidden ? { ...process.env, DISPLAY: hidden.name } : process.env },
   );
   launching = its;
   let said = "";
@@ -728,6 +771,7 @@ const launch = async (flags) => {
   });
   its.once("exit", (_, signal) => {
     isOver = true;
+    hidden?.its.kill();
     if (signal && signal !== "SIGTERM") usesGpu = false;
     if (chrome?.its !== its) return;
     chrome = undefined;
@@ -751,9 +795,19 @@ const launch = async (flags) => {
   throw new Error(`The browser didn't start. ${said.trim()}`);
 };
 
+const launchWithoutGpu = async () => {
+  try {
+    return await launch([]);
+  } catch (error) {
+    if (!usesDisplay || isEnding) throw error;
+    usesDisplay = false;
+    return launch([]);
+  }
+};
+
 const start = async () => {
   if (!CHROME) throw new Error("This device has no Chrome any more.");
-  const { its, link } = (usesGpu && (await launchWithGpu())) || (await launch([]));
+  const { its, link } = (usesGpu && (await launchWithGpu())) || (await launchWithoutGpu());
   link.hears = hears(link);
   await link.ask("Target.setDiscoverTargets", { discover: true });
   canFilm(link).then((films) => {
@@ -962,6 +1016,7 @@ const end = async () => {
   tools.kill();
   await closeChrome();
   if (launching) await kill(launching);
+  if (display) await kill(display);
   process.exit();
 };
 tools.once("error", (error) => {

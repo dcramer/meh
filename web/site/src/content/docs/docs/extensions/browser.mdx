@@ -1,6 +1,6 @@
 ---
 title: Browser
-description: A headless browser agents drive while you watch and click.
+description: A browser agents drive while you watch and click.
 plate: telescope
 ---
 
@@ -15,12 +15,13 @@ A worker needs Chrome, Edge, Brave, or Chromium already installed. On first use,
 [Playwright MCP](https://github.com/microsoft/playwright-mcp) using meh's own Node and runs it alongside
 [meh's browser helper](https://github.com/dcramer/meh/tree/main/extensions/browser).
 
-The headless browser runs on the thread's worker next to your dev server, such as `localhost:3000`, with Chrome's own sandbox kept
+The browser runs on the thread's worker next to your dev server, such as `localhost:3000`, with Chrome's own sandbox kept
 on, and streams video to desktop and mobile clients while someone is watching.
 
 ## One for each thread
 
-The first time an agent opens a page, meh starts a dedicated headless browser with an empty profile. None of your personal
+The first time an agent opens a page, meh starts a dedicated browser with an empty profile. It never opens a
+window on your screen: on Linux with `Xvfb` installed it's an ordinary Chrome on a hidden display, and elsewhere it's headless. None of your personal
 cookies, history, or passwords are present.
 
 If the browser goes unused for 10 minutes with nobody watching and no tool call running, it closes to free memory while keeping
