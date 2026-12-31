@@ -547,6 +547,7 @@ impl Mock {
                     below: vec![],
                     by_profile,
                     time: vec![],
+                    ..ThreadUsed::default()
                 })
             }
             GetKeysModels::NAME => reply(&keys::listed(now_ms())),

@@ -22,7 +22,10 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     path::Path,
     str::FromStr,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 pub use activity::{BLOCKED, FACTS, Knows};
@@ -182,6 +185,7 @@ pub struct Book {
     writes: Arc<BlockingMutex<Connection>>,
     reads: Arc<BlockingMutex<Connection>>,
     adds_up: Arc<BlockingMutex<Connection>>,
+    version: Arc<AtomicU64>,
 }
 
 impl Book {
@@ -190,7 +194,12 @@ impl Book {
             writes: Arc::new(BlockingMutex::new(db::open(path, "NORMAL")?)),
             reads: Arc::new(BlockingMutex::new(db::open(path, "NORMAL")?)),
             adds_up: Arc::new(BlockingMutex::new(db::open(path, "NORMAL")?)),
+            version: Arc::new(AtomicU64::new(0)),
         })
+    }
+
+    pub fn version(&self) -> u64 {
+        self.version.load(Ordering::SeqCst)
     }
 
     pub fn take(&self, worker: DeviceId, ledger: &str, turns: &[TurnUsed]) -> Kept<u64> {
@@ -207,10 +216,12 @@ impl Book {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )?;
             let mut had = had as u64;
+            let mut changed = false;
             for turn in turns {
                 if turn.number > had {
                     replace(&tx, source, turn)?;
                     had = turn.number;
+                    changed = true;
                 }
             }
             tx.execute(
@@ -218,8 +229,44 @@ impl Book {
                 [source, had as i64],
             )?;
             tx.commit()?;
+            if changed {
+                self.version.fetch_add(1, Ordering::SeqCst);
+            }
             Ok(had)
         })
+    }
+
+    pub fn replace_device(&self, db: &Connection, old: DeviceId, new: DeviceId) -> Kept<()> {
+        if old == new {
+            return Ok(());
+        }
+        let (old, new) = (old.to_string(), new.to_string());
+        let sources: Vec<(i64, String, i64)> = db
+            .prepare_cached("SELECT id, ledger, had FROM used_from WHERE worker = ?1 ORDER BY id")?
+            .query_map([&old], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (source, ledger, had) in sources {
+            let existing: Option<(i64, i64)> = db
+                .prepare_cached("SELECT id, had FROM used_from WHERE worker = ?1 AND ledger = ?2")?
+                .query_row(params![&new, &ledger], |row| Ok((row.get(0)?, row.get(1)?)))
+                .optional()?;
+            match existing {
+                Some((target, target_had)) => {
+                    db.prepare_cached("UPDATE used SET source = ?1 WHERE source = ?2")?
+                        .execute(params![target, source])?;
+                    let had = had.max(target_had);
+                    db.prepare_cached("UPDATE used_from SET had = ?1 WHERE id = ?2")?
+                        .execute(params![had, target])?;
+                    db.prepare_cached("DELETE FROM used_from WHERE id = ?1")?
+                        .execute([source])?;
+                }
+                None => {
+                    db.prepare_cached("UPDATE used_from SET worker = ?1 WHERE id = ?2")?
+                        .execute(params![&new, source])?;
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn not_yet(&self, mut turns: Vec<TurnUsed>) -> Kept<Vec<TurnUsed>> {
@@ -240,7 +287,10 @@ impl Book {
         self.reads.with(|db| {
             let mut query = db.prepare_cached(
                 "SELECT sum(input), sum(output), sum(cache_read), sum(cache_write),
-                     sum(cost_micros), thread, profile, project, space, chat
+                     sum(cost_micros),
+                     coalesce(sum(CASE WHEN cost_micros IS NOT NULL
+                         THEN input + output + cache_read + cache_write ELSE 0 END), 0),
+                     thread, profile, project, space, chat
                  FROM used WHERE ended_ms >= ?1 AND ended_ms < ?2
                  GROUP BY thread, project, space, chat, profile",
             )?;
@@ -253,10 +303,11 @@ impl Book {
                     let used = || {
                         Ok(Used {
                             since_ms: *start,
-                            thread: id(row, 5)?,
-                            target: target(row, 7)?,
-                            profile: id(row, 6)?,
+                            thread: id(row, 6)?,
+                            target: target(row, 8)?,
+                            profile: id(row, 7)?,
                             usage: usage(row)?,
+                            priced_tokens: Some(count(row, 5)?),
                         })
                     };
                     found.extend(db::unless_unread("used", used())?);
@@ -266,15 +317,29 @@ impl Book {
         })
     }
 
+    #[cfg(test)]
     pub fn turns(&self, thread: ThreadId) -> Kept<Vec<Usage>> {
+        let turns = self.turns_with_priced(thread)?;
+        Ok(turns.into_iter().map(|(usage, _)| usage).collect())
+    }
+
+    pub fn turns_with_priced(&self, thread: ThreadId) -> Kept<Vec<(Usage, u64)>> {
         self.reads.with(|db| {
             let mut query = db.prepare_cached(
                 "SELECT sum(input), sum(output), sum(cache_read), sum(cache_write),
-                     sum(cost_micros)
+                     sum(cost_micros),
+                     coalesce(sum(CASE WHEN cost_micros IS NOT NULL
+                         THEN input + output + cache_read + cache_write ELSE 0 END), 0)
                  FROM used WHERE thread = ?1 GROUP BY seq ORDER BY seq",
             )?;
-            let turns = query.query_map([thread.to_string()], usage)?;
-            Ok(turns.collect::<rusqlite::Result<_>>()?)
+            let mut rows = query.query([thread.to_string()])?;
+            let mut turns = vec![];
+            while let Some(row) = rows.next()? {
+                let usage = usage(row)?;
+                let priced = count(row, 5)?;
+                turns.push((usage, priced));
+            }
+            Ok(turns)
         })
     }
 
@@ -284,37 +349,66 @@ impl Book {
         Ok(Families::new(parents).below(thread))
     }
 
+    #[cfg(test)]
     pub fn by_profile(&self, threads: &[ThreadId]) -> Kept<BTreeMap<ProfileId, Usage>> {
+        let found = self.by_profile_with_priced(threads)?;
+        Ok(found
+            .into_iter()
+            .map(|(profile, (usage, _))| (profile, usage))
+            .collect())
+    }
+
+    pub fn by_profile_with_priced(
+        &self,
+        threads: &[ThreadId],
+    ) -> Kept<BTreeMap<ProfileId, (Usage, u64)>> {
         self.reads.with(|db| {
             let mut query = db.prepare_cached(
                 "SELECT sum(input), sum(output), sum(cache_read), sum(cache_write),
-                     sum(cost_micros), profile
+                     sum(cost_micros),
+                     coalesce(sum(CASE WHEN cost_micros IS NOT NULL
+                         THEN input + output + cache_read + cache_write ELSE 0 END), 0),
+                     profile
                  FROM used WHERE thread IN (SELECT value FROM json_each(?1))
                  GROUP BY profile",
             )?;
             let mut rows = query.query([db::json(&threads)])?;
             let mut found = BTreeMap::new();
             while let Some(row) = rows.next()? {
-                let profile = db::unless_unread("used", id(row, 5))?;
-                found.extend(profile.zip(Some(usage(row)?)));
+                let profile = db::unless_unread("used", id(row, 6))?;
+                found.extend(profile.zip(Some((usage(row)?, count(row, 5)?))));
             }
             Ok(found)
         })
     }
 
+    #[cfg(test)]
     pub fn by_thread(&self, threads: &[ThreadId]) -> Kept<Vec<(ThreadId, Usage)>> {
+        let found = self.by_thread_with_priced(threads)?;
+        Ok(found
+            .into_iter()
+            .map(|(thread, usage, _)| (thread, usage))
+            .collect())
+    }
+
+    pub fn by_thread_with_priced(&self, threads: &[ThreadId]) -> Kept<Vec<(ThreadId, Usage, u64)>> {
         self.reads.with(|db| {
             let mut query = db.prepare_cached(
                 "SELECT sum(input), sum(output), sum(cache_read), sum(cache_write),
-                     sum(cost_micros), thread
+                     sum(cost_micros),
+                     coalesce(sum(CASE WHEN cost_micros IS NOT NULL
+                         THEN input + output + cache_read + cache_write ELSE 0 END), 0),
+                     thread
                  FROM used WHERE thread IN (SELECT value FROM json_each(?1))
                  GROUP BY thread",
             )?;
             let mut rows = query.query([db::json(&threads)])?;
             let mut found = vec![];
             while let Some(row) = rows.next()? {
-                let thread = db::unless_unread("used", id(row, 5))?;
-                found.extend(thread.zip(Some(usage(row)?)));
+                let thread = db::unless_unread("used", id(row, 6))?;
+                if let Some(thread) = thread {
+                    found.push((thread, usage(row)?, count(row, 5)?));
+                }
             }
             Ok(found)
         })
@@ -571,6 +665,23 @@ mod tests {
             let used = self.book.used(starts).unwrap().into_iter();
             used.map(|it| (it.since_ms, it.usage.output)).collect()
         }
+
+        fn total_output(&self) -> u64 {
+            let used = self.book.used(&[0]).unwrap();
+            used.iter().map(|it| it.usage.output).sum()
+        }
+
+        fn replace(&self, old: DeviceId, new: DeviceId) {
+            self.book
+                .writes
+                .with(|db| {
+                    let tx = db.transaction()?;
+                    self.book.replace_device(&tx, old, new)?;
+                    tx.commit()?;
+                    Ok::<(), StoreError>(())
+                })
+                .unwrap();
+        }
     }
 
     fn output(output: u64) -> Usage {
@@ -781,6 +892,7 @@ mod tests {
             (used[0].usage.output, used[0].usage.cost_micros),
             (15, Some(30))
         );
+        assert_eq!(used[0].priced_tokens, Some(10));
         let models: Vec<(String, String, i64)> = bench.book.reads.with(|db| {
             let mut query = db.prepare("SELECT model, chose, output FROM used").unwrap();
             let rows = query.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)));
@@ -803,6 +915,127 @@ mod tests {
         ];
         bench.book.take(DeviceId::made_at(1), "a", &turns).unwrap();
         assert_eq!(bench.outputs(&[0]), [(0, 2 * MOST_AT_ONCE)]);
+    }
+
+    #[test]
+    fn priced_tokens_are_kept_alongside_cost_in_every_aggregate() {
+        let bench = Bench::new();
+        let priced = Usage {
+            input: 10,
+            output: 40,
+            cost_micros: Some(500),
+            ..Usage::default()
+        };
+        let turns = [bench.turn(1, 10, priced), bench.turn(2, 20, output(20))];
+        bench.book.take(DeviceId::made_at(1), "a", &turns).unwrap();
+        let used = bench.book.used(&[0]).unwrap();
+        assert_eq!(
+            (used[0].usage.total(), used[0].priced_tokens),
+            (70, Some(50))
+        );
+        let turns = bench.book.turns_with_priced(bench.its.0).unwrap();
+        let priced: Vec<_> = turns.iter().map(|(_, priced)| *priced).collect();
+        assert_eq!(priced, [50, 0]);
+        let by_thread = bench.book.by_thread_with_priced(&[bench.its.0]).unwrap();
+        assert_eq!(by_thread[0].2, 50);
+        let by_profile = bench.book.by_profile_with_priced(&[bench.its.0]).unwrap();
+        assert_eq!(by_profile[&bench.its.2].1, 50);
+        let without_pricing = bench.book.by_profile(&[bench.its.0]).unwrap();
+        assert_eq!(without_pricing[&bench.its.2].total(), 70);
+    }
+
+    #[test]
+    fn new_usage_bumps_the_books_version_but_a_replay_does_not() {
+        let bench = Bench::new();
+        let one = DeviceId::made_at(1);
+        assert_eq!(bench.book.version(), 0);
+        bench.book.take(one, "a", &[]).unwrap();
+        assert_eq!(bench.book.version(), 0);
+        bench
+            .book
+            .take(one, "a", &[bench.turn(1, 10, output(5))])
+            .unwrap();
+        assert_eq!(bench.book.version(), 1);
+        bench
+            .book
+            .take(one, "a", &[bench.turn(1, 10, output(5))])
+            .unwrap();
+        assert_eq!(bench.book.version(), 1, "a replay changes nothing");
+        bench
+            .book
+            .take(one, "a", &[bench.turn(2, 20, output(7))])
+            .unwrap();
+        assert_eq!(bench.book.version(), 2);
+    }
+
+    #[test]
+    fn replacing_a_device_keeps_its_usage_and_cursor() {
+        let bench = Bench::new();
+        let (old, new) = (DeviceId::made_at(1), DeviceId::made_at(2));
+        let turns = [bench.turn(1, 10, output(5)), bench.turn(2, 20, output(7))];
+        bench.book.take(old, "a", &turns).unwrap();
+        bench.replace(old, new);
+        assert_eq!(bench.book.devices().unwrap(), [new].into());
+        assert_eq!(bench.total_output(), 12);
+        assert_eq!(bench.book.take(new, "a", &turns).unwrap(), 2);
+        assert_eq!(
+            bench.total_output(),
+            12,
+            "a replay after replacement adds none"
+        );
+        let third = bench.turn(3, 30, output(1));
+        assert_eq!(bench.book.take(new, "a", &[third]).unwrap(), 3);
+        assert_eq!(bench.total_output(), 13);
+    }
+
+    #[test]
+    fn replacing_a_device_merges_a_ledger_the_new_one_already_has() {
+        let (old, new) = (DeviceId::made_at(1), DeviceId::made_at(2));
+        for (old_number, new_number) in [(2, 5), (5, 2)] {
+            let bench = Bench::new();
+            let old_turn = TurnUsed {
+                thread: ThreadId::made_at(2),
+                ..bench.turn(old_number, 10, output(5))
+            };
+            let new_turn = bench.turn(new_number, 20, output(7));
+            bench
+                .book
+                .take(new, "a", std::slice::from_ref(&new_turn))
+                .unwrap();
+            bench
+                .book
+                .take(old, "a", std::slice::from_ref(&old_turn))
+                .unwrap();
+            let before = bench.total_output();
+            assert_eq!(before, 12);
+            bench.replace(old, new);
+            assert_eq!(bench.book.devices().unwrap(), [new].into());
+            assert_eq!(bench.total_output(), 12, "both rows survive the merge");
+            let had = old_number.max(new_number);
+            assert_eq!(bench.book.take(new, "a", &[old_turn]).unwrap(), had);
+            assert_eq!(bench.total_output(), 12, "the merged cursor stops a replay");
+            assert_eq!(bench.book.take(new, "a", &[new_turn]).unwrap(), had);
+            assert_eq!(bench.total_output(), 12);
+        }
+    }
+
+    #[test]
+    fn replacing_a_device_twice_or_again_is_idempotent() {
+        let bench = Bench::new();
+        let (old, new, third) = (
+            DeviceId::made_at(1),
+            DeviceId::made_at(2),
+            DeviceId::made_at(3),
+        );
+        let turns = [bench.turn(1, 10, output(5))];
+        bench.book.take(old, "a", &turns).unwrap();
+        bench.replace(old, new);
+        bench.replace(old, new);
+        assert_eq!(bench.book.devices().unwrap(), [new].into());
+        assert_eq!(bench.total_output(), 5);
+        bench.replace(new, third);
+        assert_eq!(bench.book.devices().unwrap(), [third].into());
+        assert_eq!(bench.total_output(), 5);
     }
 
     #[test]

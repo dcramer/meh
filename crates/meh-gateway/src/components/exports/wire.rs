@@ -1,14 +1,13 @@
 #[cfg(test)]
 mod tests;
 
-use super::span::{CACHE_WRITTEN, COST, Kind, Said, Span};
+use super::span::{COST, Kind, Said, Span};
 use meh_link::release::VERSION;
 use meh_telemetry::{environment, release};
 use prost::{Message, Oneof};
 use serde_json::Value;
 
 const MOST_AT_ONCE: usize = 4 * 1024 * 1024;
-const SENTRY_CACHE_WRITTEN: &str = "gen_ai.usage.cache_creation.input_tokens";
 const SENTRY_COST: &str = "gen_ai.cost.total_tokens";
 const SENTRY_RELEASE: &str = "sentry.release";
 const FAILED: i32 = 2;
@@ -206,7 +205,6 @@ impl Dialect {
 
     fn name(self, name: &'static str) -> &'static str {
         match name {
-            CACHE_WRITTEN if self == Self::Sentry => SENTRY_CACHE_WRITTEN,
             COST if self == Self::Sentry => SENTRY_COST,
             name => name,
         }

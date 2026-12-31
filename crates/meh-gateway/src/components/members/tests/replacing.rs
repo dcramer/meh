@@ -16,11 +16,13 @@ use meh_link::{
         GatewayRequest, News, PanelItem, Report, Scope, ScreenRef, ThreadCommand, gateway_rpc,
         panel_unseen::MarkPanelSeen,
         threads::{FollowThread, There},
+        usage::{Ended, TurnUsed},
     },
     shared::{Profile, Project, State},
     trust_alert::TrustAlert,
 };
 use meh_proto::{
+    event::{ModelChoice, Usage},
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     profile::{Account, Harness},
 };
@@ -470,4 +472,40 @@ async fn a_new_one_that_isnt_trusted_stays_out() {
     assert_eq!(suspended.unwrap().why, Some(TrustAlert::CopiedKey));
     home.replaces().unwrap();
     assert_eq!((its().name.as_str(), its().suspended), ("tower", suspended));
+}
+
+#[tokio::test]
+async fn usage_the_old_device_reported_stays_with_its_replacement() {
+    let home = Home::whose_new_one_has(&[]);
+    let book = home.gateway().core().parts.usage.clone();
+    let turn = TurnUsed {
+        number: 1,
+        thread: OURS[0],
+        parent: None,
+        seq: 1,
+        target: (*API).into(),
+        profile: ProfileId::made_at(1),
+        choice: ModelChoice {
+            model: "big".into(),
+            effort: None,
+        },
+        began_ms: 1,
+        ended_ms: 2,
+        end: Ended::Finished,
+        usage: Usage {
+            output: 5,
+            ..Usage::default()
+        }
+        .into(),
+        by_itself: false,
+        rests: vec![],
+        pull_request: None,
+        did: None,
+        made: None,
+    };
+    book.take(home.old.id, "a", &[turn]).unwrap();
+    home.replaces().unwrap();
+    assert_eq!(book.devices().unwrap(), [home.new.id].into());
+    let used = book.used(&[0]).unwrap();
+    assert_eq!(used[0].usage.output, 5);
 }

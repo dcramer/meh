@@ -672,7 +672,13 @@ pub fn breakdown(
     let returned_rows = all_rows.len();
     let total_rows = known_part_count(found, by, returned_rows, hidden_count);
     let can_search = is_many(total_rows);
-    let total = measure.of(&found.all);
+    let total = match by {
+        By::Project => measure.of(found
+            .projects_and_chats_total
+            .as_ref()
+            .unwrap_or(&found.all)),
+        _ => measure.of(&found.all),
+    };
     let is_partition = measure.is_additive() || matches!(by, By::Project | By::Thread);
     let show_percent = total > 0 && is_partition;
 

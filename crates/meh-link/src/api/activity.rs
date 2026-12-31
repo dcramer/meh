@@ -71,6 +71,8 @@ pub struct Activity {
     pub has_bounds: bool,
     pub part_counts: PartCounts,
     pub all: Amounts,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projects_and_chats_total: Option<Amounts>,
     pub details: Details,
     pub starts: Vec<u64>,
     pub periods: Vec<Amounts>,

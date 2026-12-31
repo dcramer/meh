@@ -344,6 +344,7 @@ fn parts(
     );
     let (mut by_project, mut by_profile, mut by_model) = (Sums::new(), Sums::new(), Sums::new());
     let (mut by_device, mut by_chat) = (Sums::new(), Sums::new());
+    let mut projects_and_chats = Sums::new();
     let parents = latest_parents(db, &knows.parents)?;
     let mut each = vec![];
     while let Some(row) = rows.next()? {
@@ -358,6 +359,9 @@ fn parts(
         let is_in_a_chat = !matches!(row.get_ref(9)?, ValueRef::Null);
         if is_in_a_chat && let Some(id) = known(&mut chats, db::text(row, 9)?) {
             by_chat.add(id, thread, &its);
+        }
+        if is_in_a_project || is_in_a_chat {
+            projects_and_chats.add((), thread, &its);
         }
         if let Some(id) = known(&mut profiles, db::text(row, 2)?) {
             by_profile.add(knows.one_of_its_key(id), thread, &its);
@@ -390,6 +394,13 @@ fn parts(
         chats: by_chat.0.len() as u64,
     };
     found.all = all.0.remove(&()).map(|(sum, _)| sum).unwrap_or_default();
+    found.projects_and_chats_total = Some(
+        projects_and_chats
+            .0
+            .remove(&())
+            .map(|(sum, _)| sum)
+            .unwrap_or_default(),
+    );
     found.projects = by_project.most();
     found.chats = by_chat.most();
     found.profiles = by_profile.most();

@@ -7,7 +7,10 @@ use meh_link::api::{
     activity::{Activity, GetActivity},
     usage::{Below, GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
 };
-use std::{collections::BTreeSet, iter::once};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    iter::once,
+};
 
 pub fn routes() -> Routes {
     Routes::default()
@@ -94,8 +97,17 @@ pub async fn get_thread_usage(
     });
     let below = book.below(thread, &parents)?;
     let family: Vec<_> = once(thread).chain(below.iter().copied()).collect();
-    let (turns, below) = (book.turns(thread)?, book.by_thread(&below)?);
-    let by_profile = book.by_profile(&family)?;
+    let turns_with_priced = book.turns_with_priced(thread)?;
+    let (turns, turns_priced_tokens): (Vec<_>, Vec<_>) = turns_with_priced.into_iter().unzip();
+    let below = book.by_thread_with_priced(&below)?;
+    let by_profile_with_priced = book.by_profile_with_priced(&family)?;
+    let (by_profile, by_profile_priced_tokens): (BTreeMap<_, _>, BTreeMap<_, _>) =
+        by_profile_with_priced
+            .into_iter()
+            .map(|(profile, (usage, priced))| ((profile, usage), (profile, priced)))
+            .unzip();
+    let priced_tokens: u64 = by_profile_priced_tokens.values().sum();
+    let has_usage = !turns.is_empty() || !by_profile.is_empty();
     let past = book.past_turns(&family)?;
     let (below, time) = gateway.with(|core| {
         let view = core.view();
@@ -103,18 +115,22 @@ pub async fn get_thread_usage(
             let listed = view.index().threads.get(&thread)?;
             Some(listed.summary.title.clone())
         };
-        let named = |(thread, usage)| Below {
+        let named = |(thread, usage, priced_tokens)| Below {
             thread,
             title: title(thread),
             usage,
+            priced_tokens: Some(priced_tokens),
         };
         let time = time::spent(&view.index().threads, thread, &past, now_ms());
         (below.into_iter().map(named).collect(), time)
     });
     Ok(ThreadUsed {
         turns,
+        turns_priced_tokens: has_usage.then_some(turns_priced_tokens),
         below,
         by_profile,
+        by_profile_priced_tokens: has_usage.then_some(by_profile_priced_tokens),
+        priced_tokens: has_usage.then_some(priced_tokens),
         time,
     })
 }

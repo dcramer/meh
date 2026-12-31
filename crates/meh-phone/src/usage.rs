@@ -167,9 +167,11 @@ pub fn beside_its_name(name: &str, room: &Room, now: u64) -> String {
 
 pub fn windows(limits: &Limits) -> Vec<Value> {
     let windows = limits.windows.iter().map(|window| {
+        let says_left = window.left.map(|left| format!("{left:.0}% left"));
         json!({
             "name": window.name,
             "left": window.left,
+            "says_left": says_left,
             "low": window.left.is_some_and(|left| left < LOW),
             "resets": window.resets,
         })
@@ -249,6 +251,7 @@ mod tests {
                 input: tokens,
                 ..event::Usage::default()
             },
+            priced_tokens: None,
         }
     }
 
@@ -318,10 +321,12 @@ mod tests {
             (&windows[0]["left"], &windows[0]["low"]),
             (&json!(10.0), &json!(true))
         );
+        assert_eq!(windows[0]["says_left"], "10% left");
         assert_eq!(
             (&windows[1]["left"], &windows[1]["low"]),
             (&json!(90.0), &json!(false))
         );
+        assert_eq!(windows[1]["says_left"], "90% left");
 
         assert_eq!(said(&index, &away(), NOW)["says"], "Can't reach atlas.");
         let kept = UsageKept {

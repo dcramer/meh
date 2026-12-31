@@ -529,6 +529,7 @@ impl News {
             | Self::App { .. }
             | Self::Load { .. }
             | Self::Quota { .. }
+            | Self::Usage { .. }
             | Self::Models { .. }
             | Self::AgentSignIn { .. }
             | Self::SignIns { .. }
@@ -590,6 +591,7 @@ impl News {
             | Self::App { .. }
             | Self::Load { .. }
             | Self::Quota { .. }
+            | Self::Usage { .. }
             | Self::Models { .. }
             | Self::AgentSignIn { .. }
             | Self::SignIns { .. }

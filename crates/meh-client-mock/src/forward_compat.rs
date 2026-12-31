@@ -353,7 +353,8 @@ fn index_with_everything() -> Index {
             awaited_sign_ins,
             starting,
             slow_move,
-            knows_extensions
+            knows_extensions,
+            usage_version
         }
     );
     are_full!(

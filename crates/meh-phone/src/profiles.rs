@@ -497,7 +497,9 @@ mod tests {
             as_of_ms: meh_client::now_ms(),
         };
         index.quotas.insert(id, vec![reading]);
-        let window = json!({"name": "Weekly", "left": 62.0, "low": false, "resets": ""});
+        let window = json!({
+            "name": "Weekly", "left": 62.0, "says_left": "62% left", "low": false, "resets": ""
+        });
         assert_eq!(limits(&index), json!({"windows": [window], "note": null}));
         assert_eq!(says(&index), [json!("62% of weekly left"), json!(false)]);
     }

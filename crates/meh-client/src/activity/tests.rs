@@ -520,3 +520,43 @@ fn hidden_space_threads_are_left_out_of_thread_breakdown() {
     assert_eq!(deleting.rows[0].name, "Launch");
     assert!(deleting.rows.iter().all(|row| !row.is_other));
 }
+
+#[test]
+fn a_space_does_not_shrink_project_shares_or_inflate_other_projects() {
+    let part = |id, tokens| Part {
+        id: fixed(id),
+        name: Some(format!("Project {id}")),
+        amounts: amounts(tokens, 0),
+    };
+    let tokens = [20, 15, 15, 15, 10, 10, 10];
+    let projects: Vec<_> = tokens
+        .into_iter()
+        .enumerate()
+        .map(|(at, tokens)| part(at as u64 + 1, tokens))
+        .collect();
+    let found = Activity {
+        has_bounds: true,
+        all: amounts(102, 0),
+        projects_and_chats_total: Some(amounts(95, 0)),
+        projects,
+        ..Activity::default()
+    };
+    let shown = breakdown(
+        &found,
+        &Asked::default(),
+        &Index::default(),
+        By::Project,
+        Measure::Tokens,
+        false,
+        "",
+    );
+    let other = shown.rows.last().unwrap();
+    assert!(other.is_other);
+    assert_eq!(other.name, "Other projects");
+    assert_eq!(other.says, "10");
+    assert_eq!(shown.rows[0].percent.as_deref(), Some("21.1%"));
+    assert_eq!(
+        headline(&found, Measure::Tokens),
+        found.all.tokens.to_string()
+    );
+}

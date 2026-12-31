@@ -119,6 +119,8 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
     } = step.parts();
     agents::replace_device(step, old, new)?;
     automations::replace_device(step, old, new)?;
+    step.mine::<usage::Book>()
+        .replace_device(step.tx(), old, new)?;
     github::forget_devices(step, &[old]);
     notifications::forget_device(step, old)?;
     skills::forget_devices(step, &[old])?;

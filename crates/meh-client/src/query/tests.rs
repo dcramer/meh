@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     client_state::Stores, connectors::OffersFor, link::stub_gateway::Says, sidebar::tests::summary,
-    thread_artifacts::ThreadArtifacts,
+    thread_artifacts::ThreadArtifacts, usage::EachDayKept,
 };
 use meh_link::{
     api::{
@@ -10,6 +10,7 @@ use meh_link::{
         project_guide::{GetProjectGuide, ProjectGuide},
         threads::{LookInFolder, ThingPage},
         tools::GetConnectorTools,
+        usage::UsageKept,
     },
     shared::{ProjectScope, ToolOwner},
 };
@@ -209,6 +210,27 @@ async fn what_the_list_says_didnt_change_isnt_asked_again_after_a_drop() {
     assert!(bench.goes_on().await.is_empty());
     bench.index.connector_tools.insert(id, "2".into());
     assert_eq!(bench.goes_on().await, ["GetConnectorTools"]);
+}
+
+#[tokio::test]
+async fn usage_refreshes_the_same_day_when_the_gateways_usage_changes() {
+    let mut bench = Bench::on(&LocalStore::memory());
+    bench.store.is_back();
+    let shown = bench.store.shows(EachDayKept);
+    let answer = || serde_json::to_value(UsageKept::default()).unwrap();
+    bench.will_say(answer());
+    assert_eq!(bench.goes_on().await, ["GetUsage"]);
+    assert!(matches!(shown.now(), Shows::Here { .. }));
+
+    bench.index.knows_chats = true;
+    assert!(
+        bench.goes_on().await.is_empty(),
+        "unrelated index fields don't refetch"
+    );
+
+    bench.index.usage_version = 1;
+    bench.will_say(answer());
+    assert_eq!(bench.goes_on().await, ["GetUsage"]);
 }
 
 #[tokio::test]

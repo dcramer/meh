@@ -269,7 +269,9 @@ impl Turn {
             span.says_if("gen_ai.response.time_to_first_chunk", first);
             if let Some(usage) = usage {
                 counted(span, &usage);
-                span.says_if(COST, counted_in_the_rest);
+                if cost_of(&usage).is_none() {
+                    span.says_if(COST, counted_in_the_rest);
+                }
                 span.says(USAGE_OF, "response");
             }
         };
@@ -277,7 +279,7 @@ impl Turn {
         if let Some(of) = &response.helper {
             self.helper(of, began_ms);
             let parent = self.helper(of, ended_ms);
-            let mut span = self.next_chat(began_ms);
+            let mut span = self.next_helper_chat(response.model.as_deref(), began_ms);
             span.parent = Some(parent);
             tells(&mut span);
             self.done.push(span);
@@ -374,9 +376,6 @@ impl Turn {
             failed: None,
             links: vec![],
         };
-        if what == "chat" {
-            span.says_if(EFFORT, used.choice.effort.clone());
-        }
         span.says_if("meh.project", project.clone());
         span.says_if("user.id", user_id.clone());
         span
@@ -404,8 +403,17 @@ impl Turn {
 
     fn next_chat(&mut self, at_ms: u64) -> Span {
         let model = self.about.used.choice.model.clone();
+        let effort = self.about.used.choice.effort.clone();
         let mut span = self.span(&format!("chat {}", self.chats), "chat", &model, at_ms);
         span.says("gen_ai.request.model", model);
+        span.says_if(EFFORT, effort);
+        self.chats += 1;
+        span
+    }
+
+    fn next_helper_chat(&mut self, model: Option<&str>, at_ms: u64) -> Span {
+        let of = model.unwrap_or_default();
+        let span = self.span(&format!("chat {}", self.chats), "chat", of, at_ms);
         self.chats += 1;
         span
     }
@@ -589,6 +597,7 @@ impl Turn {
 
     fn counts(&mut self, ended_ms: u64) {
         let chosen = self.about.used.choice.model.clone();
+        let effort = self.about.used.choice.effort.clone();
         let mut models = left_over(&self.about.used, self.told.as_ref());
         let is_chosen = |model: &Option<String>| model.as_ref() == Some(&chosen);
         models.sort_by_key(|(model, usage)| (!is_chosen(model), u64::MAX - usage.total()));
@@ -608,6 +617,7 @@ impl Turn {
             let mut span = self.span(&key, "chat", &asked, self.first_ms);
             span.end_ms = ended_ms;
             span.says("gen_ai.request.model", asked);
+            span.says_if(EFFORT, effort.clone());
             span.says_if(MODEL, model);
             counted(&mut span, &usage);
             span.says_if(USAGE_OF, is_the_rest);

@@ -109,14 +109,22 @@ pub struct Used {
     pub target: ThreadTarget,
     pub profile: ProfileId,
     pub usage: Usage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priced_tokens: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ThreadUsed {
     pub turns: Vec<Usage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turns_priced_tokens: Option<Vec<u64>>,
     pub below: Vec<Below>,
     pub by_profile: BTreeMap<ProfileId, Usage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_profile_priced_tokens: Option<BTreeMap<ProfileId, u64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priced_tokens: Option<u64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub time: Vec<Stretch>,
 }
@@ -144,6 +152,8 @@ pub struct Below {
     #[serde(default)]
     pub title: Option<String>,
     pub usage: Usage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priced_tokens: Option<u64>,
 }
 
 pub const MOST_PERIODS: usize = 400;

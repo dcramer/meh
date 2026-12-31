@@ -2,7 +2,7 @@ use meh_proto::id::ThreadId;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-pub(super) const CACHE_WRITTEN: &str = "gen_ai.usage.cache_write.input_tokens";
+pub(super) const CACHE_WRITTEN: &str = "gen_ai.usage.cache_creation.input_tokens";
 
 pub(super) const COST: &str = "meh.cost_usd";
 pub(super) const USAGE_OF: &str = "meh.usage.of";

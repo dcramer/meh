@@ -55,7 +55,8 @@ fun Meters(windows: List<JSONObject>) {
 internal fun Meter(window: JSONObject, modifier: Modifier) {
     val look = LocalLook.current
     val left = window.optDouble("left").takeIf { it.isFinite() }?.toFloat()
-    val label = left?.let { "${it.roundToInt()}% left" }
+    val label = window.str("says_left").takeIf { it.isNotBlank() }
+        ?: left?.let { "${it.roundToInt()}% left" }
     val name = window.str("name")
     val resets = window.str("resets")
     Column(

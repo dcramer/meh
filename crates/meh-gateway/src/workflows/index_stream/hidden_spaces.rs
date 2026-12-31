@@ -156,6 +156,7 @@ impl HiddenSpaces {
             | News::App { .. }
             | News::Load { .. }
             | News::Quota { .. }
+            | News::Usage { .. }
             | News::Models { .. }
             | News::AgentSignIn { .. }
             | News::ProviderSignIn { .. }

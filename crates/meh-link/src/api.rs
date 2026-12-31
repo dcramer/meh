@@ -297,6 +297,8 @@ pub struct Index {
     pub knows_extensions: u32,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub knows_chats: bool,
+    #[serde(default)]
+    pub usage_version: u64,
 }
 
 fn is_zero_u32(it: &u32) -> bool {
@@ -763,6 +765,7 @@ impl Index {
             News::Load { worker, load } => drop(self.loads.insert(worker, load)),
             News::App { app, info } => drop(self.apps.insert(app, info)),
             News::Quota { profile, readings } => drop(self.quotas.insert(profile, readings)),
+            News::Usage { usage_version } => self.usage_version = usage_version,
             News::SignIns { sign_ins } => self.sign_ins = sign_ins,
             News::Models { profile, models } => match models {
                 Some(models) => drop(self.models.insert(profile, models)),
@@ -937,6 +940,10 @@ pub enum News {
     Quota {
         profile: ProfileId,
         readings: Vec<Reading>,
+    },
+    Usage {
+        #[serde(default)]
+        usage_version: u64,
     },
     Models {
         profile: ProfileId,

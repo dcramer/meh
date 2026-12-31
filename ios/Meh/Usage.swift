@@ -16,6 +16,7 @@ struct Usage: Codable, Sendable {
     struct Window: Codable, Equatable, Sendable {
         let name: String
         let left: Double?
+        let saysLeft: String?
         let low: Bool
         let resets: String
     }
@@ -66,7 +67,7 @@ struct LimitMeter: View {
     let window: Usage.Window
     @Environment(\.look) private var look
 
-    private var left: String? { window.left.map { "\(Int($0.rounded()))% left" } }
+    private var left: String? { window.saysLeft ?? window.left.map { "\(Int($0.rounded()))% left" } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {

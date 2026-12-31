@@ -24,7 +24,7 @@ use axum::body::Body;
 use meh_daemon_common::{mcp::Refusal, thread_validation::ThreadValidationError};
 use meh_link::{
     api::{
-        Commits, GatewayRequest, Index, PutAway, StartThread, ThreadCommand,
+        Commits, GatewayRequest, Index, News, PutAway, StartThread, ThreadCommand,
         file_transfer::FileBundle,
         files::{About, GetEnclosed},
         gateway_rpc,
@@ -390,7 +390,20 @@ impl AgentGateway {
                 Result::Ok(())
             })?;
         }
-        Ok(book.take(*device, &its.ledger, &its.turns)?)
+        let before = book.version();
+        let had = book.take(*device, &its.ledger, &its.turns)?;
+        let version = book.version();
+        if version != before {
+            gateway.with(|core| {
+                let mut view = core.view();
+                if view.index().usage_version != version {
+                    view.show(News::Usage {
+                        usage_version: version,
+                    });
+                }
+            });
+        }
+        Ok(had)
     }
 
     pub fn record_mismatches(&self, its: worker_rpc::Mismatches) -> Result<u64> {

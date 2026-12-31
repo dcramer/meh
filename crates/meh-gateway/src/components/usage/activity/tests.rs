@@ -367,4 +367,28 @@ fn a_turn_in_a_space_is_in_the_total_but_in_no_project() {
     let projects = found.projects.iter();
     let projects: Vec<_> = projects.map(|its| its.amounts.tokens).collect();
     assert_eq!((projects, found.part_counts.projects), (vec![5], 1));
+    let targets = found.projects_and_chats_total.unwrap();
+    assert_eq!((targets.tokens, targets.threads), (5, 1));
+}
+
+#[test]
+fn space_tokens_are_not_in_the_projects_and_chats_total() {
+    let folder = TestDir::new();
+    let book = book(&folder);
+    let tokens = [20, 15, 15, 15, 10, 10, 10];
+    let projects = tokens.into_iter().enumerate().map(|(at, tokens)| TurnUsed {
+        target: id::<ProjectId>(at as u64 + 1).into(),
+        ..turn(at as u64 + 1, at as u64 + 1, HOUR, used(tokens))
+    });
+    let in_a_space = TurnUsed {
+        target: SpaceId::made_at(1).into(),
+        ..turn(8, 8, HOUR, used(7))
+    };
+    let turns: Vec<_> = projects.chain([in_a_space]).collect();
+    book.take(id(1), "a", &turns).unwrap();
+    let found = look(&book, &asks(&[0]));
+    assert_eq!(found.all.tokens, 102);
+    let targets = found.projects_and_chats_total.unwrap();
+    assert_eq!(targets.tokens, 95);
+    assert_eq!(targets.threads, 7);
 }

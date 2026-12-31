@@ -51,7 +51,11 @@ fn usage(input: u64, output: u64) -> Usage {
     }
 }
 
-fn traced(end: Ended, by_model: &[(&str, Usage)], kinds: Vec<(u64, EventKind)>) -> Vec<Span> {
+pub(in crate::components::exports) fn traced(
+    end: Ended,
+    by_model: &[(&str, Usage)],
+    kinds: Vec<(u64, EventKind)>,
+) -> Vec<Span> {
     let kinds = (1..).zip(kinds);
     let events = kinds.map(|(seq, (at_ms, kind))| Event { seq, at_ms, kind });
     let events: Vec<_> = events.collect();
@@ -215,8 +219,73 @@ fn responded(times: [u64; 2], used: Option<Usage>) -> Response {
     }
 }
 
+pub(in crate::components::exports) fn priced_traces() -> Vec<Vec<Span>> {
+    let priced = |input, output, cost_micros| Usage {
+        cost_micros: Some(cost_micros),
+        ..usage(input, output)
+    };
+    let response = |model: &str, usage: Usage| -> EventKind {
+        EventKind::Responded(Response {
+            model: Some(model.into()),
+            ..responded([1000, 5000], Some(usage))
+        })
+    };
+    let same = Usage {
+        cost_micros: Some(42_500),
+        ..usage(100, 20)
+    };
+    let equal = traced(
+        Ended::Finished,
+        &[("big", same)],
+        vec![
+            (1000, EventKind::TurnStarted),
+            (1000, response("big", same)),
+            (9000, finished()),
+        ],
+    );
+    let whole = priced(100, 30, 60_000);
+    let part = priced(60, 20, 40_000);
+    let partial = traced(
+        Ended::Finished,
+        &[("big", whole)],
+        vec![
+            (1000, EventKind::TurnStarted),
+            (1000, response("big", part)),
+            (9000, finished()),
+        ],
+    );
+    let two = traced(
+        Ended::Finished,
+        &[
+            ("big", priced(100, 50, 1_500_000)),
+            ("small", priced(50, 20, 250_000)),
+        ],
+        vec![(1000, EventKind::TurnStarted), (9000, finished())],
+    );
+    vec![equal, partial, two]
+}
+
+fn assert_unique_attributes(spans: &[Span]) {
+    for span in spans {
+        let mut keys: Vec<_> = span.about.iter().map(|(key, _)| *key).collect();
+        let all = keys.len();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), all, "a duplicate attribute in {span:#?}");
+    }
+}
+
+fn said_all<'a>(span: &'a Span, name: &'a str) -> Vec<&'a Said> {
+    let its = span.about.iter().filter(|(key, _)| *key == name);
+    its.map(|(_, said)| said).collect()
+}
+
+fn is_chat(span: &Span) -> bool {
+    span.said("gen_ai.operation.name") == Some(&Said::from("chat"))
+}
+
 fn output_of(spans: &[Span]) -> u64 {
-    let chats = spans.iter().filter(|span| span.name.starts_with("chat "));
+    let chats = spans.iter().filter(|span| is_chat(span));
     let counts = chats.filter_map(|chat| match chat.said("gen_ai.usage.output_tokens") {
         Some(Said::Count(count)) => Some(*count),
         _ => None,
@@ -382,7 +451,7 @@ fn a_response_without_a_model_has_the_turns_only_one_and_a_helpers_has_none() {
             (9000, finished()),
         ];
         let spans = traced(Ended::Finished, by_model, kinds);
-        let chats = spans.iter().filter(|span| span.name.starts_with("chat "));
+        let chats = spans.iter().filter(|span| is_chat(span));
         let its = |chat: &Span| {
             let said = |name| chat.said(name).cloned();
             (said(USAGE_OF), said(MODEL), said(COST))
@@ -414,6 +483,61 @@ fn a_response_without_a_model_has_the_turns_only_one_and_a_helpers_has_none() {
     ];
     let both = [("sol", usage(5, 7)), ("luna", usage(5, 7))];
     assert_eq!(turn(&both), nobodys, "it could be either");
+}
+
+#[test]
+fn a_priced_response_says_its_cost_once_and_no_attribute_repeats() {
+    let [equal, partial, two] = priced_traces().try_into().unwrap();
+    for spans in [&equal, &partial, &two] {
+        assert_unique_attributes(spans);
+        for span in spans {
+            for key in [COST, "gen_ai.request.model", "gen_ai.response.model"] {
+                assert!(said_all(span, key).len() <= 1, "{key} in {span:#?}");
+            }
+        }
+    }
+    let cost = |spans: &[Span], usage_of: &str| -> Vec<f64> {
+        let spans = spans
+            .iter()
+            .filter(|span| span.said(USAGE_OF) == Some(&Said::from(usage_of)));
+        spans
+            .flat_map(|span| said_all(span, COST))
+            .map(|said| match said {
+                Said::Amount(amount) => *amount,
+                other => panic!("cost is {other:?}"),
+            })
+            .collect()
+    };
+    assert_eq!(cost(&equal, "response"), [0.0425]);
+    assert_eq!(
+        equal
+            .last()
+            .and_then(|root| said_all(root, COST).first().copied()),
+        Some(&Said::Amount(0.0425))
+    );
+
+    assert_eq!(cost(&partial, "response"), [0.04]);
+    assert_eq!(cost(&partial, "rest"), [0.02]);
+    assert_eq!(
+        partial
+            .last()
+            .and_then(|root| said_all(root, COST).first().copied()),
+        Some(&Said::Amount(0.06))
+    );
+
+    assert_eq!(
+        two.last()
+            .and_then(|root| said_all(root, COST).first().copied()),
+        Some(&Said::Amount(1.75))
+    );
+    let mut chats: Vec<_> = two
+        .iter()
+        .filter(|span| span.said("gen_ai.operation.name") == Some(&Said::from("chat")))
+        .flat_map(|span| said_all(span, COST))
+        .map(|said| format!("{said:?}"))
+        .collect();
+    chats.sort();
+    assert_eq!(chats, ["Amount(0.25)", "Amount(1.5)"]);
 }
 
 #[test]
@@ -450,12 +574,17 @@ fn what_a_helper_used_is_on_its_own_chats_if_its_told_and_left_over_if_it_isnt()
     assert_eq!(output_of(&told), 30);
     let agents = named(&told, "invoke_agent Claude Code");
     assert_eq!(times(agents[1]), (2400, 2900));
-    let [own, helpers] = named(&told, "chat big")[..] else {
+    let [own] = named(&told, "chat big")[..] else {
+        panic!("{told:#?}")
+    };
+    let [helpers] = named(&told, "chat")[..] else {
         panic!("{told:#?}")
     };
     assert_eq!(own.parent, Some(agents[0].id));
     assert_eq!(helpers.parent, Some(agents[1].id));
     assert_eq!(helpers.said(OUTPUT), Some(&Said::Count(20)));
+    assert_eq!(helpers.said("gen_ai.request.model"), None);
+    assert_eq!(helpers.said(EFFORT), None);
 
     let untold = traced(Ended::Finished, &[("big", total)], kinds(None));
     assert_eq!(output_of(&untold), 30);
@@ -620,6 +749,54 @@ fn a_tool_that_ran_a_command_says_which_also_when_it_was_stopped() {
     assert_eq!((text(looked, "meh.command"), count(looked)), (None, None));
     assert_eq!(text(stopped, "meh.command"), Some("./dev test".into()));
     assert_eq!(text(stopped, "process.executable.name"), Some("dev".into()));
+}
+
+#[test]
+fn a_helpers_chat_is_not_named_or_asked_as_the_main_model() {
+    let respond = |times, helper: Option<&str>, model: Option<&str>, used| {
+        EventKind::Responded(Response {
+            helper: helper.map(str::to_owned),
+            model: model.map(str::to_owned),
+            ..responded(times, used)
+        })
+    };
+    let spans = traced(
+        Ended::Finished,
+        &[("big", usage(3, 3)), ("small", usage(1, 1))],
+        vec![
+            (1000, EventKind::TurnStarted),
+            (
+                1200,
+                respond([1200, 1400], Some("ask"), Some("small"), Some(usage(1, 1))),
+            ),
+            (
+                1500,
+                respond([1500, 2000], None, Some("big"), Some(usage(3, 3))),
+            ),
+            (2100, respond([2100, 2200], Some("other"), None, None)),
+            (9000, finished()),
+        ],
+    );
+    let [main] = named(&spans, "chat big")[..] else {
+        panic!("{spans:#?}")
+    };
+    assert_eq!(main.said("gen_ai.request.model"), Some(&Said::from("big")));
+    assert_eq!(main.said(MODEL), Some(&Said::from("big")));
+    assert_eq!(main.said(EFFORT), Some(&Said::from("high")));
+
+    let [small] = named(&spans, "chat small")[..] else {
+        panic!("{spans:#?}")
+    };
+    assert_eq!(small.said("gen_ai.request.model"), None);
+    assert_eq!(small.said(EFFORT), None);
+    assert_eq!(small.said(MODEL), Some(&Said::from("small")));
+
+    let [unnamed] = named(&spans, "chat")[..] else {
+        panic!("{spans:#?}")
+    };
+    assert_eq!(unnamed.said("gen_ai.request.model"), None);
+    assert_eq!(unnamed.said(EFFORT), None);
+    assert_eq!(unnamed.said(MODEL), None);
 }
 
 #[test]

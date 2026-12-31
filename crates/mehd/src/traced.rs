@@ -49,6 +49,8 @@ struct Chat {
     heard: Option<String>,
     said: Option<String>,
     was_cut_off: bool,
+    is_helpers: bool,
+    model: Option<String>,
     about: Vec<(&'static str, Value)>,
 }
 
@@ -206,7 +208,7 @@ impl Turn {
             ended_ms: response.ended_ms,
             was_cut_off: response.cut_off,
             about,
-            ..self.next_chat(is_helpers)
+            ..self.next_chat(is_helpers, response.model.clone())
         };
         if is_helpers {
             self.tells(chat, None);
@@ -218,7 +220,7 @@ impl Turn {
         }
     }
 
-    fn next_chat(&mut self, is_helpers: bool) -> Chat {
+    fn next_chat(&mut self, is_helpers: bool, model: Option<String>) -> Chat {
         let said = match is_helpers {
             true => vec![],
             false => std::mem::take(&mut self.saying),
@@ -229,6 +231,8 @@ impl Turn {
             heard: self.unheard.take_if(|_| !is_helpers),
             said: (!said.is_empty()).then(|| said.join("\n")),
             was_cut_off: true,
+            is_helpers,
+            model,
             about: vec![],
         }
     }
@@ -240,8 +244,13 @@ impl Turn {
             ("gen_ai.provider.name", self.provider.into()),
             ("gen_ai.agent.name", self.agent.into()),
             ("gen_ai.conversation.id", self.thread.clone().into()),
-            ("gen_ai.request.model", self.model.clone().into()),
         ];
+        if !chat.is_helpers {
+            about.push(("gen_ai.request.model", self.model.clone().into()));
+        }
+        if let Some(model) = &chat.model {
+            about.push(("gen_ai.response.model", model.clone().into()));
+        }
         about.extend(chat.about);
         let messages = [
             ("gen_ai.input.messages", "user", chat.heard),
@@ -252,7 +261,11 @@ impl Turn {
             Some((name, message(role, &text).into()))
         }));
         let here = self.span.in_scope(meh_telemetry::here);
-        let name = format!("chat {}", self.model);
+        let name = match (chat.is_helpers, chat.model.as_deref()) {
+            (false, _) => format!("chat {}", self.model),
+            (true, Some(model)) => format!("chat {model}"),
+            (true, None) => "chat".to_owned(),
+        };
         let past = Past {
             op: "gen_ai.chat",
             name: name.trim_end(),
@@ -268,7 +281,7 @@ impl Turn {
     fn tells_the_last(&mut self, all: Option<&Usage>, error: Option<&str>) {
         let is_unfinished = !self.saying.is_empty() || self.last_chat.is_none();
         if is_unfinished {
-            let chat = self.next_chat(false);
+            let chat = self.next_chat(false, None);
             if let Some(before) = self.last_chat.replace(chat) {
                 self.tells(before, None);
             }
@@ -293,6 +306,8 @@ impl Turn {
                 heard: None,
                 said: None,
                 was_cut_off: false,
+                is_helpers: false,
+                model: None,
                 about: left,
             };
             self.tells(rest, None);
@@ -615,6 +630,64 @@ mod tests {
         let chats = spans.iter().filter(|span| span.op == "gen_ai.chat");
         let output = chats.map(|it| it.data.get("gen_ai.usage.output_tokens"));
         assert_eq!(output.collect::<Vec<_>>(), [None, Some(&20.into())]);
+    }
+
+    #[test]
+    fn helper_chats_are_not_named_or_asked_as_the_main_model() {
+        let response = |helper: Option<&str>, model: Option<&str>, output: u64| {
+            EventKind::Responded(Response {
+                helper: helper.map(str::to_owned),
+                model: model.map(str::to_owned),
+                began_ms: 1000,
+                ended_ms: 2000,
+                usage: Some(Usage {
+                    output,
+                    ..Usage::default()
+                }),
+                ..Response::default()
+            })
+        };
+        let spans = spans(false, || {
+            let mut traced = Traced::default();
+            begin(&mut traced);
+            traced.saw(&response(Some("ask"), Some("small"), 3));
+            traced.saw(&response(Some("other"), None, 2));
+            traced.saw(&response(None, Some("gpt-6-luna"), 5));
+            traced.saw(&EventKind::turn_finished(
+                TurnEnd::Finished,
+                Usage {
+                    output: 10,
+                    ..Usage::default()
+                },
+            ));
+        });
+        let chats: Vec<_> = spans
+            .iter()
+            .filter(|span| span.op == "gen_ai.chat")
+            .collect();
+        let named = |name: &str| {
+            chats
+                .iter()
+                .filter(|span| span.name == name)
+                .collect::<Vec<_>>()
+        };
+        let [small] = named("chat small")[..] else {
+            panic!("{chats:#?}")
+        };
+        assert!(!small.data.contains_key("gen_ai.request.model"));
+        assert_eq!(small.data["gen_ai.response.model"], "small");
+
+        let [unnamed] = named("chat")[..] else {
+            panic!("{chats:#?}")
+        };
+        assert!(!unnamed.data.contains_key("gen_ai.request.model"));
+        assert!(!unnamed.data.contains_key("gen_ai.response.model"));
+
+        let [main] = named("chat gpt-6-luna")[..] else {
+            panic!("{chats:#?}")
+        };
+        assert_eq!(main.data["gen_ai.request.model"], "gpt-6-luna");
+        assert_eq!(main.data["gen_ai.response.model"], "gpt-6-luna");
     }
 
     #[test]

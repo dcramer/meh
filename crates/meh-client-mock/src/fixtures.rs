@@ -2017,6 +2017,7 @@ fn sample_usage(
                 cache_write: 2_400 * factor,
                 cost_micros: Some(140_000 * factor),
             },
+            priced_tokens: Some(81_600 * factor),
         });
     }
     UsageKept {

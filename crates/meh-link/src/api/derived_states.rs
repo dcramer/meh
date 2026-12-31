@@ -47,6 +47,7 @@ fn could_change_any(news: &News) -> bool {
         | News::App { .. }
         | News::Load { .. }
         | News::Quota { .. }
+        | News::Usage { .. }
         | News::Models { .. }
         | News::GitHub { .. }
         | News::Updates { .. }

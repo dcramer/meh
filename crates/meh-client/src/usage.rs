@@ -37,8 +37,8 @@ impl Query for EachDayKept {
         String::new()
     }
 
-    fn version(&self, _: &Index) -> Version {
-        Version::newest_of(formatting::start_of_day(now_ms()))
+    fn version(&self, index: &Index) -> Version {
+        Version::newest_of((formatting::start_of_day(now_ms()), index.usage_version))
     }
 
     fn ask(&self, _: &Index, gets: Gets<UsageKept>) -> BoxFuture<Result<UsageKept, ClientError>> {
@@ -76,10 +76,30 @@ fn is_billed(index: &Index, id: ProfileId) -> bool {
     profile.is_some_and(|profile| index.state.pays_per_use(profile))
 }
 
-fn dollars<'a>(used: impl IntoIterator<Item = &'a Usage>) -> Option<String> {
-    let costs = used.into_iter().filter_map(|used| used.cost_micros);
-    let micros: u64 = costs.sum();
-    (micros > 0).then(|| formatting::dollars(micros))
+fn qualify_priced(dollars: String, coverage: Option<(u64, u64)>) -> String {
+    let Some((priced, total)) = coverage else {
+        return dollars;
+    };
+    if priced == 0 || priced >= total || total == 0 {
+        return dollars;
+    }
+    let share = priced as f64 * 100. / total as f64;
+    let percent = match share {
+        ..1. => "under 1%".to_owned(),
+        99.5.. => "over 99%".to_owned(),
+        _ => format!("{share:.0}%"),
+    };
+    format!("{dollars} ({percent} priced)")
+}
+
+fn coverage(rows: &[&usage::Used]) -> Option<(u64, u64)> {
+    let mut priced = 0u64;
+    let mut total = 0u64;
+    for row in rows {
+        priced = priced.saturating_add(row.priced_tokens?);
+        total = total.saturating_add(row.usage.total());
+    }
+    Some((priced, total))
 }
 
 fn billed<'a>(
@@ -87,8 +107,15 @@ fn billed<'a>(
     id: ProfileId,
     used: impl IntoIterator<Item = &'a usage::Used>,
 ) -> Option<String> {
-    let used = used.into_iter().map(|used| &used.usage);
-    is_billed(index, id).then(|| dollars(used))?
+    if !is_billed(index, id) {
+        return None;
+    }
+    let rows: Vec<_> = used.into_iter().collect();
+    let micros: u64 = rows.iter().filter_map(|row| row.usage.cost_micros).sum();
+    if micros == 0 {
+        return None;
+    }
+    Some(qualify_priced(formatting::dollars(micros), coverage(&rows)))
 }
 
 pub fn spent(index: &Index, kept: &[usage::Used], id: ProfileId, now: u64) -> Option<String> {
@@ -224,15 +251,44 @@ pub fn of_thread(index: &Index, kept: &usage::ThreadUsed, now: u64) -> Option<Of
                 formatting::count(count, "subthread")
             ),
         }),
-        billed: billed_in_all(index, &kept.by_profile),
+        billed: billed_in_all_with_pricing(
+            index,
+            &kept.by_profile,
+            kept.by_profile_priced_tokens.as_ref(),
+        ),
         turns,
         below: named.into_iter().chain(rest).collect(),
     })
 }
 
+#[cfg(test)]
 fn billed_in_all(index: &Index, by_profile: &BTreeMap<ProfileId, Usage>) -> Option<String> {
-    let its = by_profile.iter().filter(|(id, _)| is_billed(index, **id));
-    dollars(its.map(|(_, usage)| usage)).map(|dollars| format!("{dollars} billed"))
+    billed_in_all_with_pricing(index, by_profile, None)
+}
+
+fn billed_in_all_with_pricing(
+    index: &Index,
+    by_profile: &BTreeMap<ProfileId, Usage>,
+    priced: Option<&BTreeMap<ProfileId, u64>>,
+) -> Option<String> {
+    let its: Vec<_> = by_profile
+        .iter()
+        .filter(|(id, _)| is_billed(index, **id))
+        .collect();
+    let micros: u64 = its.iter().filter_map(|(_, usage)| usage.cost_micros).sum();
+    if micros == 0 {
+        return None;
+    }
+    let total: u64 = its.iter().map(|(_, usage)| usage.total()).sum();
+    let coverage = priced.map(|priced| {
+        let priced: u64 = its
+            .iter()
+            .map(|(id, _)| priced.get(id).copied().unwrap_or(0))
+            .sum();
+        (priced, total)
+    });
+    let dollars = qualify_priced(formatting::dollars(micros), coverage);
+    Some(format!("{dollars} billed"))
 }
 
 pub fn uncounted(index: &Index, kept: &UsageKept, id: ProfileId) -> Vec<DeviceId> {
@@ -293,6 +349,7 @@ mod tests {
                 cost_micros: Some(1_000_000),
                 ..Usage::default()
             },
+            priced_tokens: None,
         }
     }
 
@@ -335,6 +392,7 @@ mod tests {
             thread: ThreadId::made_at(at),
             title: title.map(str::to_owned),
             usage: tokens(input),
+            priced_tokens: None,
         }
     }
 
@@ -377,6 +435,21 @@ mod tests {
             of_thread(&bench.index, &usage::ThreadUsed::default(), NOW),
             None
         );
+    }
+
+    #[test]
+    fn a_partly_priced_thread_says_how_much_is_priced() {
+        let (bench, id) = bench(Account::key("7Q2f"));
+        let kept = usage::ThreadUsed {
+            turns: vec![tokens(100)],
+            turns_priced_tokens: Some(vec![86]),
+            by_profile: BTreeMap::from([(id, tokens(100))]),
+            by_profile_priced_tokens: Some(BTreeMap::from([(id, 86)])),
+            priced_tokens: Some(86),
+            ..usage::ThreadUsed::default()
+        };
+        let found = of_thread(&bench.index, &kept, NOW).unwrap();
+        assert_eq!(found.billed.as_deref(), Some("$1.00 (86% priced) billed"));
     }
 
     #[test]
@@ -458,6 +531,32 @@ mod tests {
         ];
         let used = used(&bench.index, &whole(&kept), id, NOW);
         assert_eq!(used.billed.as_deref(), Some("$2.00"));
+    }
+
+    #[test]
+    fn a_partly_priced_total_says_how_much_is_priced() {
+        let (mut bench, id) = bench(Account::key("7Q2f"));
+        let thread = bench.thread("One", |_| {});
+        let mut priced = on_a_day(&bench, id, thread, NOW, 86);
+        priced.priced_tokens = Some(86);
+        let mut unpriced = on_a_day(&bench, id, thread, NOW, 14);
+        unpriced.priced_tokens = Some(0);
+        let kept = [priced, unpriced];
+        let partly = used(&bench.index, &whole(&kept), id, NOW);
+        assert_eq!(partly.billed.as_deref(), Some("$2.00 (86% priced)"));
+
+        let mut complete = on_a_day(&bench, id, thread, NOW, 100);
+        complete.priced_tokens = Some(100);
+        let complete = used(&bench.index, &whole(&[complete]), id, NOW);
+        assert_eq!(complete.billed.as_deref(), Some("$1.00"));
+
+        let unpriced_only = on_a_day(&bench, id, thread, NOW, 100);
+        let alone = used(&bench.index, &whole(&[unpriced_only]), id, NOW);
+        assert_eq!(
+            alone.billed.as_deref(),
+            Some("$1.00"),
+            "no coverage means no claim"
+        );
     }
 
     #[test]

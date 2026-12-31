@@ -1,3 +1,5 @@
+use super::super::span::{COST, USAGE_OF};
+use super::super::turn::tests::priced_traces;
 use super::*;
 use serde_json::json;
 
@@ -31,7 +33,7 @@ fn spans(request: &Request) -> &[WireSpan] {
 fn each_receiver_gets_what_it_can_read() {
     let about = || {
         vec![
-            (CACHE_WRITTEN, Said::Count(3)),
+            ("gen_ai.usage.cache_creation.input_tokens", Said::Count(3)),
             (COST, Said::Amount(1.5)),
             ("said", json!([{"role": "user", "n": 1.5}]).into()),
             ("result", json!({"value": "it printed"}).into()),
@@ -54,8 +56,17 @@ fn each_receiver_gets_what_it_can_read() {
     };
     let sentry = of(Dialect::Sentry);
     let text = |text: &str| Any::Text(text.to_owned());
-    assert_eq!(sentry[0], (SENTRY_CACHE_WRITTEN.to_owned(), Any::Count(3)));
-    assert_eq!(sentry[1], (SENTRY_COST.to_owned(), Any::Amount(1.5)));
+    assert_eq!(
+        sentry[0],
+        (
+            "gen_ai.usage.cache_creation.input_tokens".to_owned(),
+            Any::Count(3)
+        )
+    );
+    assert_eq!(
+        sentry[1],
+        ("gen_ai.cost.total_tokens".to_owned(), Any::Amount(1.5))
+    );
     let Any::Text(said) = &sentry[2].1 else {
         panic!("{sentry:?}")
     };
@@ -66,7 +77,15 @@ fn each_receiver_gets_what_it_can_read() {
 
     let standard = of(Dialect::Standard);
     let names: Vec<_> = standard.iter().map(|(name, _)| name.as_str()).collect();
-    assert_eq!(names, [CACHE_WRITTEN, COST, "said", "result"]);
+    assert_eq!(
+        names,
+        [
+            "gen_ai.usage.cache_creation.input_tokens",
+            "meh.cost_usd",
+            "said",
+            "result"
+        ]
+    );
     let Any::List(List { values }) = &standard[2].1 else {
         panic!("{standard:?}")
     };
@@ -90,6 +109,71 @@ fn it_says_which_meh_sent_it() {
         assert_eq!(said("deployment.environment.name"), text("development"));
         assert_eq!(said("host.name"), text("atlas"));
     }
+}
+
+#[test]
+fn every_attribute_is_unique_and_canonical_in_both_dialects() {
+    for turn in priced_traces() {
+        for dialect in [Dialect::Standard, Dialect::Sentry] {
+            let requests = packed(dialect, turn.clone());
+            let all: Vec<_> = requests
+                .iter()
+                .flat_map(|request| spans(request).iter())
+                .collect();
+            assert!(!all.is_empty());
+            for span in &all {
+                let mut keys: Vec<_> = span.attributes.iter().map(|kv| kv.key.clone()).collect();
+                let count = keys.len();
+                keys.sort();
+                keys.dedup();
+                assert_eq!(
+                    keys.len(),
+                    count,
+                    "duplicate attribute in {dialect:?}: {span:?}"
+                );
+            }
+            let names: Vec<_> = all
+                .iter()
+                .flat_map(|span| span.attributes.iter())
+                .map(|kv| kv.key.as_str())
+                .collect();
+            let cost = match dialect {
+                Dialect::Standard => "meh.cost_usd",
+                Dialect::Sentry => "gen_ai.cost.total_tokens",
+            };
+            assert!(names.contains(&cost), "{dialect:?} has no {cost}");
+            let other = match dialect {
+                Dialect::Standard => "gen_ai.cost.total_tokens",
+                Dialect::Sentry => "meh.cost_usd",
+            };
+            assert!(!names.contains(&other), "{dialect:?} has {other}");
+            assert!(
+                names.contains(&"gen_ai.usage.cache_creation.input_tokens"),
+                "{dialect:?} has no canonical cache write attribute"
+            );
+            assert!(
+                !names.contains(&"gen_ai.usage.cache_write.input_tokens"),
+                "{dialect:?} has the old cache write attribute"
+            );
+        }
+    }
+}
+
+#[test]
+fn kept_cost_and_usage_of_are_the_only_attributes_on_a_response_span() {
+    let traces = priced_traces();
+    let response = traces[0]
+        .iter()
+        .find(|span| span.said(USAGE_OF) == Some(&Said::from("response")))
+        .unwrap();
+    assert_eq!(
+        response
+            .about
+            .iter()
+            .filter(|(key, _)| *key == COST)
+            .count(),
+        1
+    );
 }
 
 #[test]
