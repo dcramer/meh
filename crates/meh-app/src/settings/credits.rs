@@ -1,10 +1,9 @@
 mod shirt;
 
 use crate::{
-    rows::Head,
     shell::{At, Shell},
     theme::{SLAB, look},
-    ui::{self, Weight},
+    ui::{self, Weight, rows::Head},
 };
 use gpui_kit::*;
 use meh_client::credits::{Columns, Credits, Face, Star, credits};

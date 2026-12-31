@@ -1,8 +1,10 @@
 use crate::{
-    rows::{Row, panel, section_with},
     shell::{At, Shell},
     theme::look,
-    ui::{self, Ring as _, busy},
+    ui::{
+        self, Ring as _, busy,
+        rows::{Row, panel, section_with},
+    },
     ui_inspector::Named as _,
 };
 use gpui_kit::*;

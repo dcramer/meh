@@ -1,8 +1,7 @@
 use crate::{
-    rows::CORNER,
     shell::Shell,
     theme::{MONO, look},
-    ui::{self, Lit as _, Ring as _},
+    ui::{self, Lit as _, Ring as _, rows::CORNER},
     ui_inspector::Named as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};

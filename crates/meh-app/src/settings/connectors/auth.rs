@@ -1,9 +1,11 @@
 use crate::{
     overlays::Line,
-    rows::{Row, needs_you},
     shell::Shell,
     theme::{button_ground, look},
-    ui::{self, Weight},
+    ui::{
+        self, Weight,
+        rows::{Row, needs_you},
+    },
     ui_inspector::Named as _,
 };
 use gpui_kit::*;

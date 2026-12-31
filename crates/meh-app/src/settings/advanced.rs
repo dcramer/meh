@@ -4,9 +4,12 @@ use super::Fields;
 use crate::{
     app_state::Status,
     overlays::{Line, then},
-    rows::{Head, Row, section},
     shell::Shell,
-    ui, ui_inspector,
+    ui::{
+        self,
+        rows::{Head, Row, section},
+    },
+    ui_inspector,
 };
 use gpui_kit::{
     component::input::{InputEvent, InputState},

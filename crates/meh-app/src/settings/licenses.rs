@@ -1,10 +1,12 @@
 use crate::{
     Confirm, Down, Up,
-    rows::{Head, scrolls_by_page},
     settings::page::centred,
     shell::{At, Shell},
     theme::look,
-    ui::{self, Lit as _},
+    ui::{
+        self, Lit as _,
+        rows::{Head, scrolls_by_page},
+    },
     ui_inspector::{self, Named as _},
 };
 use gpui_kit::{

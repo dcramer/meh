@@ -1,10 +1,9 @@
 use super::host::{Clicked, ViewHost};
 use crate::{
     overlays::{Line, Sits},
-    rows::Row,
     shell::Shell,
     theme::look,
-    ui::{self, Ring as _},
+    ui::{self, Ring as _, rows::Row},
     ui_inspector::Named as _,
 };
 use gpui_kit::prelude::FluentBuilder as _;

@@ -1,7 +1,6 @@
 use crate::{
     groups::Grouped,
     icon_tiles,
-    rows::{Head, Row, failed, group, needs_you, panel, section, section_of},
     settings::{
         ProjectIconBusy,
         connectors::{ADD_CONNECTOR, row_layout::name_and_host},
@@ -9,7 +8,10 @@ use crate::{
     },
     shell::{At, Shell},
     theme::{button_ground, button_pointed_at, look},
-    ui::{self, Ring as _, Weight, mono},
+    ui::{
+        self, Ring as _, Weight, mono,
+        rows::{Head, Row, failed, group, needs_you, panel, section, section_of},
+    },
     ui_inspector::{self, Named as _},
 };
 use gpui_kit::prelude::FluentBuilder as _;

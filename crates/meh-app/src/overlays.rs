@@ -5,18 +5,21 @@ mod permission;
 
 use crate::{
     automations::form::AutomationForm,
-    dialog::{self, BadgeTone, DialogFrame, DialogSize, Header, scroll_bar},
     icon_tiles, keys, notifications,
     picker::{self, Picking},
     question::DrawnQuestion,
     quick_open::{self, Search},
-    rows::needs_you,
     settings::{habitat::HabitatOf, themes},
     setup::Setup,
     shell::{At, Shell},
     skill_dialog::SkillDialog,
     theme::look,
-    ui::{self, Weight, sentence},
+    ui::{
+        self, Weight,
+        dialog::{self, BadgeTone, DialogFrame, DialogSize, Header, scroll_bar},
+        rows::needs_you,
+        sentence,
+    },
     ui_inspector::{self, Named as _},
 };
 use confirmation::Confirmation;

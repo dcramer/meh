@@ -7,9 +7,8 @@ use crate::{
         host::Seen,
         layout, reply_menu, view,
     },
-    rows::scrolls_by_page,
     theme::{MONO, look},
-    ui::{self, Ring as _},
+    ui::{self, Ring as _, rows::scrolls_by_page},
     ui_inspector::{self, Named as _},
 };
 use gpui_kit::{

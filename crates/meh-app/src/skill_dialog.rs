@@ -1,10 +1,12 @@
 use crate::{
-    dialog::{self, DialogFrame, DialogSize, Header, scroll_bar},
     overlays::{Dialog, Overlay, Then, confirmation::Confirmation, confirmation_says},
     question,
     shell::Shell,
     theme::{button_ground, button_pointed_at, faint_ground, look},
-    ui::{self, Ring as _, Weight},
+    ui::{
+        self, Ring as _, Weight,
+        dialog::{self, DialogFrame, DialogSize, Header, scroll_bar},
+    },
     ui_inspector::{self, Named as _},
 };
 use gpui_kit::{component::text::TextViewState, prelude::FluentBuilder as _, *};

@@ -4,10 +4,12 @@ pub use page::{ITS_CONNECTORS, ITS_SKILLS};
 
 use crate::{
     overlays::{Line, then},
-    rows::{Head, Row, group},
     shell::{At, Shell},
     theme::look,
-    ui::{self, Weight},
+    ui::{
+        self, Weight,
+        rows::{Head, Row, group},
+    },
 };
 use gpui_kit::*;
 use meh_client::{activity::Asked, formatting, project_icon, sidebar::Page};

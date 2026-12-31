@@ -2,10 +2,12 @@ use super::row_layout::{Act, Entry};
 use crate::{
     icon_tiles::{self, emblem},
     motion,
-    rows::{Row, needs_you},
     shell::{At, Shell},
     theme::{button_ground, look},
-    ui::{self, Weight},
+    ui::{
+        self, Weight,
+        rows::{Row, needs_you},
+    },
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;

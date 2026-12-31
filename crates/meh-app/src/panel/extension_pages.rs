@@ -1,10 +1,13 @@
 use super::host::Seen;
 use crate::cards::panel::seen_view as seen;
 use crate::{
-    rows::{Row, group},
     shell::{At, Shell},
     theme::look,
-    ui::{self, Weight, sentence},
+    ui::{
+        self, Weight,
+        rows::{Row, group},
+        sentence,
+    },
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;

@@ -1,10 +1,13 @@
 use super::runs_on::IN_A_DIALOG;
 use crate::{
-    dialog::{self, DialogFrame, DialogSize, Header},
     question::DrawnQuestion,
     shell::{At, Shell},
     theme::look,
-    ui::{self, Weight, sentence},
+    ui::{
+        self, Weight,
+        dialog::{self, DialogFrame, DialogSize, Header},
+        sentence,
+    },
     ui_inspector::{self, Named as _},
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};

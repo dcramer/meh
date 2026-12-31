@@ -1,8 +1,10 @@
 use crate::{
-    rows::{Row, failed, group, panel, section_with},
     shell::Shell,
     theme::look,
-    ui::{self, mono},
+    ui::{
+        self, mono,
+        rows::{Row, failed, group, panel, section_with},
+    },
 };
 use gpui_kit::*;
 use meh_client::{

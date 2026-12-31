@@ -1,10 +1,12 @@
 use crate::{
     overlays::{Line, then},
-    rows::{CORNER, Head, Row, group},
     settings::{page::centred, virtual_list::LongList},
     shell::{At, Shell},
     theme::look,
-    ui::{self, Hangs as _, Weight},
+    ui::{
+        self, Hangs as _, Weight,
+        rows::{CORNER, Head, Row, group},
+    },
     ui_inspector::off,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};

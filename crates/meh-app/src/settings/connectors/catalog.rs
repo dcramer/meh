@@ -3,9 +3,11 @@ use crate::{
     groups::line_of_new,
     icon_tiles::{self, emblem},
     overlays::{Line, then},
-    rows::{TWO_LINES, grid, panel, section_of},
     shell::{At, Shell},
-    ui::{self, Weight},
+    ui::{
+        self, Weight,
+        rows::{TWO_LINES, grid, panel, section_of},
+    },
 };
 use gpui_kit::*;
 use meh_client::connectors::{self, Offer};

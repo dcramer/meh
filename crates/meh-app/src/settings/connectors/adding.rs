@@ -1,8 +1,10 @@
 use super::discovered::is_match;
 use crate::{
-    rows::{Head, group, section, section_of},
     shell::{At, Shell},
-    ui,
+    ui::{
+        self,
+        rows::{Head, group, section, section_of},
+    },
 };
 use gpui_kit::*;
 use meh_client::connectors::{self, Shown};

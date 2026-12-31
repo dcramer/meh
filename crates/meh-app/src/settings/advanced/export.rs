@@ -1,9 +1,8 @@
 use crate::{
     overlays::Line,
-    rows::Row,
     shell::Shell,
     theme::look,
-    ui::{self, Weight, sentence},
+    ui::{self, Weight, rows::Row, sentence},
     ui_inspector::{self, Named as _},
 };
 use gpui_kit::prelude::FluentBuilder as _;

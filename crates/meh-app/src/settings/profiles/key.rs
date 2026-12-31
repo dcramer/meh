@@ -2,10 +2,12 @@ use super::{big, big_logo};
 use crate::{
     groups::Grouped,
     overlays::{Answer, then},
-    rows::{Head, Row, group, needs_you, section},
     shell::{At, Shell},
     theme::look,
-    ui::{self, Weight},
+    ui::{
+        self, Weight,
+        rows::{Head, Row, group, needs_you, section},
+    },
 };
 use gpui_kit::*;
 use meh_client::actions::InWords as _;

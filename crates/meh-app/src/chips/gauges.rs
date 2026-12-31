@@ -1,10 +1,9 @@
 use crate::{
     logos,
-    rows::chevron,
     settings::meters::bar,
     shell::{At, Shell},
     theme::look,
-    ui::{self, Ring as _},
+    ui::{self, Ring as _, rows::chevron},
     ui_inspector::Named as _,
 };
 use gpui_kit::*;

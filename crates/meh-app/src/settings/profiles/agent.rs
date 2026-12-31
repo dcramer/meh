@@ -1,7 +1,9 @@
 use crate::{
-    rows::{Row, section},
     shell::Shell,
-    ui::{self, Weight},
+    ui::{
+        self, Weight,
+        rows::{Row, section},
+    },
     ui_inspector, update_ring,
 };
 use gpui_kit::prelude::FluentBuilder as _;

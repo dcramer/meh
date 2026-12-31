@@ -6,10 +6,12 @@ mod tests;
 use self::detail::{AutomationDetailView, DetailEvent};
 use crate::{
     app_state::AppState,
-    rows::{segment, segments},
     settings::page::centred,
     theme::look,
-    ui::{self, Ring as _, Weight, heading},
+    ui::{
+        self, Ring as _, Weight, heading,
+        segments::{segment, segments},
+    },
     ui_inspector::Named as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};

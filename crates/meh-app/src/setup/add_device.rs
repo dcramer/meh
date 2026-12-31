@@ -2,11 +2,14 @@ use crate::{
     code_boxes,
     groups::Grouped,
     pairing_approval::WRONG,
-    rows::{self, Row, group},
     setup::{Agents, Pick, Setup, Step, first_run::own_name, online},
     shell::{At, Shell},
     theme::look,
-    ui::{self, Hangs as _, Weight, busy, done, field, sentence, text},
+    ui::{
+        self, Hangs as _, Weight, busy, done, field,
+        rows::{self, Row, group},
+        sentence, text,
+    },
     ui_inspector::{self, Named as _},
 };
 use gpui_kit::{component::scroll::ScrollableElement as _, prelude::FluentBuilder as _, *};

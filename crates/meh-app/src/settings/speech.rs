@@ -1,10 +1,9 @@
 use crate::{
     Talk, keys,
     overlays::{Kind, Line},
-    rows::Row,
     shell::Shell,
     speech::Download,
-    ui::{self, Weight, sentence},
+    ui::{self, Weight, rows::Row, sentence},
 };
 use gpui_kit::*;
 use meh_client::{formatting, speech::Listener};

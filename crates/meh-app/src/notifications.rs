@@ -5,11 +5,13 @@ mod todos;
 use self::todos::Place;
 use crate::{
     overlays::Overlay,
-    rows::{segment, segments},
     settings::page::centred,
     shell::{At, Shell},
     theme::look,
-    ui::{self, Lit as _, Ring as _, heading},
+    ui::{
+        self, Lit as _, Ring as _, heading,
+        segments::{segment, segments},
+    },
     ui_inspector::Named as _,
 };
 use gpui_kit::prelude::FluentBuilder as _;

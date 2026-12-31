@@ -1,15 +1,17 @@
 use super::{CANT_UPDATE, joined, load::says};
 use crate::{
     logos,
-    rows::group,
     settings::{
         search::Search,
         warnings::{Tone, Warnings},
     },
     shell::{At, Shell},
-    table::{Table, TableRow, small, title},
     theme::look,
-    ui,
+    ui::{
+        self,
+        rows::group,
+        table::{Table, TableRow, small, title},
+    },
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;

@@ -2,7 +2,6 @@ use super::{Line, Sits, then};
 use crate::{
     app_state::AppState,
     cards::ArtifactExtensionAction,
-    dialog::{self, BadgeTone, DialogFrame, DialogSize, Header},
     panel::{
         host::{ClickFn, Clicked, InputsInView, LinkFn, RunFn, Seen, TypedSubscription, ViewHost},
         prompts::Typed,
@@ -10,7 +9,10 @@ use crate::{
     },
     shell::{At, Shell},
     theme::look,
-    ui::{self, Weight},
+    ui::{
+        self, Weight,
+        dialog::{self, BadgeTone, DialogFrame, DialogSize, Header},
+    },
 };
 use gpui_kit::{
     component::input::{InputEvent, InputState},

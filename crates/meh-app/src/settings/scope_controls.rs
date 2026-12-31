@@ -1,4 +1,7 @@
-use crate::{rows::Row, shell::Shell, ui};
+use crate::{
+    shell::Shell,
+    ui::{self, rows::Row},
+};
 use gpui_kit::*;
 use meh_client::picker::Choice;
 use meh_link::{

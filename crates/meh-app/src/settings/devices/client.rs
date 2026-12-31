@@ -1,8 +1,11 @@
 use super::joined;
 use crate::{
-    rows::{Head, Row, group, section},
     shell::Shell,
-    ui, ui_inspector,
+    ui::{
+        self,
+        rows::{Head, Row, group, section},
+    },
+    ui_inspector,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;

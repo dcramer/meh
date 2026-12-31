@@ -6,10 +6,9 @@ use crate::{
     icon_tiles,
     overlays::{Kind, Line, Overlay, then},
     pane_resize::ResizeEdge,
-    rows::needs_you,
     shell::{At, Shell},
     theme::look,
-    ui::{self, Lit as _, Ring as _},
+    ui::{self, Lit as _, Ring as _, rows::needs_you},
     ui_inspector::Named as _,
 };
 use gpui_kit::component::scroll::ScrollableElement as _;

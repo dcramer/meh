@@ -9,12 +9,14 @@ pub use models::{SEARCH, Unfolded};
 use crate::{
     groups::Grouped,
     overlays::{Line, then},
-    rows::{Head, Row, group, needs_you, panel, section},
     settings::meters::meters,
     shell::{At, Shell},
-    table::{Table, TableRow, small, title},
     theme::{button_ground, look},
-    ui::{self, Weight},
+    ui::{
+        self, Weight,
+        rows::{Head, Row, group, needs_you, panel, section},
+        table::{Table, TableRow, small, title},
+    },
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;

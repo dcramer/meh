@@ -1,6 +1,6 @@
-use crate::{
+use crate::ui::{
+    self,
     rows::{Row, group},
-    ui,
 };
 use gpui_kit::*;
 

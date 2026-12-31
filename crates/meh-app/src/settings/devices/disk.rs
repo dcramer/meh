@@ -1,5 +1,10 @@
 use super::load::{PANE, thread_list};
-use crate::{chart_marks, rows::section_with, shell::Shell, theme::look, ui};
+use crate::{
+    chart_marks,
+    shell::Shell,
+    theme::look,
+    ui::{self, rows::section_with},
+};
 use gpui_kit::*;
 use meh_client::{
     disk::{self, Breakdown, NAMED},

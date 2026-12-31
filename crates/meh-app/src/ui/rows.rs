@@ -1,15 +1,12 @@
 use crate::{
-    groups::{Grouped, waits_for_a_project},
     motion,
-    shell::Shell,
     theme::look,
-    ui::{self, Holes, Ring as _, done, heading},
+    ui::{self, Ring as _, heading},
     ui_inspector::{self, Named as _},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-const FIELD: Pixels = px(300.);
 const STAYS_IN_VIEW: Pixels = px(40.);
 pub const CORNER: Pixels = ui::corner::POPUP;
 pub const TWO_LINES: Pixels = px(48.);
@@ -53,6 +50,10 @@ pub struct Row {
 }
 
 impl Row {
+    pub fn name(&self) -> &SharedString {
+        &self.name
+    }
+
     pub fn new(name: impl Into<SharedString>) -> Self {
         Self {
             name: name.into(),
@@ -566,83 +567,6 @@ impl Head {
     }
 }
 
-pub fn segments(choices: impl IntoIterator<Item = Stateful<Div>>, cx: &App) -> Div {
-    let look = look(cx);
-    div()
-        .flex()
-        .flex_none()
-        .gap(px(2.))
-        .p(px(2.))
-        .rounded(ui::corner::CARD)
-        .bg(if look.dark { look.deep } else { look.raise_2 })
-        .children(choices)
-}
-
-pub fn chosen_segment(cx: &App) -> Rgba {
-    let look = look(cx);
-    if look.dark { look.raise_3 } else { look.ink }
-}
-
-pub fn segment(
-    id: impl Into<ElementId>,
-    words: impl Into<SharedString>,
-    on: bool,
-    cx: &App,
-) -> Stateful<Div> {
-    let look = look(cx);
-    let words = words.into();
-    div()
-        .id(id.into())
-        .role(Role::RadioButton)
-        .aria_selected(on)
-        .named(words.clone())
-        .tab_index(0)
-        .relative()
-        .flex()
-        .items_center()
-        .h(px(26.))
-        .px(px(11.))
-        .rounded(ui::corner::CONTROL)
-        .text_size(ui::text::CONTROL)
-        .cursor_pointer()
-        .text_color(if on { look.text } else { look.quiet })
-        .when(on, |it| it.bg(chosen_segment(cx)))
-        .hover(|style| style.text_color(look.text))
-        .ring(look.focus)
-        .child(ui::steady(words, on))
-}
-
-pub fn icon_segment(
-    id: impl Into<ElementId>,
-    icon: &'static str,
-    label: &'static str,
-    on: bool,
-    holes: &Holes,
-    cx: &App,
-) -> Stateful<Div> {
-    let look = look(cx);
-    let tone = if on { look.text } else { look.quiet };
-    div()
-        .id(id.into())
-        .role(Role::RadioButton)
-        .aria_selected(on)
-        .named(label)
-        .tab_index(0)
-        .relative()
-        .flex()
-        .items_center()
-        .justify_center()
-        .w(px(34.))
-        .h(px(26.))
-        .rounded(ui::corner::CONTROL)
-        .cursor_pointer()
-        .when(on, |it| it.bg(chosen_segment(cx)))
-        .when(!on, |it| it.hover(|style| style.bg(look.hover)))
-        .ring(look.focus)
-        .tooltip(ui::tip(label, holes))
-        .child(ui::icon(icon).text_color(tone))
-}
-
 pub fn scrolls_by_page(list: &ListState, event: &KeyDownEvent) -> bool {
     let page = list.viewport_bounds().size.height - STAYS_IN_VIEW;
     let by = match event.keystroke.key.as_str() {
@@ -662,60 +586,4 @@ pub fn needs_you(cx: &App) -> Div {
 pub fn failed(words: impl Into<SharedString>, cx: &App) -> Row {
     let mark = ui::icon("x").text_color(look(cx).failed);
     Row::new(words).lead(mark)
-}
-
-impl Shell {
-    pub fn group_select(
-        &self,
-        it: Grouped,
-        none: &'static str,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let now = it.group(&self.hub.read(cx).index.state);
-        let label = format!("Group: {}", now.as_deref().unwrap_or("None"));
-        let words = now.unwrap_or_else(|| none.to_owned());
-        ui::select("group", None, words, &self.spots, cx)
-            .aria_label(label)
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                let at = shell.spots.menu("group");
-                shell.show_group_menu(it, at, window, cx)
-            }))
-    }
-
-    pub fn group_row(&self, it: Grouped, cx: &mut Context<Self>) -> Stateful<Div> {
-        let state = &self.hub.read(cx).index.state;
-        let now = it.group(state);
-        let alone = waits_for_a_project(it, now.as_ref(), state).unwrap_or_default();
-        let pick = self.group_select(it, "None", cx);
-        Row::new("Group").detail(alone).control(pick).render(cx)
-    }
-
-    pub fn field_row(
-        &self,
-        row: Row,
-        key: Option<&str>,
-        input: ui::Field,
-        window: &Window,
-        cx: &App,
-    ) -> Row {
-        let name = row.name.clone();
-        let input = input.aria_label(name.clone()).code();
-        let note = key.and_then(|key| self.field_note(key, window, cx));
-        let field = ui_inspector::field(name, input).w(FIELD).max_w_full();
-        row.show_some(note).control(field)
-    }
-
-    pub fn field_note(&self, key: &str, window: &Window, cx: &App) -> Option<Div> {
-        let note = match self.fields.standing(key, window, cx)? {
-            Standing::Saved => done("Saved", cx),
-            Standing::Unsaved => ui::quiet("Press Enter to save", cx).into_any_element(),
-        };
-        Some(div().flex_none().text_size(ui::text::CONTROL).child(note))
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Standing {
-    Unsaved,
-    Saved,
 }

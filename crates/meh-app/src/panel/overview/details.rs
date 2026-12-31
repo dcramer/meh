@@ -1,10 +1,9 @@
 use super::{super::charts::bars, note, tasks::Up};
 use crate::{
     chart_marks, icon_tiles,
-    rows::chevron,
     shell::{At, Shell},
     theme::look,
-    ui::{self, Ring as _, mono},
+    ui::{self, Ring as _, mono, rows::chevron},
     ui_inspector::Named as _,
 };
 use gpui_kit::prelude::FluentBuilder as _;

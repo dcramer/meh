@@ -8,12 +8,14 @@ pub use buttons::{State as Shown, Take};
 
 use crate::{
     overlays::then,
-    rows::{Head, group, needs_you, section, section_of},
     settings::search::Search,
     shell::{At, Shell},
-    table::{Table, TableRow, small},
     theme::{button_ground, look},
-    ui::{self, Weight},
+    ui::{
+        self, Weight,
+        rows::{Head, group, needs_you, section, section_of},
+        table::{Table, TableRow, small},
+    },
     ui_inspector::Named as _,
     update_ring,
 };

@@ -1,5 +1,5 @@
 use super::{Did, Holds, Screen, paint::tones};
-use crate::{rows, theme::look, ui, ui_inspector::Named as _};
+use crate::{theme::look, ui, ui_inspector::Named as _};
 use gpui_kit::*;
 use meh_link::api::Input;
 use meh_screens::{
@@ -20,12 +20,12 @@ impl Screen {
                 Mode::Annotate => ("screen-annotate", "message-square-plus", "Annotate"),
                 Mode::Interact => ("screen-interact", "mouse-pointer-2", "Interact"),
             };
-            rows::icon_segment(id, icon, label, self.mode == mode, holes, cx).on_click(
+            ui::segments::icon_segment(id, icon, label, self.mode == mode, holes, cx).on_click(
                 cx.listener(move |screen, _, window, cx| screen.switches(mode, window, cx)),
             )
         };
         let modes = Mode::all_of(&self.its).into_iter().map(segment);
-        let modes = rows::segments(modes.collect::<Vec<_>>(), cx);
+        let modes = ui::segments::segments(modes.collect::<Vec<_>>(), cx);
         let map = self.render_map(cx);
         let follows = ui::icon_toggle(
             "screen-follow",

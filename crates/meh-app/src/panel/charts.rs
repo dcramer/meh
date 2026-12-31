@@ -1,8 +1,7 @@
 use crate::{
     chart_marks,
-    rows::CORNER,
     theme::{AppTheme, MONO, look},
-    ui::{self, Holes},
+    ui::{self, Holes, rows::CORNER},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;

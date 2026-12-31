@@ -8,10 +8,12 @@ use super::{
 };
 use crate::{
     icon_tiles,
-    rows::{self, group, panel},
     shell::Shell,
     theme::{AppTheme, look},
-    ui::{self, Ring as _, Weight, mono},
+    ui::{
+        self, Ring as _, Weight, mono,
+        rows::{self, group, panel},
+    },
     ui_inspector::{self, Named as _},
 };
 use gpui_kit::prelude::FluentBuilder as _;

@@ -1,8 +1,10 @@
 use crate::{
-    rows::{needs_you, panel},
     shell::Shell,
     theme::look,
-    ui::{self, Weight},
+    ui::{
+        self, Weight,
+        rows::{needs_you, panel},
+    },
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{

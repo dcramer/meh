@@ -1,11 +1,13 @@
 use super::why_not;
 use crate::{
     overlays::Line,
-    rows::{Head, Row, group, needs_you},
     setup::RepositoryFor,
     shell::{At, Shell},
     theme::{button_ground, look},
-    ui::{self, Weight},
+    ui::{
+        self, Weight,
+        rows::{Head, Row, group, needs_you},
+    },
     ui_inspector::Named as _,
 };
 use gpui_kit::*;

@@ -1,8 +1,7 @@
 use crate::{
     overlays::{Line, below},
-    rows::Row,
     shell::Shell,
-    ui,
+    ui::{self, rows::Row},
 };
 use gpui_kit::*;
 use meh_client::settings::advanced::among;

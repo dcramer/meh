@@ -11,11 +11,13 @@ pub mod tools;
 use crate::{
     icon_tiles::{self, emblem},
     overlays::{Answer, Line, then},
-    rows::{Head, group},
     setup::Setup,
     shell::Shell,
     theme::{button_ground, look},
-    ui::{self, Weight, field, mono},
+    ui::{
+        self, Weight, field, mono,
+        rows::{Head, group},
+    },
 };
 pub use adding::{SEARCH as ADDING, TITLE as ADD_CONNECTOR};
 use click_guard::Still;

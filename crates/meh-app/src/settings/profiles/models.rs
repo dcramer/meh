@@ -1,8 +1,10 @@
 use crate::{
-    rows::{Head, Row, group},
     shell::{At, Shell},
     theme::look,
-    ui,
+    ui::{
+        self,
+        rows::{Head, Row, group},
+    },
     ui_inspector::off,
 };
 use gpui_kit::prelude::FluentBuilder as _;

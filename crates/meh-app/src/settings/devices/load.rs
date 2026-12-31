@@ -1,12 +1,12 @@
 use crate::{
-    rows::{
-        BETWEEN_ROWS, Row, chosen_segment, group, needs_you, panel, section_of, section_with,
-        segments,
-    },
     settings::meters::bar,
     shell::{At, Shell},
     theme::look,
-    ui::{self, Hangs as _, Ring as _, Weight},
+    ui::{
+        self, Hangs as _, Ring as _, Weight,
+        rows::{BETWEEN_ROWS, Row, group, needs_you, panel, section_of, section_with},
+        segments::{chosen_segment, segments},
+    },
     ui_inspector::Named as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};

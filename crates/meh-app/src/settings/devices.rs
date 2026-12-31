@@ -11,11 +11,14 @@ use crate::{
     groups::Grouped,
     logos,
     overlays::{Line, then},
-    rows::{Head, Row, failed, group, panel, section},
     settings::habitat::HabitatOf,
     shell::{At, Shell},
     theme::{button_ground, look},
-    ui::{self, Weight, sentence},
+    ui::{
+        self, Weight,
+        rows::{Head, Row, failed, group, panel, section},
+        sentence,
+    },
     update_ring,
     updates::Standing,
 };

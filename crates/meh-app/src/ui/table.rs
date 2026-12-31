@@ -1,7 +1,6 @@
 use crate::{
-    rows::panel,
     theme::look,
-    ui::{self, Holes, Ring as _},
+    ui::{self, Holes, Ring as _, rows::panel},
     ui_inspector::Named as _,
 };
 use gpui_kit::prelude::FluentBuilder as _;

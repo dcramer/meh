@@ -3,10 +3,13 @@ use crate::{
     automations::form::AutomationForm,
     page_keys::KeySource,
     question::only_skill,
-    rows::{self, Row},
     shell::Shell,
     theme::look,
-    ui::{self, sentence},
+    ui::{
+        self,
+        rows::{self, Row},
+        sentence,
+    },
 };
 use gpui_kit::{component::input::InputState, prelude::FluentBuilder as _, *};
 use meh_client::{

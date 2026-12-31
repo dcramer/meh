@@ -1,8 +1,11 @@
 use crate::{
-    rows::{Row, panel, section},
     shell::Shell,
     theme::look,
-    ui::{self, Ring as _, Weight, sentence},
+    ui::{
+        self, Ring as _, Weight,
+        rows::{Row, panel, section},
+        sentence,
+    },
     ui_inspector::{self, Named as _},
 };
 use gpui_kit::{

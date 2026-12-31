@@ -1,9 +1,12 @@
 use crate::{
     Confirm, Down, Up,
-    rows::{CORNER, Head, Row, group, segment, segments},
     settings::{page::centred, search::Search, virtual_list::LongList},
     shell::{At, Shell},
-    ui,
+    ui::{
+        self,
+        rows::{CORNER, Head, Row, group},
+        segments::{segment, segments},
+    },
 };
 use gpui_kit::{component::input::InputState, prelude::FluentBuilder as _, *};
 use meh_client::{

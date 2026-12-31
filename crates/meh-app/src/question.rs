@@ -1,8 +1,10 @@
 use crate::{
-    dialog::{self, BadgeTone},
-    rows::{CORNER, panel},
     theme::look,
-    ui::{self, Ring as _},
+    ui::{
+        self, Ring as _,
+        dialog::{self, BadgeTone},
+        rows::{CORNER, panel},
+    },
     ui_inspector::Named as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};

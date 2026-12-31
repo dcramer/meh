@@ -3,12 +3,15 @@ use crate::{
     groups::Grouped,
     icon_tiles,
     overlays::{Line, then},
-    rows::{Head, Row, failed, group, needs_you},
     setup::RepositoryFor,
     shell::{At, Shell},
     switch_list::SwitchList,
     theme::{button_ground, look},
-    ui::{self, Weight, sentence},
+    ui::{
+        self, Weight,
+        rows::{Head, Row, failed, group, needs_you},
+        sentence,
+    },
     ui_inspector,
 };
 use gpui_kit::prelude::FluentBuilder as _;

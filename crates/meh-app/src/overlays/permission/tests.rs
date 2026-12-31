@@ -1073,7 +1073,7 @@ fn extension_tool_dialog_shows_tone_badge_target_artifact_and_not_now_declines_w
                 assert!(drawn.is_danger, "danger tone sets is_danger for red CTA");
                 assert_eq!(
                     drawn.badge,
-                    Some(("trash".to_owned(), crate::dialog::BadgeTone::Danger))
+                    Some(("trash".to_owned(), crate::ui::dialog::BadgeTone::Danger))
                 );
             });
 

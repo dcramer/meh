@@ -1,8 +1,7 @@
 use crate::{
     overlays::{Kind, Line},
-    rows::Row,
     shell::Shell,
-    ui,
+    ui::{self, rows::Row},
 };
 use gpui_kit::*;
 use meh_link::{api::settings::Change, habitat::HabitatKind};

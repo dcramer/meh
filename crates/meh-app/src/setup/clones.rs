@@ -1,12 +1,15 @@
 use crate::{
     logos,
-    rows::{Row, section},
     setup::{
         Setup, Step,
         first_run::{answer, group},
     },
     shell::Shell,
-    ui::{self, Weight, busy, field, text, trouble_line},
+    ui::{
+        self, Weight, busy, field,
+        rows::{Row, section},
+        text, trouble_line,
+    },
     ui_inspector::Named as _,
 };
 use gpui_kit::*;

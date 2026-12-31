@@ -2,12 +2,15 @@ mod agent;
 
 use crate::{
     app_state::AppState,
-    rows::{CORNER, Row, grid, group},
     settings::Unfolded,
     setup::{Setup, Step, handoff::Handoff, listen, new_field, next_id},
     shell::{At, Shell},
     theme::look,
-    ui::{self, Hangs as _, Ring as _, Weight, busy, failed, field, text},
+    ui::{
+        self, Hangs as _, Ring as _, Weight, busy, failed, field,
+        rows::{CORNER, Row, grid, group},
+        text,
+    },
     ui_inspector::{self, Named as _},
 };
 use agent::{SetsUp, could_sign_in_on};

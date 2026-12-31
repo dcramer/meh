@@ -19,15 +19,19 @@ mod welcome;
 
 use crate::{
     app_state::{AppState, Status},
-    dialog::{self, DialogFrame, DialogSize, Header},
     mascot::Mascot,
     overlays::Then,
-    rows::{self, Row},
     shell::{At, Shell},
     spaces::Creating,
     terminal::Terminal,
     theme::look,
-    ui::{self, Weight, busy, failed, mono, sentence, trouble_line, working},
+    ui::{
+        self, Weight, busy,
+        dialog::{self, DialogFrame, DialogSize, Header},
+        failed, mono,
+        rows::{self, Row},
+        sentence, trouble_line, working,
+    },
     ui_inspector,
 };
 use gpui_kit::component::scroll::ScrollableElement as _;

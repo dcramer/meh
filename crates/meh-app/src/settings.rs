@@ -31,9 +31,12 @@ use crate::{
     app_state::AppState,
     notifications::AllNotifications,
     panel::{AccountPageNav, InputsInView, ItsView},
-    rows::{Standing, needs_you},
     shell::{At, Shell},
-    ui,
+    ui::{
+        self,
+        rows::{Row, needs_you},
+    },
+    ui_inspector,
 };
 use gpui_kit::{
     component::input::{InputEvent, InputState},
@@ -61,6 +64,14 @@ pub struct ProjectIconWork {
     pub busy: Option<ProjectIconBusy>,
     pub message: Option<String>,
     pub generation: u64,
+}
+
+const FIELD_WIDTH: Pixels = px(300.);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    Unsaved,
+    Saved,
 }
 
 #[derive(Default)]
@@ -291,6 +302,31 @@ impl Shell {
         });
         let gap = if at == At::Credits { px(14.) } else { px(32.) };
         page(format!("{at:?}"), gap, content, &self.fields.scroll)
+    }
+}
+
+impl Shell {
+    pub fn field_row(
+        &self,
+        row: Row,
+        key: Option<&str>,
+        input: ui::Field,
+        window: &Window,
+        cx: &App,
+    ) -> Row {
+        let name = row.name().clone();
+        let input = input.aria_label(name.clone()).code();
+        let note = key.and_then(|key| self.field_note(key, window, cx));
+        let field = ui_inspector::field(name, input).w(FIELD_WIDTH).max_w_full();
+        row.show_some(note).control(field)
+    }
+
+    pub fn field_note(&self, key: &str, window: &Window, cx: &App) -> Option<Div> {
+        let note = match self.fields.standing(key, window, cx)? {
+            Standing::Saved => ui::done("Saved", cx),
+            Standing::Unsaved => ui::quiet("Press Enter to save", cx).into_any_element(),
+        };
+        Some(div().flex_none().text_size(ui::text::CONTROL).child(note))
     }
 }
 

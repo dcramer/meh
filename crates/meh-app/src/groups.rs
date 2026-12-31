@@ -1,7 +1,7 @@
 use crate::{
     overlays::{Line, below},
     shell::Shell,
-    ui::{self, sentence},
+    ui::{self, rows::Row, sentence},
 };
 use gpui_kit::*;
 use meh_link::{
@@ -166,6 +166,33 @@ fn new_group(pick: PickGroup) -> Line {
             cx,
         );
     })
+}
+
+impl Shell {
+    pub fn group_select(
+        &self,
+        it: Grouped,
+        none: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let now = it.group(&self.hub.read(cx).index.state);
+        let label = format!("Group: {}", now.as_deref().unwrap_or("None"));
+        let words = now.unwrap_or_else(|| none.to_owned());
+        ui::select("group", None, words, &self.spots, cx)
+            .aria_label(label)
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                let at = shell.spots.menu("group");
+                shell.show_group_menu(it, at, window, cx)
+            }))
+    }
+
+    pub fn group_row(&self, it: Grouped, cx: &mut Context<Self>) -> Stateful<Div> {
+        let state = &self.hub.read(cx).index.state;
+        let now = it.group(state);
+        let alone = waits_for_a_project(it, now.as_ref(), state).unwrap_or_default();
+        let pick = self.group_select(it, "None", cx);
+        Row::new("Group").detail(alone).control(pick).render(cx)
+    }
 }
 
 #[cfg(test)]

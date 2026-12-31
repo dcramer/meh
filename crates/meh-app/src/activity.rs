@@ -1,9 +1,11 @@
 use crate::{
     app_state::AppState,
-    rows::{segment, segments},
     settings::page::centred,
     theme::{look, mix},
-    ui::{self, Holes, Lit as _, Ring as _, busy, heading},
+    ui::{
+        self, Holes, Lit as _, Ring as _, busy, heading,
+        segments::{segment, segments},
+    },
     ui_inspector::{self, Named as _},
 };
 use gpui_kit::{

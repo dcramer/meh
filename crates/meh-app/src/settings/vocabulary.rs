@@ -1,7 +1,10 @@
 use crate::{
-    rows::{Head, Row, group, panel},
     shell::{At, Shell},
-    ui::{self, Weight, sentence},
+    ui::{
+        self, Weight,
+        rows::{Head, Row, group, panel},
+        sentence,
+    },
     ui_inspector,
 };
 use gpui_kit::{

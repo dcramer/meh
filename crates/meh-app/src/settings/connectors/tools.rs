@@ -2,10 +2,12 @@ mod page;
 
 use crate::{
     Confirm,
-    rows::{Row, panel, section},
     shell::{At, Shell},
     theme::look,
-    ui::{self, Lit as _, Ring as _, mono},
+    ui::{
+        self, Lit as _, Ring as _, mono,
+        rows::{Row, panel, section},
+    },
     ui_inspector::Named as _,
 };
 use gpui_kit::prelude::FluentBuilder as _;

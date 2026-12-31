@@ -1,4 +1,4 @@
-use crate::rows::scrolls_by_page;
+use crate::ui::rows::scrolls_by_page;
 use gpui_kit::{component::scroll::ScrollableElement as _, *};
 
 const DRAWN_BEYOND_THE_EDGES: Pixels = px(400.);

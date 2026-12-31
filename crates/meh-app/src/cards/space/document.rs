@@ -5,9 +5,11 @@ use crate::{
         layout::{CardFrame, CardHost},
         reply_menu,
     },
-    rows::{segment, segments},
     theme::look,
-    ui::{self, Weight},
+    ui::{
+        self, Weight,
+        segments::{segment, segments},
+    },
     ui_inspector,
 };
 use gpui_kit::{

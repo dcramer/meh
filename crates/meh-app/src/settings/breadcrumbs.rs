@@ -1,9 +1,11 @@
 use crate::{
     Confirm,
-    rows::{Head, chevron},
     shell::{At, Shell},
     theme::look,
-    ui::{self, Ring as _, heading},
+    ui::{
+        self, Ring as _, heading,
+        rows::{Head, chevron},
+    },
     ui_inspector::Named as _,
 };
 use gpui_kit::*;

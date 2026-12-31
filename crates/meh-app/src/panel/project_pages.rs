@@ -5,10 +5,9 @@ use super::{
 use crate::cards::panel::{first_that_fits, seen_view as seen};
 use crate::{
     app_state::Status,
-    rows::group,
     shell::{At, Shell},
     theme::look,
-    ui::{self, Hangs as _, Ring as _, mono, sentence},
+    ui::{self, Hangs as _, Ring as _, mono, rows::group, sentence},
     ui_inspector::Named as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};

@@ -2,10 +2,13 @@ use super::{runs_on::ON_A_PAGE, why_not};
 use crate::{
     icon_tiles,
     question::{side_by_side, source_link},
-    rows::{Head, Row, group, needs_you, section_of},
     shell::{At, Shell},
     theme::look,
-    ui::{self, Weight, sentence},
+    ui::{
+        self, Weight,
+        rows::{Head, Row, group, needs_you, section_of},
+        sentence,
+    },
 };
 use gpui_kit::*;
 use meh_client::connectors;

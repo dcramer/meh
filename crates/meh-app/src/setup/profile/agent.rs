@@ -1,10 +1,12 @@
 use super::{Adding, NOWHERE, Stage, Tried};
 use crate::{
-    rows::{CORNER, Row, grid, group},
     setup::{Setup, Step},
     shell::{At, Shell},
     theme::look,
-    ui::{self, Weight},
+    ui::{
+        self, Weight,
+        rows::{CORNER, Row, grid, group},
+    },
 };
 use gpui_kit::*;
 use meh_client::{

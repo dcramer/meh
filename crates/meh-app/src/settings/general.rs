@@ -1,8 +1,11 @@
 use crate::{
-    rows::{Head, Row, section, segment, segments},
     settings::habitat::HabitatOf,
     shell::{At, Shell},
-    ui::{self, Weight},
+    ui::{
+        self, Weight,
+        rows::{Head, Row, section},
+        segments::{segment, segments},
+    },
     ui_inspector,
 };
 use gpui_kit::prelude::FluentBuilder as _;
