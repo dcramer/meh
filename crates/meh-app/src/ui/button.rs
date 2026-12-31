@@ -7,6 +7,7 @@ use gpui_kit::*;
 use meh_client::theme::Colours;
 
 const BUTTON_SIDES: f32 = 11.;
+const COMPACT_SIDES: f32 = 9.;
 const BUTTON_EDGE: f32 = 1.;
 pub const PRESSED: f32 = 0.7;
 
@@ -46,6 +47,35 @@ pub fn button_on(
     label: impl Into<SharedString>,
     weight: Weight,
 ) -> Stateful<Div> {
+    button_led_by(None, look, id, name, label, weight)
+}
+
+pub fn button_with_icon(
+    id: impl Into<ElementId>,
+    icon_name: &str,
+    name: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    weight: Weight,
+    cx: &App,
+) -> Stateful<Div> {
+    let look = look(cx);
+    let lead = icon(icon_name).size(px(14.)).text_color(match weight {
+        Weight::Main => look.ink,
+        Weight::Danger => look.on_danger,
+        Weight::SubtleDanger => look.failed,
+        Weight::Plain | Weight::Quiet => look.quiet,
+    });
+    button_led_by(Some(lead), &look, id, name, label, weight)
+}
+
+fn button_led_by(
+    lead: Option<Svg>,
+    look: &Colours<Rgba>,
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    weight: Weight,
+) -> Stateful<Div> {
     let label = label.into();
     let (ground, pointed_at) = (button_ground(look), button_pointed_at(look));
     let words = look.text;
@@ -63,6 +93,7 @@ pub fn button_on(
         .text_size(text::CONTROL)
         .cursor_pointer()
         .active(|style| style.opacity(PRESSED))
+        .children(lead)
         .child(div().min_w_0().truncate().child(label));
     match weight {
         Weight::Main => base
@@ -115,6 +146,21 @@ pub trait Hangs: Styled + Sized {
 }
 
 impl Hangs for Stateful<Div> {}
+
+pub trait Compact: Styled + Sized {
+    fn compact(self) -> Self {
+        self.h(px(24.))
+            .px(px(COMPACT_SIDES))
+            .gap(px(5.))
+            .text_size(text::NOTE)
+    }
+
+    fn compact_hangs_right(self) -> Self {
+        self.compact().mr(px(-COMPACT_SIDES - BUTTON_EDGE))
+    }
+}
+
+impl Compact for Stateful<Div> {}
 
 pub fn working(is: bool, on: Weight, cx: &App) -> Option<AnyElement> {
     let look = look(cx);

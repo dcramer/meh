@@ -1,4 +1,4 @@
-use crate::{motion, overlays::Then, shell::Shell, theme::look, toasts};
+use crate::{motion, overlays::Then, shell::Shell, theme::look, toasts, ui};
 use gpui_kit::*;
 use meh_client::{
     file_download::{self, To, Went},
@@ -211,7 +211,7 @@ impl Shell {
             let linked = saving.linked.clone();
             let key = SharedString::from(format!("{}/{}", linked.thread, linked.path));
             let id = SharedString::from(format!("stop-{key}"));
-            let stop = toasts::close_button(&paper, id, format!("Stop saving {}", saving.name))
+            let stop = ui::close_button(&paper, id, format!("Stop saving {}", saving.name))
                 .mr(px(-4.))
                 .on_click(cx.listener(move |shell, _, _, cx| {
                     shell.savings.retain(|saving| saving.linked != linked);

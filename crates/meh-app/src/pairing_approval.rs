@@ -195,7 +195,7 @@ impl Shell {
             }
         };
         let not_now = letting.is_some().then(|| {
-            toasts::close_button(&paper, "not-now", "Close").on_click(cx.listener(
+            ui::close_button(&paper, "not-now", "Close").on_click(cx.listener(
                 |shell, _, window, cx| {
                     shell.letting_in = None;
                     shell.hub.update(cx, |hub, _| hub.approving = None);

@@ -3,7 +3,7 @@ use crate::{
     row_transitions::RowTransitions,
     theme::{self, look},
     toasts,
-    ui::{self, Holes, Weight},
+    ui::{self, Compact as _, Holes, Weight},
     update_ring,
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -20,6 +20,14 @@ const MARKS: [(State, bool, &str); 7] = [
     (State::Unread, false, "Unread"),
     (State::Later, false, "Goes on later"),
     (State::Quiet, false, "Nothing"),
+];
+
+const BUTTONS: [(Weight, &str); 5] = [
+    (Weight::Main, "Main"),
+    (Weight::Danger, "Danger"),
+    (Weight::SubtleDanger, "Subtle danger"),
+    (Weight::Plain, "Plain"),
+    (Weight::Quiet, "Quiet"),
 ];
 
 const ROWS: [&str; 5] = [
@@ -143,6 +151,26 @@ impl Gallery {
                 },
                 cx,
             ))
+    }
+
+    fn buttons(cx: &App) -> Div {
+        let sized = |size: &'static str, is_compact: bool| {
+            row().children(BUTTONS.into_iter().flat_map(move |(weight, label)| {
+                let id = SharedString::from(format!("{size} {label}"));
+                let icon_id = SharedString::from(format!("{size} {label} with an icon"));
+                [
+                    ui::button(id, label, weight, cx),
+                    ui::button_with_icon(icon_id.clone(), "copy", icon_id, label, weight, cx),
+                ]
+                .map(|button| if is_compact { button.compact() } else { button })
+            }))
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(sized("Regular", false))
+            .child(sized("Compact", true))
     }
 
     fn arriving(&self, cx: &mut Context<Self>) -> Div {
@@ -365,6 +393,11 @@ impl Render for Gallery {
                 .child(what)
         };
         let parts = [
+            part(
+                "Buttons",
+                "button and button_with_icon, regular and compact",
+                Self::buttons(cx),
+            ),
             part(
                 "Turning up",
                 "arrive, and arrive_in_turn for several at once",

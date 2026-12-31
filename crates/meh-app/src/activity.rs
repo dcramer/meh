@@ -258,35 +258,27 @@ impl ActivityView {
                 .child(remove)
         });
         let clear_all = many.then(|| {
-            div()
-                .id("activity-clear-all")
-                .role(Role::Button)
-                .named("Clear all filters")
-                .tab_index(0)
-                .flex()
-                .items_center()
-                .h(px(28.))
-                .px(px(10.))
-                .rounded(ui::corner::CONTROL)
-                .text_size(ui::text::LABEL)
-                .text_color(look.quiet)
-                .cursor_pointer()
-                .hover(|style| style.bg(look.raise).text_color(look.text))
-                .ring(look.focus)
-                .child("Clear all")
-                .on_click(cx.listener(|view, _, _, cx| {
-                    view.asks_for(
-                        |view| {
-                            view.search = None;
-                            view.asked.clear_filters();
-                            view.by = By::Project;
-                            view.hovered_bar = None;
-                            view.expanded = false;
-                            view.focus_search = false;
-                        },
-                        cx,
-                    );
-                }))
+            ui::button_named(
+                "activity-clear-all",
+                "Clear all filters",
+                "Clear all",
+                ui::Weight::Quiet,
+                cx,
+            )
+            .text_color(look.quiet)
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.asks_for(
+                    |view| {
+                        view.search = None;
+                        view.asked.clear_filters();
+                        view.by = By::Project;
+                        view.hovered_bar = None;
+                        view.expanded = false;
+                        view.focus_search = false;
+                    },
+                    cx,
+                );
+            }))
         });
         div()
             .flex()

@@ -41,7 +41,6 @@ const FOOT_BEZIER: f32 = 0.552_284_8;
 const THREAD_TAB_MAX: f32 = 260.;
 const PAGE_TAB_MAX: f32 = 180.;
 const TAB_MORE: f32 = 22.;
-const TAB_CLOSE: f32 = 20.;
 const TAB_GAP: f32 = 4.;
 const SPACE_ICON: Pixels = px(18.);
 const MORE_BUTTON_WIDTH: f32 = 76.;
@@ -181,9 +180,9 @@ fn estimate_item_tab_width(title: &str) -> f32 {
 fn estimate_subthread_tab_width(title: &str, has_mark: bool, active: bool) -> f32 {
     let leading = if has_mark { 17. } else { 0. };
     let trailing = if active {
-        7. + TAB_MORE + 2. + TAB_CLOSE - 3.
+        7. + TAB_MORE + 2. + ui::CLOSE_TAB - 3.
     } else {
-        7. + TAB_CLOSE - 3.
+        7. + ui::CLOSE_TAB - 3.
     };
     (18. + leading + title.chars().count() as f32 * CHAR_WIDTH + trailing)
         .clamp(72., THREAD_TAB_MAX)
@@ -982,23 +981,7 @@ impl Shell {
             };
             let close_key = tab.key.clone();
             let close_is_split = *is_split;
-            let close = div()
-                .id(("narrow-close-tab", idx))
-                .role(Role::Button)
-                .named(format!("Close {title}"))
-                .occlude()
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size(px(TAB_CLOSE))
-                .rounded(ui::corner::CONTROL)
-                .text_color(look.quiet)
-                .cursor_pointer()
-                .hover(move |style| style.bg(button_ground(&look)).text_color(look.text))
-                .tooltip(ui::tip("Close tab", &self.holes))
-                .child(ui::icon("x").size(px(12.)).text_color(look.quiet))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            let close = ui::close_tab_button(("narrow-close-tab", idx), title, &self.holes, cx)
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     cx.stop_propagation();
                     if close_is_split {
@@ -1560,23 +1543,7 @@ impl Shell {
         let look = look(cx);
         let connected = !self.is_disconnected(cx);
         let leading = mark.map(|state| ui::mark(state, connected, &look, cx).into_any_element());
-        let close = div()
-            .id(("close-tab", elem_idx))
-            .role(Role::Button)
-            .named(format!("Close {title}"))
-            .occlude()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(TAB_CLOSE))
-            .rounded(ui::corner::CONTROL)
-            .text_color(look.quiet)
-            .cursor_pointer()
-            .hover(move |style| style.bg(button_ground(&look)).text_color(look.text))
-            .tooltip(ui::tip("Close tab", &self.holes))
-            .child(ui::icon("x").size(px(12.)).text_color(look.quiet))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        let close = ui::close_tab_button(("close-tab", elem_idx), &title, &self.holes, cx)
             .on_click(cx.listener(move |shell, _, window, cx| {
                 cx.stop_propagation();
                 shell.close_row_tab(&RowTab::Thread(thread), window, cx);
@@ -1692,23 +1659,7 @@ impl Shell {
             owner,
             key: tab.key.clone(),
         };
-        let close = div()
-            .id(("close-tab", elem_idx))
-            .role(Role::Button)
-            .named(format!("Close {title}"))
-            .occlude()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(TAB_CLOSE))
-            .rounded(ui::corner::CONTROL)
-            .text_color(look.quiet)
-            .cursor_pointer()
-            .hover(move |style| style.bg(button_ground(&look)).text_color(look.text))
-            .tooltip(ui::tip("Close tab", &self.holes))
-            .child(ui::icon("x").size(px(12.)).text_color(look.quiet))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        let close = ui::close_tab_button(("close-tab", elem_idx), &title, &self.holes, cx)
             .on_click(cx.listener(move |shell, _, window, cx| {
                 cx.stop_propagation();
                 shell.close_row_tab(&close_target, window, cx);

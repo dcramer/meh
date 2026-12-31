@@ -23,13 +23,16 @@ pub mod text;
 mod tooltip;
 
 pub use button::{
-    Hangs, PRESSED, Weight, button, button_named, button_on, button_progress, button_width, working,
+    Compact, Hangs, PRESSED, Weight, button, button_named, button_on, button_progress,
+    button_width, button_with_icon, working,
 };
 pub use checkbox::{Tick, checkbox, checkbox_of, tick_box};
 pub use field::{Field, field, input};
 pub use focus::{Lit, Ring};
 pub use icon::{AGENT, agent, dot, has_icon, icon, known_icon, pr, stop_mark, unread_color};
-pub use icon_button::{icon_button, icon_button_with, icon_toggle, more};
+pub use icon_button::{
+    CLOSE_TAB, close_button, close_tab_button, icon_button, icon_button_with, icon_toggle, more,
+};
 pub use mark::{
     CornerBadge, MARK, RingGroup, icon_with_dot, live_mark, mark, mark_in_group, mark_in_turn,
     spinner, tile_with_corner_mark, turning,

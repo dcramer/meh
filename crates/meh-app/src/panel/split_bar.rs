@@ -19,7 +19,6 @@ use meh_proto::ui::TERMINAL_PANEL as TERMINAL;
 pub(crate) const SPLIT_BAR_HEIGHT: f32 = 44.;
 pub(crate) const TAB_HEIGHT: f32 = 28.;
 const TAB_GAP: f32 = 4.;
-const TAB_CLOSE: f32 = 18.;
 const CHAR_WIDTH: f32 = 7.0;
 const OVERFLOW_BUTTON_WIDTH: f32 = 28.;
 const OVERVIEW_LABEL_WIDTH: f32 = 92.;
@@ -42,7 +41,7 @@ struct SplitTabItem<'a> {
 }
 
 fn estimate_pane_tab_width(title: &str) -> f32 {
-    (16. + 14. + 6. + title.chars().count() as f32 * CHAR_WIDTH + TAB_CLOSE + 4.)
+    (16. + 14. + 6. + title.chars().count() as f32 * CHAR_WIDTH + ui::CLOSE_TAB + 4.)
         .clamp(PANE_TAB_MIN, PANE_TAB_MAX)
 }
 
@@ -342,27 +341,11 @@ impl Shell {
                 .into_any_element(),
         };
         let close_key = tab.key.clone();
-        let close = div()
-            .id(("split-close-tab", idx))
-            .role(Role::Button)
-            .named(format!("Close {title}"))
-            .occlude()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(TAB_CLOSE))
-            .rounded(ui::corner::SMALL)
-            .text_color(look.quiet)
-            .cursor_pointer()
+        let close = ui::close_tab_button(("split-close-tab", idx), title, &self.holes, cx)
             .when(!active, |btn| {
                 btn.opacity(0.)
                     .group_hover(group.clone(), |style| style.opacity(1.))
             })
-            .hover(move |style| style.bg(hover_bg).text_color(look.text))
-            .tooltip(ui::tip("Close tab", &self.holes))
-            .child(ui::icon("x").size(px(11.)).text_color(look.quiet))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |shell, _, window, cx| {
                 cx.stop_propagation();
                 shell.close_split_tab(&close_key, window, cx);

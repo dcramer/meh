@@ -6,8 +6,8 @@ use crate::{
     app_state::AppState,
     artifact_view::{ArtifactFrame, ArtifactView, ArtifactViewEvent},
     shell::Shell,
-    theme::{MONO, button_ground, button_pointed_at, look},
-    ui::{self, Ring as _},
+    theme::{MONO, button_ground, look},
+    ui::{self, Compact as _, Ring as _, Weight},
     ui_inspector::Named as _,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -2149,40 +2149,32 @@ impl ArtifactCardView {
                         .items_center()
                         .gap(px(6.))
                         .child(
-                            div()
-                                .id("artifact-preview-back")
-                                .named("Back to latest")
-                                .px(px(10.))
-                                .py(px(4.))
-                                .rounded(ui::corner::CONTROL)
-                                .bg(button_ground(&look_now))
-                                .hover(move |s| s.bg(button_pointed_at(&look_now)))
-                                .cursor_pointer()
-                                .text_size(ui::text::NOTE)
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(colours.text.0))
-                                .on_click(cx.listener(|this, _, window, cx| {
+                            ui::button(
+                                "artifact-preview-back",
+                                "Back to latest",
+                                Weight::Plain,
+                                cx,
+                            )
+                            .compact()
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
                                     this.exit_preview(window, cx);
-                                }))
-                                .child("Back to latest"),
+                                },
+                            )),
                         )
                         .child(
-                            div()
-                                .id("artifact-preview-restore")
-                                .named(format!("Restore v{ver_num}…"))
-                                .px(px(10.))
-                                .py(px(4.))
-                                .rounded(ui::corner::CONTROL)
-                                .bg(button_ground(&look_now))
-                                .hover(move |s| s.bg(button_pointed_at(&look_now)))
-                                .cursor_pointer()
-                                .text_size(ui::text::NOTE)
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(colours.text.0))
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                            ui::button(
+                                "artifact-preview-restore",
+                                format!("Restore v{ver_num}…"),
+                                Weight::Plain,
+                                cx,
+                            )
+                            .compact()
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
                                     this.ask_restore(version.clone(), cx);
-                                }))
-                                .child(format!("Restore v{ver_num}…")),
+                                },
+                            )),
                         ),
                 )
                 .into_any_element(),
@@ -2291,25 +2283,7 @@ impl ArtifactCardView {
                                 .items_center()
                                 .gap(px(6.))
                                 .child(
-                                    div()
-                                        .id("artifact-error-details")
-                                        .named("Details")
-                                        .px(px(8.))
-                                        .py(px(3.))
-                                        .rounded(ui::corner::CONTROL)
-                                        .cursor_pointer()
-                                        .hover(move |s| s.bg(rgb(colours.raise_2.0)))
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(4.))
-                                        .text_size(ui::text::NOTE)
-                                        .text_color(rgb(colours.quiet.0))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.error_details_open = !this.error_details_open;
-                                            cx.notify();
-                                        }))
-                                        .child("Details")
-                                        .child(
+                                    ui::button("artifact-error-details", "Details", Weight::Quiet, cx).compact().child(
                                             ui::icon(if details_open {
                                                 "chevron-down"
                                             } else {
@@ -2317,25 +2291,16 @@ impl ArtifactCardView {
                                             })
                                             .size(px(12.))
                                             .text_color(rgb(colours.quiet.0)),
-                                        ),
+                                        ).on_click(cx.listener(|this, _, _, cx| {
+                                            this.error_details_open = !this.error_details_open;
+                                            cx.notify();
+                                        })),
                                 )
                                 .when(
                                     self.hub.read(cx).may(meh_link::api::Scope::Operate),
                                     |row| {
                                         row.child(
-                                            div()
-                                                .id("artifact-error-fix")
-                                                .named("Fix")
-                                                .px(px(10.))
-                                                .py(px(3.))
-                                                .rounded(ui::corner::CONTROL)
-                                                .bg(button_ground(&look_now))
-                                                .hover(move |s| s.bg(button_pointed_at(&look_now)))
-                                                .cursor_pointer()
-                                                .text_size(ui::text::NOTE)
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(rgb(colours.text.0))
-                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                            ui::button("artifact-error-fix", "Fix", Weight::Plain, cx).compact().on_click(cx.listener(move |this, _, _, cx| {
                                                     let summary = this.summary(cx);
                                                     let name = summary
                                                         .as_ref()
@@ -2356,8 +2321,7 @@ impl ArtifactCardView {
                                                         action: meh_client::artifact_compose::ArtifactComposeAction::Send { text },
                                                         reply: std::cell::RefCell::new(None),
                                                     });
-                                                }))
-                                                .child("Fix"),
+                                                })),
                                         )
                                     },
                                 ),
@@ -2390,18 +2354,15 @@ impl ArtifactCardView {
                     .child("Version history"),
             )
             .child(
-                div()
-                    .id("artifact-history-close")
-                    .named("Close version history")
-                    .px(px(8.))
-                    .py(px(4.))
-                    .rounded(ui::corner::CONTROL)
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(rgb(colours.raise_2.0)))
-                    .text_size(ui::text::NOTE)
-                    .text_color(rgb(colours.quiet.0))
-                    .on_click(cx.listener(|this, _, _, cx| this.close_history(cx)))
-                    .child("Close"),
+                ui::button_named(
+                    "artifact-history-close",
+                    "Close version history",
+                    "Close",
+                    Weight::Quiet,
+                    cx,
+                )
+                .compact()
+                .on_click(cx.listener(|this, _, _, cx| this.close_history(cx))),
             );
         let body: AnyElement = if self.versions_loading && self.versions.is_empty() {
             div()
@@ -2413,22 +2374,15 @@ impl ArtifactCardView {
                 .p(px(24.))
                 .flex()
                 .flex_col()
+                .items_start()
                 .gap(px(10.))
                 .child(ui::quiet(err.clone(), cx))
                 .child(
-                    div()
-                        .id("artifact-history-retry")
-                        .px(px(10.))
-                        .py(px(4.))
-                        .rounded(ui::corner::CONTROL)
-                        .bg(button_ground(&look_now))
-                        .cursor_pointer()
-                        .text_size(ui::text::NOTE)
-                        .text_color(rgb(colours.text.0))
+                    ui::button("artifact-history-retry", "Retry", Weight::Plain, cx)
+                        .compact()
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.fetch_versions(window, cx);
-                        }))
-                        .child("Retry"),
+                        })),
                 )
                 .into_any_element()
         } else if self.versions.is_empty() {
@@ -2536,43 +2490,38 @@ impl ArtifactCardView {
                                 .items_center()
                                 .gap(px(6.))
                                 .child(
-                                    div()
-                                        .id(("artifact-ver-preview", ver_num as usize))
-                                        .named(format!("Preview v{ver_num}"))
-                                        .px(px(9.))
-                                        .py(px(4.))
-                                        .rounded(ui::corner::CONTROL)
-                                        .bg(button_ground(&look_now))
-                                        .hover(move |s| s.bg(button_pointed_at(&look_now)))
-                                        .cursor_pointer()
-                                        .text_size(ui::text::NOTE)
-                                        .text_color(rgb(colours.text.0))
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.start_preview(ver_num, window, cx);
-                                        }))
-                                        .child(if is_loading_this {
+                                    ui::button_named(
+                                        ("artifact-ver-preview", ver_num as usize),
+                                        format!("Preview v{ver_num}"),
+                                        if is_loading_this {
                                             "Loading…"
                                         } else {
                                             "Preview"
-                                        }),
+                                        },
+                                        Weight::Plain,
+                                        cx,
+                                    )
+                                    .compact()
+                                    .on_click(cx.listener(
+                                        move |this, _, window, cx| {
+                                            this.start_preview(ver_num, window, cx);
+                                        },
+                                    )),
                                 )
                                 .child(
-                                    div()
-                                        .id(("artifact-ver-restore", ver_num as usize))
-                                        .named(format!("Restore v{ver_num}…"))
-                                        .px(px(9.))
-                                        .py(px(4.))
-                                        .rounded(ui::corner::CONTROL)
-                                        .bg(button_ground(&look_now))
-                                        .hover(move |s| s.bg(button_pointed_at(&look_now)))
-                                        .cursor_pointer()
-                                        .text_size(ui::text::NOTE)
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(rgb(colours.text.0))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                    ui::button_named(
+                                        ("artifact-ver-restore", ver_num as usize),
+                                        format!("Restore v{ver_num}…"),
+                                        "Restore…",
+                                        Weight::Plain,
+                                        cx,
+                                    )
+                                    .compact()
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
                                             this.ask_restore(restore_ver.clone(), cx);
-                                        }))
-                                        .child("Restore…"),
+                                        },
+                                    )),
                                 ),
                         )
                     })
@@ -2663,45 +2612,33 @@ impl ArtifactCardView {
                     .gap(px(6.))
                     .when(!active_text.is_empty(), |row| {
                         row.child(
-                            div()
-                                .id("artifact-source-copy")
-                                .named("Copy source")
-                                .px(px(9.))
-                                .py(px(4.))
-                                .rounded(ui::corner::CONTROL)
-                                .bg(button_ground(&look_now))
-                                .hover(move |s| s.bg(button_pointed_at(&look_now)))
-                                .cursor_pointer()
-                                .flex()
-                                .items_center()
-                                .gap(px(5.))
-                                .text_size(ui::text::NOTE)
-                                .text_color(rgb(colours.text.0))
-                                .on_click(cx.listener(move |_, _, _, cx| {
+                            ui::button_with_icon(
+                                "artifact-source-copy",
+                                "copy",
+                                "Copy source",
+                                "Copy",
+                                Weight::Plain,
+                                cx,
+                            )
+                            .compact()
+                            .on_click(cx.listener(
+                                move |_, _, _, cx| {
                                     cx.emit(CardEvent::Copy(copy_text.clone()));
                                     cx.emit(CardEvent::Done(format!("Copied {copy_name}")));
-                                }))
-                                .child(
-                                    ui::icon("copy")
-                                        .size(px(12.))
-                                        .text_color(rgb(colours.quiet.0)),
-                                )
-                                .child("Copy"),
+                                },
+                            )),
                         )
                     })
                     .child(
-                        div()
-                            .id("artifact-source-close")
-                            .named("Close source")
-                            .px(px(8.))
-                            .py(px(4.))
-                            .rounded(ui::corner::CONTROL)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(rgb(colours.raise_2.0)))
-                            .text_size(ui::text::NOTE)
-                            .text_color(rgb(colours.quiet.0))
-                            .on_click(cx.listener(|this, _, _, cx| this.close_source(cx)))
-                            .child("Close"),
+                        ui::button_named(
+                            "artifact-source-close",
+                            "Close source",
+                            "Close",
+                            Weight::Quiet,
+                            cx,
+                        )
+                        .compact()
+                        .on_click(cx.listener(|this, _, _, cx| this.close_source(cx))),
                     ),
             );
         let tabs = (file_names.len() > 1).then(|| {
@@ -2796,22 +2733,17 @@ impl ArtifactCardView {
                             ),
                     )
                     .child(
-                        div()
-                            .id("artifact-stop-inspection")
-                            .named("Stop inspection")
-                            .px(px(10.))
-                            .py(px(3.))
-                            .rounded(ui::corner::CONTROL)
-                            .bg(button_ground(&look_now))
-                            .hover(move |s| s.bg(button_pointed_at(&look_now)))
-                            .cursor_pointer()
-                            .text_size(ui::text::NOTE)
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(colours.text.0))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.stop_inspection(window, cx);
-                            }))
-                            .child("Stop"),
+                        ui::button_named(
+                            "artifact-stop-inspection",
+                            "Stop inspection",
+                            "Stop",
+                            Weight::Plain,
+                            cx,
+                        )
+                        .compact()
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.stop_inspection(window, cx);
+                        })),
                     )
                     .into_any_element(),
             );
@@ -2834,22 +2766,17 @@ impl ArtifactCardView {
                             .child("Inspection paused"),
                     )
                     .child(
-                        div()
-                            .id("artifact-resume-inspection")
-                            .named("Resume inspection")
-                            .px(px(10.))
-                            .py(px(3.))
-                            .rounded(ui::corner::CONTROL)
-                            .bg(button_ground(&look_now))
-                            .hover(move |s| s.bg(button_pointed_at(&look_now)))
-                            .cursor_pointer()
-                            .text_size(ui::text::NOTE)
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(colours.text.0))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.resume_inspection(cx);
-                            }))
-                            .child("Resume"),
+                        ui::button_named(
+                            "artifact-resume-inspection",
+                            "Resume inspection",
+                            "Resume",
+                            Weight::Plain,
+                            cx,
+                        )
+                        .compact()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.resume_inspection(cx);
+                        })),
                     )
                     .into_any_element(),
             );
@@ -2879,22 +2806,17 @@ impl ArtifactCardView {
                             .child("Archived artifact"),
                     )
                     .child(
-                        div()
-                            .id("artifact-restore-archived")
-                            .named("Restore artifact")
-                            .px(px(10.))
-                            .py(px(4.))
-                            .rounded(ui::corner::CONTROL)
-                            .bg(button_ground(&look))
-                            .hover(move |s| s.bg(button_pointed_at(&look)))
-                            .cursor_pointer()
-                            .text_size(ui::text::NOTE)
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(colours.text.0))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.run_manage(ManageArtifactAction::RestoreArchived, window, cx);
-                            }))
-                            .child("Restore"),
+                        ui::button_named(
+                            "artifact-restore-archived",
+                            "Restore artifact",
+                            "Restore",
+                            Weight::Plain,
+                            cx,
+                        )
+                        .compact()
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.run_manage(ManageArtifactAction::RestoreArchived, window, cx);
+                        })),
                     )
                     .into_any_element(),
             );
@@ -2934,41 +2856,31 @@ impl ArtifactCardView {
                         .items_center()
                         .gap(px(6.))
                         .child(
-                            div()
-                                .id("artifact-conflict-use-latest")
-                                .named("Use latest")
-                                .px(px(10.))
-                                .py(px(4.))
-                                .rounded(ui::corner::CONTROL)
-                                .bg(button_ground(&look))
-                                .hover(move |s| s.bg(button_pointed_at(&look)))
-                                .cursor_pointer()
-                                .text_size(ui::text::NOTE)
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(colours.text.0))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.resolve_use_latest(cx);
-                                }))
-                                .child("Use latest"),
+                            ui::button(
+                                "artifact-conflict-use-latest",
+                                "Use latest",
+                                Weight::Plain,
+                                cx,
+                            )
+                            .compact()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.resolve_use_latest(cx);
+                            })),
                         )
                         .when(!conflict.schema_mismatch, |row| {
                             row.child(
-                                div()
-                                    .id("artifact-conflict-retry-mine")
-                                    .named("Retry mine")
-                                    .px(px(10.))
-                                    .py(px(4.))
-                                    .rounded(ui::corner::CONTROL)
-                                    .bg(button_ground(&look))
-                                    .hover(move |s| s.bg(button_pointed_at(&look)))
-                                    .cursor_pointer()
-                                    .text_size(ui::text::NOTE)
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(colours.text.0))
-                                    .on_click(cx.listener(|this, _, _, cx| {
+                                ui::button(
+                                    "artifact-conflict-retry-mine",
+                                    "Retry mine",
+                                    Weight::Plain,
+                                    cx,
+                                )
+                                .compact()
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
                                         this.resolve_retry_mine(cx);
-                                    }))
-                                    .child("Retry mine"),
+                                    },
+                                )),
                             )
                         }),
                 )
@@ -3062,24 +2974,13 @@ impl ArtifactCardView {
                                 .child(problem),
                         )
                         .child(
-                            div()
-                                .id("artifact-retry-load")
-                                .named("Retry")
-                                .px(px(12.))
-                                .py(px(6.))
-                                .rounded(ui::corner::CONTROL)
-                                .bg(button_ground(&look))
-                                .hover(move |s| s.bg(button_pointed_at(&look)))
-                                .cursor_pointer()
-                                .text_size(ui::text::NOTE)
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(colours.text.0))
+                            ui::button("artifact-retry-load", "Retry", Weight::Plain, cx)
+                                .compact()
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.error = None;
                                     this.view.update(cx, |v, cx| v.reload(cx));
                                     this.fetch(window, cx);
-                                }))
-                                .child("Retry"),
+                                })),
                         ),
                 )
                 .into_any_element();

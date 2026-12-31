@@ -5,6 +5,9 @@ use crate::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use meh_client::theme::Colours;
+
+pub const CLOSE_TAB: f32 = 20.;
 
 pub fn icon_button(
     id: impl Into<ElementId>,
@@ -65,4 +68,53 @@ pub fn more(id: impl Into<ElementId>, spots: &Spots, holes: &Holes, cx: &App) ->
     icon_button(id.clone(), "ellipsis", "More", holes, cx)
         .relative()
         .child(spots.record(id))
+}
+
+pub fn close_button(
+    paper: &Colours<Rgba>,
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+) -> Stateful<Div> {
+    let ground = paper.raise_3;
+    div()
+        .id(id)
+        .role(Role::Button)
+        .named(name)
+        .tab_index(0)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(22.))
+        .rounded(corner::CONTROL)
+        .cursor_pointer()
+        .hover(move |style| style.bg(ground))
+        .ring(paper.focus)
+        .child(icon("x").size(px(14.)).text_color(paper.quiet))
+}
+
+pub fn close_tab_button(
+    id: impl Into<ElementId>,
+    title: &str,
+    holes: &Holes,
+    cx: &App,
+) -> Stateful<Div> {
+    let look = look(cx);
+    div()
+        .id(id.into())
+        .role(Role::Button)
+        .named(format!("Close {title}"))
+        .occlude()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(CLOSE_TAB))
+        .rounded(corner::CONTROL)
+        .text_color(look.quiet)
+        .cursor_pointer()
+        .hover(move |style| style.bg(button_ground(&look)).text_color(look.text))
+        .tooltip(tip("Close tab", holes))
+        .child(icon("x").size(px(12.)).text_color(look.quiet))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }

@@ -3,12 +3,10 @@ use crate::{
     overlays::Then,
     shell::Shell,
     theme::{AppTheme, look},
-    ui::{self, Ring as _, Weight},
-    ui_inspector::Named as _,
+    ui::{self, Weight},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::theme::Colours;
 pub use meh_client::toasts::MOST;
 use meh_client::toasts::{Kind, Toast as ClientToast, Toasts as ClientToasts, Words};
 use std::time::Duration;
@@ -60,29 +58,6 @@ impl Toasts {
 }
 
 pub const CORNER: Pixels = ui::corner::POPUP;
-
-pub fn close_button(
-    paper: &Colours<Rgba>,
-    id: impl Into<ElementId>,
-    name: impl Into<SharedString>,
-) -> Stateful<Div> {
-    let ground = paper.raise_3;
-    div()
-        .id(id)
-        .role(Role::Button)
-        .named(name)
-        .tab_index(0)
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(22.))
-        .rounded(ui::corner::CONTROL)
-        .cursor_pointer()
-        .hover(move |style| style.bg(ground))
-        .ring(paper.focus)
-        .child(ui::icon("x").size(px(14.)).text_color(paper.quiet))
-}
 
 pub fn card(look: &AppTheme) -> Div {
     div()
@@ -218,7 +193,7 @@ impl Shell {
             cx.notify();
         };
         let leave = has_failed.then(|| {
-            close_button(&paper, ("close-toast", id), "Close")
+            ui::close_button(&paper, ("close-toast", id), "Close")
                 .mr(px(-4.))
                 .on_click(cx.listener(move |shell, _, _, cx| close(shell, cx)))
         });

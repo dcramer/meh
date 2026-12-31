@@ -14,7 +14,7 @@ use crate::{
     shell::{At, Shell},
     tab_drag::DragFrom,
     theme::{AppTheme, MONO, button_ground, button_pointed_at, look},
-    ui::{self, Ring as _, Weight},
+    ui::{self, Compact as _, Ring as _, Weight},
     ui_inspector::Named as _,
 };
 use gpui_kit::{component::text::TextViewState, prelude::FluentBuilder as _, *};
@@ -1107,27 +1107,11 @@ impl Shell {
             } else {
                 format!("Show archived ({archived_count})")
             };
-            div()
-                .id("overview-toggle-archived-artifacts")
-                .named(label.clone())
-                .flex()
-                .flex_none()
-                .items_center()
-                .h(px(22.))
-                .my(px(-3.))
-                .px(px(6.))
-                .mr(px(-6.))
-                .rounded(ui::corner::CONTROL)
-                .cursor_pointer()
-                .text_size(ui::text::NOTE)
-                .line_height(px(16.))
-                .text_color(look.quiet)
-                .hover(move |s| s.bg(look.raise_2).text_color(look.text))
+            section_toggle("overview-toggle-archived-artifacts", label, cx)
                 .on_click(cx.listener(|shell, _, _, cx| {
                     shell.side.show_archived_artifacts = !shell.side.show_archived_artifacts;
                     cx.notify();
                 }))
-                .child(label)
                 .into_any_element()
         });
         Some(
@@ -1413,30 +1397,12 @@ fn button(
     is_new: bool,
     cx: &App,
 ) -> Stateful<Div> {
-    let look = look(cx);
-    div()
-        .id(id.into())
-        .role(Role::Button)
-        .named(name.clone())
-        .tab_index(0)
-        .flex()
+    ui::button_with_icon(id, icon, name.clone(), name, Weight::Plain, cx)
         .flex_1()
         .min_w(px(110.))
-        .items_center()
         .justify_center()
-        .gap(px(7.))
-        .h(px(32.))
-        .px(px(9.))
-        .rounded(ui::corner::CONTROL)
-        .bg(button_ground(&look))
-        .text_size(ui::text::CONTROL)
-        .cursor_pointer()
-        .hover(move |style| style.bg(button_pointed_at(&look)))
-        .ring(look.focus)
-        .child(ui::icon(icon).size(px(14.)).text_color(look.quiet))
-        .child(div().min_w_0().truncate().child(name))
         .when(is_new, |button| {
-            button.child(ui::dot(look.news).size(px(7.)))
+            button.child(ui::dot(look(cx).news).size(px(7.)))
         })
 }
 
@@ -1479,36 +1445,22 @@ pub(super) fn section_action(
     cx: &App,
 ) -> Stateful<Div> {
     let look = look(cx);
-    div()
-        .id(id.into())
-        .role(Role::Button)
-        .named(says.clone())
-        .tab_index(0)
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(2.))
-        .h(px(22.))
-        .my(px(-3.))
-        .pl(px(6.))
-        .pr(px(3.))
-        .mr(px(-6.))
-        .rounded(ui::corner::CONTROL)
-        .cursor_pointer()
-        .text_size(ui::text::NOTE)
-        .line_height(px(16.))
-        .text_color(look.faint)
-        .hover(move |style| style.bg(look.raise_2).text_color(look.text))
-        .ring(look.focus)
+    section_toggle(id, says, cx)
         .when(is_new, |action| {
             action.child(ui::dot(look.news).size(px(6.)))
         })
-        .child(says)
         .child(
             ui::icon("chevron-right")
                 .size(px(12.))
                 .text_color(look.faint),
         )
+}
+
+fn section_toggle(id: impl Into<ElementId>, says: String, cx: &App) -> Stateful<Div> {
+    ui::button(id, says, Weight::Quiet, cx)
+        .compact_hangs_right()
+        .my(px(-4.))
+        .text_color(look(cx).quiet)
 }
 
 pub(super) fn section(head: impl IntoElement, rows: Vec<AnyElement>) -> Div {
