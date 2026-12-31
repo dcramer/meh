@@ -119,3 +119,74 @@ test("unpublish deletes remote blob and clears saved record", async () => {
   assert.equal(after.effects.http?.[0]?.method, "DELETE");
   assert.match(after.text, /Publish publicly/);
 });
+
+const PUBLISHED = {
+  host: "mehusercontent.com",
+  token: "abc123def456ghi789jkl01",
+  manage_token: "v1.secret-manage-token",
+  url: "https://mehusercontent.com/s/abc123def456ghi789jkl01",
+  published_version: 1,
+  published_state_rev: 0,
+  included_state: true,
+  published_at_ms: Date.now() - 1000,
+  expires_at_ms: FUTURE,
+};
+
+test("a new link replaces the old one, which goes once the new one is there", async () => {
+  const view = await render.artifact({
+    artifact: {
+      version: 1,
+      saved: PUBLISHED,
+      files: { "index.html": "<!doctype html><html><body>hi</body></html>" },
+      responses: {
+        "DELETE https://mehusercontent.com/api/publish/abc123def456ghi789jkl01": {
+          status: 200,
+          json: { deleted: true },
+        },
+        "POST https://mehusercontent.com/api/publish": {
+          status: 201,
+          json: {
+            token: "new123def456ghi789jkl02",
+            manage_token: "v1.new-manage-token",
+            url: "https://mehusercontent.com/s/new123def456ghi789jkl02",
+            expires_at_ms: FUTURE,
+          },
+        },
+      },
+    },
+  });
+  const after = await view.click("New link");
+  assert.deepEqual(after.effects.http?.map((its) => its.method), ["POST", "DELETE"]);
+  assert.equal(after.effects.http?.[1]?.headers?.Authorization, "Bearer v1.secret-manage-token");
+  assert.deepEqual(after.effects.copied, ["https://mehusercontent.com/s/new123def456ghi789jkl02"]);
+});
+
+test("an old link that can't be taken down stays, and the new one goes", async () => {
+  const view = await render.artifact({
+    artifact: {
+      version: 1,
+      saved: PUBLISHED,
+      files: { "index.html": "<!doctype html><html><body>hi</body></html>" },
+      responses: {
+        "POST https://mehusercontent.com/api/publish": {
+          status: 201,
+          json: {
+            token: "new123def456ghi789jkl02",
+            manage_token: "v1.new-manage-token",
+            url: "https://mehusercontent.com/s/new123def456ghi789jkl02",
+            expires_at_ms: FUTURE,
+          },
+        },
+        "DELETE https://mehusercontent.com/api/publish/abc123def456ghi789jkl01": {
+          status: 500,
+          json: { error: "try again" },
+        },
+        "DELETE https://mehusercontent.com/api/publish/new123def456ghi789jkl02": {
+          status: 200,
+          json: { deleted: true },
+        },
+      },
+    },
+  });
+  await assert.rejects(view.click("New link"), /try again/);
+});

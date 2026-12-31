@@ -85,7 +85,7 @@ function includeStateFrom(about: Json | undefined, fallback: boolean): boolean {
   return fallback;
 }
 
-async function publishFresh(artifact: ClickedArtifact, includeState: boolean) {
+async function publishFresh(artifact: ClickedArtifact, includeState: boolean, replaced?: SavedPublication | null) {
   const host = activeHost(artifact);
   const bundle = await artifact.bundle({ include_state: includeState });
   const res = await artifact.http.post<PublishReply>(`https://${host}/api/publish`, undefined, {
@@ -108,8 +108,26 @@ async function publishFresh(artifact: ClickedArtifact, includeState: boolean) {
     published_at_ms: now,
     expires_at_ms: reply.expires_at_ms ?? now + 30 * DAY_MS,
   };
+  if (replaced) {
+    try {
+      await deletePublication(artifact, replaced);
+    } catch (error) {
+      await deletePublication(artifact, saved);
+      throw error;
+    }
+  }
   await artifact.save(saved);
   return saved;
+}
+
+async function deletePublication(artifact: ClickedArtifact, existing: SavedPublication) {
+  const res = await artifact.http.delete<PublishReply>(
+    `https://${existing.host}/api/publish/${existing.token}`,
+    { headers: { Authorization: `Bearer ${existing.manage_token}` } },
+  );
+  if (res.status !== 404 && (res.status < 200 || res.status >= 300)) {
+    throw new Error(res.json?.error || `${existing.host} answered ${res.status}`);
+  }
 }
 
 const LIVE_API_PATTERNS: readonly [string, RegExp][] = [
@@ -186,6 +204,7 @@ const artifactPanel: ArtifactPanel<At> = {
             }),
             ui.button("New link", "publish", {
               about: { include_state: active.included_state },
+              confirm: "Replace this public link? The old one stops working within about a minute.",
               quiet: true,
             }),
             ui.button("Update link", "update", {
@@ -200,6 +219,7 @@ const artifactPanel: ArtifactPanel<At> = {
             }),
             ui.button("New link", "publish", {
               about: { include_state: active.included_state },
+              confirm: "Replace this public link? The old one stops working within about a minute.",
               quiet: true,
             }),
             ui.button("Extend 30 days", "update", {
@@ -242,7 +262,7 @@ const artifactPanel: ArtifactPanel<At> = {
   actions: {
     async publish(artifact, about) {
       const includeState = includeStateFrom(about, true);
-      const saved = await publishFresh(artifact, includeState);
+      const saved = await publishFresh(artifact, includeState, readSaved(artifact));
       return { copy: saved.url, toast: "Published and copied link" };
     },
 
@@ -288,14 +308,7 @@ const artifactPanel: ArtifactPanel<At> = {
     async unpublish(artifact) {
       const existing = readSaved(artifact);
       if (!existing) return { toast: "Already unpublished" };
-      const host = activeHost(artifact);
-      const res = await artifact.http.delete<PublishReply>(
-        `https://${host}/api/publish/${existing.token}`,
-        { headers: { Authorization: `Bearer ${existing.manage_token}` } },
-      );
-      if (res.status !== 404 && (res.status < 200 || res.status >= 300)) {
-        throw new Error(res.json?.error || `${host} answered ${res.status}`);
-      }
+      await deletePublication(artifact, existing);
       await artifact.save(undefined);
       return { toast: "Unpublished artifact" };
     },
