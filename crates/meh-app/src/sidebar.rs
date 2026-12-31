@@ -11,8 +11,7 @@ use crate::{
     pane_resize::ResizeEdge,
     shell::{At, Shell},
     theme::look,
-    ui::{self, Lit as _, rows::needs_you},
-    ui_inspector::Named as _,
+    ui::{self, rows::needs_you},
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -297,32 +296,6 @@ impl Shell {
             &self.over,
             Some(Overlay::List(list)) if matches!(list.kind, Kind::Menu { of: Some(NEW_MENU), .. })
         );
-        let main = ui::text_link(div().id("new").named("New thread"), &look)
-            .role(Role::Button)
-            .flex()
-            .items_center()
-            .gap(px(9.))
-            .h_full()
-            .pl(AROUND_WORDS)
-            .pr(px(5.))
-            .min_w_0()
-            .rounded_l(ui::corner::CONTROL)
-            .text_color(if new { look.text } else { look.quiet })
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .flex_none()
-                    .size(ICON_TILE)
-                    .child(ui::icon("square-pen").size(px(16.)).text_color(if new {
-                        look.text
-                    } else {
-                        look.quiet
-                    })),
-            )
-            .child(div().min_w_0().truncate().child("New thread"))
-            .on_click(cx.listener(|shell, _, window, cx| shell.new_thread(window, cx)));
         let caret = ui::selectable_row(div().id(NEW_MENU), "New…", menu_open, &look)
             .flex()
             .items_center()
@@ -330,7 +303,7 @@ impl Shell {
             .flex_none()
             .w(px(22.))
             .h(px(26.))
-            .mr(px(2.))
+            .ml(px(-4.))
             .rounded(ui::corner::CONTROL)
             .tooltip(ui::tip("New…", &self.holes))
             .child(
@@ -344,21 +317,15 @@ impl Shell {
                         look.faint
                     }),
             )
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|shell, _, window, cx| shell.toggle_new_menu(window, cx)));
-        let split = div()
-            .id("new-split")
+        line("new", "square-pen", "New thread", "", new, cx)
             .relative()
-            .flex()
-            .items_center()
-            .min_w_0()
-            .h(LINE)
-            .rounded(ui::corner::CONTROL)
-            .lit(new.then_some(look.pick), look.hover)
-            .when(menu_open && !new, |el| el.bg(look.hover))
+            .when(menu_open && !new, |row| row.bg(look.hover))
             .child(self.spots.record(NEW_MENU.into()))
-            .child(main)
-            .child(caret);
-        div().flex().items_center().child(split).into_any_element()
+            .child(caret)
+            .on_click(cx.listener(|shell, _, window, cx| shell.new_thread(window, cx)))
+            .into_any_element()
     }
 
     fn toggle_new_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
