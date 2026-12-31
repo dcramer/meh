@@ -129,51 +129,23 @@ impl Shown {
     }
 }
 
-fn sentrys() -> BTreeMap<&'static str, Value> {
+fn sentrys(states: &[(&'static str, Value, Value)]) -> BTreeMap<&'static str, Value> {
     let test = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
         .join("../../extensions/sentry/test/main.ts");
     let test = fs::read_to_string(test).expect("its test has the samples");
-    let runner = TestRunner::of(&meh_bundle::package(SENTRY), &test).expect("it can be drawn");
-    let there = json!({});
-    let states = [
-        ("all", &there, json!([])),
-        (
-            "conversations",
-            &there,
-            json!([["pick", "View", "Conversations"]]),
-        ),
-        ("project", &there, json!([["pick", "Project", "calc"]])),
-        ("sample", &there, json!([["pick", "Time", "Last 3 months"]])),
-        (
-            "change",
-            &there,
-            json!([["open", "claude-opus-5-5 replies slower"]]),
-        ),
-        ("nowhere", &json!({"sends_to": null}), json!([])),
-        ("signed_out", &json!({"signed_in": false}), json!([])),
-        ("nobody", &json!({"user_id": null}), json!([])),
-    ];
-    let draws = |(name, but, steps)| {
-        let drawn = runner.sample(Part::Page, None, but, &steps);
-        (name, drawn.expect(name).data)
-    };
-    states.map(draws).into()
-}
-
-fn parts<'a>(said: &'a Value, kind: &str) -> Vec<&'a Value> {
-    let children = said["view"]["children"].as_array().expect("parts").iter();
-    children.filter(|part| part["view"] == kind).collect()
-}
-
-fn rows(said: &Value) -> Vec<&Value> {
-    let all = parts(said, "rows").into_iter();
-    all.flat_map(|part| part["rows"].as_array().expect("rows"))
+    let package = meh_bundle::package(SENTRY);
+    states
+        .iter()
+        .map(|(name, but, steps)| {
+            let runner = TestRunner::of(&package, &test).expect("it can be drawn");
+            let drawn = runner.sample(Part::Page, None, but, steps);
+            (*name, drawn.expect(name).data)
+        })
         .collect()
 }
 
-#[test]
-fn sentrys_page_is_there_with_all_it_says() {
-    let all = sentrys();
+fn render_sentry_states(states: &[(&'static str, Value, Value)]) -> BTreeMap<&'static str, Value> {
+    let all = sentrys(states);
     let mut said = BTreeMap::new();
     for (name, drawn) in &all {
         let mut its = page();
@@ -194,6 +166,41 @@ fn sentrys_page_is_there_with_all_it_says() {
         assert!(!now.to_string().contains("\"unknown\""), "{name}: {now}");
         said.insert(*name, now);
     }
+    said
+}
+
+fn parts<'a>(said: &'a Value, kind: &str) -> Vec<&'a Value> {
+    let children = said["view"]["children"].as_array().expect("parts").iter();
+    children.filter(|part| part["view"] == kind).collect()
+}
+
+fn rows(said: &Value) -> Vec<&Value> {
+    let all = parts(said, "rows").into_iter();
+    all.flat_map(|part| part["rows"].as_array().expect("rows"))
+        .collect()
+}
+
+#[test]
+fn sentrys_page_is_there_with_all_it_says() {
+    let said = render_sentry_states(&[
+        ("all", json!({}), json!([])),
+        (
+            "conversations",
+            json!({}),
+            json!([["pick", "View", "Conversations"]]),
+        ),
+        ("project", json!({}), json!([["pick", "Project", "calc"]])),
+        (
+            "sample",
+            json!({}),
+            json!([["pick", "Time", "Last 3 months"]]),
+        ),
+        (
+            "change",
+            json!({}),
+            json!([["open", "claude-opus-5-5 replies slower"]]),
+        ),
+    ]);
 
     let picked_all = |view: &Value| -> Vec<String> {
         view["picks"]
@@ -261,6 +268,15 @@ fn sentrys_page_is_there_with_all_it_says() {
     let change = &said["change"];
     assert_eq!(change["picks"], json!([]));
     assert!(!rows(change).is_empty());
+}
+
+#[test]
+fn sentrys_page_shows_its_empty_states() {
+    let said = render_sentry_states(&[
+        ("nowhere", json!({"sends_to": null}), json!([])),
+        ("signed_out", json!({"signed_in": false}), json!([])),
+        ("nobody", json!({"user_id": null}), json!([])),
+    ]);
 
     assert!(rows(&said["nobody"]).iter().all(|row| row["title"] != "Me"));
     for (name, title) in [
