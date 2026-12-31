@@ -278,15 +278,12 @@ impl Gallery {
     fn changing_places(&self, cx: &mut Context<Self>) -> Div {
         let look = look(cx);
         let row = |at: usize, cx: &mut Context<Self>| {
-            let line = div()
-                .id(ROWS[at])
+            let line = ui::selectable_row(div().id(ROWS[at]), ROWS[at], false, &look)
                 .flex()
                 .items_center()
                 .h(px(32.))
                 .px(px(9.))
                 .rounded(ui::corner::CONTROL)
-                .cursor_pointer()
-                .hover(|style| style.bg(look.pick))
                 .child(ROWS[at])
                 .on_click(cx.listener(move |gallery, _, _, cx| {
                     let before = gallery.pinned.len();

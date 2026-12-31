@@ -115,14 +115,15 @@ pub fn answer(
 ) -> Stateful<Div> {
     let look = look(cx);
     let title = title.into();
-    plain_row(id, title.clone(), detail, cx)
-        .role(Role::Button)
-        .named(title)
-        .tab_index(0)
-        .children(ui_inspector::off(is_off))
-        .when(!is_off, |row| {
-            row.cursor_pointer().hover(|style| style.bg(look.raise_2))
-        })
+    let row = plain_row(id, title.clone(), detail, cx);
+    match is_off {
+        true => row
+            .role(Role::Button)
+            .named(title)
+            .tab_index(0)
+            .children(ui_inspector::off(true)),
+        false => ui::pressable_row(row, title, &look),
+    }
 }
 
 pub fn chevron(cx: &App) -> Svg {

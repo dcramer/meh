@@ -196,7 +196,6 @@ impl Shell {
                 cx,
             );
         });
-        let raised = look(cx).raise_2;
         let row = Row::new(its.name.clone())
             .lead(tick)
             .state(its.says.clone(), cx)
@@ -205,7 +204,7 @@ impl Shell {
             .render(cx)
             .when(!can_turn, |row| row.opacity(0.4))
             .when(can_turn, |row| {
-                row.cursor_pointer().hover(move |style| style.bg(raised))
+                ui::pressable_with_its_control(row, &look(cx))
             })
             .on_click(turn);
         match is_inside {

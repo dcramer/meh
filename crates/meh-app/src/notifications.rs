@@ -9,7 +9,7 @@ use crate::{
     shell::{At, Shell},
     theme::look,
     ui::{
-        self, Lit as _, Ring as _, heading,
+        self, Weight, heading,
         segments::{segment, segments},
     },
     ui_inspector::Named as _,
@@ -324,21 +324,10 @@ impl Shell {
                 let words = self.hub.read(cx).nothing_new();
                 rows.child(ui::quiet(words, cx).px(px(9.)).py(px(12.)))
             });
-        let all = div()
-            .id("show-all")
+        let all = ui::button("show-all", "Show all", Weight::Subtle, cx)
             .role(Role::Link)
-            .named("Show all")
-            .tab_index(0)
-            .flex()
-            .items_center()
             .justify_center()
             .h(px(32.))
-            .rounded(ui::corner::CONTROL)
-            .text_color(look.quiet)
-            .cursor_pointer()
-            .hover(|style| style.bg(look.raise_2).text_color(look.text))
-            .ring(look.focus)
-            .child("Show all")
             .on_click(cx.listener(|shell, _, window, cx| {
                 shell.over = None;
                 shell.go(At::Notifications, window, cx);
@@ -525,19 +514,12 @@ impl Shell {
                     })
                     .into_any_element(),
             });
-        let row = div().id(group.clone()).named(line.aloud());
+        let row = div().id(group.clone());
         let row = match thread {
-            None if line.takes_a_click() => {
-                let row = self.opens_security(row, line, cx);
-                row.when(is_chosen, |row| row.bg(look.raise_3))
-            }
-            None => row.role(Role::ListItem),
-            Some(thread) => row
+            None if line.takes_a_click() => self.opens_security(row, line, is_chosen, cx),
+            None => row.role(Role::ListItem).named(line.aloud()),
+            Some(thread) => ui::highlighted_row(row, line.aloud(), is_chosen, &look)
                 .role(Role::Link)
-                .tab_index(0)
-                .cursor_pointer()
-                .lit(is_chosen.then_some(look.raise_3), look.raise_2)
-                .ring(look.focus)
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     shell.open_notification(thread, window, cx);
                 })),

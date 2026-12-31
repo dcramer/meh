@@ -5,7 +5,7 @@ use crate::{
     overlays::Kind,
     shell::{At, Shell},
     theme::{SLAB, look},
-    ui::{self, Weight},
+    ui::{self, Readiness, Weight},
     ui_inspector::{self, Named as _},
 };
 use gpui_kit::{component::input::Textarea, prelude::FluentBuilder as _, *};
@@ -46,17 +46,22 @@ impl Shell {
 
     fn render_stop(&self, thread: ThreadId, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
-        ui::filled_icon_button(ui::stop_mark(look.ink), "stop", "Stop", false, cx)
-            .cursor_pointer()
-            .tooltip(ui::tip("Stop. Or press Esc twice", &self.holes))
-            .on_click(cx.listener(move |shell, click: &ClickEvent, window, cx| {
-                shell.composer.focus(window, cx);
-                let is_the_rest_of_a_double_click_on_send = click.click_count() > 1;
-                if !is_the_rest_of_a_double_click_on_send {
-                    shell.stop(thread, cx);
-                }
-            }))
-            .into_any_element()
+        ui::filled_icon_button(
+            ui::stop_mark(look.ink),
+            "stop",
+            "Stop",
+            Readiness::Ready,
+            cx,
+        )
+        .tooltip(ui::tip("Stop. Or press Esc twice", &self.holes))
+        .on_click(cx.listener(move |shell, click: &ClickEvent, window, cx| {
+            shell.composer.focus(window, cx);
+            let is_the_rest_of_a_double_click_on_send = click.click_count() > 1;
+            if !is_the_rest_of_a_double_click_on_send {
+                shell.stop(thread, cx);
+            }
+        }))
+        .into_any_element()
     }
 
     pub fn render_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -148,9 +153,12 @@ impl Shell {
                 .text_color(send_tone)
                 .into_any_element(),
         };
-        let send = ui::filled_icon_button(send_shows, "send", "Send", looks_off, cx)
-            .when(!empty, |button| button.cursor_pointer())
-            .children(ui_inspector::off(empty))
+        let readiness = match (empty, looks_off) {
+            (true, _) => Readiness::Off,
+            (false, true) => Readiness::MissesSomething,
+            (false, false) => Readiness::Ready,
+        };
+        let send = ui::filled_icon_button(send_shows, "send", "Send", readiness, cx)
             .tooltip(ui::tip(
                 format!("Send. {} for a new line", keys::shown(keys::NEW_LINE)),
                 &self.holes,
@@ -529,28 +537,26 @@ impl Shell {
         } else {
             None
         };
-        let jump = div()
-            .id("reply-to-jump")
-            .role(Role::Button)
-            .named(if is_file {
-                format!("Replying to {}", shown.title)
-            } else {
-                "Replying to".to_owned()
-            })
-            .tab_index(0)
+        let name = if is_file {
+            format!("Replying to {}", shown.title)
+        } else {
+            "Replying to".to_owned()
+        };
+        let jump = div().id("reply-to-jump");
+        let jump = match shown.can_jump {
+            false => jump.named(name),
+            true => ui::pressable_chip(jump, name, false, &look)
+                .rounded(ui::corner::CONTROL)
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.open_reply_destination(thread, destination.clone(), window, cx);
+                })),
+        };
+        let jump = jump
             .flex()
             .flex_1()
             .min_w_0()
             .items_center()
             .gap(px(6.))
-            .when(shown.can_jump, |row| {
-                row.cursor_pointer()
-                    .rounded(ui::corner::CONTROL)
-                    .hover(|style| style.bg(look.raise_3))
-                    .on_click(cx.listener(move |shell, _, window, cx| {
-                        shell.open_reply_destination(thread, destination.clone(), window, cx);
-                    }))
-            })
             .px(px(4.))
             .py(px(2.))
             .child(ui::icon("reply").size(px(14.)).text_color(look.faint))

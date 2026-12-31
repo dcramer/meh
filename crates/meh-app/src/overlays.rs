@@ -483,27 +483,8 @@ impl DialogOption {
             toggles.set(!toggles.get());
             cx.notify();
         });
-        let flip = Rc::new(flip);
-        let on_box = flip.clone();
-        div()
-            .id("dialog-option-line")
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(8.))
-            .pt(px(4.))
-            .cursor_pointer()
-            .text_size(ui::text::CONTROL)
-            .child(
-                ui::checkbox("dialog-option", self.label.clone(), self.is_on(), cx).on_click(
-                    move |event, window, cx| {
-                        cx.stop_propagation();
-                        on_box(event, window, cx);
-                    },
-                ),
-            )
-            .child(div().min_w_0().child(self.label.clone()))
-            .on_click(move |event, window, cx| flip(event, window, cx))
+        ui::checkbox_line("dialog-option", self.label.clone(), self.is_on(), cx)
+            .on_click(flip)
             .into_any_element()
     }
 }
@@ -625,65 +606,36 @@ impl DialogArtifactDisposition {
             .and_then(|t| set.targets.iter().find(|cand| cand.thread == t))
             .cloned();
 
-        let radio = |checked: bool| {
-            div()
-                .flex_none()
-                .size(px(14.))
-                .rounded_full()
-                .border_1()
-                .border_color(if checked { look.text } else { look.faint })
-                .flex()
-                .items_center()
-                .justify_center()
-                .when(checked, |el| {
-                    el.child(div().size(px(6.)).rounded_full().bg(look.text))
-                })
-        };
-
         let st_del = self.state.clone();
-        let delete_row = div()
-            .id("dialog-artifacts-delete")
-            .role(Role::Button)
-            .named(format!("Delete {count} {noun}"))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .py(px(4.))
-            .cursor_pointer()
-            .text_size(ui::text::CONTROL)
-            .text_color(look.text)
-            .child(radio(!state.move_instead))
-            .child(format!("Delete {count} {noun}"))
-            .on_click(cx.listener(move |_, _, _, cx| {
-                let mut s = st_del.borrow_mut();
-                s.move_instead = false;
-                s.picker_open = false;
-                cx.notify();
-            }));
+        let delete_row = ui::radio_line(
+            "dialog-artifacts-delete",
+            format!("Delete {count} {noun}"),
+            !state.move_instead,
+            cx,
+        )
+        .on_click(cx.listener(move |_, _, _, cx| {
+            let mut s = st_del.borrow_mut();
+            s.move_instead = false;
+            s.picker_open = false;
+            cx.notify();
+        }));
 
         let st_move = self.state.clone();
         let first_tid = selected_target;
-        let move_row = div()
-            .id("dialog-artifacts-move")
-            .role(Role::Button)
-            .named(format!("Move {count} {noun} to"))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .py(px(4.))
-            .cursor_pointer()
-            .text_size(ui::text::CONTROL)
-            .text_color(look.text)
-            .child(radio(state.move_instead))
-            .child(format!("Move {count} {noun} to…"))
-            .on_click(cx.listener(move |_, _, _, cx| {
-                let mut s = st_move.borrow_mut();
-                s.move_instead = true;
-                if s.selected_target.is_none() {
-                    s.selected_target = first_tid;
-                }
-                cx.notify();
-            }));
+        let move_row = ui::radio_line(
+            "dialog-artifacts-move",
+            format!("Move {count} {noun} to…"),
+            state.move_instead,
+            cx,
+        )
+        .on_click(cx.listener(move |_, _, _, cx| {
+            let mut s = st_move.borrow_mut();
+            s.move_instead = true;
+            if s.selected_target.is_none() {
+                s.selected_target = first_tid;
+            }
+            cx.notify();
+        }));
 
         let target_picker = state.move_instead.then(|| {
             let st_toggle = self.state.clone();
@@ -695,51 +647,51 @@ impl DialogArtifactDisposition {
                 .as_ref()
                 .map(|t| t.icon)
                 .unwrap_or("message-square");
-            let picker_btn = div()
-                .id("dialog-artifacts-target")
-                .role(Role::Button)
-                .named(format!("Move destination: {chosen_label}"))
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(8.))
-                .px(px(10.))
-                .h(px(32.))
-                .rounded(ui::corner::CONTROL)
-                .bg(look.raise_2)
-                .hover(move |s| s.bg(look.hover))
-                .cursor_pointer()
-                .text_size(ui::text::CONTROL)
-                .text_color(look.text)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(7.))
-                        .min_w_0()
-                        .child(
-                            ui::icon(chosen_icon)
-                                .size(px(13.))
-                                .text_color(look.quiet)
-                                .flex_none(),
-                        )
-                        .child(div().min_w_0().truncate().child(chosen_label)),
-                )
-                .child(
-                    ui::icon(if state.picker_open {
-                        "chevron-up"
-                    } else {
-                        "chevron-down"
-                    })
-                    .size(px(13.))
-                    .text_color(look.quiet)
-                    .flex_none(),
-                )
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    let mut s = st_toggle.borrow_mut();
-                    s.picker_open = !s.picker_open;
-                    cx.notify();
-                }));
+            let picker_btn = ui::selectable_row(
+                div().id("dialog-artifacts-target"),
+                format!("Move destination: {chosen_label}"),
+                false,
+                &look,
+            )
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.))
+            .px(px(10.))
+            .h(px(32.))
+            .rounded(ui::corner::CONTROL)
+            .bg(look.raise_2)
+            .text_size(ui::text::CONTROL)
+            .text_color(look.text)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(7.))
+                    .min_w_0()
+                    .child(
+                        ui::icon(chosen_icon)
+                            .size(px(13.))
+                            .text_color(look.quiet)
+                            .flex_none(),
+                    )
+                    .child(div().min_w_0().truncate().child(chosen_label)),
+            )
+            .child(
+                ui::icon(if state.picker_open {
+                    "chevron-up"
+                } else {
+                    "chevron-down"
+                })
+                .size(px(13.))
+                .text_color(look.quiet)
+                .flex_none(),
+            )
+            .on_click(cx.listener(move |_, _, _, cx| {
+                let mut s = st_toggle.borrow_mut();
+                s.picker_open = !s.picker_open;
+                cx.notify();
+            }));
 
             let list = state.picker_open.then(|| {
                 div()
@@ -756,42 +708,42 @@ impl DialogArtifactDisposition {
                         let tid = cand.thread;
                         let is_picked = selected_target == Some(tid);
                         let st_pick = self.state.clone();
-                        div()
-                            .id(SharedString::from(format!("dialog-art-dest-{idx}")))
-                            .role(Role::Button)
-                            .named(cand.name.clone())
-                            .flex()
-                            .items_center()
-                            .gap(px(7.))
-                            .h(px(28.))
-                            .px(px(8.))
-                            .rounded(ui::corner::SMALL)
-                            .cursor_pointer()
-                            .text_size(ui::text::CONTROL)
-                            .text_color(look.text)
-                            .when(is_picked, |el| el.bg(look.pick))
-                            .hover(move |s| s.bg(look.hover))
-                            .child(
-                                ui::icon(cand.icon)
+                        ui::selectable_row(
+                            div().id(SharedString::from(format!("dialog-art-dest-{idx}"))),
+                            cand.name.clone(),
+                            is_picked,
+                            &look,
+                        )
+                        .flex()
+                        .items_center()
+                        .gap(px(7.))
+                        .h(px(28.))
+                        .px(px(8.))
+                        .rounded(ui::corner::SMALL)
+                        .text_size(ui::text::CONTROL)
+                        .text_color(look.text)
+                        .child(
+                            ui::icon(cand.icon)
+                                .size(px(13.))
+                                .text_color(look.quiet)
+                                .flex_none(),
+                        )
+                        .child(div().flex_1().min_w_0().truncate().child(cand.name.clone()))
+                        .when(is_picked, |el| {
+                            el.child(
+                                ui::icon("check")
                                     .size(px(13.))
-                                    .text_color(look.quiet)
+                                    .text_color(look.text)
                                     .flex_none(),
                             )
-                            .child(div().flex_1().min_w_0().truncate().child(cand.name.clone()))
-                            .when(is_picked, |el| {
-                                el.child(
-                                    ui::icon("check")
-                                        .size(px(13.))
-                                        .text_color(look.text)
-                                        .flex_none(),
-                                )
-                            })
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                let mut s = st_pick.borrow_mut();
-                                s.selected_target = Some(tid);
-                                s.picker_open = false;
-                                cx.notify();
-                            }))
+                        })
+                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            let mut s = st_pick.borrow_mut();
+                            s.selected_target = Some(tid);
+                            s.picker_open = false;
+                            cx.notify();
+                        }))
                     }))
             });
 

@@ -1,5 +1,6 @@
-use super::{corner, icon};
+use super::{Ring as _, corner, icon, text};
 use crate::{motion, theme::look, ui_inspector::Named as _};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -71,4 +72,63 @@ fn ticked(id: impl Into<ElementId>, tick: Tick, cx: &App) -> Stateful<Div> {
             },
             cx,
         ))
+}
+
+pub fn checkbox_line(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    on: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let (id, label) = (id.into(), label.into());
+    let tick = tick_box((id.clone(), "box"), on, cx);
+    line(id, tick, label, on, cx).role(Role::CheckBox)
+}
+
+pub fn radio_line(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    on: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let look = look(cx);
+    let circle = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(14.))
+        .rounded_full()
+        .border_1()
+        .border_color(if on { look.text } else { look.faint })
+        .when(on, |circle| {
+            circle.child(div().size(px(6.)).rounded_full().bg(look.text))
+        });
+    line(id, circle, label, on, cx).role(Role::RadioButton)
+}
+
+fn line(
+    id: impl Into<ElementId>,
+    mark: impl IntoElement,
+    label: impl Into<SharedString>,
+    on: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let label = label.into();
+    div()
+        .id(id.into())
+        .named(label.clone())
+        .aria_toggled(on.into())
+        .tab_index(0)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(8.))
+        .py(px(4.))
+        .rounded(corner::SMALL)
+        .cursor_pointer()
+        .text_size(text::CONTROL)
+        .ring(look(cx).focus)
+        .child(mark)
+        .child(div().min_w_0().child(label))
 }

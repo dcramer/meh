@@ -6,7 +6,6 @@ use crate::{
     shell::{At, Shell},
     theme::look,
     ui::{self, Ring as _},
-    ui_inspector::Named as _,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -343,20 +342,15 @@ impl Shell {
             .when(shortened, |row| row.tooltip(tip));
         match chip.opens {
             None => row,
-            Some(kind) => row
-                .role(Role::Button)
-                .named(chip.name)
-                .tab_index(0)
-                .cursor_pointer()
-                .when(!signs_in, |row| row.hover(|style| style.bg(look.raise_3)))
-                .when(signs_in, |row| row.hover(|style| style.opacity(0.88)))
-                .on_click(cx.listener(move |shell, _, window, cx| {
+            Some(kind) => ui::pressable_chip(row, chip.name, signs_in, &look).on_click(
+                cx.listener(move |shell, _, window, cx| {
                     if signs_in {
                         shell.add_profile(window, cx)
                     } else {
                         shell.open_picker(kind.clone(), window, cx)
                     }
-                })),
+                }),
+            ),
         }
     }
 

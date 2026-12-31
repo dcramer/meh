@@ -1,0 +1,21 @@
+id: clickables-in-one-place-rust
+language: rust
+severity: error
+message: >-
+  What someone can click comes from crates/meh-app/src/ui, so it looks, focuses and is read aloud the same everywhere. Use
+  ui::button, icon_button, choice, select, tab, text_link, fold_head, or a row: pressable_row, selectable_row,
+  highlighted_row or quiet_row. If it has to look different, give that part a variant. ui::clickable is only for a picture
+  someone clicks, such as a map or a bar in a chart.
+files:
+  - 'crates/meh-app/src/**'
+ignores:
+  - 'crates/meh-app/src/ui/**'
+rule:
+  any:
+    - pattern: $ON.cursor_pointer()
+    - all:
+        - pattern: $ON.cursor($STYLE)
+        - has:
+            field: arguments
+            regex: '\bPointingHand\b'
+    - pattern: $TYPE::cursor_pointer

@@ -2,9 +2,8 @@ use crate::{
     overlays::{Line as MenuLine, Sits},
     shell::Shell,
     tab_drag::{DragFrom, DragScope, DropTarget},
-    theme::{button_ground, look},
+    theme::look,
     ui,
-    ui_inspector::Named as _,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -265,12 +264,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let look = look(cx);
-        let hover_bg = button_ground(&look);
-        div()
-            .id("split-overview-tab")
-            .role(Role::Button)
-            .named("Overview")
-            .occlude()
+        ui::pane_tab(div().id("split-overview-tab"), "Overview", active, &look)
             .relative()
             .flex()
             .flex_none()
@@ -280,18 +274,6 @@ impl Shell {
             .h(px(TAB_HEIGHT))
             .when(show_label, |el| el.px(px(8.)))
             .when(!show_label, |el| el.w(px(OVERVIEW_ICON_WIDTH)))
-            .rounded(ui::corner::CONTROL)
-            .text_size(ui::text::LABEL)
-            .cursor_pointer()
-            .when(active, |el| {
-                el.bg(look.raise_2)
-                    .text_color(look.text)
-                    .font_weight(FontWeight::MEDIUM)
-            })
-            .when(!active, |el| {
-                el.text_color(look.quiet)
-                    .hover(move |style| style.bg(hover_bg).text_color(look.text))
-            })
             .tooltip(ui::tip("Overview", &self.holes))
             .child(ui::icon("layout-grid").size(px(13.)).text_color(if active {
                 look.text
@@ -331,7 +313,6 @@ impl Shell {
             shrunk_width,
         } = item;
         let look = look(cx);
-        let hover_bg = button_ground(&look);
         let group = SharedString::from(format!("split-tab-group-{idx}"));
         let icon = match self.pull_request_in(&tab.key, cx) {
             Some((icon, tone)) => ui::pr(icon, tone, &look).size(px(13.)).into_any_element(),
@@ -370,111 +351,100 @@ impl Shell {
             .when(is_preview, |el| el.italic())
             .child(title.to_owned());
 
-        div()
-            .id(("split-tab", idx))
-            .group(group)
-            .role(Role::Button)
-            .named(title.to_owned())
-            .occlude()
-            .relative()
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .h(px(TAB_HEIGHT))
-            .pl(px(8.))
-            .pr(px(4.))
-            .min_w(px(PANE_TAB_MIN))
-            .max_w(px(PANE_TAB_MAX))
-            .when_some(shrunk_width, |el, w| el.w(px(w)).flex_none())
-            .when(shrunk_width.is_none(), |el| el.flex_shrink(1.))
-            .rounded(ui::corner::CONTROL)
-            .text_size(ui::text::LABEL)
-            .cursor_pointer()
-            .when(active, |el| {
-                el.bg(look.raise_2)
-                    .text_color(look.text)
-                    .font_weight(FontWeight::MEDIUM)
-            })
-            .when(!active, |el| {
-                el.text_color(look.quiet)
-                    .hover(move |style| style.bg(hover_bg).text_color(look.text))
-            })
-            .when(dimmed, |el| el.opacity(DIMMED_OPACITY))
-            .tooltip(ui::tip(title.to_owned(), &self.holes))
-            .child(
-                canvas(
-                    move |bounds, _, _| {
-                        if let Some(thread) = thread {
-                            rects
-                                .borrow_mut()
-                                .push((DragScope::Split(thread), idx, bounds));
-                        }
-                    },
-                    |_, (), _, _| {},
-                )
-                .absolute()
-                .inset_0(),
+        ui::pane_tab(
+            div().id(("split-tab", idx)),
+            title.to_owned(),
+            active,
+            &look,
+        )
+        .group(group)
+        .relative()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .h(px(TAB_HEIGHT))
+        .pl(px(8.))
+        .pr(px(4.))
+        .min_w(px(PANE_TAB_MIN))
+        .max_w(px(PANE_TAB_MAX))
+        .when_some(shrunk_width, |el, w| el.w(px(w)).flex_none())
+        .when(shrunk_width.is_none(), |el| el.flex_shrink(1.))
+        .when(dimmed, |el| el.opacity(DIMMED_OPACITY))
+        .tooltip(ui::tip(title.to_owned(), &self.holes))
+        .child(
+            canvas(
+                move |bounds, _, _| {
+                    if let Some(thread) = thread {
+                        rects
+                            .borrow_mut()
+                            .push((DragScope::Split(thread), idx, bounds));
+                    }
+                },
+                |_, (), _, _| {},
             )
-            .child(div().flex_none().flex().items_center().child(icon))
-            .child(label)
-            .when(has_news, |el| {
-                el.child(ui::dot(look.news).size(px(6.)).flex_none())
-            })
-            .child(close)
-            .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
-                if event.click_count() >= 2 {
-                    shell.pin_preview_tab(&select_key, cx);
-                    return;
-                }
-                shell.select_split_tab(&select_key, window, cx);
-            }))
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener(move |shell, _, window, cx| {
+            .absolute()
+            .inset_0(),
+        )
+        .child(div().flex_none().flex().items_center().child(icon))
+        .child(label)
+        .when(has_news, |el| {
+            el.child(ui::dot(look.news).size(px(6.)).flex_none())
+        })
+        .child(close)
+        .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
+            if event.click_count() >= 2 {
+                shell.pin_preview_tab(&select_key, cx);
+                return;
+            }
+            shell.select_split_tab(&select_key, window, cx);
+        }))
+        .on_mouse_down(
+            MouseButton::Middle,
+            cx.listener(move |shell, _, window, cx| {
+                cx.stop_propagation();
+                shell.close_split_tab(&mid_key, window, cx);
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener({
+                let right_key = tab.key.clone();
+                move |shell, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    shell.close_split_tab(&mid_key, window, cx);
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener({
-                    let right_key = tab.key.clone();
-                    move |shell, event: &MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
-                        let Some(thread) = shell.side.thread else {
-                            return;
-                        };
-                        match &right_key {
-                            Key::Artifact(artifact_id) => {
-                                shell.show_artifact_menu(
-                                    *artifact_id,
-                                    crate::panel::artifact_menu::ArtifactMenuPlace::SplitTab {
-                                        thread,
-                                        on_tab: true,
-                                    },
-                                    event.position,
-                                    window,
-                                    cx,
-                                );
-                            }
-                            other => {
-                                shell.show_item_tab_menu(
+                    let Some(thread) = shell.side.thread else {
+                        return;
+                    };
+                    match &right_key {
+                        Key::Artifact(artifact_id) => {
+                            shell.show_artifact_menu(
+                                *artifact_id,
+                                crate::panel::artifact_menu::ArtifactMenuPlace::SplitTab {
                                     thread,
-                                    other.clone(),
-                                    true,
-                                    event.position,
-                                    window,
-                                    cx,
-                                );
-                            }
+                                    on_tab: true,
+                                },
+                                event.position,
+                                window,
+                                cx,
+                            );
+                        }
+                        other => {
+                            shell.show_item_tab_menu(
+                                thread,
+                                other.clone(),
+                                true,
+                                event.position,
+                                window,
+                                cx,
+                            );
                         }
                     }
-                }),
-            )
-            .when_some(drag, |el, drag| {
-                el.on_drag(drag, self.tab_drag_constructor(cx))
-            })
-            .into_any_element()
+                }
+            }),
+        )
+        .when_some(drag, |el, drag| {
+            el.on_drag(drag, self.tab_drag_constructor(cx))
+        })
+        .into_any_element()
     }
 
     fn render_split_overflow(

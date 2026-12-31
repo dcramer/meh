@@ -3,7 +3,7 @@ use crate::{
     shell::{At, Shell},
     theme::look,
     ui::{
-        self, Ring as _, heading,
+        self, heading,
         rows::{Head, chevron},
     },
     ui_inspector::Named as _,
@@ -56,20 +56,14 @@ fn crumb(
         let _ = shell.update(cx, |shell, cx| shell.go(to, window, cx));
     };
     let label = format!("Back to {name}");
-    heading(name)
-        .id(("above", to.above().len()))
-        .role(Role::Link)
-        .named(label)
-        .tab_index(0)
+    let words = heading(name).id(("above", to.above().len())).named(label);
+    ui::text_link(words, &look)
         .flex_none()
         .px(px(RING_AND_ROOM - 1.))
         .mx(px(-RING_AND_ROOM))
         .my(px(-1.))
         .rounded(ui::corner::CONTROL)
         .text_color(look.quiet)
-        .cursor_pointer()
-        .hover(|style| style.text_color(look.text))
-        .ring(look.focus)
         .on_action({
             let go = go.clone();
             move |_: &Confirm, window, cx| go(window, cx)

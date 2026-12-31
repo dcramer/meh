@@ -1,6 +1,6 @@
-use super::{Lit as _, PRESSED, Ring as _, Spots, corner, icon, steady, text};
+use super::{Lit as _, PRESSED, Ring as _, Spots, corner, highlighted_row, icon, steady, text};
 use crate::{
-    theme::{button_ground, button_pointed_at, look},
+    theme::{AppTheme, button_ground, button_pointed_at, look},
     ui_inspector::Named as _,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -49,22 +49,46 @@ pub fn choice(
     on: bool,
     cx: &App,
 ) -> Stateful<Div> {
-    let look = look(cx);
     let label = label.into();
-    div()
+    choice_on(&look(cx), id, label.clone(), label, on)
+}
+
+pub fn choice_on(
+    look: &AppTheme,
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    on: bool,
+) -> Stateful<Div> {
+    let row = div()
         .id(id.into())
-        .role(Role::Button)
-        .named(label.clone())
-        .tab_index(0)
         .px(px(9.))
         .h(px(28.))
         .flex()
         .items_center()
         .rounded(corner::CONTROL)
         .text_size(text::CONTROL)
+        .text_color(if on { look.text } else { look.quiet });
+    highlighted_row(row, name, on, look).child(steady(label.into(), on))
+}
+
+pub fn choice_tile(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    on: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let look = look(cx);
+    div()
+        .id(id.into())
+        .role(Role::RadioButton)
+        .aria_toggled(on.into())
+        .aria_selected(on)
+        .named(name)
+        .tab_index(0)
+        .p(px(10.))
+        .rounded(corner::CARD)
         .cursor_pointer()
-        .text_color(if on { look.text } else { look.quiet })
-        .lit(on.then_some(look.raise_3), look.raise_2)
+        .lit(on.then_some(look.raise_2), look.raise)
         .ring(look.focus)
-        .child(steady(label, on))
 }

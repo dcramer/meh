@@ -7,7 +7,7 @@ use crate::{
         view,
     },
     theme::{AppTheme, look},
-    ui::{self, Ring as _},
+    ui,
     ui_inspector::{self, Named as _},
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -264,14 +264,9 @@ impl PanelView {
         if what_opens(&self.hub.read(cx).index, "change").is_none() {
             return words;
         }
-        words
+        ui::text_link(words.named("Changes"), &look)
             .role(Role::Button)
-            .named("Changes")
-            .tab_index(0)
-            .cursor_pointer()
             .rounded(ui::corner::SMALL)
-            .hover(|style| style.text_color(look.text))
-            .ring(look.focus)
             .tooltip(ui::tip("Changes", holes))
             .on_click(cx.listener(|_, _, _, cx| cx.emit(CardEvent::OpenChanges(String::new()))))
     }

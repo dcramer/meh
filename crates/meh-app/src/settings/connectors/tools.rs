@@ -5,10 +5,9 @@ use crate::{
     shell::{At, Shell},
     theme::look,
     ui::{
-        self, Lit as _, Ring as _, mono,
+        self, Lit as _, mono,
         rows::{Row, panel, section},
     },
-    ui_inspector::Named as _,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -162,15 +161,10 @@ impl Shell {
             shell.fields.connectors.tools.turn(at);
             cx.notify();
         };
-        let head = head
-            .role(Role::Button)
-            .named(tool.name.clone())
-            .aria_expanded(is_open)
+        let head = ui::fold_head_in_list(head, tool.name.clone(), is_open, &look)
             .when(is_chosen.is_none(), |head| head.tab_index(0))
             .relative()
-            .cursor_pointer()
             .rounded(ui::corner::POPUP)
-            .ring(look.focus)
             .child(ui::icon(chevron).text_color(look.faint))
             .on_action(cx.listener(move |shell, _: &Confirm, _, cx| turn(shell, cx)))
             .on_click(cx.listener(move |shell, _, _, cx| turn(shell, cx)));

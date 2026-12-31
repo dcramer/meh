@@ -2602,25 +2602,13 @@ impl ArtifactCardView {
                 .children(file_names.iter().enumerate().map(|(idx, name)| {
                     let selected = active_name.as_deref() == Some(name.as_str());
                     let pick = name.clone();
-                    div()
-                        .id(("artifact-source-tab", idx))
-                        .px(px(8.))
-                        .py(px(3.))
-                        .rounded(ui::corner::CONTROL)
-                        .cursor_pointer()
-                        .when(selected, |el| el.bg(rgb(colours.raise_2.0)))
-                        .text_size(ui::text::NOTE)
+                    ui::choice(("artifact-source-tab", idx), name.clone(), selected, cx)
+                        .compact()
                         .font_family(MONO)
-                        .text_color(if selected {
-                            rgb(colours.text.0)
-                        } else {
-                            rgb(colours.quiet.0)
-                        })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.source_file = Some(pick.clone());
                             cx.notify();
                         }))
-                        .child(name.clone())
                 }))
         });
         let code_body = ui::vertical_scroll(

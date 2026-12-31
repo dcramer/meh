@@ -4,8 +4,7 @@ use super::{
 };
 use crate::{
     theme::{AppTheme, MONO, mix},
-    ui::{self, Holes, Ring as _, mono},
-    ui_inspector::Named as _,
+    ui::{self, Compact as _, Holes, mono},
 };
 use gpui_kit::{
     base::{ElementExt as _, SelectableText, TextSelection},
@@ -495,38 +494,6 @@ pub(crate) struct StandaloneDiff<'a> {
     pub holes: &'a Holes,
 }
 
-pub(crate) fn tool_pill(
-    id: SharedString,
-    label: &'static str,
-    name: impl Into<SharedString>,
-    active: bool,
-    look: &AppTheme,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    div()
-        .id(id)
-        .role(Role::Button)
-        .named(name)
-        .tab_index(0)
-        .cursor_pointer()
-        .flex_none()
-        .px(px(7.))
-        .py(px(3.))
-        .rounded(ui::corner::CONTROL)
-        .text_size(ui::text::NOTE)
-        .line_height(px(15.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(if active { look.text } else { look.quiet })
-        .when(active, |pill| pill.bg(look.raise_2))
-        .hover(|pill| {
-            pill.bg(if active { look.raise_2 } else { look.raise })
-                .text_color(look.text)
-        })
-        .ring(look.focus)
-        .on_click(on_click)
-        .child(label)
-}
-
 pub(crate) fn file_card_header(header: FileHeader<'_>, look: &AppTheme) -> Stateful<Div> {
     let FileHeader {
         id,
@@ -611,41 +578,41 @@ pub(crate) fn file_card_header(header: FileHeader<'_>, look: &AppTheme) -> State
             )
         })
         .when_some(wrap, |head, (is_wrapped, on_toggle_wrap)| {
-            head.child(tool_pill(
-                SharedString::from(format!("{id}-wrap")),
-                "Wrap",
-                "Wrap",
-                is_wrapped,
-                look,
-                move |event, window, cx| {
+            head.child(
+                ui::choice_on(
+                    look,
+                    SharedString::from(format!("{id}-wrap")),
+                    "Wrap",
+                    "Wrap",
+                    is_wrapped,
+                )
+                .compact()
+                .on_click(move |event, window, cx| {
                     cx.stop_propagation();
                     on_toggle_wrap(event, window, cx);
-                },
-            ))
+                }),
+            )
         })
         .when_some(on_open_file, |head, on_open| {
-            head.child(tool_pill(
-                SharedString::from(format!("{id}-open")),
-                "Open",
-                open_name.clone(),
-                false,
-                look,
-                move |event, window, cx| {
+            head.child(
+                ui::choice_on(
+                    look,
+                    SharedString::from(format!("{id}-open")),
+                    open_name.clone(),
+                    "Open",
+                    false,
+                )
+                .compact()
+                .on_click(move |event, window, cx| {
                     cx.stop_propagation();
                     on_open(event, window, cx);
-                },
-            ))
+                }),
+            )
         });
 
     match on_toggle {
-        Some(on_toggle) => head
-            .role(Role::Button)
-            .named(path.to_owned())
+        Some(on_toggle) => ui::pressable_row(head, path.to_owned(), look)
             .when_some(unfolded, |head, is_open| head.aria_expanded(is_open))
-            .tab_index(0)
-            .cursor_pointer()
-            .hover(|style| style.bg(look.raise_2))
-            .ring(look.focus)
             .on_click(move |event, window, cx| on_toggle(event, window, cx)),
         None => head,
     }
@@ -1030,22 +997,19 @@ fn render_prepared_diff(
         .children(hunks)
         .when(remaining > 0, |body| {
             body.child(
-                div()
-                    .id(SharedString::from(format!("diff-more-{key}")))
-                    .role(Role::Button)
-                    .named(more_label.clone())
-                    .tab_index(0)
-                    .cursor_pointer()
-                    .px(px(12.))
-                    .py(px(8.))
-                    .bg(look.raise)
-                    .hover(|btn| btn.bg(look.raise_2).text_color(look.text))
-                    .ring(look.focus)
-                    .text_size(ui::text::NOTE)
-                    .text_color(look.quiet)
-                    .text_center()
-                    .child(more_label)
-                    .on_click(move |event, window, cx| on_show_more(event, window, cx)),
+                ui::pressable_row(
+                    div().id(SharedString::from(format!("diff-more-{key}"))),
+                    more_label.clone(),
+                    look,
+                )
+                .px(px(12.))
+                .py(px(8.))
+                .bg(look.raise)
+                .text_size(ui::text::NOTE)
+                .text_color(look.quiet)
+                .text_center()
+                .child(more_label)
+                .on_click(move |event, window, cx| on_show_more(event, window, cx)),
             )
         })
         .contain_text_selection(SharedString::from(format!("diff-sel-{key}")))

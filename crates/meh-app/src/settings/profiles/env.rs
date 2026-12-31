@@ -2,11 +2,11 @@ use crate::{
     shell::Shell,
     theme::look,
     ui::{
-        self, Ring as _, Weight,
+        self, Weight,
         rows::{Row, panel, section},
         sentence,
     },
-    ui_inspector::{self, Named as _},
+    ui_inspector,
 };
 use gpui_kit::{
     component::input::{InputEvent, InputState},
@@ -76,22 +76,15 @@ impl Shell {
             true => "\"\"".to_owned(),
             false => value.to_owned(),
         };
-        let hover = look(cx).raise_2;
-        let focus = look(cx).focus;
-        Row::new(name.to_owned())
+        let row = Row::new(name.to_owned())
             .id(SharedString::from(format!("edit-env-{name}")))
             .title_mono(true)
             .a_thing()
             .state(value_shown, cx)
             .control(remove)
-            .render(cx)
-            .role(Role::Button)
-            .named(name.to_owned())
+            .render(cx);
+        ui::pressable_row(row, name.to_owned(), &look(cx))
             .relative()
-            .tab_index(0)
-            .cursor_pointer()
-            .hover(move |style| style.bg(hover))
-            .ring(focus)
             .on_click(cx.listener(move |shell, _, window, cx| {
                 let key = key_for_edit.clone();
                 let title = format!("Value for {key}");

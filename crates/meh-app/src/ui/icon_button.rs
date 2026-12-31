@@ -1,7 +1,7 @@
 use super::{Holes, PRESSED, Ring as _, Spots, corner, icon, tip};
 use crate::{
     theme::{button_ground, look},
-    ui_inspector::Named as _,
+    ui_inspector::{Named as _, off},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -74,20 +74,31 @@ pub fn icon_button_with_tip(
         .child(icon)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Readiness {
+    Ready,
+    MissesSomething,
+    Off,
+}
+
 pub fn filled_icon_button(
     icon: impl IntoElement,
     id: impl Into<ElementId>,
     name: impl Into<SharedString>,
-    is_off: bool,
+    readiness: Readiness,
     cx: &App,
 ) -> Stateful<Div> {
     let look = look(cx);
-    let (ground, tone) = match is_off {
-        true => (look.raise_3, look.faint),
-        false => (look.text, look.ink),
+    let (ground, tone) = match readiness {
+        Readiness::Ready => (look.text, look.ink),
+        Readiness::MissesSomething | Readiness::Off => (look.raise_3, look.faint),
     };
-    div()
-        .id(id.into())
+    let button = div().id(id.into());
+    let button = match readiness {
+        Readiness::Ready | Readiness::MissesSomething => button.cursor_pointer(),
+        Readiness::Off => button.children(off(true)),
+    };
+    button
         .role(Role::Button)
         .named(name)
         .tab_index(0)

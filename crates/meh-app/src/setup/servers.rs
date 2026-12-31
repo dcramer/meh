@@ -3,9 +3,7 @@ use crate::{
     overlays::{Kind, Line, NOTHING, Overlay},
     setup::{Setup, Step, Whose},
     shell::Shell,
-    theme::look,
-    ui,
-    ui_inspector::{self, Named as _},
+    ui, ui_inspector,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -220,30 +218,18 @@ impl Shell {
             return ui_inspector::field(name, input);
         }
         let is_open = self.is_server_list_open();
-        let chevron = ui::icon("chevron-down").size(px(12.));
-        let chevron = div()
-            .id("show-servers")
-            .role(Role::Button)
-            .named("Show servers")
-            .aria_expanded(is_open)
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(22.))
-            .cursor_pointer()
-            .child(chevron.text_color(look(cx).quiet))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |shell, _, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    shell.focus_setup(window, cx);
-                    match is_open {
-                        true => shell.close_servers(cx),
-                        false => shell.open_servers(false, cx),
-                    }
-                }),
-            );
+        let chevron = ui::field_chevron("show-servers", "Show servers", is_open, cx).on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |shell, _, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+                shell.focus_setup(window, cx);
+                match is_open {
+                    true => shell.close_servers(cx),
+                    false => shell.open_servers(false, cx),
+                }
+            }),
+        );
         ui_inspector::field(name, input.ends_with(chevron))
             .relative()
             .key_context(match is_open {

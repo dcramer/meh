@@ -7,14 +7,12 @@ use crate::{
         habitat::HabitatOf,
     },
     shell::{At, Shell},
-    theme::{button_ground, button_pointed_at, look},
+    theme::{button_ground, look},
     ui::{
-        self, Ring as _, Weight, mono,
+        self, Weight, mono,
         rows::{Head, Row, failed, group, needs_you, panel, section, section_of},
     },
-    ui_inspector::{self, Named as _},
 };
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     connectors::differing_in,
@@ -792,45 +790,10 @@ fn steady_action_button(
     width: Pixels,
     cx: &App,
 ) -> Stateful<Div> {
-    let look = look(cx);
-    let (ground, pointed_at) = (button_ground(&look), button_pointed_at(&look));
-    let dimmed = any_busy && busy_label.is_none();
-    let base = div()
-        .id(id)
-        .role(Role::Button)
-        .named(busy_label.unwrap_or(name))
-        .when(!any_busy, |it| it.tab_index(0))
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .gap(px(6.))
-        .w(width)
-        .h(px(28.))
-        .px(px(11.))
-        .rounded(ui::corner::CONTROL)
-        .text_size(ui::text::CONTROL)
-        .ring(look.focus)
-        .bg(ground)
-        .text_color(if busy_label.is_some() {
-            look.quiet
-        } else {
-            look.text
-        })
-        .when(!any_busy, |it| {
-            it.cursor_pointer()
-                .hover(move |style| style.bg(pointed_at))
-                .active(|style| style.opacity(0.7))
-        })
-        .when(any_busy, |it| it.cursor_default())
-        .when(dimmed, |it| it.opacity(0.5))
-        .children(ui_inspector::off(any_busy));
-    match busy_label {
-        Some(words) => base
-            .child(ui::spinner(&look))
-            .child(div().min_w_0().truncate().child(words)),
-        None => base.child(div().min_w_0().truncate().child(label)),
-    }
+    let its = busy_label.map(|_| ui::spinner(&look(cx)).into_any_element());
+    let name = busy_label.unwrap_or(name);
+    let label = busy_label.unwrap_or(label);
+    ui::steady_button(id, its, name, label, any_busy, width, cx)
 }
 
 fn width_of_names<'a>(names: impl Iterator<Item = &'a str>, window: &Window) -> Pixels {

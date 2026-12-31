@@ -13,9 +13,8 @@ use crate::{
     overlays::{Kind, Line},
     shell::{At, Shell},
     tab_drag::DragFrom,
-    theme::{button_ground, button_pointed_at, look},
+    theme::look,
     ui::{self, Compact as _, Ring as _, Weight},
-    ui_inspector::Named as _,
 };
 use gpui_kit::{component::text::TextViewState, prelude::FluentBuilder as _, *};
 use meh_client::{
@@ -793,29 +792,22 @@ impl Shell {
             .into_iter()
             .map(|(id, name, icon)| {
                 let tile = icon_tiles::project_tile_sized(&icon, px(14.), self.hub.read(cx), cx);
-                div()
-                    .id(SharedString::from(format!("space-project-{id}")))
-                    .role(Role::Link)
-                    .named(format!("Project: {name}"))
-                    .tab_index(0)
-                    .flex()
-                    .min_w_0()
-                    .items_center()
-                    .gap(px(6.))
-                    .h(px(24.))
-                    .px(px(7.))
-                    .rounded(ui::corner::CONTROL)
-                    .bg(button_ground(&look))
-                    .text_size(ui::text::NOTE)
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(button_pointed_at(&look)))
-                    .ring(look.focus)
-                    .child(tile)
-                    .child(div().min_w_0().truncate().child(name))
-                    .on_click(cx.listener(move |shell, _, window, cx| {
-                        shell.go(At::Project(id), window, cx);
-                    }))
-                    .into_any_element()
+                ui::button_with_lead(
+                    SharedString::from(format!("space-project-{id}")),
+                    tile,
+                    format!("Project: {name}"),
+                    name,
+                    Weight::Plain,
+                    cx,
+                )
+                .compact()
+                .role(Role::Link)
+                .flex_shrink(1.)
+                .min_w_0()
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.go(At::Project(id), window, cx);
+                }))
+                .into_any_element()
             })
             .collect();
         Some(
@@ -992,12 +984,9 @@ impl Shell {
                         )
                     })
                     .flatten();
-                div()
-                    .id(("artifact-card", at))
+                ui::pressable_row(div().id(("artifact-card", at)), name.clone(), &look)
                     .group(group)
                     .relative()
-                    .role(Role::Button)
-                    .named(name.clone())
                     .w_full()
                     .px(px(10.))
                     .py(px(9.))
@@ -1006,8 +995,6 @@ impl Shell {
                     .border_1()
                     .border_color(look.line)
                     .when(is_archived, |el| el.opacity(0.65))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(look.raise_2))
                     .flex()
                     .items_center()
                     .gap(px(10.))

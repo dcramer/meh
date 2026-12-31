@@ -203,21 +203,21 @@ impl Shell {
             }
         }));
         let size = its.bytes.map(formatting::bytes).unwrap_or_default();
-        let raised = look(cx).raise_2;
-        let row = Row::new(its.title.clone())
-            .detail(about)
-            .lead(tick)
-            .state(size, cx)
-            .on_one_line()
-            .id(SharedString::from(format!("row-of-{id}")))
-            .render(cx)
-            .cursor_pointer()
-            .hover(move |style| style.bg(raised))
-            .when(at == 0, |row| row.rounded_t(CORNER))
-            .when(at + 1 == threads.len(), |row| row.rounded_b(CORNER))
-            .on_click(cx.listener(move |shell, _, _, cx| {
-                shell.manages(cx, |managed| managed.picks(&its));
-            }));
+        let row = ui::pressable_with_its_control(
+            Row::new(its.title.clone())
+                .detail(about)
+                .lead(tick)
+                .state(size, cx)
+                .on_one_line()
+                .id(SharedString::from(format!("row-of-{id}")))
+                .render(cx),
+            &look(cx),
+        )
+        .when(at == 0, |row| row.rounded_t(CORNER))
+        .when(at + 1 == threads.len(), |row| row.rounded_b(CORNER))
+        .on_click(cx.listener(move |shell, _, _, cx| {
+            shell.manages(cx, |managed| managed.picks(&its));
+        }));
         centred(div().pb(px(2.)).child(row)).into_any_element()
     }
 

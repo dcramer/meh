@@ -1213,12 +1213,9 @@ impl Shell {
                 true => row
                     .child(div().w(px(16.)))
                     .child(div().flex_1().text_color(look.quiet).child(name)),
-                false => row
+                false => ui::pressable_row(row, name.clone(), &look)
                     .role(Role::CheckBox)
-                    .named(name.clone())
-                    .tab_index(0)
-                    .cursor_pointer()
-                    .hover(|style| style.bg(look.raise_2))
+                    .aria_toggled(on.into())
                     .child(ui::tick_box(("tick", rows.len()), on, cx))
                     .child(
                         div()

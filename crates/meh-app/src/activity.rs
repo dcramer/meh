@@ -3,10 +3,10 @@ use crate::{
     settings::page::{centred, page_header},
     theme::{look, mix},
     ui::{
-        self, Compact as _, Holes, Lit as _, Ring as _, busy, heading,
+        self, Compact as _, Holes, Ring as _, busy, heading,
         segments::{segment, segments},
     },
-    ui_inspector::{self, Named as _},
+    ui_inspector,
 };
 use gpui_kit::{component::input::InputState, prelude::FluentBuilder as _, *};
 use meh_client::{
@@ -302,25 +302,13 @@ impl ActivityView {
         found: &Activity,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let look = look(cx);
         let chosen = self.measure;
         let each = Measure::ALL.map(|measure| {
             let on = measure == chosen;
             let tip = measure_tooltip(found, measure);
-            div()
-                .id(("measure", measure as usize))
-                .role(Role::RadioButton)
-                .aria_toggled(on.into())
-                .aria_selected(on)
-                .named(measure.name())
-                .tab_index(0)
+            ui::choice_tile(("measure", measure as usize), measure.name(), on, cx)
                 .flex_1()
                 .min_w(MEASURE)
-                .p(px(10.))
-                .rounded(ui::corner::CARD)
-                .cursor_pointer()
-                .lit(on.then_some(look.raise_2), look.raise)
-                .ring(look.focus)
                 .tooltip(ui::tip(tip, &self.holes))
                 .child(
                     div()
@@ -470,10 +458,9 @@ impl ActivityView {
             if !can_filter {
                 return col;
             }
-            col.role(Role::Button)
-                .named(bar.readout)
+            ui::clickable(col, bar.readout)
+                .role(Role::Button)
                 .when(!dense, |el| el.tab_index(0).ring(look.focus))
-                .cursor_pointer()
                 .on_click(cx.listener(move |view, _, _, cx| {
                     let bar = clicked.clone();
                     view.asks_for(
@@ -793,12 +780,8 @@ impl ActivityView {
                 cx.notify();
             })),
         };
-        line.role(Role::Link)
-            .named(row.name)
-            .tab_index(0)
-            .cursor_pointer()
-            .hover(|style| style.bg(look.raise))
-            .ring(look.focus)
+        ui::pressable_row(line, row.name, &look)
+            .role(Role::Link)
             .into_any_element()
     }
 
@@ -903,19 +886,12 @@ impl ActivityView {
     fn render_coverage(&self, cov: Coverage, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let look = look(cx);
         let open = self.coverage_open;
-        let toggle = div()
-            .id("activity-coverage")
-            .role(Role::Button)
-            .aria_expanded(open)
-            .named("Data coverage")
-            .tab_index(0)
+        let toggle = ui::fold_head(div().id("activity-coverage"), "Data coverage", open, &look)
             .flex()
             .flex_wrap()
             .items_center()
             .justify_between()
             .gap(px(8.))
-            .cursor_pointer()
-            .ring(look.focus)
             .child(ui::card_title("Data coverage"))
             .child(
                 div()

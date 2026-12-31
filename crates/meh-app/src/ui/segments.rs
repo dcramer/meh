@@ -23,7 +23,7 @@ pub fn segments(choices: impl IntoIterator<Item = Stateful<Div>>, cx: &App) -> D
         .children(choices)
 }
 
-pub fn chosen_segment(cx: &App) -> Rgba {
+fn chosen_segment(cx: &App) -> Rgba {
     let look = look(cx);
     if look.dark { look.raise_3 } else { look.ink }
 }
@@ -59,29 +59,39 @@ fn segment_led_by(
 ) -> Stateful<Div> {
     let look = look(cx);
     let words = words.into();
+    segment_tile(id, words.clone(), on, cx)
+        .items_center()
+        .gap(px(6.))
+        .h(px(SEGMENT))
+        .px(px(SEGMENT_SIDES))
+        .text_color(if on { look.text } else { look.quiet })
+        .active(|style| style.opacity(ui::PRESSED))
+        .children(lead)
+        .child(ui::steady(words, on))
+}
+
+pub fn segment_tile(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    on: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let look = look(cx);
     div()
         .id(id.into())
         .role(Role::RadioButton)
         .aria_toggled(on.into())
         .aria_selected(on)
-        .named(words.clone())
+        .named(name)
         .tab_index(0)
         .relative()
         .flex()
-        .items_center()
-        .gap(px(6.))
-        .h(px(SEGMENT))
-        .px(px(SEGMENT_SIDES))
         .rounded(ui::corner::CONTROL)
         .text_size(ui::text::CONTROL)
         .cursor_pointer()
-        .text_color(if on { look.text } else { look.quiet })
         .when(on, |it| it.bg(chosen_segment(cx)))
         .hover(|style| style.text_color(look.text))
-        .active(|style| style.opacity(ui::PRESSED))
         .ring(look.focus)
-        .children(lead)
-        .child(ui::steady(words, on))
 }
 
 pub fn icon_segment(

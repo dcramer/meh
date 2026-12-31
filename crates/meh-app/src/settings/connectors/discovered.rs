@@ -3,10 +3,9 @@ use crate::{
     shell::{At, Shell},
     theme::look,
     ui::{
-        self, Ring as _,
+        self,
         rows::{CORNER, Head, chevron, group, section_of},
     },
-    ui_inspector::Named as _,
 };
 use gpui_kit::*;
 use meh_client::connectors::{Offer, by_source};
@@ -39,13 +38,10 @@ impl Shell {
     pub(super) fn line_to_found(&self, found: &[Offer], cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         let names = SharedString::from(names_of(found));
-        div()
-            .id("found-on-devices")
+        ui::pressable_row(div().id("found-on-devices"), TITLE, &look)
             .role(Role::Link)
-            .named(TITLE)
             .aria_description(names.clone())
             .relative()
-            .tab_index(0)
             .w_full()
             .h(px(40.))
             .mt(px(-18.))
@@ -56,9 +52,6 @@ impl Shell {
             .pr(px(16. - RING))
             .rounded(CORNER)
             .text_size(ui::text::CONTROL)
-            .cursor_pointer()
-            .hover(|style| style.bg(look.raise))
-            .ring(look.focus)
             .on_click(cx.listener(|shell, _, window, cx| {
                 shell.go(At::FoundConnectors, window, cx);
             }))

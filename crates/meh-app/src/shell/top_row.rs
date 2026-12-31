@@ -375,10 +375,8 @@ fn tab_shell(
         trailing,
     } = spec;
     let look = look(cx);
-    let hover_bg = button_ground(&look);
     let tip = tooltip.unwrap_or_else(|| title.clone());
-    div()
-        .id(id.into())
+    ui::tab(div().id(id.into()), active, &look)
         .when_some(group, |tab, group| tab.group(group))
         .relative()
         .flex()
@@ -394,7 +392,6 @@ fn tab_shell(
                 .pb(px(ACTIVE_TAB_BOTTOM))
                 .rounded_t(ui::corner::POPUP)
                 .bg(look.ink)
-                .text_color(look.text)
                 .when(left_foot, |tab| {
                     tab.child(render_tab_foot(FootSide::Left, look.ink))
                 })
@@ -406,9 +403,6 @@ fn tab_shell(
             tab.h(px(INACTIVE_TAB_HEIGHT))
                 .mb(px(INACTIVE_TAB_BOTTOM))
                 .rounded(ui::corner::CARD)
-                .text_color(look.quiet)
-                .cursor_pointer()
-                .hover(move |style| style.bg(hover_bg))
         })
         .text_size(ui::text::LABEL)
         .tooltip(ui::tip(tip, holes))
@@ -755,7 +749,6 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let look = look(cx);
-        let hover_bg = button_ground(&look);
         let (root, current_title, current_state, narrow, other_threads_info) = {
             let hub = self.hub.read(cx);
             let index = &hub.index;
@@ -846,57 +839,56 @@ impl Shell {
         }
 
         let overview_has_news = !overview_active && self.has_unopened_news(cx);
-        let overview_tab = div()
-            .id("narrow-overview-tab")
-            .role(Role::Button)
-            .named("Overview")
-            .occlude()
-            .relative()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .w(px(34.))
-            .when(overview_active, |tab| {
-                tab.h(px(ACTIVE_TAB_HEIGHT))
-                    .pb(px(ACTIVE_TAB_BOTTOM))
-                    .rounded_t(ui::corner::POPUP)
-                    .bg(look.ink)
-                    .text_color(look.text)
-                    .child(render_tab_foot(FootSide::Left, look.ink))
-                    .child(render_tab_foot(FootSide::Right, look.ink))
-            })
-            .when(!overview_active, |tab| {
-                tab.h(px(INACTIVE_TAB_HEIGHT))
-                    .mb(px(INACTIVE_TAB_BOTTOM))
-                    .rounded(ui::corner::CARD)
-                    .text_color(look.quiet)
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(hover_bg).text_color(look.text))
-            })
-            .tooltip(ui::tip("Overview", &self.holes))
-            .child(
-                ui::icon("layout-grid")
-                    .size(px(14.))
-                    .text_color(if overview_active {
-                        look.text
-                    } else {
-                        look.quiet
-                    }),
+        let overview_tab = ui::tab(
+            div()
+                .id("narrow-overview-tab")
+                .role(Role::Button)
+                .named("Overview"),
+            overview_active,
+            &look,
+        )
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .w(px(34.))
+        .when(overview_active, |tab| {
+            tab.h(px(ACTIVE_TAB_HEIGHT))
+                .pb(px(ACTIVE_TAB_BOTTOM))
+                .rounded_t(ui::corner::POPUP)
+                .bg(look.ink)
+                .child(render_tab_foot(FootSide::Left, look.ink))
+                .child(render_tab_foot(FootSide::Right, look.ink))
+        })
+        .when(!overview_active, |tab| {
+            tab.h(px(INACTIVE_TAB_HEIGHT))
+                .mb(px(INACTIVE_TAB_BOTTOM))
+                .rounded(ui::corner::CARD)
+        })
+        .tooltip(ui::tip("Overview", &self.holes))
+        .child(
+            ui::icon("layout-grid")
+                .size(px(14.))
+                .text_color(if overview_active {
+                    look.text
+                } else {
+                    look.quiet
+                }),
+        )
+        .when(overview_has_news, |tab| {
+            tab.child(
+                ui::dot(look.news)
+                    .size(px(6.))
+                    .absolute()
+                    .top(px(5.))
+                    .right(px(5.)),
             )
-            .when(overview_has_news, |tab| {
-                tab.child(
-                    ui::dot(look.news)
-                        .size(px(6.))
-                        .absolute()
-                        .top(px(5.))
-                        .right(px(5.)),
-                )
-            })
-            .on_click(cx.listener(|shell, _, window, cx| {
-                shell.select_overview(window, cx);
-            }))
-            .into_any_element();
+        })
+        .on_click(cx.listener(|shell, _, window, cx| {
+            shell.select_overview(window, cx);
+        }))
+        .into_any_element();
 
         let items: Vec<(bool, Tab, String)> = narrow
             .tabs
@@ -1019,7 +1011,6 @@ impl Shell {
                 )
                 .role(Role::Button)
                 .named(title.clone())
-                .occlude()
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     if select_is_split {
                         shell.select_split_tab(&select_key, window, cx);
@@ -1562,8 +1553,7 @@ impl Shell {
             cx,
         )
         .role(Role::Button)
-        .named(title)
-        .occlude()
+        .named(title.clone())
         .when(group_gap, |el| el.ml(px(6.)))
         .when(dimmed, |el| el.opacity(DIMMED_OPACITY))
         .child(
@@ -1665,8 +1655,7 @@ impl Shell {
             cx,
         )
         .role(Role::Button)
-        .named(title)
-        .occlude()
+        .named(title.clone())
         .when(dimmed, |el| el.opacity(DIMMED_OPACITY))
         .child(
             canvas(
@@ -1735,35 +1724,34 @@ impl Shell {
         let look = look(cx);
         let connected = !self.is_disconnected(cx);
         let label = format!("{count} more");
-        let ground = button_ground(&look);
-        div()
-            .id("more-tabs")
-            .role(Role::Button)
-            .named(label.clone())
-            .tab_index(0)
-            .occlude()
-            .relative()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(4.))
-            .h(px(INACTIVE_TAB_HEIGHT))
-            .mb(px(INACTIVE_TAB_BOTTOM))
-            .px(px(9.))
-            .rounded(ui::corner::CARD)
-            .text_size(ui::text::LABEL)
-            .text_color(look.quiet)
-            .cursor_pointer()
-            .hover(move |style| style.bg(ground).text_color(look.text))
-            .ring(look.focus)
-            .child(self.spots.record("more-tabs".into()))
-            .children(mark.map(|state| ui::mark(state, connected, &look, cx)))
-            .child(label)
-            .child(
-                ui::icon("chevron-down")
-                    .size(px(13.))
-                    .text_color(look.quiet),
-            )
+        ui::tab(
+            div()
+                .id("more-tabs")
+                .role(Role::Button)
+                .named(label.clone()),
+            false,
+            &look,
+        )
+        .tab_index(0)
+        .ring(look.focus)
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(4.))
+        .h(px(INACTIVE_TAB_HEIGHT))
+        .mb(px(INACTIVE_TAB_BOTTOM))
+        .px(px(9.))
+        .rounded(ui::corner::CARD)
+        .text_size(ui::text::LABEL)
+        .child(self.spots.record("more-tabs".into()))
+        .children(mark.map(|state| ui::mark(state, connected, &look, cx)))
+        .child(label)
+        .child(
+            ui::icon("chevron-down")
+                .size(px(13.))
+                .text_color(look.quiet),
+        )
     }
 
     fn render_more_tabs(
@@ -1870,11 +1858,7 @@ impl Shell {
         };
         let words = SharedString::from(status.words);
         let tip = words.clone();
-        let line = div()
-            .id("trouble")
-            .role(Role::Button)
-            .named(words.clone())
-            .tab_index(0)
+        let line = ui::selectable_row(div().id("trouble"), words.clone(), false, &look)
             .occlude()
             .flex()
             .flex_none()
@@ -1883,9 +1867,6 @@ impl Shell {
             .h(px(ICON_BUTTON))
             .px(px(8.))
             .rounded(ui::corner::CONTROL)
-            .cursor_pointer()
-            .hover(move |style| style.bg(button_ground(&look)))
-            .ring(look.focus)
             .when(compact, |button| button.tooltip(ui::tip(tip, &self.holes)))
             .child(
                 ui::icon(status.icon)

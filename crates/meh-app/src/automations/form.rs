@@ -1,8 +1,8 @@
 use crate::{
     app_state::AppState,
     theme::{look, mix},
-    ui::{self, Compact as _, Ring as _},
-    ui_inspector::{self, Named as _},
+    ui::{self, Compact as _},
+    ui_inspector,
 };
 use gpui_kit::{
     component::input::{InputEvent, InputState, Textarea, TextareaState},
@@ -399,11 +399,8 @@ impl AutomationForm {
     ) -> AnyElement {
         let look = look(cx);
         let is_open = self.open_picker == Some(picker);
-        div()
-            .id(id)
-            .role(Role::Button)
-            .named(format!("{label}: {value}"))
-            .tab_index(0)
+        ui::selectable_row(div().id(id), format!("{label}: {value}"), is_open, &look)
+            .text_color(look.text)
             .flex()
             .items_center()
             .justify_between()
@@ -411,10 +408,6 @@ impl AutomationForm {
             .min_h(px(34.))
             .px(px(12.))
             .py(px(6.))
-            .cursor_pointer()
-            .when(is_open, |row| row.bg(look.pick))
-            .hover(move |style| style.bg(look.hover))
-            .ring(look.focus)
             .child(
                 div()
                     .flex_none()
@@ -473,11 +466,8 @@ impl AutomationForm {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let look = look(cx);
-        div()
-            .id(id.into())
+        ui::selectable_row(div().id(id.into()), label.clone(), selected, &look)
             .role(Role::MenuItem)
-            .named(label.clone())
-            .tab_index(0)
             .flex()
             .items_center()
             .justify_between()
@@ -485,12 +475,7 @@ impl AutomationForm {
             .min_h(px(28.))
             .px(px(8.))
             .rounded(ui::corner::CONTROL)
-            .cursor_pointer()
             .text_size(ui::text::LABEL)
-            .text_color(if selected { look.text } else { look.quiet })
-            .when(selected, |row| row.bg(look.pick))
-            .hover(move |style| style.bg(look.hover))
-            .ring(look.focus)
             .child(div().min_w_0().truncate().child(label))
             .children(selected.then(|| ui::icon("check").size(px(13.)).text_color(look.text)))
             .on_click(cx.listener(move |form, _, window, cx| on_pick(form, window, cx)))

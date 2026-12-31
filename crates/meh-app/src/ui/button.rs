@@ -1,7 +1,7 @@
 use super::{Holes, Ring as _, corner, icon, text, tip, turning, width_of};
 use crate::{
     theme::{button_ground, button_pointed_at, look},
-    ui_inspector::Named as _,
+    ui_inspector::{Named as _, off},
 };
 use gpui_kit::*;
 use meh_client::theme::Colours;
@@ -74,6 +74,87 @@ pub fn button_with_icon(
         label,
         weight,
     )
+}
+
+pub fn button_with_lead(
+    id: impl Into<ElementId>,
+    lead: impl IntoElement,
+    name: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    weight: Weight,
+    cx: &App,
+) -> Stateful<Div> {
+    let lead = Some(lead.into_any_element());
+    button_led_by(lead, &look(cx), id, name, label, weight)
+}
+
+pub fn steady_button(
+    id: impl Into<ElementId>,
+    lead: Option<AnyElement>,
+    name: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    is_off: bool,
+    width: Pixels,
+    cx: &App,
+) -> Stateful<Div> {
+    let look = look(cx);
+    let is_working = lead.is_some();
+    match (is_off, is_working) {
+        (true, true) => disabled_button(id, lead, name, label, cx)
+            .text_color(look.quiet)
+            .opacity(1.),
+        (true, false) => disabled_button(id, lead, name, label, cx),
+        (false, _) => button_led_by(lead, &look, id, name, label, Weight::Plain),
+    }
+    .justify_center()
+    .w(width)
+}
+
+pub fn disabled_button(
+    id: impl Into<ElementId>,
+    lead: Option<AnyElement>,
+    name: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    cx: &App,
+) -> Stateful<Div> {
+    let look = look(cx);
+    div()
+        .id(id.into())
+        .role(Role::Button)
+        .named(name)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .h(px(28.))
+        .px(px(BUTTON_SIDES))
+        .rounded(corner::CONTROL)
+        .text_size(text::CONTROL)
+        .ring(look.focus)
+        .bg(button_ground(&look))
+        .cursor_default()
+        .text_color(look.text)
+        .opacity(0.5)
+        .children(off(true))
+        .children(lead)
+        .child(div().min_w_0().truncate().child(label.into()))
+}
+
+pub fn pressable_chip(
+    chip: Stateful<Div>,
+    name: impl Into<SharedString>,
+    is_main: bool,
+    look: &Colours<Rgba>,
+) -> Stateful<Div> {
+    chip.role(Role::Button)
+        .named(name)
+        .tab_index(0)
+        .cursor_pointer()
+        .ring(look.focus)
+        .hover(|style| match is_main {
+            true => style.opacity(0.9),
+            false => style.bg(look.raise_3),
+        })
 }
 
 fn button_led_by(

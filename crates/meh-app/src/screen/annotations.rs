@@ -107,14 +107,16 @@ impl Screen {
         let is_empty = field.read(cx).value().trim().is_empty();
         let tone = if is_empty { look.faint } else { look.ink };
         let icon = ui::icon("arrow-up").text_color(tone);
-        let send = ui::filled_icon_button(icon, "send-note", "Send note", is_empty, cx)
-            .children(ui_inspector::off(is_empty))
+        let readiness = match is_empty {
+            true => ui::Readiness::Off,
+            false => ui::Readiness::Ready,
+        };
+        let send = ui::filled_icon_button(icon, "send-note", "Send note", readiness, cx)
             .when(is_empty, |send| {
                 send.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             })
             .when(!is_empty, |send| {
-                send.cursor_pointer()
-                    .on_click(cx.listener(|screen, _, _, cx| screen.says_it(cx)))
+                send.on_click(cx.listener(|screen, _, _, cx| screen.says_it(cx)))
             });
         let words = ui::input(field)
             .aria_label("What should change?")

@@ -3,7 +3,7 @@ use crate::{
     icon_tiles, logos,
     overlays::{Kind, Line},
     theme::look,
-    ui::{self, Ring as _},
+    ui,
     ui_inspector::Named as _,
 };
 use gpui_kit::*;
@@ -271,12 +271,7 @@ impl Shell {
 
     fn lead(&self, part: Stateful<Div>, cx: &App) -> Stateful<Div> {
         let look = look(cx);
-        part.role(Role::Link)
-            .tab_index(0)
-            .occlude()
-            .cursor_pointer()
-            .hover(|style| style.text_color(look.text))
-            .ring(look.focus)
+        ui::text_link(part, &look).occlude()
     }
 }
 

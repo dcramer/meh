@@ -1,7 +1,7 @@
 use crate::{
     shell::Shell,
     theme::{MONO, look},
-    ui::{self, Lit as _, Ring as _, rows::CORNER},
+    ui::{self, rows::CORNER},
     ui_inspector::Named as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
@@ -124,22 +124,18 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let look = look(cx);
-        div()
-            .id(SharedString::from(format!("thread-of-{id}")))
-            .role(Role::Link)
-            .named(title.to_owned())
-            .tab_index(0)
-            .min_w_0()
-            .truncate()
-            .cursor_pointer()
-            .text_color(look.text)
-            .hover(Styled::underline)
-            .ring(look.focus)
-            .child(title.to_owned())
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                cx.stop_propagation();
-                shell.open_notification(thread, window, cx);
-            }))
+        ui::underlined_link(
+            div().id(SharedString::from(format!("thread-of-{id}"))),
+            title.to_owned(),
+            &look,
+        )
+        .min_w_0()
+        .truncate()
+        .child(title.to_owned())
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            cx.stop_propagation();
+            shell.open_notification(thread, window, cx);
+        }))
     }
 
     pub(super) fn render_security(
@@ -200,12 +196,10 @@ impl Shell {
                     .w(px(10.))
                     .child(ui::mark(line.state, false, &look, cx)),
             );
-        let row = div()
-            .id(SharedString::from(format!("security-{}", line.id)))
-            .named(line.aloud());
+        let row = div().id(SharedString::from(format!("security-{}", line.id)));
         let row = match line.takes_a_click() {
-            true => self.opens_security(row, line, cx),
-            false => row.role(Role::ListItem),
+            true => self.opens_security(row, line, false, cx),
+            false => row.role(Role::ListItem).named(line.aloud()),
         };
         row.flex()
             .items_center()
@@ -227,17 +221,14 @@ impl Shell {
         &self,
         row: Stateful<Div>,
         line: &Line,
+        is_chosen: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let look = look(cx);
         let line = line.clone();
-        row.role(Role::Button)
-            .tab_index(0)
-            .cursor_pointer()
-            .lit(None, look.raise_2)
-            .ring(look.focus)
-            .on_click(cx.listener(move |shell, _, window, cx| {
+        ui::highlighted_row(row, line.aloud(), is_chosen, &look(cx)).on_click(cx.listener(
+            move |shell, _, window, cx| {
                 shell.open_security(&line, window, cx);
-            }))
+            },
+        ))
     }
 }

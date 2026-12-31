@@ -5,7 +5,6 @@ use crate::{
     shell::Shell,
     theme::SLAB,
     ui::{self, Ring as _, Weight},
-    ui_inspector::Named as _,
 };
 use gpui_kit::*;
 
@@ -49,17 +48,14 @@ impl Shell {
             .text_color(sky.ink)
             .child(div().absolute().inset_0().child(face.clone()))
             .child(
-                div()
-                    .id("face")
+                ui::clickable(div().id("face"), swap)
                     .role(Role::Button)
-                    .named(swap)
                     .tab_index(1)
                     .absolute()
                     .left(center.x - ring_radius)
                     .top(center.y - ring_radius)
                     .size(ring_radius * 2.)
                     .rounded_full()
-                    .cursor_pointer()
                     .occlude()
                     .ring(sky.ink)
                     .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {

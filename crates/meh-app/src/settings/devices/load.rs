@@ -3,11 +3,10 @@ use crate::{
     shell::{At, Shell},
     theme::look,
     ui::{
-        self, Hangs as _, Ring as _, Weight,
+        self, Hangs as _, Weight,
         rows::{BETWEEN_ROWS, Row, group, needs_you, panel, section_of, section_with},
-        segments::{chosen_segment, segments},
+        segments::segments,
     },
-    ui_inspector::Named as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
@@ -215,15 +214,8 @@ impl Shell {
         } else {
             String::new()
         };
-        div()
-            .id(name)
-            .role(Role::RadioButton)
-            .aria_toggled(on.into())
-            .aria_selected(on)
-            .named(name)
+        ui::segments::segment_tile(name, name, on, cx)
             .aria_description(says.map(|says| says.whole).unwrap_or_default())
-            .tab_index(0)
-            .relative()
             .flex_1()
             .min_w_0()
             .flex()
@@ -231,13 +223,7 @@ impl Shell {
             .gap(px(6.))
             .px(px(11.))
             .py(px(9.))
-            .rounded(ui::corner::CONTROL)
-            .text_size(ui::text::CONTROL)
             .line_height(px(20.))
-            .cursor_pointer()
-            .when(on, |it| it.bg(chosen_segment(cx)))
-            .hover(|style| style.text_color(look.text))
-            .ring(look.focus)
             .child(
                 div()
                     .flex()

@@ -1,8 +1,5 @@
-use super::{Ring as _, corner, icon, text};
-use crate::{
-    theme::{AppTheme, MONO, look},
-    ui_inspector::Named as _,
-};
+use super::{corner, icon, pressable_row, text};
+use crate::theme::{AppTheme, MONO, look};
 use gpui_kit::*;
 use std::fmt::Display;
 
@@ -17,19 +14,6 @@ pub fn list_row(id: impl Into<ElementId>) -> Stateful<Div> {
         .rounded(corner::CONTROL)
         .text_size(text::CONTROL)
         .line_height(px(20.))
-}
-
-pub fn pressable_row(
-    row: Stateful<Div>,
-    name: impl Into<SharedString>,
-    look: &AppTheme,
-) -> Stateful<Div> {
-    row.role(Role::Button)
-        .named(name)
-        .tab_index(0)
-        .cursor_pointer()
-        .hover(|style| style.bg(look.raise_2))
-        .ring(look.focus)
 }
 
 pub fn list_row_button(

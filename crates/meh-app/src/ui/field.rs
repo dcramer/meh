@@ -1,8 +1,8 @@
-use super::{label, text};
+use super::{icon, label, text};
 use crate::{
     middle_click::MiddleClick as _,
     theme::{MONO, look},
-    ui_inspector,
+    ui_inspector::{self, Named as _},
 };
 use gpui_kit::component::{
     Sizable as _, Size,
@@ -95,4 +95,27 @@ pub fn field(name: &'static str, state: &Entity<InputState>, cx: &App) -> AnyEle
         .child(label(name, cx))
         .child(ui_inspector::field(name, input(state).aria_label(name)))
         .into_any_element()
+}
+
+pub fn field_chevron(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    is_open: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    div()
+        .id(id.into())
+        .role(Role::Button)
+        .named(name)
+        .aria_expanded(is_open)
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(22.))
+        .cursor_pointer()
+        .child(
+            icon("chevron-down")
+                .size(px(12.))
+                .text_color(look(cx).quiet),
+        )
 }

@@ -7,7 +7,7 @@ use crate::{
         self, Lit as _,
         rows::{Head, scrolls_by_page},
     },
-    ui_inspector::{self, Named as _},
+    ui_inspector,
 };
 use gpui_kit::{
     component::{
@@ -148,57 +148,58 @@ impl LicenseList {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let look = look(cx);
-        let head = div()
-            .id(("package", row))
-            .role(Role::Button)
-            .named(package.name.clone())
-            .flex()
-            .items_start()
-            .gap(px(8.))
-            .mx(px(-10.))
-            .px(px(10.))
-            .py(px(5.))
-            .rounded(ui::corner::CONTROL)
-            .cursor_pointer()
-            .lit(chosen.then_some(look.raise_3), look.raise_2)
-            .child(
-                ui::icon(if open {
-                    "chevron-down"
-                } else {
-                    "chevron-right"
-                })
-                .size(px(13.))
-                .mt(px(5.))
-                .flex_none()
-                .text_color(look.quiet),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_x(px(8.))
-                    .child(div().max_w_full().child(package.name.as_str()))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(ui::text::NOTE)
-                            .text_color(look.beside(chosen))
-                            .child(package.version.as_str()),
-                    )
-                    .child(
-                        div()
-                            .text_size(ui::text::CONTROL)
-                            .text_color(look.quiet)
-                            .child(package.license.as_str()),
-                    ),
-            )
-            .on_click(cx.listener(move |list, _, _, cx| {
-                list.chosen_row = None;
-                list.open_or_close(row, cx);
-            }));
+        let head = ui::fold_head_in_list(
+            div().id(("package", row)),
+            package.name.clone(),
+            open,
+            &look,
+        )
+        .flex()
+        .items_start()
+        .gap(px(8.))
+        .mx(px(-10.))
+        .px(px(10.))
+        .py(px(5.))
+        .rounded(ui::corner::CONTROL)
+        .lit(chosen.then_some(look.raise_3), look.raise_2)
+        .child(
+            ui::icon(if open {
+                "chevron-down"
+            } else {
+                "chevron-right"
+            })
+            .size(px(13.))
+            .mt(px(5.))
+            .flex_none()
+            .text_color(look.quiet),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_x(px(8.))
+                .child(div().max_w_full().child(package.name.as_str()))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(ui::text::NOTE)
+                        .text_color(look.beside(chosen))
+                        .child(package.version.as_str()),
+                )
+                .child(
+                    div()
+                        .text_size(ui::text::CONTROL)
+                        .text_color(look.quiet)
+                        .child(package.license.as_str()),
+                ),
+        )
+        .on_click(cx.listener(move |list, _, _, cx| {
+            list.chosen_row = None;
+            list.open_or_close(row, cx);
+        }));
         let body = open.then(|| {
             div()
                 .flex()

@@ -474,13 +474,14 @@ fn render_copy_field<H: ViewHost>(
     let copy_click = host.on_copy(value.to_owned());
     let weight = if primary { Weight::Main } else { Weight::Plain };
     let id = SharedString::from(format!("copy-field-copy-{key}"));
-    let copy_btn = ui::button_with_icon(id, "copy", "Copy", "Copy", weight, cx).map(|button| {
-        if has_value {
-            button.on_click(move |event, window, cx| copy_click(event, window, cx))
-        } else {
-            button.opacity(0.45).children(ui_inspector::off(true))
+    let copy_btn = match has_value {
+        true => ui::button_with_icon(id, "copy", "Copy", "Copy", weight, cx)
+            .on_click(move |event, window, cx| copy_click(event, window, cx)),
+        false => {
+            let lead = ui::icon("copy").size(px(14.)).text_color(look.quiet);
+            ui::disabled_button(id, Some(lead.into_any_element()), "Copy", "Copy", cx)
         }
-    });
+    };
 
     let open_btn = open.map(|url| {
         let open_click = host.on_open_link(url.to_owned());

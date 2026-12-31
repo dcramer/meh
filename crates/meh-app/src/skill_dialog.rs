@@ -2,9 +2,9 @@ use crate::{
     overlays::{Dialog, Overlay, Then, confirmation::Confirmation, confirmation_says},
     question,
     shell::Shell,
-    theme::{button_ground, button_pointed_at, faint_ground, look},
+    theme::{button_pointed_at, faint_ground, look},
     ui::{
-        self, Ring as _, Weight,
+        self, Weight,
         dialog::{self, DialogFrame, DialogSize, Header, scroll_bar},
     },
     ui_inspector::{self, Named as _},
@@ -583,10 +583,12 @@ impl Shell {
             .chain(file.notes.iter().copied());
         let says: Vec<_> = says.collect();
         let colour = if is_open { look.text } else { look.quiet };
+        let ground = match is_open {
+            true => button_pointed_at(&look),
+            false => faint_ground(&look),
+        };
         let row = div()
             .id(SharedString::from(format!("file-{}", file.path)))
-            .role(Role::Button)
-            .named(says.join(", "))
             .w_full()
             .h(px(30.))
             .px(px(10.))
@@ -595,11 +597,6 @@ impl Shell {
             .gap(px(8.))
             .rounded(ui::corner::CONTROL)
             .text_color(colour)
-            .bg(if is_open {
-                button_pointed_at(&look)
-            } else {
-                faint_ground(&look)
-            })
             .child(ui::icon(file.icon).size(px(14.)).text_color(colour))
             .child(div().flex_1().min_w_0().truncate().child(file.name))
             .children(since)
@@ -608,16 +605,15 @@ impl Shell {
             .tooltip(ui::tip(says.join("\n"), &self.holes));
         if file.is_gone {
             return row
+                .role(Role::Button)
+                .named(says.join(", "))
+                .bg(ground)
                 .opacity(0.5)
                 .children(ui_inspector::off(true))
                 .into_any_element();
         }
-        row.tab_index(0)
-            .cursor_pointer()
-            .ring(look.focus)
-            .when(!is_open, |row| {
-                row.hover(|style| style.bg(button_ground(&look)))
-            })
+        ui::selectable_row(row, says.join(", "), is_open, &look)
+            .bg(ground)
             .on_click(cx.listener(move |shell, _, window, cx| {
                 shell.open_skill_file(&file.path, window, cx);
             }))

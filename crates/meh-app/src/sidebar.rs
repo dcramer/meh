@@ -8,7 +8,7 @@ use crate::{
     pane_resize::ResizeEdge,
     shell::{At, Shell},
     theme::look,
-    ui::{self, Lit as _, Ring as _, rows::needs_you},
+    ui::{self, Lit as _, rows::needs_you},
     ui_inspector::Named as _,
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -143,20 +143,13 @@ impl Shell {
             Page::ALL.into_iter().map(|page| {
                 let on = self.at.page() == Some(page) && !self.shows_trouble;
                 let waits = self.has_something_waiting(page, cx);
-                div()
-                    .id(page.name())
+                ui::selectable_row(div().id(page.name()), page.name(), on, &look)
                     .role(Role::Link)
-                    .named(page.name())
-                    .tab_index(0)
                     .flex()
                     .items_center()
                     .h(px(32.))
                     .px(px(11.))
                     .rounded(ui::corner::CONTROL)
-                    .cursor_pointer()
-                    .text_color(if on { look.text } else { look.quiet })
-                    .lit(on.then_some(look.pick), look.hover)
-                    .ring(look.focus)
                     .child(div().flex_1().child(page.name()))
                     .children(waits.then(|| needs_you(cx)))
                     .on_click(cx.listener(move |shell, _, window, cx| {
@@ -319,11 +312,8 @@ impl Shell {
             &self.over,
             Some(Overlay::List(list)) if matches!(list.kind, Kind::Menu { of: Some(NEW_MENU), .. })
         );
-        let main = div()
-            .id("new")
+        let main = ui::text_link(div().id("new").named("New thread"), &look)
             .role(Role::Button)
-            .named("New thread")
-            .tab_index(0)
             .flex()
             .items_center()
             .gap(px(9.))
@@ -332,10 +322,7 @@ impl Shell {
             .pr(px(5.))
             .min_w_0()
             .rounded_l(ui::corner::CONTROL)
-            .cursor_pointer()
             .text_color(if new { look.text } else { look.quiet })
-            .hover(|style| style.text_color(look.text))
-            .ring(look.focus)
             .child(
                 div()
                     .flex()
@@ -351,11 +338,7 @@ impl Shell {
             )
             .child(div().min_w_0().truncate().child("New thread"))
             .on_click(cx.listener(|shell, _, window, cx| shell.new_thread(window, cx)));
-        let caret = div()
-            .id(NEW_MENU)
-            .role(Role::Button)
-            .named("New…")
-            .tab_index(0)
+        let caret = ui::selectable_row(div().id(NEW_MENU), "New…", menu_open, &look)
             .flex()
             .items_center()
             .justify_center()
@@ -364,13 +347,6 @@ impl Shell {
             .h(px(26.))
             .mr(px(2.))
             .rounded(ui::corner::CONTROL)
-            .cursor_pointer()
-            .text_color(if menu_open { look.text } else { look.faint })
-            .when(menu_open, |el| el.bg(look.pick))
-            .when(!menu_open, |el| {
-                el.hover(move |style| style.bg(look.hover).text_color(look.text))
-            })
-            .ring(look.focus)
             .tooltip(ui::tip("New…", &self.holes))
             .child(
                 ui::icon("chevron-down")
@@ -475,24 +451,17 @@ impl Shell {
                     .into_any_element()
             })
             .into_any_element();
-        div()
-            .id("automations-rail")
+        ui::selectable_row(div().id("automations-rail"), "Automations", on, &look)
             .role(Role::Link)
-            .named("Automations")
-            .tab_index(0)
             .flex()
             .items_center()
             .gap(px(9.))
             .h(LINE)
             .px(AROUND_WORDS)
             .rounded(ui::corner::CONTROL)
-            .cursor_pointer()
-            .text_color(if on { look.text } else { look.quiet })
             .when(unreviewed > 0 || attention, |row| {
                 row.font_weight(FontWeight::SEMIBOLD).text_color(look.text)
             })
-            .lit(on.then_some(look.pick), look.hover)
-            .ring(look.focus)
             .child(lead)
             .child(div().flex_1().min_w_0().truncate().child("Automations"))
             .children(count_badge)
@@ -591,48 +560,47 @@ impl Shell {
             look.failed
         };
         let words = SharedString::from(status.words);
-        let line = div()
-            .id("trouble")
-            .role(Role::Button)
-            .named(words.clone())
-            .tab_index(0)
-            .flex()
-            .items_center()
-            .gap(px(9.))
-            .h(LINE)
-            .px(AROUND_WORDS)
-            .rounded(ui::corner::CONTROL)
-            .cursor_pointer()
-            .lit(self.shows_trouble.then_some(look.pick), look.hover)
-            .ring(look.focus)
-            .child(
+        let line = ui::selectable_row(
+            div().id("trouble"),
+            words.clone(),
+            self.shows_trouble,
+            &look,
+        )
+        .text_color(look.text)
+        .flex()
+        .items_center()
+        .gap(px(9.))
+        .h(LINE)
+        .px(AROUND_WORDS)
+        .rounded(ui::corner::CONTROL)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .flex_none()
+                .size(ICON_TILE)
+                .child(ui::icon(status.icon).text_color(icon_color)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_color(look.text)
+                .child(words),
+        )
+        .when(!right.is_empty(), |it| {
+            it.child(
                 div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
                     .flex_none()
-                    .size(ICON_TILE)
-                    .child(ui::icon(status.icon).text_color(icon_color)),
+                    .text_size(ui::text::NOTE)
+                    .text_color(look.faint)
+                    .font_features(ui::even_digits())
+                    .child(right),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(look.text)
-                    .child(words),
-            )
-            .when(!right.is_empty(), |it| {
-                it.child(
-                    div()
-                        .flex_none()
-                        .text_size(ui::text::NOTE)
-                        .text_color(look.faint)
-                        .font_features(ui::even_digits())
-                        .child(right),
-                )
-            })
-            .on_click(cx.listener(|shell, _, window, cx| shell.show_trouble(window, cx)));
+        })
+        .on_click(cx.listener(|shell, _, window, cx| shell.show_trouble(window, cx)));
         Some(div().px(px(8.)).pt(px(6.)).child(line).into_any_element())
     }
 
@@ -736,24 +704,16 @@ impl Shell {
             })
             .child(chevron_el);
         div().child(
-            div()
-                .id(row_id)
+            ui::quiet_row(div().id(row_id), accessible_name, &look)
                 .group(group_name)
-                .role(Role::Button)
-                .named(accessible_name)
-                .tab_index(0)
                 .flex()
                 .items_center()
                 .gap(px(5.))
                 .h(DISCLOSURE)
                 .px(AROUND_WORDS)
                 .rounded(ui::corner::CONTROL)
-                .cursor_pointer()
                 .text_size(ui::text::NOTE)
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(look.faint)
-                .hover(|style| style.bg(look.hover).text_color(look.quiet))
-                .ring(look.focus)
                 .child(div().min_w_0().truncate().child(section.name.clone()))
                 .child(chevron_wrap)
                 .children(hidden_mark)
@@ -953,101 +913,100 @@ impl Shell {
                     .child(asks)
             });
         let is_two_line = asks_line.is_some();
-        let line = div()
-            .id(id.clone())
-            .role(Role::Link)
-            .named(format!("{}{within}{state}", row.title))
-            .tab_index(0)
-            .group(group.clone())
-            .relative()
-            .flex()
-            .when(is_two_line, |it| it.items_start().pt(px(5.)))
-            .when(!is_two_line, |it| it.items_center())
-            .gap(px(9.))
-            .h(if is_two_line { NEEDS_YOU_ROW } else { ROW })
-            .px(AROUND_WORDS)
-            .rounded(ui::corner::CONTROL)
-            .cursor_pointer()
-            .text_size(ui::text::CONTROL)
-            .text_color(if row_lit || is_for_you {
-                look.text
+        let line = ui::selectable_row(
+            div().id(id.clone()),
+            format!("{}{within}{state}", row.title),
+            row_lit,
+            &look,
+        )
+        .role(Role::Link)
+        .group(group.clone())
+        .relative()
+        .flex()
+        .when(is_two_line, |it| it.items_start().pt(px(5.)))
+        .when(!is_two_line, |it| it.items_center())
+        .gap(px(9.))
+        .h(if is_two_line { NEEDS_YOU_ROW } else { ROW })
+        .px(AROUND_WORDS)
+        .rounded(ui::corner::CONTROL)
+        .text_size(ui::text::CONTROL)
+        .text_color(if row_lit || is_for_you {
+            look.text
+        } else {
+            look.thread
+        })
+        .when(is_for_you, |line| line.font_weight(FontWeight::SEMIBOLD))
+        .when(has_menu && !row_lit, |line| line.bg(look.hover))
+        .child(self.spots.record(id.clone().into()))
+        .child(tile)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .relative()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .h(TITLE)
+                        .child(at_rest(
+                            div().flex_1().min_w_0().truncate().child(title.clone()),
+                        ))
+                        .children(trailing.map(at_rest))
+                        .child(pointed_at(
+                            div()
+                                .flex()
+                                .items_center()
+                                .min_w_0()
+                                .absolute()
+                                .left_0()
+                                .right(MORE)
+                                .h(TITLE)
+                                .child(div().min_w_0().truncate().child(title.clone())),
+                        ))
+                        .child(pointed_at(
+                            div()
+                                .absolute()
+                                .right(px(-3.))
+                                .top((TITLE - MORE) / 2.)
+                                .child(more),
+                        )),
+                )
+                .children(asks_line),
+        )
+        .children(space_toggle)
+        .on_key_down(cx.listener(move |shell, event: &KeyDownEvent, window, cx| {
+            let pressed = &event.keystroke;
+            if pressed.key == "menu" || (pressed.key == "f10" && pressed.modifiers.shift) {
+                cx.stop_propagation();
+                let at = shell.spots.menu(id.clone());
+                shell.show_thread_menu(thread, at, window, cx);
+                shell.menu_is_of(thread);
+            }
+        }))
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            if selected {
+                shell.go_to_conversation(thread, window, cx);
             } else {
-                look.thread
+                shell.go(At::Thread(thread), window, cx);
+            }
+        }))
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
+                window.prevent_default();
+                shell.show_thread_menu(thread, event.position, window, cx);
+                shell.menu_is_of(thread);
+            }),
+        )
+        .when(!is_a_space, |line| {
+            line.on_drag(Dragged { thread, title }, |dragged, _, _, cx| {
+                cx.new(|_| dragged.clone())
             })
-            .when(is_for_you, |line| line.font_weight(FontWeight::SEMIBOLD))
-            .lit(row_lit.then_some(look.pick), look.hover)
-            .when(has_menu && !row_lit, |line| line.bg(look.hover))
-            .ring(look.focus)
-            .child(self.spots.record(id.clone().into()))
-            .child(tile)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .relative()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .h(TITLE)
-                            .child(at_rest(
-                                div().flex_1().min_w_0().truncate().child(title.clone()),
-                            ))
-                            .children(trailing.map(at_rest))
-                            .child(pointed_at(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .min_w_0()
-                                    .absolute()
-                                    .left_0()
-                                    .right(MORE)
-                                    .h(TITLE)
-                                    .child(div().min_w_0().truncate().child(title.clone())),
-                            ))
-                            .child(pointed_at(
-                                div()
-                                    .absolute()
-                                    .right(px(-3.))
-                                    .top((TITLE - MORE) / 2.)
-                                    .child(more),
-                            )),
-                    )
-                    .children(asks_line),
-            )
-            .children(space_toggle)
-            .on_key_down(cx.listener(move |shell, event: &KeyDownEvent, window, cx| {
-                let pressed = &event.keystroke;
-                if pressed.key == "menu" || (pressed.key == "f10" && pressed.modifiers.shift) {
-                    cx.stop_propagation();
-                    let at = shell.spots.menu(id.clone());
-                    shell.show_thread_menu(thread, at, window, cx);
-                    shell.menu_is_of(thread);
-                }
-            }))
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                if selected {
-                    shell.go_to_conversation(thread, window, cx);
-                } else {
-                    shell.go(At::Thread(thread), window, cx);
-                }
-            }))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
-                    window.prevent_default();
-                    shell.show_thread_menu(thread, event.position, window, cx);
-                    shell.menu_is_of(thread);
-                }),
-            )
-            .when(!is_a_space, |line| {
-                line.on_drag(Dragged { thread, title }, |dragged, _, _, cx| {
-                    cx.new(|_| dragged.clone())
-                })
-            });
+        });
         let artifact_sublist = artifacts_expanded.then(|| {
             self.render_thread_artifacts_sublist(
                 thread,
@@ -1102,7 +1061,6 @@ impl Shell {
     ) -> Div {
         let look = look(cx);
         let extra = total_artifacts.saturating_sub(artifacts.len());
-        let split_hover = crate::theme::mix(look.hover, look.pick, 0.45);
         div()
             .ml(px(17.))
             .pl(px(10.))
@@ -1138,122 +1096,106 @@ impl Shell {
                         );
                     }));
                 let drag = self.make_artifact_drag(art_id, window, cx);
-                div()
-                    .id(spot_id.clone())
-                    .role(Role::Link)
-                    .named(art_name.clone())
-                    .tab_index(0)
-                    .group(group.clone())
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .gap(px(7.))
-                    .h(px(26.))
-                    .px(px(6.))
-                    .rounded(ui::corner::CONTROL)
-                    .cursor_pointer()
-                    .text_size(ui::text::NOTE)
-                    .text_color(if is_lit { look.text } else { look.quiet })
-                    .map(|row| match highlight {
-                        SidebarArtifactHighlight::Main => row.bg(look.pick),
-                        SidebarArtifactHighlight::Split => {
-                            row.bg(look.hover).hover(move |style| style.bg(split_hover))
-                        }
-                        SidebarArtifactHighlight::None => {
-                            row.hover(move |style| style.bg(look.hover))
-                        }
-                    })
-                    .ring(look.focus)
-                    .on_key_down(cx.listener(move |shell, event: &KeyDownEvent, window, cx| {
-                        let pressed = &event.keystroke;
-                        if pressed.key == "menu"
-                            || (pressed.key == "f10" && pressed.modifiers.shift)
-                        {
-                            cx.stop_propagation();
-                            let at = shell.spots.menu(key_spot.clone());
-                            shell.show_artifact_menu(
-                                art_id,
-                                crate::panel::artifact_menu::ArtifactMenuPlace::SidebarSpace {
-                                    thread,
-                                },
-                                at,
-                                window,
-                                cx,
-                            );
-                        }
-                    }))
-                    .child(self.spots.record(spot_id.into()))
-                    .child(
-                        ui::icon(icon_name)
-                            .size(px(13.))
-                            .flex_none()
-                            .text_color(if is_lit { look.text } else { look.quiet }),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .items_center()
-                            .gap(px(5.))
-                            .child(div().flex_1().min_w_0().truncate().child(art_name))
-                            .when(art.has_errors, |el| {
-                                el.child(ui::dot(look.failed).size(px(5.5)).flex_none())
-                            })
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .invisible()
-                                    .group_hover(group, |s| s.visible())
-                                    .child(more),
-                            ),
-                    )
-                    .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
-                        let in_tab = event.modifiers().secondary(cx) || event.modifiers().control;
-                        shell.open_sidebar_artifact(thread, art_id, in_tab, window, cx);
-                    }))
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
-                            window.prevent_default();
-                            shell.show_artifact_menu(
-                                art_id,
-                                crate::panel::artifact_menu::ArtifactMenuPlace::SidebarSpace {
-                                    thread,
-                                },
-                                event.position,
-                                window,
-                                cx,
-                            );
-                        }),
-                    )
-                    .when_some(drag, |el, drag| {
-                        el.on_drag(drag, self.tab_drag_constructor(cx))
-                    })
+                ui::selectable_row(
+                    div().id(spot_id.clone()),
+                    art_name.clone(),
+                    highlight == SidebarArtifactHighlight::Main,
+                    &look,
+                )
+                .role(Role::Link)
+                .when(highlight == SidebarArtifactHighlight::Split, |row| {
+                    row.bg(look.hover)
+                })
+                .group(group.clone())
+                .relative()
+                .flex()
+                .items_center()
+                .gap(px(7.))
+                .h(px(26.))
+                .px(px(6.))
+                .rounded(ui::corner::CONTROL)
+                .text_size(ui::text::NOTE)
+                .text_color(if is_lit { look.text } else { look.quiet })
+                .on_key_down(cx.listener(move |shell, event: &KeyDownEvent, window, cx| {
+                    let pressed = &event.keystroke;
+                    if pressed.key == "menu" || (pressed.key == "f10" && pressed.modifiers.shift) {
+                        cx.stop_propagation();
+                        let at = shell.spots.menu(key_spot.clone());
+                        shell.show_artifact_menu(
+                            art_id,
+                            crate::panel::artifact_menu::ArtifactMenuPlace::SidebarSpace { thread },
+                            at,
+                            window,
+                            cx,
+                        );
+                    }
+                }))
+                .child(self.spots.record(spot_id.into()))
+                .child(
+                    ui::icon(icon_name)
+                        .size(px(13.))
+                        .flex_none()
+                        .text_color(if is_lit { look.text } else { look.quiet }),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .child(div().flex_1().min_w_0().truncate().child(art_name))
+                        .when(art.has_errors, |el| {
+                            el.child(ui::dot(look.failed).size(px(5.5)).flex_none())
+                        })
+                        .child(
+                            div()
+                                .flex_none()
+                                .invisible()
+                                .group_hover(group, |s| s.visible())
+                                .child(more),
+                        ),
+                )
+                .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
+                    let in_tab = event.modifiers().secondary(cx) || event.modifiers().control;
+                    shell.open_sidebar_artifact(thread, art_id, in_tab, window, cx);
+                }))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
+                        window.prevent_default();
+                        shell.show_artifact_menu(
+                            art_id,
+                            crate::panel::artifact_menu::ArtifactMenuPlace::SidebarSpace { thread },
+                            event.position,
+                            window,
+                            cx,
+                        );
+                    }),
+                )
+                .when_some(drag, |el, drag| {
+                    el.on_drag(drag, self.tab_drag_constructor(cx))
+                })
             }))
             .when(extra > 0, |col| {
                 let label = format!("{extra} more…");
                 col.child(
-                    div()
-                        .id(SharedString::from(format!("thread-art-more-link-{thread}")))
-                        .role(Role::Button)
-                        .named(label.clone())
-                        .tab_index(0)
-                        .flex()
-                        .items_center()
-                        .h(px(24.))
-                        .px(px(6.))
-                        .rounded(ui::corner::CONTROL)
-                        .cursor_pointer()
-                        .text_size(ui::text::NOTE)
-                        .text_color(look.faint)
-                        .hover(move |s| s.bg(look.hover).text_color(look.text))
-                        .ring(look.focus)
-                        .on_click(cx.listener(move |shell, _, window, cx| {
-                            shell.go_to_conversation(thread, window, cx);
-                            shell.open_overview(window, cx);
-                        }))
-                        .child(label),
+                    ui::quiet_row(
+                        div().id(SharedString::from(format!("thread-art-more-link-{thread}"))),
+                        label.clone(),
+                        &look,
+                    )
+                    .flex()
+                    .items_center()
+                    .h(px(24.))
+                    .px(px(6.))
+                    .rounded(ui::corner::CONTROL)
+                    .text_size(ui::text::NOTE)
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        shell.go_to_conversation(thread, window, cx);
+                        shell.open_overview(window, cx);
+                    }))
+                    .child(label),
                 )
             })
     }
@@ -1656,22 +1598,14 @@ fn line_with_unread(
     let hover = (!on)
         .then(|| group.clone().map(|group| (group, look.hover)))
         .flatten();
-    div()
-        .id(id)
+    ui::selectable_row(div().id(id), title.clone(), on, &look)
         .when_some(group, |line, group| line.group(group))
-        .role(Role::Button)
-        .named(title.clone())
-        .tab_index(0)
         .flex()
         .items_center()
         .gap(px(9.))
         .h(LINE)
         .px(AROUND_WORDS)
         .rounded(ui::corner::CONTROL)
-        .cursor_pointer()
-        .text_color(if on { look.text } else { look.quiet })
-        .lit(on.then_some(look.pick), look.hover)
-        .ring(look.focus)
         .child(
             div()
                 .flex()

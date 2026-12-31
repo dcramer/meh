@@ -1529,20 +1529,23 @@ impl PanelView {
                             ),
                     )
                     .child(div().flex_1())
-                    .child(code::tool_pill(
-                        SharedString::from(format!("wrap-{key}")),
-                        "Wrap",
-                        "Wrap",
-                        *is_wrapped,
-                        &look,
-                        move |_, _, cx| {
+                    .child(
+                        ui::choice_on(
+                            &look,
+                            SharedString::from(format!("wrap-{key}")),
+                            "Wrap",
+                            "Wrap",
+                            *is_wrapped,
+                        )
+                        .compact()
+                        .on_click(move |_, _, cx| {
                             wrap_entity.update(cx, |this, cx| {
                                 this.diff_nowrap = !this.diff_nowrap;
                                 this.diff_list.on_wrap_toggled();
                                 cx.notify();
                             });
-                        },
-                    ))
+                        }),
+                    )
                     .when(all_opens.len() > 1, |bar| {
                         let label = if all_open {
                             "Collapse all"
@@ -1551,13 +1554,16 @@ impl PanelView {
                         };
                         let targets = all_opens.clone();
                         let toggle_entity = entity.clone();
-                        bar.child(code::tool_pill(
-                            SharedString::from(format!("toggle-all-{key}")),
-                            label,
-                            label,
-                            false,
-                            &look,
-                            move |_, _, cx| {
+                        bar.child(
+                            ui::choice_on(
+                                &look,
+                                SharedString::from(format!("toggle-all-{key}")),
+                                label,
+                                label,
+                                false,
+                            )
+                            .compact()
+                            .on_click(move |_, _, cx| {
                                 toggle_entity.update(cx, |this, cx| {
                                     this.diff_list.clear_pending_scroll();
                                     if all_open {
@@ -1575,8 +1581,8 @@ impl PanelView {
                                     this.follow_unfolded(cx);
                                     cx.notify();
                                 });
-                            },
-                        ))
+                            }),
+                        )
                     });
                 div()
                     .w_full()

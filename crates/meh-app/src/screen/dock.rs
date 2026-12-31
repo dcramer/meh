@@ -1,5 +1,5 @@
 use super::{Did, Holds, Screen, paint::tones};
-use crate::{theme::look, ui, ui_inspector::Named as _};
+use crate::{theme::look, ui};
 use gpui_kit::*;
 use meh_link::api::Input;
 use meh_screens::{
@@ -109,13 +109,10 @@ impl Screen {
             let (clear, solid) = (transparent_black(), BorderStyle::Solid);
             window.paint_quad(quad(seen, px(3.), clear, px(1.5), tones.light, solid));
         };
-        let map = div()
-            .id("screen-map")
-            .named("Map")
+        let map = ui::clickable(div().id("screen-map"), "Map")
             .flex_none()
             .w(map.width)
             .h(map.height)
-            .cursor_pointer()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|screen, event: &MouseDownEvent, _, cx| {
