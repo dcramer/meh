@@ -2021,7 +2021,7 @@ impl ArtifactCardView {
                             .child(div().size(px(5.)).rounded(px(999.)).bg(rgb(colours.ring.0)))
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui::text::NOTE)
                                     .text_color(rgb(colours.quiet.0))
                                     .child("Updating"),
                             ),
@@ -2234,7 +2234,7 @@ impl ArtifactCardView {
                         .child(
                             div()
                                 .font_family(MONO)
-                                .text_size(px(11.))
+                                .text_size(ui::text::FINE)
                                 .text_color(rgb(colours.text.0))
                                 .child(d.message.clone()),
                         )
@@ -2242,7 +2242,7 @@ impl ArtifactCardView {
                             el.child(
                                 div()
                                     .font_family(MONO)
-                                    .text_size(px(10.5))
+                                    .text_size(ui::text::FINE)
                                     .text_color(rgb(colours.quiet.0))
                                     .child(loc),
                             )
@@ -2492,7 +2492,7 @@ impl ArtifactCardView {
                                                 .py(px(1.))
                                                 .rounded(px(999.))
                                                 .bg(rgb(colours.raise_2.0))
-                                                .text_size(px(10.5))
+                                                .text_size(ui::text::NOTE)
                                                 .text_color(rgb(colours.quiet.0))
                                                 .child("Current"),
                                         )
@@ -2504,7 +2504,7 @@ impl ArtifactCardView {
                                                 .py(px(1.))
                                                 .rounded(px(999.))
                                                 .bg(rgb(colours.raise_2.0))
-                                                .text_size(px(10.5))
+                                                .text_size(ui::text::NOTE)
                                                 .text_color(rgb(colours.text.0))
                                                 .child("Previewing"),
                                         )
@@ -2523,7 +2523,7 @@ impl ArtifactCardView {
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui::text::NOTE)
                                     .text_color(rgb(colours.quiet.0))
                                     .child(meta.join(" · ")),
                             ),
@@ -2721,7 +2721,7 @@ impl ArtifactCardView {
                         .id(("artifact-source-tab", idx))
                         .px(px(8.))
                         .py(px(3.))
-                        .rounded(px(5.))
+                        .rounded(ui::corner::CONTROL)
                         .cursor_pointer()
                         .when(selected, |el| el.bg(rgb(colours.raise_2.0)))
                         .text_size(ui::text::NOTE)

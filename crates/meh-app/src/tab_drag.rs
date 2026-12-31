@@ -190,7 +190,7 @@ impl Render for DragGhost {
             .h(px(32.))
             .px(px(12.))
             .max_w(px(220.))
-            .rounded(px(9.))
+            .rounded(ui::corner::CARD)
             .bg(look.raise_3)
             .text_color(look.text)
             .font_family(crate::theme::SANS)

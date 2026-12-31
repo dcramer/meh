@@ -647,11 +647,11 @@ struct ArtifactPage: View {
                         ForEach(diags) { diag in
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(diag.message)
-                                    .font(.system(size: 11, design: .monospaced))
+                                    .font(.system(size: Size.fine, design: .monospaced))
                                     .foregroundStyle(look.text)
                                 if let src = diag.source, !src.isEmpty {
                                     Text(diag.line.map { "\(src):\($0)" } ?? src)
-                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .font(.system(size: Size.fine, design: .monospaced))
                                         .foregroundStyle(look.quiet)
                                 }
                             }
@@ -803,7 +803,7 @@ struct ArtifactPage: View {
                     }
                     ScrollView {
                         Text(current?.content ?? "No source files loaded.")
-                            .font(.system(size: 12, design: .monospaced))
+                            .font(.system(size: Size.note, design: .monospaced))
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(14)
                             .textSelection(.enabled)

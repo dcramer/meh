@@ -1414,7 +1414,7 @@ pub fn tag(word: impl Into<SharedString>, own: bool, cx: &App) -> Div {
         .gap(px(3.))
         .h(px(20.))
         .px(px(TAG_SIDES))
-        .rounded(px(5.))
+        .rounded(corner::SMALL)
         .bg(if own { look.raise_3 } else { look.raise_2 })
         .text_color(if own { look.text } else { look.quiet })
         .text_size(text::NOTE)
@@ -1444,7 +1444,7 @@ pub fn add_tag(id: impl Into<ElementId>, name: impl Into<SharedString>, cx: &App
     button_named(id, name, "Add", Weight::Quiet, cx)
         .h(px(20.))
         .px(px(7.))
-        .rounded(px(5.))
+        .rounded(corner::SMALL)
         .text_size(text::NOTE)
         .text_color(look(cx).faint)
 }

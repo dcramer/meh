@@ -13,7 +13,7 @@ use meh_link::api::permissions::{
 const COLUMN: Pixels = px(220.);
 const LINES_OF_TITLE: usize = 3;
 const WIDEST_TITLE: f32 = 600.;
-const TITLE: Pixels = px(16.);
+const TITLE: Pixels = ui::text::DIALOG_TITLE;
 
 pub fn caution_banner(words: &str, tone: BadgeTone, cx: &App) -> Div {
     let look = look(cx);
@@ -30,7 +30,7 @@ pub fn caution_banner(words: &str, tone: BadgeTone, cx: &App) -> Div {
         .py(px(8.))
         .rounded(ui::corner::CARD)
         .bg(look.ink.blend(accent.opacity(0.11)))
-        .text_size(px(12.5))
+        .text_size(ui::text::NOTE)
         .line_height(px(18.))
         .text_color(look.text)
         .child(
@@ -189,7 +189,7 @@ pub fn inset_card(all: &[Line], runs: Option<&str>, cx: &App) -> Div {
         .flex()
         .flex_col()
         .flex_none()
-        .rounded(px(9.))
+        .rounded(ui::corner::CARD)
         .bg(look.ink)
         .overflow_hidden()
         .children(

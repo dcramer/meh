@@ -2590,7 +2590,7 @@ impl Shell {
                     .w_full()
                     .max_w(px(340.))
                     .bg(look.raise)
-                    .rounded(px(14.))
+                    .rounded(ui::corner::FRAME)
                     .px(px(16.))
                     .py(px(6.))
                     .flex()

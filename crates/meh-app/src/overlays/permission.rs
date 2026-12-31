@@ -700,7 +700,7 @@ impl Shell {
                         .gap(px(10.))
                         .px(px(12.))
                         .py(px(10.))
-                        .rounded(px(9.))
+                        .rounded(ui::corner::CARD)
                         .bg(look.ink)
                         .child(ui::spinner(&look))
                         .child(

@@ -379,7 +379,7 @@ impl AutomationForm {
                 .bg(look.raise_2)
                 .child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui::text::NOTE)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(look.quiet)
                         .child("Why this needs approval"),

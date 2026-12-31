@@ -666,7 +666,12 @@ impl AutomationDetailView {
                             .flex()
                             .items_center()
                             .gap(px(4.))
-                            .child(div().text_size(px(11.)).text_color(look.quiet).child(when))
+                            .child(
+                                div()
+                                    .text_size(ui::text::NOTE)
+                                    .text_color(look.quiet)
+                                    .child(when),
+                            )
                             .when(thread_id.is_some(), |el| {
                                 el.child(
                                     ui::icon("chevron-right")

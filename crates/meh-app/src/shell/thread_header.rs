@@ -262,7 +262,7 @@ fn part(id: &'static str, icon: impl IntoElement, name: String, aloud: String) -
         .overflow_hidden()
         .gap(px(5.))
         .px(px(AROUND))
-        .rounded(px(5.))
+        .rounded(ui::corner::CONTROL)
         .child(icon)
         .child(div().min_w_0().truncate().child(name))
 }

@@ -711,7 +711,7 @@ impl Shell {
                         .gap(px(2.))
                         .px(px(8.))
                         .py(px(6.))
-                        .rounded(px(7.))
+                        .rounded(ui::corner::CONTROL)
                         .cursor_pointer()
                         .hover(move |s| s.bg(look.hover))
                         .ring(look.focus)
@@ -734,7 +734,7 @@ impl Shell {
                         .child(
                             div()
                                 .pl(px(14.))
-                                .text_size(px(11.))
+                                .text_size(ui::text::NOTE)
                                 .text_color(if attention { look.failed } else { look.quiet })
                                 .truncate()
                                 .child(sub),
@@ -781,7 +781,7 @@ impl Shell {
                     .px(px(7.))
                     .rounded(ui::corner::CONTROL)
                     .bg(button_ground(&look))
-                    .text_size(px(12.5))
+                    .text_size(ui::text::NOTE)
                     .cursor_pointer()
                     .hover(move |style| style.bg(button_pointed_at(&look)))
                     .ring(look.focus)
@@ -803,7 +803,7 @@ impl Shell {
                 .py(px(8.))
                 .child(
                     div()
-                        .text_size(px(11.5))
+                        .text_size(ui::text::NOTE)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(look.faint)
                         .mr(px(2.))
@@ -1041,7 +1041,7 @@ impl Shell {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_size(px(11.5))
+                                    .text_size(ui::text::NOTE)
                                     .text_color(look.quiet)
                                     .child(subtitle),
                             ),
@@ -1117,9 +1117,9 @@ impl Shell {
                 .my(px(-3.))
                 .px(px(6.))
                 .mr(px(-6.))
-                .rounded(px(5.))
+                .rounded(ui::corner::CONTROL)
                 .cursor_pointer()
-                .text_size(px(11.5))
+                .text_size(ui::text::NOTE)
                 .line_height(px(16.))
                 .text_color(look.quiet)
                 .hover(move |s| s.bg(look.raise_2).text_color(look.text))
@@ -1454,7 +1454,7 @@ pub(super) fn section_header(
         .h(px(16.))
         .child(
             div()
-                .text_size(px(11.5))
+                .text_size(ui::text::NOTE)
                 .line_height(px(16.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(look.quiet)
@@ -1462,7 +1462,7 @@ pub(super) fn section_header(
         )
         .children(count.map(|count| {
             div()
-                .text_size(px(11.5))
+                .text_size(ui::text::NOTE)
                 .line_height(px(16.))
                 .text_color(look.faint)
                 .font_features(ui::even_digits())
@@ -1493,7 +1493,7 @@ pub(super) fn section_action(
         .pl(px(6.))
         .pr(px(3.))
         .mr(px(-6.))
-        .rounded(px(5.))
+        .rounded(ui::corner::CONTROL)
         .cursor_pointer()
         .text_size(ui::text::NOTE)
         .line_height(px(16.))

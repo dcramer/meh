@@ -648,7 +648,7 @@ fun ArtifactPage(
                                 val line = diag.optInt("line", 0)
                                 Text(
                                     if (line > 0) "$src:$line" else src,
-                                    style = Type.note.copy(fontFamily = FontFamily.Monospace, fontSize = 10.5.sp),
+                                    style = Type.note.copy(fontFamily = FontFamily.Monospace, fontSize = Size.fine),
                                     color = look.quiet
                                 )
                             }

@@ -62,7 +62,7 @@ fun LazyListScope.diffLines(lines: List<DiffLine>, ground: Color) {
             line.number == null -> Text(
                 line.text.ifEmpty { " " },
                 Modifier.fillMaxWidth().background(look.raise).padding(horizontal = 12.dp, vertical = 4.dp),
-                style = Type.mono(11.5.sp), color = look.faint, maxLines = 1, overflow = TextOverflow.Ellipsis
+                style = Type.mono(Size.fine), color = look.faint, maxLines = 1, overflow = TextOverflow.Ellipsis
             )
             line.sign == "+" -> CodeLine(line.number, line.text, look.addedRow, line.sign, look.text, look.added, digits)
             line.sign == "−" -> CodeLine(line.number, line.text, look.removedRow, line.sign, look.text, look.removed, digits)
@@ -83,7 +83,7 @@ fun CodeLine(
 ) {
     val label = number.toString()
     val width = maxOf(34.dp, (maxOf(digits, label.length) * 7).dp.grown + 12.dp)
-    val style = Type.mono(12.5.sp)
+    val style = Type.mono(Size.note)
     Row(
         Modifier.fillMaxWidth()
             .background(ground)

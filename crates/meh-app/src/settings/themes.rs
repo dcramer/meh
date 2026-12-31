@@ -10,7 +10,7 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::theme::Theme;
 
 pub const WIDTH: Pixels = px(340.);
-const CORNER: Pixels = px(5.);
+const CORNER: Pixels = ui::corner::SMALL;
 
 impl Shell {
     pub fn theme_row(&self, cx: &mut Context<Self>) -> Row {

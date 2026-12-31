@@ -98,7 +98,7 @@ pub fn render(token: &InlineTokenContext, _window: &mut Window, cx: &mut App) ->
             .items_center()
             .h(height)
             .px(px(5.))
-            .rounded(px(5.))
+            .rounded(ui::corner::SMALL)
             .bg(look.pick)
             .text_size(ui::text::CONTROL)
             .text_color(look.text)

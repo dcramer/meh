@@ -366,7 +366,7 @@ fn render_status(label: &str, tone: Option<Tone>, detail: Option<&str>, cx: &App
     let detail_el = detail.map(|text| {
         div()
             .min_w_0()
-            .text_size(px(12.5))
+            .text_size(ui::text::NOTE)
             .line_height(px(18.))
             .text_color(look.quiet)
             .child(text.to_owned())
@@ -434,7 +434,7 @@ fn render_notice(text: &str, tone: Option<Tone>, title: Option<&str>, cx: &App) 
                 .gap(px(2.))
                 .children(title.map(|t| {
                     div()
-                        .text_size(px(12.5))
+                        .text_size(ui::text::NOTE)
                         .line_height(px(18.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(look.text)
@@ -443,7 +443,7 @@ fn render_notice(text: &str, tone: Option<Tone>, title: Option<&str>, cx: &App) 
                 .when(!text.is_empty(), |col| {
                     col.child(
                         div()
-                            .text_size(px(12.5))
+                            .text_size(ui::text::NOTE)
                             .line_height(px(18.))
                             .text_color(text_colour)
                             .child(text.to_owned()),
@@ -534,7 +534,7 @@ fn render_copy_field<H: ViewHost>(
         .min_w_0()
         .truncate()
         .font_family(crate::theme::MONO)
-        .text_size(px(12.5))
+        .text_size(ui::text::NOTE)
         .line_height(px(20.))
         .text_color(if has_value { look.text } else { look.quiet })
         .when(has_value, |el| {

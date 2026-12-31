@@ -668,12 +668,12 @@ impl Shell {
                 let thumb = match card.and_then(|card| card.picture) {
                     Some(picture) => img(picture)
                         .size(px(34.))
-                        .rounded(px(5.))
+                        .rounded(ui::corner::CONTROL)
                         .object_fit(ObjectFit::Cover)
                         .into_any_element(),
                     None => div()
                         .size(px(34.))
-                        .rounded(px(5.))
+                        .rounded(ui::corner::CONTROL)
                         .bg(look.raise)
                         .into_any_element(),
                 };
@@ -729,7 +729,7 @@ impl Shell {
                     .items_center()
                     .justify_center()
                     .size(px(34.))
-                    .rounded(px(5.))
+                    .rounded(ui::corner::CONTROL)
                     .bg(look.raise)
                     .child(ui::spinner(&look));
                 div()

@@ -867,7 +867,7 @@ impl SpaceForm {
                 .h(px(22.))
                 .pl(px(if tile.is_some() { 4. } else { 7. }))
                 .pr(px(4.))
-                .rounded(px(5.))
+                .rounded(ui::corner::SMALL)
                 .bg(look.raise_3)
                 .text_color(look.text)
                 .text_size(ui::text::NOTE)

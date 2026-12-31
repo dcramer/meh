@@ -37,7 +37,9 @@ pub(crate) const NO_CHANGES: &str = "No changes to show.";
 pub(crate) const INITIAL_LINES: usize = 400;
 pub(crate) const LINE_CHUNK: usize = 1000;
 pub(crate) const DIFF_LINE_HEIGHT: f32 = 21.;
-pub(crate) const DIFF_MONO_CHAR_WIDTH: f32 = 7.5;
+const MONO_ADVANCE: f32 = 0.6;
+pub(crate) const DIFF_MONO_CHAR_WIDTH: f32 =
+    meh_client::sizes::TextSizes::DESKTOP.note * MONO_ADVANCE;
 const CHUNK_LINES: usize = 256;
 const DIFF_CACHE_LIMIT: usize = 256;
 const DIFF_CACHE_MAX_BYTES: usize = 64 * 1024 * 1024;
@@ -510,8 +512,8 @@ pub(crate) fn tool_pill(
         .flex_none()
         .px(px(7.))
         .py(px(3.))
-        .rounded(px(5.))
-        .text_size(px(11.5))
+        .rounded(ui::corner::CONTROL)
+        .text_size(ui::text::NOTE)
         .line_height(px(15.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(if active { look.text } else { look.quiet })
@@ -545,7 +547,7 @@ pub(crate) fn file_card_header(header: FileHeader<'_>, look: &AppTheme) -> State
         .flex_1()
         .min_w_0()
         .font_family(MONO)
-        .text_size(px(12.5))
+        .text_size(ui::text::NOTE)
         .line_height(px(18.))
         .map(|el| {
             if in_list {
@@ -675,7 +677,7 @@ pub(crate) fn render_hunk_header(
                 .py(px(5.))
                 .bg(hunk_bg)
                 .font_family(MONO)
-                .text_size(px(11.5))
+                .text_size(ui::text::FINE)
                 .line_height(px(18.))
                 .child(
                     div()
@@ -760,7 +762,7 @@ pub(crate) fn render_diff_line(
             .min_w_0()
             .pl(px(2.))
             .font_family(MONO)
-            .text_size(px(12.5))
+            .text_size(ui::text::NOTE)
             .line_height(px(DIFF_LINE_HEIGHT))
             .text_color(base_color)
             .child(selectable)
@@ -771,7 +773,7 @@ pub(crate) fn render_diff_line(
             .overflow_hidden()
             .pl(px(2.))
             .font_family(MONO)
-            .text_size(px(12.5))
+            .text_size(ui::text::NOTE)
             .line_height(px(DIFF_LINE_HEIGHT))
             .text_color(base_color)
             .child(
@@ -827,7 +829,7 @@ pub(crate) fn render_diff_line(
                 .flex_none()
                 .w(px(18.))
                 .font_family(MONO)
-                .text_size(px(12.5))
+                .text_size(ui::text::NOTE)
                 .line_height(px(DIFF_LINE_HEIGHT))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_center()
@@ -1129,7 +1131,7 @@ fn render_unwrapped_inline_line(
                 .flex_none()
                 .w(px(18.))
                 .font_family(MONO)
-                .text_size(px(12.5))
+                .text_size(ui::text::NOTE)
                 .line_height(px(DIFF_LINE_HEIGHT))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_center()
@@ -1142,7 +1144,7 @@ fn render_unwrapped_inline_line(
                 .min_w_0()
                 .pl(px(2.))
                 .font_family(MONO)
-                .text_size(px(12.5))
+                .text_size(ui::text::NOTE)
                 .line_height(px(DIFF_LINE_HEIGHT))
                 .text_color(base_color)
                 .whitespace_nowrap()

@@ -67,7 +67,7 @@ struct DiffLines: View {
             switch line.kind {
             case .within:
                 Text(line.text.isEmpty ? " " : line.text)
-                    .font(.mono(11.5))
+                    .font(.mono(Size.fine))
                     .foregroundStyle(look.faint)
                     .lineLimit(1)
                     .padding(.horizontal, 12)
@@ -88,7 +88,7 @@ struct DiffLines: View {
 }
 
 struct CodeLine: View {
-    static let size: CGFloat = 12.5
+    static let size: CGFloat = Size.note
     private static let numbers: CGFloat = 34
     private static let digit: CGFloat = 7
 

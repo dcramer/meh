@@ -61,7 +61,7 @@ pub fn render(
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(7.))
+            .rounded(ui::corner::CONTROL)
             .bg(if is_next { next } else { fill })
             .text_size(px(17.))
             .font_family(MONO)
