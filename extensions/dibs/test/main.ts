@@ -12,7 +12,6 @@ const agent = (name: string, doing: string, minutes: number, more: Partial<Agent
 const topic = (id: number, title: string, more: Partial<Topic>, ...messages: [name: string, text: string, minutes: number][]): Topic => ({
   id,
   title,
-  startedBy: messages[0]![0],
   waitsFor: [],
   awaitsYou: false,
   yourBranches: [],
@@ -82,7 +81,7 @@ test("lets this agent answer what's for you and for no agent of yours", async ()
 
 test("opens a topic with what was said, and goes back", async () => {
   const opened = await (await render.panel(beside({ ...rocket, threads: rocket.threads.map((its) => ({ ...its, total: its.total + 1 })) }))).open("Is anyone on the fins?");
-  matches(opened, /Started by you, waits for cy/, /Only their colour/, /1 earlier message isn't shown/);
+  matches(opened, /Waits for cy/, /Only their colour/, /1 earlier message isn't shown/);
   matches(await opened.back(), /Swaps the fuel pump/);
 });
 
@@ -108,7 +107,7 @@ test("lists the rest when many topics tag you", async () => {
 });
 
 test("shows the topics of a server that has no titles yet", async () => {
-  const { title, startedBy, waitsFor, ...old } = tagged;
+  const { title, waitsFor, ...old } = tagged;
   const panel = await render.panel(beside({ ...rocket, threads: [old] }));
   matches(await panel.open("@ada:bigger-tanks can you leave its size as it is until my pump lands?"), /bob \(4 min ago\)/, /Let my agent answer/);
 });

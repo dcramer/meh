@@ -5,7 +5,6 @@ export type Message = { name: string; text: string; at: number };
 export type Topic = {
   id: number;
   title?: string;
-  startedBy?: string;
   waitsFor?: string[];
   awaitsYou: boolean;
   asked?: Message;
@@ -74,11 +73,12 @@ const isForOthers = (topic: Topic, { branch }: Here) => topic.yourBranches.lengt
 
 const drawTopic = (board: Board, topic: Topic, here: Here) => {
   const missing = topic.total - topic.messages.length;
+  const waits = waitsFor(board, topic);
   return ui.under(
     null,
     ui.column(
       ui.text(titleOf(topic)),
-      topic.awaitsYou ? ui.quiet("Waits for you") : topic.startedBy && ui.quiet(listed([`Started by ${who(board, topic.startedBy)}`, waitsFor(board, topic)])),
+      topic.awaitsYou ? ui.quiet("Waits for you") : waits && ui.quiet(waits.replace(/^w/, "W")),
       missing > 0 && ui.quiet(missing === 1 ? "1 earlier message isn't shown." : `${missing} earlier messages aren't shown.`),
       ui.rows(topic.messages.map(({ name, text, at }) => ({ title: who(board, name), detail: ago(at), body: text }))),
       ui.buttons(topic.awaitsYou && !isForOthers(topic, here) && answer(here, topic), ui.link("Open in browser", `${board.url}#t${topic.id}`)),
