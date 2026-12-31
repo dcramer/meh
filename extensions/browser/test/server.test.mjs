@@ -122,6 +122,12 @@ const pretendTools = (endpoint) => {
       const { result } = await sends(id, "Runtime.evaluate", { expression, awaitPromise: true, userGesture: true });
       return result.value;
     },
+    drawn: async ({ id }) => {
+      const expression = `new Promise((done) => document.readyState === "complete" ? done() : addEventListener("load", done))
+        .then(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))`;
+      await sends(id, "Runtime.evaluate", { expression, awaitPromise: true });
+      return "drawn";
+    },
     fill: async ({ id }) => {
       const expression = `document.querySelector("textarea").dispatchEvent(new Event("input", { bubbles: true }))`;
       await sends(id, "Runtime.evaluate", { expression });
@@ -456,6 +462,7 @@ const tests = ({ name, path }) => {
     }
     use({ do: "go", to: "file:///etc/hosts" }, { do: "press", button: "back" });
     await isAt("one");
+    await call("drawn", { id });
     click(15);
     click(46);
     await titled(id, "one closed");
