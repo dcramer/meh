@@ -776,6 +776,18 @@ impl ArtifactStore {
         self.persist_snapshot(gateway, artifact);
     }
 
+    pub fn summary_of_files(
+        &self,
+        gateway: DeviceId,
+        artifact: ArtifactId,
+    ) -> Option<ArtifactSummary> {
+        let entry = self.entry(gateway, artifact)?;
+        Some(ArtifactSummary {
+            latest_version: entry.version.as_ref()?.version,
+            ..entry.summary.clone()?
+        })
+    }
+
     pub fn sync_summary_from_index(
         &mut self,
         gateway: DeviceId,
@@ -1610,6 +1622,36 @@ mod tests {
         let entry = store.entry(gateway, artifact).unwrap();
         assert_eq!(entry.confirmed_rev, 2);
         assert_eq!(entry.pending[0].base_state_rev, 1);
+    }
+
+    #[test]
+    fn files_are_shown_as_the_version_they_are_until_the_new_ones_come() {
+        let gateway = DeviceId::made_at(1);
+        let artifact = ArtifactId::made_at(10);
+        let mut store = ArtifactStore::memory();
+        let subscription = store.subscribe(gateway, artifact);
+        let reply = ReadArtifactReply {
+            summary: sample_summary(artifact, 0, 1),
+            version: ArtifactVersion {
+                version: 1,
+                files: BTreeMap::new(),
+                state_schema_version: 1,
+                state_checkpoint_hash: None,
+                note: None,
+                created_at_ms: 10,
+            },
+            state: Some(json!({})),
+            checkpoint_state: None,
+            blobs: BTreeMap::new(),
+            diagnostics: vec![],
+        };
+        store.apply_read_reply(gateway, artifact, reply);
+        let summary = sample_summary(artifact, 0, 2);
+        let news = ArtifactEvent::VersionUpdated { summary };
+        store.apply_event(gateway, artifact, subscription, news);
+        assert_eq!(store.entry(gateway, artifact).unwrap().confirmed_version, 2);
+        let shown = store.summary_of_files(gateway, artifact).unwrap();
+        assert_eq!(shown.latest_version, 1);
     }
 
     #[test]

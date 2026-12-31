@@ -624,10 +624,10 @@ impl ArtifactView {
         let Some(files) = store.bundle_files(gateway, artifact) else {
             return;
         };
-        let Some(entry) = store.entry(gateway, artifact) else {
+        let Some(summary) = store.summary_of_files(gateway, artifact) else {
             return;
         };
-        let Some(summary) = entry.summary.clone() else {
+        let Some(entry) = store.entry(gateway, artifact) else {
             return;
         };
         self.host.set_look(look);

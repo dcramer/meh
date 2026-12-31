@@ -526,7 +526,8 @@ impl Actor {
         let cached_version = {
             let store = self.board.artifacts_mut();
             if store.has_cached_snapshot(gateway, artifact) {
-                store.entry(gateway, artifact).map(|e| e.confirmed_version)
+                let files = store.summary_of_files(gateway, artifact);
+                files.map(|its| its.latest_version)
             } else {
                 None
             }
@@ -689,8 +690,8 @@ impl Actor {
                         && let Some(ver) = self
                             .board
                             .artifacts()
-                            .entry(gateway, artifact)
-                            .map(|e| e.confirmed_version)
+                            .summary_of_files(gateway, artifact)
+                            .map(|its| its.latest_version)
                     {
                         self.artifact.set_loaded_version(Some(ver));
                     }

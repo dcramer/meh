@@ -1073,7 +1073,8 @@ impl ArtifactCardView {
         let cached_version = self.hub.update(cx, |hub, _| {
             let store = hub.board.artifacts_mut();
             if store.has_cached_snapshot(gateway, artifact) {
-                store.entry(gateway, artifact).map(|e| e.confirmed_version)
+                let files = store.summary_of_files(gateway, artifact);
+                files.map(|its| its.latest_version)
             } else {
                 None
             }
@@ -1177,8 +1178,8 @@ impl ArtifactCardView {
                                         .read(cx)
                                         .board
                                         .artifacts()
-                                        .entry(gateway, artifact)
-                                        .map(|e| e.confirmed_version);
+                                        .summary_of_files(gateway, artifact)
+                                        .map(|its| its.latest_version);
                                 }
                                 this.error = None;
                                 if this.is_shown {
@@ -1275,8 +1276,8 @@ impl ArtifactCardView {
         let Some((input, state_gen)) = self.hub.update(cx, |hub, _| {
             let store = hub.board.artifacts_mut();
             let files = store.bundle_files(gateway, self.artifact)?;
+            let summary = store.summary_of_files(gateway, self.artifact)?;
             let entry = store.entry(gateway, self.artifact)?;
-            let summary = entry.summary.clone()?;
             let state_gen = entry.state_generation;
             Some((
                 ArtifactViewInput {
