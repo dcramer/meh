@@ -118,6 +118,26 @@ impl Drop for InFlightRefreshGuard {
     }
 }
 
+struct InFlightGrant {
+    id: EndingId,
+    grants: Arc<Mutex<BTreeSet<EndingId>>>,
+}
+
+impl InFlightGrant {
+    fn enter(grants: Arc<Mutex<BTreeSet<EndingId>>>, id: EndingId) -> Self {
+        grants.lock().unwrap().insert(id);
+        Self { id, grants }
+    }
+}
+
+impl Drop for InFlightGrant {
+    fn drop(&mut self) {
+        if let Ok(mut grants) = self.grants.lock() {
+            grants.remove(&self.id);
+        }
+    }
+}
+
 impl PartialEq for OAuthState {
     fn eq(&self, other: &Self) -> bool {
         self.next_run == other.next_run && self.unsaved == other.unsaved
@@ -1406,19 +1426,9 @@ async fn keeps_session(
         release_pending_end(gateway, http, pending_end, &session).await;
         return Ok(Next::Never);
     }
-    match complete_session(gateway, http, run, active, session.clone(), pending_end).await {
+    let ending_id = pending_end.as_ref().map(|grant| grant.id);
+    match complete_session(gateway, http, run, active, session.clone(), ending_id).await {
         Ok((profile, key)) => {
-            if let Some(id) = pending_end {
-                gateway.with(|core| {
-                    let view = core.view();
-                    view.mine::<Agents>()
-                        .provider_oauth
-                        .in_flight_grants
-                        .lock()
-                        .unwrap()
-                        .remove(&id);
-                });
-            }
             update_run_stage(gateway, run, ProviderSignInIs::Done { profile, key });
             Ok(Next::Never)
         }
@@ -1429,48 +1439,35 @@ async fn keeps_session(
     }
 }
 
-fn save_pending_end(gateway: &Gateway, session: &ProviderSession) -> Option<EndingId> {
+fn save_pending_end(gateway: &Gateway, session: &ProviderSession) -> Option<InFlightGrant> {
     let placeholder_id = SecretId::ProviderSession {
         key: KeyId::made_at(now_ms()),
     };
-    let mut ending_id = None;
-    let saved = gateway.with(|core| {
+    gateway.with(|core| {
+        let mut ending_id = None;
         let saved = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
             let id = step.secrets().must_end_id(&placeholder_id, session.kept());
             ending_id = Some(id);
             Ok(())
         });
-        if saved.is_ok()
-            && let Some(id) = ending_id
-        {
-            let view = core.view();
-            view.mine::<Agents>()
-                .provider_oauth
-                .in_flight_grants
-                .lock()
-                .unwrap()
-                .insert(id);
-        }
-        saved
-    });
-    saved.ok().and(ending_id)
+        let id = saved.ok().and(ending_id)?;
+        let view = core.view();
+        let grants = &view.mine::<Agents>().provider_oauth.in_flight_grants;
+        Some(InFlightGrant::enter(grants.clone(), id))
+    })
 }
 
 async fn release_pending_end(
     gateway: &Gateway,
     http: &ScopedHttpClient,
-    pending_end: Option<EndingId>,
+    pending_end: Option<InFlightGrant>,
     session: &ProviderSession,
 ) {
-    if let Some(id) = pending_end {
+    if let Some(grant) = pending_end {
+        let id = grant.id;
+        drop(grant);
         gateway.with(|core| {
             let mut view = core.view();
-            view.mine::<Agents>()
-                .provider_oauth
-                .in_flight_grants
-                .lock()
-                .unwrap()
-                .remove(&id);
             want_revocations(&mut view);
             let now = now_ms();
             let job_key = JobKey::new(JobKind::EndingSignIns, id.to_string());

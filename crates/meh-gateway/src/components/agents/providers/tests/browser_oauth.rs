@@ -195,6 +195,7 @@ struct Sites {
     site: Arc<Mutex<Site>>,
     exchanges: Arc<Semaphore>,
     arrived: Arc<Semaphore>,
+    identities: Arc<Semaphore>,
 }
 
 impl Sites {
@@ -209,6 +210,10 @@ impl Sites {
             self.arrived.add_permits(1);
             self.exchanges.acquire().await.unwrap().forget();
             self.exchanges.add_permits(1);
+        }
+        if to.ends_with("/v1/context") {
+            self.identities.acquire().await.unwrap().forget();
+            self.identities.add_permits(1);
         }
         self.site.lock().unwrap().answers(&to, &bearer, &body)
     }
@@ -261,6 +266,7 @@ impl Office {
             site: Arc::default(),
             exchanges: Arc::new(Semaphore::new(1)),
             arrived: Arc::new(Semaphore::new(0)),
+            identities: Arc::new(Semaphore::new(1)),
         };
         let bench = Bench::on(sites.internet().await);
         let laptop = Laptop::joins(&bench.gateway);
@@ -740,4 +746,31 @@ async fn a_worker_of_any_age_gets_pi_without_its_sign_in() {
         assert_eq!(got.mark, package.mark());
         assert_ne!(got.mark, full.mark);
     }
+}
+
+#[tokio::test]
+async fn a_sign_in_cut_off_before_its_saved_gives_its_session_back() {
+    let profile = ProfileId::made_at(10);
+    let office = Office::new().await;
+    let gateway = &office.bench.gateway;
+    office.sites.identities.acquire().await.unwrap().forget();
+    let started = office.starts(RADIUS, profile, None).await;
+    let back = office.sites.approves(&started.url);
+    office.comes_back(RADIUS, started.run, &back).await.unwrap();
+    let ending = until(
+        async || gateway.with(|core| core.view().secrets().to_end().keys().next().copied()),
+        Option::is_some,
+    );
+    let ending = JobKey::new(JobKind::EndingSignIns, ending.await.unwrap().to_string());
+    gateway.with(|core| core.view().work(|work| work.abort_kind(JobKind::SignIns)));
+    let refresh = office.site(|site| site.refreshes.first().cloned().unwrap());
+    until(
+        async || {
+            gateway.with(|core| drop(core.view().work(|work| work.now(&ending, now_ms()))));
+            office.site(|site| site.revoked.clone())
+        },
+        |all| all.contains(&refresh),
+    )
+    .await;
+    assert!(gateway.index().state.keys.is_empty());
 }
