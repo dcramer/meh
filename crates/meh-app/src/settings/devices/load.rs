@@ -218,6 +218,7 @@ impl Shell {
         div()
             .id(name)
             .role(Role::RadioButton)
+            .aria_toggled(on.into())
             .aria_selected(on)
             .named(name)
             .aria_description(says.map(|says| says.whole).unwrap_or_default())

@@ -316,6 +316,7 @@ impl ActivityView {
             div()
                 .id(("measure", measure as usize))
                 .role(Role::RadioButton)
+                .aria_toggled(on.into())
                 .aria_selected(on)
                 .named(measure.name())
                 .tab_index(0)
