@@ -53,7 +53,6 @@ const API_VERSIONS = {
 const TAG_ORDER = ["google_apis", "google_apis_playstore", "default", "google_atd"];
 
 const { PLUGIN_DATA: data, MEH_SCREEN, MEH_FOR, MEH_CLEAN_UP, MEH_WORKTREE_NAME: worktree } = process.env;
-const known = join(data, "phones.json");
 const avdHome = join(data, "avd");
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 const quietly = (asked) => asked?.catch(() => {});
@@ -219,8 +218,6 @@ if (MEH_FOR === "check") {
   process.exit();
 }
 
-const phones = () => (existsSync(known) ? JSON.parse(readFileSync(known, "utf8")) : {});
-
 const adbRun = async (adbPath, serial, args, options = {}) => {
   const full = serial ? ["-s", serial, ...args] : args;
   try {
@@ -245,9 +242,8 @@ const isOwn = async (adbPath, serial) => {
   return path.split("\n").some((line) => line.trim().startsWith(join(avdHome, "/")));
 };
 const turnsOffLeftovers = async (adbPath) => {
-  const known = new Set(Object.values(phones()).map((it) => it.serial));
   for (const serial of await runningEmulators(adbPath)) {
-    if (known.has(serial) && (await isOwn(adbPath, serial))) await quietly(adbRun(adbPath, serial, ["emu", "kill"], { timeout: 5_000 }));
+    if (await isOwn(adbPath, serial)) await quietly(adbRun(adbPath, serial, ["emu", "kill"], { timeout: 5_000 }));
   }
 };
 
@@ -1036,21 +1032,6 @@ const freePort = () =>
     });
   });
 
-const canBind = (port) =>
-  new Promise((done) => {
-    const server = createServer();
-    server.once("error", () => done(false));
-    server.listen(port, "127.0.0.1", () => server.close(() => done(true)));
-  });
-
-const freeConsolePort = async (adbPath) => {
-  const used = new Set((await runningEmulators(adbPath)).map((serial) => Number(serial.split("-")[1])));
-  for (let port = 5554; port <= 5680; port += 2) {
-    if (!used.has(port) && (await canBind(port)) && (await canBind(port + 1))) return port;
-  }
-  throw new Error("All Android emulator ports (5554-5680) are in use.");
-};
-
 const gpuMode = () => (process.platform === "darwin" ? "auto" : "swiftshader_indirect");
 
 const makesAvd = (model, image) => {
@@ -1106,7 +1087,10 @@ const WENT_OFF = "The phone went off meanwhile. Use open if you still need it.";
 const waitsForBoot = async (its) => {
   const by = Date.now() + BOOTS_WITHIN_MS;
   while (phone === its && Date.now() < by) {
-    if (!its.token && its.iniPath) its.token = readProps(its.iniPath)["grpc.token"];
+    if (!its.token && its.iniPath) {
+      const { "grpc.token": token, "port.serial": port } = readProps(its.iniPath);
+      if (token && port) Object.assign(its, { token, serial: `emulator-${port}` });
+    }
     if (its.token && (!its.link || its.link.closed || its.link.destroyed)) {
       its.link = connectHttp(`http://127.0.0.1:${its.grpcPort}`);
       its.link.on("error", () => {});
@@ -1142,14 +1126,12 @@ const starts = async (wanted) => {
   await hasRoom(envInfo.adb);
   const [image] = envInfo.images;
   const avdId = makesAvd(model, image);
-  const [consolePort, grpcPort] = await Promise.all([freeConsolePort(envInfo.adb), freePort()]);
-  const serial = `emulator-${consolePort}`;
+  const grpcPort = await freePort();
   const scale = model.dpi / 160;
   const baseWidth = Math.round(model.width / scale);
   const baseHeight = Math.round(model.height / scale);
   const its = {
-    id: serial,
-    serial,
+    id: avdId,
     name: model.name,
     system: image.version,
     adb: envInfo.adb,
@@ -1168,9 +1150,7 @@ const starts = async (wanted) => {
   };
   phone = its;
   tell();
-  const all = phones();
   writeFileSync(join(data, "clean-up"), "");
-  writeFileSync(known, JSON.stringify({ ...all, [avdId]: { serial } }));
   const emuEnv = {
     ...process.env,
     ANDROID_HOME: envInfo.sdk,
@@ -1180,8 +1160,6 @@ const starts = async (wanted) => {
   const args = [
     "-avd",
     avdId,
-    "-port",
-    String(consolePort),
     "-grpc",
     String(grpcPort),
     "-grpc-use-token",
