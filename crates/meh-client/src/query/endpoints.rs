@@ -228,7 +228,9 @@ known! {
         Version::newest_of((folder_of(index, it.space), files_rev))
     }, at most every USED_AT_MOST_EVERY_MS;
     GetProjectGuide: |_it, _index| Version::newest();
-    GetThreadUsage: |it, index| Version::newest_of(with_those_below(index, it.thread)),
+    GetThreadUsage: |it, index| {
+        Version::newest_of((with_those_below(index, it.thread), index.usage_version))
+    },
         with it.thread, at most every USED_AT_MOST_EVERY_MS;
     ListNotifications: |it, index| {
         let is_first = it.after.is_none();

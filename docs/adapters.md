@@ -354,8 +354,8 @@ Send `turn_began` when a turn starts and `turn_ended` with `finished`, `stopped`
 turn. `used` is turn-scoped and ignored outside an active turn.
 
 `counted` on `turn_ended` is an optional authoritative cumulative session checkpoint for agents that track a running total across
-turns. When present, meh reconciles it against its previous checkpoint and uses it as the session baseline; each turn's usage is
-the difference from that baseline. Omit `counted` when the agent only reports per-response usage.
+turns. When present, meh saves it as the session baseline for future resumes; it does not replace `turn_ended.used` or compute
+each turn's usage as a difference from that baseline. Omit `counted` when the agent only reports per-response usage.
 
 ```json
 {"method": "turn_began"}

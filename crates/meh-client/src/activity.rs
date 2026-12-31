@@ -581,7 +581,13 @@ impl Query for Asked {
         let threads = index.threads.iter();
         let parents = threads.filter_map(|(id, its)| Some((id, its.summary.parent?)));
         let parents: Vec<_> = parents.collect();
-        Version::newest_of((when, index.threads.len(), ended.max(), parents))
+        Version::newest_of((
+            when,
+            index.usage_version,
+            index.threads.len(),
+            ended.max(),
+            parents,
+        ))
     }
 
     fn at_most_every_ms(&self) -> u64 {

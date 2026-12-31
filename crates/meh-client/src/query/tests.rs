@@ -234,6 +234,21 @@ async fn usage_refreshes_the_same_day_when_the_gateways_usage_changes() {
 }
 
 #[tokio::test]
+async fn usage_version_changes_activity_and_thread_usage_versions() {
+    let mut bench = Bench::on(&LocalStore::memory());
+    let asked = crate::activity::Asked::default();
+    let thread_usage = meh_link::api::usage::GetThreadUsage { thread: thread() };
+    let activity = crate::query::Query::version(&asked, &bench.index);
+    let usage = crate::query::Query::version(&thread_usage, &bench.index);
+    bench.index.usage_version = 1;
+    assert_ne!(crate::query::Query::version(&asked, &bench.index), activity);
+    assert_ne!(
+        crate::query::Query::version(&thread_usage, &bench.index),
+        usage
+    );
+}
+
+#[tokio::test]
 async fn whats_missing_is_asked_for_at_once_and_whats_old_waits_for_the_list() {
     let mut bench = Bench::on(&LocalStore::memory());
     bench.store.is_back();

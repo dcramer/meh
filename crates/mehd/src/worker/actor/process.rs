@@ -68,20 +68,12 @@ struct SessionAccounting {
 }
 
 impl SessionAccounting {
-    fn launched(&mut self, counted: UsageTotals) {
-        self.crash_checkpoint = Some(counted);
-    }
-
-    fn authoritative(&mut self, counted: UsageTotals) {
-        self.crash_checkpoint = Some(counted);
+    fn set_crash_checkpoint(&mut self, baseline: UsageTotals) {
+        self.crash_checkpoint = Some(baseline);
     }
 
     fn closed_cleanly(&mut self) {
         self.crash_checkpoint = None;
-    }
-
-    fn changed_session(&mut self, counted: UsageTotals) {
-        self.crash_checkpoint = Some(counted);
     }
 
     fn disconnected(&mut self) -> Option<UsageTotals> {
@@ -179,7 +171,7 @@ impl Process {
     pub(super) fn attach(&mut self, attached: AttachedSession, counted: UsageTotals) {
         self.says_when_blocked = attached.capabilities.says_when_blocked;
         let mut accounting = SessionAccounting::default();
-        accounting.authoritative(counted);
+        accounting.set_crash_checkpoint(counted);
         self.state = State::Runs(Box::new(Runs {
             run_id: attached.run_id,
             runner_id: attached.runner_id,
@@ -300,19 +292,19 @@ impl Process {
     pub(super) fn is_told_the_first(&mut self, counted: UsageTotals) {
         if let Some(runs) = self.runs_mut() {
             runs.fresh = None;
-            runs.accounting.launched(counted);
+            runs.accounting.set_crash_checkpoint(counted);
         }
     }
 
     pub(super) fn counts_from(&mut self, counted: UsageTotals) {
         if let Some(runs) = self.runs_mut() {
-            runs.accounting.authoritative(counted);
+            runs.accounting.set_crash_checkpoint(counted);
         }
     }
 
     pub(super) fn changed_session(&mut self, counted: UsageTotals) {
         if let Some(runs) = self.runs_mut() {
-            runs.accounting.changed_session(counted);
+            runs.accounting.set_crash_checkpoint(counted);
         }
     }
 

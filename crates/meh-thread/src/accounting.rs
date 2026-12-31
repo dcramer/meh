@@ -43,10 +43,21 @@ impl TurnAccounting {
         (choice, usage)
     }
 
-    pub fn finish_reported(&mut self, _reported: &UsageTotals) -> Option<ModelChoice> {
+    pub fn finish_reported(
+        &mut self,
+        reported: &UsageTotals,
+        includes_carried: bool,
+    ) -> (Option<ModelChoice>, UsageTotals) {
+        let total = if includes_carried {
+            reported.clone()
+        } else {
+            let mut total = std::mem::take(&mut self.carried);
+            total.add(reported);
+            total
+        };
         self.observed = UsageTotals::default();
         self.carried = UsageTotals::default();
-        self.choice.take()
+        (self.choice.take(), total)
     }
 }
 
@@ -130,16 +141,34 @@ mod tests {
     }
 
     #[test]
-    fn finish_reported_uses_the_reported_turn_and_clears_carried_usage() {
+    fn finish_reported_adds_carried_usage_for_an_incremental_harness() {
         let mut accounting = TurnAccounting::default();
         accounting.begin(choice("a"));
         accounting.observe(&response(3));
         accounting.interrupted();
         accounting.begin(choice("b"));
         accounting.observe(&response(4));
-        let reported = usage(9);
-        assert_eq!(accounting.finish_reported(&reported), Some(choice("b")));
+        let reported = usage(4);
+        let (captured, settled) = accounting.finish_reported(&reported, false);
+        assert_eq!(captured, Some(choice("b")));
+        assert_eq!(settled.all.output, 7);
+        assert_eq!(reported.all.output, 4);
         assert_eq!(accounting, TurnAccounting::default());
-        assert_eq!(reported.all.output, 9);
+    }
+
+    #[test]
+    fn finish_reported_keeps_cumulative_usage_without_double_counting() {
+        let mut accounting = TurnAccounting::default();
+        accounting.begin(choice("a"));
+        accounting.observe(&response(3));
+        accounting.interrupted();
+        accounting.begin(choice("b"));
+        accounting.observe(&response(4));
+        let reported = usage(7);
+        let (captured, settled) = accounting.finish_reported(&reported, true);
+        assert_eq!(captured, Some(choice("b")));
+        assert_eq!(settled.all.output, 7);
+        assert_eq!(reported.all.output, 7);
+        assert_eq!(accounting, TurnAccounting::default());
     }
 }

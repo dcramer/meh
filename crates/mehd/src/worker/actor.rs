@@ -1697,12 +1697,13 @@ impl Actor {
                 let goes_on = self.goes_on_after(end, &mut local, &mut change);
                 change.and(self.confirm_heard_handovers(&mut local));
                 change.and(self.mark_answers_heard());
-                let reported_choice = local.accounting.finish_reported(usage);
+                let (reported_choice, settled_usage) =
+                    local.accounting.finish_reported(usage, counted.is_some());
                 let turn_choice = reported_choice.unwrap_or_else(|| self.summary.choice.clone());
                 let synced = counted.is_some();
                 match counted {
                     Some(total) => local.counted = *total,
-                    None => local.counted.add(usage),
+                    None => local.counted.add(&settled_usage),
                 }
                 change.and(self.discard_empty_new_session(&mut local));
                 if synced {
@@ -1730,7 +1731,7 @@ impl Actor {
                 change.turn_choice = Some(turn_choice);
                 change.events.push(EventKind::TurnFinished {
                     end: end.clone(),
-                    usage: usage.clone(),
+                    usage: settled_usage,
                     nothing_for_you,
                     goes_on,
                 });

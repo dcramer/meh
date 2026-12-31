@@ -245,6 +245,7 @@ impl Book {
             .prepare_cached("SELECT id, ledger, had FROM used_from WHERE worker = ?1 ORDER BY id")?
             .query_map([&old], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
             .collect::<rusqlite::Result<_>>()?;
+        let changed = !sources.is_empty();
         for (source, ledger, had) in sources {
             let existing: Option<(i64, i64)> = db
                 .prepare_cached("SELECT id, had FROM used_from WHERE worker = ?1 AND ledger = ?2")?
@@ -265,6 +266,9 @@ impl Book {
                         .execute(params![&new, source])?;
                 }
             }
+        }
+        if changed {
+            self.version.fetch_add(1, Ordering::SeqCst);
         }
         Ok(())
     }
@@ -974,7 +978,9 @@ mod tests {
         let (old, new) = (DeviceId::made_at(1), DeviceId::made_at(2));
         let turns = [bench.turn(1, 10, output(5)), bench.turn(2, 20, output(7))];
         bench.book.take(old, "a", &turns).unwrap();
+        let before = bench.book.version();
         bench.replace(old, new);
+        assert!(bench.book.version() > before);
         assert_eq!(bench.book.devices().unwrap(), [new].into());
         assert_eq!(bench.total_output(), 12);
         assert_eq!(bench.book.take(new, "a", &turns).unwrap(), 2);

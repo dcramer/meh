@@ -39,7 +39,6 @@ use meh_proto::{
     content::{Block, Data, INLINE_LIMIT, texts},
     event::{
         self, Event, EventKind, PermissionEnd, SecretRequest, StepStatus, Suggestion, TurnEnd,
-        Usage,
     },
     id::{BlobId, DeviceId, PermissionId, ProjectId, ThreadId},
     thread::{ApplyError, Summary, ThreadTarget},
@@ -1200,14 +1199,22 @@ fn write(
     let mut summary = read_summary(db, thread)?.ok_or(StoreError::NoThread)?;
     let before = summary.clone();
     summary.note_what_shows();
-    let add = |summary: &mut Summary, kind| add(db, output, thread, summary, at_ms, kind, change);
+    let mut change = change.clone();
     let mut events = vec![];
     for kind in &change.events {
-        events.push(add(&mut summary, kind.clone())?);
+        events.push(add(
+            db,
+            output,
+            thread,
+            &mut summary,
+            at_ms,
+            kind.clone(),
+            &change,
+        )?);
     }
     let local = change.local.as_ref();
     let local = local.map(|local| write_local(db, thread, local));
-    let local = local.transpose()?;
+    let mut local = local.transpose()?;
     let lines: Vec<_> = events.iter().map(|event| event.seq).collect();
     for item in &change.items {
         inbox::change(db, thread, item, &lines)?;
@@ -1225,8 +1232,32 @@ fn write(
     }
     inbox::note_whats_coming(db, thread, &mut summary, at_ms)?;
     if inbox::wont_go_on(&summary) {
-        let stopped = EventKind::turn_finished(TurnEnd::Interrupted, Usage::default());
-        events.push(add(&mut summary, stopped)?);
+        let usage = match local.as_mut() {
+            Some(local) => {
+                let (choice, usage) = local.accounting.finish_forced();
+                if let Some(choice) = choice {
+                    change.turn_choice = Some(choice);
+                }
+                if usage != UsageTotals::default() {
+                    local.counted.add(&usage);
+                }
+                usage
+            }
+            None => UsageTotals::default(),
+        };
+        let stopped = EventKind::turn_finished(TurnEnd::Interrupted, usage);
+        events.push(add(
+            db,
+            output,
+            thread,
+            &mut summary,
+            at_ms,
+            stopped,
+            &change,
+        )?);
+        if let Some(local) = local.as_mut() {
+            *local = write_local(db, thread, local)?;
+        }
     }
     let told = inbox::tell_the_parent(db, thread, &summary, &change.events)?;
     if summary != before {
@@ -1487,6 +1518,7 @@ pub mod tests {
     use meh_daemon_common::target_columns::table_checks::{has_no_check, without_new_columns};
     use meh_proto::{
         content::Looks,
+        event::Usage,
         id::{MessageId, ProfileId, QuestionId, SpaceId},
         thread::Mark,
     };
@@ -1764,6 +1796,55 @@ pub mod tests {
             store.reads().after(ThreadId::made_at(2), 0, 1),
             Err(StoreError::NoThread)
         ));
+    }
+
+    #[test]
+    fn a_forced_end_settles_usage_observed_before_it() {
+        let mut store = Store::in_memory().unwrap();
+        let (thread, _) = with_thread(&mut store);
+        store.append(thread, 2, EventKind::TurnStarted).unwrap();
+        let response = meh_proto::event::Response {
+            model: Some("big".into()),
+            usage: Some(Usage {
+                output: 3,
+                ..Usage::default()
+            }),
+            ..Default::default()
+        };
+        let mut local = store.local(thread).unwrap();
+        local.accounting.begin(meh_proto::event::ModelChoice {
+            model: "m".into(),
+            effort: None,
+        });
+        local.accounting.observe(&response);
+        let change = Change {
+            events: vec![EventKind::TurnFinished {
+                end: TurnEnd::Finished,
+                usage: UsageTotals::default(),
+                nothing_for_you: false,
+                goes_on: true,
+            }],
+            local: Some(local),
+            ..Change::default()
+        };
+        let written = store.commit(thread, 5, &change).unwrap();
+        let forced = written
+            .events
+            .iter()
+            .filter_map(|event| match &event.kind {
+                EventKind::TurnFinished {
+                    end: TurnEnd::Interrupted,
+                    usage,
+                    ..
+                } => Some(usage.clone()),
+                _ => None,
+            })
+            .next_back()
+            .expect("a forced end");
+        assert_eq!(forced.all.output, 3);
+        let local = written.local.unwrap();
+        assert_eq!(local.accounting, TurnAccounting::default());
+        assert_eq!(local.counted.all.output, 3);
     }
 
     #[test]

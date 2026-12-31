@@ -1979,39 +1979,25 @@ impl Engine {
             Ok(result) => result,
             Err(_) => Ok(()),
         };
-        if closed_cleanly {
-            let already_drained = entry.state.lock().unwrap().drained;
-            if !already_drained {
-                let drained = entry.drained.notified();
-                tokio::pin!(drained);
-                drained.as_mut().enable();
-                let is_drained = entry.state.lock().unwrap().drained;
-                let drained = is_drained || timeout(ENDS_WITHIN, drained).await.is_ok();
-                if !drained {
-                    return result;
-                }
-            }
-        } else {
+        let already_drained = entry.state.lock().unwrap().drained;
+        if !already_drained {
             let drained = entry.drained.notified();
             tokio::pin!(drained);
             drained.as_mut().enable();
             let is_drained = entry.state.lock().unwrap().drained;
             if !is_drained {
-                let _ = timeout(DRAINS_WITHIN, drained).await;
+                let wait = if closed_cleanly {
+                    ENDS_WITHIN
+                } else {
+                    DRAINS_WITHIN
+                };
+                let _ = timeout(wait, drained).await;
             }
         }
         let removed = {
             let mut sessions = self.sessions.lock().unwrap();
-            let (ended, unacked_empty) = {
-                let mut state = entry.state.lock().unwrap();
-                state.dismissed = true;
-                (state.ended, state.unacked.is_empty())
-            };
-            if !closed_cleanly || (ended && unacked_empty) {
-                self.forgets_session(&mut sessions, &entry.run_id)
-            } else {
-                false
-            }
+            entry.state.lock().unwrap().dismissed = true;
+            self.forgets_session(&mut sessions, &entry.run_id)
         };
         if removed {
             self.push_using_paths();
@@ -2624,9 +2610,7 @@ mod tests {
                 ..
             }
         ));
-        assert!(!bench.engine.is_empty(), "kept until acknowledged");
-        bench.engine.ack("run", 2);
-        assert!(bench.engine.is_empty());
+        assert!(bench.engine.is_empty(), "forgotten cleanly after close");
         assert!(matches!(
             soon(pushed.recv()).await,
             Some(RunnerPush::UsingPaths { .. })

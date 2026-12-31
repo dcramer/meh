@@ -10,6 +10,7 @@ use crate::{
         sign_ins,
     },
 };
+use meh_link::api::News;
 use meh_proto::id::{DeviceId, ProfileId};
 
 pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> Result<()> {
@@ -119,8 +120,15 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
     } = step.parts();
     agents::replace_device(step, old, new)?;
     automations::replace_device(step, old, new)?;
-    step.mine::<usage::Book>()
-        .replace_device(step.tx(), old, new)?;
+    let usage = step.mine::<usage::Book>();
+    let usage_version = usage.version();
+    usage.replace_device(step.tx(), old, new)?;
+    let version = usage.version();
+    if version != usage_version {
+        step.show(News::Usage {
+            usage_version: version,
+        });
+    }
     github::forget_devices(step, &[old]);
     notifications::forget_device(step, old)?;
     skills::forget_devices(step, &[old])?;

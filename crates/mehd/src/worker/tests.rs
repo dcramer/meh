@@ -3224,6 +3224,71 @@ async fn an_agent_that_died_goes_on_from_the_total_it_started_with() {
 }
 
 #[tokio::test]
+async fn pre_crash_usage_is_added_to_an_incremental_turn_finish() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.fake.say(responded(3));
+    bench
+        .until(|kind| matches!(kind, EventKind::Responded(_)))
+        .await;
+    bench.is_settled().await;
+    bench.fake.durable(DurableOutput::Ended { error: None });
+    bench.fake.0.lock().unwrap().say = None;
+    bench.started().await;
+    bench.fake.say(EventKind::turn_finished(
+        TurnEnd::Finished,
+        Usage {
+            output: 4,
+            ..Usage::default()
+        },
+    ));
+    let summary = bench.until(is_over).await;
+    assert_eq!(summary.usage.output, 7);
+    let local = bench.worker.local(thread).unwrap();
+    assert_eq!(local.accounting, meh_thread::TurnAccounting::default());
+    assert_eq!(local.counted.all.output, 7);
+    let turns = bench.worker.used_after(0, 9).unwrap();
+    assert_eq!(turns.last().unwrap().usage.all.output, 7);
+}
+
+#[tokio::test]
+async fn pre_crash_usage_is_not_double_counted_for_a_cumulative_turn_finish() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.fake.say(responded(3));
+    bench
+        .until(|kind| matches!(kind, EventKind::Responded(_)))
+        .await;
+    bench.is_settled().await;
+    bench.fake.durable(DurableOutput::Ended { error: None });
+    bench.fake.0.lock().unwrap().say = None;
+    bench.started().await;
+    let total = meh_proto::usage_totals::UsageTotals::from(Usage {
+        output: 7,
+        ..Usage::default()
+    });
+    let event = EventKind::turn_finished(
+        TurnEnd::Finished,
+        Usage {
+            output: 7,
+            ..Usage::default()
+        },
+    );
+    bench
+        .fake
+        .numbered_counted(DurableOutput::Event(event), false, Some(total));
+    let summary = bench.until(is_over).await;
+    assert_eq!(summary.usage.output, 7);
+    let local = bench.worker.local(thread).unwrap();
+    assert_eq!(local.accounting, meh_thread::TurnAccounting::default());
+    assert_eq!(local.counted.all.output, 7);
+    let turns = bench.worker.used_after(0, 9).unwrap();
+    assert_eq!(turns.last().unwrap().usage.all.output, 7);
+}
+
+#[tokio::test]
 async fn authoritative_counted_heals_poisoned_baseline_and_survives_crash() {
     let mut bench = Bench::new();
     let thread = bench.idle_thread().await;

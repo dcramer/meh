@@ -842,46 +842,37 @@ mod tests {
     }
 
     #[test]
-    fn unknown_models_never_inherit_a_window_and_a_reset_clears_it() {
+    fn windows_follow_the_model_keep_for_legacy_adapters_and_reset_explicitly() {
         let mut log = Log::new();
-        let named = EventKind::context_used(ContextUsed {
-            tokens: 40,
-            window: Some(1_000),
-            model: Some("big".into()),
-        });
-        log.push(named);
-        let unknown = EventKind::context_used(ContextUsed {
-            tokens: 50,
-            window: None,
-            model: None,
-        });
-        log.push(unknown);
+        let used = |tokens, window, model: Option<&str>| {
+            EventKind::context_used(ContextUsed {
+                tokens,
+                window,
+                model: model.map(str::to_owned),
+            })
+        };
+        log.push(used(40, Some(1_000), Some("a")));
+        log.push(used(50, None, Some("b")));
         assert_eq!(
             log.0.context.as_ref().map(|its| (its.tokens, its.window)),
-            Some((50, None))
+            Some((50, None)),
+            "a changed model doesn't inherit the old window"
         );
-        let named_again = EventKind::context_used(ContextUsed {
-            tokens: 60,
-            window: Some(2_000),
-            model: Some("big".into()),
-        });
-        log.push(named_again);
-        let other_unknown = EventKind::context_used(ContextUsed {
-            tokens: 70,
-            window: None,
-            model: None,
-        });
-        log.push(other_unknown);
+        log.push(used(60, Some(2_000), Some("b")));
+        log.push(used(70, None, None));
         assert_eq!(
             log.0.context.as_ref().map(|its| (its.tokens, its.window)),
-            Some((70, None))
+            Some((70, None)),
+            "a named model doesn't lend its window to an unknown one"
         );
-        let named_once_more = EventKind::context_used(ContextUsed {
-            tokens: 80,
-            window: Some(3_000),
-            model: Some("big".into()),
-        });
-        log.push(named_once_more);
+        log.push(used(75, Some(1_200), None));
+        log.push(used(80, None, None));
+        assert_eq!(
+            log.0.context.as_ref().map(|its| (its.tokens, its.window)),
+            Some((80, Some(1_200))),
+            "legacy model-less adapters keep their window"
+        );
+        log.push(used(90, Some(3_000), Some("b")));
         log.push(EventKind::context_used(ContextUsed::default()));
         assert_eq!(log.0.context, Some(ContextUsed::default()));
     }

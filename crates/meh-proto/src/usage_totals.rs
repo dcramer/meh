@@ -58,7 +58,7 @@ impl UsageTotals {
         let mut cache_read = 0u128;
         let mut cache_write = 0u128;
         let mut known_cost = 0u128;
-        let mut has_known_cost = false;
+        let mut priced_models = 0u128;
         let mut all_costs_known = !self.by_model.is_empty();
         for usage in self.by_model.values() {
             input += u128::from(usage.input);
@@ -67,7 +67,7 @@ impl UsageTotals {
             cache_write += u128::from(usage.cache_write);
             match usage.cost_micros {
                 Some(cost) => {
-                    has_known_cost = true;
+                    priced_models += 1;
                     known_cost += u128::from(cost);
                 }
                 None => all_costs_known = false,
@@ -79,7 +79,9 @@ impl UsageTotals {
             && cache_write == u128::from(self.all.cache_write);
         let known_costs_match = match self.all.cost_micros {
             None => known_cost == 0,
-            Some(all_cost) => has_known_cost && known_cost == u128::from(all_cost),
+            Some(all_cost) => {
+                priced_models > 0 && known_cost.abs_diff(u128::from(all_cost)) <= priced_models
+            }
         };
         ModelCoverage {
             tokens_match,
@@ -245,7 +247,7 @@ mod tests {
         assert!(!cost_missing.knows_the_models());
 
         let cost_wrong = UsageTotals {
-            all: usage(3, 4, Some(5)),
+            all: usage(3, 4, Some(8)),
             by_model: BTreeMap::from([
                 ("a".into(), usage(1, 2, Some(4))),
                 ("b".into(), usage(2, 2, Some(0))),
@@ -283,6 +285,20 @@ mod tests {
         };
         assert!(all_costs_known.model_coverage().all_costs_known);
         assert!(all_costs_known.knows_the_models());
+    }
+
+    #[test]
+    fn rounded_model_costs_allow_one_microdollar_per_model() {
+        let cost = |cost_micros| Usage {
+            cost_micros: Some(cost_micros),
+            ..Usage::default()
+        };
+        let tally = UsageTotals {
+            all: cost(3),
+            by_model: BTreeMap::from([("a".into(), cost(1)), ("b".into(), cost(1))]),
+        };
+        assert!(tally.model_coverage().known_costs_match);
+        assert!(tally.knows_the_models());
     }
 
     #[test]

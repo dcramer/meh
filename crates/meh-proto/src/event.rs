@@ -188,20 +188,6 @@ impl Usage {
         self.has_tokens() || self.cost_micros.is_some_and(|cost| cost > 0)
     }
 
-    pub fn same_tokens(&self, other: &Self) -> bool {
-        self.input == other.input
-            && self.output == other.output
-            && self.cache_read == other.cache_read
-            && self.cache_write == other.cache_write
-    }
-
-    pub fn tokens_include(&self, other: &Self) -> bool {
-        self.input >= other.input
-            && self.output >= other.output
-            && self.cache_read >= other.cache_read
-            && self.cache_write >= other.cache_write
-    }
-
     pub fn add(&mut self, more: &Self) {
         self.input = self.input.saturating_add(more.input);
         self.output = self.output.saturating_add(more.output);
@@ -275,9 +261,10 @@ pub struct ContextUsed {
 impl ContextUsed {
     #[must_use]
     pub fn or_window_of(self, before: Option<&Self>) -> Self {
-        let before = before.filter(|before| {
-            self.window.is_none() && before.model.is_some() && before.model == self.model
-        });
+        if self == Self::default() {
+            return self;
+        }
+        let before = before.filter(|before| self.window.is_none() && before.model == self.model);
         Self {
             window: self.window.or(before.and_then(|before| before.window)),
             ..self
