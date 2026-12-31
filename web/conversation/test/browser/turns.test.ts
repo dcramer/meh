@@ -2712,7 +2712,7 @@ test("a time and copy button have room of their own", async () => {
       const { tab } = await host.open(scene, { width, height: 2400 });
       const seen = await tab.run<{ shown: number; covered: string[] }>(`
         const drawn = [...document.querySelectorAll(".stamp")].filter((stamp) => stamp.checkVisibility());
-        const others = [...document.querySelectorAll(".log .what, .log .line > *, .log .act, .log .made > *, .from > span")];
+        const others = [...document.querySelectorAll(".log .what, .log .line > *, .log .act, .log .mountains:not([hidden]), .log .made > *, .from > span")];
         const covered = drawn.flatMap((stamp) => {
           const box = stamp.getBoundingClientRect();
           const isOver = (other) => {
@@ -4254,4 +4254,15 @@ test("on a narrow phone a peak can be tapped without moving the time or animatin
   assert.ok(height <= 24);
   assert.equal(animations, 0);
   assert.match(what, /Read results.log/);
+});
+
+test("a narrow desktop keeps the answer time beside the miniature", async () => {
+  const { tab } = await host.open("finished", { width: 500 });
+  const result = await tab.run(`
+    const stamp = document.querySelector(".fold:has(.mountains:not([hidden])) + .stamped .stamp");
+    const time = stamp.querySelector("time");
+    const ridge = stamp.parentElement.previousElementSibling.querySelector(".mountains");
+    return time.checkVisibility() && !!time.title && ridge.getBoundingClientRect().right < stamp.getBoundingClientRect().left;
+  `);
+  assert.equal(result, true);
 });
