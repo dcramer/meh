@@ -68,7 +68,7 @@ put('node_modules/@anthropic-ai/claude-agent-sdk/sdk.js', `
       if (options.resume === 'dies') {
         throw await new Promise((resolve) => (options.dies = () => (resolve(new Error('killed')), new Error('killed'))));
       }
-      if (options.resume === 'streams') yield* JSON.parse(process.env.STREAMS).map((event) => (event.isReplay || event.type === 'stream_event' ? event : { type: 'stream_event', event }));
+      if (options.resume === 'streams') yield* JSON.parse(process.env.STREAMS).map((event) => (event.isReplay || event.type === 'stream_event' || event.type === 'conversation_reset' ? event : { type: 'stream_event', event }));
       if (options.resume === 'strays') void Promise.reject(new Error('nobody looked at this'));
       if (options.resume === 'plans') {
         for (const input of JSON.parse(process.env.PLANS)) await options.hooks.Stop[0].hooks[0](input);
@@ -473,6 +473,26 @@ test('a response is heard when it begins, first says something and ends, and of 
     if (method === 'message' && params.message.type !== 'result') came.push(params.message.event ?? params.message);
   }
   assert.deepEqual(came, [read, ...heard]);
+});
+
+test('a conversation reset is passed on unchanged', async () => {
+  const reset = {
+    type: 'conversation_reset',
+    trigger: 'clear',
+    session_id: 'one',
+    new_conversation_id: 'conversation-2',
+    user_message_uuid: 'h-1',
+  };
+  const sidecar = startSidecar({ STREAMS: JSON.stringify([reset]) });
+  const params = { claude_code, folder: '/repo', run: 1, thread: 'one', resume: 'streams', as_it_is: true };
+  sidecar.stdin.write(JSON.stringify({ id: 1, method: 'start', params }) + '\n');
+  const came = [];
+  for await (const line of createInterface({ input: sidecar.stdout })) {
+    const { method, params } = JSON.parse(line);
+    if (method === 'closed') sidecar.stdin.end();
+    if (method === 'message' && params.message.type !== 'result') came.push(params.message);
+  }
+  assert.deepEqual(came, [reset]);
 });
 
 test('only a message Claude Code has not read is given back', async () => {

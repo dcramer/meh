@@ -35,6 +35,8 @@ struct Responding {
     first_chunk_ms: Option<u64>,
     model: Option<String>,
     asked_with: Value,
+    message_id: Option<String>,
+    saw_start: bool,
 }
 
 impl Responding {
@@ -44,6 +46,8 @@ impl Responding {
             first_chunk_ms: None,
             model: None,
             asked_with: Value::Null,
+            message_id: None,
+            saw_start: false,
         }
     }
 
@@ -52,14 +56,60 @@ impl Responding {
             let message = &event["message"];
             self.model = message["model"].as_str().map(str::to_owned);
             self.asked_with = message["usage"].clone();
+            self.message_id = message["id"].as_str().map(str::to_owned);
+            self.saw_start = true;
         } else if has_something(event) {
             let took = now_ms.saturating_sub(self.began_ms);
             self.first_chunk_ms.get_or_insert(took);
         }
     }
 
+    fn is_another_message(&self, message_id: Option<&str>) -> bool {
+        self.saw_start
+            && self
+                .message_id
+                .as_deref()
+                .zip(message_id)
+                .is_some_and(|(old, new)| old != new)
+    }
+
+    fn fallback_replacement(&self, event: &Value) -> bool {
+        let start = self.model.as_deref();
+        let differs = |model: &str| start.is_some_and(|start| !is_same_model(model, start));
+        is_fallback_usage(&event["usage"], start)
+            || event["type"] == "fallback_message"
+            || event["delta"]["type"] == "fallback_message"
+            || event["delta"]["fallback_message"] == true
+            || event["fallback_message"] == true
+            || event["model"].as_str().is_some_and(differs)
+            || event["message"]["model"].as_str().is_some_and(differs)
+            || is_fallback_usage(event, start)
+    }
+
     fn used(&self, told: &Value) -> Option<Usage> {
-        let count = |key: &str| told[key].as_u64().or(self.asked_with[key].as_u64());
+        self.used_when(told, is_fallback_usage(told, self.model.as_deref()))
+    }
+
+    fn used_in(&self, event: &Value) -> Option<Usage> {
+        if self.fallback_replacement(event) {
+            self.used_when(&event["usage"], true)
+        } else {
+            self.used(&event["usage"])
+        }
+    }
+
+    fn used_when(&self, told: &Value, replacing: bool) -> Option<Usage> {
+        let count = |key: &str| {
+            let told = told[key].as_u64();
+            if replacing && told.is_some() {
+                return told;
+            }
+            let start = self.asked_with[key].as_u64();
+            told.filter(|value| *value > 0)
+                .or(start.filter(|value| *value > 0))
+                .or(told)
+                .or(start)
+        };
         Some(Usage {
             input: count("input_tokens")?,
             output: told["output_tokens"].as_u64()?,
@@ -80,6 +130,26 @@ impl Responding {
             cut_off,
         }))
     }
+}
+
+fn is_fallback_usage(value: &Value, start_model: Option<&str>) -> bool {
+    let differs = |model: &str| start_model.is_some_and(|start| !is_same_model(model, start));
+    let has_fallback_iteration = |value: &Value| {
+        let mut iterations = value["iterations"].as_array().into_iter().flatten();
+        iterations.any(|iteration| {
+            iteration["type"] == "fallback_message"
+                || iteration["fallback_message"].is_object()
+                || iteration["fallback_message"].is_string()
+                || iteration["fallback_message"] == true
+                || iteration["model"].as_str().is_some_and(differs)
+        })
+    };
+    value["type"] == "fallback_message"
+        || value["fallback_message"] == true
+        || value["fallback_message"].is_object()
+        || value["fallback_message"].is_string()
+        || value["model"].as_str().is_some_and(differs)
+        || has_fallback_iteration(value)
 }
 
 fn has_something(event: &Value) -> bool {
@@ -125,6 +195,7 @@ pub struct Translator {
     workflows: BTreeMap<String, Progress>,
     workflow_commands: HashSet<String>,
     has_asked: bool,
+    accounting_already_reset: bool,
     just_ended: bool,
     watches: bool,
     knows_its_plans: bool,
@@ -191,6 +262,7 @@ impl Translator {
             workflow_commands: HashSet::new(),
             jobs: vec![],
             has_asked: false,
+            accounting_already_reset: false,
             just_ended: false,
             watches: false,
             knows_its_plans: true,
@@ -368,14 +440,8 @@ impl Translator {
                 self.responding.get_or_insert(Responding::since(now_ms));
                 self.asks()
             }
-            Some("system") if message["subtype"] == "init" => {
-                self.model = message["model"].as_str().map(str::to_owned);
-                if let Some(servers) = message["mcp_servers"].as_array() {
-                    let names = servers.iter().filter_map(|server| server["name"].as_str());
-                    self.mcp_servers = names.map(normalize_server_name).collect();
-                }
-                self.goes_on_in(&message["session_id"])
-            }
+            Some("system") if message["subtype"] == "init" => self.init(message),
+            Some("conversation_reset") => self.conversation_reset(message),
             Some("system") if message["subtype"] == "compact_boundary" => {
                 self.context = None;
                 vec![Output::Event(EventKind::Compacted)]
@@ -415,9 +481,51 @@ impl Translator {
         }
     }
 
+    fn response_started(&mut self, event: &Value, now_ms: u64) -> Vec<Output> {
+        let mut out = vec![];
+        let message_id = event["message"]["id"].as_str();
+        let begins = self
+            .responding
+            .as_ref()
+            .is_none_or(|responding| responding.is_another_message(message_id));
+        if begins {
+            if let Some(displaced) = self.responding.take() {
+                out.push(displaced.ends(None, true, now_ms));
+            }
+            self.responding = Some(Responding::since(now_ms));
+            out.extend(self.asks());
+        }
+        if let Some(responding) = self.responding.as_mut() {
+            responding.hears(event, now_ms);
+        }
+        out
+    }
+
+    fn response_model(&self, responding: Option<&str>) -> Option<String> {
+        match responding {
+            Some(model) => {
+                let ours = self
+                    .model
+                    .as_deref()
+                    .filter(|ours| is_same_model(ours, model));
+                ours.or(Some(model)).map(str::to_owned)
+            }
+            None => self.model.clone(),
+        }
+    }
+
+    pub fn cut_off_response(&mut self, now_ms: u64) -> Option<Output> {
+        self.responding
+            .take()
+            .map(|response| response.ends(None, true, now_ms))
+    }
+
     fn responds(&mut self, event: &Value, now_ms: u64) -> Vec<Output> {
+        if event["type"] == "message_start" {
+            return self.response_started(event, now_ms);
+        }
         if event["type"] == "message_delta" {
-            let Some(responding) = self.responding.take() else {
+            let Some(mut responding) = self.responding.take() else {
                 return vec![];
             };
             let delta = &event["delta"];
@@ -429,23 +537,23 @@ impl Translator {
                     went_on_with: None,
                 });
             }
-            let usage = responding.used(&event["usage"]);
-            let model = responding.model.as_deref();
-            let this_turns = self.model.as_deref();
-            let this_turns =
-                this_turns.filter(|its| model.is_some_and(|model| is_same_model(its, model)));
-            let model = this_turns.or(model).map(str::to_owned);
-            self.context = usage.map(|usage| ContextUsed {
-                tokens: usage.total(),
-                window: None,
-                model,
-            });
-            let context = self.context.clone().map(EventKind::context_used);
-            let responded = responding.ends(usage, false, now_ms);
-            return [responded]
-                .into_iter()
-                .chain(context.map(Output::Event))
-                .collect();
+            let usage = responding.used_in(event);
+            let model = self.response_model(responding.model.as_deref());
+            if responding.model.is_none() {
+                responding.model.clone_from(&model);
+            }
+            let mut out = vec![responding.ends(usage, false, now_ms)];
+            if let Some(usage) = usage {
+                self.context = Some(ContextUsed {
+                    tokens: usage.total(),
+                    window: None,
+                    model,
+                });
+                if let Some(context) = self.context.clone().map(EventKind::context_used) {
+                    out.push(Output::Event(context));
+                }
+            }
+            return out;
         }
         if let Some(responding) = &mut self.responding {
             responding.hears(event, now_ms);
@@ -474,7 +582,43 @@ impl Translator {
         }))]
     }
 
-    fn goes_on_in(&mut self, session: &Value) -> Vec<Output> {
+    fn reset_conversation_state(&mut self, reset_accounting: bool) {
+        self.context = None;
+        self.responding = None;
+        if reset_accounting {
+            self.total = Usage::default().into();
+        }
+    }
+
+    fn init(&mut self, message: &Value) -> Vec<Output> {
+        let already_reset = std::mem::take(&mut self.accounting_already_reset);
+        let out = self.goes_on_in(&message["session_id"], already_reset);
+        if let Some(servers) = message["mcp_servers"].as_array() {
+            let names = servers.iter().filter_map(|server| server["name"].as_str());
+            self.mcp_servers = names.map(normalize_server_name).collect();
+        }
+        let model = message["model"].as_str().filter(|model| !model.is_empty());
+        if let Some(model) = model {
+            self.model = Some(model.to_owned());
+        }
+        out
+    }
+
+    fn conversation_reset(&mut self, message: &Value) -> Vec<Output> {
+        let is_clear = message["trigger"] == "clear";
+        let changes_session = message["session_id"]
+            .as_str()
+            .filter(|session| !session.is_empty())
+            .is_some_and(|session| session != self.session);
+        let reset_accounting = is_clear || changes_session;
+        self.reset_conversation_state(reset_accounting);
+        if reset_accounting {
+            self.accounting_already_reset = true;
+        }
+        vec![]
+    }
+
+    fn goes_on_in(&mut self, session: &Value, accounting_already_reset: bool) -> Vec<Output> {
         let Some(session) = session.as_str() else {
             return vec![];
         };
@@ -482,7 +626,8 @@ impl Translator {
             return vec![];
         }
         session.clone_into(&mut self.session);
-        self.total = Usage::default().into();
+        self.model = None;
+        self.reset_conversation_state(!accounting_already_reset);
         vec![Output::Session(session.to_owned())]
     }
 
@@ -1009,7 +1154,10 @@ impl Translator {
 
     fn turn_finished(&mut self, result: &Value, now_ms: u64) -> Vec<Output> {
         let failed = result["is_error"] == true || result["subtype"] != "success";
-        let (usage, counted) = self.count(read_total(result), failed);
+        let (usage, counted) = match self.fallback_usage(result) {
+            Some(usage) => (usage, None),
+            None => self.count(read_total(result), failed),
+        };
         self.turn_ended_ms = now_ms;
         if !std::mem::take(&mut self.told_its_plans) {
             self.forget_what_was_due(now_ms);
@@ -1030,8 +1178,11 @@ impl Translator {
         let signed_out = std::mem::take(&mut self.signed_out);
         let stopped = std::mem::take(&mut self.interrupting);
         out.extend(self.tell_what_it_plans());
-        let left = self.responding.take().filter(|_| failed);
-        out.extend(left.map(|left| left.ends(None, true, now_ms)));
+        if failed {
+            out.extend(self.cut_off_response(now_ms));
+        } else {
+            self.responding = None;
+        }
         let refused = self.refused.take().map(EventKind::blocked);
         out.extend(refused.map(Output::Event));
         out.extend(self.context_with_window(result));
@@ -1065,6 +1216,34 @@ impl Translator {
             None => Output::Event(EventKind::turn_finished(end, usage)),
         });
         out
+    }
+
+    fn fallback_usage(&mut self, result: &Value) -> Option<UsageTotals> {
+        let lacks_models = result["modelUsage"]
+            .as_object()
+            .is_none_or(|models| models.is_empty());
+        if !lacks_models {
+            return None;
+        }
+        let told = &result["usage"];
+        let count = |key: &str| told[key].as_u64().unwrap_or(0);
+        let mut usage = Usage {
+            input: count("input_tokens"),
+            output: count("output_tokens"),
+            cache_read: count("cache_read_input_tokens"),
+            cache_write: count("cache_creation_input_tokens"),
+            cost_micros: None,
+        };
+        if usage.total() == 0 {
+            return None;
+        }
+        if let Some(cost) = cost_micros(&result["total_cost_usd"]) {
+            let before = self.total.all.cost_micros.unwrap_or(0);
+            usage.cost_micros = Some(cost.saturating_sub(before));
+        }
+        let delta = UsageTotals::from(usage);
+        self.total.add(&delta);
+        Some(delta)
     }
 
     fn count(&mut self, total: UsageTotals, failed: bool) -> (UsageTotals, Option<UsageTotals>) {
@@ -1140,8 +1319,7 @@ fn error_text(result: &Value) -> String {
     }
 }
 
-fn undated_model(name: &str) -> &str {
-    let name = name.strip_suffix("[1m]").unwrap_or(name);
+fn strip_date(name: &str) -> &str {
     let is_date = |last: &str| last.len() == 8 && last.bytes().all(|it| it.is_ascii_digit());
     match name.rsplit_once('-') {
         Some((model, last)) if is_date(last) => model,
@@ -1149,27 +1327,61 @@ fn undated_model(name: &str) -> &str {
     }
 }
 
+fn undated_model(name: &str) -> String {
+    match name.strip_suffix("[1m]") {
+        Some(base) => format!("{}[1m]", strip_date(base)),
+        None => strip_date(name).to_owned(),
+    }
+}
+
+fn relaxed_model(name: &str) -> String {
+    let base = name.strip_suffix("[1m]").unwrap_or(name);
+    strip_date(base).to_owned()
+}
+
 fn is_same_model(one: &str, other: &str) -> bool {
-    undated_model(one) == undated_model(other)
+    relaxed_model(one) == relaxed_model(other)
+}
+
+fn single_window(windows: HashSet<u64>) -> Option<u64> {
+    let mut windows = windows.into_iter();
+    let first = windows.next()?;
+    windows.next().is_none().then_some(first)
 }
 
 fn context_window(result: &Value, model: &str) -> Option<u64> {
     let models = result["modelUsage"].as_object()?;
-    let mut all = models.iter();
-    let similar = all.find(|(name, its)| {
-        let canonical = its["canonicalModel"].as_str();
-        is_same_model(name, model) || canonical.is_some_and(|name| is_same_model(name, model))
-    });
-    let its = models.get(model).or(similar.map(|(_, its)| its))?;
-    its["contextWindow"].as_u64()
+    let positive = |usage: &Value| usage["contextWindow"].as_u64().filter(|window| *window > 0);
+    if let Some(window) = models.get(model).and_then(|usage| positive(usage)) {
+        return Some(window);
+    }
+    let matching = |wanted: &str, normalize: fn(&str) -> String| -> HashSet<u64> {
+        models
+            .iter()
+            .filter(|(name, usage)| {
+                normalize(name) == wanted
+                    || usage["canonicalModel"]
+                        .as_str()
+                        .is_some_and(|canonical| normalize(canonical) == wanted)
+            })
+            .filter_map(|(_, usage)| positive(usage))
+            .collect()
+    };
+    let strict = matching(&undated_model(model), undated_model);
+    if !strict.is_empty() {
+        return single_window(strict);
+    }
+    single_window(matching(&relaxed_model(model), relaxed_model))
+}
+
+fn cost_micros(usd: &Value) -> Option<u64> {
+    usd.as_f64()
+        .filter(|usd| usd.is_finite() && *usd >= 0.0 && *usd < 1e9)
+        .map(|usd| (usd * 1e6).round() as u64)
 }
 
 fn read_total(result: &Value) -> UsageTotals {
-    let micros = |usd: &Value| {
-        usd.as_f64()
-            .filter(|usd| usd.is_finite() && *usd >= 0.0 && *usd < 1e9)
-            .map(|usd| (usd * 1e6).round() as u64)
-    };
+    let micros = cost_micros;
     let models = result["modelUsage"].as_object().into_iter().flatten();
     let by_model: BTreeMap<_, _> = models
         .map(|(name, model)| {
@@ -1428,6 +1640,7 @@ mod tests {
                         usage.all.cost_micros.unwrap()
                     )
                 }
+                EventKind::Responded(response) => format!("responded {}", response.cut_off),
                 other => format!("{other:?}"),
             })
             .collect();
@@ -1437,8 +1650,11 @@ mod tests {
                 "start",
                 "Read calc.py Running",
                 "Read calc.py Done",
+                "responded true",
                 "Edit calc.py Running",
                 "Edit calc.py Done +1 -1",
+                "responded true",
+                "responded true",
                 "say Fixed `add` in calc.py to return `a + b` and sent the \"fixed\" notification.",
                 "Finished 637 5571",
                 "start",
@@ -2867,5 +3083,633 @@ mod tests {
         assert_eq!(events(claude.message(&result, NOW)).len(), 2);
         assert_eq!(claude.begin_after(before), []);
         assert!(!claude.in_turn());
+    }
+    fn turn_result(claude: &mut Translator, result: Value) -> (UsageTotals, Option<UsageTotals>) {
+        match claude.message(&result, NOW).into_iter().last() {
+            Some(Output::TurnFinished { usage, counted, .. }) => (*usage, Some(*counted)),
+            Some(Output::Event(EventKind::TurnFinished { usage, .. })) => (usage, None),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn turns_with(claude: &mut Translator, messages: Vec<(u64, Value)>) -> Vec<Response> {
+        responses(claude, messages)
+    }
+
+    #[test]
+    fn zero_valued_delta_tokens_do_not_erase_what_message_start_reported() {
+        let start_with = |usage: Value| {
+            streams(json!({"type": "message_start", "message": {
+                "id": "m", "model": "big-20260101", "usage": usage}}))
+        };
+        let delta = |usage: Value| streams(json!({"type": "message_delta", "usage": usage}));
+        let one = |start: Value, ended: Value| {
+            let mut claude = Translator::new("/work");
+            let said = turns_with(&mut claude, vec![(0, start), (10, ended)]);
+            assert_eq!(said.len(), 1, "{said:?}");
+            said.into_iter().next().unwrap().usage
+        };
+
+        assert_eq!(
+            one(
+                starts(),
+                delta(json!({
+                    "input_tokens": 0,
+                    "cache_read_input_tokens": 0,
+                    "cache_creation_input_tokens": 0,
+                    "output_tokens": 20,
+                })),
+            ),
+            Some(Usage {
+                input: 3,
+                cache_read: 90,
+                cache_write: 7,
+                output: 20,
+                cost_micros: None,
+            }),
+        );
+        assert_eq!(
+            one(
+                start_with(json!({
+                    "input_tokens": 100,
+                    "cache_read_input_tokens": 200,
+                    "cache_creation_input_tokens": 50,
+                    "output_tokens": 1,
+                })),
+                delta(json!({
+                    "input_tokens": 3,
+                    "cache_read_input_tokens": 2,
+                    "cache_creation_input_tokens": 1,
+                    "output_tokens": 9,
+                })),
+            ),
+            Some(Usage {
+                input: 3,
+                cache_read: 2,
+                cache_write: 1,
+                output: 9,
+                cost_micros: None,
+            }),
+            "a positive delta replaces an earlier count, even a larger one",
+        );
+        assert_eq!(
+            one(
+                starts(),
+                delta(json!({
+                    "input_tokens": null,
+                    "cache_read_input_tokens": null,
+                    "cache_creation_input_tokens": null,
+                    "output_tokens": 5,
+                })),
+            ),
+            Some(Usage {
+                input: 3,
+                cache_read: 90,
+                cache_write: 7,
+                output: 5,
+                cost_micros: None,
+            }),
+        );
+        assert_eq!(
+            one(
+                start_with(json!({
+                    "input_tokens": 0,
+                    "cache_read_input_tokens": 0,
+                    "cache_creation_input_tokens": 0,
+                    "output_tokens": 1,
+                })),
+                delta(json!({
+                    "input_tokens": 0,
+                    "cache_read_input_tokens": 0,
+                    "cache_creation_input_tokens": 0,
+                    "output_tokens": 4,
+                })),
+            ),
+            Some(Usage {
+                input: 0,
+                cache_read: 0,
+                cache_write: 0,
+                output: 4,
+                cost_micros: None,
+            }),
+            "genuine zeros stay zero",
+        );
+        assert_eq!(
+            one(
+                start_with(json!({
+                    "input_tokens": 100,
+                    "cache_read_input_tokens": 200,
+                    "cache_creation_input_tokens": 50,
+                    "output_tokens": 1,
+                })),
+                delta(json!({
+                    "input_tokens": 0,
+                    "cache_read_input_tokens": 0,
+                    "cache_creation_input_tokens": 0,
+                    "output_tokens": 9,
+                    "iterations": [{"type": "fallback_message"}],
+                })),
+            ),
+            Some(Usage {
+                input: 0,
+                cache_read: 0,
+                cache_write: 0,
+                output: 9,
+                cost_micros: None,
+            }),
+            "a fallback replacement may explicitly zero the earlier counts",
+        );
+    }
+
+    #[test]
+    fn a_delta_without_final_output_keeps_the_last_good_context() {
+        let mut claude = Translator::new("/work");
+        for message in fills() {
+            claude.message(&message, NOW);
+        }
+        let context = ContextUsed {
+            tokens: 3 + 90 + 7 + 20,
+            window: None,
+            model: Some("big-20260101".into()),
+        };
+        assert_eq!(claude.context, Some(context.clone()));
+
+        let start = streams(json!({"type": "message_start", "message": {
+            "id": "m2", "model": "big-20260101",
+            "usage": {"input_tokens": 50, "output_tokens": 1}}}));
+        let delta = streams(json!({"type": "message_delta", "usage": {"input_tokens": 51}}));
+        let said: Vec<_> = [start, delta]
+            .iter()
+            .flat_map(|message| events(claude.message(message, NOW + 100)))
+            .collect();
+        let responded: Vec<_> = said
+            .into_iter()
+            .filter_map(|kind| match kind {
+                EventKind::Responded(response) => Some(response),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(responded.len(), 1);
+        assert_eq!(responded[0].usage, None);
+        assert_eq!(responded[0].model.as_deref(), Some("big-20260101"));
+        assert_eq!(
+            claude.context,
+            Some(context),
+            "missing final output must not erase valid context"
+        );
+
+        let result = over_with(json!({"big-20260101": {"contextWindow": 200_000}}));
+        let contexts = contexts(&mut claude, &[result]);
+        assert_eq!(
+            contexts,
+            [ContextUsed {
+                tokens: 3 + 90 + 7 + 20,
+                window: Some(200_000),
+                model: Some("big-20260101".into()),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_message_start_tracks_a_response_without_a_requesting_status() {
+        let mut claude = Translator::new("/work");
+        let text = streams(json!({"type": "content_block_delta", "index": 0,
+            "delta": {"type": "text_delta", "text": "Hi"}}));
+        let end = streams(json!({"type": "message_delta", "usage": {"output_tokens": 20}}));
+        let said = claude.message(&starts(), NOW);
+        assert!(said.contains(&Output::Event(EventKind::TurnStarted)));
+        assert!(claude.in_turn() && claude.has_asked);
+        claude.message(&text, NOW + 50);
+        let said = claude.message(&end, NOW + 100);
+        let response = events(said)
+            .into_iter()
+            .find_map(|kind| match kind {
+                EventKind::Responded(response) => Some(response),
+                _ => None,
+            })
+            .expect("a response");
+        assert_eq!(
+            response,
+            Response {
+                began_ms: NOW,
+                ended_ms: NOW + 100,
+                first_chunk_ms: Some(50),
+                model: Some("big-20260101".into()),
+                usage: Some(Usage {
+                    input: 3,
+                    cache_read: 90,
+                    cache_write: 7,
+                    output: 20,
+                    cost_micros: None,
+                }),
+                ..Response::default()
+            }
+        );
+        assert_eq!(
+            claude.context,
+            Some(ContextUsed {
+                tokens: 3 + 90 + 7 + 20,
+                window: None,
+                model: Some("big-20260101".into()),
+            })
+        );
+    }
+
+    #[test]
+    fn duplicate_requesting_statuses_keep_the_first_start_time() {
+        let mut claude = Translator::new("/work");
+        claude.message(&asks(), NOW);
+        claude.message(&asks(), NOW + 100);
+        claude.message(&starts(), NOW + 200);
+        let end = streams(json!({"type": "message_delta", "usage": {"output_tokens": 20}}));
+        let response = turns_with(&mut claude, vec![(300, end)]);
+        assert_eq!(response.len(), 1);
+        assert_eq!(
+            (response[0].began_ms, response[0].ended_ms),
+            (NOW, NOW + 300)
+        );
+    }
+
+    #[test]
+    fn a_new_message_id_cuts_off_the_unfinished_response_and_starts_fresh() {
+        let start = |id: &str| {
+            streams(json!({"type": "message_start", "message": {
+                "id": id, "model": "big-20260101",
+                "usage": {"input_tokens": 3, "cache_read_input_tokens": 90,
+                    "cache_creation_input_tokens": 7, "output_tokens": 1}}}))
+        };
+        let text = streams(json!({"type": "content_block_delta", "index": 0,
+            "delta": {"type": "text_delta", "text": "Hi"}}));
+        let end = streams(json!({"type": "message_delta", "usage": {"output_tokens": 20}}));
+        let mut claude = Translator::new("/work");
+        let mut told = vec![];
+        told.extend(events(claude.message(&start("one"), NOW)));
+        claude.message(&text, NOW + 40);
+        told.extend(events(claude.message(&start("two"), NOW + 100)));
+        told.extend(events(claude.message(&start("two"), NOW + 150)));
+        told.extend(events(claude.message(&end, NOW + 200)));
+        let responses: Vec<_> = told
+            .into_iter()
+            .filter_map(|kind| match kind {
+                EventKind::Responded(response) => Some(response),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            responses,
+            [
+                Response {
+                    began_ms: NOW,
+                    ended_ms: NOW + 100,
+                    first_chunk_ms: Some(40),
+                    model: Some("big-20260101".into()),
+                    usage: None,
+                    helper: None,
+                    cut_off: true,
+                },
+                Response {
+                    began_ms: NOW + 100,
+                    ended_ms: NOW + 200,
+                    first_chunk_ms: None,
+                    model: Some("big-20260101".into()),
+                    usage: Some(Usage {
+                        input: 3,
+                        cache_read: 90,
+                        cache_write: 7,
+                        output: 20,
+                        cost_micros: None,
+                    }),
+                    helper: None,
+                    cut_off: false,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_helpers_message_start_does_not_touch_the_main_response() {
+        let helper = json!({"type": "stream_event", "parent_tool_use_id": "call",
+            "event": {"type": "message_start", "message": {
+                "id": "helper", "model": "small",
+                "usage": {"input_tokens": 999, "output_tokens": 9}}}});
+        let mut untouched = Translator::new("/work");
+        assert_eq!(untouched.message(&helper, NOW), []);
+        assert!(untouched.responding.is_none() && !untouched.in_turn());
+
+        let mut claude = Translator::new("/work");
+        claude.message(&starts(), NOW);
+        assert_eq!(claude.message(&helper, NOW + 50), []);
+        let end = streams(json!({"type": "message_delta", "usage": {"output_tokens": 20}}));
+        let response = turns_with(&mut claude, vec![(100, end)]);
+        assert_eq!(response.len(), 1);
+        assert_eq!(response[0].began_ms, NOW);
+        assert_eq!(response[0].ended_ms, NOW + 100);
+        assert_eq!(response[0].model.as_deref(), Some("big-20260101"));
+        assert_eq!(
+            response[0].usage,
+            Some(Usage {
+                input: 3,
+                cache_read: 90,
+                cache_write: 7,
+                output: 20,
+                cost_micros: None,
+            })
+        );
+    }
+
+    #[test]
+    fn clearing_the_conversation_counts_from_nothing_even_before_a_new_init() {
+        let result = |output: u64| {
+            json!({"type": "result", "subtype": "success",
+                "modelUsage": {"one": {"outputTokens": output}}})
+        };
+        let mut claude = Translator::new("/work");
+        claude.session = "session-1".into();
+        assert_eq!(turn_result(&mut claude, result(100)).0.all.output, 100);
+        let reset = json!({"type": "conversation_reset", "trigger": "clear",
+            "session_id": "session-1", "new_conversation_id": "conversation-2"});
+        assert_eq!(claude.message(&reset, NOW), []);
+        assert_eq!(
+            claude.session, "session-1",
+            "new_conversation_id is not the session"
+        );
+        assert_eq!(turn_result(&mut claude, result(0)).0.all.output, 0);
+        assert_eq!(turn_result(&mut claude, result(12)).0.all.output, 12);
+        assert_eq!(turn_result(&mut claude, result(17)).0.all.output, 5);
+
+        let mut without_id = Translator::new("/work");
+        without_id.session = "session-1".into();
+        assert_eq!(turn_result(&mut without_id, result(100)).0.all.output, 100);
+        let reset = json!({"type": "conversation_reset", "trigger": "clear",
+            "new_conversation_id": "conversation-2"});
+        without_id.message(&reset, NOW);
+        assert_eq!(without_id.session, "session-1");
+        assert_eq!(turn_result(&mut without_id, result(12)).0.all.output, 12);
+    }
+
+    #[test]
+    fn a_conversation_reset_and_its_new_session_init_reset_accounting_once() {
+        let result = |output: u64| {
+            json!({"type": "result", "subtype": "success",
+                "modelUsage": {"one": {"outputTokens": output}}})
+        };
+        let mut changed_by_init = Translator::new("/work");
+        changed_by_init.session = "one".into();
+        assert_eq!(
+            turn_result(&mut changed_by_init, result(100)).0.all.output,
+            100
+        );
+        let reset = json!({"type": "conversation_reset", "trigger": "branch",
+            "session_id": "one", "new_conversation_id": "conversation-2"});
+        changed_by_init.message(&reset, NOW);
+        assert_eq!(changed_by_init.total.all.output, 100);
+        let init = json!({"type": "system", "subtype": "init",
+            "session_id": "two", "model": "new-model"});
+        let said = changed_by_init.message(&init, NOW);
+        assert!(said.contains(&Output::Session("two".into())), "{said:?}");
+        assert_eq!(
+            changed_by_init.total.all.output, 0,
+            "reset once on transition"
+        );
+        assert_eq!(changed_by_init.model.as_deref(), Some("new-model"));
+        assert_eq!(
+            turn_result(&mut changed_by_init, result(10)).0.all.output,
+            10
+        );
+
+        let mut already_reset = Translator::new("/work");
+        already_reset.session = "one".into();
+        assert_eq!(
+            turn_result(&mut already_reset, result(100)).0.all.output,
+            100
+        );
+        let reset = json!({"type": "conversation_reset", "trigger": "clear",
+            "session_id": "one", "new_conversation_id": "conversation-2"});
+        already_reset.message(&reset, NOW);
+        assert_eq!(turn_result(&mut already_reset, result(12)).0.all.output, 12);
+        let said = already_reset.message(&init, NOW);
+        assert!(said.contains(&Output::Session("two".into())), "{said:?}");
+        assert_eq!(
+            already_reset.total.all.output, 12,
+            "already reset; the init must not erase new usage"
+        );
+        assert_eq!(turn_result(&mut already_reset, result(17)).0.all.output, 5);
+
+        let mut changed_by_reset = Translator::new("/work");
+        changed_by_reset.session = "one".into();
+        assert_eq!(
+            turn_result(&mut changed_by_reset, result(100)).0.all.output,
+            100
+        );
+        let reset = json!({"type": "conversation_reset", "trigger": "branch",
+            "session_id": "two", "new_conversation_id": "conversation-2"});
+        changed_by_reset.message(&reset, NOW);
+        assert_eq!(changed_by_reset.total.all.output, 0);
+        assert_eq!(changed_by_reset.session, "one");
+    }
+
+    #[test]
+    fn a_reset_clears_pending_context_and_response_and_still_hears_its_handover() {
+        let mut claude = Translator::new("/work");
+        claude.session = "one".into();
+        for message in fills() {
+            claude.message(&message, NOW);
+        }
+        assert!(claude.context.is_some());
+        claude.message(&starts(), NOW);
+        assert!(claude.responding.is_some());
+        claude.is_handed("h-1");
+        let reset = json!({"type": "conversation_reset", "trigger": "clear",
+            "session_id": "one", "user_message_uuid": "h-1"});
+        let said = claude.message(&reset, NOW);
+        assert!(
+            said.contains(&Output::Heard {
+                handover: "h-1".into(),
+                is_saved: false,
+            }),
+            "{said:?}"
+        );
+        assert!(claude.context.is_none());
+        assert!(claude.responding.is_none());
+        let end = streams(json!({"type": "message_delta", "usage": {"output_tokens": 5}}));
+        assert!(turns_with(&mut claude, vec![(0, end)]).is_empty());
+    }
+
+    #[test]
+    fn an_init_without_a_model_keeps_the_known_one_within_a_session() {
+        let mut claude = Translator::new("/work");
+        claude.session = "one".into();
+        let init = |session: &str, model: Option<&str>| {
+            let mut message = json!({"type": "system", "subtype": "init",
+                "session_id": session});
+            if let Some(model) = model {
+                message["model"] = json!(model);
+            }
+            message
+        };
+        claude.message(&init("one", Some("big")), NOW);
+        assert_eq!(claude.model.as_deref(), Some("big"));
+        claude.message(&asks(), NOW);
+        claude.context = Some(ContextUsed {
+            tokens: 7,
+            window: None,
+            model: Some("big".into()),
+        });
+        assert!(claude.responding.is_some());
+        assert_eq!(claude.message(&init("one", None), NOW), []);
+        assert_eq!(claude.model.as_deref(), Some("big"));
+        assert!(claude.context.is_some() && claude.responding.is_some());
+        assert_eq!(claude.message(&init("one", Some("")), NOW), []);
+        assert_eq!(claude.model.as_deref(), Some("big"));
+
+        let said = claude.message(&init("two", None), NOW);
+        assert!(said.contains(&Output::Session("two".into())), "{said:?}");
+        assert_eq!(claude.model, None);
+        assert!(claude.context.is_none());
+        assert!(claude.responding.is_none());
+
+        let counted = UsageTotals::from(Usage {
+            output: 50,
+            ..Usage::default()
+        });
+        let mut resumed = Translator::going_on("/work", counted, true);
+        let init = json!({"type": "system", "subtype": "init",
+            "session_id": "fresh", "model": "big"});
+        assert_eq!(resumed.message(&init, NOW), []);
+        assert_eq!(resumed.total.all.output, 50);
+        assert_eq!(resumed.model.as_deref(), Some("big"));
+    }
+
+    #[test]
+    fn a_context_window_keeps_the_1m_variant_and_refuses_ambiguous_models() {
+        let dated = json!({"type": "result", "subtype": "success", "modelUsage": {
+            "big-20260101": {"contextWindow": 200_000},
+            "big-20260101[1m]": {"contextWindow": 1_000_000},
+        }});
+        assert_eq!(context_window(&dated, "big[1m]"), Some(1_000_000));
+        assert_eq!(context_window(&dated, "big-20260101[1m]"), Some(1_000_000));
+        assert_eq!(context_window(&dated, "big-20260101"), Some(200_000));
+
+        let conflicting = json!({"type": "result", "subtype": "success", "modelUsage": {
+            "one": {"canonicalModel": "big", "contextWindow": 200_000},
+            "two": {"canonicalModel": "big", "contextWindow": 1_000_000},
+        }});
+        assert_eq!(context_window(&conflicting, "big"), None);
+        let agreeing = json!({"type": "result", "subtype": "success", "modelUsage": {
+            "one": {"canonicalModel": "big", "contextWindow": 500_000},
+            "two": {"canonicalModel": "big", "contextWindow": 500_000},
+        }});
+        assert_eq!(context_window(&agreeing, "big"), Some(500_000));
+    }
+
+    #[test]
+    fn a_missing_response_model_falls_back_to_the_sessions_model() {
+        let mut claude = Translator::new("/work");
+        let init = json!({"type": "system", "subtype": "init",
+            "session_id": "one", "model": "big"});
+        claude.message(&init, NOW);
+        let start = streams(json!({"type": "message_start", "message": {
+            "id": "m", "usage": {"input_tokens": 5, "output_tokens": 1}}}));
+        let end = streams(json!({"type": "message_delta", "usage": {"output_tokens": 10}}));
+        let said: Vec<_> = [start.clone(), end.clone()]
+            .iter()
+            .flat_map(|message| events(claude.message(message, NOW)))
+            .collect();
+        let response = said
+            .iter()
+            .find_map(|kind| match kind {
+                EventKind::Responded(response) => Some(response),
+                _ => None,
+            })
+            .expect("a response");
+        assert_eq!(response.model.as_deref(), Some("big"));
+        let context = said
+            .iter()
+            .find_map(|kind| match kind {
+                EventKind::ContextUsed(context) => Some(context),
+                _ => None,
+            })
+            .expect("context");
+        assert_eq!(context.model.as_deref(), Some("big"));
+
+        let mut other = Translator::new("/work");
+        other.message(&init, NOW);
+        let start = streams(json!({"type": "message_start", "message": {
+            "id": "m", "model": "other", "usage": {"input_tokens": 5, "output_tokens": 1}}}));
+        let response = turns_with(&mut other, vec![(0, start), (10, end)]);
+        assert_eq!(response[0].model.as_deref(), Some("other"));
+        assert_eq!(
+            other.context.as_ref().and_then(|c| c.model.as_deref()),
+            Some("other")
+        );
+    }
+
+    #[test]
+    fn a_result_without_model_usage_counts_its_own_delta_then_the_remaining_cumulative() {
+        let cumulative = |output: u64| {
+            json!({"type": "result", "subtype": "success",
+                "modelUsage": {"one": {"outputTokens": output}}})
+        };
+        let mut claude = Translator::new("/work");
+        assert_eq!(turn_result(&mut claude, cumulative(100)).0.all.output, 100);
+        let fallback = json!({"type": "result", "subtype": "success",
+            "usage": {"input_tokens": 3, "output_tokens": 12,
+                "cache_read_input_tokens": 4, "cache_creation_input_tokens": 5}});
+        let (usage, counted) = turn_result(&mut claude, fallback);
+        assert_eq!(
+            usage.all,
+            Usage {
+                input: 3,
+                output: 12,
+                cache_read: 4,
+                cache_write: 5,
+                cost_micros: None,
+            }
+        );
+        assert_eq!(counted, None);
+        let (usage, counted) = turn_result(&mut claude, cumulative(120));
+        assert_eq!(usage.all.output, 8);
+        assert_eq!(
+            counted,
+            Some(UsageTotals {
+                all: Usage {
+                    output: 120,
+                    ..Usage::default()
+                },
+                by_model: BTreeMap::from([(
+                    "one".into(),
+                    Usage {
+                        output: 120,
+                        ..Usage::default()
+                    }
+                )]),
+            })
+        );
+
+        let mut empty = Translator::new("/work");
+        let fallback = json!({"type": "result", "subtype": "success",
+            "modelUsage": {}, "usage": {"output_tokens": 7}});
+        let (usage, counted) = turn_result(&mut empty, fallback);
+        assert_eq!(usage.all.output, 7);
+        assert_eq!(counted, None);
+
+        let with_cost = |output: u64, cost: f64| {
+            json!({"type": "result", "subtype": "success", "total_cost_usd": cost,
+                "modelUsage": {"one": {"outputTokens": output, "costUSD": cost}}})
+        };
+        let mut costed = Translator::new("/work");
+        assert_eq!(
+            turn_result(&mut costed, with_cost(100, 0.01)).0.all.output,
+            100
+        );
+        let fallback = json!({"type": "result", "subtype": "success",
+            "total_cost_usd": 0.015, "usage": {"output_tokens": 12}});
+        let (usage, counted) = turn_result(&mut costed, fallback);
+        assert_eq!(usage.all.output, 12);
+        assert_eq!(usage.all.cost_micros, Some(5_000));
+        assert_eq!(counted, None);
+        let (usage, _) = turn_result(&mut costed, with_cost(120, 0.02));
+        assert_eq!(usage.all.output, 8);
+        assert_eq!(usage.all.cost_micros, Some(5_000));
     }
 }

@@ -465,7 +465,12 @@ async fn pump(
             }
         }
     }
-    if translator.lock().unwrap().in_turn() {
+    let mut translator = translator.lock().unwrap();
+    if translator.in_turn() {
+        if let Some(response) = translator.cut_off_response(now_ms()) {
+            let _ = outputs.send(response);
+        }
+        drop(translator);
         let error = error.unwrap_or_else(|| "Claude Code stopped unexpectedly".to_owned());
         let _ = outputs.send(Output::CutOff(error));
     }
@@ -1401,5 +1406,90 @@ mod tests {
         };
         let cancelled = node.hears("cancel_ask").await;
         assert_eq!(cancelled["params"]["ask_id"], ask_id);
+    }
+    #[tokio::test]
+    async fn closing_mid_response_sends_the_cut_off_response_before_cutting_off() {
+        let start = json!({"type": "stream_event", "event": {"type": "message_start",
+            "message": {"id": "m", "model": "big",
+                "usage": {"input_tokens": 3, "output_tokens": 1}}}});
+        for reason in [Some("it crashed".to_owned()), None] {
+            let (notes, inbox) = mpsc::unbounded_channel();
+            let (say, mut outputs) = mpsc::unbounded_channel();
+            tokio::spawn(pump(inbox, nobodys(), say));
+            let _ = notes.send(Note::Message(start.clone()));
+            match reason.clone() {
+                Some(reason) => {
+                    let _ = notes.send(Note::Closed(Some(reason)));
+                }
+                None => drop(notes),
+            }
+            let mut said = vec![];
+            while let Some(output) = outputs.recv().await {
+                said.push(output);
+            }
+            let responded = said
+                .iter()
+                .position(|output| {
+                    matches!(output, Output::Event(EventKind::Responded(response))
+                        if response.cut_off && response.usage.is_none())
+                })
+                .unwrap_or_else(|| panic!("{said:?}"));
+            let cutoff = said
+                .iter()
+                .position(|output| matches!(output, Output::CutOff(_)))
+                .unwrap_or_else(|| panic!("{said:?}"));
+            assert!(responded < cutoff, "{said:?}");
+            assert_eq!(
+                said.iter()
+                    .filter(|output| matches!(output, Output::Event(EventKind::Responded(_))))
+                    .count(),
+                1
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn closing_after_a_completed_response_or_while_idle_adds_no_response() {
+        let (notes, inbox) = mpsc::unbounded_channel();
+        let (say, mut outputs) = mpsc::unbounded_channel();
+        tokio::spawn(pump(inbox, nobodys(), say));
+        let _ = notes.send(Note::Closed(None));
+        drop(notes);
+        let mut said = vec![];
+        while let Some(output) = outputs.recv().await {
+            said.push(output);
+        }
+        assert!(said.is_empty(), "{said:?}");
+
+        let (notes, inbox) = mpsc::unbounded_channel();
+        let (say, mut outputs) = mpsc::unbounded_channel();
+        tokio::spawn(pump(inbox, nobodys(), say));
+        let start = json!({"type": "stream_event", "event": {"type": "message_start",
+            "message": {"id": "m", "model": "big",
+                "usage": {"input_tokens": 3, "output_tokens": 1}}}});
+        let end = json!({"type": "stream_event", "event": {"type": "message_delta",
+            "usage": {"output_tokens": 5}}});
+        let _ = notes.send(Note::Message(start));
+        let _ = notes.send(Note::Message(end));
+        let _ = notes.send(Note::Closed(None));
+        drop(notes);
+        let mut said = vec![];
+        while let Some(output) = outputs.recv().await {
+            said.push(output);
+        }
+        let responses: Vec<_> = said
+            .iter()
+            .filter_map(|output| match output {
+                Output::Event(EventKind::Responded(response)) => Some(response),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(responses.len(), 1, "{said:?}");
+        assert!(!responses[0].cut_off);
+        assert!(responses[0].usage.is_some());
+        assert!(
+            said.iter()
+                .any(|output| matches!(output, Output::CutOff(_)))
+        );
     }
 }
