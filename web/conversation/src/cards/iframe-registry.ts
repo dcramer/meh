@@ -11,7 +11,7 @@ export interface Around {
   frame(of: FrameOf): Given;
   callApp(ref: BlockRef, method: AppMethod, params: unknown): Promise<AppReply>;
   openLink(url: string): void;
-  openWhole(ref: BlockRef): void;
+  openWhole(ref: BlockRef, inTab?: boolean): void;
 }
 
 export const keyOf = ({ seq, index }: BlockRef) => `${seq}/${index}`;

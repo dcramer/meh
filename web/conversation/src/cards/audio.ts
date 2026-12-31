@@ -301,7 +301,6 @@ function renderAudio(block: SoundBlock, name: string, isWhole: boolean, line: HT
 
 export const sound: Component<SoundBlock> = {
   has: () => "line",
-  opensAnywhere: true,
   draws(block, { name, line, cleared }) {
     return renderAudio(block, name, false, line, cleared);
   },

@@ -670,8 +670,9 @@ test("a small page works in the thread, and a tall one is cut until you ask for 
   await show();
   assert.deepEqual(await tab.run<Lays>(lays), cut);
   await tab.run("[...document.querySelectorAll('.cover')].at(-1).click(); document.querySelector('.asks-about').click()");
-  const opened = (await calls(tab)).flatMap((call) => (call.call === "openPanel" ? [[call.name, call.detail]] : []));
-  assert.deepEqual(opened, [["attachment", "7/0"], ["attachment", "7/0"]]);
+  await tab.run("[...document.querySelectorAll('.cover')].at(-1).dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }))");
+  const opened = (await calls(tab)).flatMap((call) => (call.call === "openPanel" ? [[call.name, call.detail, !!call.inTab]] : []));
+  assert.deepEqual(opened, [["attachment", "7/0", false], ["attachment", "7/0", false], ["attachment", "7/0", true]]);
 });
 
 test("a phone cuts a page lower, and opens all of it in the panel", async () => {

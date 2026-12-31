@@ -324,7 +324,6 @@ function speaksFor(block: App, { ref }: Its): Speaks {
 
 export const app: Component<App> = {
   has: ({ card }) => (card?.preview ? "line" : undefined),
-  opensAnywhere: true,
   draws(block, its) {
     const of = previewIn(block);
     return its.frames.show(new AppFrame(its, speaksFor(block, its), of && { of, isTheFile: false, opens: "Interact", icon: "interact" }));

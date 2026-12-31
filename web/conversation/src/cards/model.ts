@@ -6,7 +6,6 @@ import { CARD } from "./protocol.ts";
 
 export const model: Component<Files> = {
   has: () => "line",
-  opensAnywhere: true,
   draws(block, its) {
     const { data, mime, uri } = block;
     const { frames, name } = its;

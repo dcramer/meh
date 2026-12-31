@@ -1,4 +1,4 @@
-import { el } from "../dom.ts";
+import { el, isNewTab } from "../dom.ts";
 import type { FrameOf } from "../proto.ts";
 import { FrameAnnotator } from "../replies/frame-pick.ts";
 import { sourceFromIts } from "../replies/targets.ts";
@@ -22,7 +22,7 @@ class HtmlFrame extends Framed {
     this.page = { is: "card", at: its.ref };
     const file = fileOf(block.data, block.mark);
     this.#needs = file ? [{ file }] : [];
-    this.#cover = el("button", { class: "cover", hidden: true, onclick: () => its.frames.around.openWhole(its.ref) });
+    this.#cover = el("button", { class: "cover", hidden: true, onclick: (event) => its.frames.around.openWhole(its.ref, isNewTab(event)) });
     this.#cover.tabIndex = -1;
     this.#cover.setAttribute("aria-hidden", "true");
     this.el.append(this.#cover);
@@ -99,6 +99,5 @@ class HtmlFrame extends Framed {
 
 export const html: Component<Files> = {
   has: () => "more",
-  opensAnywhere: true,
   draws: (block, its) => its.frames.show(new HtmlFrame(block, its)),
 };

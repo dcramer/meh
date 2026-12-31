@@ -219,7 +219,6 @@ function renderVideo(block: Files, name: string, isWhole: boolean, line: HTMLEle
 
 export const video: Component<Files> = {
   has: () => "line",
-  opensAnywhere: true,
   draws(block, { name, line, cleared }) {
     return renderVideo(block, name, false, line, cleared);
   },

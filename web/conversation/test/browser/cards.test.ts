@@ -193,3 +193,28 @@ test("where no page can run, all of the note fits in a narrow panel", async () =
   assert.ok(left >= 0 && right <= 300 && bottom <= 900, JSON.stringify({ left, right, bottom }));
   assert.equal(await tab.run("return document.querySelectorAll('iframe').length"), 0);
 });
+
+const file = (name: string, mime: string, words: string): Block => ({ type: "resource", uri: `file:///repo/${name}`, mime, data: { text: words } });
+
+test("a phone opens every card it can draw full screen, and not a file it can only save", async () => {
+  const content: Block[] = [
+    file("notes.md", "text/markdown", "# Notes"),
+    file("refresh.log", "text/plain", "ok"),
+    file("bench.csv", "text/csv", "host,p50\natlas,1.02\n"),
+    file("fix.diff", "text/x-diff", "@@ -1 +1 @@\n-a\n+b"),
+    file("hosts.json", "application/json", '{"ok":true}'),
+    file("load.json", "application/vnd.meh.chart+json", '{"type":"bar","labels":["1"],"series":[{"name":"p50","values":[1]}]}'),
+    file("page.html", "text/html", "<p>hi"),
+    { type: "structured", value: { ok: true } },
+    { type: "resource", uri: "file:///repo/build.zip", mime: "application/zip", data: { base64: "UEs=" } },
+  ];
+  const { tab } = await host.open("board", { platform: "mobile", width: 360, height: 1200, edit: (scene) => {
+    scene.events = scene.events.flatMap((event): Scene["events"] => (event.kind !== "shown" ? [event] : event.content[0]!.type === "app" ? [{ ...event, content }] : []));
+  } });
+  await tab.run(atRest);
+  assert.equal(await tab.run("return document.querySelectorAll('.card').length"), content.length);
+  await tab.run("document.querySelectorAll('.card .actions [title^=Open]').forEach((button) => button.click())");
+  const opened = (await said(tab, "openPanel")).map((call) => call.call === "openPanel" && [call.name, call.detail.split("/")[1]]);
+  assert.deepEqual(opened, content.slice(0, -1).map((_, index) => ["attachment", `${index}`]));
+  assert.deepEqual(tab.errors, []);
+});

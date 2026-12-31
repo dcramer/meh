@@ -202,7 +202,7 @@ export function cardThatOpens({ icon: shows, act, url, canTab }: Opens, hasPanel
 }
 
 function canOpen(block: Block, context: CardContext): boolean {
-  return context.hasPanel || !!COMPONENTS[kindOf(block)].opensAnywhere || leadsTo(block) !== null;
+  return context.hasPanel || COMPONENTS[kindOf(block)] !== ONLY_ITS_NAME || leadsTo(block) !== null;
 }
 
 const leadsTo = (block: Block) => (block.type === "resource_link" ? target(block.uri) : null);
