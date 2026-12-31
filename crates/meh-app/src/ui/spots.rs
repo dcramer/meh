@@ -45,7 +45,7 @@ impl Spots {
         .inset(-border)
     }
 
-    fn of(&self, id: impl Into<ElementId>) -> Bounds<Pixels> {
+    pub fn of(&self, id: impl Into<ElementId>) -> Bounds<Pixels> {
         self.0.borrow().get(&id.into()).copied().unwrap_or_default()
     }
 
