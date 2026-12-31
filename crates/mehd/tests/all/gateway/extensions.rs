@@ -19,6 +19,7 @@ use mehd::{
     runner::{CallContext, HostCall as _},
     worker::{Cleanup, UnsavedPolicy},
 };
+use std::collections::BTreeSet;
 
 pub(super) const TOY: &str = "own:toy";
 const TOOLS: usize = 10;
@@ -675,11 +676,31 @@ impl Remote {
             }
             state
         };
-        let told = || State {
-            extension_facts: None,
-            ..self.net.gateway.index().state
+        let without_sign_ins = |mut state: State, of: &BTreeSet<String>| {
+            for (_, kept) in state
+                .extensions
+                .iter_mut()
+                .filter(|(id, _)| of.contains(*id))
+            {
+                *kept = kept.without_provider_oauth().unwrap();
+                kept.mark.clear();
+            }
+            state
         };
-        let is_heard = async || without_files(self.local_device.state()) == told();
+        let is_heard = async || {
+            let told = State {
+                extension_facts: None,
+                ..self.net.gateway.index().state
+            };
+            let signs_in = |kept: &InstalledExtension| {
+                let provider = kept.provider();
+                provider.is_some_and(|provider| provider.has_oauth())
+            };
+            let all = told.extensions.iter().filter(|(_, kept)| signs_in(kept));
+            let of = all.map(|(id, _)| id.clone()).collect();
+            let heard = without_files(self.local_device.state());
+            without_sign_ins(heard, &of) == without_sign_ins(told, &of)
+        };
         meh_testing::until(is_heard, |is_heard| *is_heard).await;
     }
 

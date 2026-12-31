@@ -1,5 +1,5 @@
 use super::*;
-use meh_link::api::profiles::StartChatGptSignIn;
+use meh_link::api::{profiles::StartChatGptSignIn, provider_keys::FinishProviderSignIn};
 use meh_proto::profile::Harness;
 
 #[test]
@@ -283,4 +283,124 @@ fn a_gateway_restart_fails_an_open_provider_oauth_sign_in() {
     let failed = stages(&mut bench);
     assert_eq!(failed[0]["stage"], "failed");
     assert_eq!(failed[0]["why"], "That sign-in isn't open any more");
+}
+
+const AUTHORIZE: &str = "https://acme.dev/oauth/authorize?state=b";
+
+fn provider_stages(bench: &Bench) -> Vec<Value> {
+    let heard = bench.heard().into_iter();
+    heard
+        .filter(|said| said["heard"] == "provider_sign_in")
+        .collect()
+}
+
+fn next_done(bench: &mut Bench, is_it: impl Fn(&Done) -> bool) -> Done {
+    let runtime = bench.actor.runtime.clone();
+    loop {
+        let next = meh_testing::soon(bench.done.recv());
+        let done = runtime.block_on(next).expect("it runs");
+        if is_it(&done) {
+            return done;
+        }
+    }
+}
+
+fn starts_in_the_browser(bench: &mut Bench, run: u64) -> String {
+    use meh_link::api::provider_keys::ProviderSignInStarted;
+
+    let profile = ProfileId::made_at(14);
+    bench.ask(json!({
+        "ask": "start_provider_sign_in", "provider": "acme", "profile": profile,
+    }));
+    assert_eq!(provider_stages(bench)[0]["stage"], "starting");
+    let is_open = |done: &Done| matches!(done, Done::ProviderCallbackServerOpened(..));
+    let opened = next_done(bench, is_open);
+    let Done::ProviderCallbackServerOpened(_, Some(server)) = &opened else {
+        panic!("it listens");
+    };
+    let redirect = server.redirect();
+    bench.actor.finished(opened);
+    let started = ProviderSignInStarted {
+        run,
+        url: AUTHORIZE.into(),
+        code: String::new(),
+        expires_at_ms: 999_999,
+    };
+    let began = Some(Ok(Arc::new(started)));
+    bench
+        .actor
+        .finished(Done::ProviderSignInBegan("acme".into(), profile, began));
+    let waiting = provider_stages(bench);
+    assert_eq!(waiting[0]["stage"], "waiting");
+    assert_eq!(waiting[0]["url"], AUTHORIZE);
+    assert_eq!(waiting[0]["code"], Value::Null, "there's none to enter");
+    redirect
+}
+
+fn browser_goes_to(bench: &Bench, address: &str) -> std::io::Result<()> {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    let rest = address.strip_prefix("http://").expect("a loopback address");
+    let (host, path) = rest.split_once('/').expect("a path");
+    let goes = async {
+        let mut stream = tokio::net::TcpStream::connect(host).await?;
+        let asks = format!("GET /{path} HTTP/1.1\r\nhost: {host}\r\n\r\n");
+        stream.write_all(asks.as_bytes()).await?;
+        let mut page = String::new();
+        stream.read_to_string(&mut page).await?;
+        assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+        Ok(())
+    };
+    bench.actor.runtime.block_on(meh_testing::soon(goes))
+}
+
+#[test]
+fn a_provider_that_comes_back_to_the_phone_is_finished_without_the_sheet() {
+    let mut bench = bench();
+    let redirect = starts_in_the_browser(&mut bench, 42);
+    let back = format!("{redirect}?code=a&state=b");
+    browser_goes_to(&bench, &back).expect("it listens");
+    let came = next_done(&mut bench, |done| {
+        matches!(done, Done::ProviderCameBack(..))
+    });
+    let Done::ProviderCameBack(42, said) = &came else {
+        panic!("it's of that sign-in");
+    };
+    assert_eq!(*said, back);
+    bench.actor.finished(came);
+    let is_it = |its: &FinishProviderSignIn| its.run == 42 && its.back.0 == back;
+    assert!(bench.actor.board.is_doing(is_it));
+
+    let actor = &mut bench.actor;
+    let why = "that sign-in isn't open any more".to_owned();
+    let said = actor
+        .sign_ins
+        .couldnt_finish_provider(&mut actor.board, 42, why);
+    actor.tell_each(said);
+    let failed = provider_stages(&bench);
+    assert_eq!(failed[0]["stage"], "failed");
+    assert_eq!(failed[0]["why"], "that sign-in isn't open any more");
+
+    bench.ask(json!({"ask": "finish_provider_sign_in", "back": back}));
+    let heard = bench.heard();
+    let reply = heard.iter().find(|said| said["heard"] == "reply");
+    let reply = reply.expect("a reply");
+    assert_eq!(reply["error"], "That sign-in isn't open any more");
+}
+
+#[test]
+fn a_provider_sign_in_you_leave_stops_listening() {
+    let mut bench = bench();
+    let redirect = starts_in_the_browser(&mut bench, 43);
+    bench.ask(json!({"ask": "end_provider_sign_in"}));
+    let is_closed = async || {
+        let address = redirect.strip_prefix("http://").expect("an address");
+        let (host, _) = address.split_once('/').expect("a path");
+        tokio::net::TcpStream::connect(host).await.is_err()
+    };
+    let closes = meh_testing::until(is_closed, |closed| *closed);
+    bench.actor.runtime.block_on(closes);
+    let late = Done::ProviderCameBack(43, format!("{redirect}?code=a&state=b"));
+    bench.actor.finished(late);
+    assert_eq!(provider_stages(&bench), [Value::Null; 0]);
 }

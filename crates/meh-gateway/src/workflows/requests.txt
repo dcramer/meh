@@ -160,6 +160,7 @@ POST   /v2/projects/{project}/icon/discover admin    DiscoverProjectIcon
 GET    /v2/projects/{project}/skills    read     GetProjectSkills
 POST   /v2/providers/{provider}/sign-in manage   StartProviderSignIn
 DELETE /v2/providers/{provider}/sign-in/{run} manage   EndProviderSignIn
+POST   /v2/providers/{provider}/sign-in/{run}/finish manage   FinishProviderSignIn
 GET    /v2/pulls/{owner}/{repository}/{number} admin    GetPullRequest
 GET    /v2/search                       read     SearchThreads
 GET    /v2/search/titles                read     SearchTitles

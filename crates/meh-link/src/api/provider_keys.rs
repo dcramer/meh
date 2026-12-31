@@ -1,4 +1,4 @@
-use super::{endpoint::endpoint, settings::Change};
+use super::{Hidden, endpoint::endpoint, settings::Change};
 use crate::shared::{
     State,
     setting::{CantSet, Setting},
@@ -175,6 +175,8 @@ pub struct StartProviderSignIn {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub agents: BTreeSet<Harness>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redirect: Option<String>,
 }
 
 endpoint!(
@@ -188,6 +190,23 @@ pub struct ProviderSignInStarted {
     pub code: String,
     pub expires_at_ms: u64,
 }
+
+impl ProviderSignInStarted {
+    pub fn comes_back_to_redirect(&self) -> bool {
+        self.code.is_empty()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FinishProviderSignIn {
+    pub provider: String,
+    pub run: u64,
+    pub back: Hidden,
+}
+
+endpoint!(
+    FinishProviderSignIn: POST "/v2/providers/{provider}/sign-in/{run}/finish" (provider, run), Manage => ()
+);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EndProviderSignIn {

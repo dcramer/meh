@@ -60,7 +60,8 @@ pub use page::{MAX_PAGES, Page, PageOf};
 pub use panel::Panel;
 pub use program::{Program, Runs, Server, Service, in_root};
 pub use provider::{
-    Api, Credit, ExtraParam, Limits, Place, Provider, ProviderIdentity, ProviderOAuth, TokenBody,
+    Api, Credit, ExtraParam, Limits, OAuthClient, OAuthGrant, OAuthStart, Place, Provider,
+    ProviderIdentity, ProviderOAuth, TokenBody,
 };
 pub use resources::Resources;
 pub use scopes::{Reads, Scopes, scopes_in};

@@ -16,6 +16,7 @@ use meh_client::{
     client_state::ClientState,
     formatting,
     harness::{BillingKind, CHATGPT, agent_icon, shown},
+    link::Link,
     now_ms,
     oauth_callback::OAuthCallbackServer,
     provider_keys::{
@@ -34,7 +35,9 @@ use meh_link::{
             AddProfile, AgentSignInIs, FinishChatGptSignIn, GetAccounts, ProfileSource,
             SignedInAccount, StartChatGptSignIn,
         },
-        provider_keys::{EndProviderSignIn, ProviderSignInIs, StartProviderSignIn},
+        provider_keys::{
+            EndProviderSignIn, FinishProviderSignIn, ProviderSignInIs, StartProviderSignIn,
+        },
         sign_ins::SignInTo,
         todos::What,
     },
@@ -100,7 +103,6 @@ impl ItsKey {
     }
 }
 
-#[derive(Clone)]
 struct ProviderOAuthFlow {
     its: Provider,
     key: Option<KeyId>,
@@ -113,9 +115,47 @@ struct ProviderOAuthFlow {
     starting: bool,
     opened_browser: bool,
     seen_in_index: bool,
+    waiting: Option<Task<()>>,
 }
 
 impl ProviderOAuthFlow {
+    fn new(
+        its: Provider,
+        key: Option<KeyId>,
+        name: Entity<InputState>,
+        agents: BTreeSet<Harness>,
+    ) -> Self {
+        Self {
+            its,
+            key,
+            name,
+            agents,
+            run: None,
+            url: None,
+            code: None,
+            stage: ProviderSignInIs::Waiting,
+            starting: false,
+            opened_browser: false,
+            seen_in_index: false,
+            waiting: None,
+        }
+    }
+
+    fn resets(&mut self) {
+        self.run = None;
+        self.url = None;
+        self.code = None;
+        self.stage = ProviderSignInIs::Waiting;
+        self.starting = false;
+        self.opened_browser = false;
+        self.seen_in_index = false;
+        self.waiting = None;
+    }
+
+    fn comes_back_to_redirect(&self) -> bool {
+        self.run.is_some() && self.code.as_ref().is_some_and(String::is_empty)
+    }
+
     fn name(&self, cx: &App) -> Option<String> {
         let name = self.name.read(cx).value().trim().to_owned();
         Some(name).filter(|name| !name.is_empty())
@@ -151,6 +191,13 @@ enum Stage {
     },
     Handoff(Handoff),
     Checking,
+}
+
+fn open_again(url: String, cx: &mut Context<Shell>) -> AnyElement {
+    ui::button("open-page", "Open the page again", Weight::Quiet, cx)
+        .hangs_left()
+        .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
+        .into_any_element()
 }
 
 impl Adding {
@@ -690,6 +737,9 @@ impl Shell {
                 self.tries(from, Stage::Provider(asked), window, cx);
             }
             Stage::ProviderOAuth(flow) => {
+                if flow.comes_back_to_redirect() && !typed.is_empty() {
+                    return self.back_from_provider(typed, window, cx);
+                }
                 if flow.run.is_some() || flow.starting {
                     return;
                 }
@@ -879,22 +929,7 @@ impl Shell {
                     let opening = busy("Opening your browser", cx);
                     return (title, vec![opening, self.foot(None, vec![], cx)]);
                 };
-                let open = ui::button("open-chatgpt", "Open the page again", Weight::Quiet, cx)
-                    .hangs_left()
-                    .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
-                    .into_any_element();
-                let words = "Sign in on the page that just opened in your browser. meh takes it from there.";
-                let next = self.next_button("Continue", ready, cx);
-                let content = vec![
-                    text(words, cx).into_any_element(),
-                    field(
-                        "If the last page won't load, paste its address here",
-                        typed,
-                        cx,
-                    ),
-                    self.foot(Some(open), vec![next], cx),
-                ];
-                (title, content)
+                (title, self.render_browser_sign_in(url, typed, cx))
             }
             Stage::Handoff(handoff) => (sign_in, self.render_handoff(handoff, cx)),
             Stage::Checking if adding.how == How::Signing(BillingKind::Plan) => {
@@ -909,6 +944,28 @@ impl Shell {
                 (sign_in, vec![checking, self.foot(None, vec![], cx)])
             }
         }
+    }
+
+    fn render_browser_sign_in(
+        &self,
+        url: String,
+        typed: &Entity<InputState>,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let ready = !typed.read(cx).value().trim().is_empty();
+        let open = open_again(url, cx);
+        let words =
+            "Sign in on the page that just opened in your browser. meh takes it from there.";
+        let next = self.next_button("Continue", ready, cx);
+        vec![
+            text(words, cx).into_any_element(),
+            field(
+                "If the last page won't load, paste its address here",
+                typed,
+                cx,
+            ),
+            self.foot(Some(open), vec![next], cx),
+        ]
     }
 
     fn render_installing(
@@ -1189,19 +1246,12 @@ impl Shell {
         let mut adding = Adding::new(&self.hub.read(cx).board, worker, shared.harness);
         adding.again = Some(profile);
         let name = new_field("", window, cx);
-        adding.goes_to(Stage::ProviderOAuth(ProviderOAuthFlow {
-            its: provider,
-            key: Some(key),
+        adding.goes_to(Stage::ProviderOAuth(ProviderOAuthFlow::new(
+            provider,
+            Some(key),
             name,
-            agents: BTreeSet::new(),
-            run: None,
-            url: None,
-            code: None,
-            stage: ProviderSignInIs::Waiting,
-            starting: false,
-            opened_browser: false,
-            seen_in_index: false,
-        }));
+            BTreeSet::new(),
+        )));
         self.setup = Some(Setup::profile(adding, shared.group.clone(), window, cx));
         self.leave_over(window, cx);
         self.let_go_of_page(cx);
@@ -1229,27 +1279,16 @@ impl Shell {
             .filter(|agent| only.is_none_or(|only| only == *agent))
             .collect();
         self.shows(
-            Stage::ProviderOAuth(ProviderOAuthFlow {
-                its,
-                key: None,
-                name,
-                agents,
-                run: None,
-                url: None,
-                code: None,
-                stage: ProviderSignInIs::Waiting,
-                starting: false,
-                opened_browser: false,
-                seen_in_index: false,
-            }),
+            Stage::ProviderOAuth(ProviderOAuthFlow::new(its, None, name, agents)),
             cx,
         );
     }
 
     fn start_provider_oauth(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(link) = self.link(cx) else { return };
         self.trouble_is_over();
         let group = self.setup.as_ref().and_then(|setup| setup.group.clone());
-        let (profile, at, asked) = {
+        let (at, asked) = {
             let Some(adding) = self.adding() else {
                 return;
             };
@@ -1258,13 +1297,8 @@ impl Shell {
             let Stage::ProviderOAuth(flow) = &mut adding.stage else {
                 return;
             };
+            flow.resets();
             flow.starting = true;
-            flow.run = None;
-            flow.url = None;
-            flow.code = None;
-            flow.stage = ProviderSignInIs::Waiting;
-            flow.opened_browser = false;
-            flow.seen_in_index = false;
             let asked = StartProviderSignIn {
                 provider: flow.its.id.clone(),
                 profile,
@@ -1280,14 +1314,20 @@ impl Shell {
                 } else {
                     flow.agents.clone()
                 },
+                redirect: None,
             };
-            (profile, at, asked)
+            (at, asked)
         };
-        let _ = profile;
         let provider = asked.provider.clone();
         let hub = self.hub.clone();
-        let doing = hub.update(cx, |hub, cx| hub.does(asked, cx));
         cx.spawn_in(window, async move |shell, cx| {
+            let server = link.run(async { Ok(OAuthCallbackServer::open().await) });
+            let server = server.await.ok().and_then(Result::ok);
+            let asked = StartProviderSignIn {
+                redirect: server.as_ref().map(OAuthCallbackServer::redirect),
+                ..asked
+            };
+            let doing = hub.update(cx, |hub, cx| hub.does(asked, cx));
             let started = doing.ended().await;
             doing.is_heard();
             let run = started
@@ -1313,6 +1353,13 @@ impl Shell {
                             flow.code = Some(started.code.clone());
                             flow.stage = ProviderSignInIs::Waiting;
                             flow.opened_browser = true;
+                            let server = server.filter(|_| started.comes_back_to_redirect());
+                            flow.waiting = server.map(|server| {
+                                Self::waits_for_callback(link, server, &started.url, window, cx)
+                            });
+                            if let Some(setup) = &mut shell.setup {
+                                setup.field = new_field("http://127.0.0.1:…", window, cx);
+                            }
                             cx.open_url(&started.url);
                             shell.follow_provider_oauth(window, cx);
                             cx.notify();
@@ -1341,6 +1388,54 @@ impl Shell {
         })
         .detach();
         cx.notify();
+    }
+
+    fn waits_for_callback(
+        link: Link,
+        server: OAuthCallbackServer,
+        page: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        let page = page.to_owned();
+        cx.spawn_in(window, async move |shell, cx| {
+            let back = link.run(async move { Ok(server.answer_to(&page).await) });
+            if let Ok(Ok(back)) = back.while_its_wanted().await {
+                let _ = shell.update_in(cx, |shell, window, cx| {
+                    shell.back_from_provider(back, window, cx);
+                });
+            }
+        })
+    }
+
+    fn back_from_provider(&mut self, back: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Adding {
+            stage: Stage::ProviderOAuth(flow),
+            ..
+        }) = self.adding()
+        else {
+            return;
+        };
+        let Some(run) = flow.run else { return };
+        let finishes = FinishProviderSignIn {
+            provider: flow.its.id.clone(),
+            run,
+            back: Hidden(back),
+        };
+        self.trouble_is_over();
+        self.does_then(finishes, window, cx, move |shell, ended, _, _| {
+            let is_open = matches!(
+                shell.adding().map(|adding| &adding.stage),
+                Some(Stage::ProviderOAuth(flow)) if flow.run == Some(run)
+            );
+            if let Some(Err(why)) = ended
+                && is_open
+                && let Some(setup) = &mut shell.setup
+            {
+                setup.trouble = Some(why.words());
+            }
+            Ok(())
+        });
     }
 
     pub fn follow_provider_oauth(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1372,13 +1467,7 @@ impl Shell {
                 if let Some(adding) = self.adding()
                     && let Stage::ProviderOAuth(flow) = &mut adding.stage
                 {
-                    flow.run = None;
-                    flow.starting = false;
-                    flow.url = None;
-                    flow.code = None;
-                    flow.opened_browser = false;
-                    flow.seen_in_index = false;
-                    flow.stage = ProviderSignInIs::Waiting;
+                    flow.resets();
                 }
                 if let Some(setup) = &mut self.setup {
                     setup.trouble = Some("That sign-in isn't open any more".to_owned());
@@ -1434,12 +1523,7 @@ impl Shell {
                 if let Some(adding) = self.adding()
                     && let Stage::ProviderOAuth(flow) = &mut adding.stage
                 {
-                    flow.run = None;
-                    flow.starting = false;
-                    flow.url = None;
-                    flow.code = None;
-                    flow.opened_browser = false;
-                    flow.stage = ProviderSignInIs::Waiting;
+                    flow.resets();
                 }
                 if let Some(setup) = &mut self.setup {
                     setup.trouble = Some(why);
@@ -1486,6 +1570,12 @@ impl Shell {
                         self.foot(None, vec![], cx),
                     ];
                 }
+                ProviderSignInIs::Waiting if flow.comes_back_to_redirect() => {
+                    let shown = flow.url.clone().zip(self.setup.as_ref());
+                    return shown.map_or_else(Vec::new, |(url, setup)| {
+                        self.render_browser_sign_in(url, &setup.field, cx)
+                    });
+                }
                 ProviderSignInIs::Waiting => {
                     let mut content = vec![
                         text(
@@ -1498,12 +1588,7 @@ impl Shell {
                         content.push(self.command_box(code.clone(), cx));
                     }
                     content.push(busy("Waiting for you to finish there", cx));
-                    let left = flow.url.clone().map(|url| {
-                        ui::button("open-page", "Open the page again", Weight::Quiet, cx)
-                            .hangs_left()
-                            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
-                            .into_any_element()
-                    });
+                    let left = flow.url.clone().map(|url| open_again(url, cx));
                     content.push(self.foot(left, vec![], cx));
                     return content;
                 }

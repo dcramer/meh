@@ -523,7 +523,7 @@ struct AddProfileSheet: View {
     @State private var keyAgents: Set<String> = []
     @State private var cloudProject = ""
     @State private var cloudLocation = "global"
-    @State private var chatGptBack = ""
+    @State private var callbackUrl = ""
     @State private var busy = false
     @State private var trouble: String?
     @State private var isDone = false
@@ -893,21 +893,25 @@ struct AddProfileSheet: View {
 
     @ViewBuilder
     private func chatGptView(url: String?) -> some View {
+        if let url, let link = URL(string: url) {
+            browserSignInView(site: "ChatGPT", url: link) { finishChatGpt(back: $0) }
+        } else {
+            waiting("Opening ChatGPT sign-in…")
+        }
+    }
+
+    private func browserSignInView(site: String, url: URL, submit: @escaping (String) -> Void) -> some View {
         VStack(alignment: .leading, spacing: 18) {
-            if let url, let link = URL(string: url) {
-                Text("Sign in on ChatGPT's page in Safari. If Safari doesn't hand you back automatically, paste the final page address below.")
-                    .font(.reading)
-                    .foregroundStyle(look.quiet)
-                    .fixedSize(horizontal: false, vertical: true)
-                MainButton(words: "Open ChatGPT sign-in page") { openURL(link) }
-                Field(words: "Callback URL", text: $chatGptBack, prompt: "http://127.0.0.1:…")
-                MainButton(words: busy ? "Checking" : "Continue", busy: busy) {
-                    finishChatGpt(back: chatGptBack.trimmingCharacters(in: .whitespacesAndNewlines))
-                }
-                .disabled(chatGptBack.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy)
-            } else {
-                waiting("Opening ChatGPT sign-in…")
+            Text("Sign in on \(site)'s page in Safari. If Safari doesn't hand you back automatically, paste the final page address below.")
+                .font(.reading)
+                .foregroundStyle(look.quiet)
+                .fixedSize(horizontal: false, vertical: true)
+            MainButton(words: "Open \(site) sign-in page") { openURL(url) }
+            Field(words: "Callback URL", text: $callbackUrl, prompt: "http://127.0.0.1:…")
+            MainButton(words: busy ? "Checking" : "Continue", busy: busy) {
+                submit(callbackUrl.trimmingCharacters(in: .whitespacesAndNewlines))
             }
+            .disabled(callbackUrl.isBlank || busy)
         }
     }
 
@@ -971,7 +975,9 @@ struct AddProfileSheet: View {
                 case "starting":
                     waiting("Getting the page to sign in on…")
                 case "waiting":
-                    if let deviceCode = state?.code, let urlString = state?.url, let url = URL(string: urlString) {
+                    if let url = state?.url.flatMap(URL.init(string:)), state?.code == nil {
+                        browserSignInView(site: site, url: url) { finishProviderOAuth(back: $0) }
+                    } else if let deviceCode = state?.code, let urlString = state?.url, let url = URL(string: urlString) {
                         Text("Sign in on \(site)'s page in Safari, and enter this code there.")
                             .font(.reading)
                             .foregroundStyle(look.quiet)
@@ -1216,7 +1222,7 @@ struct AddProfileSheet: View {
 
     private func startChatGpt() {
         trouble = nil
-        chatGptBack = ""
+        callbackUrl = ""
         gateway.chatGptCallback = nil
         step = .chatgpt(url: nil)
         Task {
@@ -1348,6 +1354,7 @@ struct AddProfileSheet: View {
     private func startProviderOAuth() {
         guard let provider = existing?.provider ?? pickedOAuth?.id else { return }
         trouble = nil
+        callbackUrl = ""
         gateway.providerSignIn = nil
         providerOAuthStarted = true
         Task {
@@ -1369,6 +1376,19 @@ struct AddProfileSheet: View {
                 trouble = error.localizedDescription
                 providerOAuthStarted = false
             }
+        }
+    }
+
+    private func finishProviderOAuth(back: String) {
+        busy = true
+        trouble = nil
+        Task {
+            do {
+                try await gateway.ask(["ask": "finish_provider_sign_in", "back": back])
+            } catch {
+                trouble = error.localizedDescription
+            }
+            busy = false
         }
     }
 

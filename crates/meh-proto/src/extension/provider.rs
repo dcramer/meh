@@ -15,7 +15,8 @@ const LONGEST_WINDOW: usize = 20;
 const MOST_SCOPES: usize = 100;
 const MOST_EXTRA_PARAMS: usize = 8;
 const LONGEST_CLIENT: usize = 128;
-const RESERVED_OAUTH_PARAMS: [&str; 8] = [
+const REDIRECT_PARAM: &str = "redirect_uri";
+const RESERVED_OAUTH_PARAMS: [&str; 16] = [
     "client_id",
     "client_secret",
     "grant_type",
@@ -23,7 +24,15 @@ const RESERVED_OAUTH_PARAMS: [&str; 8] = [
     "refresh_token",
     "scope",
     "code",
-    "redirect_uri",
+    REDIRECT_PARAM,
+    "response_type",
+    "response_mode",
+    "state",
+    "code_challenge",
+    "code_challenge_method",
+    "code_verifier",
+    "request",
+    "request_uri",
 ];
 const MEHS_OWN: &str = "meh-";
 const CARRIES_A_KEY: [&str; 3] = ["authorization", "x-api-key", "x-goog-api-key"];
@@ -325,42 +334,83 @@ fn default_allow_key() -> bool {
     true
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OAuthStart {
+    DeviceCode { url: String },
+    Browser { url: String, redirect_param: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OAuthClient {
+    Known(String),
+    Registered { url: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OAuthGrant {
+    Session {
+        client: OAuthClient,
+        identity: ProviderIdentity,
+        revocation: Option<String>,
+    },
+    ApiKey {
+        pointer: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "SaidOAuth")]
 pub struct ProviderOAuth {
-    pub device_authorization: String,
+    pub start: OAuthStart,
     pub token: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub revocation: Option<String>,
-    pub client: String,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub grant: OAuthGrant,
     pub scopes: BTreeSet<String>,
-    #[serde(default)]
     pub body: TokenBody,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extra_params: BTreeMap<String, ExtraParam>,
-    pub identity: ProviderIdentity,
-    #[serde(default = "default_allow_key")]
     pub allow_key: bool,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SaidOAuth {
-    device_authorization: String,
+    #[serde(default)]
+    device_authorization: Option<String>,
+    #[serde(default)]
+    authorization: Option<String>,
+    #[serde(default)]
+    redirect_param: Option<String>,
     token: String,
     #[serde(default)]
     revocation: Option<String>,
-    client: String,
+    #[serde(default)]
+    registration: Option<String>,
+    #[serde(default)]
+    client: Option<String>,
     #[serde(default)]
     scopes: BTreeSet<String>,
     #[serde(default)]
     body: TokenBody,
     #[serde(default)]
     extra_params: BTreeMap<String, ExtraParam>,
-    identity: ProviderIdentity,
+    #[serde(default)]
+    identity: Option<ProviderIdentity>,
+    #[serde(default)]
+    key: Option<String>,
     #[serde(default = "default_allow_key")]
     allow_key: bool,
+}
+
+fn endpoint_host<'a>(name: &str, url: &'a str) -> Result<&'a str, String> {
+    let host = host_of(url).map_err(|why| format!("provider: oauth.{name} {why}"))?;
+    match path_of(url).split('/').skip(1).all(is_a_step) {
+        true => Ok(host),
+        false => Err(format!("provider: oauth.{name} needs a plain path")),
+    }
+}
+
+fn is_param_name(name: &str) -> bool {
+    let is_fine = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-';
+    (1..=LONGEST_HEADER).contains(&name.len()) && name.bytes().all(is_fine)
 }
 
 impl TryFrom<SaidOAuth> for ProviderOAuth {
@@ -369,34 +419,64 @@ impl TryFrom<SaidOAuth> for ProviderOAuth {
     fn try_from(said: SaidOAuth) -> Result<Self, String> {
         let SaidOAuth {
             device_authorization,
+            authorization,
+            redirect_param,
             token,
             revocation,
+            registration,
             client,
             scopes,
             body,
             extra_params,
             identity,
+            key,
             allow_key,
         } = said;
-        let auth_host = host_of(&device_authorization)
-            .map_err(|why| format!("provider: oauth.device_authorization {why}"))?;
-        let token_host = host_of(&token).map_err(|why| format!("provider: oauth.token {why}"))?;
-        if token_host != auth_host {
-            return Err(
-                "provider: oauth.device_authorization and oauth.token need the same host".into(),
-            );
+        let token_host = endpoint_host("token", &token)?;
+        let beside_token = [
+            ("device_authorization", &device_authorization),
+            ("revocation", &revocation),
+            ("registration", &registration),
+        ];
+        for (name, url) in beside_token {
+            if let Some(url) = url
+                && endpoint_host(name, url)? != token_host
+            {
+                return Err(format!(
+                    "provider: oauth.{name} and oauth.token need the same host"
+                ));
+            }
         }
-        if let Some(revocation) = &revocation {
-            let rev_host =
-                host_of(revocation).map_err(|why| format!("provider: oauth.revocation {why}"))?;
-            if rev_host != auth_host {
+        if let Some(redirect_param) = &redirect_param {
+            let is_taken = redirect_param != REDIRECT_PARAM
+                && RESERVED_OAUTH_PARAMS.contains(&redirect_param.as_str());
+            if authorization.is_none() || !is_param_name(redirect_param) || is_taken {
                 return Err(
-                    "provider: oauth.revocation needs the same host as oauth.device_authorization"
+                    "provider: oauth.redirect_param names how oauth.authorization is told where \
+                     to come back to"
                         .into(),
                 );
             }
         }
-        if client.is_empty() || client.len() > LONGEST_CLIENT || !is_plain(&client) {
+        let start = match (device_authorization, authorization) {
+            (Some(url), None) => OAuthStart::DeviceCode { url },
+            (None, Some(url)) => {
+                endpoint_host("authorization", &url)?;
+                let redirect_param = redirect_param.unwrap_or_else(|| REDIRECT_PARAM.to_owned());
+                OAuthStart::Browser {
+                    url,
+                    redirect_param,
+                }
+            }
+            _ => {
+                return Err(
+                    "provider: oauth needs either device_authorization or authorization".into(),
+                );
+            }
+        };
+        if let Some(client) = &client
+            && (client.is_empty() || client.len() > LONGEST_CLIENT || !is_plain(client))
+        {
             return Err("provider: oauth.client must be a non-empty plain identifier".into());
         }
         if scopes.len() > MOST_SCOPES || !scopes.iter().all(|s| !s.is_empty() && is_plain(s)) {
@@ -406,12 +486,12 @@ impl TryFrom<SaidOAuth> for ProviderOAuth {
             return Err("provider: oauth.extra_params can have at most 8 entries".into());
         }
         for (name, value) in &extra_params {
-            let valid_name = !name.is_empty()
-                && name.len() <= LONGEST_HEADER
-                && name
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
-            if !valid_name || RESERVED_OAUTH_PARAMS.contains(&name.as_str()) {
+            let is_the_redirect = matches!(
+                &start,
+                OAuthStart::Browser { redirect_param, .. } if redirect_param == name
+            );
+            let is_reserved = RESERVED_OAUTH_PARAMS.contains(&name.as_str()) || is_the_redirect;
+            if !is_param_name(name) || is_reserved {
                 return Err(format!("provider: oauth.extra_params cannot set {name:?}"));
             }
             if let ExtraParam::Text(text) = value
@@ -422,23 +502,77 @@ impl TryFrom<SaidOAuth> for ProviderOAuth {
                 ));
             }
         }
+        let is_in_the_browser = matches!(start, OAuthStart::Browser { .. });
+        let grant = match key {
+            Some(pointer) => {
+                if !is_a_pointer(&pointer) {
+                    return Err("provider: oauth.key needs a JSON pointer, such as /key".into());
+                }
+                let has_a_session = client.is_some()
+                    || registration.is_some()
+                    || identity.is_some()
+                    || revocation.is_some()
+                    || !scopes.is_empty();
+                if !is_in_the_browser || has_a_session || !allow_key {
+                    return Err(
+                        "provider: oauth.key is for a browser sign-in that answers with an API \
+                         key, without client, registration, scopes, identity or revocation"
+                            .into(),
+                    );
+                }
+                OAuthGrant::ApiKey { pointer }
+            }
+            None => {
+                let client = match (client, registration) {
+                    (Some(id), None) => OAuthClient::Known(id),
+                    (None, Some(url)) if is_in_the_browser => OAuthClient::Registered { url },
+                    _ => {
+                        return Err(
+                            "provider: oauth needs a client, or a registration for a browser \
+                             sign-in"
+                                .into(),
+                        );
+                    }
+                };
+                let identity = identity.ok_or("provider: oauth needs an identity")?;
+                OAuthGrant::Session {
+                    client,
+                    identity,
+                    revocation,
+                }
+            }
+        };
         Ok(Self {
-            device_authorization,
+            start,
             token,
-            revocation,
-            client,
+            grant,
             scopes,
             body,
             extra_params,
-            identity,
             allow_key,
         })
     }
 }
 
 impl ProviderOAuth {
-    pub fn host(&self) -> &str {
-        host_of(&self.device_authorization).unwrap_or_default()
+    pub fn token_host(&self) -> &str {
+        host_of(&self.token).unwrap_or_default()
+    }
+
+    pub fn identity(&self) -> Option<&ProviderIdentity> {
+        match &self.grant {
+            OAuthGrant::Session { identity, .. } => Some(identity),
+            OAuthGrant::ApiKey { .. } => None,
+        }
+    }
+
+    pub fn uses_browser(&self) -> bool {
+        matches!(self.start, OAuthStart::Browser { .. })
+    }
+
+    pub fn scope(&self) -> Option<String> {
+        let all: Vec<_> = self.scopes.iter().map(String::as_str).collect();
+        (!all.is_empty()).then(|| all.join(" "))
     }
 }
 
@@ -528,8 +662,9 @@ impl TryFrom<Said> for Provider {
                 .chain(limits.as_ref().map(|l| &l.place))
                 .map(Place::host)
                 .collect();
-            allowed_hosts.insert(oauth.host());
-            if !allowed_hosts.contains(oauth.identity.host()) {
+            allowed_hosts.insert(oauth.token_host());
+            let identity = oauth.identity();
+            if identity.is_some_and(|its| !allowed_hosts.contains(its.host())) {
                 return Err(
                     "provider: oauth.identity.url must be on the oauth host or a provider host"
                         .into(),
@@ -559,8 +694,8 @@ impl Provider {
         let all = self.apis.values().chain(others.into_iter().flatten());
         let mut hosts: BTreeSet<&str> = all.map(Place::host).collect();
         if let Some(oauth) = &self.oauth {
-            hosts.insert(oauth.host());
-            hosts.insert(oauth.identity.host());
+            hosts.insert(oauth.token_host());
+            hosts.extend(oauth.identity().map(ProviderIdentity::host));
         }
         hosts
     }
@@ -575,6 +710,10 @@ impl Provider {
 
     pub fn has_oauth(&self) -> bool {
         self.oauth.is_some()
+    }
+
+    pub fn has_browser_sign_in(&self) -> bool {
+        self.oauth.as_ref().is_some_and(ProviderOAuth::uses_browser)
     }
 
     pub fn allows_key(&self) -> bool {
@@ -841,6 +980,15 @@ mod tests {
             ("client", json!(""), "non-empty"),
             ("extra_params", json!({"client_id": "bad"}), "cannot set"),
             ("extra_params", json!({"grant_type": "bad"}), "cannot set"),
+            ("client", Value::Null, "needs a client"),
+            ("identity", Value::Null, "needs an identity"),
+            (
+                "authorization",
+                json!("https://auth.acme.dev/authorize"),
+                "either device_authorization or authorization",
+            ),
+            ("redirect_param", json!("callback_url"), "redirect_param"),
+            ("key", json!("/key"), "oauth.key is for a browser sign-in"),
             (
                 "identity",
                 json!({"url": "https://evil.dev/me", "subject": "/id"}),
@@ -860,6 +1008,116 @@ mod tests {
                 .unwrap_err()
                 .to_string();
             assert!(err.contains(why), "{field}: {err}");
+        }
+    }
+
+    fn with_oauth(oauth: &Value) -> Result<Provider, String> {
+        with("/oauth", oauth.clone())
+    }
+
+    #[test]
+    fn a_browser_sign_in_keeps_a_session_or_gets_a_key() {
+        let session = json!({
+            "authorization": "https://login.other.dev/oauth/authorize",
+            "token": "https://auth.acme.dev/oauth/token",
+            "revocation": "https://auth.acme.dev/oauth/revoke",
+            "registration": "https://auth.acme.dev/register",
+            "scopes": ["gateway", "offline_access"],
+            "identity": {"url": "https://auth.acme.dev/me", "subject": "/id"},
+        });
+        let provider = with_oauth(&session).unwrap();
+        assert!(provider.has_oauth() && provider.has_browser_sign_in() && provider.allows_key());
+        let hosts = provider.hosts();
+        assert!(hosts.contains("auth.acme.dev"));
+        assert!(
+            !hosts.contains("login.other.dev"),
+            "only the person's browser goes there"
+        );
+        let oauth = provider.oauth.unwrap();
+        assert_eq!(oauth.scope().unwrap(), "gateway offline_access");
+        let start = OAuthStart::Browser {
+            url: "https://login.other.dev/oauth/authorize".into(),
+            redirect_param: "redirect_uri".into(),
+        };
+        assert_eq!(oauth.start, start);
+
+        let key = json!({
+            "authorization": "https://acme.dev/auth",
+            "redirect_param": "callback_url",
+            "token": "https://acme.dev/api/keys",
+            "body": "json",
+            "extra_params": {"key_label": "meh"},
+            "key": "/key",
+        });
+        let oauth = with_oauth(&key).unwrap().oauth.unwrap();
+        assert_eq!(oauth.identity(), None);
+        let grant = OAuthGrant::ApiKey {
+            pointer: "/key".into(),
+        };
+        assert_eq!(oauth.grant, grant);
+
+        let same_host = "need the same host";
+        let evil = "https://evil.dev/x";
+        for (its, field, value, why) in [
+            (&session, "token", json!(evil), same_host),
+            (&session, "revocation", json!(evil), same_host),
+            (&session, "registration", json!(evil), same_host),
+            (
+                &session,
+                "authorization",
+                json!("http://login.other.dev/a"),
+                "https://",
+            ),
+            (
+                &session,
+                "authorization",
+                json!("https://10.0.0.1/a"),
+                "authorization",
+            ),
+            (
+                &session,
+                "authorization",
+                json!("https://login.other.dev/a?state=mine"),
+                "without a ?",
+            ),
+            (
+                &session,
+                "authorization",
+                json!("https://login.other.dev/a/../b"),
+                "plain path",
+            ),
+            (&session, "client", json!("meh"), "needs a client"),
+            (&session, "registration", Value::Null, "needs a client"),
+            (&session, "identity", Value::Null, "needs an identity"),
+            (
+                &session,
+                "extra_params",
+                json!({"state": "x"}),
+                "cannot set",
+            ),
+            (
+                &session,
+                "extra_params",
+                json!({"code_challenge": "x"}),
+                "cannot set",
+            ),
+            (
+                &key,
+                "extra_params",
+                json!({"callback_url": "x"}),
+                "cannot set",
+            ),
+            (&key, "redirect_param", json!("state"), "redirect_param"),
+            (&key, "redirect_param", json!("a b"), "redirect_param"),
+            (&key, "key", json!("key"), "JSON pointer"),
+            (&key, "allow_key", json!(false), "oauth.key"),
+            (&key, "client", json!("meh"), "oauth.key"),
+            (&key, "scopes", json!(["all"]), "oauth.key"),
+        ] {
+            let mut bad = its.clone();
+            bad[field] = value;
+            let said = with_oauth(&bad).unwrap_err();
+            assert!(said.contains(why), "{field}: {said}");
         }
     }
 }

@@ -222,7 +222,7 @@ pub fn providers(state: &State) -> Vec<Provider> {
             icon: provider_icon(state, id),
             agents,
             has_one_already: used.any(|its| its.account.provider() == Some(id)),
-            has_oauth: its.has_oauth,
+            has_oauth: its.has_oauth || its.has_browser_sign_in,
             allows_key: its.allows_key,
         })
     });

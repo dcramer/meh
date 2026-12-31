@@ -221,7 +221,7 @@ fn full_newest_if_gone(view: &View, id: &str, kept: &mut InstalledExtension) -> 
 
 fn as_a_device_knows_it(kept: &InstalledExtension, knows: u32) -> Option<InstalledExtension> {
     match kept.is_known_to(knows) {
-        true => Some(kept.clone()),
+        true => kept.without_provider_oauth(),
         false => kept.as_known_to(knows),
     }
 }
@@ -236,17 +236,11 @@ pub fn mark_on_a_device(view: &View, id: &str, knows: u32) -> Option<String> {
     as_a_device_knows_it(&kept, knows).map(|its| its.mark)
 }
 
-pub fn without_newer_for(
-    view: &View,
-    state: &mut shared::State,
-    knows: u32,
-    knows_provider_oauth: bool,
-) {
+pub fn without_newer_for(view: &View, state: &mut shared::State, knows: u32) {
     let (off, runs_on) = (&mut state.extensions_off, &mut state.runs_on);
     state.extensions.retain(|id, kept| {
         let is_for_agents = kept.is_an_agent() || kept.provider().is_some();
         let projected = match kept.is_known_to(knows) {
-            true if knows_provider_oauth => Some(kept.clone()),
             true => kept.without_provider_oauth(),
             false => full_package(view, &kept.mark)
                 .map(|full| kept.clone().with_files_of(&full))

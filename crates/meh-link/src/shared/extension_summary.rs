@@ -80,6 +80,8 @@ pub struct ProviderSummary {
     pub has_limits: bool,
     #[serde(default)]
     pub has_oauth: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_browser_sign_in: bool,
     #[serde(default = "default_true")]
     pub allows_key: bool,
 }
@@ -94,6 +96,7 @@ impl Default for ProviderSummary {
             add_credit: None,
             has_limits: false,
             has_oauth: false,
+            has_browser_sign_in: false,
             allows_key: true,
         }
     }
@@ -236,7 +239,8 @@ impl ProviderSummary {
             tells_credit: says.is_some_and(|its| its.credit.is_some() || its.add_credit.is_some()),
             add_credit: says.and_then(|its| its.add_credit.clone()),
             has_limits: says.is_some_and(|its| its.limits.is_some()),
-            has_oauth: says.is_some_and(Provider::has_oauth),
+            has_oauth: says.is_some_and(|its| its.has_oauth() && !its.has_browser_sign_in()),
+            has_browser_sign_in: says.is_some_and(Provider::has_browser_sign_in),
             allows_key: says.is_none_or(Provider::allows_key),
         })
     }

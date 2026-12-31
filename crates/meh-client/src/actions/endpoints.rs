@@ -31,7 +31,7 @@ use meh_link::{
             StartChatGptSignIn,
         },
         projects::{AddProject, StartProject, UseProjectFolder},
-        provider_keys::{EndProviderSignIn, StartProviderSignIn},
+        provider_keys::{EndProviderSignIn, FinishProviderSignIn, StartProviderSignIn},
         settings::ChangeSettings,
         skill_sources::{SetSkills, SetSource},
         skills::CheckSkills,
@@ -136,6 +136,7 @@ impl Repeats for AddConnector {}
 impl Repeats for EndAgentSignIn {}
 impl Repeats for EndProviderSignIn {}
 impl Repeats for FinishChatGptSignIn {}
+impl Repeats for FinishProviderSignIn {}
 impl Repeats for FinishSignIn {}
 impl Repeats for StartProject {}
 impl Repeats for CreateSpace {}
@@ -208,6 +209,9 @@ acts! {
     EndProviderSignIn: |it, index| format!("cancel sign-in to {}", index.state.provider_name(&it.provider)),
         same by (&it.provider, it.run);
     FinishChatGptSignIn: |it, index| "sign in to ChatGPT",
+        again within FOR_A_DROP,
+        while away: true;
+    FinishProviderSignIn: |it, index| format!("sign in to {}", index.state.provider_name(&it.provider)),
         again within FOR_A_DROP,
         while away: true;
     GetDebugReport: |it, index| "get a debug report",

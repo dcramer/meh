@@ -276,6 +276,7 @@ impl OAuthOffice {
                 group: None,
                 name: None,
                 agents: BTreeSet::new(),
+                redirect: None,
             },
         ))
         .await

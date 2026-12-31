@@ -73,8 +73,8 @@ pub(super) use limits::LastAsked;
 pub use limits::threads_changed;
 pub use oauth::token_to_lend;
 pub(super) use oauth::{
-    OAuthState, end as end_oauth, follow as follow_oauth, forget_devices, keep_unsaved, renew_now,
-    start as start_oauth,
+    OAuthState, end as end_oauth, finish as finish_oauth, follow as follow_oauth, forget_devices,
+    keep_unsaved, renew_now, start as start_oauth,
 };
 
 pub(super) fn load(tx: &Tx) -> Stored<Lists> {
@@ -201,6 +201,15 @@ pub(super) struct NewKey {
 pub(super) async fn add(
     gateway: Gateway,
     caller: Caller,
+    place: (ProfileId, Option<String>),
+    new: NewKey,
+) -> Result<ProfileId> {
+    add_if(gateway, caller, place, new, |_| Ok(())).await
+}
+
+async fn add_if(
+    gateway: Gateway,
+    caller: Caller,
     (id, group): (ProfileId, Option<String>),
     NewKey {
         provider: extension,
@@ -208,6 +217,7 @@ pub(super) async fn add(
         name: called,
         agents,
     }: NewKey,
+    is_wanted: impl FnOnce(&mut Step) -> Result<()>,
 ) -> Result<ProfileId> {
     let secret = secret.trim().to_owned();
     let (http, provider, name, held) = gateway.with(|core| {
@@ -235,6 +245,7 @@ pub(super) async fn add(
     let caller = gateway.admits_again(&caller, &[Scope::Manage])?;
     gateway.with(|core| {
         core.act(&caller, Keep::ForSure, |step| {
+            is_wanted(step)?;
             if provider_of(step.settings(), &extension)?.0 != provider {
                 return Err(changed_meanwhile());
             }

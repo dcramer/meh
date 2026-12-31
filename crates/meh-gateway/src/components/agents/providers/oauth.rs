@@ -1,9 +1,11 @@
+mod browser;
+
 use super::{
     super::{
         State as Agents,
         profiles::{self, name_for, was_removed},
     },
-    LONGEST, guarded, lists, now_lists, provider_of, takes,
+    LONGEST, NewKey, add_if, guarded, lists, now_lists, provider_of, takes,
 };
 use crate::{
     Gateway, Keep, Result, Step, View, While,
@@ -15,17 +17,18 @@ use crate::{
     shared::{
         access::Caller,
         account::{changed_meanwhile, refused, whole},
-        signing_in::form,
+        signing_in::{NOT_OPEN, form},
     },
 };
+use browser::{Answered, Attempt, Exchanged};
 use meh_daemon_common::secrets::{is_provider_session, mark_of};
 use meh_link::{
     api::{
-        News, Scope,
+        Hidden, News, Scope,
         background_jobs::{JobKey, JobKind},
         provider_keys::{
-            EndProviderSignIn, ProviderSignIn, ProviderSignInIs, ProviderSignInStarted,
-            StartProviderSignIn,
+            EndProviderSignIn, FinishProviderSignIn, ProviderSignIn, ProviderSignInIs,
+            ProviderSignInStarted, StartProviderSignIn,
         },
     },
     rpc::RpcError,
@@ -33,7 +36,10 @@ use meh_link::{
     shared::State as Settings,
 };
 use meh_proto::{
-    extension::{ExtraParam, Provider, ProviderIdentity, ProviderOAuth, TokenBody},
+    extension::{
+        ExtraParam, OAuthClient, OAuthGrant, OAuthStart, Provider, ProviderIdentity, ProviderOAuth,
+        TokenBody,
+    },
     id::{DeviceId, KeyId, ProfileId},
     profile::{Account, ProviderAccount},
 };
@@ -62,6 +68,7 @@ const MAX_EXPIRES_S: u64 = 30 * 24 * 60 * 60;
 const DEFAULT_EXPIRES_S: u64 = 60 * 60;
 const DEFAULT_DEVICE_EXPIRES_S: u64 = 10 * 60;
 const MAX_DEVICE_EXPIRES_S: u64 = 60 * 60;
+const BROWSER_EXPIRES_MS: u64 = 10 * 60 * 1000;
 const DEFAULT_POLL_INTERVAL_S: u64 = 5;
 const MAX_POLL_INTERVAL_S: u64 = 60;
 const MAX_SLOW_DOWN_INTERVAL_S: u64 = 300;
@@ -124,11 +131,23 @@ struct ActiveRun {
     provider: Provider,
     oauth: ProviderOAuth,
     provider_name: String,
+    flow: Flow,
+    expires_at_ms: u64,
+    shown: ProviderSignIn,
+}
+
+#[derive(Clone, Debug)]
+enum Flow {
+    DeviceCode(DevicePoll),
+    Browser(Attempt),
+}
+
+#[derive(Clone, Debug)]
+struct DevicePoll {
+    client_id: String,
     device_code: String,
     interval_s: u64,
-    expires_at_ms: u64,
     failures: u32,
-    shown: ProviderSignIn,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -145,6 +164,7 @@ struct Unsaved {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct ProviderSession {
     pub provider: String,
+    #[serde(default)]
     pub device_authorization: String,
     pub token_endpoint: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -335,7 +355,7 @@ fn want_flows(view: &mut View) {
                 limit: JOB_LIMIT,
                 is_shown: false,
             };
-            work.want(job, polls_device_flow);
+            work.want(job, goes_on_with_flow);
         }
         for (run, at) in terminal {
             let job = Job {
@@ -903,26 +923,29 @@ pub async fn start(
             if existing.account.provider() != Some(&*asked.provider) {
                 return Err(refused("that profile belongs to another provider"));
             }
-            if !existing.account.is_oauth_provider() {
-                return Err(refused("this profile uses an API key, not browser sign-in"));
+            let gets_a_key = matches!(oauth.grant, OAuthGrant::ApiKey { .. });
+            match existing.account.is_oauth_provider() {
+                true if gets_a_key => {
+                    return Err(refused("this profile uses a sign-in, not an API key"));
+                }
+                false if !gets_a_key => {
+                    return Err(refused("this profile uses an API key, not browser sign-in"));
+                }
+                _ => {}
             }
         }
         Result::Ok((guarded(&view)?, provider, oauth, name))
     })?;
 
-    let device = request_device_code(&http, &oauth).await?;
-    let url = resolve_verification_url(&oauth.device_authorization, &device)?;
+    let Begun {
+        flow,
+        url,
+        code,
+        lasts_ms,
+        first_after_ms,
+    } = begin(&http, &oauth, asked.redirect.clone(), &provider_name).await?;
     let now = now_ms();
-    let expires_s = device
-        .expires_in
-        .unwrap_or(DEFAULT_DEVICE_EXPIRES_S)
-        .clamp(MIN_DEVICE_EXPIRES_S, MAX_DEVICE_EXPIRES_S);
-    let expires_at_ms = now.saturating_add(expires_s * 1000);
-    let interval_s = device
-        .interval
-        .unwrap_or(DEFAULT_POLL_INTERVAL_S)
-        .clamp(1, MAX_POLL_INTERVAL_S);
-    let code = device.user_code.clone();
+    let expires_at_ms = now.saturating_add(lasts_ms);
 
     let run = gateway.with(|core| {
         let mut view = core.view();
@@ -947,10 +970,8 @@ pub async fn start(
                 provider,
                 oauth,
                 provider_name: provider_name.clone(),
-                device_code: device.device_code,
-                interval_s,
+                flow,
                 expires_at_ms,
-                failures: 0,
                 shown: shown.clone(),
             },
         );
@@ -959,7 +980,7 @@ pub async fn start(
             is: Some(shown),
         });
         want_flows(&mut view);
-        let first_at = now.saturating_add(interval_s * 1000).min(expires_at_ms);
+        let first_at = now.saturating_add(first_after_ms).min(expires_at_ms);
         view.work(|work| {
             work.at(&flow_job_key(run), first_at, now);
         });
@@ -977,6 +998,125 @@ pub async fn start(
         code,
         expires_at_ms,
     })
+}
+
+struct Begun {
+    flow: Flow,
+    url: String,
+    code: String,
+    lasts_ms: u64,
+    first_after_ms: u64,
+}
+
+async fn begin(
+    http: &ScopedHttpClient,
+    oauth: &ProviderOAuth,
+    redirect: Option<String>,
+    provider_name: &str,
+) -> Result<Begun> {
+    match (&oauth.start, &oauth.grant) {
+        (
+            OAuthStart::DeviceCode { url: at },
+            OAuthGrant::Session {
+                client: OAuthClient::Known(client_id),
+                ..
+            },
+        ) => {
+            let device = request_device_code(http, oauth, at, client_id).await?;
+            let url = resolve_verification_url(at, &device)?;
+            let expires_s = device
+                .expires_in
+                .unwrap_or(DEFAULT_DEVICE_EXPIRES_S)
+                .clamp(MIN_DEVICE_EXPIRES_S, MAX_DEVICE_EXPIRES_S);
+            let interval_s = device
+                .interval
+                .unwrap_or(DEFAULT_POLL_INTERVAL_S)
+                .clamp(1, MAX_POLL_INTERVAL_S);
+            Ok(Begun {
+                flow: Flow::DeviceCode(DevicePoll {
+                    client_id: client_id.clone(),
+                    device_code: device.device_code,
+                    interval_s,
+                    failures: 0,
+                }),
+                url,
+                code: device.user_code,
+                lasts_ms: expires_s * 1000,
+                first_after_ms: interval_s * 1000,
+            })
+        }
+        (
+            OAuthStart::Browser {
+                url: at,
+                redirect_param,
+            },
+            _,
+        ) => {
+            let at = (&**at, &**redirect_param);
+            let (url, attempt) = browser::begin(http, oauth, at, redirect, provider_name).await?;
+            Ok(Begun {
+                flow: Flow::Browser(attempt),
+                url,
+                code: String::new(),
+                lasts_ms: BROWSER_EXPIRES_MS,
+                first_after_ms: BROWSER_EXPIRES_MS,
+            })
+        }
+        (OAuthStart::DeviceCode { .. }, _) => Err(refused(format!(
+            "{provider_name} can't sign in with a code"
+        ))),
+    }
+}
+
+pub async fn finish(
+    gateway: Gateway,
+    caller: Caller,
+    FinishProviderSignIn {
+        provider,
+        run,
+        back,
+    }: FinishProviderSignIn,
+) -> Result<()> {
+    let ended = gateway.with(|core| {
+        let mut view = core.view();
+        let now = now_ms();
+        let state = &mut view.mine_mut::<Agents>().provider_oauth;
+        if state.terminal_runs.contains_key(&run) {
+            return Ok(None);
+        }
+        let is_its = |its: &&mut ActiveRun| {
+            its.asked.provider == provider
+                && its.caller.device() == caller.device()
+                && its.expires_at_ms > now
+        };
+        let active = state.runs.get_mut(&run).filter(is_its);
+        let active = active.ok_or_else(|| refused(NOT_OPEN))?;
+        let Flow::Browser(attempt) = &mut active.flow else {
+            return Err(refused(NOT_OPEN));
+        };
+        let name = &active.provider_name;
+        match attempt.is_answered_by(&back)? {
+            Answered::Again => Ok(None),
+            Answered::Denied => Ok(Some(format!("Sign-in was denied in {name}."))),
+            Answered::Failed => Ok(Some(format!("{name} couldn't sign you in. Start again."))),
+            Answered::Code => {
+                active.shown.is = ProviderSignInIs::Checking;
+                let shown = active.shown.clone();
+                view.show(News::ProviderSignIn {
+                    run,
+                    is: Some(shown),
+                });
+                view.work(|work| {
+                    let _ = work.now(&flow_job_key(run), now);
+                });
+                Result::Ok(None)
+            }
+        }
+    })?;
+    if let Some(why) = ended {
+        update_run_stage(&gateway, run, ProviderSignInIs::Failed { why });
+    }
+    Ok(())
 }
 
 pub async fn end(
@@ -1040,7 +1180,7 @@ fn update_run_stage(gateway: &Gateway, run: u64, is: ProviderSignInIs) -> bool {
     })
 }
 
-async fn polls_device_flow(gateway: Gateway, which: String) -> Did {
+async fn goes_on_with_flow(gateway: Gateway, which: String) -> Did {
     let Some(run_str) = which.strip_prefix("provider-flow/") else {
         return Ok(Next::Never);
     };
@@ -1048,151 +1188,243 @@ async fn polls_device_flow(gateway: Gateway, which: String) -> Did {
         return Ok(Next::Never);
     };
     let snapshot = gateway.with(|core| {
-        let view = core.view();
-        let active = view.mine::<Agents>().provider_oauth.runs.get(&run)?.clone();
+        let mut view = core.view();
         let http = guarded(&view).ok()?;
-        Some((http, active))
+        let runs = &mut view.mine_mut::<Agents>().provider_oauth.runs;
+        let its = runs.get_mut(&run)?;
+        let code = match &mut its.flow {
+            Flow::Browser(attempt) => attempt.take_code(),
+            Flow::DeviceCode(_) => None,
+        };
+        Some((http, its.clone(), code))
     });
-    let Some((http, active)) = snapshot else {
+    let Some((http, active, code)) = snapshot else {
         return Ok(Next::Never);
     };
-    if now_ms() >= active.expires_at_ms {
-        update_run_stage(
+    let is_answered = matches!(&active.flow, Flow::Browser(attempt) if attempt.is_answered());
+    if now_ms() >= active.expires_at_ms && !is_answered {
+        let why = match active.flow {
+            Flow::DeviceCode(_) => "Sign-in code expired. Start again to get a new code.",
+            Flow::Browser(_) => "That sign-in took too long. Start again.",
+        };
+        return fails(&gateway, run, why.into());
+    }
+    match (&active.flow, code) {
+        (Flow::DeviceCode(poll), _) => polls_device_flow(&gateway, &http, run, &active, poll).await,
+        (Flow::Browser(attempt), Some(code)) => {
+            exchanges_code(&gateway, &http, run, &active, attempt, code).await
+        }
+        (Flow::Browser(_), None) if is_answered => fails(
             &gateway,
             run,
-            ProviderSignInIs::Failed {
-                why: "Sign-in code expired. Start again to get a new code.".into(),
-            },
-        );
+            "That sign-in was interrupted. Start again.".into(),
+        ),
+        (Flow::Browser(_), None) => Ok(Next::At(active.expires_at_ms)),
+    }
+}
+
+fn fails(gateway: &Gateway, run: u64, why: String) -> Did {
+    update_run_stage(gateway, run, ProviderSignInIs::Failed { why });
+    Ok(Next::Never)
+}
+
+fn polls_again(gateway: &Gateway, run: u64, changes: impl FnOnce(&mut DevicePoll)) -> Did {
+    let next_at = gateway.with(|core| {
+        let mut view = core.view();
+        let runs = &mut view.mine_mut::<Agents>().provider_oauth.runs;
+        let its = runs.get_mut(&run)?;
+        let Flow::DeviceCode(poll) = &mut its.flow else {
+            return None;
+        };
+        changes(poll);
+        let after = poll.interval_s * 1000;
+        Some(now_ms().saturating_add(after).min(its.expires_at_ms))
+    });
+    Ok(next_at.map_or(Next::Never, Next::At))
+}
+
+async fn polls_device_flow(
+    gateway: &Gateway,
+    http: &ScopedHttpClient,
+    run: u64,
+    active: &ActiveRun,
+    poll: &DevicePoll,
+) -> Did {
+    match poll_device_token(http, &active.oauth, poll).await {
+        PollOutcome::Pending => polls_again(gateway, run, |poll| poll.failures = 0),
+        PollOutcome::SlowDown => polls_again(gateway, run, |poll| {
+            poll.failures = 0;
+            poll.interval_s = (poll.interval_s + 5).min(MAX_SLOW_DOWN_INTERVAL_S);
+        }),
+        PollOutcome::Transient => polls_again(gateway, run, |poll| {
+            poll.failures = poll.failures.saturating_add(1);
+            poll.interval_s = (poll.interval_s.saturating_mul(1 << poll.failures.min(4)))
+                .min(MAX_POLL_INTERVAL_S);
+        }),
+        PollOutcome::Denied => fails(
+            gateway,
+            run,
+            format!("Sign-in was denied in {}.", active.provider_name),
+        ),
+        PollOutcome::Expired => fails(
+            gateway,
+            run,
+            "Sign-in code expired. Start again to get a new code.".into(),
+        ),
+        PollOutcome::Failed(why) => fails(gateway, run, why),
+        PollOutcome::Granted(token) => {
+            keeps_session(gateway, http, run, active, &poll.client_id, token).await
+        }
+    }
+}
+
+async fn exchanges_code(
+    gateway: &Gateway,
+    http: &ScopedHttpClient,
+    run: u64,
+    active: &ActiveRun,
+    attempt: &Attempt,
+    code: String,
+) -> Did {
+    let name = &active.provider_name;
+    match browser::exchange(http, &active.oauth, attempt, code, name).await {
+        Ok(Exchanged::Session(token)) => {
+            keeps_session(gateway, http, run, active, attempt.client_id(), token).await
+        }
+        Ok(Exchanged::ApiKey(secret)) => {
+            let is = match keeps_key(gateway, run, active, secret).await {
+                Ok((profile, key)) => ProviderSignInIs::Done { profile, key },
+                Err(err) => ProviderSignInIs::Failed {
+                    why: format!(
+                        "{err}. {name} made a key that meh doesn't use. You can delete it there."
+                    ),
+                },
+            };
+            update_run_stage(gateway, run, is);
+            Ok(Next::Never)
+        }
+        Err(why) => fails(gateway, run, why),
+    }
+}
+
+async fn keeps_key(
+    gateway: &Gateway,
+    run: u64,
+    active: &ActiveRun,
+    secret: Hidden,
+) -> Result<(ProfileId, KeyId)> {
+    let asked = &active.asked;
+    let id = match asked.key {
+        Some(key) => gateway.with(|core| {
+            let view = core.view();
+            let its = view.index().state.paid_with(key).next();
+            its.map(|(id, _)| *id).ok_or_else(was_removed)
+        })?,
+        None => asked.profile,
+    };
+    let new = NewKey {
+        provider: asked.provider.clone(),
+        secret,
+        name: asked.name.clone(),
+        agents: asked.agents.clone(),
+    };
+    let key = asked.key;
+    let is_wanted = move |step: &mut Step| {
+        if !step.mine::<Agents>().provider_oauth.runs.contains_key(&run) {
+            return Err(refused("sign-in was cancelled"));
+        }
+        let its = step.settings().profiles.get(&id);
+        match its.and_then(|its| its.account.provider_key()) == key
+            && its.is_some() == key.is_some()
+        {
+            true => Ok(()),
+            false => Err(changed_meanwhile()),
+        }
+    };
+    let group = asked.group.clone();
+    let caller = active.caller.clone();
+    let id = add_if(gateway.clone(), caller, (id, group), new, is_wanted).await?;
+    let key = gateway.with(|core| {
+        let view = core.view();
+        let its = view.index().state.profiles.get(&id);
+        its.and_then(|its| its.account.provider_key())
+    });
+    Ok((id, key.ok_or_else(was_removed)?))
+}
+
+fn session_for(
+    active: &ActiveRun,
+    client_id: &str,
+    identity: ProviderAccount,
+    tokens: Tokens,
+) -> ProviderSession {
+    let device_authorization = match &active.oauth.start {
+        OAuthStart::DeviceCode { url } => url.clone(),
+        OAuthStart::Browser { .. } => String::new(),
+    };
+    let revocation_endpoint = match &active.oauth.grant {
+        OAuthGrant::Session { revocation, .. } => revocation.clone(),
+        OAuthGrant::ApiKey { .. } => None,
+    };
+    ProviderSession {
+        provider: active.asked.provider.clone(),
+        device_authorization,
+        token_endpoint: active.oauth.token.clone(),
+        revocation_endpoint,
+        client_id: client_id.to_owned(),
+        body: active.oauth.body,
+        identity,
+        tokens: Some(tokens),
+    }
+}
+
+async fn keeps_session(
+    gateway: &Gateway,
+    http: &ScopedHttpClient,
+    run: u64,
+    active: &ActiveRun,
+    client_id: &str,
+    token: TokenReply,
+) -> Did {
+    let lasts_ms = clamp_expires_ms(token.expires_in);
+    let tokens = Tokens {
+        access: token.access_token,
+        refresh: token.refresh_token.filter(|r| !r.trim().is_empty()),
+        ends_ms: now_ms().saturating_add(lasts_ms),
+        lasts_ms,
+    };
+    let nobody = ProviderAccount {
+        subject: String::new(),
+        account_id: None,
+        label: None,
+        workspace: None,
+    };
+    let session = session_for(active, client_id, nobody, tokens);
+    let pending_end = save_pending_end(gateway, &session);
+
+    if !update_run_stage(gateway, run, ProviderSignInIs::Checking) {
+        release_pending_end(gateway, http, pending_end, &session).await;
         return Ok(Next::Never);
     }
-
-    match poll_device_token(&http, &active.oauth, &active.device_code).await {
-        PollOutcome::Pending => {
-            let next_at = gateway.with(|core| {
-                let mut view = core.view();
-                let runs = &mut view.mine_mut::<Agents>().provider_oauth.runs;
-                let its = runs.get_mut(&run)?;
-                its.failures = 0;
-                let now = now_ms();
-                Some(
-                    now.saturating_add(its.interval_s * 1000)
-                        .min(its.expires_at_ms),
-                )
-            });
-            Ok(next_at.map_or(Next::Never, Next::At))
-        }
-        PollOutcome::SlowDown => {
-            let next_at = gateway.with(|core| {
-                let mut view = core.view();
-                let runs = &mut view.mine_mut::<Agents>().provider_oauth.runs;
-                let its = runs.get_mut(&run)?;
-                its.failures = 0;
-                its.interval_s = (its.interval_s + 5).min(MAX_SLOW_DOWN_INTERVAL_S);
-                let now = now_ms();
-                Some(
-                    now.saturating_add(its.interval_s * 1000)
-                        .min(its.expires_at_ms),
-                )
-            });
-            Ok(next_at.map_or(Next::Never, Next::At))
-        }
-        PollOutcome::Transient => {
-            let next_at = gateway.with(|core| {
-                let mut view = core.view();
-                let runs = &mut view.mine_mut::<Agents>().provider_oauth.runs;
-                let its = runs.get_mut(&run)?;
-                its.failures = its.failures.saturating_add(1);
-                its.interval_s = (its.interval_s.saturating_mul(1 << its.failures.min(4)))
-                    .min(MAX_POLL_INTERVAL_S);
-                let now = now_ms();
-                Some(
-                    now.saturating_add(its.interval_s * 1000)
-                        .min(its.expires_at_ms),
-                )
-            });
-            Ok(next_at.map_or(Next::Never, Next::At))
-        }
-        PollOutcome::Denied => {
-            update_run_stage(
-                &gateway,
-                run,
-                ProviderSignInIs::Failed {
-                    why: format!("Sign-in was denied in {}.", active.provider_name),
-                },
-            );
-            Ok(Next::Never)
-        }
-        PollOutcome::Expired => {
-            update_run_stage(
-                &gateway,
-                run,
-                ProviderSignInIs::Failed {
-                    why: "Sign-in code expired. Start again to get a new code.".into(),
-                },
-            );
-            Ok(Next::Never)
-        }
-        PollOutcome::Failed(why) => {
-            update_run_stage(&gateway, run, ProviderSignInIs::Failed { why });
-            Ok(Next::Never)
-        }
-        PollOutcome::Granted(token) => {
-            let lasts_ms = clamp_expires_ms(token.expires_in);
-            let tokens = Tokens {
-                access: token.access_token.clone(),
-                refresh: token.refresh_token.filter(|r| !r.trim().is_empty()),
-                ends_ms: now_ms().saturating_add(lasts_ms),
-                lasts_ms,
-            };
-            let placeholder_session = ProviderSession {
-                provider: active.asked.provider.clone(),
-                device_authorization: active.oauth.device_authorization.clone(),
-                token_endpoint: active.oauth.token.clone(),
-                revocation_endpoint: active.oauth.revocation.clone(),
-                client_id: active.oauth.client.clone(),
-                body: active.oauth.body,
-                identity: ProviderAccount {
-                    subject: String::new(),
-                    account_id: None,
-                    label: None,
-                    workspace: None,
-                },
-                tokens: Some(tokens.clone()),
-            };
-            let pending_end = save_pending_end(&gateway, &placeholder_session);
-
-            if !update_run_stage(&gateway, run, ProviderSignInIs::Checking) {
-                release_pending_end(&gateway, &http, pending_end, &placeholder_session).await;
-                return Ok(Next::Never);
+    match complete_session(gateway, http, run, active, session.clone(), pending_end).await {
+        Ok((profile, key)) => {
+            if let Some(id) = pending_end {
+                gateway.with(|core| {
+                    let view = core.view();
+                    view.mine::<Agents>()
+                        .provider_oauth
+                        .in_flight_grants
+                        .lock()
+                        .unwrap()
+                        .remove(&id);
+                });
             }
-            match complete_with_tokens(&gateway, &http, run, &active, tokens, pending_end).await {
-                Ok((profile, key)) => {
-                    if let Some(id) = pending_end {
-                        gateway.with(|core| {
-                            let view = core.view();
-                            view.mine::<Agents>()
-                                .provider_oauth
-                                .in_flight_grants
-                                .lock()
-                                .unwrap()
-                                .remove(&id);
-                        });
-                    }
-                    update_run_stage(&gateway, run, ProviderSignInIs::Done { profile, key });
-                }
-                Err(err) => {
-                    release_pending_end(&gateway, &http, pending_end, &placeholder_session).await;
-                    update_run_stage(
-                        &gateway,
-                        run,
-                        ProviderSignInIs::Failed {
-                            why: err.to_string(),
-                        },
-                    );
-                }
-            }
+            update_run_stage(gateway, run, ProviderSignInIs::Done { profile, key });
             Ok(Next::Never)
+        }
+        Err(err) => {
+            release_pending_end(gateway, http, pending_end, &session).await;
+            fails(gateway, run, err.to_string())
         }
     }
 }
@@ -1251,59 +1483,36 @@ async fn release_pending_end(
     revoke_orphan(gateway, http, session).await;
 }
 
-async fn complete_with_tokens(
+async fn complete_session(
     gateway: &Gateway,
     http: &ScopedHttpClient,
     run: u64,
     active: &ActiveRun,
-    tokens: Tokens,
+    mut session: ProviderSession,
     pending_end: Option<EndingId>,
 ) -> Result<(ProfileId, KeyId)> {
-    let identity = fetch_identity(
-        http,
-        &active.oauth.identity,
-        &tokens.access,
-        &active.provider_name,
-    )
-    .await?;
-    takes(
-        http,
-        &active.provider,
-        &active.provider_name,
-        &tokens.access,
-    )
-    .await
-    .map_err(|err| {
-        let msg = err.to_string();
-        if msg.contains("doesn't take that key") {
-            refused(format!(
-                "{} didn't accept this sign-in. Make sure your account has an active plan.",
-                active.provider_name
-            ))
-        } else {
-            err
-        }
-    })?;
-    let list = lists(
-        http,
-        &active.provider,
-        &active.provider_name,
-        &tokens.access,
-    )
-    .await
-    .ok();
-    let has_list = list.is_some();
-
-    let session = ProviderSession {
-        provider: active.asked.provider.clone(),
-        device_authorization: active.oauth.device_authorization.clone(),
-        token_endpoint: active.oauth.token.clone(),
-        revocation_endpoint: active.oauth.revocation.clone(),
-        client_id: active.oauth.client.clone(),
-        body: active.oauth.body,
-        identity: identity.clone(),
-        tokens: Some(tokens),
+    let name = &active.provider_name;
+    let access = match &session.tokens {
+        Some(tokens) => tokens.access.clone(),
+        None => return Err(refused("provider returned invalid sign-in credentials")),
     };
+    let identity = active.oauth.identity();
+    let identity = identity.ok_or_else(|| refused("invalid identity endpoint"))?;
+    session.identity = fetch_identity(http, identity, &access, name).await?;
+    takes(http, &active.provider, name, &access)
+        .await
+        .map_err(|err| {
+            let msg = err.to_string();
+            if msg.contains("doesn't take that key") {
+                refused(format!(
+                    "{name} didn't accept this sign-in. Make sure your account has an active plan."
+                ))
+            } else {
+                err
+            }
+        })?;
+    let list = lists(http, &active.provider, name, &access).await.ok();
+    let has_list = list.is_some();
 
     let caller = gateway.admits_again(&active.caller, &[Scope::Manage])?;
     let (profile, key) = gateway.with(|core| {
@@ -1636,11 +1845,12 @@ async fn post_oauth(
 async fn request_device_code(
     http: &ScopedHttpClient,
     oauth: &ProviderOAuth,
+    at: &str,
+    client_id: &str,
 ) -> Result<DeviceReply> {
     let mut fields = Map::new();
-    fields.insert("client_id".into(), Value::String(oauth.client.clone()));
-    if !oauth.scopes.is_empty() {
-        let scope = oauth.scopes.iter().cloned().collect::<Vec<_>>().join(" ");
+    fields.insert("client_id".into(), client_id.into());
+    if let Some(scope) = oauth.scope() {
         fields.insert("scope".into(), Value::String(scope));
     }
     for (name, param) in &oauth.extra_params {
@@ -1650,7 +1860,7 @@ async fn request_device_code(
         };
         fields.insert(name.clone(), val);
     }
-    let (status, json) = post_oauth(http, &oauth.device_authorization, oauth.body, &fields)
+    let (status, json) = post_oauth(http, at, oauth.body, &fields)
         .await
         .map_err(refused)?;
     if !status.is_success() {
@@ -1670,12 +1880,15 @@ async fn request_device_code(
 async fn poll_device_token(
     http: &ScopedHttpClient,
     oauth: &ProviderOAuth,
-    device_code: &str,
+    poll: &DevicePoll,
 ) -> PollOutcome {
     let mut fields = Map::new();
-    fields.insert("client_id".into(), Value::String(oauth.client.clone()));
+    fields.insert("client_id".into(), Value::String(poll.client_id.clone()));
     fields.insert("grant_type".into(), Value::String(DEVICE_GRANT.into()));
-    fields.insert("device_code".into(), Value::String(device_code.into()));
+    fields.insert(
+        "device_code".into(),
+        Value::String(poll.device_code.clone()),
+    );
     let (status, json) = match post_oauth(http, &oauth.token, oauth.body, &fields).await {
         Ok(res) => res,
         Err(_) => return PollOutcome::Transient,

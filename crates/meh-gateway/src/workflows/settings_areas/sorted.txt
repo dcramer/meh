@@ -87,6 +87,7 @@ Yours alone
   ExpectGateway
   FinishChatGptSignIn
   FinishGitHubSignIn
+  FinishProviderSignIn
   FinishSignIn
   FollowTerminal
   GetAccounts

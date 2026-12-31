@@ -83,7 +83,11 @@ mod tests {
             };
             let has: InstalledExtension = sent.expect("it was told what's on");
             assert_eq!(begins.mark, Some(has.package().unwrap().mark()));
-            assert_eq!(has.mark == package.mark(), knows_extensions == API);
+            assert_ne!(
+                has.mark,
+                package.mark(),
+                "no device gets a provider's sign-in"
+            );
         }
     }
 }

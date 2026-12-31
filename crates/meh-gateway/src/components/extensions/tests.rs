@@ -732,12 +732,7 @@ fn as_an_older_one_gets_it(gateway: &Gateway, api: u32) -> [shared::State; 2] {
         let package = &view.mine::<State>().packages[&kept.mark].package;
         *kept = kept.clone().with_files_of(package);
     }
-    without_newer_for(
-        &view,
-        &mut device,
-        api,
-        api >= meh_proto::extension::SINCE_PROVIDER_OAUTH,
-    );
+    without_newer_for(&view, &mut device, api);
     as_known_to_a_client(&view, &mut app, api);
     [device, app]
 }

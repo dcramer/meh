@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     now_ms,
-    shared::signing_in::{comes_back_to_this_device, form},
+    shared::signing_in::{client_metadata, comes_back_to_this_device, form},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use meh_daemon_common::{
@@ -1156,7 +1156,7 @@ async fn register(
     redirect: &str,
     scope: Option<&str>,
 ) -> Result<Registered> {
-    let mut who = about_meh(&[redirect]);
+    let mut who = client_metadata(&[redirect]);
     if let Some(scope) = scope {
         who["scope"] = scope.into();
     }
@@ -1267,18 +1267,6 @@ async fn post(
 
 async fn read<T: DeserializeOwned>(reply: reqwest::Response) -> Option<T> {
     serde_json::from_slice(&at_most(LARGEST, reply).await?).ok()
-}
-
-fn about_meh(redirects: &[&str]) -> Value {
-    json!({
-        "client_name": "meh",
-        "client_uri": "https://meh.tools",
-        "application_type": "native",
-        "redirect_uris": redirects,
-        "grant_types": ["authorization_code", "refresh_token"],
-        "response_types": ["code"],
-        "token_endpoint_auth_method": "none",
-    })
 }
 
 fn unreachable(at: &Url) -> Error {
@@ -2062,7 +2050,7 @@ mod tests {
                 .all(|at| comes_back_to_this_device(at))
         );
         let redirects: Vec<_> = redirects.iter().map(String::as_str).collect();
-        let mut said = about_meh(&redirects);
+        let mut said = client_metadata(&redirects);
         said["client_id"] = PUBLISHED_AT.into();
         assert_eq!(published, said);
     }

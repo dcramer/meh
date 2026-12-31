@@ -275,6 +275,10 @@ internal class SignIn(
         submit("finish_chat_gpt_sign_in", "device" to deviceId, "back" to back.trim())
     }
 
+    suspend fun finishProviderOAuth(back: String) {
+        gateway.request(json("ask" to "finish_provider_sign_in", "back" to back.trim()))
+    }
+
     suspend fun sendCode(code: String) {
         gateway.request(json("ask" to "send_agent_sign_in_code", "code" to code.trim()))
     }
@@ -380,7 +384,9 @@ fun AddProfileSheet(
                 SignInStep.Installing -> Installing(signIn)
                 SignInStep.Checking -> Waiting("Checking who's signed in…")
                 SignInStep.Agent -> AgentSignIn(signIn)
-                SignInStep.ChatGpt -> PlanSignIn(signIn) { back -> scope.launch { signIn.attempt { signIn.finishPlan(back) } } }
+                SignInStep.ChatGpt -> BrowserSignIn(signIn, "ChatGPT", signIn.reply.str("url")) { back ->
+                    scope.launch { signIn.attempt { signIn.finishPlan(back) } }
+                }
                 SignInStep.Keys -> SettingsGroup {
                     for (key in signIn.ways.rows("keys")) {
                         Setting(key.str("name"), key.str("says"), leading = { Icon(key.str("icon"), color = look.code) }) {
@@ -539,15 +545,15 @@ private fun AgentSignIn(signIn: SignIn) {
 }
 
 @Composable
-private fun PlanSignIn(signIn: SignIn, submit: (String) -> Unit) {
-    var back by remember { mutableStateOf("") }
+private fun BrowserSignIn(signIn: SignIn, site: String, url: String, submit: (String) -> Unit) {
+    var back by remember(url) { mutableStateOf("") }
     Text(
-        "Sign in on ChatGPT's page in your browser. If it doesn't hand you back automatically, paste the final page address below.",
+        "Sign in on $site's page in your browser. If it doesn't hand you back automatically, paste the final page address below.",
         style = Type.reading, color = LocalLook.current.quiet
     )
-    OpenSignIn(signIn.gateway, "ChatGPT", signIn.reply.str("url"))
+    OpenSignIn(signIn.gateway, site, url)
     ProfileField("Callback URL", "http://127.0.0.1:…", back) { back = it }
-    SubmitButton("Continue", back.isNotBlank()) { submit(back) }
+    SubmitButton(if (signIn.busy) "Checking" else "Continue", back.isNotBlank() && !signIn.busy) { submit(back) }
 }
 
 @Composable
@@ -601,6 +607,7 @@ private fun ProviderKey(signIn: SignIn) {
 private fun ProviderOAuthSignIn(signIn: SignIn) {
     val look = LocalLook.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val site = signIn.pickedOAuth?.str("name") ?: signIn.existing?.str("name") ?: "the provider"
     if (signIn.providerOAuthStarted) {
         val state = signIn.gateway.providerSignIn
@@ -626,6 +633,10 @@ private fun ProviderOAuthSignIn(signIn: SignIn) {
                 }
                 OpenSignIn(signIn.gateway, site, url)
                 Waiting("Waiting for you to finish there…")
+            } else if (url.isNotEmpty()) {
+                BrowserSignIn(signIn, site, url) { back ->
+                    scope.launch { signIn.send { signIn.finishProviderOAuth(back) } }
+                }
             } else {
                 Waiting("Waiting for you to finish there…")
             }

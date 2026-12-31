@@ -1,3 +1,4 @@
+mod browser_oauth;
 mod oauth;
 
 use super::*;

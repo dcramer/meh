@@ -480,6 +480,9 @@ pub enum Ask {
     EndAgentSignIn,
     StartProviderSignIn(crate::sign_ins::ToAProvider),
     EndProviderSignIn,
+    FinishProviderSignIn {
+        back: String,
+    },
     StartChatGptSignIn {
         #[serde(default)]
         profile: Option<ProfileId>,
@@ -759,6 +762,7 @@ impl Ask {
             | Self::EndAgentSignIn
             | Self::StartProviderSignIn(_)
             | Self::EndProviderSignIn
+            | Self::FinishProviderSignIn { .. }
             | Self::StartChatGptSignIn { .. }
             | Self::FinishChatGptSignIn(_)
             | Self::SignIn { .. }

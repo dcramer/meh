@@ -5,7 +5,7 @@
   "homepage": "https://openrouter.ai/",
   "extensions": {
     "tools.meh": {
-      "api": 11,
+      "api": 21,
       "name": "OpenRouter",
       "icon": "openrouter",
       "display": { "experimental": true },
@@ -18,7 +18,15 @@
         "models": { "url": "https://openrouter.ai/api/v1/models" },
         "check": { "url": "https://openrouter.ai/api/v1/key" },
         "credit": { "url": "https://openrouter.ai/api/v1/key", "left": "/data/limit_remaining", "in": "usd" },
-        "add_credit": "https://openrouter.ai/credits"
+        "add_credit": "https://openrouter.ai/credits",
+        "oauth": {
+          "authorization": "https://openrouter.ai/auth",
+          "redirect_param": "callback_url",
+          "token": "https://openrouter.ai/api/v1/auth/keys",
+          "body": "json",
+          "extra_params": { "key_label": "meh" },
+          "key": "/key"
+        }
       }
     }
   }

@@ -5,7 +5,7 @@
   "homepage": "https://pi.dev/",
   "extensions": {
     "tools.meh": {
-      "api": 13,
+      "api": 21,
       "name": "Pi",
       "icon": "agent-pi",
       "display": { "experimental": true },
@@ -19,7 +19,20 @@
         "icon": "radius",
         "apis": { "pi_messages": { "url": "https://radius.pi.dev/v1" } },
         "models": { "url": "https://radius.pi.dev/v1/config" },
-        "check": { "url": "https://radius.pi.dev/v1/context" }
+        "check": { "url": "https://radius.pi.dev/v1/context" },
+        "oauth": {
+          "authorization": "https://radius.earendil.com/oauth/authorize",
+          "token": "https://radius.pi.dev/v1/oauth/token",
+          "revocation": "https://radius.pi.dev/v1/oauth/revoke",
+          "registration": "https://radius.pi.dev/mcp/register",
+          "scopes": ["gateway", "offline_access"],
+          "identity": {
+            "url": "https://radius.pi.dev/v1/context",
+            "subject": "/actor/principal_id",
+            "account": "/organization/id",
+            "workspace": "/organization/name"
+          }
+        }
       }
     }
   }
