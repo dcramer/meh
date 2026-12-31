@@ -26,7 +26,6 @@ use meh_proto::{
 use std::{collections::BTreeSet, sync::Arc};
 
 pub const MEMORY_FILE: &str = "MEMORY.md";
-pub const MOST_FILES_IN_OVERVIEW: usize = 5;
 pub const AGENT_IS_WORKING: &str = "Agent is working — save once the turn finishes";
 pub const BRIEF_HINT: &str = "What this space is for, and anything its agent should always know.";
 pub const NO_DEVICE: &str = "No device that can have a space is online.";

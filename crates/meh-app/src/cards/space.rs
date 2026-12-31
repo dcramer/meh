@@ -1,7 +1,6 @@
 mod document;
 mod files;
 
-pub(crate) use self::files::entry_icon_and_size;
 use self::{document::DocumentView, files::FilesView};
 use super::{OpenCard, OpenCardArgs, RenderCardCtx, watch};
 use crate::{panel::layout, shell::Shell, spaces::SpaceForm};

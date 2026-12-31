@@ -30,7 +30,7 @@ use meh_proto::id::{SpaceId, ThreadId};
 use serde_json::{Value, json};
 use std::{rc::Rc, sync::Arc};
 
-pub(crate) fn entry_icon_and_size(entry: &SpaceEntry) -> (&'static str, String) {
+fn entry_icon_and_size(entry: &SpaceEntry) -> (&'static str, String) {
     match entry.is_folder {
         true => ("folder", String::new()),
         false => ("file-text", formatting::bytes(entry.bytes)),

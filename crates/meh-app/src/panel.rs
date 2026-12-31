@@ -54,7 +54,7 @@ use meh_client::{
 };
 use meh_link::api::{
     ICON_OF_SCREENS, OnScreen,
-    spaces::{GetSpaceBrief, GetSpaceFiles, GetSpaceMemory},
+    spaces::{GetSpaceBrief, GetSpaceMemory},
     threads::ThingPage,
     usage::GetThreadUsage,
     views::{GetPanels, LookAtPanel, Looked, Panels, Saw},
@@ -102,7 +102,6 @@ pub struct Side {
     used: LiveQueries<GetThreadUsage>,
     pub(crate) space_brief: LiveQueries<GetSpaceBrief>,
     pub(crate) space_memory: LiveQueries<GetSpaceMemory>,
-    pub(crate) space_files: LiveQueries<GetSpaceFiles>,
     pub(crate) space_brief_preview: Option<MarkdownPreview>,
     pub(crate) space_memory_preview: Option<MarkdownPreview>,
     info_look: Option<LiveQuery<LookAtPanel>>,
@@ -188,7 +187,6 @@ impl Side {
         self.used = LiveQueries::default();
         self.space_brief = LiveQueries::default();
         self.space_memory = LiveQueries::default();
-        self.space_files = LiveQueries::default();
         self.space_brief_preview = None;
         self.space_memory_preview = None;
         self.info_look = None;
@@ -832,7 +830,6 @@ impl Shell {
         self.side.panels.asks_again();
         self.side.space_brief.asks_again();
         self.side.space_memory.asks_again();
-        self.side.space_files.asks_again();
         if let Some(look) = &self.side.info_look {
             look.asks_again();
         }
@@ -1108,12 +1105,11 @@ impl Shell {
     }
 
     pub(super) fn follow_space_documents(&mut self, cx: &App) {
-        let shown = self.is_side_open().then(|| self.space_shown(cx)).flatten();
-        let space = shown.as_ref().map(|(space, _)| *space);
-        let files_space = shown
-            .as_ref()
-            .filter(|(_, its)| !its.unavailable)
-            .map(|(space, _)| *space);
+        let space = self
+            .is_side_open()
+            .then(|| self.space_shown(cx))
+            .flatten()
+            .map(|(space, _)| space);
         let board = &self.hub.read(cx).board;
         self.side
             .space_brief
@@ -1121,13 +1117,6 @@ impl Shell {
         self.side
             .space_memory
             .are(board, space.map(|space| GetSpaceMemory { space }));
-        self.side.space_files.are(
-            board,
-            files_space.map(|space| GetSpaceFiles {
-                space,
-                path: String::new(),
-            }),
-        );
     }
 
     pub(super) fn follow_screens(&mut self, window: &mut Window, cx: &mut Context<Self>) {

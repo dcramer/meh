@@ -9,7 +9,6 @@ use super::{
     layout::{AROUND, CardHost},
 };
 use crate::{
-    cards::space::entry_icon_and_size,
     icon_tiles,
     overlays::{Kind, Line},
     shell::{At, Shell},
@@ -27,14 +26,14 @@ use meh_client::{
     tabs::{Key, SpacePanel, Tab, is_same_key, read_url},
     views::{CHANGE, FILE},
 };
-use meh_link::api::{SpaceSummary, spaces::SpaceFiles};
+use meh_link::api::SpaceSummary;
 use meh_proto::{
     id::SpaceId,
     pr::PULL_REQUEST_PANEL,
     shown_item::ShownItem,
     ui::{Glance, Tab as Plugin},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::fmt::Display;
 
 pub(crate) const BESIDE_A_ROW: f32 = 8.;
@@ -68,7 +67,6 @@ struct OverviewBlocks<C, S> {
     running: Option<S>,
     subthreads: Option<S>,
     space_automations: Option<S>,
-    space_files: Option<S>,
     made: Option<S>,
     say: Option<C>,
     empty: Option<C>,
@@ -77,7 +75,7 @@ struct OverviewBlocks<C, S> {
 #[derive(Debug, PartialEq, Eq)]
 enum OverviewItem<C, S> {
     Card(C),
-    Section { item: S, divided: bool },
+    Section { item: S, spaced: bool },
 }
 
 fn assemble_overview<C, S>(
@@ -93,8 +91,8 @@ fn assemble_overview<C, S>(
     };
     let push_section = |items: &mut Vec<OverviewItem<C, S>>, item: Option<S>| {
         if let Some(item) = item {
-            let divided = !items.is_empty();
-            items.push(OverviewItem::Section { item, divided });
+            let spaced = !items.is_empty();
+            items.push(OverviewItem::Section { item, spaced });
         }
     };
     if is_a_space {
@@ -107,7 +105,6 @@ fn assemble_overview<C, S>(
         }
         push_section(&mut items, blocks.subthreads);
         push_section(&mut items, blocks.space_automations);
-        push_section(&mut items, blocks.space_files);
         if is_heard {
             push_section(&mut items, blocks.made);
             push_card(&mut items, blocks.say);
@@ -148,7 +145,6 @@ impl Shell {
         let space_has_files_panel = space.as_ref().is_some_and(|(_, its)| !its.unavailable);
         let space_docs = self.render_space_documents(window, cx);
         let space_automations = self.render_space_automations(window, cx);
-        let space_files = self.render_space_files(window, cx);
         let hidden_file_tool = space_has_files_panel
             .then(|| self.that_opens(FILE, cx))
             .flatten();
@@ -188,7 +184,6 @@ impl Shell {
             .pt(host.top_inset())
             .pb(px(18.))
             .map(|body| {
-                let line = look(cx).line;
                 let say = (!say.is_empty()).then(|| list(say).into_any_element());
                 let empty = is_empty.then(|| {
                     ui::quiet(NOTHING_YET, cx)
@@ -208,7 +203,6 @@ impl Shell {
                         running,
                         subthreads,
                         space_automations,
-                        space_files,
                         made,
                         say,
                         empty,
@@ -217,12 +211,8 @@ impl Shell {
                 .into_iter()
                 .map(|item| match item {
                     OverviewItem::Card(el) => el,
-                    OverviewItem::Section { item, divided } => {
-                        let sec = if divided {
-                            item.pt(px(12.)).border_t_1().border_color(line)
-                        } else {
-                            item
-                        };
+                    OverviewItem::Section { item, spaced } => {
+                        let sec = if spaced { item.pt(px(8.)) } else { item };
                         sec.into_any_element()
                     }
                 });
@@ -740,90 +730,6 @@ impl Shell {
         };
 
         Some(section(header, rows))
-    }
-
-    fn render_space_files(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        let (_, its) = self.space_shown(cx)?;
-        if its.unavailable {
-            return None;
-        }
-        let now_query = self.side.space_files.all().next().map(LiveQuery::now);
-        let entries = match &now_query {
-            Some(Shows::Here { answer, .. }) => match &**answer {
-                SpaceFiles::Folder { entries } => entries,
-                SpaceFiles::File { .. } => return None,
-            },
-            _ => return None,
-        };
-        if entries.is_empty() {
-            return None;
-        }
-        let look = look(cx);
-        let now = now_ms();
-        let ordered = spaces::files_in_order(entries);
-        let total = ordered.len();
-        let rows: Vec<AnyElement> = ordered
-            .into_iter()
-            .take(spaces::MOST_FILES_IN_OVERVIEW)
-            .enumerate()
-            .map(|(at, entry)| {
-                let (icon, about) = entry_icon_and_size(entry);
-                let when = formatting::ago(entry.changed_ms, now);
-                let path = entry.name.clone();
-                let drag = self.make_dragged_tab(
-                    Tab::space(SpacePanel::Files),
-                    DragFrom::Overview,
-                    Some(json!({ "path": path })),
-                    Some(entry.name.clone()),
-                    window,
-                    cx,
-                );
-                line(("space-file", at), entry.name.clone(), cx)
-                    .items_center()
-                    .h(px(32.))
-                    .child(ui::icon(icon).text_color(look.quiet))
-                    .child(name(entry.name.clone()))
-                    .child(quietly(about, &look))
-                    .child(note(when, &look))
-                    .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
-                        shell.open_space_files(
-                            Some(path.clone()),
-                            event.modifiers().secondary(cx),
-                            window,
-                            cx,
-                        );
-                    }))
-                    .when_some(drag, |row, drag| {
-                        row.on_drag(drag, self.tab_drag_constructor(cx))
-                    })
-                    .into_any_element()
-            })
-            .collect();
-        let all = (total > spaces::MOST_FILES_IN_OVERVIEW).then(|| {
-            let says = format!("All {total}");
-            let drag = self.make_dragged_tab(
-                Tab::space(SpacePanel::Files),
-                DragFrom::Overview,
-                Some(json!({ "path": "" })),
-                None,
-                window,
-                cx,
-            );
-            section_action("all-space-files", says, false, cx)
-                .on_click(cx.listener(|shell, event: &ClickEvent, window, cx| {
-                    shell.open_space_files(
-                        Some(String::new()),
-                        event.modifiers().secondary(cx),
-                        window,
-                        cx,
-                    );
-                }))
-                .when_some(drag, |row, drag| {
-                    row.on_drag(drag, self.tab_drag_constructor(cx))
-                })
-                .into_any_element()
-        });
-        Some(section(section_header("Files", Some(total), all, cx), rows))
     }
 
     fn render_space_projects_footer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1736,7 +1642,7 @@ mod tests {
     }
 
     #[test]
-    fn overview_places_work_above_artifacts_with_dividers() {
+    fn overview_places_work_above_artifacts_with_section_spacing() {
         let full = || OverviewBlocks {
             tools: Some("tools"),
             space_docs: Some("space_docs"),
@@ -1745,7 +1651,6 @@ mod tests {
             running: Some("running"),
             subthreads: Some("subthreads"),
             space_automations: Some("space_automations"),
-            space_files: Some("space_files"),
             made: Some("made"),
             say: Some("say"),
             empty: None,
@@ -1758,19 +1663,19 @@ mod tests {
                 OverviewItem::Card("work"),
                 OverviewItem::Section {
                     item: "artifacts",
-                    divided: true,
+                    spaced: true,
                 },
                 OverviewItem::Section {
                     item: "running",
-                    divided: true,
+                    spaced: true,
                 },
                 OverviewItem::Section {
                     item: "subthreads",
-                    divided: true,
+                    spaced: true,
                 },
                 OverviewItem::Section {
                     item: "made",
-                    divided: true,
+                    spaced: true,
                 },
                 OverviewItem::Card("say"),
             ]
@@ -1784,27 +1689,23 @@ mod tests {
                 OverviewItem::Card("work"),
                 OverviewItem::Section {
                     item: "artifacts",
-                    divided: true,
+                    spaced: true,
                 },
                 OverviewItem::Section {
                     item: "running",
-                    divided: true,
+                    spaced: true,
                 },
                 OverviewItem::Section {
                     item: "subthreads",
-                    divided: true,
+                    spaced: true,
                 },
                 OverviewItem::Section {
                     item: "space_automations",
-                    divided: true,
-                },
-                OverviewItem::Section {
-                    item: "space_files",
-                    divided: true,
+                    spaced: true,
                 },
                 OverviewItem::Section {
                     item: "made",
-                    divided: true,
+                    spaced: true,
                 },
                 OverviewItem::Card("say"),
             ]
@@ -1822,7 +1723,6 @@ mod tests {
                     running: Some("running"),
                     subthreads: None,
                     space_automations: None,
-                    space_files: None,
                     made: None,
                     say: None,
                     empty: None,
@@ -1831,11 +1731,11 @@ mod tests {
             vec![
                 OverviewItem::Section {
                     item: "artifacts",
-                    divided: false,
+                    spaced: false,
                 },
                 OverviewItem::Section {
                     item: "running",
-                    divided: true,
+                    spaced: true,
                 },
             ]
         );
@@ -1847,15 +1747,11 @@ mod tests {
                 OverviewItem::Card("space_docs"),
                 OverviewItem::Section {
                     item: "subthreads",
-                    divided: true,
+                    spaced: true,
                 },
                 OverviewItem::Section {
                     item: "space_automations",
-                    divided: true,
-                },
-                OverviewItem::Section {
-                    item: "space_files",
-                    divided: true,
+                    spaced: true,
                 },
             ]
         );

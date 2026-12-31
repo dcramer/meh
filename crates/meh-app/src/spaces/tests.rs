@@ -392,7 +392,6 @@ fn overview_follows_space_documents_and_opens_settings_from_menu_path() {
         its.does(cx, |shell, _, _| {
             assert!(shell.side.space_brief.all().next().is_none());
             assert!(shell.side.space_memory.all().next().is_none());
-            assert!(shell.side.space_files.all().next().is_none());
             assert!(shell.side.space_brief_preview.is_none());
             assert!(shell.side.space_memory_preview.is_none());
         });
@@ -400,23 +399,39 @@ fn overview_follows_space_documents_and_opens_settings_from_menu_path() {
 }
 
 #[test]
-fn space_overview_follows_files_opens_entries_and_navigates_linked_projects() {
-    let name =
-        "spaces::tests::space_overview_follows_files_opens_entries_and_navigates_linked_projects";
+fn space_overview_opens_files_panel_and_navigates_linked_projects() {
+    let name = "spaces::tests::space_overview_opens_files_panel_and_navigates_linked_projects";
     runs_in_a_window(name, Scenario::Spaces, async |shell, window, cx| {
         let its = Its { shell, window };
+
+        let (research_space, research_thread) = its.opens("Research", cx).await;
+        its.does(cx, |shell, window, cx| {
+            shell.show_side(window, cx);
+            let research = &shell.hub.read(cx).index.spaces[&research_space];
+            assert!(!research.has_begun);
+            assert!(spaces::panels(research).contains(&SpacePanel::Files));
+            shell.open_tab_in(
+                research_thread,
+                Tab::space(SpacePanel::Files),
+                false,
+                window,
+                cx,
+            );
+        });
+        draws(2, window, cx).await;
+        its.does(cx, |shell, _, _| {
+            let key = shell
+                .side
+                .tabs
+                .split_at
+                .clone()
+                .or_else(|| shell.side.tabs.main_at.clone());
+            assert_eq!(key, Some(Key::Space(SpacePanel::Files)));
+        });
+
         let (launch_space, launch_thread) = its.opens("Launch", cx).await;
         its.does(cx, |shell, window, cx| shell.show_side(window, cx));
-        its.waits("space files preview on overview", cx, |shell, _| {
-            shell
-                .side
-                .space_files
-                .all()
-                .next()
-                .and_then(|live| live.now().here().cloned())
-                .is_some()
-        })
-        .await;
+        draws(2, window, cx).await;
         let first_project = its.does(cx, |shell, _, cx| {
             let index = &shell.hub.read(cx).index;
             let launch = &index.spaces[&launch_space];
@@ -455,7 +470,6 @@ fn space_overview_follows_files_opens_entries_and_navigates_linked_projects() {
         draws(2, window, cx).await;
         its.does(cx, |shell, _, _| {
             assert_eq!(shell.at, At::Project(first_project));
-            assert!(shell.side.space_files.all().next().is_none());
         });
 
         let project_thread = its.does(cx, |shell, _, cx| {
@@ -479,7 +493,6 @@ fn space_overview_follows_files_opens_entries_and_navigates_linked_projects() {
         its.does(cx, |shell, _, _| {
             assert!(shell.side.space_brief.all().next().is_none());
             assert!(shell.side.space_memory.all().next().is_none());
-            assert!(shell.side.space_files.all().next().is_none());
         });
     });
 }
