@@ -332,7 +332,7 @@ struct PermissionSheet: View {
             }
         } else {
             if !ext.brings.isEmpty {
-                RowGroup(title: "You get") {
+                RowGroup(title: "Includes") {
                     ForEach(Array(ext.brings.enumerated()), id: \.offset) { _, line in
                         permissionLineRow(line)
                     }

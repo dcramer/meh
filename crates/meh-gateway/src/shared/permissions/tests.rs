@@ -156,7 +156,7 @@ fn a_yes_needs_every_scope_of_its_action() {
     };
     for refused in approvals(phone) {
         let why = refused.unwrap_err().to_string();
-        assert!(why.contains("turned off for this device"), "{why}");
+        assert!(why.contains("doesn't have permission"), "{why}");
     }
     assert_eq!(approvals(laptop).map(Result::unwrap), [laptop, laptop]);
 }
@@ -211,7 +211,7 @@ fn a_yes_isnt_taken_from_who_is_out_or_lacks_a_scope_or_during_a_move() {
 
     edits(|its| its.may = Some(["read", "operate", "manage"].map(str::to_owned).into()));
     let why = yes().unwrap_err().to_string();
-    assert!(why.contains("turned off for this device"), "{why}");
+    assert!(why.contains("doesn't have permission"), "{why}");
     edits(|its| its.may = None);
     yes().unwrap();
 

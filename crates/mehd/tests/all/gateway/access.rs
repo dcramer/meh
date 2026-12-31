@@ -5,7 +5,7 @@ use meh_link::api::{
     notifications::{ListNotifications, SeeNotifications},
 };
 
-const ONLY_THREADS: &str = "turned off for this device";
+const ONLY_THREADS: &str = "doesn't have permission";
 
 async fn phone_code(by: &Client) -> NewCode {
     let kind = Some(DeviceKind::Phone);
@@ -213,7 +213,7 @@ async fn a_phone_manages_profiles_without_admin_access() {
     let mut ends = async || while news.next().await.is_ok() {};
     meh_testing::soon(ends()).await;
     let refused = refusal(phone.ask(RemoveProfile { profile: id }).await);
-    assert!(refused.contains("turned off for this device"), "{refused}");
+    assert!(refused.contains("doesn't have permission"), "{refused}");
     let index = phone.ask(GetIndex::OURS).await.unwrap();
     assert!(index.device(id_of(&phone)).has_off(Scope::Manage));
     laptop.ask(turns(true)).await.unwrap();

@@ -250,7 +250,7 @@ fn groups(
     runs: Option<&str>,
     cx: &App,
 ) -> impl Iterator<Item = Div> {
-    let brings = (!brings.is_empty()).then(|| group("You get", brings, None, cx));
+    let brings = (!brings.is_empty()).then(|| group("Includes", brings, None, cx));
     brings
         .into_iter()
         .chain([group("Permissions", may, runs, cx)])
@@ -349,7 +349,7 @@ fn extension(it: &Asked, is_named: bool, cx: &App) -> Div {
             .child(inset_card(may, None, cx));
     }
     let brings_section =
-        (!brings.is_empty()).then(|| section("You get", cx).child(inset_card(brings, None, cx)));
+        (!brings.is_empty()).then(|| section("Includes", cx).child(inset_card(brings, None, cx)));
     let may_section = (!may.is_empty() || runs.is_some())
         .then(|| section("Permissions", cx).child(inset_card(may, runs.as_deref(), cx)));
     div()

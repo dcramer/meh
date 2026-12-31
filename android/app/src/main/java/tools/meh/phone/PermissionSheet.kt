@@ -262,7 +262,7 @@ private fun ReviewContent(
             }
         } else {
             if (brings.isNotEmpty()) {
-                RowGroup("You get") {
+                RowGroup("Includes") {
                     for (line in brings) PermissionLineRow(line)
                 }
             }
@@ -516,7 +516,7 @@ private fun RequestedSkillReader(gateway: Gateway, skill: JSONObject, modifier: 
                 }
             }
         } else if (trouble == null) {
-            Waiting("Getting the skill")
+            Waiting("Loading skill")
         }
         trouble?.let { FailedLine(it) }
     }

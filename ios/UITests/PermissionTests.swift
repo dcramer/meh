@@ -16,7 +16,7 @@ final class PermissionTests: PhoneTests {
         phone.shoot("permission-inbox")
         notification.tap()
         phone.see(phone.page(saying: title), "what the agent wants")
-        phone.see(phone.page(saying: "Approve this on a device that has permission."), "where to review it")
+        phone.see(phone.page(saying: "Approve this on a device with permission."), "where to review it")
         let decline = phone.app.webViews.buttons["Not now"].firstMatch
         phone.shown(decline, "Not now")
         XCTAssertFalse(phone.app.webViews.buttons["Review"].firstMatch.exists)

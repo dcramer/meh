@@ -101,7 +101,7 @@ impl Shell {
         let mut content = vec![head.render()];
         content.extend((!waiting.is_empty()).then(|| group(waiting)));
         if !switches.is_empty() {
-            let section = section("What it may do", switches);
+            let section = section("Permissions", switches);
             if is_own {
                 content.push(
                     div()
@@ -110,7 +110,7 @@ impl Shell {
                         .flex_col()
                         .gap(px(8.))
                         .child(section)
-                        .child(ui::quiet("Change this on another device.", cx))
+                        .child(ui::quiet("Change these permissions on another device.", cx))
                         .into_any_element(),
                 );
             } else {

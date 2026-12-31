@@ -668,7 +668,7 @@ async fn a_client_can_check_now_and_sees_when_skills_were_checked() {
 
     let phone = access::phone(&remote.net, app).await;
     for (by, why) in [
-        (&phone, "turned off for this device"),
+        (&phone, "doesn't have permission"),
         (&remote.client, "only a client"),
     ] {
         assert!(refusal(check(by, None).await).contains(why));
@@ -681,7 +681,7 @@ async fn a_client_can_check_now_and_sees_when_skills_were_checked() {
         off: [].into(),
     };
     let why = refusal(phone.ask(trusts).await);
-    assert!(why.contains("turned off for this device"), "{why}");
+    assert!(why.contains("doesn't have permission"), "{why}");
 
     repository.how.lock().unwrap().is_gone = true;
     let before = last(&index);

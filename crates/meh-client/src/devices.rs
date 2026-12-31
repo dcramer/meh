@@ -292,16 +292,16 @@ pub fn scope_words(scope: meh_link::api::Scope) -> Option<(&'static str, &'stati
     use meh_link::api::Scope;
     match scope {
         Scope::Operate => Some((
-            "Start and answer threads",
-            "Its agents can do what you can, unless they're in a sandbox",
+            "Start and reply to threads",
+            "Run agents, reply to threads, and approve requests",
         )),
         Scope::Manage => Some((
             "Manage accounts and skills",
-            "Profiles, sign-ins, and which skills are on",
+            "Sign in to accounts, edit profiles, and enable skills",
         )),
         Scope::Admin => Some((
-            "Change devices and settings",
-            "Also connectors and extensions. It can let in others that may do everything",
+            "Manage devices and settings",
+            "Manage extensions, connectors, API keys, and device permissions",
         )),
         Scope::Read
         | Scope::Work

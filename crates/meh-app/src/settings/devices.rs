@@ -1022,7 +1022,7 @@ impl Shell {
         } else if id == hub.device {
             "This app forgets your threads and has to be set up again. The threads carry on."
         } else if !is_worker {
-            "It's cut off right away. You can add it again later."
+            "It will disconnect immediately. You can add it again later."
         } else {
             "It's cut off right away, and forgets the keys your gateway lent it. You can add it again later. meh stays on it, with its threads and its own sign-ins. To sign out and remove meh there too, run these on it, in this order:"
         };

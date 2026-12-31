@@ -24,7 +24,7 @@ use tokio::sync::watch;
 const TOKEN_LIFE: Duration = Duration::from_secs(10 * 60);
 const MOST_TOKENS: usize = 16;
 const TURNED_OFF: &str =
-    "that's turned off for this device. Turn it on under Settings, then Devices, on another device";
+    "this device doesn't have permission. Enable it in Settings → Devices on another device";
 const NAMES_NO_SCOPE: &str = "nobody may do that, since it doesn't say who may";
 const TICKET_LIFE: Duration = Duration::from_secs(10 * 60);
 

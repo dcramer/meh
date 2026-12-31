@@ -33,7 +33,7 @@ struct TodoRow: View {
                 }
                 Button("Cancel", role: .cancel) { confirmRemove = nil }
             } message: {
-                Text("It's cut off right away. You can add it again later.")
+                Text("It will disconnect immediately. You can add it again later.")
             }
         if !proof.isEmpty {
             let bottom = isLast ? Rounded.card : 0

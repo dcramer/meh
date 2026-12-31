@@ -26,7 +26,7 @@ internal fun TodoRow(gateway: Gateway, row: JSONObject, isFirst: Boolean, isLast
         AlertDialog(
             onDismissRequest = { confirmRemove = null },
             title = { Text("Remove this device?") },
-            text = { Text("It's cut off right away. You can add it again later.") },
+            text = { Text("It will disconnect immediately. You can add it again later.") },
             confirmButton = {
                 TextButton(onClick = {
                     gateway.deviceAction(pending)

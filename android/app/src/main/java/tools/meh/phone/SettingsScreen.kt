@@ -540,7 +540,7 @@ private fun DeviceScreen(
         if (switches.isNotEmpty()) {
             val canEdit = one.bool("can_change_scopes") && !areOld
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                RowGroup("What it may do") {
+                RowGroup("Permissions") {
                     for (item in switches) {
                         val scope = item.str("scope")
                         val title = item.str("title")
@@ -579,7 +579,7 @@ private fun DeviceScreen(
                 }
                 if (one.bool("you")) {
                     Text(
-                        "Change this on another device.",
+                        "Change these permissions on another device.",
                         Modifier.padding(horizontal = 4.dp),
                         style = Type.note,
                         color = LocalLook.current.quiet
@@ -607,7 +607,7 @@ private fun DeviceScreen(
             back()
         }) {
             Text(
-                "It's cut off right away. You can add it again later.",
+                "It will disconnect immediately. You can add it again later.",
                 style = Type.reading,
                 color = look.quiet
             )
@@ -624,7 +624,7 @@ private fun NeedRow(gateway: Gateway, need: JSONObject, isOld: Boolean) {
         AlertDialog(
             onDismissRequest = { confirmRemove = null },
             title = { Text("Remove this device?") },
-            text = { Text("It's cut off right away. You can add it again later.") },
+            text = { Text("It will disconnect immediately. You can add it again later.") },
             confirmButton = {
                 TextButton(onClick = {
                     gateway.deviceAction(pending)

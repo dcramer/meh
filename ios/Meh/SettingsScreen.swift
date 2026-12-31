@@ -365,7 +365,7 @@ struct DeviceScreen: View {
                     }
                 }
                 .confirmationDialog(
-                    "Remove \(device.name)? It's cut off right away. You can add it again later.",
+                    "Remove \(device.name)? It will disconnect immediately. You can add it again later.",
                     isPresented: $removing,
                     titleVisibility: .visible
                 ) {
@@ -389,13 +389,13 @@ struct DeviceScreen: View {
                         if !switches.isEmpty {
                             let canEdit = (device.canChangeScopes ?? false) && !gateway.devicesAreOld
                             VStack(alignment: .leading, spacing: 8) {
-                                RowGroup(title: "What it may do") {
+                                RowGroup(title: "Permissions") {
                                     ForEach(switches, id: \.scope) { item in
                                         ClientSwitchRow(deviceId: device.id, item: item, canEdit: canEdit)
                                     }
                                 }
                                 if device.you {
-                                    Text("Change this on another device.")
+                                    Text("Change these permissions on another device.")
                                         .font(.note)
                                         .foregroundStyle(look.quiet)
                                         .padding(.horizontal, 4)
@@ -815,7 +815,7 @@ private struct NeedRow: View {
             }
             Button("Cancel", role: .cancel) { confirmRemove = nil }
         } message: {
-            Text("It's cut off right away. You can add it again later.")
+            Text("It will disconnect immediately. You can add it again later.")
         }
     }
 }

@@ -133,7 +133,7 @@ pub struct Phone {
 }
 
 const LEFT: &str = "This phone left its gateway";
-pub(super) const DOESNT_MANAGE: &str = "That's turned off for this device.";
+pub(super) const DOESNT_MANAGE: &str = "This device doesn't have permission for that.";
 const ON_YOUR_COMPUTER: &str = "Open that in meh on your computer";
 const ISNT_PAIRED: &str = "This phone isn't paired with a gateway yet";
 const ISNT_THERE: &str = "That isn't open any more";
@@ -1122,7 +1122,7 @@ impl Actor {
                     .permission_sheet
                     .approved(&self.board, session_id, result)
                 {
-                    self.toast_failed("Couldn't allow that", &why);
+                    self.toast_failed("Couldn't approve request", &why);
                 }
                 self.sync_permission_sheet();
             }
@@ -2397,7 +2397,7 @@ impl Actor {
         if !self.manages() {
             return self.reply(
                 id,
-                Err("That's turned off for this device. Turn it on under Settings, then Devices, on another device.".into()),
+                Err("This device doesn't have permission. Enable it in Settings → Devices on another device.".into()),
             );
         }
         let mut state = self.board.index.state.clone();

@@ -21,11 +21,12 @@ use std::collections::BTreeSet;
 #[cfg(test)]
 mod tests;
 
-pub const NEEDS_A_NEWER_APP: &str = "Update meh to answer.";
-pub const APPROVE_ELSEWHERE: &str = "Approve this on a device that has permission.";
-pub const SIGN_IN_ELSEWHERE: &str = "Sign in on a device that has permission.";
-pub const ADD_KEY_ELSEWHERE: &str = "Add a key on a device that has permission.";
-pub const IS_ANSWERED: &str = "This doesn't wait for an answer any more.";
+pub const NEEDS_A_NEWER_APP: &str = "Update meh to review this.";
+pub const APPROVE_ELSEWHERE: &str = "Approve this on a device with permission.";
+pub const SIGN_IN_ELSEWHERE: &str = "Sign in on a device with permission.";
+pub const ADD_KEY_ELSEWHERE: &str = "Add a key on a device with permission.";
+pub const IS_ANSWERED: &str = "This request is no longer waiting.";
+pub const HAS_CHANGED: &str = "This request changed while it was open. Review it again.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -359,27 +360,18 @@ pub fn connect_subtitle(
     scope: Option<&str>,
     kind: AwaitedSignInKind,
 ) -> String {
-    let what = match kind {
-        AwaitedSignInKind::SignIn => "an account",
-        AwaitedSignInKind::Key => "an API key",
+    let action = match (kind, host) {
+        (AwaitedSignInKind::SignIn, Some(host)) => format!("Sign in to {host}"),
+        (AwaitedSignInKind::SignIn, None) => "Sign in".to_owned(),
+        (AwaitedSignInKind::Key, Some(host)) => format!("Add an API key for {host}"),
+        (AwaitedSignInKind::Key, None) => "Add an API key".to_owned(),
     };
-    match (host, scope) {
-        (Some(host), Some(scope)) if scope.to_ascii_lowercase().starts_with("chats") => {
-            format!("{host} requires {what} before {scope} can call its tools.")
+    match scope {
+        Some(scope) if scope.to_ascii_lowercase().starts_with("chats") => {
+            format!("{action} so {scope} can use its tools.")
         }
-        (Some(host), Some(scope)) => {
-            format!("{host} requires {what} before threads in {scope} can call its tools.")
-        }
-        (Some(host), None) => {
-            format!("{host} requires {what} before agents can call its tools.")
-        }
-        (None, Some(scope)) if scope.to_ascii_lowercase().starts_with("chats") => {
-            format!("Requires {what} before {scope} can call its tools.")
-        }
-        (None, Some(scope)) => {
-            format!("Requires {what} before threads in {scope} can call its tools.")
-        }
-        (None, None) => format!("Requires {what} before agents can call its tools."),
+        Some(scope) => format!("{action} so threads in {scope} can use its tools."),
+        None => format!("{action} so agents can use its tools."),
     }
 }
 

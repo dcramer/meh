@@ -3,8 +3,8 @@ use meh_client::{
     connectors, devices,
     formatting::sentence,
     permissions::{
-        self, ADD_KEY_ELSEWHERE, APPROVE_ELSEWHERE, AwaitedSignInKind, NEEDS_A_NEWER_APP,
-        SIGN_IN_ELSEWHERE,
+        self, ADD_KEY_ELSEWHERE, APPROVE_ELSEWHERE, AwaitedSignInKind, HAS_CHANGED,
+        NEEDS_A_NEWER_APP, SIGN_IN_ELSEWHERE,
     },
     skills::details::{notices, sheet_path, shown_path, since},
 };
@@ -24,8 +24,6 @@ use meh_link::{
 use meh_proto::id::{ConnectorId, PermissionId, ThreadId};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
-
-const HAS_CHANGED: &str = "This changed while it was open, so look at it again.";
 
 #[derive(Default)]
 pub struct PermissionSheet {
@@ -145,7 +143,7 @@ impl PermissionSheet {
             return Err(why.to_owned());
         }
         let step = build_connect(&board.index, whose, kind)
-            .ok_or_else(|| "That connector isn't there any more.".to_owned())?;
+            .ok_or_else(|| "This connector was removed.".to_owned())?;
         self.next_id += 1;
         let id = self.next_id;
         self.open = Some(OpenSheet {
@@ -330,10 +328,10 @@ impl PermissionSheet {
         let open = self
             .open
             .as_mut()
-            .ok_or_else(|| "That isn't open any more.".to_owned())?;
+            .ok_or_else(|| "Already closed.".to_owned())?;
         let session_id = open.id;
         let SheetKind::Connect(connect) = &mut open.kind else {
-            return Err("That isn't open any more.".to_owned());
+            return Err("Already closed.".to_owned());
         };
         if connect.busy {
             return Err("Already saving.".to_owned());
@@ -344,7 +342,7 @@ impl PermissionSheet {
             ..
         } = &connect.kind
         else {
-            return Err("That isn't open any more.".to_owned());
+            return Err("Already closed.".to_owned());
         };
         let name = match fixed_key {
             Some((fixed, _)) => fixed.clone(),
@@ -689,7 +687,7 @@ fn render_review(index: &Index, session_id: u64, review: &ReviewState) -> Value 
             false,
             false,
             false,
-            Some("Offline. Reconnect to answer.".to_owned()),
+            Some("You're offline. Reconnect to continue.".to_owned()),
             false,
         ),
         ReviewStage::CarryingOut { .. } => (
@@ -942,7 +940,7 @@ pub fn requested_skill_review(name: &str, is: &SkillToReview) -> Value {
     };
     json!({
         "title": name,
-        "about": "Agents do what it says, and run what's in it, without asking.",
+        "about": "Agents follow these instructions and run included scripts without asking.",
         "sum": is.sum,
         "sheet": is.sheet.trim_end(),
         "notices": notices(sheet_path(&is.files), &is.not_shown),
@@ -1128,7 +1126,7 @@ mod tests {
         sheet.sync(&board, false);
         let away = sheet.news(&board, |_| None).unwrap()["sheet"].clone();
         assert_eq!(away["can_approve"], false);
-        assert!(away["over"].as_str().unwrap().contains("Offline"));
+        assert!(away["over"].as_str().unwrap().contains("offline"));
 
         let (sid, reload, _) = sheet.sync(&board, true).expect("reconnect reloads");
         sheet.loaded(sid, reload, Ok(skill_question("h2")));

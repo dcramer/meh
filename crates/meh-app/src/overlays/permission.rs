@@ -12,8 +12,8 @@ use gpui_kit::{component::input::InputState, prelude::FluentBuilder as _, *};
 use meh_client::{
     automations, connectors,
     permissions::{
-        self, AwaitedSignInKind, NEEDS_A_NEWER_APP, PermissionRow, awaited_auth_kind, awaited_host,
-        awaited_key_header, awaited_required_key, awaited_rows,
+        self, AwaitedSignInKind, HAS_CHANGED, NEEDS_A_NEWER_APP, PermissionRow, awaited_auth_kind,
+        awaited_host, awaited_key_header, awaited_required_key, awaited_rows,
     },
     skills::details::Which,
 };
@@ -38,8 +38,7 @@ use meh_client::permissions::IS_ANSWERED;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 
-const HAS_CHANGED: &str = "This changed while it was open, so look at it again.";
-const COULDNT: &str = "Couldn't allow that";
+const COULDNT: &str = "Couldn't approve request";
 
 pub struct Review {
     thread: ThreadId,
