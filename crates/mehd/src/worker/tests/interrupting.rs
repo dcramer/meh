@@ -352,11 +352,13 @@ impl Bench {
             run_id: run_id.clone(),
             runner_id: "runner".into(),
             harness: Harness::ClaudeCode,
+            profile: Some(self.profile),
             session: Box::new(FakeSession {
                 run_id,
                 fake: self.fake.clone(),
                 session: session_id.clone(),
             }),
+            session_ids: vec![session_id.clone()],
             session_id,
             program_version: None,
             program_match: None,

@@ -389,6 +389,7 @@ impl Agents {
         let servers = self.setup.servers(launch.thread);
         let spec = StartSession {
             thread: launch.thread,
+            profile: Some(launch.profile),
             told: Told {
                 environment: shell,
                 ..Told::default()

@@ -7,6 +7,7 @@ impl StartSession {
     pub fn pretend(thread: ThreadId, harness: Harness, folder: PathBuf) -> Self {
         Self {
             thread,
+            profile: None,
             told: Default::default(),
             models_file: None,
             paid_with: None,

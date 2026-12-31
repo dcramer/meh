@@ -19,6 +19,7 @@ use tokio::{
 };
 
 const LARGEST: usize = 64 * 1024 * 1024;
+pub const CONNECTION_CLOSED: &str = "runner connection closed";
 
 pub type ReqHandler =
     Arc<dyn Fn(Connection, Value) -> Pin<Box<dyn Future<Output = Value> + Send>> + Send + Sync>;
@@ -47,10 +48,9 @@ impl Inner {
         }
         let writer = self.writer.lock().unwrap();
         let Some(tx) = writer.as_ref() else {
-            return Err("runner connection closed".to_owned());
+            return Err(CONNECTION_CLOSED.to_owned());
         };
-        tx.send(bytes)
-            .map_err(|_| "runner connection closed".to_owned())
+        tx.send(bytes).map_err(|_| CONNECTION_CLOSED.to_owned())
     }
 
     fn mark_closed(&self) {
@@ -181,9 +181,7 @@ impl Connection {
         self.0.pending.lock().unwrap().insert(id, tx);
         let guard = PendingGuard { inner: &self.0, id };
         self.0.send_frame(&Frame::Req { id, body })?;
-        let value = rx
-            .await
-            .map_err(|_| "runner connection closed".to_owned())?;
+        let value = rx.await.map_err(|_| CONNECTION_CLOSED.to_owned())?;
         std::mem::forget(guard);
         Ok(value)
     }

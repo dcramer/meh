@@ -28,7 +28,7 @@ use crate::{
     panics::{Panics, panicked},
     runner::{
         AttachedSession, DurableOutput, EphemeralOutput, NotSent, NumberedOutput, RunId, ScriptId,
-        SessionOutput,
+        SessionOutput, transport::CONNECTION_CLOSED,
     },
     store::{
         Change, Local, PlannedStart, SavedRun, Store, StoreError,
@@ -110,6 +110,8 @@ impl Shared {
             summary,
             local,
             process: Process::default(),
+            closing: None,
+            closing_at: None,
             renewal_was_busy: false,
             native: None,
             forms: VecDeque::new(),
@@ -226,6 +228,8 @@ pub(super) struct Actor {
     pub(super) summary: Summary,
     local: Local,
     process: Process,
+    closing: Option<AttachedSession>,
+    closing_at: Option<Instant>,
     renewal_was_busy: bool,
     native: Option<QuestionId>,
     prepared_space: Option<PreparedSpace>,
@@ -266,9 +270,41 @@ pub(super) struct Actor {
 }
 
 const MAY_BE_EARLY_MS: u64 = 2 * 60 * 1000;
+const CLOSES_AGAIN_WITHIN: Duration = if cfg!(test) {
+    Duration::from_millis(10)
+} else {
+    Duration::from_secs(5)
+};
 
 impl Actor {
-    pub(super) fn attach_session(&mut self, session: AttachedSession) {
+    pub(super) fn attach_session(&mut self, session: AttachedSession) -> bool {
+        if let Some(profile) = session.profile
+            && profile != self.summary.profile
+        {
+            tracing::warn!(
+                "gen_ai.conversation.id" = %self.thread,
+                run_id = %session.run_id,
+                agent_profile = %profile,
+                thread_profile = %self.summary.profile,
+                "a surviving agent belongs to another profile, so meh won't attach to it"
+            );
+            self.closing = Some(session);
+            return false;
+        }
+        if let Some(saved) = self.local.session.as_deref()
+            && !session.session_ids.is_empty()
+            && !session.session_ids.iter().any(|its| its == saved)
+        {
+            tracing::warn!(
+                "gen_ai.conversation.id" = %self.thread,
+                run_id = %session.run_id,
+                saved_session = saved,
+                agent_sessions = ?session.session_ids,
+                "a surviving agent belongs to another session, so meh won't attach to it"
+            );
+            self.closing = Some(session);
+            return false;
+        }
         let interrupt = self.local.interrupt.as_ref();
         if self.summary.as_stored().running && interrupt.is_some_and(Interrupt::is_asked) {
             self.gives_way_by = Some(Instant::now() + interrupting::GIVES_WAY_WITHIN);
@@ -301,6 +337,65 @@ impl Actor {
         let counted = self.local.counted.clone();
         self.process.attach(session, counted);
         self.reconcile = Some(reconcile);
+        true
+    }
+
+    pub(super) fn is_closing_session(&self) -> bool {
+        self.closing.is_some()
+    }
+
+    fn let_rejected_session_go(&mut self) {
+        self.closing_at = None;
+        self.recover_after_disconnect(CutOff::Meh, None);
+        self.look_soon(false);
+    }
+
+    async fn close_rejected_session(&mut self) {
+        let Some(session) = self.closing.take() else {
+            return;
+        };
+        let run_id = session.run_id.clone();
+        if session.ended {
+            self.shared.runtime.ack(&run_id, session.last_seq);
+            self.let_rejected_session_go();
+            return;
+        }
+        let program_match = session.program_match.clone();
+        let ended = tokio::time::timeout(
+            CLOSES_WITHIN,
+            session.session.end(false, false, false, program_match),
+        )
+        .await;
+        match ended {
+            Ok(Ok(())) => self.let_rejected_session_go(),
+            Ok(Err(error)) if error == CONNECTION_CLOSED => {
+                tracing::warn!(
+                    "gen_ai.conversation.id" = %self.thread,
+                    run_id = %run_id,
+                    "the runner is gone, so its rejected agent is gone too"
+                );
+                self.let_rejected_session_go();
+            }
+            Ok(Err(error)) => {
+                tracing::warn!(
+                    "gen_ai.conversation.id" = %self.thread,
+                    run_id = %run_id,
+                    exception.message = %error,
+                    "a rejected agent wasn't ended; not starting another for this thread yet"
+                );
+                self.closing = Some(session);
+                self.closing_at = Some(Instant::now() + CLOSES_AGAIN_WITHIN);
+            }
+            Err(_) => {
+                tracing::warn!(
+                    "gen_ai.conversation.id" = %self.thread,
+                    run_id = %run_id,
+                    "a rejected agent wasn't ended in time; not starting another for this thread yet"
+                );
+                self.closing = Some(session);
+                self.closing_at = Some(Instant::now() + CLOSES_AGAIN_WITHIN);
+            }
+        }
     }
 
     pub(super) fn attach_setup_script(&mut self, script: crate::runner::AttachedScript) {
@@ -383,6 +478,7 @@ impl Actor {
     }
 
     async fn run(mut self, commands: &mut mpsc::UnboundedReceiver<Ask>) {
+        self.close_rejected_session().await;
         self.look_soon(false);
         self.end_step().await;
         self.tell_what_it_owes();
@@ -397,6 +493,7 @@ impl Actor {
             }
             let resume = self.resume_in();
             let a_wait_ends = self.a_wait_ends_in();
+            let closing_at = self.closing_at;
             let is_behind = self.unsaved.is_some();
             if self.can_exit_archived() && self.shared.leaves(self.thread, commands) {
                 return;
@@ -470,6 +567,10 @@ impl Actor {
                 result = await_probe(&mut self.session_probe) => self.handle_probe_result(&result),
                 () = sleep(resume), if resume.is_some() => self.resume(self.why_now()),
                 () = sleep(a_wait_ends), if a_wait_ends.is_some() => self.look_soon(false),
+                () = comes(closing_at), if closing_at.is_some() => {
+                    self.closing_at = None;
+                    self.close_rejected_session().await;
+                }
                 () = comes(writes_at) => {
                     self.writes_at = None;
                     if self.write_unsaved().is_ok() {
@@ -543,6 +644,7 @@ impl Actor {
             self.writes_at,
             self.read_ack_deadline_at,
             self.gives_way_by,
+            self.closing_at,
         ];
         let has_time_come = comes_now || times.into_iter().any(is_due);
         let may_read = has_output && self.unsaved.is_none();

@@ -79,6 +79,8 @@ fn waits_for_you() -> String {
 #[derive(Default)]
 struct Script {
     heard: Vec<String>,
+    end_answers: Vec<std::result::Result<(), String>>,
+    end_requests: Vec<(bool, Option<ProgramMatch>)>,
     launches: Vec<Option<String>>,
     counted: Vec<u64>,
     say: Option<mpsc::UnboundedSender<SessionOutput>>,
@@ -540,8 +542,16 @@ impl RunnerSession for FakeSession {
         interrupt_if_read: bool,
         has_unread: bool,
         stop_all: bool,
-        _: Option<ProgramMatch>,
+        program_match: Option<ProgramMatch>,
     ) -> Reply<'_, ()> {
+        let configured = {
+            let mut script = self.0.lock().unwrap();
+            script.end_requests.push((stop_all, program_match));
+            (!script.end_answers.is_empty()).then(|| script.end_answers.remove(0))
+        };
+        if let Some(answer) = configured {
+            return Box::pin(async move { answer });
+        }
         let thread = self.0.lock().unwrap().thread;
         Box::pin(async move {
             if interrupt_if_read && !(has_unread && self.may_begin_what_it_hasnt_read()) {

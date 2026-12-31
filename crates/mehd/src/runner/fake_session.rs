@@ -19,6 +19,7 @@ use tokio::sync::mpsc;
 impl Launch {
     pub fn pretend(self, harness: Harness) -> StartSession {
         StartSession {
+            profile: Some(self.profile),
             title: self.title,
             resume: self.resume,
             counted: self.counted,
