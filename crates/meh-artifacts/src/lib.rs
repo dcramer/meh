@@ -71,8 +71,8 @@ local files. Workflow: build with `artifact_create` (from `html`, inline `files`
 `source_path`), verify layout, mobile width (`platform: 'mobile'`), and console output with \
 `artifact_check`, update code with `artifact_edit` (targeted `old`/`new` edits, file updates, or \
 `from_folder: true` after editing plain files in the editable folder `path` returned by \
-`artifact_create`/`artifact_read`/`artifact_list` for local unsandboxed callers; sandboxed threads \
-use MCP only), \
+`artifact_create`/`artifact_read`/`artifact_list`, which only the owning thread gets, if it isn't \
+sandboxed; other threads send files with `source_path` or `put_files`), \
 and patch live state with `artifact_state`. Use `artifact_open` to open or bring an existing \
 Artifact into view for the person (in the conversation and workspace). Use `artifact_eval` whenever the user asks what \
 they are looking at, pointing at, or seeing in an open Artifact (viewport, camera/scroll position, \

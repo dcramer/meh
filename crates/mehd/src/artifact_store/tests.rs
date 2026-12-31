@@ -48,7 +48,11 @@ fn worker_store_uses_non_gateway_paths_and_persists_generation_and_editable_bund
 
     let aid = created.reply.summary.id;
     let editable_path = home.space_artifact_dir(space, aid);
-    assert_eq!(store.editable_dir_for(aid), Some(editable_path.clone()));
+    assert_eq!(
+        store.editable_dir_for(aid, owner),
+        Some(editable_path.clone())
+    );
+    assert_eq!(store.editable_dir_for(aid, ThreadId::made_at(99)), None);
     assert_eq!(
         fs::read_to_string(editable_path.join("index.html")).unwrap(),
         "<h1>v1</h1>"
@@ -129,12 +133,12 @@ fn worker_store_atomic_cas_state_receipts_and_from_folder_sync() {
         }
     ));
 
-    let noop = store.sync_editable_for_owner(owner, owner, 1400);
+    let noop = store.sync_editable_for_owner(owner, 1400);
     assert!(noop.is_empty());
 
     fs::write(editable_path.join("index.html"), "<h1>v2 from disk</h1>").unwrap();
     fs::write(editable_path.join("app.js"), "console.log('hi');").unwrap();
-    let synced = store.sync_editable_for_owner(owner, owner, 1500);
+    let synced = store.sync_editable_for_owner(owner, 1500);
     assert_eq!(synced.len(), 1);
     let data = store
         .read(
@@ -152,7 +156,7 @@ fn worker_store_atomic_cas_state_receipts_and_from_folder_sync() {
     assert!(data.version.files.contains_key("app.js"));
     assert_eq!(data.state, Some(json!({"count": 42})));
 
-    assert!(store.sync_editable_for_owner(owner, owner, 1600).is_empty());
+    assert!(store.sync_editable_for_owner(owner, 1600).is_empty());
 
     let target = editable::EditableTarget {
         owner,
@@ -367,7 +371,7 @@ impl Kept {
     }
 
     fn saves(&self) -> Result<Option<WorkerArtifactEvent>, RpcError> {
-        self.store.save_folder(self.artifact, None, 1500)
+        self.store.save_folder(self.artifact, 1500)
     }
 
     fn moves_to(&self, to: ThreadId) -> Result<WorkerArtifactManaged, RpcError> {

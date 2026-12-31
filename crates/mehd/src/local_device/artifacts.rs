@@ -69,7 +69,7 @@ impl LocalDevice {
         if self.worker().is_sandboxed(thread).unwrap_or(true) {
             return None;
         }
-        let dir = self.0.artifacts.editable_dir_for(artifact)?;
+        let dir = self.0.artifacts.editable_dir_for(artifact, thread)?;
         Some(dir.display().to_string())
     }
 
@@ -94,11 +94,11 @@ impl LocalDevice {
         caller_sandboxed: bool,
         request: EditArtifactRequest,
     ) -> Result<WorkerArtifactEdited, RpcError> {
-        let (artifact, thread) = (request.artifact, request.thread);
+        let artifact = request.artifact;
         let from_folder = request.from_folder;
         self.with_artifact_folder(move |store| match from_folder {
             true => store.finish_folder(artifact, now_ms()),
-            false => store.save_folder(artifact, Some(thread), now_ms()),
+            false => store.save_folder(artifact, now_ms()),
         })
         .await?;
         let store = self.0.artifacts.clone();
@@ -189,8 +189,7 @@ impl LocalDevice {
         actor_sandboxed: bool,
         move_target: Option<MoveArtifactTarget>,
     ) -> Result<WorkerArtifactManaged, RpcError> {
-        let saves =
-            move |store: &WorkerArtifactStore| store.save_folder(artifact, actor_thread, now_ms());
+        let saves = move |store: &WorkerArtifactStore| store.save_folder(artifact, now_ms());
         match &action {
             ManageArtifactAction::RestoreVersion { .. }
             | ManageArtifactAction::RestoreCheckpoint { .. } => {
@@ -241,14 +240,11 @@ impl LocalDevice {
         if self.worker().is_sandboxed(thread).unwrap_or(true) {
             return;
         }
-        let owners = self.thread_and_those_above(thread);
         let store = self.0.artifacts.clone();
-        let events = meh_telemetry::blocking(move || {
-            let of_owner = |owner| store.sync_editable_for_owner(owner, thread, now_ms());
-            owners.into_iter().flat_map(of_owner).collect::<Vec<_>>()
-        })
-        .await
-        .unwrap_or_default();
+        let events =
+            meh_telemetry::blocking(move || store.sync_editable_for_owner(thread, now_ms()))
+                .await
+                .unwrap_or_default();
         self.report_artifact_events(events);
     }
 

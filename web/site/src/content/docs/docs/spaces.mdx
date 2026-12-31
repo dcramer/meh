@@ -147,8 +147,8 @@ Use **`files/`** on the owner device for static writeups, reports, and reference
 dashboards with shared JSON state. Any artifact created in the Space or in its subthreads belongs to the Space automatically.
 
 Because the gateway proxies `meh_artifacts` to the owner device, the Space coordinator, every subthread beneath the Space on any
-worker, and Space automations can all read and update the same artifact while the owner device is online, and local agents on
-the owner device can edit the plain files in `~/.meh/spaces/<id>/artifacts/<artifact_id>/` directly. Non-archived artifacts
+worker, and Space automations can all read and update the same artifact while the owner device is online, and the Space's own
+agent can edit the plain files in `~/.meh/spaces/<id>/artifacts/<artifact_id>/` directly. Non-archived artifacts
 appear in the Space's **Overview** panel and in a collapsible list right beneath the Space in the sidebar on desktop and mobile,
 up to five with a link to Overview for the rest, and you can pin any of them to the sidebar as a standalone view.
 

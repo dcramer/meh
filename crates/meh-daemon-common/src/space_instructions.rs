@@ -60,8 +60,8 @@ const WORKSPACE: &str = "## Workspace
 preferences, active work, follow-ups).
 - `files/` is for files from the person and static deliverables you write for them.
 - Interactive artifacts live on the Space's owner device under `artifacts/<id>/` (managed through \
-`meh_artifacts`, not mirrored in `files/`); local unsandboxed agents receive each artifact's \
-editable folder `path` and can commit disk edits with `artifact_edit`.
+`meh_artifacts`, not mirrored in `files/`). Only you receive each artifact's editable folder \
+`path` and can commit disk edits with `artifact_edit`; subthreads send their files with it instead.
 - `AGENTS.md` (and any file that only imports it) is generated from Space settings. Use \
 `space_update` to change the brief or settings; don't edit generated files directly.
 - This folder is not a git repository. Don't commit or open pull requests here.";

@@ -32,6 +32,8 @@ const NOT_BELOW: &str = "an agent can only do that to threads below its own";
 const NOT_ITS_PARENT: &str = "only the thread directly above it can answer its question";
 const NOT_FOR_AGENTS: &str = "an agent can't do that to another thread";
 const ARTIFACT_OUT_OF_SCOPE: &str = "this thread doesn't have access to that artifact";
+const NOT_ITS_FOLDER: &str = "only the thread that owns the artifact can use from_folder: \
+     send your files with source_path or put_files";
 const ARTIFACT_NOT_FOUND: &str = "artifact not found";
 const SANDBOXED_UNTAINTED_ARTIFACT: &str =
     "a sandboxed thread cannot access or modify an untainted artifact";
@@ -398,8 +400,11 @@ impl Rights<'_> {
     }
 
     fn may_edit_artifact(&self, request: &EditArtifactRequest) -> Result<()> {
-        self.may_access_existing_artifact(request.thread, request.artifact)?;
-        Ok(())
+        let summary = self.may_access_existing_artifact(request.thread, request.artifact)?;
+        only_if(
+            !request.from_folder || summary.owner == request.thread,
+            NOT_ITS_FOLDER,
+        )
     }
 
     fn may_read_artifact(&self, request: &WorkerReadArtifactRequest) -> Result<()> {

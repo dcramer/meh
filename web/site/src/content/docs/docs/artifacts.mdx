@@ -19,10 +19,10 @@ extension when you need reusable panels across workspaces, background programs, 
 
 Every artifact's files, version history, checkpoints, and shared JSON state live on the **owning thread's device** (`mehd`), not
 on the gateway. On that device, meh splits storage into two parts: a worker-private SQLite database and content-addressed blob
-store for atomic versions, state revisions, receipts, and sandbox taint, plus a plain editable bundle folder on disk so local
-unsandboxed agents can work on files directly (`~/.meh/spaces/<space_id>/artifacts/<artifact_id>/` for Spaces, and
-`~/.meh/thread-artifacts/<thread_id>/<artifact_id>/` for regular threads). Sandboxed threads author artifacts strictly through
-`meh_artifacts` MCP tools.
+store for atomic versions, state revisions, receipts, and sandbox taint, plus a plain editable bundle folder on disk so the
+owning thread's agent can work on files directly (`~/.meh/spaces/<space_id>/artifacts/<artifact_id>/` for Spaces, and
+`~/.meh/thread-artifacts/<thread_id>/<artifact_id>/` for regular threads). Its subthreads and sandboxed threads author artifacts
+strictly through `meh_artifacts` MCP tools.
 
 Your [gateway](/docs/gateway/) keeps only a thin metadata index (name, owner, version, state revision, diagnostics, pins, and
 extension notes) and proxies live reads, edits, and state mutations to the owning device. Your desktop and mobile apps persist a

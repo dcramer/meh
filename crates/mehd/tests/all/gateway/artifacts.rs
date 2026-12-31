@@ -505,6 +505,27 @@ async fn space_subthread_shares_root_owned_artifacts_while_unrelated_cannot() {
         |version| *version == 2,
     )
     .await;
+
+    std::fs::write(folder.join("index.html"), "<h1>v3</h1>").unwrap();
+    let for_child = said(&call(child_thread, "artifact_read", read).await);
+    assert!(for_child.get("path").is_none(), "{for_child}");
+    let save = json!({"id": artifact.to_string(), "expected_version": 2, "from_folder": true});
+    let refused = call(child_thread, "artifact_edit", save.clone()).await;
+    let why = refused["content"][0]["text"].as_str().unwrap();
+    assert!(why.contains("only the thread that owns"), "{refused}");
+    remote.send(child_thread, "Go on").await.unwrap();
+    settled(remote.local_device.worker()).await;
+    let saved = said(&call(space_thread, "artifact_edit", save).await);
+    assert_eq!(saved["latest_version"], 3);
+    let theirs = json!({
+        "id": artifact.to_string(),
+        "expected_version": 3,
+        "put_files": {"index.html": "<h1>v4</h1>"}
+    });
+    let edited = said(&call(child_thread, "artifact_edit", theirs).await);
+    assert_eq!(edited["latest_version"], 4);
+    let shown = std::fs::read_to_string(folder.join("index.html")).unwrap();
+    assert_eq!(shown, "<h1>v4</h1>");
 }
 
 #[tokio::test(flavor = "multi_thread")]

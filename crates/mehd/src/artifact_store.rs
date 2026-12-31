@@ -222,7 +222,7 @@ impl WorkerArtifactStore {
             rows.filter_map(|id| id.ok()?.parse().ok()).collect()
         };
         for artifact in unfinished {
-            if let Err(err) = self.save_folder(artifact, None, crate::now_ms()) {
+            if let Err(err) = self.save_folder(artifact, crate::now_ms()) {
                 tracing::warn!(%artifact, %err, "couldn't finish an artifact's folder");
             }
         }
@@ -240,7 +240,7 @@ impl WorkerArtifactStore {
         };
         match latest {
             (latest, in_folder) if latest == in_folder => Ok(None),
-            _ => self.save_folder(artifact, None, now_ms),
+            _ => self.save_folder(artifact, now_ms),
         }
     }
 
@@ -319,7 +319,7 @@ impl WorkerArtifactStore {
         out
     }
 
-    pub fn editable_dir_for(&self, artifact: ArtifactId) -> Option<PathBuf> {
+    pub fn editable_dir_for(&self, artifact: ArtifactId, thread: ThreadId) -> Option<PathBuf> {
         let guard = self.inner.lock();
         let row: Option<(String, Option<String>)> = guard
             .db
@@ -332,6 +332,9 @@ impl WorkerArtifactStore {
             .ok()?;
         let (owner_str, space_str) = row?;
         let owner: ThreadId = owner_str.parse().ok()?;
+        if owner != thread {
+            return None;
+        }
         let space: Option<SpaceId> = space_str.and_then(|s| s.parse().ok());
         Some(editable::editable_dir(&self.home, owner, space, artifact))
     }
@@ -1590,7 +1593,6 @@ impl WorkerArtifactStore {
     pub fn sync_editable_for_owner(
         &self,
         owner: ThreadId,
-        editing_thread: ThreadId,
         now_ms: u64,
     ) -> Vec<WorkerArtifactEvent> {
         let _folders = self.folders.lock();
@@ -1612,7 +1614,7 @@ impl WorkerArtifactStore {
         candidates
             .into_iter()
             .filter_map(|artifact| {
-                let saved = self.save_folder_alone(artifact, Some(editing_thread), now_ms);
+                let saved = self.save_folder_alone(artifact, now_ms);
                 saved.unwrap_or_else(|err| {
                     tracing::debug!(%artifact, %err, "skipped an artifact's folder at turn end");
                     None
@@ -1624,17 +1626,15 @@ impl WorkerArtifactStore {
     pub fn save_folder(
         &self,
         artifact: ArtifactId,
-        editing_thread: Option<ThreadId>,
         now_ms: u64,
     ) -> Result<Option<WorkerArtifactEvent>, RpcError> {
         let _folders = self.folders.lock();
-        self.save_folder_alone(artifact, editing_thread, now_ms)
+        self.save_folder_alone(artifact, now_ms)
     }
 
     fn save_folder_alone(
         &self,
         artifact: ArtifactId,
-        editing_thread: Option<ThreadId>,
         now_ms: u64,
     ) -> Result<Option<WorkerArtifactEvent>, RpcError> {
         let (summary, space, latest, written) = {
@@ -1675,7 +1675,7 @@ impl WorkerArtifactStore {
             self.note_folder_version(artifact, summary.latest_version)?;
         }
         let req = EditArtifactRequest {
-            thread: editing_thread.unwrap_or(summary.owner),
+            thread: summary.owner,
             artifact,
             expected_version: summary.latest_version,
             expected_state_rev: None,
