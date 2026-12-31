@@ -68,6 +68,7 @@ pub enum HabitatQuery {
         message: String,
     },
     CheckedOut,
+    WorktreeState,
     #[serde(rename = "made_since")]
     CommitStats {
         #[serde(rename = "counted")]
@@ -86,6 +87,7 @@ impl HabitatQuery {
             Self::LastWorkedIn => json!(worktree::last_worked_in_ms(tree)?),
             Self::IsUntouched => json!(is_untouched(tree)?),
             Self::CheckedOut => json!(worktree::commit_and_branch(tree)),
+            Self::WorktreeState => json!(worktree::state(tree)?),
             Self::CommitAll { message } => json!(worktree::commit_all(tree, message)?),
             Self::CommitStats { cursor, until_ms } => {
                 json!(worktree::compute_commit_stats(tree, cursor, *until_ms)?)
@@ -102,6 +104,7 @@ impl HabitatQuery {
             Self::LastWorkedIn => json!(0_u64),
             Self::IsUntouched => json!(false),
             Self::CheckedOut => json!(Option::<(String, Option<String>)>::None),
+            Self::WorktreeState => json!(worktree::WorktreeState::default()),
             Self::CommitAll { .. } => json!(()),
             Self::CommitStats { .. } => json!(Option::<worktree::CommitStatsResult>::None),
         })

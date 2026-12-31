@@ -326,9 +326,12 @@ impl Actor {
             self.process.is_told_the_first(local.counted.clone());
         }
         let is_new = local.session.is_none();
-        let so_far = is_new.then(|| self.so_far(&batch)).transpose();
+        let so_far = match is_new {
+            true => self.so_far(&batch).await,
+            false => Ok(None),
+        };
         let so_far = match so_far {
-            Ok(so_far) => so_far.flatten(),
+            Ok(so_far) => so_far,
             Err(error) => {
                 self.process.leave();
                 return self.fail_turn_start(&error.to_string());

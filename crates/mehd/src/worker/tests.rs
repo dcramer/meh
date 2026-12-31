@@ -3969,8 +3969,253 @@ async fn a_long_thread_is_told_with_its_first_message_and_its_latest() {
         EventKind::AgentMessage { content, .. } => texts(content).all(|text| !heard.contains(text)),
         _ => false,
     };
-    let last = log.iter().rfind(is_left_out).unwrap().seq;
-    assert!(heard.contains(&format!("with thread \"{thread}\" and at {last} or lower")));
+    let brief = so_far(&heard);
+    assert!(!brief.contains("older parts after the first are left out"));
+    assert!(brief.contains(&format!(
+        "call thread_read with thread \"{thread}\" and at the marker's seq (limit 20)"
+    )));
+    assert_eq!(brief.matches(&thread.to_string()).count(), 1);
+    let marker = brief
+        .lines()
+        .find(|line| line.contains("left out, at "))
+        .unwrap();
+    let at = marker
+        .strip_suffix(']')
+        .and_then(|marker| marker.rsplit_once(", at "))
+        .and_then(|(_, at)| at.parse::<u64>().ok())
+        .expect(marker);
+    assert!(
+        log.iter()
+            .any(|event| event.seq == at && is_left_out(&event)),
+        "{marker}"
+    );
+    let listing = crate::tools::listed_messages(&log);
+    assert!(listing.iter().any(|(seq, _, _)| *seq == at));
+    let all: Vec<_> = listing.iter().map(|(seq, _, _)| (*seq, ())).collect();
+    let shown = crate::tools::around(&all, Some(at), 20);
+    assert!(shown.iter().any(|(seq, _)| *seq == at), "{marker}");
+}
+
+#[tokio::test]
+async fn a_long_thread_keeps_the_persons_early_instruction_and_drops_agent_chatter() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("Never change the public API.").await;
+    bench.started().await;
+    let chatter = "chatter ".repeat(1_000);
+    for n in 0..10 {
+        bench.says(&format!("Agent chatter {n}. {chatter}")).await;
+    }
+    bench.finish().await;
+    bench.say_as_a_person(thread, "Add a feature flag.").await;
+    bench.started().await;
+    bench.says("Added the feature flag.").await;
+    bench.finish().await;
+    let past = bench.is_told_so_far(thread, "Go on.").await;
+    assert!(past.contains("The person: Never change the public API."));
+    assert!(past.contains("The person: Add a feature flag."));
+    assert!(past.contains("You: Added the feature flag."));
+    assert!(!past.contains("Agent chatter 0."), "{past}");
+    assert!(past.contains("left out, at "), "{past}");
+}
+
+#[tokio::test]
+async fn an_enormous_message_is_cut_short_and_still_fits() {
+    let mut bench = Bench::new();
+    let huge = "x".repeat(60_000);
+    let thread = bench.thread(&huge).await;
+    bench.started().await;
+    bench.finish().await;
+    let past = bench.is_told_so_far(thread, "Go on.").await;
+    assert!(past.contains("The person: x"));
+    assert!(past.contains("… (cut short)"));
+    assert_eq!(past.matches('x').count(), 6_000);
+    assert!(past.len() < MOST_SAID + 4_000, "{}", past.len());
+}
+
+#[tokio::test]
+async fn a_thread_started_by_another_keeps_the_starting_threads_place() {
+    let mut bench = Bench::new();
+    let parent = ThreadId::made_at(9);
+    let new = NewThread {
+        parent: Some(parent),
+        sender: Some(Sender {
+            thread: parent,
+            title: "Parent".into(),
+        }),
+        ..bench.new_thread("child")
+    };
+    let child = bench.worker.create(new).await.unwrap();
+    bench.started().await;
+    let chatter = "chatter ".repeat(1_000);
+    for n in 0..10 {
+        bench.says(&format!("Chatter {n}. {chatter}")).await;
+    }
+    bench.finish().await;
+    let past = bench.is_told_so_far(child, "Go on.").await;
+    assert!(
+        past.contains(&format!("The thread \"Parent\" ({parent}): child")),
+        "{past}"
+    );
+    assert!(!past.contains("The person: child"), "{past}");
+    assert!(!past.contains("Chatter 0."), "{past}");
+}
+
+#[tokio::test]
+async fn a_message_from_another_thread_is_never_labeled_the_person() {
+    let mut bench = Bench::new();
+    let other = ThreadId::made_at(11);
+    let new = NewThread {
+        sender: Some(Sender {
+            thread: other,
+            title: "Other".into(),
+        }),
+        ..bench.new_thread("from another")
+    };
+    let thread = bench.worker.create(new).await.unwrap();
+    bench.started().await;
+    bench.finish().await;
+    let past = bench.is_told_so_far(thread, "go on").await;
+    assert!(
+        past.contains(&format!("The thread \"Other\" ({other}): from another")),
+        "{past}"
+    );
+    assert!(!past.contains("The person: from another"), "{past}");
+}
+
+#[tokio::test]
+async fn a_message_not_yet_delivered_stays_out_of_the_briefing() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("kept").await;
+    bench.started().await;
+    bench.say_as_a_person(thread, "not yet").await;
+    bench.worker.stop_turn(thread).await.unwrap();
+    bench.is_settled().await;
+    bench.lose_the_session();
+    bench.say_as_a_person(thread, "carry on").await;
+    bench.started().await;
+    let heard = bench.fake.heard().pop().unwrap();
+    let brief = so_far(&heard);
+    assert!(brief.contains("The person: kept"), "{brief}");
+    assert!(!brief.contains("not yet"), "{brief}");
+    assert!(heard.contains("not yet"), "{heard}");
+}
+
+#[tokio::test]
+async fn repeated_failed_steps_become_one_line_with_a_count() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    for _ in 0..3 {
+        let step = running_step("cargo test");
+        let status = StepStatus::Failed;
+        bench
+            .records(thread, EventKind::Step(Step { status, ..step }))
+            .await;
+    }
+    bench.finish().await;
+    let past = bench.is_told_so_far(thread, "go on").await;
+    assert!(
+        past.contains("You ran, and it failed: cargo test (3 times)"),
+        "{past}"
+    );
+    assert_eq!(past.matches("cargo test").count(), 1, "{past}");
+}
+
+#[tokio::test]
+async fn a_new_session_hears_the_worktrees_branch_and_changed_files() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    let local = bench.worker.local(thread).unwrap();
+    let folder = local.worktree.folder().to_owned();
+    let branch = local.worktree.branch.clone();
+    give_identity(&folder);
+    commit(&folder, "committed.txt");
+    commit(&folder, "dirty.txt");
+    std::fs::write(folder.join("dirty.txt"), "changed").unwrap();
+    std::fs::write(folder.join("untracked.txt"), "new").unwrap();
+    bench.finish().await;
+    bench.lose_the_session();
+    bench.say_as_a_person(thread, "go on").await;
+    bench.started().await;
+    let heard = bench.fake.heard().pop().unwrap();
+    let past = so_far(&heard);
+    assert!(past.contains("Your work is in this worktree."), "{past}");
+    assert!(
+        past.contains(&format!("The files right now are on branch \"{branch}\".")),
+        "{past}"
+    );
+    assert!(
+        past.contains("3 changed files since the branch started:"),
+        "{past}"
+    );
+    assert!(past.contains("- committed.txt (committed)"), "{past}");
+    assert!(past.contains("- dirty.txt (uncommitted)"), "{past}");
+    assert!(past.contains("- untracked.txt (untracked)"), "{past}");
+    assert!(
+        past.contains("If the files disagree with this record, the files are right."),
+        "{past}"
+    );
+    assert!(past.contains("The person: one"), "{past}");
+}
+
+#[tokio::test]
+async fn a_chat_briefing_says_its_folder_not_a_worktree() {
+    let mut bench = Bench::new();
+    let new = NewThread {
+        is_chat: true,
+        target: meh_proto::id::ChatId::made_at(1).into(),
+        ..bench.new_thread("chat one")
+    };
+    let thread = bench.worker.create(new).await.unwrap();
+    bench.started().await;
+    let folder = bench
+        .worker
+        .local(thread)
+        .unwrap()
+        .worktree
+        .folder()
+        .to_owned();
+    std::fs::write(folder.join("notes.txt"), "hello").unwrap();
+    bench.finish().await;
+    bench.lose_the_session();
+    bench.say_as_a_person(thread, "go on").await;
+    bench.started().await;
+    let heard = bench.fake.heard().pop().unwrap();
+    let past = so_far(&heard);
+    assert!(
+        past.contains("Your work is in this chat's folder."),
+        "{past}"
+    );
+    assert!(!past.contains("worktree"), "{past}");
+    assert!(!past.contains("branch"), "{past}");
+    assert!(past.contains("- notes.txt (untracked)"), "{past}");
+    assert!(past.contains("The person: chat one"), "{past}");
+}
+
+#[tokio::test]
+async fn a_git_failure_leaves_file_state_out_and_the_briefing_goes_on() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.finish().await;
+    let folder = bench
+        .worker
+        .local(thread)
+        .unwrap()
+        .worktree
+        .folder()
+        .to_owned();
+    std::fs::remove_file(folder.join(".git")).unwrap();
+    std::fs::write(folder.join(".git"), "not a git worktree").unwrap();
+    bench.lose_the_session();
+    bench.say_as_a_person(thread, "go on").await;
+    bench.started().await;
+    let heard = bench.fake.heard().pop().unwrap();
+    let past = so_far(&heard);
+    assert!(past.contains("The person: one"), "{past}");
+    assert!(!past.contains("The files right now"), "{past}");
+    assert!(heard.contains("+go on"), "{heard}");
 }
 
 #[tokio::test]

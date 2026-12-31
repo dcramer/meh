@@ -45,7 +45,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::{Block, texts},
-    event::{EventKind, FileChange, ModelChoice, SecretRequest, Sender},
+    event::{Event, EventKind, FileChange, ModelChoice, SecretRequest, Sender},
     excerpt,
     extension::ExtensionMetadata,
     goal::{Goal, GoalEnd},
@@ -2929,6 +2929,45 @@ pub async fn describe(
     describing.await.map_err(error_string)?
 }
 
+type ReadMessageRow = (u64, (&'static str, String), Option<MessageId>);
+
+fn note_read_message(raw_messages: &mut Vec<ReadMessageRow>, event: &Event) {
+    match &event.kind {
+        EventKind::UserMessage { id, content, .. } => {
+            let text = texts(content).collect::<Vec<_>>().join("\n");
+            raw_messages.push((event.seq, ("user", text), Some(*id)));
+        }
+        EventKind::MessageEdited { id, content } => {
+            if let Some((_, (_, text), _)) = raw_messages
+                .iter_mut()
+                .find(|(_, _, its)| *its == Some(*id))
+            {
+                *text = texts(content).collect::<Vec<_>>().join("\n");
+            }
+        }
+        EventKind::MessageRemoved { id } => {
+            raw_messages.retain(|(_, _, its)| *its != Some(*id));
+        }
+        EventKind::AgentMessage { content, .. } | EventKind::Replied { content, .. } => {
+            let text = texts(content).collect::<Vec<_>>().join("\n");
+            raw_messages.push((event.seq, ("assistant", text), None));
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn listed_messages(events: &[Event]) -> Vec<(u64, &'static str, String)> {
+    let mut raw_messages = vec![];
+    for event in events {
+        note_read_message(&mut raw_messages, event);
+    }
+    raw_messages
+        .into_iter()
+        .map(|(seq, (role, text), _)| (seq, role, text))
+        .collect()
+}
+
 fn described(
     local_device: &LocalDevice,
     thread: ThreadId,
@@ -2941,34 +2980,14 @@ fn described(
     let summary = worker.summary(thread).map_err(error_string)?;
     let target = worker.target(thread).map_err(error_string)?;
     let listed = local_device.list_thread(thread, target, summary);
-    let mut raw_messages: Vec<(u64, (&'static str, String), Option<MessageId>)> = vec![];
+    let mut raw_messages: Vec<ReadMessageRow> = vec![];
     let mut after = 0;
     loop {
         let page = worker.after(thread, after, 500).map_err(error_string)?;
         let Some(last) = page.last() else { break };
         after = last.seq;
         for event in page {
-            match event.kind {
-                EventKind::UserMessage { id, content, .. } => {
-                    let text = texts(&content).collect::<Vec<_>>().join("\n");
-                    raw_messages.push((event.seq, ("user", text), Some(id)));
-                }
-                EventKind::MessageEdited { id, content } => {
-                    if let Some((_, (_, text), _)) =
-                        raw_messages.iter_mut().find(|(_, _, its)| *its == Some(id))
-                    {
-                        *text = texts(&content).collect::<Vec<_>>().join("\n");
-                    }
-                }
-                EventKind::MessageRemoved { id } => {
-                    raw_messages.retain(|(_, _, its)| *its != Some(id));
-                }
-                EventKind::AgentMessage { content, .. } | EventKind::Replied { content, .. } => {
-                    let text = texts(&content).collect::<Vec<_>>().join("\n");
-                    raw_messages.push((event.seq, ("assistant", text), None));
-                }
-                _ => continue,
-            }
+            note_read_message(&mut raw_messages, &event);
         }
     }
     let raw_messages: Vec<_> = raw_messages
@@ -3028,7 +3047,7 @@ fn described(
     serde_json::to_string(&view).map_err(error_string)
 }
 
-fn around<T>(messages: &[(u64, T)], at: Option<u64>, limit: usize) -> &[(u64, T)] {
+pub(crate) fn around<T>(messages: &[(u64, T)], at: Option<u64>, limit: usize) -> &[(u64, T)] {
     let last = messages.len().saturating_sub(limit);
     let start = at.map_or(last, |at| {
         let here = messages.partition_point(|(seq, _)| *seq < at);

@@ -4,8 +4,9 @@ use crate::{
     repository::{Heads, descends, heads},
 };
 use meh_proto::event::FileChange;
+use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fs::{self, File},
     io::{self, BufRead as _, BufReader},
     path::{Path, PathBuf},
@@ -133,6 +134,53 @@ fn is_own_commit_step(msg: &str) -> bool {
         "rebase (skip): ",
     ];
     PREFIXES.iter().any(|prefix| msg.starts_with(prefix))
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorktreeState {
+    pub branch: Option<String>,
+    pub files: Vec<ChangedFile>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangedFile {
+    pub path: String,
+    pub uncommitted: bool,
+    pub untracked: bool,
+}
+
+pub fn state(tree: &Worktree) -> Result<WorktreeState> {
+    let branch = super::checked_out(tree)?;
+    let mut files: BTreeMap<String, ChangedFile> = changes(tree)?
+        .into_iter()
+        .map(|change| {
+            let file = ChangedFile {
+                path: change.path,
+                uncommitted: false,
+                untracked: false,
+            };
+            (file.path.clone(), file)
+        })
+        .collect();
+    for entry in super::status::porcelain_status(&tree.path)? {
+        let Some(path) = super::status::entry_path(&entry) else {
+            continue;
+        };
+        let file = files.entry(path.to_owned()).or_insert_with(|| ChangedFile {
+            path: path.to_owned(),
+            uncommitted: false,
+            untracked: false,
+        });
+        if entry.starts_with("? ") {
+            file.untracked = true;
+        } else {
+            file.uncommitted = true;
+        }
+    }
+    Ok(WorktreeState {
+        branch,
+        files: files.into_values().collect(),
+    })
 }
 
 pub fn changes(tree: &Worktree) -> Result<Vec<FileChange>> {

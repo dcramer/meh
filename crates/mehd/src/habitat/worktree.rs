@@ -31,7 +31,7 @@ const GIT_TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) use submodules::tests::Project;
 
 pub use branches::{ArchivedWorktree, drop_merged};
-pub use changes::{changes, diff};
+pub use changes::{ChangedFile, WorktreeState, changes, diff, state};
 pub use chat::{commit_all, start_chat, start_chat_over};
 pub use commit_stats::{CommitStatsCursor, CommitStatsResult, compute_commit_stats};
 pub use naming::{available_branch_name, is_named_after, name_branch, slug};
