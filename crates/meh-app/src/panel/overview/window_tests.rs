@@ -58,12 +58,20 @@ impl Its {
 
     async fn draws(&self, cx: &mut AsyncApp) -> Drawn {
         draws(3, self.window, cx).await;
-        ROOM.with_borrow_mut(Vec::clear);
-        draws(1, self.window, cx).await;
-        let all = ROOM.with_borrow(Clone::clone).into_iter();
-        all.map(|(name, [whole, _])| (name.to_string(), whole))
-            .collect()
+        let drawn = self
+            .window
+            .update(cx, |_, window, cx| one_frame(window, cx));
+        drawn.unwrap()
     }
+}
+
+fn one_frame(window: &mut Window, cx: &mut App) -> Drawn {
+    ROOM.with_borrow_mut(Vec::clear);
+    window.refresh();
+    window.draw(cx).clear(cx);
+    let all = ROOM.with_borrow(Clone::clone).into_iter();
+    all.map(|(name, [whole, _])| (name.to_string(), whole))
+        .collect()
 }
 
 const SECTIONS: [&str; 9] = [
@@ -233,13 +241,9 @@ fn what_the_index_has_shows_before_the_devices_panels_came() {
                 shell.side.panels = LiveQueries::default();
                 shell.side.there = Arc::default();
             });
-            ROOM.with_borrow_mut(Vec::clear);
-            window.refresh();
-            window.draw(cx).clear(cx);
+            let drawn = one_frame(window, cx);
             assert!(shell.read(cx).side.panels().here().is_none());
-            let all = ROOM.with_borrow(Clone::clone).into_iter();
-            let all = all.map(|(name, [whole, _])| (name.to_string(), whole));
-            all.collect::<Drawn>()
+            drawn
         });
         let drawn = drawn.unwrap();
         let expected = [
