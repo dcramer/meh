@@ -55,7 +55,7 @@ test("says who tagged you, what the topics are, who works on what, and what land
 
 test("sends the agent to the topic, and never what others wrote in it", async () => {
   const clicked = await (await render.panel(beside(rocket))).click("Let my agent answer");
-  assert.deepEqual(clicked.effects.sent, ["Read topic t7 on the dibs board of acme/rocket, and answer it there."]);
+  assert.deepEqual(clicked.effects.sent, ["Read channel t7 on the dibs board of acme/rocket, and answer it there."]);
 });
 
 test("keeps what's for another agent of yours out of this one's hands", async () => {
@@ -88,7 +88,7 @@ test("opens a topic with what was said, and goes back", async () => {
 
 test("opens what someone works on, with the topics they're in", async () => {
   const opened = await (await render.panel(beside(rocket))).open("Paints the fins red");
-  matches(opened, /eve, guest, on paint, 31 min ago/, /Is anyone on the fins\?/);
+  matches(opened, /eve, guest, paint, 31 min ago/, /Is anyone on the fins\?/);
   assert.equal(/Who changes valve/.test(opened.text), false);
   const asked = { ...rocket, threads: [{ ...tagged, waitsFor: ["eve"] }] };
   matches(await (await render.panel(beside(asked))).open("Paints the fins red"), /Who changes valve/);
