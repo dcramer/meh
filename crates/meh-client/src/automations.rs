@@ -1334,8 +1334,7 @@ mod tests {
         assert!(!crate::sidebar::unread(&bench.index).contains(&run_thread));
         assert!(crate::subthreads::of(&bench.index, space_thread).is_empty());
         assert!(
-            crate::subthreads::space_section(&bench.index, space_thread, &BTreeSet::new(), 0)
-                .is_none()
+            crate::subthreads::section(&bench.index, space_thread, &BTreeSet::new(), 0).is_none()
         );
 
         assert!(
@@ -1397,8 +1396,7 @@ mod tests {
         );
         assert!(crate::subthreads::of(&bench.index, space_thread).contains_key(&run_thread));
         assert!(
-            crate::subthreads::space_section(&bench.index, space_thread, &BTreeSet::new(), 0)
-                .is_some()
+            crate::subthreads::section(&bench.index, space_thread, &BTreeSet::new(), 0).is_some()
         );
 
         let top_run = bench.thread("Top-level run", |_| {});

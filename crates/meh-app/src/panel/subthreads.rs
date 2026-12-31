@@ -86,7 +86,7 @@ impl Shell {
     pub(super) fn render_subthreads(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let thread = self.side.thread?;
         let hub = self.hub.read(cx);
-        let its = subthreads::space_section(&hub.index, thread, &hub.not_sent(), now_ms())?;
+        let its = subthreads::section(&hub.index, thread, &hub.not_sent(), now_ms())?;
         let connected = !self.is_disconnected(cx);
         let shown: Vec<_> = its.groups.iter().flat_map(|group| &group.rows).collect();
         let is_turning = |row: &Row| row.state == State::Working && connected;

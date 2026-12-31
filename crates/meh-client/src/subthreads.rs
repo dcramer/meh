@@ -104,13 +104,6 @@ pub struct Row {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Section {
-    pub rows: Vec<Row>,
-    pub total: usize,
-    pub all: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct SpaceSection {
     pub groups: Vec<Grouped>,
     pub total: usize,
     pub all: Option<String>,
@@ -386,47 +379,6 @@ pub fn section(
     let mut total = 0;
     let mut needs = vec![];
     let mut working = vec![];
-    for (&id, listed) in &index.threads {
-        if crate::automations::is_unpromoted_run(listed) || listed.summary.parent != Some(parent) {
-            continue;
-        }
-        total += 1;
-        let (row, order_ms) = panel_row(id, listed, promoted.get(&id), unsent, now);
-        match row.group {
-            Group::NeedsYou => needs.push((row, order_ms)),
-            Group::Working => working.push((row, order_ms)),
-            Group::Failed | Group::Done => {}
-        }
-    }
-    if total == 0 {
-        return None;
-    }
-    sort_needs_you(&mut needs);
-    sort_working(&mut working);
-    let mut rows: Vec<_> = needs
-        .into_iter()
-        .chain(working)
-        .take(MOST_IN_OVERVIEW)
-        .map(|(row, _)| row)
-        .collect();
-    rows.shrink_to_fit();
-    let all = (total > rows.len()).then(|| format!("All {total}"));
-    Some(Section { rows, total, all })
-}
-
-pub fn space_section(
-    index: &Index,
-    parent: ThreadId,
-    unsent: &BTreeSet<ThreadId>,
-    now: u64,
-) -> Option<SpaceSection> {
-    if !index.threads.contains_key(&parent) {
-        return None;
-    }
-    let promoted = needs_by_child(index, parent);
-    let mut total = 0;
-    let mut needs = vec![];
-    let mut working = vec![];
     let mut failed = vec![];
     let mut done = vec![];
     for (&id, listed) in &index.threads {
@@ -489,7 +441,7 @@ pub fn space_section(
     }
     let shown: usize = groups.iter().map(|group| group.rows.len()).sum();
     let all = (total > shown).then(|| format!("All {total}"));
-    Some(SpaceSection { groups, total, all })
+    Some(Section { groups, total, all })
 }
 
 pub fn all(
@@ -628,11 +580,11 @@ mod tests {
         let index = &bench.index;
         let unsent = BTreeSet::new();
         assert_eq!(
-            section(index, parent, &unsent, 0).unwrap().rows[0].thread,
+            section(index, parent, &unsent, 0).unwrap().groups[0].rows[0].thread,
             child
         );
         assert_eq!(
-            section(index, child, &unsent, 0).unwrap().rows[0].thread,
+            section(index, child, &unsent, 0).unwrap().groups[0].rows[0].thread,
             nested
         );
         assert!(section(index, nested, &unsent, 0).is_none());
@@ -770,7 +722,7 @@ mod tests {
     }
 
     #[test]
-    fn overview_shows_at_most_five_active_children_with_needs_you_first_and_all() {
+    fn overview_shows_at_most_five_active_children_with_needs_you_first() {
         let mut bench = Bench::new();
         let now = 20 * 60_000;
         let unsent = BTreeSet::new();
@@ -782,8 +734,8 @@ mod tests {
             s.last_active_ms = now - 5 * 60_000;
         });
         let sec = section(&bench.index, parent, &unsent, now).unwrap();
-        assert!(sec.rows.is_empty());
-        assert_eq!(sec.all.as_deref(), Some("All 1"));
+        assert_eq!(sec.groups[0].rows[0].thread, done);
+        assert_eq!(sec.all, None);
 
         let ask = bench.thread("Asks", |s| {
             s.parent = Some(parent);
@@ -803,15 +755,16 @@ mod tests {
         }
         let sec = section(&bench.index, parent, &unsent, now).unwrap();
         assert_eq!(sec.total, 7);
-        assert_eq!(sec.rows.len(), 5);
-        assert_eq!(sec.rows[0].thread, ask);
+        let shown: Vec<_> = sec.groups.iter().map(|its| its.rows.len()).collect();
+        assert_eq!(shown, [1, 4, 1]);
+        assert_eq!(sec.groups[0].rows[0].thread, ask);
         assert_eq!(
-            sec.rows[0].asks.as_deref(),
+            sec.groups[0].rows[0].asks.as_deref(),
             Some("Should -0 C print as 0 C?")
         );
-        assert_eq!(sec.rows[1].thread, working_ids[0]);
+        assert_eq!(sec.groups[1].rows[0].thread, working_ids[0]);
+        assert_eq!(sec.groups[2].rows[0].thread, done);
         assert_eq!(sec.all.as_deref(), Some("All 7"));
-        assert!(!sec.rows.iter().any(|r| r.thread == done));
     }
 
     #[test]
@@ -831,11 +784,15 @@ mod tests {
             s.waiting_since_ms = Some(now - 60_000);
         });
         let sec = section(&bench.index, parent, &BTreeSet::new(), now).unwrap();
-        assert_eq!(sec.rows.len(), 1);
-        assert_eq!(sec.rows[0].thread, child);
-        assert_eq!(sec.rows[0].group, Group::NeedsYou);
-        assert_eq!(sec.rows[0].state, State::NeedsYou);
-        assert_eq!(sec.rows[0].asks.as_deref(), Some("Round each line?"));
+        assert_eq!(sec.groups.len(), 1);
+        assert_eq!(sec.groups[0].rows.len(), 1);
+        assert_eq!(sec.groups[0].rows[0].thread, child);
+        assert_eq!(sec.groups[0].rows[0].group, Group::NeedsYou);
+        assert_eq!(sec.groups[0].rows[0].state, State::NeedsYou);
+        assert_eq!(
+            sec.groups[0].rows[0].asks.as_deref(),
+            Some("Round each line?")
+        );
         assert_eq!(sec.all, None, "the only direct child is already shown");
         let page = of(&bench.index, parent);
         assert_eq!(page[&child].state, State::NeedsYou);
@@ -948,10 +905,11 @@ mod tests {
             s.waiting_since_ms = Some(now - 60_000);
         });
         let sec = section(&bench.index, top, &BTreeSet::new(), now).unwrap();
-        assert_eq!(sec.rows.len(), 1);
-        assert_eq!(sec.rows[0].thread, child);
-        assert_eq!(sec.rows[0].group, Group::NeedsYou);
-        assert_eq!(sec.rows[0].asks.as_deref(), Some("Keep going?"));
+        assert_eq!(sec.groups.len(), 1);
+        assert_eq!(sec.groups[0].rows.len(), 1);
+        assert_eq!(sec.groups[0].rows[0].thread, child);
+        assert_eq!(sec.groups[0].rows[0].group, Group::NeedsYou);
+        assert_eq!(sec.groups[0].rows[0].asks.as_deref(), Some("Keep going?"));
         assert_eq!(of(&bench.index, top)[&child].state, State::NeedsYou);
         let listed = all(&bench.index, top, &BTreeSet::new(), "", now);
         assert_eq!(listed.groups[0].name, "Needs you");
@@ -983,8 +941,9 @@ mod tests {
         });
         let unsent = BTreeSet::from([running, waiting]);
         let sec = section(&bench.index, parent, &unsent, now).unwrap();
-        assert_eq!(sec.rows.len(), 2);
-        for row in &sec.rows {
+        assert_eq!(sec.groups.len(), 1);
+        assert_eq!(sec.groups[0].rows.len(), 2);
+        for row in &sec.groups[0].rows {
             assert_eq!(row.group, Group::Working);
             assert_eq!(row.state, State::Failed);
             assert_eq!(row.says, "message not sent");
@@ -1028,7 +987,8 @@ mod tests {
         let unsent = BTreeSet::new();
         let sec = section(&bench.index, parent, &unsent, now).unwrap();
         assert_eq!(sec.total, 200);
-        assert_eq!(sec.rows.len(), 5);
+        let shown: Vec<_> = sec.groups.iter().map(|its| its.rows.len()).collect();
+        assert_eq!(shown, [1, 4, MOST_DONE]);
         assert_eq!(sec.all.as_deref(), Some("All 200"));
         let listed = all(&bench.index, parent, &unsent, "", now);
         assert_eq!(listed.total, 200);
@@ -1043,15 +1003,12 @@ mod tests {
     }
 
     #[test]
-    fn space_section_shows_recent_non_archived_done_when_idle_and_groups_active() {
+    fn the_section_shows_recent_non_archived_done_when_idle_and_groups_active() {
         let mut bench = Bench::new();
         let now = 200 * 60_000;
         let unsent = BTreeSet::new();
         let (_, space_thread) = bench.space("Launch");
-        assert_eq!(
-            space_section(&bench.index, space_thread, &unsent, now),
-            None
-        );
+        assert_eq!(section(&bench.index, space_thread, &unsent, now), None);
 
         let archived_only = bench.thread("Archived old", |s| {
             s.parent = Some(space_thread);
@@ -1059,7 +1016,7 @@ mod tests {
             s.last_active_ms = now - 60_000;
         });
         assert_eq!(
-            space_section(&bench.index, space_thread, &unsent, now),
+            section(&bench.index, space_thread, &unsent, now),
             None,
             "a heading with nothing under it says nothing"
         );
@@ -1072,7 +1029,7 @@ mod tests {
             });
             done_ids.push(id);
         }
-        let idle = space_section(&bench.index, space_thread, &unsent, now).unwrap();
+        let idle = section(&bench.index, space_thread, &unsent, now).unwrap();
         assert_eq!(idle.total, 7);
         assert_eq!(idle.groups.len(), 1);
         assert_eq!(idle.groups[0].group, Group::Done);
@@ -1093,10 +1050,6 @@ mod tests {
         );
         assert_eq!(idle.all.as_deref(), Some("All 7"));
 
-        let flat = section(&bench.index, space_thread, &unsent, now).unwrap();
-        assert!(flat.rows.is_empty());
-        assert_eq!(flat.all.as_deref(), Some("All 7"));
-
         let ask = bench.thread("Pick copy", |s| {
             s.parent = Some(space_thread);
             s.question = Some(QuestionId::made_at(1));
@@ -1109,7 +1062,7 @@ mod tests {
             s.patch("running", true);
             s.last_active_ms = now - 60_000;
         });
-        let active = space_section(&bench.index, space_thread, &unsent, now).unwrap();
+        let active = section(&bench.index, space_thread, &unsent, now).unwrap();
         assert_eq!(active.total, 9);
         assert_eq!(
             active
@@ -1161,7 +1114,7 @@ mod tests {
         its.changes(|s| s.archived = Some(meh_proto::event::Archived::ByHand));
 
         let not_sent = BTreeSet::from([unsent]);
-        let sec = space_section(&bench.index, parent, &not_sent, now).unwrap();
+        let sec = section(&bench.index, parent, &not_sent, now).unwrap();
         let threads = |at: usize| {
             let rows = sec.groups[at].rows.iter();
             rows.map(|row| row.thread).collect::<Vec<_>>()
@@ -1180,7 +1133,7 @@ mod tests {
     }
 
     #[test]
-    fn space_section_omits_all_link_when_every_subthread_is_shown() {
+    fn the_section_omits_all_link_when_every_subthread_is_shown() {
         let mut bench = Bench::new();
         let now = 30 * 60_000;
         let (_, space_thread) = bench.space("Home");
@@ -1192,7 +1145,7 @@ mod tests {
             s.parent = Some(space_thread);
             s.last_active_ms = now - 120_000;
         });
-        let sec = space_section(&bench.index, space_thread, &BTreeSet::new(), now).unwrap();
+        let sec = section(&bench.index, space_thread, &BTreeSet::new(), now).unwrap();
         assert_eq!(sec.total, 2);
         assert_eq!(sec.all, None);
         assert_eq!(sec.groups.len(), 1);
@@ -1209,7 +1162,7 @@ mod tests {
             s.said = Some("Continue?".into());
             s.waiting_since_ms = Some(now - 30_000);
         });
-        let sec = space_section(&bench.index, space_thread, &BTreeSet::new(), now).unwrap();
+        let sec = section(&bench.index, space_thread, &BTreeSet::new(), now).unwrap();
         assert_eq!(sec.total, 3);
         assert_eq!(sec.all, None);
         assert_eq!(sec.groups[0].group, Group::NeedsYou);

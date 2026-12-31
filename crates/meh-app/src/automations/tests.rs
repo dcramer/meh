@@ -421,7 +421,7 @@ fn space_overview_side_panel_card_and_unpromoted_run_reply_to_promote() {
                     .flat_map(|s| s.rows.into_iter().map(|r| r.thread))
                     .collect();
                 assert!(!sidebar_threads.contains(&run_thread));
-                let sub = subthreads::space_section(index, launch_thread, &BTreeSet::new(), 0);
+                let sub = subthreads::section(index, launch_thread, &BTreeSet::new(), 0);
                 let sub_ids: BTreeSet<ThreadId> = sub
                     .into_iter()
                     .flat_map(|s| s.groups.into_iter().flat_map(|g| g.rows))
@@ -474,7 +474,7 @@ fn space_overview_side_panel_card_and_unpromoted_run_reply_to_promote() {
 
             its.does(cx, |shell, _, cx| {
                 let index = &shell.hub.read(cx).index;
-                let sub = subthreads::space_section(index, launch_thread, &BTreeSet::new(), 0)
+                let sub = subthreads::section(index, launch_thread, &BTreeSet::new(), 0)
                     .expect("space subthreads");
                 let sub_ids: BTreeSet<ThreadId> = sub
                     .groups

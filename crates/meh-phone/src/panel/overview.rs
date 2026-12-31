@@ -544,7 +544,7 @@ fn listed_subthreads(
     unsent: &BTreeSet<ThreadId>,
     is_live: bool,
 ) -> Option<Value> {
-    let section = subthreads::space_section(index, parent, unsent, now_ms())?;
+    let section = subthreads::section(index, parent, unsent, now_ms())?;
     let shown: Vec<_> = section
         .groups
         .into_iter()
