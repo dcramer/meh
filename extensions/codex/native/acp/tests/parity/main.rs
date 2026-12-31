@@ -189,7 +189,7 @@ fn set_known_differences_aside(outputs: &mut Vec<Output>) {
                 *last_output_ms = last_output_ms.map(|_| 0);
             }
             Output::Event(EventKind::Step(Step { subject, tool, .. }))
-                if (tool.as_ref()).is_some_and(|it| it == subject || it.starts_with("mcp__")) =>
+                if tool.as_ref() == Some(subject) =>
             {
                 *tool = None;
             }
@@ -301,12 +301,13 @@ fn acp_makes_the_same_of_odd_conversations() {
     assert!(some.is_empty(), "{many} differ\n{}", say(&some));
 }
 
-const EXTENSIONS: [&str; 5] = [
+const EXTENSIONS: [&str; 6] = [
     "_tools.meh/response_timing",
     "_tools.meh/response_blocked",
     "_tools.meh/watcher",
     "tools.meh/agentQuestion",
     "tools.meh/leftRunning",
+    "tools.meh/mcpTool",
 ];
 
 #[test]
@@ -348,22 +349,26 @@ fn known_difference_an_unchanged_limit_keeps_the_time_it_was_first_told() {
 }
 
 #[test]
-fn known_difference_a_tool_of_an_mcp_server_is_named_as_claude_names_it() {
-    let tools = |played: &Played| {
-        let tool = |it: &Output| match it {
-            Output::Event(EventKind::Step(step)) if step.mcp.is_some() => step.tool.clone(),
+fn the_name_of_an_mcp_server_may_have_two_underscores() {
+    let steps = |played: &Played| {
+        let step = |it: &Output| match it {
+            Output::Event(EventKind::Step(step)) => Some((step.subject.clone(), step.mcp.clone())),
             _ => None,
         };
-        played
-            .outputs
-            .iter()
-            .filter_map(tool)
-            .collect::<HashSet<_>>()
+        played.outputs.iter().filter_map(step).collect::<Vec<_>>()
     };
     let mut cases = recordings();
     cases.retain(|case| case.name == "mcp");
-    let [before, after] = both(&cases[0]).each_ref().map(tools);
-    assert!(before.contains("linear.find") && after.contains("mcp__linear__find"));
+    let text = Value::Array(std::mem::take(&mut cases[0].steps)).to_string();
+    let text = text.replace("\"linear\"", "\"my__linear\"");
+    cases[0].steps = serde_json::from_str(&text).unwrap();
+    let [before, after] = both(&cases[0]).each_ref().map(steps);
+    assert!(
+        before
+            .iter()
+            .any(|(subject, _)| subject == "my__linear.find")
+    );
+    assert_eq!(before, after);
 }
 
 fn settled(played: &Played) -> Vec<bool> {

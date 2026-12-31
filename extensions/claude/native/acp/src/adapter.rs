@@ -14,8 +14,8 @@ use agent_client_protocol_schema::v2::{
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use meh_acp_client::{Message, content::to_acp};
 use meh_acp_extensions::{
-    MetaExtension, ModelCost, ResponseBlocked, ResponseTiming, SessionReplaced, UNSETTLED_SCHEDULE,
-    UpdateExtension, WATCHER, WakeUpTime, WorkflowProgress, background,
+    McpTool, MetaExtension, ModelCost, ResponseBlocked, ResponseTiming, SessionReplaced,
+    UNSETTLED_SCHEDULE, UpdateExtension, WATCHER, WakeUpTime, WorkflowProgress, background,
 };
 use meh_claude::{
     background::Job,
@@ -96,6 +96,7 @@ pub struct Adapter {
     thinking: Option<(u64, String)>,
     responding: Option<Responding>,
     model: Option<String>,
+    mcp_servers: Vec<String>,
     context: Option<(u64, Option<String>)>,
     calls: HashMap<String, Call>,
     plan: BTreeMap<u64, PlannedTask>,
@@ -145,6 +146,7 @@ impl Adapter {
             thinking: None,
             responding: None,
             model: None,
+            mcp_servers: vec![],
             context: None,
             calls: HashMap::new(),
             plan: BTreeMap::new(),
@@ -371,6 +373,9 @@ impl Adapter {
             }
             "init" => {
                 self.model = message["model"].as_str().map(str::to_owned);
+                let servers = message["mcp_servers"].as_array().into_iter().flatten();
+                let names = servers.filter_map(|server| server["name"].as_str());
+                self.mcp_servers = names.map(name_in_tools).collect();
                 self.goes_on_in(&message["session_id"]);
             }
             "compact_boundary" => {
@@ -582,6 +587,10 @@ impl Adapter {
             .title(title)
             .kind(kind)
             .status(ToolCallStatus::InProgress);
+        let update = match self.mcp_tool(name) {
+            Some(tool) => update.meta(tool.to_meta()),
+            None => update,
+        };
         let update = match block.get("input") {
             Some(input) => update.raw_input(input.clone()),
             None => update,
@@ -597,6 +606,19 @@ impl Adapter {
             owns: vec![],
         };
         self.calls.insert(id.to_owned(), call);
+    }
+
+    fn mcp_tool(&self, name: &str) -> Option<McpTool> {
+        let name = name.strip_prefix("mcp__")?;
+        let of = |server: &String| name.strip_prefix(server.as_str())?.strip_prefix("__");
+        let known = self.mcp_servers.iter();
+        let known = known.filter_map(|server| Some((server.as_str(), of(server)?)));
+        let known = known.max_by_key(|(server, _)| server.len());
+        let (server, tool) = known.or_else(|| name.split_once("__"))?;
+        Some(McpTool {
+            server: server.to_owned(),
+            tool: tool.to_owned(),
+        })
     }
 
     fn tell_call(&mut self, session: Option<String>, update: ToolCallUpdate) {
@@ -1004,15 +1026,11 @@ impl Adapter {
         if let Some(left) = self.responding.take().filter(|_| has_failed) {
             self.responded(left, true, now_ms);
         }
-        let refused = self.refused.take();
-        let was_refused = refused.is_some();
-        if let Some(blocked) = refused {
+        if let Some(blocked) = self.refused.take() {
             self.update(ResponseBlocked(blocked).to_update());
         }
         self.tell_usage(result);
-        let reason = if !has_failed && was_refused {
-            StopReason::Refusal
-        } else if !has_failed {
+        let reason = if !has_failed {
             StopReason::EndTurn
         } else if stopped {
             StopReason::Cancelled
@@ -1310,4 +1328,9 @@ fn diff(file: &Path, detail: &Value) -> Diff {
     };
     let header = format!("diff --git a{name} b{name}\n--- {before}\n+++ b{name}\n");
     Diff::patch(format!("{header}{hunks}"), changes)
+}
+
+fn name_in_tools(server: &str) -> String {
+    let is_kept = |it: char| it.is_ascii_alphanumeric() || matches!(it, '_' | '-');
+    server.replace(|it| !is_kept(it), "_")
 }

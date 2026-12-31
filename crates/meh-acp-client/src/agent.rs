@@ -34,6 +34,10 @@ pub trait Connection: Send + Sync {
     fn begins_what_it_holds(&self) -> bool {
         false
     }
+
+    fn keeps_running(&self) -> bool {
+        false
+    }
 }
 
 pub struct AcpAgent<C> {
@@ -41,7 +45,7 @@ pub struct AcpAgent<C> {
     client: Arc<Mutex<Client>>,
     outputs: mpsc::WeakUnboundedSender<Output>,
     session: String,
-    capabilities: Capabilities,
+    capabilities: Arc<Mutex<Capabilities>>,
     chosen: tokio::sync::Mutex<Chosen>,
 }
 
@@ -56,19 +60,21 @@ impl<C: Connection + 'static> AcpAgent<C> {
         let session = client.session().to_owned();
         let connection = Arc::new(connection);
         let client = Arc::new(Mutex::new(client));
+        let capabilities = Arc::new(Mutex::new(capabilities));
         let (tell, outputs) = mpsc::unbounded_channel();
         let agent = Self {
             connection: connection.clone(),
             client: client.clone(),
             outputs: tell.downgrade(),
             session,
-            capabilities,
+            capabilities: capabilities.clone(),
             chosen: tokio::sync::Mutex::new(Chosen {
                 set: choice.clone(),
                 taken: choice,
             }),
         };
-        tokio::spawn(serve(client, stream, Arc::downgrade(&connection), tell));
+        let connection = Arc::downgrade(&connection);
+        tokio::spawn(serve(client, capabilities, stream, connection, tell));
         (agent, outputs)
     }
 
@@ -198,7 +204,7 @@ impl<C: Connection + 'static> LiveAgent for AcpAgent<C> {
     }
 
     fn capabilities(&self) -> Capabilities {
-        self.capabilities
+        *self.capabilities.lock().unwrap()
     }
 
     fn send<'a>(
@@ -314,7 +320,7 @@ impl<C: Connection + 'static> LiveAgent for AcpAgent<C> {
     }
 
     fn can_rest(&self) -> bool {
-        self.client.lock().unwrap().can_rest()
+        self.client.lock().unwrap().can_rest() && !self.connection.keeps_running()
     }
 }
 
@@ -333,6 +339,7 @@ fn reply<C: Connection + 'static>(
 
 async fn serve<C: Connection + 'static>(
     client: Arc<Mutex<Client>>,
+    capabilities: Arc<Mutex<Capabilities>>,
     mut stream: mpsc::UnboundedReceiver<FromAgent>,
     connection: Weak<C>,
     outputs: mpsc::UnboundedSender<Output>,
@@ -362,6 +369,10 @@ async fn serve<C: Connection + 'static>(
             }
             Some(FromAgent::Flushed(tell)) => {
                 let _ = tell.send(());
+            }
+            Some(FromAgent::Capabilities(news)) => {
+                *capabilities.lock().unwrap() = news;
+                send(vec![Output::Capabilities(news)]);
             }
             Some(FromAgent::Closed(reason)) => {
                 error = reason;

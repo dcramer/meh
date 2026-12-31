@@ -1,5 +1,6 @@
-use agent_client_protocol_schema::v2::{
-    AgentNotification, AgentRequest, SessionUpdate, StateUpdate,
+use agent_client_protocol_schema::{
+    MaybeUndefined,
+    v2::{AgentNotification, AgentRequest, SessionUpdate, StateUpdate},
 };
 use meh_acp_client::{AcpAgent, Connection, FromAgent, Message};
 use meh_codex::session::{Options, Session};
@@ -168,6 +169,11 @@ fn keeps(message: &mut Message, name: &str) -> bool {
     let AgentNotification::UpdateSessionNotification(news) = &mut **notification else {
         return true;
     };
+    if let SessionUpdate::ToolCallUpdate(call) = &mut news.update
+        && let MaybeUndefined::Value(meta) = &mut call.meta
+    {
+        meta.remove(name);
+    }
     if let SessionUpdate::StateUpdate(state) = &mut news.update {
         let mut json = serde_json::to_value(&*state).unwrap();
         if let Some(listed) = json["background"].as_array_mut() {

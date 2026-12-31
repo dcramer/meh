@@ -81,6 +81,25 @@ impl MetaExtension for JoinsTurn {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InferredReceipt {
+    pub can_be_checked: bool,
+}
+
+impl MetaExtension for InferredReceipt {
+    const KEY: &str = "tools.meh/inferredReceipt";
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpTool {
+    pub server: String,
+    pub tool: String,
+}
+
+impl MetaExtension for McpTool {
+    const KEY: &str = "tools.meh/mcpTool";
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LeftRunning {}
 
 impl MetaExtension for LeftRunning {

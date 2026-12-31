@@ -16,8 +16,9 @@ use agent_client_protocol_schema::{
 };
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use meh_acp_extensions::{
-    LeftRunning, MetaExtension, ModelCost, ResponseBlocked, ResponseTiming, SessionReplaced,
-    UNSETTLED_SCHEDULE, UpdateExtension, WakeUpTime, WorkflowProgress,
+    InferredReceipt, LeftRunning, McpTool, MetaExtension, ModelCost, ResponseBlocked,
+    ResponseTiming, SessionReplaced, UNSETTLED_SCHEDULE, UpdateExtension, WakeUpTime,
+    WorkflowProgress,
 };
 use meh_harness::{
     GivenBack, NotSent, Output,
@@ -62,6 +63,7 @@ enum Waiting {
 struct Call {
     session: String,
     name: Option<String>,
+    mcp: Option<McpTool>,
     title: String,
     kind: ToolKind,
     status: ToolCallStatus,
@@ -77,6 +79,7 @@ impl Call {
         Self {
             session,
             name: None,
+            mcp: None,
             title: String::new(),
             kind: ToolKind::Other,
             status: ToolCallStatus::Pending,
@@ -97,13 +100,6 @@ impl Call {
         let about = self.input.as_ref()?.get("description")?.as_str()?;
         Some(about).filter(|about| self.kind == ToolKind::Execute && !about.is_empty())
     }
-
-    fn mcp(&self) -> Option<(&str, &str)> {
-        self.name
-            .as_deref()?
-            .strip_prefix("mcp__")?
-            .split_once("__")
-    }
 }
 
 struct Terminal {
@@ -123,6 +119,7 @@ struct Told {
 
 pub struct Client {
     session: String,
+    name: String,
     account_connector_prefix: Option<&'static str>,
     folder: PathBuf,
     in_turn: bool,
@@ -168,6 +165,7 @@ impl Client {
     ) -> Self {
         Self {
             session: session.into(),
+            name: "The agent".to_owned(),
             account_connector_prefix: None,
             folder: folder.into(),
             in_turn: false,
@@ -195,6 +193,11 @@ impl Client {
             requests: 0,
             is_closed: false,
         }
+    }
+
+    pub fn with_name(mut self, name: impl Into<String>) -> Self {
+        self.name = name.into();
+        self
     }
 
     pub fn with_account_connector_prefix(mut self, prefix: &'static str) -> Self {
@@ -365,10 +368,13 @@ impl Client {
                 };
                 let was_asked = withdrawn.is_some_and(|tell| tell.send(given).is_ok());
                 match result {
-                    Ok(_) => vec![Output::Heard {
-                        handover,
-                        is_saved: false,
-                    }],
+                    Ok(response) => {
+                        let receipt = inferred_receipt(&response);
+                        vec![Output::Heard {
+                            handover,
+                            is_saved: receipt.is_some_and(|receipt| !receipt.can_be_checked),
+                        }]
+                    }
                     Err(_) if was_asked => vec![],
                     Err(error) => {
                         tracing::warn!(%error, "an agent didn't take a message");
@@ -561,6 +567,15 @@ impl Client {
             Some(StopReason::Error(failed)) => {
                 self.failed(failed.error.as_deref(), now_ms, &mut out)
             }
+            Some(StopReason::Refusal) => TurnEnd::Failed {
+                error: "The model refused to go on".to_owned(),
+            },
+            Some(StopReason::MaxTokens) => TurnEnd::Failed {
+                error: "The model wrote as much as it can in one go".to_owned(),
+            },
+            Some(StopReason::MaxTurnRequests) => TurnEnd::Failed {
+                error: format!("{} hit its step limit for one turn", self.name),
+            },
             _ => TurnEnd::Finished,
         };
         let has_failed = end != TurnEnd::Finished;
@@ -603,7 +618,9 @@ impl Client {
         let quota = data.filter(|_| code == Some(ErrorCode::QuotaExceeded));
         let quota = quota.and_then(|data| serde_json::from_value(data).ok());
         let paused = quota.and_then(|quota: QuotaExceededErrorData| {
-            let window = self.windows.get(&*quota.meter_id?.0)?.clone();
+            let meter = quota.meter_id?.0;
+            let window = self.windows.get(&*meter).cloned();
+            let window = window.unwrap_or_else(|| meter.to_string());
             Some((window, read_time(&quota.resets_at?)?))
         });
         if let Some((window, until_ms)) = paused {
@@ -675,6 +692,7 @@ impl Client {
         if let Some(meta) = news.meta.value() {
             let at = WakeUpTime::from_meta(Some(meta));
             call.wake_up_ms = at.map_or(call.wake_up_ms, |at| at.at_ms);
+            call.mcp = McpTool::from_meta(Some(meta)).or(call.mcp.take());
         }
         patch(&mut call.title, news.title);
         if !news.name.is_undefined() {
@@ -834,6 +852,13 @@ impl Client {
     }
 }
 
+fn inferred_receipt(response: &AgentResponse) -> Option<InferredReceipt> {
+    let AgentResponse::PromptResponse(response) = response else {
+        return None;
+    };
+    InferredReceipt::from_meta(response.meta.as_ref())
+}
+
 fn id_of(item: &BackgroundWork) -> Option<&str> {
     Some(match item {
         BackgroundWork::Terminal(its) => &its.terminal_id.0,
@@ -932,9 +957,9 @@ fn step(
         ToolKind::Execute => StepKind::Run,
         _ => StepKind::Other,
     };
-    let (subject, mcp) = match call.mcp() {
-        Some((server, tool)) if shows_itself(server, tool) => return None,
-        Some((server, tool)) => {
+    let (subject, mcp) = match &call.mcp {
+        Some(McpTool { server, tool }) if shows_itself(server, tool) => return None,
+        Some(McpTool { server, tool }) => {
             let is_known =
                 !account_connector_prefix.is_some_and(|prefix| server.starts_with(prefix));
             let input = call.input.clone();

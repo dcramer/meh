@@ -1,12 +1,14 @@
 mod agent;
 mod client;
 pub mod content;
+pub mod form;
 
 pub use agent::{AcpAgent, Connection, DEFAULT, EFFORT, MODEL, ToAgent};
 use agent_client_protocol_schema::v2::{
     AgentNotification, AgentRequest, AgentResponse, CancelRequestNotification, Error, RequestId,
 };
 pub use client::Client;
+use meh_harness::Capabilities;
 use tokio::sync::oneshot;
 
 #[derive(Clone, Debug)]
@@ -27,5 +29,6 @@ pub enum Message {
 pub enum FromAgent {
     Message(Message),
     Flushed(oneshot::Sender<()>),
+    Capabilities(Capabilities),
     Closed(Option<String>),
 }

@@ -14,7 +14,7 @@ use agent_client_protocol_schema::v2::{
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use meh_acp_client::{Message, content::to_acp};
 use meh_acp_extensions::{
-    LeftRunning, MetaExtension, ResponseBlocked, ResponseTiming, UpdateExtension, WATCHER,
+    LeftRunning, McpTool, MetaExtension, ResponseBlocked, ResponseTiming, UpdateExtension, WATCHER,
     background,
 };
 use meh_codex::{
@@ -919,6 +919,10 @@ fn spawn_step(
 
 fn mcp_call(item: &Value, call: ToolCallUpdate) -> ToolCallUpdate {
     let (server, tool) = (server_name(item), text_of(item, "tool"));
+    let mcp_tool = McpTool {
+        server: server.to_owned(),
+        tool: tool.to_owned(),
+    };
     let result = &item["result"];
     let blocks = result["content"].as_array().into_iter().flatten();
     let blocks = blocks.filter_map(Block::from_mcp);
@@ -933,10 +937,11 @@ fn mcp_call(item: &Value, call: ToolCallUpdate) -> ToolCallUpdate {
         .or_else(|| result.get("structured_content"))
         .filter(|value| !value.is_null());
     let mut call = call
-        .name(format!("mcp__{server}__{tool}"))
+        .name(format!("{server}.{tool}"))
         .title(shown(server, tool))
         .kind(ToolKind::Other)
-        .content(content);
+        .content(content)
+        .meta(mcp_tool.to_meta());
     if let Some(input) = item.get("arguments") {
         call = call.raw_input(input.clone());
     }

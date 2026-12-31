@@ -2,7 +2,7 @@ mod fuzz;
 mod replay;
 
 use meh_harness::{Output, fuzz_helpers as odd};
-use meh_proto::event::EventKind;
+use meh_proto::event::{EventKind, StepMcpSource};
 use replay::{BEGAN_MS, Case, Rest, cases, compare};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, path::Path};
@@ -139,6 +139,7 @@ fn each_extension_is_needed() {
     let cases = cases();
     for without in [
         "tools.meh/wakeUpTime",
+        "tools.meh/mcpTool",
         "tools.meh/modelCost",
         "tools.meh/workflow",
         "_tools.meh/response_timing",
@@ -248,4 +249,33 @@ fn known_difference_what_was_planned_on_disk_is_told_as_soon_as_a_turn_begins() 
     };
     assert!(!plans_come_before_its_heard(&compared.before));
     assert!(plans_come_before_its_heard(&compared.after));
+}
+
+#[test]
+fn known_difference_the_name_of_an_mcp_server_may_have_two_underscores() {
+    let mut cases = cases();
+    cases.retain(|case| case.name == "mcp");
+    let text = Value::Array(std::mem::take(&mut cases[0].steps)).to_string();
+    let text = text.replace("mcp__linear__", "mcp__my__linear__");
+    let text = text.replace("\"linear\"", "\"my__linear\"");
+    cases[0].steps = serde_json::from_str(&text).unwrap();
+    let compared = compare(&cases[0], "");
+    let servers = |outputs: &[Output]| {
+        let server = |it: &Output| match it {
+            Output::Event(EventKind::Step(step)) => match &step.mcp.as_ref()?.source {
+                StepMcpSource::Server { name } if name != "meh" => {
+                    Some((name.clone(), step.subject.starts_with("my__linear.")))
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        outputs
+            .iter()
+            .filter_map(server)
+            .collect::<BTreeMap<_, _>>()
+    };
+    let of = |name: &str, is_right| BTreeMap::from([(name.to_owned(), is_right)]);
+    assert_eq!(servers(&compared.before), of("my", false));
+    assert_eq!(servers(&compared.after), of("my__linear", true));
 }
