@@ -6,6 +6,7 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
+    artifact_store::move_targets,
     cards::CardId,
     tabs::{Key, Tab, insert_index, is_same_key, root_of},
 };
@@ -15,7 +16,7 @@ use meh_proto::{
     thread::State,
 };
 use serde_json::Value;
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DragScope {
@@ -25,6 +26,7 @@ pub enum DragScope {
 }
 
 pub(crate) type TabRects = Rc<RefCell<Vec<(DragScope, usize, Bounds<Pixels>)>>>;
+pub(crate) type ThreadRowRects = Rc<RefCell<Vec<(ThreadId, Bounds<Pixels>)>>>;
 
 const GHOST_OFFSET_X: f32 = 8.;
 const GHOST_OFFSET_Y: f32 = 6.;
@@ -141,10 +143,12 @@ pub enum DropTarget {
     Side,
     Composer,
     SidebarPin,
+    SidebarThread(ThreadId),
 }
 
 pub struct ActiveTabDrag {
     pub drag: DraggedTab,
+    move_targets: BTreeSet<ThreadId>,
     pub target: Option<DropTarget>,
     pub ghost: WeakEntity<DragGhost>,
     was_active: bool,
@@ -221,6 +225,7 @@ pub(crate) struct DropGeometry {
     pub split_mids: Vec<f32>,
     pub composer: Option<Bounds<Pixels>>,
     pub sidebar_pin: Option<Bounds<Pixels>>,
+    pub sidebar_threads: Vec<(ThreadId, Bounds<Pixels>)>,
     pub side_zone: Option<Bounds<Pixels>>,
     pub allow_side: bool,
 }
@@ -230,6 +235,13 @@ pub(crate) fn compute_drop_target(pos: Point<Pixels>, geo: &DropGeometry) -> Opt
         && pin.contains(&pos)
     {
         return Some(DropTarget::SidebarPin);
+    }
+    if let Some((thread, _)) = geo
+        .sidebar_threads
+        .iter()
+        .find(|(_, row)| row.contains(&pos))
+    {
+        return Some(DropTarget::SidebarThread(*thread));
     }
     if let Some(split_row) = geo.split_row
         && pos.x >= split_row.left()
@@ -351,6 +363,17 @@ impl Shell {
             .is_some()
     }
 
+    fn move_targets_of_drag(&self, drag: &DraggedTab, cx: &App) -> BTreeSet<ThreadId> {
+        let index = &self.hub.read(cx).index;
+        drag.artifact_id()
+            .and_then(|id| index.artifacts.get(&id))
+            .map(|summary| move_targets(index, summary))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|target| target.thread)
+            .collect()
+    }
+
     fn is_drop_target_valid(
         &self,
         drag: &DraggedTab,
@@ -370,6 +393,9 @@ impl Shell {
                     && self.expired(cx).is_none()
             }
             DropTarget::SidebarPin => self.pinnable_dragged_artifact(drag, cx).is_some(),
+            DropTarget::SidebarThread(thread) => {
+                self.move_targets_of_drag(drag, cx).contains(&thread)
+            }
         }
     }
 
@@ -378,6 +404,32 @@ impl Shell {
             active.target == Some(DropTarget::SidebarPin)
                 && self.pinnable_dragged_artifact(&active.drag, cx).is_some()
         })
+    }
+
+    pub(crate) fn is_sidebar_thread_drop_lit(&self, thread: ThreadId, cx: &App) -> bool {
+        self.active_tab_drag(cx)
+            .is_some_and(|active| active.target == Some(DropTarget::SidebarThread(thread)))
+    }
+
+    pub(crate) fn record_sidebar_thread_bounds(
+        &self,
+        thread: ThreadId,
+        cx: &App,
+    ) -> Option<impl IntoElement + use<>> {
+        self.active_tab_drag(cx)
+            .filter(|active| active.move_targets.contains(&thread))?;
+        let rects = self.sidebar_thread_rects.clone();
+        Some(
+            canvas(
+                move |bounds, window, _| {
+                    let shown = bounds.intersect(&window.content_mask().bounds);
+                    rects.borrow_mut().push((thread, shown));
+                },
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
     }
 
     pub(crate) fn record_sidebar_pin_bounds(&self) -> impl IntoElement + use<> {
@@ -569,8 +621,10 @@ impl Shell {
         self.let_go_of_cards(cx);
         window.focus(&self.focus, cx);
         let target = self.tab_drop_target(window.mouse_position(), &drag, window, cx);
+        let move_targets = self.move_targets_of_drag(&drag, cx);
         self.tab_drag = Some(ActiveTabDrag {
             drag,
+            move_targets,
             target,
             ghost,
             was_active: window.is_window_active(),
@@ -639,18 +693,27 @@ impl Shell {
         }
     }
 
-    pub(crate) fn finish_tab_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn finish_tab_drag(
+        &mut self,
+        released_at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(active) = self.active_tab_drag(cx) else {
             return false;
         };
         if active.drag.window != window.window_handle().window_id() {
             return false;
         }
+        let is_over = self.tab_drop_target(released_at, &active.drag, window, cx);
         let Some(active) = self.tab_drag.take() else {
             return false;
         };
         cx.stop_active_drag(window);
-        if let Some(target) = active.target {
+        let scrolled_away = |target: &DropTarget| {
+            matches!(target, DropTarget::SidebarThread(_)) && is_over != Some(*target)
+        };
+        if let Some(target) = active.target.filter(|target| !scrolled_away(target)) {
             self.apply_tab_drop(&active.drag, target, window, cx);
         }
         cx.notify();
@@ -823,6 +886,7 @@ impl Shell {
                 split_mids,
                 composer,
                 sidebar_pin,
+                sidebar_threads: self.sidebar_thread_rects.borrow().clone(),
                 side_zone,
                 allow_side,
             },
@@ -975,6 +1039,11 @@ impl Shell {
                     self.pin_artifact(id, true, window, cx);
                 }
             }
+            DropTarget::SidebarThread(thread) => {
+                if let Some(id) = drag.artifact_id() {
+                    self.move_artifact(id, thread, window, cx);
+                }
+            }
         }
     }
 
@@ -1068,6 +1137,7 @@ mod tests {
             split_mids: vec![],
             composer: Some(rect(340., 680., 460., 80.)),
             sidebar_pin: None,
+            sidebar_threads: vec![],
             side_zone: Some(rect(832., 44., 268., 756.)),
             allow_side: true,
         };
@@ -1135,6 +1205,20 @@ mod tests {
         assert_eq!(
             compute_drop_target(point(px(120.), px(84.)), &with_pin),
             Some(DropTarget::SidebarPin)
+        );
+
+        let thread = ThreadId::made_at(7);
+        let with_thread = DropGeometry {
+            sidebar_threads: vec![(thread, rect(8., 120., 240., 30.))],
+            ..with_pin
+        };
+        assert_eq!(
+            compute_drop_target(point(px(120.), px(130.)), &with_thread),
+            Some(DropTarget::SidebarThread(thread))
+        );
+        assert_eq!(
+            compute_drop_target(point(px(120.), px(160.)), &with_thread),
+            None
         );
     }
 

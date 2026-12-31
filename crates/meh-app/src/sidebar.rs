@@ -819,14 +819,19 @@ impl Shell {
                     if row.artifacts.iter().any(|art| art.id == *id)
             );
         let row_lit = selected && !on_visible_row_artifact;
-        let base_ground = if row_lit {
+        let drop_lit = self.is_sidebar_thread_drop_lit(thread, cx);
+        let base_ground = if row_lit || drop_lit {
             look.pick
         } else if has_menu {
             look.hover
         } else {
             look.rail
         };
-        let hover_ground = if row_lit { look.pick } else { look.hover };
+        let hover_ground = if row_lit || drop_lit {
+            look.pick
+        } else {
+            look.hover
+        };
         let tile = self.render_tile(
             &row,
             group.clone(),
@@ -916,7 +921,7 @@ impl Shell {
         let line = ui::selectable_row(
             div().id(id.clone()),
             format!("{}{within}{state}", row.title),
-            row_lit,
+            row_lit || drop_lit,
             &look,
         )
         .role(Role::Link)
@@ -938,6 +943,7 @@ impl Shell {
         .when(is_for_you, |line| line.font_weight(FontWeight::SEMIBOLD))
         .when(has_menu && !row_lit, |line| line.bg(look.hover))
         .child(self.spots.record(id.clone().into()))
+        .children(self.record_sidebar_thread_bounds(thread, cx))
         .child(tile)
         .child(
             div()
@@ -2292,6 +2298,118 @@ mod tests {
                     Some(true),
                     "artifact is pinned even when dragging from another screen"
                 );
+            },
+        );
+    }
+
+    #[test]
+    fn dropping_a_pinned_artifact_on_a_thread_moves_it_there() {
+        use crate::linux::mock_shell::until;
+
+        runs_in_a_window(
+            "sidebar::tests::dropping_a_pinned_artifact_on_a_thread_moves_it_there",
+            Scenario::Spaces,
+            async move |shell, window, cx| {
+                let (artifact, owner) = window
+                    .update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            let found = shell
+                                .hub
+                                .read(cx)
+                                .index
+                                .artifacts
+                                .values()
+                                .find(|it| it.archived_at_ms.is_none())
+                                .map(|it| (it.id, it.owner))
+                                .expect("the mock has an artifact");
+                            shell.pin_artifact(found.0, true, window, cx);
+                            found
+                        })
+                    })
+                    .unwrap();
+                until(cx, "the pin", |cx| {
+                    let hub = shell.read(cx).hub.read(cx);
+                    (hub.index.state.artifacts_pinned.get(&artifact) == Some(&true)).then_some(())
+                })
+                .await;
+                draws(3, window, cx).await;
+
+                let start = window
+                    .update(cx, |_, _, cx| {
+                        let spot = SharedString::from(format!("artifact-{artifact}"));
+                        shell.read(cx).spots.bounds_of(spot).center()
+                    })
+                    .unwrap();
+                let dispatch = |input: PlatformInput, cx: &mut AsyncApp| {
+                    window
+                        .update(cx, |_, window, cx| window.dispatch_event(input, cx))
+                        .unwrap();
+                };
+                let drags_to = |position: Point<Pixels>| {
+                    PlatformInput::MouseMove(MouseMoveEvent {
+                        position,
+                        pressed_button: Some(MouseButton::Left),
+                        modifiers: Modifiers::none(),
+                    })
+                };
+                dispatch(
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        button: MouseButton::Left,
+                        position: start,
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }),
+                    cx,
+                );
+                dispatch(drags_to(point(start.x + px(14.), start.y)), cx);
+                draws(3, window, cx).await;
+
+                let (target, row) = window
+                    .update(cx, |_, _, cx| {
+                        let shell = shell.read(cx);
+                        let rows = shell.sidebar_thread_rects.borrow();
+                        assert!(
+                            rows.iter().all(|(thread, _)| *thread != owner),
+                            "the thread that has it takes no drop"
+                        );
+                        *rows
+                            .iter()
+                            .find(|(_, row)| row.size.height > px(20.))
+                            .expect("a thread takes the artifact")
+                    })
+                    .unwrap();
+                dispatch(drags_to(row.center()), cx);
+                assert_eq!(
+                    window
+                        .update(cx, |_, _, cx| shell.read(cx).tab_drag_target(cx))
+                        .unwrap(),
+                    Some(DropTarget::SidebarThread(target))
+                );
+                dispatch(
+                    PlatformInput::MouseUp(MouseUpEvent {
+                        button: MouseButton::Left,
+                        position: row.center(),
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                    }),
+                    cx,
+                );
+                until(cx, "the move", |cx| {
+                    let hub = shell.read(cx).hub.read(cx);
+                    (hub.index.artifacts.get(&artifact)?.owner == target).then_some(())
+                })
+                .await;
+                window
+                    .update(cx, |_, _, cx| {
+                        let hub = shell.read(cx).hub.read(cx);
+                        assert_eq!(
+                            hub.index.state.artifacts_pinned.get(&artifact),
+                            Some(&true),
+                            "it stays pinned"
+                        );
+                    })
+                    .unwrap();
             },
         );
     }

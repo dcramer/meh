@@ -30,7 +30,7 @@ use crate::{
     setup::{Settling, Setup, Step, add_device::Added, first_run::own_name},
     speech::{Talk, TalkKey},
     startup_trace::StartupTrace,
-    tab_drag::{ActiveTabDrag, TabRects},
+    tab_drag::{ActiveTabDrag, TabRects, ThreadRowRects},
     theme::{SLAB, look},
     tips::Tips,
     titlebar,
@@ -253,6 +253,7 @@ pub struct Shell {
     pub(crate) tab_drag_rects: TabRects,
     pub(crate) composer_bounds: Region,
     pub(crate) sidebar_pin_bounds: Region,
+    pub(crate) sidebar_thread_rects: ThreadRowRects,
     pub setup: Option<Setup>,
     pub pairing_from_shut_out: bool,
     was_shut_out: Option<AccessRevoked>,
@@ -605,6 +606,7 @@ impl Shell {
             tab_drag_rects: Rc::default(),
             composer_bounds: Rc::default(),
             sidebar_pin_bounds: Rc::default(),
+            sidebar_thread_rects: Rc::default(),
             setup: None,
             pairing_from_shut_out: false,
             was_shut_out: None,
@@ -2791,6 +2793,7 @@ impl Render for Shell {
         self.tab_drag_rects.borrow_mut().clear();
         self.composer_bounds.set(None);
         self.sidebar_pin_bounds.set(None);
+        self.sidebar_thread_rects.borrow_mut().clear();
         self.places.next();
         self.sync_visible_cards(window, cx);
         self.sync_html_page(window, cx);
@@ -2999,7 +3002,9 @@ impl Render for Shell {
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
                     if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
                         let handled = shell_up
-                            .update(cx, |shell, cx| shell.finish_tab_drag(window, cx))
+                            .update(cx, |shell, cx| {
+                                shell.finish_tab_drag(event.position, window, cx)
+                            })
                             .unwrap_or(false);
                         if handled {
                             cx.stop_propagation();
