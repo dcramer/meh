@@ -34,6 +34,10 @@ url.workspace = true
 [target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
 jiff = { workspace = true, features = ["tzdb-bundle-always"] }
 
+[target.'cfg(target_os = "android")'.dependencies]
+jni = { version = "0.22", default-features = false }
+rustls-platform-verifier = "0.7"
+
 [dev-dependencies]
 meh-bundle.workspace = true
 meh-client = { workspace = true, features = ["test"] }

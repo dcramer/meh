@@ -6319,6 +6319,7 @@ version = "0.0.0"
 dependencies = [
  "base64 0.23.1",
  "jiff 1.1.1",
+ "jni 0.22.5",
  "meh-bundle",
  "meh-client",
  "meh-client-mock",
@@ -6330,6 +6331,7 @@ dependencies = [
  "meh-speech",
  "meh-telemetry",
  "meh-testing",
+ "rustls-platform-verifier",
  "serde",
  "serde_json",
  "tokio",

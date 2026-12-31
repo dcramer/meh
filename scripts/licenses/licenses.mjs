@@ -63,7 +63,11 @@ const SWIFT_PACKAGES = [
 const ANDROID_BUILD = 'android/app/build.gradle.kts';
 const ANDROID_LOCK = 'android/app/gradle.lockfile';
 const WRITE_THE_LOCK = 'android/gradlew -p android :app:dependencies --write-locks';
-const MAVEN = ['https://dl.google.com/dl/android/maven2', 'https://repo1.maven.org/maven2'];
+const MAVEN = [
+  'https://dl.google.com/dl/android/maven2',
+  'https://repo1.maven.org/maven2',
+  'https://raw.githubusercontent.com/rustls/rustls-platform-verifier/maven-archive/android-release-support/maven',
+];
 const ANDROID_LICENSES = {
   'androidx.': 'Apache-2.0',
   'com.caverock:': 'Apache-2.0',
@@ -72,8 +76,12 @@ const ANDROID_LICENSES = {
   'com.google.zxing:': 'Apache-2.0',
   'org.jetbrains': 'Apache-2.0',
   'org.jspecify:': 'Apache-2.0',
+  'org.rustls:': 'MIT OR Apache-2.0',
 };
 const IN_A_POM = { 'Apache-2.0': /apache/i };
+const POM_WITHOUT_LICENSE = {
+  'org.rustls:rustls-platform-verifier': { by: ['rustls'] },
+};
 
 const THEMES = {
   GitHub: 'GitHub',
@@ -287,7 +295,10 @@ async function androidText({ name, version, license }) {
   let said = inPom(await pom(name, version));
   const by = said.by;
   while (!said.license && said.parent) said = inPom(await pom(said.parent.name, said.parent.version));
-  if (!IN_A_POM[license].test(said.license)) throw new Error(`${name} ${version} says its license is "${said.license}", not ${license}`);
+  if (!said.license && POM_WITHOUT_LICENSE[name]) {
+    return { texts: [], by: by.length ? by : POM_WITHOUT_LICENSE[name].by };
+  }
+  if (!IN_A_POM[license]?.test(said.license)) throw new Error(`${name} ${version} says its license is "${said.license}", not ${license}`);
   return { texts: [], by: by.length ? by : said.by };
 }
 

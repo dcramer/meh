@@ -1,5 +1,6 @@
 package tools.meh.phone
 
+import android.content.Context
 import org.json.JSONObject
 
 object Native {
@@ -14,7 +15,8 @@ object Native {
         fun heard(bytes: ByteArray) = hear(bytes.decodeToString())
     }
 
-    fun start(home: String, listener: Listener) = open(home.encodeToByteArray(), listener)
+    fun start(context: Context, home: String, listener: Listener) =
+        open(context.applicationContext ?: context, home.encodeToByteArray(), listener)
     fun ask(phone: Long, json: String) = send(phone, json.encodeToByteArray())
     fun speech(phone: Long, json: String) = dictate(phone, json.encodeToByteArray())
     fun glass(phone: Long, json: String) = seen(phone, json.encodeToByteArray())?.decodeToString()
@@ -27,7 +29,7 @@ object Native {
     external fun raiseFence(phone: Long): Int
     external fun fence(phone: Long): Int
     external fun hear(phone: Long, samples: FloatArray, samplesPerSecond: Int)
-    private external fun open(home: ByteArray, listener: Listener): Long
+    private external fun open(context: Context, home: ByteArray, listener: Listener): Long
     private external fun send(phone: Long, json: ByteArray)
     private external fun dictate(phone: Long, json: ByteArray)
     private external fun seen(phone: Long, json: ByteArray): ByteArray?

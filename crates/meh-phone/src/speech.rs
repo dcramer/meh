@@ -17,7 +17,9 @@ use pause_gate::Gate;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
+    future::Future,
     path::{Path, PathBuf},
+    pin::Pin,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -114,13 +116,73 @@ struct Limits {
     rests_after: Duration,
 }
 
+type DownloadFuture = Pin<Box<dyn Future<Output = Result<(), FetchError>> + Send>>;
+type Downloader =
+    Box<dyn Fn(&Models, Listener, UnboundedSender<News>, u64) -> DownloadFuture + Send>;
+
+fn default_downloader() -> Downloader {
+    Box::new(|models, listener, tells, download| {
+        let models = models.clone();
+        Box::pin(async move {
+            models
+                .download(listener, move |percent| {
+                    let _ = tells.send(News::Getting(download, percent));
+                })
+                .await
+        })
+    })
+}
+
+fn spawn_download(
+    tells: UnboundedSender<News>,
+    download: u64,
+    label: &'static str,
+    task: DownloadFuture,
+) -> AbortHandle {
+    struct FinishOnDrop {
+        tells: Option<UnboundedSender<News>>,
+        download: u64,
+        label: &'static str,
+    }
+    impl Drop for FinishOnDrop {
+        fn drop(&mut self) {
+            if let Some(tells) = self.tells.take() {
+                let error = FetchError::Download {
+                    url: self.label.to_owned(),
+                    error: "download task ended unexpectedly".into(),
+                };
+                let _ = tells.send(News::Got(self.download, Err(error)));
+            }
+        }
+    }
+    tokio::spawn(async move {
+        let mut guard = FinishOnDrop {
+            tells: Some(tells),
+            download,
+            label,
+        };
+        let got = task.await;
+        if let Some(tells) = guard.tells.take() {
+            let _ = tells.send(News::Got(download, got));
+        }
+    })
+    .abort_handle()
+}
+
 impl Speech {
     pub fn start(home: &Path, ear: Ear, runtime: &Handle, words: YourWords) -> Self {
         let limits = Limits {
             longest: LONGEST,
             rests_after: RESTS_AFTER,
         };
-        Self::with(home, (ear, words), runtime, opens_the_model(), limits)
+        Self::with(
+            home,
+            (ear, words),
+            runtime,
+            opens_the_model(),
+            default_downloader(),
+            limits,
+        )
     }
 
     fn with(
@@ -128,6 +190,7 @@ impl Speech {
         (ear, words): (Ear, YourWords),
         runtime: &Handle,
         opens: Opens,
+        downloader: Downloader,
         limits: Limits,
     ) -> Self {
         let models = Models::new(home);
@@ -153,6 +216,7 @@ impl Speech {
             there: vec![],
             told: Value::Null,
             models,
+            downloader,
             ear,
             tells: tells.downgrade(),
             orders,
@@ -215,6 +279,7 @@ struct Actor {
     there: Vec<Listener>,
     told: Value,
     models: Models,
+    downloader: Downloader,
     ear: Ear,
     tells: WeakUnboundedSender<News>,
     orders: mpsc::Sender<Order>,
@@ -564,15 +629,9 @@ impl Actor {
             return;
         };
         self.downloads += 1;
-        let (download, models) = (self.downloads, self.models.clone());
-        let gets = tokio::spawn(async move {
-            let percents = tells.clone();
-            let got = models.download(listener, move |percent| {
-                let _ = percents.send(News::Getting(download, percent));
-            });
-            let _ = tells.send(News::Got(download, got.await));
-        });
-        self.gets = Some(gets.abort_handle());
+        let download = self.downloads;
+        let task = (self.downloader)(&self.models, listener, tells.clone(), download);
+        self.gets = Some(spawn_download(tells, download, listener.name(), task));
     }
 
     fn talks(&self, number: u64) -> bool {

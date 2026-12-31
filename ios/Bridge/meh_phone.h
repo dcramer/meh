@@ -19,6 +19,9 @@ typedef struct {
 
 typedef void (*MehSee)(void *context, const MehSeen *seen);
 
+#ifdef __ANDROID__
+bool meh_phone_init_android(void *env, void *context);
+#endif
 Phone *meh_phone_start(const char *home, MehHear hear, MehSee see, void *context);
 void meh_phone_ask(const Phone *phone, const char *asked);
 uint16_t meh_phone_raise_fence(const Phone *phone);
