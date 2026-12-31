@@ -796,6 +796,8 @@ once_went_wrong! {
     once_went_wrong_18 => "send, eager, send, stop",
     once_went_wrong_19 => "send, archive",
     once_went_wrong_20 => "send, eager, send, archive",
+    once_went_wrong_21 => "late, send, send, stop, edit",
+    once_went_wrong_22 => "refuse, send, recover, archive, edit",
 }
 
 async fn play_seed(seed: u64) {

@@ -1,4 +1,5 @@
 use super::{idempotency::the, *};
+use WaitsForYou::YouStoppedIt;
 
 fn id() -> MessageId {
     the(11)
@@ -218,6 +219,10 @@ async fn stopping_a_thread_doesnt_send_a_message_being_edited() {
     bench.begins(thread, 2).await;
     bench.leaves(thread, 2).await;
     assert!(bench.holds_it(thread), "it was paused before");
+    bench.is_settled().await;
+    let hold = bench.worker.local(thread).unwrap().hold;
+    assert_eq!(hold.why(), Some(YouStoppedIt));
+    assert_eq!(bench.fake.heard(), ["send one"]);
     let sent = bench.worker.send_paused(thread, id());
     sent.await.unwrap();
     bench.started().await;
@@ -225,14 +230,84 @@ async fn stopping_a_thread_doesnt_send_a_message_being_edited() {
 }
 
 #[tokio::test]
-async fn sending_an_edited_message_again_restores_its_archived_thread() {
+async fn saving_an_edit_while_stopped_leaves_it_stopped() {
+    let mut bench = Bench::new();
+    let thread = bench.works_with_one_held().await;
+    bench.worker.stop_turn(thread).await.unwrap();
+    bench.is_settled().await;
+    assert_eq!(bench.fake.heard(), ["send one"]);
+
+    bench.sends(thread, "better", 1).await;
+    bench.is_settled().await;
+    let summary = bench.worker.summary(thread).unwrap();
+    assert!(!summary.as_stored().running);
+    assert_eq!(summary.waits_for_you, Some(YouStoppedIt));
+    assert_eq!(bench.fake.heard(), ["send one"]);
+
+    bench.worker.send_paused(thread, id()).await.unwrap();
+    bench.started().await;
+    assert_eq!(bench.how_often_it_heard("better"), 1);
+    assert_eq!(bench.worker.summary(thread).unwrap().waits_for_you, None);
+}
+
+#[tokio::test]
+async fn editing_a_queued_message_while_stopped_doesnt_start() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.queues(thread, "two").await;
+    bench.worker.stop_turn(thread).await.unwrap();
+    bench.is_settled().await;
+    assert_eq!(bench.fake.heard(), ["send one"]);
+
+    bench
+        .worker
+        .edit(thread, id(), words("better"), None)
+        .await
+        .unwrap();
+    bench.is_settled().await;
+    let summary = bench.worker.summary(thread).unwrap();
+    assert!(!summary.as_stored().running);
+    assert_eq!(summary.waits_for_you, Some(YouStoppedIt));
+    assert_eq!(bench.fake.heard(), ["send one"]);
+
+    bench.worker.send_paused(thread, id()).await.unwrap();
+    bench.started().await;
+    assert_eq!(bench.how_often_it_heard("better"), 1);
+    assert_eq!(bench.worker.summary(thread).unwrap().waits_for_you, None);
+}
+
+#[tokio::test]
+async fn an_edit_finished_while_a_stop_is_under_way_leaves_it_stopped() {
+    let mut bench = Bench::new();
+    let thread = bench.works_with_one_held().await;
+    bench.fake.0.lock().unwrap().wont_stop = true;
+    bench.worker.stop_turn(thread).await.unwrap();
+    bench.sends(thread, "better", 1).await;
+    bench.fake.say(finished(TurnEnd::Interrupted));
+    bench.is_settled().await;
+    let summary = bench.worker.summary(thread).unwrap();
+    assert!(!summary.as_stored().running);
+    assert_eq!(summary.waits_for_you, Some(YouStoppedIt));
+    assert_eq!(bench.fake.heard(), ["send one"]);
+}
+
+#[tokio::test]
+async fn editing_then_sending_again_restores_its_archived_thread() {
     let mut bench = Bench::new();
     let thread = bench.works_with_one_held().await;
     bench.finish().await;
     let archived = bench.worker.archive(thread, Archived::ByHand);
     archived.await.unwrap();
     assert!(bench.holds_it(thread));
+
     bench.sends(thread, "better", 1).await;
+    bench.is_settled().await;
+    let summary = bench.worker.summary(thread).unwrap();
+    assert_eq!(summary.archived, Some(Archived::ByHand));
+    assert_eq!(bench.fake.heard(), ["send one"]);
+
+    bench.worker.send_paused(thread, id()).await.unwrap();
     bench.started().await;
     assert!(bench.worker.summary(thread).unwrap().archived.is_none());
     assert_eq!(bench.how_often_it_heard("better"), 1);

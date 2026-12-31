@@ -101,6 +101,8 @@ impl Actor {
     fn stops_for(&mut self, why: WaitsForYou, local: &mut Local) -> Vec<ItemChange> {
         let waiting = self.thread_inbox_items();
         local.hold.stop(why, &waiting);
+        let paused = self.to_thread_items(&self.paused_items());
+        local.hold.stays(paused.into_iter().map(|item| item.id));
         let handed = self
             .handed
             .iter()

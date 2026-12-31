@@ -1033,28 +1033,31 @@ impl Actor {
             return Ok(());
         }
         let edited = (now != before).then_some(EventKind::MessageEdited { id, content });
-        self.send_again(id, edited, edit)
+        let is_held = store.with(|store| store.holds(self.thread, id))?;
+        let mut local = self.next_local();
+        local.edits.send(id, edit);
+        let sent = is_held.then_some(EventKind::MessageHeld { id, held: false });
+        self.commit(Change {
+            events: [edited, sent].into_iter().flatten().collect(),
+            local: Some(local),
+            ..Change::default()
+        })
     }
 
     fn send_paused(&mut self, id: MessageId) -> Result<()> {
         if !self.knows(Some(id))? {
             return Err(ThreadValidationError::NoMessage.into());
         }
-        self.send_again(id, None, None)
+        self.send_again(id)
     }
 
-    fn send_again(
-        &mut self,
-        id: MessageId,
-        edited: Option<EventKind>,
-        edit: Option<EditId>,
-    ) -> Result<()> {
+    fn send_again(&mut self, id: MessageId) -> Result<()> {
         let store = &self.shared.store;
         let (is_held, is_waiting) = store.with(|store| {
             Ok::<_, StoreError>((store.holds(self.thread, id)?, store.waits(self.thread, id)?))
         })?;
         let mut local = self.next_local();
-        local.edits.send(id, edit);
+        local.edits.send(id, None);
         let is_on_hold =
             is_waiting && (local.hold.why().is_some() || self.summary.archived.is_some());
         let releases = is_held || is_on_hold;
@@ -1065,10 +1068,7 @@ impl Actor {
         let sent = is_held.then_some(EventKind::MessageHeld { id, held: false });
         let tries_again = resumes && self.summary.sign_in.is_some();
         self.commit(Change {
-            events: [restored, resumed, edited, sent]
-                .into_iter()
-                .flatten()
-                .collect(),
+            events: [restored, resumed, sent].into_iter().flatten().collect(),
             local: Some(local),
             ..Change::default()
         })?;
