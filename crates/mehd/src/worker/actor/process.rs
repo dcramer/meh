@@ -8,7 +8,11 @@ use crate::{
     },
 };
 use meh_link::release::Version;
-use meh_proto::{id::ThreadId, profile::Harness, usage_totals::UsageTotals};
+use meh_proto::{
+    id::{ProfileId, ThreadId},
+    profile::Harness,
+    usage_totals::UsageTotals,
+};
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 use tokio::sync::{mpsc::UnboundedReceiver, watch};
 use tracing::Instrument;
@@ -51,6 +55,7 @@ struct Runs {
     session_id: String,
     capabilities: Capabilities,
     harness: Harness,
+    profile: Option<ProfileId>,
     program_version: Option<Version>,
     program_match: Option<ProgramMatch>,
     paid_with: Option<String>,
@@ -125,6 +130,7 @@ async fn start_one(
             session_id: started.id,
             capabilities: started.capabilities,
             harness,
+            profile: Some(profile),
             program_version,
             program_match,
             paid_with,
@@ -179,6 +185,7 @@ impl Process {
             session_id: attached.session_id,
             capabilities: attached.capabilities,
             harness: attached.harness,
+            profile: attached.profile,
             program_version: attached.program_version,
             program_match: attached.program_match,
             paid_with: attached.paid_with,
@@ -189,6 +196,10 @@ impl Process {
             accounting,
             has_ended: false,
         }));
+    }
+
+    pub(super) fn profile(&self) -> Option<ProfileId> {
+        self.runs().and_then(|runs| runs.profile)
     }
 
     pub(super) fn session_id(&self) -> Option<String> {

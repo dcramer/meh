@@ -210,6 +210,50 @@ async fn whatever_an_agent_says_starts_its_time_again() {
 }
 
 #[tokio::test]
+async fn a_late_quota_reading_stays_with_the_profile_the_agent_started_with() {
+    let mut bench = Bench::new();
+    let started = bench.profile;
+    let changed = ProfileId::made_at(2);
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    {
+        let db = rusqlite::Connection::open(bench.dir.join("threads.db")).unwrap();
+        db.execute(
+            "UPDATE threads SET summary = json_set(summary, '$.profile', ?2) WHERE id = ?1",
+            [thread.to_string(), changed.to_string()],
+        )
+        .unwrap();
+    }
+    bench.worker.pin(thread, true).await.unwrap();
+    bench.is_settled().await;
+    assert_eq!(bench.worker.summary(thread).unwrap().profile, changed);
+
+    let reading = meh_proto::quota::Reading {
+        limit: "all".into(),
+        name: None,
+        window: "5-hour".into(),
+        used_percent: 25.0,
+        resets_at_ms: None,
+        as_of_ms: 1_000,
+    };
+    let say = bench.fake.0.lock().unwrap().say.clone().unwrap();
+    say.send(SessionOutput::Ephemeral(EphemeralOutput::Quota(vec![
+        reading,
+    ])))
+    .unwrap();
+    meh_testing::until(
+        || async { bench.worker.quotas_of(|_| true).contains_key(&started) },
+        |found| *found,
+    )
+    .await;
+
+    let quotas = bench.worker.quotas_of(|_| true);
+    assert_eq!(quotas.keys().copied().collect::<Vec<_>>(), [started]);
+    assert_eq!(quotas[&started].len(), 1);
+    assert!(!quotas.contains_key(&changed));
+}
+
+#[tokio::test]
 async fn an_agent_whose_wait_meh_keeps_can_stop_and_hears_how_it_ended() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
