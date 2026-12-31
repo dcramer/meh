@@ -6183,6 +6183,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "meh-claude-acp"
+version = "0.0.0"
+dependencies = [
+ "agent-client-protocol-schema",
+ "base64 0.23.1",
+ "jiff 1.1.1",
+ "meh-acp-client",
+ "meh-acp-extensions",
+ "meh-claude",
+ "meh-harness",
+ "meh-proto",
+ "meh-testing",
+ "rand 0.10.5",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "meh-client"
 version = "0.0.0"
 dependencies = [
@@ -6263,6 +6281,7 @@ dependencies = [
  "meh-antigravity",
  "meh-cards",
  "meh-claude",
+ "meh-claude-acp",
  "meh-codex",
  "meh-daemon-common",
  "meh-harness",

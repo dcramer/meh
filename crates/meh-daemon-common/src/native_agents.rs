@@ -2,8 +2,12 @@ pub use meh_harness::AdditionalAccountKind;
 use meh_harness::Native;
 use meh_proto::profile::Harness;
 
-pub const NATIVE_AGENTS: [Native; 3] =
-    [meh_claude::AGENT, meh_codex::AGENT, meh_antigravity::AGENT];
+#[cfg(not(feature = "acp-v2"))]
+use meh_claude::AGENT as CLAUDE;
+#[cfg(feature = "acp-v2")]
+use meh_claude_acp::AGENT as CLAUDE;
+
+pub const NATIVE_AGENTS: [Native; 3] = [CLAUDE, meh_codex::AGENT, meh_antigravity::AGENT];
 
 pub fn native_agent(of: Harness) -> Option<&'static Native> {
     NATIVE_AGENTS.iter().find(|agent| agent.of == of)

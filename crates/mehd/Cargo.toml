@@ -9,6 +9,9 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+acp-v2 = ["meh-daemon-common/acp-v2"]
+
 [[bin]]
 name = "mehd"
 path = "src/main.rs"

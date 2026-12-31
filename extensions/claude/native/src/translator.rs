@@ -21,6 +21,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub const ACCOUNT_CONNECTOR_PREFIX: &str = "claude_ai_";
 pub const CAPABILITIES: Capabilities = Capabilities {
     steer: true,
     steers_at_once: false,
@@ -889,7 +890,7 @@ impl Translator {
         };
         let mcp = name
             .strip_prefix("mcp__")
-            .filter(|rest| !rest.starts_with("claude_ai_"))
+            .filter(|rest| !rest.starts_with(ACCOUNT_CONNECTOR_PREFIX))
             .and_then(|rest| rest.split_once("__"))
             .and_then(|(server, tool)| {
                 meh_proto::event::StepMcp::from_server(server, tool, block.get("input").cloned())
