@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttp } from "node:http2";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -13,6 +15,9 @@ import { films } from "../video_stream.mjs";
 
 const FOLDER = process.env.PRETEND_FOLDER;
 const notes = (what) => appendFileSync(join(FOLDER, "log"), `${JSON.stringify(what)}\n`);
+const readLog = (folder) => (existsSync(join(folder, "log")) ? readFileSync(join(folder, "log"), "utf8").trim().split("\n").map((line) => JSON.parse(line)) : []);
+const launchesIn = (folder) => readLog(folder).flatMap(({ launched }) => (launched ? [launched] : []));
+const runningIn = (folder) => readdirSync(join(folder, "running")).sort();
 
 const whole = (field, value) => Buffer.from([field << 3, ...varint(value)]);
 const msg = (field, ...parts) => bytes(field, Buffer.concat(parts));
@@ -61,15 +66,30 @@ const XML_MAIN = `<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
 
 const XML_LANDSCAPE = XML_MAIN.replace('rotation="0"', 'rotation="1"');
 
-const pretendEmulator = (...args) => {
+const bindsPorts = async (port) => {
+  try {
+    for (const its of [port + 1, port]) await once(createServer().listen(its, "127.0.0.1"), "listening");
+  } catch (error) {
+    if (error.code !== "EADDRINUSE") throw error;
+    console.error("ERROR        | It seems too many emulator instances are running on this machine. Aborting.");
+    process.exit(1);
+  }
+};
+
+const pretendEmulator = async (...args) => {
   const flag = (name) => args[args.indexOf(name) + 1];
   const port = Number(flag("-port"));
+  const serial = `emulator-${port}`;
+  const saved = JSON.parse(readFileSync(join(process.env.ANDROID_AVD_HOME, "../phones.json"), "utf8"));
+  notes({ launched: { serial, saved: Object.values(saved).map((it) => it.serial) } });
+  await comes(() => launchesIn(FOLDER).length >= Number(process.env.PRETEND_BINDS_AFTER ?? 1));
+  await bindsPorts(port);
   const grpcPort = Number(flag("-grpc"));
   const token = "test-secret-token";
   const iniPath = join(FOLDER, `pid_${process.pid}.ini`);
   writeFileSync(iniPath, `grpc.port=${grpcPort}\ngrpc.token=${token}\nport.serial=${port}\n`);
-  writeFileSync(join(FOLDER, "running"), `emulator-${port}`);
-  writeFileSync(join(FOLDER, "avd-path"), join(process.env.ANDROID_AVD_HOME, `${flag("-avd")}.avd`));
+  const running = join(FOLDER, "running", serial);
+  writeFileSync(running, join(process.env.ANDROID_AVD_HOME, `${flag("-avd")}.avd`));
 
   let color = [20, 40, 60];
   let rotation = 0;
@@ -162,7 +182,7 @@ const pretendEmulator = (...args) => {
   });
 
   const stop = () => {
-    rmSync(join(FOLDER, "running"), { force: true });
+    rmSync(running, { force: true });
     process.exit(0);
   };
   process.on("SIGTERM", stop);
@@ -176,16 +196,15 @@ const pretendAdb = (...args) => {
   const rest = args[0] === "-s" ? args.slice(2) : args;
   const [cmd, ...more] = rest;
   if (cmd === "devices") {
-    const running = existsSync(join(FOLDER, "running")) ? readFileSync(join(FOLDER, "running"), "utf8").trim() : "";
-    process.stdout.write(`List of devices attached\n${running ? `${running}\tdevice\n` : ""}`);
+    process.stdout.write(`List of devices attached\n${runningIn(FOLDER).map((serial) => `${serial}\tdevice\n`).join("")}`);
     return;
   }
   if (cmd === "emu" && more.join(" ") === "avd path") {
-    process.stdout.write(`${readFileSync(join(FOLDER, "avd-path"), "utf8")}\r\nOK\r\n`);
+    process.stdout.write(`${readFileSync(join(FOLDER, "running", args[1]), "utf8")}\r\nOK\r\n`);
     return;
   }
   if (cmd === "emu" && more[0] === "kill") {
-    rmSync(join(FOLDER, "running"), { force: true });
+    rmSync(join(FOLDER, "running", args[1]), { force: true });
     return;
   }
   if (cmd === "exec-out" && more[0] === "screenrecord") {
@@ -248,7 +267,7 @@ const tests = () => {
   let screen, ask, call, works, end;
 
   before(async () => {
-    for (const its of ["data", "cache", "sdk/emulator", "sdk/platform-tools", "sdk/build-tools/36.1.0"]) {
+    for (const its of ["data", "cache", "running", "sdk/emulator", "sdk/platform-tools", "sdk/build-tools/36.1.0"]) {
       mkdirSync(join(folder, its), { recursive: true });
     }
     mkdirSync(imageDir, { recursive: true });
@@ -275,7 +294,7 @@ const tests = () => {
     rmSync(folder, { recursive: true, force: true, maxRetries: 10 });
   });
 
-  const log = () => (existsSync(join(folder, "log")) ? readFileSync(join(folder, "log"), "utf8").trim().split("\n").map((line) => JSON.parse(line)) : []);
+  const log = () => readLog(folder);
   const until = (is) => comes(is, { last: () => log().slice(-10) });
   const alone = (more = {}) => spawnSync(process.execPath, [server], { env: { ...env, ...more }, cwd: folder, encoding: "utf8" });
 
@@ -555,10 +574,10 @@ const tests = () => {
   test("a clean-up leaves an emulator alone that took over the port of an old one", () => {
     const data = join(folder, "ended");
     mkdirSync(data);
-    const running = readFileSync(join(folder, "running"), "utf8");
-    writeFileSync(join(data, "phones.json"), JSON.stringify({ old: { serial: running } }));
+    const [serial] = runningIn(folder);
+    writeFileSync(join(data, "phones.json"), JSON.stringify({ old: { serial } }));
     assert.equal(alone({ MEH_CLEAN_UP: "1", PLUGIN_DATA: data }).status, 0);
-    assert.equal(readFileSync(join(folder, "running"), "utf8"), running);
+    assert.deepEqual(runningIn(folder), [serial]);
     assert.ok(existsSync(join(folder, "data/clean-up")));
   });
 
@@ -569,6 +588,34 @@ const tests = () => {
     assert.ok(existsSync(join(folder, "data/avd")));
     assert.equal(alone({ MEH_CLEAN_UP: "1" }).status, 0);
     assert.ok(!existsSync(join(folder, "data/avd")));
+  });
+
+  test("two threads that open a phone at once each get one, and each can clean up its own", async () => {
+    const already = launchesIn(folder).length;
+    const launches = () => launchesIn(folder).slice(already);
+    const starts = async (name) => {
+      const data = join(folder, name);
+      mkdirSync(data);
+      const its = { ...env, PLUGIN_DATA: data, MEH_SCREEN: join(folder, `${name}-screen`), PRETEND_BINDS_AFTER: String(already + 2) };
+      return { data, ...(await startExtension([server], { env: its, cwd: data, said: [] })) };
+    };
+    const threads = await Promise.all(["one", "two"].map(starts));
+    try {
+      const [one, two] = threads;
+      const first = one.call("open");
+      await until(() => launches().length === 1);
+      const answers = await Promise.all([first, two.call("open")]);
+      const serials = answers.map(({ text }) => /serial, which is (emulator-\d+)/.exec(text)?.[1] ?? text);
+      assert.deepEqual(serials.toSorted(), runningIn(folder));
+      assert.notEqual(serials[0], serials[1]);
+      for (const { serial, saved } of launches()) assert.deepEqual(saved, [serial], "a crash right after the launch leaves its serial");
+      for (const [at, { data }] of threads.entries()) {
+        assert.equal(alone({ MEH_CLEAN_UP: "1", PLUGIN_DATA: data }).status, 0);
+        assert.deepEqual(runningIn(folder), serials.slice(at + 1));
+      }
+    } finally {
+      await Promise.all(threads.map(({ end }) => end()));
+    }
   });
 };
 

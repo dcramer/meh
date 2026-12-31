@@ -12,6 +12,7 @@ import { films } from "./video_stream.mjs";
 const IDLE_MS = 10 * 60 * 1000;
 const ANSWERS_WITHIN_MS = 50_000;
 const BOOTS_WITHIN_MS = 120_000;
+const OUTPUT_ENDS_WITHIN_MS = 1_000;
 const SETTLES_WITHIN_MS = 2_500;
 const STARTS_WITHIN_MS = 700;
 const OPENS_WITHIN_MS = 3_000;
@@ -27,6 +28,9 @@ const DISK_TO_LEAVE = 10 * 1000 ** 3;
 const MOST_LINES = 150;
 const MOST_LETTERS = 200;
 const LONGEST_NAME = 30;
+const FIRST_CONSOLE_PORT = 5554;
+const LAST_CONSOLE_PORT = 5680;
+const PORTS_TAKEN = /too many emulator instances/i;
 const EDGE = 24;
 const TAPS_WITHIN = 12;
 const PRESSURE = 1024;
@@ -1043,12 +1047,12 @@ const canBind = (port) =>
     server.listen(port, "127.0.0.1", () => server.close(() => done(true)));
   });
 
-const freeConsolePort = async (adbPath) => {
+const freeConsolePort = async (adbPath, from = FIRST_CONSOLE_PORT) => {
   const used = new Set((await runningEmulators(adbPath)).map((serial) => Number(serial.split("-")[1])));
-  for (let port = 5554; port <= 5680; port += 2) {
+  for (let port = from; port <= LAST_CONSOLE_PORT; port += 2) {
     if (!used.has(port) && (await canBind(port)) && (await canBind(port + 1))) return port;
   }
-  throw new Error("All Android emulator ports (5554-5680) are in use.");
+  throw new Error(`All Android emulator ports (${FIRST_CONSOLE_PORT}-${LAST_CONSOLE_PORT}) are in use.`);
 };
 
 const gpuMode = () => (process.platform === "darwin" ? "auto" : "swiftshader_indirect");
@@ -1127,6 +1131,53 @@ const waitsForBoot = async (its) => {
   throw new Error("The Android emulator took too long to boot.");
 };
 
+const runEmulator = async (its, { emulator, sdk }, avdId) => {
+  writeFileSync(known, JSON.stringify({ ...phones(), [avdId]: { serial: its.serial } }));
+  const env = {
+    ...process.env,
+    ANDROID_HOME: sdk,
+    ANDROID_SDK_ROOT: sdk,
+    ANDROID_AVD_HOME: avdHome,
+  };
+  const args = [
+    "-avd",
+    avdId,
+    "-port",
+    String(its.consolePort),
+    "-grpc",
+    String(its.grpcPort),
+    "-grpc-use-token",
+    "-no-window",
+    "-no-audio",
+    "-no-boot-anim",
+    "-gpu",
+    gpuMode(),
+  ];
+  its.output = "";
+  const keeps = (more) => (its.output = `${its.output}${more}`.slice(-2000));
+  its.boots = spawn(emulator, args, { env, stdio: ["ignore", "pipe", "pipe"] });
+  const exited = new Promise((done) => its.boots.once("exit", done).once("error", done));
+  const outputEnded = new Promise((done) => its.boots.once("close", done));
+  its.boots.stderr.on("data", keeps);
+  createInterface({ input: its.boots.stdout }).on("line", (out) => {
+    keeps(`${out}\n`);
+    const ad = /Advertising in: (.+)/.exec(out);
+    if (ad) its.iniPath = ad[1].trim();
+  });
+  await exited;
+  if (!its.iniPath) await Promise.race([outputEnded, pause(OUTPUT_ENDS_WITHIN_MS)]);
+};
+
+const runEmulatorOnFreePorts = async (its, envInfo, avdId) => {
+  await runEmulator(its, envInfo, avdId);
+  while (!its.isGone && PORTS_TAKEN.test(its.output)) {
+    const consolePort = await freeConsolePort(its.adb, its.consolePort + 2);
+    if (its.isGone) return;
+    Object.assign(its, { consolePort, serial: `emulator-${consolePort}` });
+    await runEmulator(its, envInfo, avdId);
+  }
+};
+
 const starts = async (wanted) => {
   let envInfo;
   try {
@@ -1143,17 +1194,17 @@ const starts = async (wanted) => {
   const [image] = envInfo.images;
   const avdId = makesAvd(model, image);
   const [consolePort, grpcPort] = await Promise.all([freeConsolePort(envInfo.adb), freePort()]);
-  const serial = `emulator-${consolePort}`;
   const scale = model.dpi / 160;
   const baseWidth = Math.round(model.width / scale);
   const baseHeight = Math.round(model.height / scale);
   const its = {
-    id: serial,
-    serial,
+    id: avdId,
+    serial: `emulator-${consolePort}`,
     name: model.name,
     system: image.version,
     adb: envInfo.adb,
     aapt2: envInfo.aapt2,
+    consolePort,
     grpcPort,
     scale,
     panelWidth: model.width,
@@ -1168,38 +1219,10 @@ const starts = async (wanted) => {
   };
   phone = its;
   tell();
-  const all = phones();
   writeFileSync(join(data, "clean-up"), "");
-  writeFileSync(known, JSON.stringify({ ...all, [avdId]: { serial } }));
-  const emuEnv = {
-    ...process.env,
-    ANDROID_HOME: envInfo.sdk,
-    ANDROID_SDK_ROOT: envInfo.sdk,
-    ANDROID_AVD_HOME: avdHome,
-  };
-  const args = [
-    "-avd",
-    avdId,
-    "-port",
-    String(consolePort),
-    "-grpc",
-    String(grpcPort),
-    "-grpc-use-token",
-    "-no-window",
-    "-no-audio",
-    "-no-boot-anim",
-    "-gpu",
-    gpuMode(),
-  ];
-  let stderrTail = "";
-  its.boots = spawn(envInfo.emulator, args, { env: emuEnv, stdio: ["ignore", "pipe", "pipe"] });
-  its.isOff = new Promise((done) => its.boots.once("exit", done).once("error", done)).then(() => gone(its));
-  its.boots.stderr.on("data", (more) => (stderrTail = `${stderrTail}${more}`.slice(-2000)));
-  createInterface({ input: its.boots.stdout }).on("line", (out) => {
-    stderrTail = `${stderrTail}${out}\n`.slice(-2000);
-    const ad = /Advertising in: (.+)/.exec(out);
-    if (ad) its.iniPath = ad[1].trim();
-  });
+  its.isOff = runEmulatorOnFreePorts(its, envInfo, avdId)
+    .catch(({ message }) => (its.output = message))
+    .then(() => gone(its));
   try {
     await waitsForBoot(its);
     if (phone !== its) throw new Error(WENT_OFF);
@@ -1207,7 +1230,7 @@ const starts = async (wanted) => {
     await quietly(adbRun(its.adb, its.serial, ["shell", "settings", "put", "secure", "stylus_handwriting_enabled", "0"], { timeout: 5_000 }));
   } catch (error) {
     gone(its);
-    throw new Error(stderrTail.trim() ? `${error.message}\n${stderrTail.trim().split("\n").slice(-4).join("\n")}` : error.message);
+    throw new Error(its.output.trim() ? `${error.message}\n${its.output.trim().split("\n").slice(-4).join("\n")}` : error.message);
   }
   its.isReady = true;
   tell();
@@ -1225,7 +1248,7 @@ const gone = (its) => {
   looksAway(its, "pictures");
   looksAway(its, "video");
   its.link?.destroy();
-  its.boots.kill("SIGTERM");
+  its.boots?.kill("SIGTERM");
   if (phone !== its) return;
   phone = undefined;
   finger = undefined;
