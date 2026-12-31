@@ -1984,7 +1984,7 @@ fn speech_words_change_at_once_sort_and_report_invalid_ones() {
     assert!(
         refused["error"]
             .as_str()
-            .is_some_and(|why| why.contains("turned off")),
+            .is_some_and(|why| why.contains("doesn't have permission")),
         "{refused:?}"
     );
     let view = viewed(&mut bench);
