@@ -9,8 +9,8 @@ pub use store::{
     EXTENSION_NOTES_TABLE, LEGACY_SANDBOX_AND_EDITOR, LEGACY_TABLES, RENAME_TO_ARTIFACTS,
     affected_for_delete, all, delete, delete_affected_in_tx, delete_for_thread, deletions_on,
     finish_deletion, fit, forget_devices, heard, load_extension_note, load_routing_meta,
-    load_summary, load_summary_with_device, rehome_for_thread, replace_device, report_diagnostic,
-    save_extension_note, update_existing_index, validate_move_target_for_delete,
+    load_summary, load_summary_with_device, owners_to_correct, rehome_for_thread, replace_device,
+    report_diagnostic, save_extension_note, update_existing_index, validate_move_target_for_delete,
     with_indexed_owner,
 };
 
@@ -511,9 +511,9 @@ pub(crate) async fn manage_http(
     manage_inner(&gateway, &caller, artifact, action, None, false, |_| Ok(())).await
 }
 
-pub async fn move_for_delete(
+pub async fn move_with_archived(
     gateway: &Gateway,
-    caller: &Caller,
+    caller: impl Into<RequestedBy>,
     artifact: ArtifactId,
     target: ThreadId,
     expected_generation: u64,

@@ -1162,10 +1162,11 @@ async fn an_artifact_stays_with_the_thread_above_once_its_adopted_owner_is_delet
     home.lists();
     let top = home.start.id;
     home.says(&home.near, child(), home.its());
-    let art_worker = crate::test_harness::artifact_worker::ArtifactWorkerHandle::spawn_for_device(
-        home.gateway.clone(),
-        home.near.id,
-    );
+    let mut art_worker =
+        crate::test_harness::artifact_worker::ArtifactWorkerHandle::spawn_for_device(
+            home.gateway.clone(),
+            home.near.id,
+        );
     home.near.link = art_worker.link;
     let near = home.near.id;
     let files =
@@ -1222,4 +1223,21 @@ async fn an_artifact_stays_with_the_thread_above_once_its_adopted_owner_is_delet
     };
     let read = read_for_worker(&home.gateway, near, &read, |_| Ok(())).await;
     assert_eq!(read.unwrap().summary.owner, top);
+
+    art_worker.disconnect(&home.gateway);
+    art_worker.reconnect_and_report(&home.gateway);
+    home.near.link = art_worker.link;
+    home.works();
+    let on_device = meh_testing::until(
+        async || art_worker.info().artifacts.summaries[&artifact].clone(),
+        |its| its.owner == top,
+    )
+    .await;
+    assert_eq!(on_device.ownership_generation, 1);
+    let indexed = meh_testing::until(
+        async || home.gateway.index().artifacts[&artifact].clone(),
+        |its| its.ownership_generation == 1,
+    )
+    .await;
+    assert_eq!((indexed.owner, indexed.latest_version), (top, 2));
 }

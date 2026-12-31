@@ -462,6 +462,49 @@ async fn space_subthread_shares_root_owned_artifacts_while_unrelated_cannot() {
     )
     .await;
     assert_eq!(denied["isError"], true, "{denied}");
+
+    let said = |answer: &Value| -> Value {
+        assert_eq!(answer["isError"], false, "{answer}");
+        serde_json::from_str(answer["content"][0]["text"].as_str().unwrap()).unwrap()
+    };
+    let html = json!({"name": "Notes", "html": "<h1>v1</h1>"});
+    let its = said(&call(unrelated_thread, "artifact_create", html).await);
+    settled(remote.local_device.worker()).await;
+    let adopts = json!({"thread": unrelated_thread.to_string()});
+    let adopted = soon(tools.run(space_thread, "thread_adopt", adopts)).await;
+    adopted.unwrap();
+    let delete = DeleteThread {
+        thread: unrelated_thread,
+    };
+    remote.app.ask(delete).await.unwrap();
+    let artifact: meh_proto::id::ArtifactId = its["id"].as_str().unwrap().parse().unwrap();
+    let handed_over = meh_testing::until(
+        async || remote.net.gateway.index().artifacts[&artifact].clone(),
+        |its| its.owner == space_thread && its.ownership_generation == 1,
+    )
+    .await;
+    assert_eq!(handed_over.latest_version, 1);
+
+    let read = json!({"id": its["id"]});
+    let its = said(&call(space_thread, "artifact_read", read.clone()).await);
+    let folder = std::path::PathBuf::from(its["path"].as_str().unwrap());
+    assert!(folder.to_string_lossy().contains(&space.to_string()));
+    std::fs::write(folder.join("index.html"), "<h1>v2</h1>").unwrap();
+    let send = SendToSpace {
+        space,
+        id: MessageId::made_at(2),
+        content: vec![Block::text("Go on")],
+        profile: None,
+        choice: None,
+        seen: None,
+        reply_to: None,
+    };
+    remote.app.ask(send).await.unwrap();
+    meh_testing::until(
+        async || remote.net.gateway.index().artifacts[&artifact].latest_version,
+        |version| *version == 2,
+    )
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

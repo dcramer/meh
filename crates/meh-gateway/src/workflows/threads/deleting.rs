@@ -92,7 +92,7 @@ async fn delete_one_thread(
             Ok(affected)
         })?;
         for summary in to_move {
-            artifacts::move_for_delete(
+            artifacts::move_with_archived(
                 &gateway,
                 &caller,
                 summary.id,
@@ -173,7 +173,7 @@ async fn delete_one_thread(
         gateway.with(|core| {
             let mut view = core.view();
             for device in queued_devices {
-                crate::workflows::artifacts::deletes_there(&mut view, device);
+                crate::workflows::artifacts::reconcile_device(&mut view, device);
             }
         });
     }
@@ -255,7 +255,7 @@ async fn delete_many_threads(
         });
         for (thread, affected) in planned_moves {
             for summary in affected {
-                if let Err(err) = artifacts::move_for_delete(
+                if let Err(err) = artifacts::move_with_archived(
                     &gateway,
                     &caller,
                     summary.id,
@@ -413,7 +413,7 @@ async fn delete_many_threads(
         gateway.with(|core| {
             let mut view = core.view();
             for dev in queued_devices {
-                crate::workflows::artifacts::deletes_there(&mut view, dev);
+                crate::workflows::artifacts::reconcile_device(&mut view, dev);
             }
         });
     }
@@ -510,7 +510,7 @@ pub fn delete_with_before(
         threads::deletes_there(&mut view, device);
     }
     for device in artifact_devices {
-        crate::workflows::artifacts::deletes_there(&mut view, device);
+        crate::workflows::artifacts::reconcile_device(&mut view, device);
     }
     Ok(())
 }

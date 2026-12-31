@@ -965,9 +965,32 @@ pub fn load_affected_in_tx(
     Ok(out)
 }
 
-pub fn rehome_for_thread(step: &mut Step, from_thread: ThreadId, to_root: ThreadId) -> Result<()> {
+pub fn owners_to_correct(index: &Index, device: DeviceId) -> Vec<(ArtifactId, ThreadId, u64)> {
+    let Some(info) = index.workers.get(&device) else {
+        return Vec::new();
+    };
+    let reported = info.artifacts.summaries.iter();
+    reported
+        .filter_map(|(artifact, reported)| {
+            let indexed = index.artifacts.get(artifact)?;
+            let generation = indexed.ownership_generation;
+            let is_outdated = indexed.owner_device == Some(device)
+                && reported.ownership_generation == generation
+                && reported.owner != indexed.owner
+                && owner_device_for_thread(index, indexed.owner) == Some(device);
+            is_outdated.then_some((*artifact, indexed.owner, generation))
+        })
+        .collect()
+}
+
+pub fn rehome_for_thread(
+    step: &mut Step,
+    from_thread: ThreadId,
+    to_root: ThreadId,
+) -> Result<BTreeSet<DeviceId>> {
+    let mut devices = BTreeSet::new();
     if from_thread == to_root {
-        return Ok(());
+        return Ok(devices);
     }
     let mut query = step
         .tx()
@@ -986,7 +1009,8 @@ pub fn rehome_for_thread(step: &mut Step, from_thread: ThreadId, to_root: Thread
         .get(&to_root)
         .is_some_and(|t| t.summary.is_sandboxed);
     for aid in ids {
-        let summary = load_summary(step.tx(), aid)?;
+        let (summary, device) = load_summary_with_device(step.tx(), aid)?;
+        devices.insert(device);
         step.tx()
             .execute(
                 "UPDATE artifacts
@@ -1019,7 +1043,7 @@ pub fn rehome_for_thread(step: &mut Step, from_thread: ThreadId, to_root: Thread
             );
         });
     }
-    Ok(())
+    Ok(devices)
 }
 
 pub fn delete_for_thread(step: &mut Step, thread: ThreadId) -> Result<BTreeSet<DeviceId>> {

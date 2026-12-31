@@ -124,7 +124,7 @@ async fn delete_space_inner(
             Ok(pre_affected)
         })?;
         for summary in to_move {
-            artifacts::move_for_delete(
+            artifacts::move_with_archived(
                 &gateway,
                 &caller,
                 summary.id,
@@ -270,7 +270,7 @@ async fn delete_space_inner(
         let mut view = core.view();
         deletes_there(&mut view, owner);
         for dev in artifact_devices {
-            crate::workflows::artifacts::deletes_there(&mut view, dev);
+            crate::workflows::artifacts::reconcile_device(&mut view, dev);
         }
         Ok(())
     })
@@ -299,7 +299,7 @@ fn is_deleted(core: &mut Core, owner: DeviceId, space: SpaceId) -> Result<()> {
             },
         )?;
     for device in artifact_devices {
-        crate::workflows::artifacts::deletes_there(&mut core.view(), device);
+        crate::workflows::artifacts::reconcile_device(&mut core.view(), device);
     }
     Ok(())
 }

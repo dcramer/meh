@@ -240,7 +240,7 @@ pub fn is_gone(core: &mut Core, worker: DeviceId, thread: ThreadId) -> Result<()
         went(&mut view, thread, &before);
     }
     for device in artifact_devices {
-        crate::workflows::artifacts::deletes_there(&mut view, device);
+        crate::workflows::artifacts::reconcile_device(&mut view, device);
     }
     Ok(())
 }
@@ -255,7 +255,7 @@ fn isnt_there_now(core: &mut Core, worker: DeviceId, thread: ThreadId) -> Result
         Ok((left, artifact_devices))
     })?;
     for device in artifact_devices {
-        crate::workflows::artifacts::deletes_there(&mut core.view(), device);
+        crate::workflows::artifacts::reconcile_device(&mut core.view(), device);
     }
     let Some(Left { before, now, .. }) = left else {
         return Ok(());

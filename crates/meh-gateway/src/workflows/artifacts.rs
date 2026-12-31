@@ -6,7 +6,7 @@ use crate::{
     components::{artifacts, threads},
     now_ms,
     shared::{
-        access::Caller,
+        access::{Caller, RequestedBy},
         api::{Reached, Routes},
     },
     workflows::threads::sending,
@@ -52,13 +52,13 @@ pub(crate) async fn delete_http(gateway: Gateway, _: Caller, asked: DeleteArtifa
         })
     })?;
     if let Some(owner) = owner_device {
-        gateway.with(|core| deletes_there(&mut core.view(), owner));
+        gateway.with(|core| reconcile_device(&mut core.view(), owner));
     }
     Ok(())
 }
 
-pub fn deletes_there(view: &mut View, owner: DeviceId) {
-    threads::schedule_device_job_after_hello(view, JobKind::ArtifactDeletions, owner, deletes);
+pub fn reconcile_device(view: &mut View, owner: DeviceId) {
+    threads::schedule_device_job_after_hello(view, JobKind::ArtifactDeletions, owner, reconcile);
 }
 
 fn is_deleted(core: &mut Core, owner: DeviceId, artifact: ArtifactId) -> Result<()> {
@@ -72,7 +72,7 @@ fn is_deleted(core: &mut Core, owner: DeviceId, artifact: ArtifactId) -> Result<
     )
 }
 
-async fn deletes(gateway: Gateway, owner: DeviceId) -> Did {
+async fn reconcile(gateway: Gateway, owner: DeviceId) -> Did {
     let due = gateway.with(|core| core.view().read(|db| artifacts::deletions_on(db, owner)))?;
     let mut last_error = None;
     for artifact in due {
@@ -104,6 +104,15 @@ async fn deletes(gateway: Gateway, owner: DeviceId) -> Did {
             Reached::Answered(Ok(_)) => gateway.with(|core| is_deleted(core, owner, artifact))?,
             Reached::Answered(Err(error)) => last_error = Some(error),
         }
+    }
+    let outdated = gateway.with(|core| artifacts::owners_to_correct(core.view().index(), owner));
+    for (artifact, thread, generation) in outdated {
+        if !gateway.with(|core| core.view().has_said_hello(owner)) {
+            return Ok(Next::Never);
+        }
+        let by = RequestedBy(None);
+        let moved = artifacts::move_with_archived(&gateway, by, artifact, thread, generation);
+        last_error = moved.await.err().or(last_error);
     }
     last_error.map_or(Ok(Next::Never), |error: GatewayError| Err(error.into()))
 }

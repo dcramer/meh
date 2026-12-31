@@ -120,7 +120,7 @@ fn is_forgotten(step: &mut Step, thread: ThreadId) -> Result<BTreeSet<DeviceId>>
             && (meh_link::api::artifacts::space_for_owner(step.index(), root).is_some()
                 || step.index().threads.contains_key(&root));
         if root_survives {
-            artifacts::rehome_for_thread(step, thread, root)?;
+            artifact_devices = artifacts::rehome_for_thread(step, thread, root)?;
         } else {
             artifact_devices = artifacts::delete_for_thread(step, thread)?;
         }
@@ -138,7 +138,7 @@ fn catches_up(view: &mut View, device: DeviceId) {
     read_state::hears_what_it_missed(view, device);
     delivering::delivers_there(view, device);
     spaces::deletes_there(view, device);
-    super::artifacts::deletes_there(view, device);
+    super::artifacts::reconcile_device(view, device);
     permissions::delivers_there(view, device);
     super::automations::worker_online(view);
 }
