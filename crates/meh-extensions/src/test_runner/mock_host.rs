@@ -140,6 +140,7 @@ impl MockArtifact {
             id: self.id.unwrap_or_else(|| ArtifactId::made_at(1)),
             kind: ArtifactKind::Widget,
             owner: meh_proto::id::ThreadId::made_at(1),
+            owner_device: None,
             ownership_generation: 0,
             name: self
                 .name

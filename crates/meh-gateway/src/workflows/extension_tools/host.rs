@@ -1,24 +1,23 @@
 use crate::{
-    Gateway, Keep, Result, While,
+    Gateway, Keep, While,
     components::artifacts,
     shared::{
-        account,
         permissions::{
             Approval, delete_tool_receipt, host_supports_idempotency, record_host_idempotent,
             save_tool_receipt_may_have_worked, save_tool_receipt_started,
         },
         sign_ins,
     },
+    workflows::artifacts::snapshot::{
+        ArtifactMetadataView, PinnedArtifactSnapshot, answer_snapshot_read, load_pinned_snapshot,
+    },
 };
-use meh_artifact_bundle::{
-    BundleOptions, BundleTarget, MAX_GZIPPED_BUNDLE_BYTES, bundle_standalone, gzip_bytes,
-};
+use meh_artifact_bundle::{MAX_GZIPPED_BUNDLE_BYTES, gzip_bytes};
 use meh_extensions::{Ask, HttpAsk, OfArtifact};
 use meh_link::address::{self, LARGEST_ANSWER, is_usual};
 use meh_proto::{
-    artifact::{ArtifactSummary, ArtifactVersion, validate_rel_path},
     extension::fits,
-    id::{ArtifactId, PermissionId},
+    id::{ArtifactId, DeviceId, PermissionId},
 };
 use reqwest::{
     Method, StatusCode,
@@ -31,137 +30,18 @@ use tokio::time::timeout;
 use super::action::ExtensionToolAction;
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
-const MAX_ARTIFACT_READ_BYTES: usize = 256 * 1024;
-const MAX_BUNDLES_PER_CALL: usize = 4;
 const ALLOWED_HEADERS: [&str; 4] = ["authorization", "content-type", "accept", "idempotency-key"];
 pub const OFFICIAL_PUBLIC_ARTIFACTS_HOST: &str = "mehusercontent.com";
 
 type Said<T> = std::result::Result<T, String>;
 
-#[derive(Clone, Debug)]
-pub struct ArtifactSnapshot {
-    pub summary: ArtifactSummary,
-    pub version: ArtifactVersion,
-    pub files: BTreeMap<String, Vec<u8>>,
-    pub state: Value,
-    pub saved: Option<Value>,
-}
-
-pub fn load_live_snapshot(
-    gateway: &Gateway,
-    artifact: ArtifactId,
-    extension_id: &str,
-) -> Result<ArtifactSnapshot> {
-    let blobs = gateway.with(|core| core.view().mine::<artifacts::State>().blobs().clone());
-    let _gc = blobs.hold_gc();
-    let (summary, version, state, saved) = gateway.with(|core| {
-        core.view().read(|db| {
-            Ok((|| -> Result<_> {
-                let summary = artifacts::load_summary(db, artifact)?;
-                let version = artifacts::load_version(db, artifact, summary.latest_version)?;
-                let (_, _, state) = artifacts::load_state(db, artifact)?;
-                let saved = artifacts::load_extension_note(db, artifact, extension_id)?;
-                Ok((summary, version, state, saved))
-            })())
-        })?
-    })?;
-    let mut files = BTreeMap::new();
-    for (path, meta) in &version.files {
-        let raw = blobs
-            .get(&meta.hash)?
-            .ok_or_else(|| account::refused(format!("blob missing for {path}")))?;
-        files.insert(path.clone(), raw);
-    }
-    Ok(ArtifactSnapshot {
-        summary,
-        version,
-        files,
-        state,
-        saved,
-    })
-}
-
-fn answer_snapshot_read(
-    snapshot: &ArtifactSnapshot,
-    bundles: &Mutex<BTreeMap<String, Vec<u8>>>,
-    ask: OfArtifact,
-) -> Said<Value> {
-    match ask {
-        OfArtifact::ArtifactFiles => {
-            let listed: Vec<_> = snapshot
-                .version
-                .files
-                .iter()
-                .map(|(path, meta)| {
-                    json!({
-                        "path": path,
-                        "mime": meta.mime,
-                        "bytes": meta.bytes,
-                    })
-                })
-                .collect();
-            Ok(json!(listed))
-        }
-        OfArtifact::ArtifactRead { path } => {
-            let clean = validate_rel_path(&path)?;
-            let meta = snapshot
-                .version
-                .files
-                .get(&clean)
-                .ok_or_else(|| format!("{clean} isn't there"))?;
-            if meta.bytes as usize > MAX_ARTIFACT_READ_BYTES {
-                return Ok(json!({ "too_big": true }));
-            }
-            let raw = snapshot
-                .files
-                .get(&clean)
-                .ok_or_else(|| format!("{clean} isn't there"))?;
-            match String::from_utf8(raw.clone()) {
-                Ok(text) => Ok(json!({ "text": text })),
-                Err(_) => Ok(json!({ "not_text": true })),
-            }
-        }
-        OfArtifact::ArtifactState => Ok(snapshot.state.clone()),
-        OfArtifact::ArtifactBundle { include_state } => {
-            if bundles.lock().unwrap().len() >= MAX_BUNDLES_PER_CALL {
-                return Err(format!(
-                    "a tool can bundle at most {MAX_BUNDLES_PER_CALL} artifacts per call"
-                ));
-            }
-            let bundled = bundle_standalone(&BundleOptions {
-                summary: &snapshot.summary,
-                files: &snapshot.files,
-                include_state: include_state.then_some(&snapshot.state),
-                target: BundleTarget::Public,
-            })?;
-            let mut cache = bundles.lock().unwrap();
-            if cache.len() >= MAX_BUNDLES_PER_CALL {
-                return Err(format!(
-                    "a tool can bundle at most {MAX_BUNDLES_PER_CALL} artifacts per call"
-                ));
-            }
-            let handle = format!("bundle-{}", cache.len() + 1);
-            cache.insert(handle.clone(), bundled.html.into_bytes());
-            Ok(json!({
-                "handle": handle,
-                "bytes": bundled.bytes,
-                "sha256": bundled.sha256,
-                "warnings": bundled.warnings,
-            }))
-        }
-        OfArtifact::ArtifactSave { .. } => {
-            Err("this call is read-only and can't save artifact data".to_owned())
-        }
-    }
-}
-
 pub struct ReadOnlyToolHost {
-    snapshot: Option<ArtifactSnapshot>,
+    snapshot: Option<PinnedArtifactSnapshot>,
     bundles: Mutex<BTreeMap<String, Vec<u8>>>,
 }
 
 impl ReadOnlyToolHost {
-    pub fn new(snapshot: Option<ArtifactSnapshot>) -> Self {
+    pub fn new(snapshot: Option<PinnedArtifactSnapshot>) -> Self {
         Self {
             snapshot,
             bundles: Mutex::default(),
@@ -187,9 +67,11 @@ impl ReadOnlyToolHost {
 
 pub struct AutoToolHost {
     gateway: Gateway,
+    caller_worker: DeviceId,
     extension_id: String,
     hosts: Vec<String>,
-    snapshot: Option<ArtifactSnapshot>,
+    metadata: Option<ArtifactMetadataView>,
+    lazy_snapshot: tokio::sync::OnceCell<PinnedArtifactSnapshot>,
     is_sandboxed: bool,
     bundles: Mutex<BTreeMap<String, Vec<u8>>>,
 }
@@ -197,16 +79,19 @@ pub struct AutoToolHost {
 impl AutoToolHost {
     pub fn new(
         gateway: Gateway,
+        caller_worker: DeviceId,
         extension_id: String,
         hosts: Vec<String>,
-        snapshot: Option<ArtifactSnapshot>,
+        metadata: Option<ArtifactMetadataView>,
         is_sandboxed: bool,
     ) -> Self {
         Self {
             gateway,
+            caller_worker,
             extension_id,
             hosts,
-            snapshot,
+            metadata,
+            lazy_snapshot: tokio::sync::OnceCell::new(),
             is_sandboxed,
             bundles: Mutex::default(),
         }
@@ -220,7 +105,7 @@ impl AutoToolHost {
                         "sandboxed threads and artifacts can't save external state".to_owned()
                     );
                 }
-                let Some(snapshot) = &self.snapshot else {
+                let Some(meta) = &self.metadata else {
                     return Err("this tool has no target artifact".to_owned());
                 };
                 let next = (!keep.is_null()).then_some(keep);
@@ -231,7 +116,7 @@ impl AutoToolHost {
                         "that's more than an extension can keep about an artifact".to_owned()
                     );
                 }
-                let artifact_id = snapshot.summary.id;
+                let artifact_id = meta.summary.id;
                 let extension_id = self.extension_id.clone();
                 self.gateway
                     .with(|core| {
@@ -248,9 +133,25 @@ impl AutoToolHost {
                 Ok(Value::Null)
             }
             Ask::Artifact(of) => {
-                let Some(snapshot) = &self.snapshot else {
+                let Some(meta) = &self.metadata else {
                     return Err("this tool has no target artifact".to_owned());
                 };
+                let snapshot = self
+                    .lazy_snapshot
+                    .get_or_try_init(|| async {
+                        load_pinned_snapshot(
+                            &self.gateway,
+                            self.caller_worker,
+                            meta.summary.id,
+                            Some(meta.summary.latest_version),
+                            Some(meta.summary.ownership_generation),
+                            true,
+                            &self.extension_id,
+                        )
+                        .await
+                        .map_err(|err| err.to_string())
+                    })
+                    .await?;
                 answer_snapshot_read(snapshot, &self.bundles, of)
             }
             Ask::Http(http_ask) => {
@@ -284,7 +185,7 @@ pub struct ApprovedToolHost {
     gateway: Gateway,
     approval: Approval<ExtensionToolAction>,
     hosts: Vec<String>,
-    snapshot: Option<ArtifactSnapshot>,
+    snapshot: Option<PinnedArtifactSnapshot>,
     bundles: Mutex<BTreeMap<String, Vec<u8>>>,
     state: Mutex<ApprovedState>,
 }
@@ -294,7 +195,7 @@ impl ApprovedToolHost {
         gateway: Gateway,
         approval: Approval<ExtensionToolAction>,
         hosts: Vec<String>,
-        snapshot: Option<ArtifactSnapshot>,
+        snapshot: Option<PinnedArtifactSnapshot>,
     ) -> Self {
         Self {
             gateway,

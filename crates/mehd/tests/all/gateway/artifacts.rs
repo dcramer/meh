@@ -94,6 +94,17 @@ async fn meh_artifacts_mcp_server_creates_edits_reads_mutates_and_manages_end_to
     let id = created_json["id"].as_str().unwrap().to_owned();
     assert_eq!(created_json["latest_version"], 1);
     assert_eq!(created_json["state_rev"], 0);
+    let editable_path = std::path::PathBuf::from(
+        created_json["path"]
+            .as_str()
+            .expect("local unsandboxed artifact_create must return editable folder path"),
+    );
+    assert!(editable_path.join("index.html").is_file());
+    assert!(!editable_path.join(".meh").exists());
+    assert!(
+        editable_path.to_string_lossy().contains("thread-artifacts"),
+        "expected thread-artifacts path, got {editable_path:?}"
+    );
 
     let dup = call(
         "artifact_create",

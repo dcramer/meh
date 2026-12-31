@@ -357,6 +357,7 @@ impl Actor {
                 let spaces_changed = matches!(news, News::Space { .. });
                 let is_back = matches!(news, News::All { .. });
                 self.board.hears(news);
+                self.refresh_offline_artifact_if_online();
                 let sign_in = self.sign_ins.follow(&self.board.index);
                 self.tell_each(sign_in);
                 let provider_sign_in = self.sign_ins.follow_provider(&self.board.index);

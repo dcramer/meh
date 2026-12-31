@@ -1,6 +1,4 @@
-use super::host::{
-    ApprovedToolHost, ArtifactSnapshot, OFFICIAL_PUBLIC_ARTIFACTS_HOST, host_is_idempotent,
-};
+use super::host::{ApprovedToolHost, OFFICIAL_PUBLIC_ARTIFACTS_HOST, host_is_idempotent};
 use crate::{
     Keep, Result, Step, View,
     components::{artifacts, extensions, permissions::is_subthread},
@@ -10,6 +8,7 @@ use crate::{
         load_tool_receipt, save_tool_receipt_done, save_tool_receipt_may_have_worked,
     },
     workflows::{
+        artifacts::snapshot::{SnapshotIdentity, load_pinned_snapshot},
         for_agents::may_access_existing_artifact,
         views::render::{in_turn, turns},
     },
@@ -29,7 +28,7 @@ use meh_proto::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 
 const MAX_QUOTED_NAME: usize = 72;
 const MAX_HINT_TITLE: usize = 140;
@@ -42,11 +41,23 @@ const MAX_HINT_FACTS: usize = 6;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtifactPin {
     pub artifact_id: ArtifactId,
+    #[serde(default)]
+    pub ownership_generation: u64,
     pub pinned_version: u64,
+    #[serde(default)]
+    pub manifest_hash: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_state_rev: Option<u64>,
     #[serde(default)]
     pub include_state: bool,
     #[serde(default)]
     pub had_active_note: bool,
+    #[serde(default)]
+    pub file_count: usize,
+    #[serde(default)]
+    pub total_bytes: u64,
+    #[serde(default)]
+    pub state_bytes: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -344,26 +355,14 @@ impl GuardedAction for ExtensionToolAction {
                     "this thread can no longer access that artifact".to_owned(),
                 )));
             }
-            let Some((summary, version, live_state_rev, live_state_bytes, saved_note)) = view
-                .read(|db| {
-                    let Ok(summary) = artifacts::load_summary(db, pin.artifact_id) else {
-                        return Ok(None);
-                    };
-                    let Ok(version) =
-                        artifacts::load_version(db, pin.artifact_id, summary.latest_version)
-                    else {
-                        return Ok(None);
-                    };
-                    let Ok((rev, _, state_val)) = artifacts::load_state(db, pin.artifact_id) else {
-                        return Ok(None);
-                    };
-                    let state_bytes = serde_json::to_vec(&state_val)
-                        .map(|v| v.len() as u64)
-                        .unwrap_or(0);
-                    let saved =
-                        artifacts::load_extension_note(db, pin.artifact_id, ext_id).unwrap_or(None);
-                    Ok(Some((summary, version, rev, state_bytes, saved)))
-                })?
+            let Some((summary, saved_note)) = view.read(|db| {
+                let Ok(summary) = artifacts::load_summary(db, pin.artifact_id) else {
+                    return Ok(None);
+                };
+                let saved =
+                    artifacts::load_extension_note(db, pin.artifact_id, ext_id).unwrap_or(None);
+                Ok(Some((summary, saved)))
+            })?
             else {
                 return Ok(Err(Moot::Gone("that artifact no longer exists".to_owned())));
             };
@@ -376,6 +375,11 @@ impl GuardedAction for ExtensionToolAction {
                     "sandboxed artifacts can't be published or shared externally".to_owned(),
                 )));
             }
+            if summary.ownership_generation != pin.ownership_generation {
+                return Ok(Err(Moot::Gone(
+                    "artifact was moved since permission was requested".to_owned(),
+                )));
+            }
             if summary.latest_version != pin.pinned_version {
                 return Ok(Err(Moot::Gone(format!(
                     "artifact changed to v{} (was v{})",
@@ -383,20 +387,26 @@ impl GuardedAction for ExtensionToolAction {
                 ))));
             }
 
+            let live_state_rev = summary.state_rev;
+            let live_state_bytes = if pin.pinned_state_rev == Some(live_state_rev) {
+                Some(pin.state_bytes)
+            } else {
+                None
+            };
             let active_link = active_saved_link(saved_note.as_ref(), primary_host.as_deref(), now);
             let has_active_link = active_link.is_some();
             let note_flipped = pin.had_active_note && !has_active_link;
 
             let quoted_name = quote_one_line_capped(&summary.name, MAX_QUOTED_NAME);
             let plain_name = sanitize_cap(&summary.name, MAX_QUOTED_NAME);
-            let file_count = version.files.len();
-            let total_bytes: u64 = version.files.values().map(|m| m.bytes).sum();
+            let file_count = pin.file_count;
+            let total_bytes = pin.total_bytes;
             let total_size = format_bytes(total_bytes);
             let files_word = if file_count == 1 { "file" } else { "files" };
-            let state_kb = if live_state_bytes == 0 {
-                "0 B".to_owned()
-            } else {
-                format_bytes(live_state_bytes)
+            let state_kb = match live_state_bytes {
+                Some(0) => "0 B".to_owned(),
+                Some(bytes) => format_bytes(bytes),
+                None => "live state".to_owned(),
             };
             let scope_word = scope_label(view.index(), summary.owner);
             let host_display = primary_host.as_deref().unwrap_or("configured host");
@@ -681,7 +691,9 @@ impl GuardedAction for ExtensionToolAction {
                 "mark": self.extension_mark,
                 "host": primary_host,
                 "artifact": pin.artifact_id,
+                "ownership_generation": pin.ownership_generation,
                 "version": summary.latest_version,
+                "manifest_hash": pin.manifest_hash,
                 "state_rev": pin.include_state.then_some(live_state_rev),
                 "existing_token": active_link.as_ref().map(|(tok, _, _)| tok),
                 "include_state": pin.include_state,
@@ -898,69 +910,53 @@ impl GuardedAction for ExtensionToolAction {
             }
         }
 
-        let (package, hosts, snapshot) = {
-            let gateway_for_snap = gateway.clone();
-            let approval_for_snap = approval.clone();
-            let action_for_snap = action.clone();
-            meh_telemetry::blocking(move || -> Result<_> {
-                let blobs = gateway_for_snap
-                    .with(|core| core.view().mine::<artifacts::State>().blobs().clone());
-                let _gc = blobs.hold_gc();
-                let snap_look = Look::new(gateway_for_snap.clone());
-                let loaded = snap_look.as_approved(&approval_for_snap, |view| -> Result<_> {
-                    let ext_id = action_for_snap.extension.as_str();
-                    let package = extensions::package(view, ext_id)
-                        .ok_or_else(|| RpcError::from("that extension is no longer installed"))?;
-                    let hosts = view
-                        .index()
-                        .state
-                        .extensions
-                        .get(ext_id)
-                        .map(|kept| kept.hosts())
-                        .unwrap_or_default();
-                    let art_meta = match &action_for_snap.target_artifact {
-                        Some(pin) => view.read(|db| {
-                            Ok((|| -> Result<_> {
-                                let summary = artifacts::load_summary(db, pin.artifact_id)?;
-                                let version = artifacts::load_version(
-                                    db,
-                                    pin.artifact_id,
-                                    pin.pinned_version,
-                                )?;
-                                let (_, _, state) = artifacts::load_state(db, pin.artifact_id)?;
-                                let saved =
-                                    artifacts::load_extension_note(db, pin.artifact_id, ext_id)?;
-                                Ok(Some((summary, version, state, saved)))
-                            })())
-                        })??,
-                        None => None,
-                    };
-                    Ok((package, hosts, art_meta))
-                })??;
-                let (package, hosts, art_meta) = loaded;
-                let snapshot = match art_meta {
-                    Some((summary, version, state, saved)) => {
-                        let mut files = BTreeMap::new();
-                        for (path, meta) in &version.files {
-                            let raw = blobs.get(&meta.hash)?.ok_or_else(|| {
-                                RpcError::from(format!("blob missing for {path}"))
-                            })?;
-                            files.insert(path.clone(), raw);
-                        }
-                        Some(ArtifactSnapshot {
-                            summary,
-                            version,
-                            files,
-                            state,
-                            saved,
-                        })
-                    }
-                    None => None,
+        let (package, hosts, approved_state_rev) =
+            look.as_approved(approval, |view| -> Result<_> {
+                let ext_id = action.extension.as_str();
+                let package = extensions::package(view, ext_id)
+                    .ok_or_else(|| RpcError::from("that extension is no longer installed"))?;
+                let hosts = view
+                    .index()
+                    .state
+                    .extensions
+                    .get(ext_id)
+                    .map(|kept| kept.hosts())
+                    .unwrap_or_default();
+                let approved_state_rev = match &action.target_artifact {
+                    Some(pin) if pin.include_state => view
+                        .read(|db| Ok(artifacts::load_summary(db, pin.artifact_id).ok()))?
+                        .map(|s| s.state_rev),
+                    _ => None,
                 };
-                Ok((package, hosts, snapshot))
-            })
-            .await
-            .map_err(|err| RpcError::from(err.to_string()))??
+                Ok((package, hosts, approved_state_rev))
+            })??;
+
+        let snapshot = match &action.target_artifact {
+            Some(pin) => {
+                let snap = load_pinned_snapshot(
+                    &gateway,
+                    approval.by(),
+                    pin.artifact_id,
+                    Some(pin.pinned_version),
+                    Some(pin.ownership_generation),
+                    pin.include_state,
+                    action.extension.as_str(),
+                )
+                .await?;
+                let expected = SnapshotIdentity {
+                    artifact_id: pin.artifact_id,
+                    ownership_generation: pin.ownership_generation,
+                    version: pin.pinned_version,
+                    manifest_hash: pin.manifest_hash.clone(),
+                    state_rev: pin
+                        .include_state
+                        .then_some(approved_state_rev.or(pin.pinned_state_rev))
+                        .flatten(),
+                };
+                snap.verify_identity(&expected)?;
+                Some(snap)
+            }
+            None => None,
         };
 
         let artifact_arg = snapshot.as_ref().map(|snap| Artifact {

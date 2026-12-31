@@ -126,6 +126,9 @@ pub(crate) async fn execute(
         "summary".to_owned(),
         serde_json::to_value(&reply.summary).map_err(|e| e.to_string())?,
     );
+    if let Some(path) = host.editable_folder_path(reply.summary.id) {
+        out.insert("path".to_owned(), Value::String(path));
+    }
     out.insert(
         "version".to_owned(),
         serde_json::to_value(&reply.version).map_err(|e| e.to_string())?,

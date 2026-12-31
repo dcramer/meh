@@ -113,10 +113,7 @@ impl Stores {
             answers,
             queue: Queue::open(queue::file(home)),
             local: LocalStore::open(&home.join("cache")),
-            artifacts: ArtifactStore::on_disk(
-                home.join("cache").join("artifacts"),
-                home.join("artifacts"),
-            ),
+            artifacts: ArtifactStore::on_disk(home.join("artifacts"), home.join("artifacts")),
         })
     }
 
@@ -1124,6 +1121,7 @@ impl ClientState {
         (self.outbox, self.answers, self.queue) = (stores.outbox, stores.answers, stores.queue);
         self.drafts = stores.drafts;
         (self.local, self.keeps_index_soon) = (stores.local, false);
+        self.artifacts = stores.artifacts;
         let wakes_outbox = self.happens.clone();
         self.outbox.set_wake(Box::new(move || {
             let _ = wakes_outbox.send(Happened(What::OutboxSaved));

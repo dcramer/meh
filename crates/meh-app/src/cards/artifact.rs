@@ -14,7 +14,10 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
     artifact_host::{ArtifactAction, ArtifactRequestRef, ArtifactViewInput},
     artifact_queries::{context_from_index, query_topic_default, run_query},
-    artifact_store::{ApplyEventResult, format_diagnostics_prompt},
+    artifact_store::{
+        ApplyEventResult, extract_offline_device_name, format_diagnostics_prompt,
+        offline_cached_label, offline_unavailable_label, owner_offline_device,
+    },
     formatting,
     link::{ArtifactInspectState, new_artifact_frame_id},
     now_ms,
@@ -79,6 +82,7 @@ struct ArtifactCardView {
     in_tab: bool,
     loading: bool,
     deleted: bool,
+    offline_device: Option<String>,
     error: Option<String>,
     error_details_open: bool,
     draining: bool,
@@ -172,7 +176,22 @@ impl ArtifactCardView {
                 if owner_changed {
                     this.clear_active_eval_for_reload("artifact moved", cx);
                 }
-                if this
+                let owner_offline = owner_offline_device(
+                    &this.hub.read(cx).index,
+                    &summary,
+                    this.hub.read(cx).board.is_up_to_date(),
+                );
+                let came_back_online = this.offline_device.is_some() && owner_offline.is_none();
+                let went_offline = this.offline_device.is_none() && owner_offline.is_some();
+                if came_back_online && !this.loading {
+                    this.offline_device = None;
+                    this.error = None;
+                    this.fetch(window, cx);
+                    this.start_follow(window, cx);
+                } else if went_offline {
+                    this.offline_device = owner_offline;
+                    cx.notify();
+                } else if this
                     .loaded_version
                     .is_some_and(|v| v != summary.latest_version)
                     && !this.loading
@@ -212,6 +231,7 @@ impl ArtifactCardView {
             in_tab: args.in_tab,
             loading: false,
             deleted: false,
+            offline_device: None,
             error: None,
             error_details_open: false,
             draining: false,
@@ -1049,13 +1069,29 @@ impl ArtifactCardView {
             return;
         };
         let gateway = link.paired().gateway;
+        let artifact = self.artifact;
+        let cached_version = self.hub.update(cx, |hub, _| {
+            let store = hub.board.artifacts_mut();
+            if store.has_cached_snapshot(gateway, artifact) {
+                store.entry(gateway, artifact).map(|e| e.confirmed_version)
+            } else {
+                None
+            }
+        });
+        if let Some(ver) = cached_version
+            && self.loaded_version.is_none()
+        {
+            self.loaded_version = Some(ver);
+            if self.is_shown {
+                self.sync_host_from_store(window, cx);
+            }
+        }
         let known_hashes = self
             .hub
             .read(cx)
             .board
             .artifacts()
             .known_hashes_for(gateway, self.artifact);
-        let artifact = self.artifact;
         self.fetch_seq = self.fetch_seq.wrapping_add(1);
         let req_seq = self.fetch_seq;
         self.loading = true;
@@ -1081,6 +1117,7 @@ impl ArtifactCardView {
                 match reply {
                     Ok(reply) => {
                         this.deleted = false;
+                        this.offline_device = None;
                         this.error = None;
                         let version_changed = this
                             .loaded_version
@@ -1109,19 +1146,53 @@ impl ArtifactCardView {
                             this.drain_mutations(cx);
                         }
                     }
-                    Err(err) => {
-                        if matches!(
-                            err,
-                            meh_link::client::ClientError::Refused {
-                                code: meh_link::api::ErrorCode::Gone,
-                                ..
-                            }
-                        ) {
+                    Err(err) => match err {
+                        meh_link::client::ClientError::Refused {
+                            code: meh_link::api::ErrorCode::Gone,
+                            ..
+                        } => {
+                            this.offline_device = None;
                             this.deleted = true;
-                        } else {
-                            this.error = Some(err.to_string());
                         }
-                    }
+                        meh_link::client::ClientError::Refused {
+                            code: meh_link::api::ErrorCode::Offline,
+                            ref message,
+                            ..
+                        } => {
+                            let device_name = {
+                                let hub = this.hub.read(cx);
+                                let summary = hub.index.artifacts.get(&artifact);
+                                extract_offline_device_name(&hub.index, summary, message)
+                            };
+                            this.offline_device = Some(device_name.clone());
+                            let has_snapshot = this.hub.update(cx, |hub, _| {
+                                hub.board
+                                    .artifacts_mut()
+                                    .has_cached_snapshot(gateway, artifact)
+                            });
+                            if has_snapshot {
+                                if this.loaded_version.is_none() {
+                                    this.loaded_version = this
+                                        .hub
+                                        .read(cx)
+                                        .board
+                                        .artifacts()
+                                        .entry(gateway, artifact)
+                                        .map(|e| e.confirmed_version);
+                                }
+                                this.error = None;
+                                if this.is_shown {
+                                    this.sync_host_from_store(window, cx);
+                                }
+                            } else {
+                                this.error = Some(offline_unavailable_label(&device_name));
+                            }
+                        }
+                        other => {
+                            this.offline_device = None;
+                            this.error = Some(other.to_string());
+                        }
+                    },
                 }
                 cx.notify();
             });
@@ -1543,6 +1614,15 @@ impl ArtifactCardView {
             } => {
                 if self.preview.is_some() {
                     Self::reply_err(&frame, req, "Previewing an older version (read-only)", cx);
+                    return;
+                }
+                if let Some(device) = &self.offline_device {
+                    Self::reply_err(
+                        &frame,
+                        req,
+                        &format!("{device} is offline — cached snapshot is read-only"),
+                        cx,
+                    );
                     return;
                 }
                 if artifact != self.artifact {
@@ -2723,9 +2803,38 @@ impl ArtifactCardView {
     fn render_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let look = look(cx);
         let colours = look.its.colours;
+        let mut banners: Vec<AnyElement> = Vec::new();
+        if let Some(device) = &self.offline_device {
+            banners.push(
+                div()
+                    .w_full()
+                    .px(px(14.))
+                    .py(px(8.))
+                    .bg(rgb(colours.raise.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .text_size(ui::text::NOTE)
+                            .text_color(rgb(colours.quiet.0))
+                            .child(offline_cached_label(device)),
+                    )
+                    .child(
+                        ui::button("artifact-offline-retry", "Retry", Weight::Plain, cx)
+                            .compact()
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.fetch(window, cx);
+                                this.start_follow(window, cx);
+                            })),
+                    )
+                    .into_any_element(),
+            );
+        }
         let summary = self.summary(cx);
         if summary.as_ref().is_some_and(|s| s.archived_at_ms.is_some()) {
-            return Some(
+            banners.push(
                 div()
                     .w_full()
                     .px(px(14.))
@@ -2757,71 +2866,87 @@ impl ArtifactCardView {
                     .into_any_element(),
             );
         }
-        let gateway = self.gateway_id(cx)?;
-        let conflict = self
-            .hub
-            .read(cx)
-            .board
-            .artifacts()
-            .entry(gateway, self.artifact)
-            .and_then(|e| e.conflict())?;
-        let label = if conflict.schema_mismatch {
-            "Updated to a newer structure"
-        } else {
-            "Updated elsewhere"
-        };
-        Some(
-            div()
-                .w_full()
-                .px(px(14.))
-                .py(px(8.))
-                .bg(rgb(colours.raise.0))
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(10.))
-                .child(
-                    div()
-                        .text_size(ui::text::NOTE)
-                        .text_color(rgb(colours.text.0))
-                        .child(label),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .child(
-                            ui::button(
-                                "artifact-conflict-use-latest",
-                                "Use latest",
-                                Weight::Plain,
-                                cx,
-                            )
-                            .compact()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.resolve_use_latest(cx);
-                            })),
-                        )
-                        .when(!conflict.schema_mismatch, |row| {
-                            row.child(
+        if let Some(gateway) = self.gateway_id(cx)
+            && let Some(conflict) = self
+                .hub
+                .read(cx)
+                .board
+                .artifacts()
+                .entry(gateway, self.artifact)
+                .and_then(|e| e.conflict())
+        {
+            let label = if conflict.schema_mismatch {
+                "Updated to a newer structure"
+            } else {
+                "Updated elsewhere"
+            };
+            banners.push(
+                div()
+                    .w_full()
+                    .px(px(14.))
+                    .py(px(8.))
+                    .bg(rgb(colours.raise.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .text_size(ui::text::NOTE)
+                            .text_color(rgb(colours.text.0))
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(
                                 ui::button(
-                                    "artifact-conflict-retry-mine",
-                                    "Retry mine",
+                                    "artifact-conflict-use-latest",
+                                    "Use latest",
                                     Weight::Plain,
                                     cx,
                                 )
                                 .compact()
                                 .on_click(cx.listener(
                                     |this, _, _, cx| {
-                                        this.resolve_retry_mine(cx);
+                                        this.resolve_use_latest(cx);
                                     },
                                 )),
                             )
-                        }),
-                )
-                .into_any_element(),
-        )
+                            .when(!conflict.schema_mismatch, |row| {
+                                row.child(
+                                    ui::button(
+                                        "artifact-conflict-retry-mine",
+                                        "Retry mine",
+                                        Weight::Plain,
+                                        cx,
+                                    )
+                                    .compact()
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| {
+                                            this.resolve_retry_mine(cx);
+                                        },
+                                    )),
+                                )
+                            }),
+                    )
+                    .into_any_element(),
+            );
+        }
+        if banners.is_empty() {
+            None
+        } else {
+            Some(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .children(banners)
+                    .into_any_element(),
+            )
+        }
     }
 
     fn render_body(&mut self, ctx: &RenderCardCtx<'_>, cx: &mut Context<Self>) -> AnyElement {
@@ -2916,6 +3041,7 @@ impl ArtifactCardView {
                                     this.error = None;
                                     this.view.update(cx, |v, cx| v.reload(cx));
                                     this.fetch(window, cx);
+                                    this.start_follow(window, cx);
                                 })),
                         ),
                 )

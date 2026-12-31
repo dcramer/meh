@@ -21,33 +21,33 @@ inside one repository and will be archived when its pull request merges, a regul
 
 ## Where everything lives
 
-A Space splits its state between your [gateway](/docs/gateway/) and its owner device. Shared identity, cached context, and
-[artifacts](/docs/artifacts/) live on the gateway so your apps and remote subthreads can reach them at any time,
-while the live folder and conversation stay on one machine so there are never two copies of working memory to merge.
+A Space splits its state between your [gateway](/docs/gateway/) and its owner device. Shared identity, cached context, and thin
+[artifact](/docs/artifacts/) metadata live on the gateway so your apps and remote subthreads can see them at any time,
+while the live folder, conversation, and artifact files/state stay on the owner device so there are never two copies to merge.
 
 <Sky
   zones={[
-    { name: "Gateway device", has: ["gateway", "artifacts"] },
-    { name: "Owner device", has: ["mehd", "agent", "folder"] },
+    { name: "Gateway device", has: ["gateway"] },
+    { name: "Owner device", has: ["mehd", "agent", "folder", "artifacts"] },
   ]}
   bodies={{
-    apps: { is: "star", at: [0, 0], name: "Apps", text: "Desktop and phone" },
+    apps: { is: "star", at: [0, 0], name: "Apps", text: "Desktop and phone (offline snapshot cache)" },
     subthreads: { is: "moon", at: [0, 1], name: "Subthreads", text: "Any worker, via MCP" },
-    gateway: { is: "sun", at: [1, 0], name: "Gateway", text: "Settings, brief, memory cache" },
-    artifacts: { is: "window", at: [1, 1], name: "Artifacts", text: "Interactive views and state" },
-    mehd: { is: "planet", at: [2, 0], name: "mehd", text: "Syncs AGENTS.md and snapshots" },
+    gateway: { is: "sun", at: [1, 0], name: "Gateway", text: "Settings, brief, memory cache, artifact index" },
+    mehd: { is: "planet", at: [2, 0], name: "mehd", text: "Syncs AGENTS.md, snapshots, artifacts" },
     agent: { is: "moon", at: [3, 0], name: "Space agent", text: "Coordinates and edits memory" },
     folder: { is: "log", at: [2, 1], name: "Space folder", text: "AGENTS.md, MEMORY.md, files/" },
+    artifacts: { is: "window", at: [3, 1], name: "Space artifacts", text: "artifacts/<id>/ and worker SQLite" },
   }}
   beams={[
     { from: "apps", to: "gateway", back: true },
     { from: "subthreads", to: "gateway", say: "Calls" },
-    { from: "gateway", to: "artifacts", say: "Stores" },
     { from: "gateway", to: "mehd", say: "Brief", back: "Cache" },
     { from: "mehd", to: "agent", say: "Runs" },
     { from: "mehd", to: "folder", say: "Files" },
+    { from: "mehd", to: "artifacts", say: "Stores" },
   ]}
-  caption="The gateway stores Space settings, the brief, cached MEMORY.md snapshots, and Space artifacts so apps and subthreads keep working when the owner device is offline. The Space agent and its folder stay on the owner device."
+  caption="The gateway stores Space settings, the brief, cached MEMORY.md snapshots, and a thin artifact metadata index. The Space agent, its folder, and its artifact files and state live on the owner device."
 />
 
 ### On the gateway
@@ -62,15 +62,18 @@ The gateway also keeps a cached **snapshot of `MEMORY.md`**, capped at 256 KB. A
 lets mobile apps, desktop apps, and subthreads on other workers read the Space's memory even when the owner device is asleep
 or offline.
 
-A Space's **[artifacts](/docs/artifacts/)** live on the gateway alongside its database, keeping their files, version history,
-and shared JSON state available across devices and workers even while the owner device is offline. Scheduled Space automations,
-which remain behind the **Automations** toggle under **Experimental** in Advanced settings, live on the gateway as well.
+For a Space's **[artifacts](/docs/artifacts/)**, the gateway stores only the thin metadata index (name, version, state revision,
+diagnostics, pins, and publication notes) and relays live reads, edits, and state mutations to the owner device. Scheduled Space
+automations, which remain behind the **Automations** toggle under **Experimental** in Advanced settings, live on the gateway as
+well.
 
 ### On the owner device
 
 Each Space has a plain folder at `~/.meh/spaces/<id>/` on its owner device, readable only by your OS user. It is not a Git
 repository, and meh's [janitor](/docs/janitor/) never removes or expires it. The Space's conversation log and command output
-stay in `threads.db` and `output.db` on the owner device like any other thread.
+stay in `threads.db` and `output.db` on the owner device like any other thread, and its artifacts' authoritative versions,
+checkpoints, and shared JSON state live in worker-private SQLite alongside editable bundle folders at
+`~/.meh/spaces/<id>/artifacts/<artifact_id>/`.
 
 **`AGENTS.md`** is generated read-only by `mehd` from the Space's coordinator instructions, name, linked projects, and Brief.
 For agents that read a different project instruction file, such as `CLAUDE.md`, `mehd` also writes a read-only shim that
@@ -93,15 +96,14 @@ Keeping the Space folder on one computer means there's no sync conflict to resol
 computer sleeps or disconnects.
 
 **What still works.** You can read the Space's Brief, read the last cached `MEMORY.md` snapshot along with its timestamp, browse
-cached conversation history, and open or interact with the Space's [artifacts](/docs/artifacts/) from desktop or mobile. You can
-also edit the Brief or Space settings on desktop; those save on the gateway right away, and `mehd` regenerates `AGENTS.md`
-before the next turn once the owner device returns. Any subthreads already running on other online workers keep going, still
-read the Brief and cached `MEMORY.md` snapshot through `meh_spaces`, and can still read and update Space artifacts through
-`meh_artifacts`.
+cached conversation history, and view previously opened [artifacts](/docs/artifacts/) read-only from your app's local offline
+snapshot cache. You can also edit the Brief or Space settings on desktop; those save on the gateway right away, and `mehd`
+regenerates `AGENTS.md` before the next turn once the owner device returns. Any subthreads already running on other online
+workers keep going and still read the Brief and cached `MEMORY.md` snapshot through `meh_spaces`.
 
 **What waits for the owner device.** Starting the Space's first turn or waking its coordinator requires the owner device
-online. Editing `MEMORY.md` from desktop and browsing or reading anything in `files/` also require a live connection to the
-owner device.
+online. Editing `MEMORY.md` from desktop, browsing or reading anything in `files/`, opening never-cached artifacts, and editing
+or mutating artifact state also require a live connection to the owner device.
 
 If someone deletes `~/.meh/spaces/<id>/` on disk or removes the owner device from the gateway, the Space becomes unavailable
 for new turns and live files. Its Brief and last cached memory snapshot remain readable until you delete the Space.
@@ -144,10 +146,11 @@ Use **`files/`** on the owner device for static writeups, reports, and reference
 **[artifacts](/docs/artifacts/)** through `meh_artifacts` for interactive views such as trackers, checklists, maps, or
 dashboards with shared JSON state. Any artifact created in the Space or in its subthreads belongs to the Space automatically.
 
-Because artifacts live on the gateway, the Space coordinator, every subthread beneath the Space on any worker, and Space
-automations can all read and update the same artifact, even while the owner device is offline. Non-archived artifacts appear in
-the Space's **Overview** panel and in a collapsible list right beneath the Space in the sidebar on desktop and mobile, up to
-five with a link to Overview for the rest, and you can pin any of them to the sidebar as a standalone view.
+Because the gateway proxies `meh_artifacts` to the owner device, the Space coordinator, every subthread beneath the Space on any
+worker, and Space automations can all read and update the same artifact while the owner device is online, and local agents on
+the owner device can edit the plain files in `~/.meh/spaces/<id>/artifacts/<artifact_id>/` directly. Non-archived artifacts
+appear in the Space's **Overview** panel and in a collapsible list right beneath the Space in the sidebar on desktop and mobile,
+up to five with a link to Overview for the rest, and you can pin any of them to the sidebar as a standalone view.
 
 ## Context sharing and `meh_spaces`
 

@@ -27,7 +27,6 @@ Only reads
   ListAutomationRuns
   LookForRelease
   ReadArtifact
-  ReadArtifactBlob
   TryConnector
 
 Needs a yes

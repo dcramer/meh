@@ -13,7 +13,7 @@ use super::{
 use crate::{
     Core, Gateway, GatewayError, Keep, Result, Step, View, While,
     components::{
-        agents, connectors,
+        agents, artifacts, connectors,
         devices::metrics,
         extensions, github, programs,
         projects::{self, Reported},
@@ -128,6 +128,10 @@ pub fn take(gateway: &Gateway, core: &mut Core, worker: DeviceId, report: Report
             agents::has_output(&view, worker, &terminal, &chunk);
             threads::has_output(&view, worker, &terminal, chunk);
         }
+        Report::ArtifactEvent { event } => {
+            let handled = super::artifacts::handle_worker_event(core, worker, *event);
+            log_error("couldn't apply an artifact update from a device", handled);
+        }
         _ => {}
     }
     Ok(())
@@ -201,6 +205,7 @@ fn take_in(
     agents::heard(step, worker, &info)?;
     threads::device_is(step, worker, &info)?;
     spaces::heard(step, worker, &info)?;
+    artifacts::heard(step, worker, &info)?;
     devices::worker_is(step, worker, info)
 }
 

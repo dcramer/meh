@@ -1,6 +1,12 @@
 use super::{
     CloneFolders, Diagnosis, FoundAccount, FoundRepository, FoundServer, Hidden, Moved,
     TerminalAction, TerminalChunk, Unstarted,
+    artifacts::{
+        ArtifactBlobSelection, ArtifactLocation, CreateArtifactRequest, EditArtifactRequest,
+        ListArtifactVersionsReply, ManageArtifactAction, MoveArtifactTarget, WorkerArtifactCreated,
+        WorkerArtifactData, WorkerArtifactEdited, WorkerArtifactManaged,
+        WorkerArtifactStateMutated,
+    },
     connector_skills::{SkillFile, SkillToReview},
     extensions::ExtensionThere,
     profiles::Began,
@@ -9,8 +15,9 @@ use super::{
 };
 use crate::{build::Build, habitat::HabitatKind, pairing::Bytes, rpc::requests};
 use meh_proto::{
+    artifact::StateMutation,
     compat_serde::PreserveUnknown,
-    id::{ProfileId, ProjectId, SpaceId, ThreadId},
+    id::{ArtifactId, ProfileId, ProjectId, SpaceId, ThreadId},
     profile::{Harness, Model},
     skills::Skill,
     thread::ThreadTarget,
@@ -103,6 +110,50 @@ requests! {
             bytes: Bytes,
         } => ();
         RemoveSpaceFile { space: SpaceId, path: String } => ();
+        CreateArtifact {
+            location: ArtifactLocation,
+            #[serde(default)]
+            is_sandboxed: bool,
+            request: Box<CreateArtifactRequest>,
+        } => WorkerArtifactCreated;
+        EditArtifact {
+            #[serde(default)]
+            caller_sandboxed: bool,
+            request: Box<EditArtifactRequest>,
+        } => WorkerArtifactEdited;
+        ReadArtifact {
+            artifact: ArtifactId,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            version: Option<u64>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            known_state_rev: Option<u64>,
+            #[serde(default)]
+            include_state: bool,
+            #[serde(default)]
+            include_checkpoint: bool,
+            #[serde(default)]
+            blobs: ArtifactBlobSelection,
+        } => WorkerArtifactData;
+        ListArtifactVersions { artifact: ArtifactId } => ListArtifactVersionsReply;
+        MutateArtifactState {
+            artifact: ArtifactId,
+            mutation: StateMutation,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            caller_thread: Option<ThreadId>,
+            #[serde(default)]
+            caller_sandboxed: bool,
+        } => WorkerArtifactStateMutated;
+        ManageArtifact {
+            artifact: ArtifactId,
+            action: ManageArtifactAction,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            actor_thread: Option<ThreadId>,
+            #[serde(default)]
+            actor_sandboxed: bool,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            move_target: Option<MoveArtifactTarget>,
+        } => WorkerArtifactManaged;
+        DeleteArtifact { artifact: ArtifactId } => ();
         Terminal { terminal: String, action: TerminalAction } => Option<TerminalChunk>;
     }
 }
@@ -175,6 +226,21 @@ impl WorkerCommand {
             Self::RemoveSpaceFile(RemoveSpaceFile { space, path }) => {
                 format!("deleted {path} from space {space}")
             }
+            Self::CreateArtifact(CreateArtifact { request, .. }) => {
+                format!("created artifact {}", request.name)
+            }
+            Self::EditArtifact(EditArtifact { request, .. }) => {
+                format!("edited artifact {}", request.artifact)
+            }
+            Self::MutateArtifactState(MutateArtifactState { artifact, .. }) => {
+                format!("updated state of artifact {artifact}")
+            }
+            Self::ManageArtifact(ManageArtifact { artifact, .. }) => {
+                format!("managed artifact {artifact}")
+            }
+            Self::DeleteArtifact(DeleteArtifact { artifact }) => {
+                format!("deleted artifact {artifact}")
+            }
             Self::Update(_) => "started a newer version of meh".into(),
             Self::Terminal(Terminal {
                 terminal,
@@ -210,6 +276,8 @@ impl WorkerCommand {
             | Self::CanReach(_)
             | Self::ReadSpaceMemory(_)
             | Self::ReadSpaceFiles(_)
+            | Self::ReadArtifact(_)
+            | Self::ListArtifactVersions(_)
             | Self::CheckExtension(_) => return None,
         })
     }

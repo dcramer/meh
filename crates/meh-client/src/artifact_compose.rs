@@ -375,6 +375,7 @@ mod tests {
             name: name.into(),
             icon: None,
             owner,
+            owner_device: None,
             ownership_generation: 0,
             latest_version: 1,
             state_rev: 0,

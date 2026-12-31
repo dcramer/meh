@@ -1,24 +1,22 @@
 use super::{artifact_host::InArtifact, settings_host::InSettings};
 use crate::{
     Gateway, GatewayError, Result,
-    components::{
-        artifacts,
-        extensions::{self, AccountCacheAccess},
-    },
+    components::extensions::{self, AccountCacheAccess},
     shared::{
-        access::Asker,
+        access::{Asker, RequestedBy},
         account,
         api::{tells, where_it_runs},
     },
+    workflows::artifacts::snapshot::{
+        PinnedArtifactSnapshot, answer_snapshot_read, load_pinned_snapshot,
+    },
 };
-use meh_artifact_bundle::{BundleOptions, BundleTarget, bundle_standalone};
 use meh_extensions::{Ask, CacheBudget, OfAccount, OfArtifact, Say, ThreadInList};
 use meh_link::{
     api::{extensions::ReadAccount, gateway_rpc, thread_rpc, views::mark_of},
     rpc::read,
 };
 use meh_proto::{
-    artifact::validate_rel_path,
     extension::ExtensionId,
     folder::{Found, Look, Seen, Watched},
     id::{ArtifactId, ThreadId},
@@ -33,7 +31,6 @@ use std::{
 
 const ONLY_A_CLICK: &str = "only a click can do that";
 const LOOKS_WITHIN: Duration = Duration::from_secs(30);
-const MAX_ARTIFACT_READ_BYTES: usize = 256 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignedIn {
@@ -90,6 +87,9 @@ pub struct Host {
     pub asker: Option<Asker>,
     pub thread: Option<ThreadId>,
     pub artifact: Option<ArtifactId>,
+    pub artifact_pin: Option<(u64, u64)>,
+    pub artifact_extension: String,
+    pub artifact_snapshot: tokio::sync::OnceCell<PinnedArtifactSnapshot>,
     pub listed: Vec<ThreadInList>,
     pub signed_in: Option<SignedIn>,
     pub cache_access: Option<AccountCacheAccess>,
@@ -225,135 +225,33 @@ impl Host {
         let artifact = self
             .artifact
             .ok_or_else(|| "this view has no artifact".to_owned())?;
-        match ask {
-            OfArtifact::ArtifactSave { keep } => match &self.clicks {
+        if let OfArtifact::ArtifactSave { keep } = ask {
+            return match &self.clicks {
                 Clicks::InArtifact(its) => its.save(keep),
                 _ => Err(ONLY_A_CLICK.to_owned()),
-            },
-            OfArtifact::ArtifactFiles => self
-                .gateway
-                .with(|core| {
-                    core.view().read(|db| {
-                        Ok((|| -> Result<Value> {
-                            let summary = artifacts::load_summary(db, artifact)?;
-                            let version =
-                                artifacts::load_version(db, artifact, summary.latest_version)?;
-                            let listed: Vec<_> = version
-                                .files
-                                .iter()
-                                .map(|(path, meta)| {
-                                    json!({
-                                        "path": path,
-                                        "mime": meta.mime,
-                                        "bytes": meta.bytes,
-                                    })
-                                })
-                                .collect();
-                            Ok(json!(listed))
-                        })())
-                    })?
-                })
-                .map_err(|err| err.to_string()),
-            OfArtifact::ArtifactRead { path } => {
-                let clean = validate_rel_path(&path)?;
-                let blobs = self
-                    .gateway
-                    .with(|core| core.view().mine::<artifacts::State>().blobs().clone());
-                let _gc = blobs.hold_gc();
-                self.gateway
-                    .with(|core| {
-                        let view = core.view();
-                        view.read(|db| {
-                            Ok((|| -> Result<Value> {
-                                let summary = artifacts::load_summary(db, artifact)?;
-                                let version =
-                                    artifacts::load_version(db, artifact, summary.latest_version)?;
-                                let meta = version.files.get(&clean).ok_or_else(|| {
-                                    account::refused(format!("{clean} isn't there"))
-                                })?;
-                                if meta.bytes as usize > MAX_ARTIFACT_READ_BYTES {
-                                    return Ok(json!({ "too_big": true }));
-                                }
-                                let raw = blobs.get(&meta.hash)?.ok_or_else(|| {
-                                    account::refused(format!("{clean} isn't there"))
-                                })?;
-                                match String::from_utf8(raw) {
-                                    Ok(text) => Ok(json!({ "text": text })),
-                                    Err(_) => Ok(json!({ "not_text": true })),
-                                }
-                            })())
-                        })?
-                    })
-                    .map_err(|err| err.to_string())
-            }
-            OfArtifact::ArtifactState => self
-                .gateway
-                .with(|core| {
-                    core.view()
-                        .read(|db| Ok(artifacts::load_state(db, artifact).map(|(_, _, s)| s)))?
-                })
-                .map_err(|err| err.to_string()),
-            OfArtifact::ArtifactBundle { include_state } => {
-                const MAX_BUNDLES_PER_CALL: usize = 4;
-                if self.bundles.lock().unwrap().len() >= MAX_BUNDLES_PER_CALL {
-                    return Err(format!(
-                        "an action can bundle at most {MAX_BUNDLES_PER_CALL} artifacts per call"
-                    ));
-                }
-                let gateway = self.gateway.clone();
-                let bundled = meh_telemetry::blocking(move || -> std::result::Result<_, String> {
-                    let blobs =
-                        gateway.with(|core| core.view().mine::<artifacts::State>().blobs().clone());
-                    let _gc = blobs.hold_gc();
-                    let loaded = gateway.with(|core| {
-                        let view = core.view();
-                        view.read(|db| {
-                            Ok((|| -> Result<_> {
-                                let summary = artifacts::load_summary(db, artifact)?;
-                                let version =
-                                    artifacts::load_version(db, artifact, summary.latest_version)?;
-                                let state = if include_state {
-                                    Some(artifacts::load_state(db, artifact)?.2)
-                                } else {
-                                    None
-                                };
-                                Ok((summary, version, state))
-                            })())
-                        })?
-                    });
-                    let (summary, version, state) = loaded.map_err(|err| err.to_string())?;
-                    let mut files = BTreeMap::new();
-                    for (path, meta) in &version.files {
-                        let raw = blobs
-                            .get(&meta.hash)
-                            .map_err(|err| err.to_string())?
-                            .ok_or_else(|| format!("blob missing for {path}"))?;
-                        files.insert(path.clone(), raw);
-                    }
-                    bundle_standalone(&BundleOptions {
-                        summary: &summary,
-                        files: &files,
-                        include_state: state.as_ref(),
-                        target: BundleTarget::Public,
-                    })
-                })
-                .await
-                .map_err(|err| err.to_string())??;
-                let mut cache = self.bundles.lock().unwrap();
-                if cache.len() >= MAX_BUNDLES_PER_CALL {
-                    return Err(format!(
-                        "an action can bundle at most {MAX_BUNDLES_PER_CALL} artifacts per call"
-                    ));
-                }
-                let handle = format!("bundle-{}", cache.len() + 1);
-                cache.insert(handle.clone(), bundled.html.into_bytes());
-                Ok(json!({
-                    "handle": handle,
-                    "bytes": bundled.bytes,
-                    "sha256": bundled.sha256,
-                    "warnings": bundled.warnings,
-                }))
-            }
+            };
         }
+        let snapshot = self
+            .artifact_snapshot
+            .get_or_try_init(|| async {
+                let caller = RequestedBy(self.asker.as_ref().map(Asker::device));
+                let (expected_version, expected_gen) = match self.artifact_pin {
+                    Some((v, g)) => (Some(v), Some(g)),
+                    None => (None, None),
+                };
+                load_pinned_snapshot(
+                    &self.gateway,
+                    caller,
+                    artifact,
+                    expected_version,
+                    expected_gen,
+                    true,
+                    &self.artifact_extension,
+                )
+                .await
+                .map_err(|err| err.to_string())
+            })
+            .await?;
+        answer_snapshot_read(snapshot, &self.bundles, ask)
     }
 }

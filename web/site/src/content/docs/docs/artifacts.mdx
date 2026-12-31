@@ -5,10 +5,11 @@ description: Interactive views agents build, version, and share across apps.
 
 import Sky from "../../../drawings/Sky.astro";
 
-An artifact is a small interactive web app (HTML, CSS, and JavaScript) that an agent builds inside a thread and stores on your
-[gateway](/docs/gateway/). Unlike a one-off [`html_show`](/docs/agent-tools/#html_show) preview inside a single message, an
-artifact stays open beside your conversation and keeps its state in sync across every device. You and your agents can edit it
-over time, restore earlier versions, pin it to the sidebar, or move it to another thread or Space.
+An artifact is a small interactive web app (HTML, CSS, and JavaScript) that an agent builds inside a thread and hosts on the
+owning thread's [device](/docs/worker/), coordinated through your [gateway](/docs/gateway/). Unlike a one-off
+[`html_show`](/docs/agent-tools/#html_show) preview inside a single message, an artifact stays open beside your conversation and
+keeps its state in sync across every device. You and your agents can edit it over time, restore earlier versions, pin it to the
+sidebar, or move it to another thread or Space.
 
 Artifacts sit between quick previews and [extensions](/docs/extensions/). Use a quick preview for a chart you glance at once.
 Ask for an artifact when you want a live map, triage board, checklist, or dashboard built for your current work. Build an
@@ -16,34 +17,44 @@ extension when you need reusable panels across workspaces, background programs, 
 
 ## Where artifacts live
 
-Every artifact's files, version history, and shared JSON state live on the [gateway](/docs/gateway/), not on the
-[worker](/docs/worker/) that built it. Your desktop and mobile apps cache those files locally and render them inside an offline
-sandboxed webview. Because the gateway is the source of truth, an artifact stays open and usable even when the worker that
-created it is offline.
+Every artifact's files, version history, checkpoints, and shared JSON state live on the **owning thread's device** (`mehd`), not
+on the gateway. On that device, meh splits storage into two parts: a worker-private SQLite database and content-addressed blob
+store for atomic versions, state revisions, receipts, and sandbox taint, plus a plain editable bundle folder on disk so local
+unsandboxed agents can work on files directly (`~/.meh/spaces/<space_id>/artifacts/<artifact_id>/` for Spaces, and
+`~/.meh/thread-artifacts/<thread_id>/<artifact_id>/` for regular threads). Sandboxed threads author artifacts strictly through
+`meh_artifacts` MCP tools.
+
+Your [gateway](/docs/gateway/) keeps only a thin metadata index (name, owner, version, state revision, diagnostics, pins, and
+extension notes) and proxies live reads, edits, and state mutations to the owning device. Your desktop and mobile apps persist a
+bounded read-only snapshot cache (manifest, confirmed state, and blobs) on disk so previously opened artifacts stay viewable
+even when the owning device is offline.
 
 <Sky
   zones={[
-    { name: "The thread's device", has: ["agent"] },
+    { name: "The owning device", has: ["agent", "store"] },
     { name: "Your app", has: ["app", "frame"] },
   ]}
   bodies={{
-    agent: { is: "moon", at: [0, 0], name: "Agent", text: "Creates, edits, and inspects artifacts" },
-    gateway: { is: "sun", at: [1, 0], name: "Gateway", text: "Stores files, versions, and shared state" },
-    app: { is: "star", at: [2, 0], name: "Desktop or mobile", text: "Caches bundles and answers live queries" },
+    agent: { is: "moon", at: [0, 0], name: "Agent", text: "Edits bundle files or calls meh_artifacts" },
+    store: { is: "log", at: [0, 1], name: "mehd artifact store", text: "Worker SQLite, blobs, editable folder" },
+    gateway: { is: "sun", at: [1, 0], name: "Gateway", text: "Thin metadata index and live relay" },
+    app: { is: "star", at: [2, 0], name: "Desktop or mobile", text: "Bounded offline snapshot cache and queries" },
     frame: { is: "window", at: [2, 1], name: "Artifact view", text: "Offline sandboxed webview" },
   }}
   beams={[
-    { from: "agent", to: "gateway", say: "Files and state" },
-    { from: "gateway", to: "app", say: "Syncs and relays" },
+    { from: "agent", to: "store", say: "Commits" },
+    { from: "store", to: "gateway", say: "Syncs" },
+    { from: "gateway", to: "app", say: "Relays" },
     { from: "app", to: "frame", say: "Shows", back: "Clicks" },
   ]}
-  caption="The gateway owns every artifact's files and state; each app renders the bundle locally inside an offline sandbox."
+  caption="The owning device stores every artifact's files, versions, and state; the gateway holds a thin index and relays live updates; apps keep a bounded read-only offline snapshot cache."
 />
 
-Artifact files sit on the gateway's disk alongside its database, so if you [move your gateway](/docs/moving/), they move with
-it. Creating or syncing a new version waits while the gateway is offline. You can still open cached artifacts and change their
-state offline; your app saves those edits to disk and syncs them once the gateway returns, while live workspace queries reflect
-the app's last cached snapshot.
+When the owning device is offline, previously opened artifacts still open read-only in desktop and mobile apps from the local
+cached snapshot with an offline indicator (`<device> is offline · cached snapshot`), while state mutations wait until the owning
+device returns. Artifacts you haven't opened on that app yet show `<device> is offline` until the owning device reconnects.
+Deleting an artifact while its owning device is offline removes it from the gateway immediately and queues cleanup on the device
+for when it reconnects.
 
 ## Ownership, pinning, and cleanup
 
@@ -81,16 +92,16 @@ the gateway to every open app and to agents. Creating or updating an artifact al
 without triggering an unread alert on its own.
 
 Because two devices or an agent can change state at the same time, every write carries a revision number and schema version. If
-someone else changed the state first, the gateway refuses the stale write instead of silently overwriting it. On desktop and
-mobile, a banner offers **Use latest** or **Retry mine**; agents receive a conflict reply with the current state so they can
+someone else changed the state first, the owning device refuses the stale write instead of silently overwriting it. On desktop
+and mobile, a banner offers **Use latest** or **Retry mine**; agents receive a conflict reply with the current state so they can
 retry cleanly. If an agent upgrades the state schema, only **Use latest** is offered because older pending edits no longer match
 the new shape.
 
-Each edit publishes a new version, and the gateway keeps the last **20** versions alongside **10** state checkpoints taken on
-state changes, schema upgrades, and before a restore overwrites live state. From the artifact's menu, **Version history** lets you
-preview an older version in an isolated read-only frame without touching your live saved data, then restore either code only or
-both code and saved data from that version's checkpoint. If the state schema changed since that version, only restoring code and
-saved data together is offered, and versions without a saved checkpoint can't be restored across a schema change. Restoring
+Each edit publishes a new version, and the owning device keeps the last **20** versions alongside **10** state checkpoints taken
+on state changes, schema upgrades, and before a restore overwrites live state. From the artifact's menu, **Version history** lets
+you preview an older version in an isolated read-only frame without touching your live saved data, then restore either code only
+or both code and saved data from that version's checkpoint. If the state schema changed since that version, only restoring code
+and saved data together is offered, and versions without a saved checkpoint can't be restored across a schema change. Restoring
 publishes a new version rather than rewriting history.
 
 You can also inspect every file in an artifact with **View source** or save a self-contained copy with **Export HTML**, with an

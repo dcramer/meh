@@ -16,9 +16,9 @@ pub struct BlobStore {
 }
 
 impl BlobStore {
-    pub fn new(artifacts_dir: PathBuf) -> Self {
+    pub fn new(blobs_dir: PathBuf) -> Self {
         Self {
-            root: artifacts_dir.join("blobs"),
+            root: blobs_dir,
             gc_lock: Arc::new(RwLock::new(())),
         }
     }
@@ -50,21 +50,6 @@ impl BlobStore {
         Ok(hash)
     }
 
-    pub fn put_compressed(&self, hash: &str, compressed: &[u8]) -> io::Result<()> {
-        if !is_valid_sha256_hex(hash) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("invalid artifact blob hash: {hash}"),
-            ));
-        }
-        verify_compressed(hash, compressed)?;
-        let path = self.blob_path(hash);
-        if path.exists() && matches!(self.get(hash), Ok(Some(_))) {
-            return Ok(());
-        }
-        self.write_atomic(&path, hash, compressed)
-    }
-
     pub fn get(&self, hash: &str) -> io::Result<Option<Vec<u8>>> {
         if !is_valid_sha256_hex(hash) {
             return Ok(None);
@@ -76,20 +61,6 @@ impl BlobStore {
             Err(err) => return Err(err),
         };
         decode_and_verify(hash, file).map(Some)
-    }
-
-    pub fn get_compressed(&self, hash: &str) -> io::Result<Option<Vec<u8>>> {
-        if !is_valid_sha256_hex(hash) {
-            return Ok(None);
-        }
-        let path = self.blob_path(hash);
-        let compressed = match fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(err) => return Err(err),
-        };
-        verify_compressed(hash, &compressed)?;
-        Ok(Some(compressed))
     }
 
     pub fn gc_locked(
@@ -167,11 +138,6 @@ impl BlobStore {
     }
 }
 
-fn verify_compressed(hash: &str, compressed: &[u8]) -> io::Result<()> {
-    decode_and_verify(hash, compressed)?;
-    Ok(())
-}
-
 fn decode_and_verify(hash: &str, reader: impl Read) -> io::Result<Vec<u8>> {
     let mut decoder = GzDecoder::new(reader).take((MAX_BUNDLE_BYTES + 1) as u64);
     let mut raw = Vec::new();
@@ -191,7 +157,6 @@ fn decode_and_verify(hash: &str, reader: impl Read) -> io::Result<Vec<u8>> {
     Ok(raw)
 }
 
-#[cfg(unix)]
 fn create_dir_all_synced(dir: &Path) -> io::Result<()> {
     if dir.exists() {
         return Ok(());
@@ -215,19 +180,8 @@ fn create_dir_all_synced(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(not(unix))]
-fn create_dir_all_synced(dir: &Path) -> io::Result<()> {
-    fs::create_dir_all(dir)
-}
-
-#[cfg(unix)]
 fn sync_dir(dir: &Path) -> io::Result<()> {
     fs::File::open(dir)?.sync_all()
-}
-
-#[cfg(not(unix))]
-fn sync_dir(_dir: &Path) -> io::Result<()> {
-    Ok(())
 }
 
 pub fn sha256_hex(raw: &[u8]) -> String {
@@ -242,58 +196,4 @@ pub fn sha256_hex(raw: &[u8]) -> String {
 
 pub fn is_valid_sha256_hex(hash: &str) -> bool {
     hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn puts_gets_verifies_heals_and_gcs_compressed_blobs_and_temp_files() {
-        let dir = meh_testing::TestDir::new();
-        let store = BlobStore::new(dir.as_path().join("artifacts"));
-
-        let payload = b"<html><body>hello artifact</body></html>";
-        let hash = store.put(payload).unwrap();
-        assert!(is_valid_sha256_hex(&hash));
-        assert_eq!(store.put(payload).unwrap(), hash);
-        assert_eq!(store.get(&hash).unwrap().as_deref(), Some(&payload[..]));
-        assert_eq!(store.get("not-a-hash").unwrap(), None);
-
-        let keep = BTreeSet::from([hash.clone()]);
-        {
-            let guard = store.lock_gc();
-            assert_eq!(store.gc_locked(&guard, &keep).unwrap(), 0);
-        }
-        assert!(store.get(&hash).unwrap().is_some());
-
-        let other = store.put(b"orphan blob").unwrap();
-        let stale_tmp = store.root.join(&hash[..2]).join(".abandoned.123.tmp");
-        fs::write(&stale_tmp, b"partial").unwrap();
-        {
-            let guard = store.lock_gc();
-            assert_eq!(store.gc_locked(&guard, &keep).unwrap(), 2);
-        }
-        assert_eq!(store.get(&other).unwrap(), None);
-        assert!(!stale_tmp.exists());
-        assert!(store.get(&hash).unwrap().is_some());
-    }
-
-    #[test]
-    fn detects_and_heals_corrupt_blob_on_reput() {
-        let dir = meh_testing::TestDir::new();
-        let store = BlobStore::new(dir.as_path().join("artifacts"));
-        let original = b"original bytes";
-        let hash = store.put(original).unwrap();
-        let path = store.blob_path(&hash);
-        let mut tampered = Vec::new();
-        let mut enc = GzEncoder::new(&mut tampered, Compression::fast());
-        enc.write_all(b"tampered bytes").unwrap();
-        enc.finish().unwrap();
-        fs::write(&path, tampered).unwrap();
-        assert!(store.get(&hash).is_err());
-
-        assert_eq!(store.put(original).unwrap(), hash);
-        assert_eq!(store.get(&hash).unwrap().as_deref(), Some(&original[..]));
-    }
 }

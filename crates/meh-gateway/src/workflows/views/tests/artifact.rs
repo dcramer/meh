@@ -114,7 +114,7 @@ export default extension({
     Package::new(manifest.to_string(), code)
 }
 
-fn seed_artifact(acme: &Acme) -> ArtifactId {
+async fn seed_artifact(acme: &Acme) -> ArtifactId {
     let project = ProjectId::made_at(1);
     let thread = ThreadId::made_at(1);
     let device = acme.gateway.id();
@@ -136,6 +136,7 @@ fn seed_artifact(acme: &Acme) -> ArtifactId {
     });
     let reply = artifacts::create_for_worker(
         &acme.gateway,
+        device,
         &CreateArtifactRequest {
             thread,
             kind: ArtifactKind::Widget,
@@ -148,6 +149,7 @@ fn seed_artifact(acme: &Acme) -> ArtifactId {
         },
         |_| Ok(()),
     )
+    .await
     .unwrap();
     reply.summary.id
 }
@@ -155,8 +157,12 @@ fn seed_artifact(acme: &Acme) -> ArtifactId {
 #[tokio::test(flavor = "multi_thread")]
 async fn artifact_extension_glances_views_publish_idempotency_watch_and_cleanup() {
     let (acme, _bench) = Acme::opens().await;
+    let mut worker = crate::test_harness::artifact_worker::ArtifactWorkerHandle::spawn_for_device(
+        acme.gateway.clone(),
+        acme.gateway.id(),
+    );
     acme.keeps(publisher_package());
-    let artifact_id = seed_artifact(&acme);
+    let artifact_id = seed_artifact(&acme).await;
     let extension = acme.id.as_str().to_owned();
 
     let glances = meh_testing::soon(get_artifact_glances(
@@ -338,7 +344,7 @@ async fn artifact_extension_glances_views_publish_idempotency_watch_and_cleanup(
         "saving a note for a deleted artifact must not leave an orphan row"
     );
 
-    let artifact_2 = seed_artifact(&acme);
+    let artifact_2 = seed_artifact(&acme).await;
     let looked_2 = meh_testing::soon(look_at_artifact(
         acme.gateway.clone(),
         acme.caller(),
@@ -372,6 +378,71 @@ async fn artifact_extension_glances_views_publish_idempotency_watch_and_cleanup(
             .unwrap()
     });
     assert!(note_before_remove.is_some());
+
+    worker.disconnect(&acme.gateway);
+    acme.says(
+        "https://acme.dev/api/publish/tok1",
+        200,
+        None,
+        json!({"deleted": true}),
+    );
+    let looked_offline = meh_testing::soon(look_at_artifact(
+        acme.gateway.clone(),
+        acme.caller(),
+        LookAtArtifact {
+            artifact: artifact_2,
+            extension: extension.clone(),
+            at: None,
+        },
+    ))
+    .await
+    .unwrap();
+    let unpublished = meh_testing::soon(click_in_artifact(
+        acme.gateway.clone(),
+        acme.caller(),
+        ClickInArtifact {
+            artifact: artifact_2,
+            extension: extension.clone(),
+            click: ClickId::made_at(13),
+            from: looked_offline.from,
+            action: json!({"does": "unpublish"}),
+            at: None,
+            user_activation: true,
+        },
+    ))
+    .await
+    .unwrap();
+    assert!(
+        matches!(unpublished.did, Did::Done { says: Some(ref s), .. } if s == "Unpublished"),
+        "metadata-only unpublish must succeed while owner device is offline: {unpublished:?}"
+    );
+    worker.reconnect_and_report(&acme.gateway);
+    let looked_3 = meh_testing::soon(look_at_artifact(
+        acme.gateway.clone(),
+        acme.caller(),
+        LookAtArtifact {
+            artifact: artifact_2,
+            extension: extension.clone(),
+            at: None,
+        },
+    ))
+    .await
+    .unwrap();
+    let _ = meh_testing::soon(click_in_artifact(
+        acme.gateway.clone(),
+        acme.caller(),
+        ClickInArtifact {
+            artifact: artifact_2,
+            extension: extension.clone(),
+            click: ClickId::made_at(14),
+            from: looked_3.from,
+            action: json!({"does": "publish"}),
+            at: None,
+            user_activation: true,
+        },
+    ))
+    .await
+    .unwrap();
 
     acme.gateway
         .set(Change::RemoveExtension {

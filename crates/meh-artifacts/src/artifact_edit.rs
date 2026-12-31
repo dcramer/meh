@@ -9,7 +9,8 @@ pub const TOOL_NAME: &str = "artifact_edit";
 
 const DESCRIPTION: &str = "Publish a new version of an existing Artifact using optimistic version \
 checking (`expected_version`). Apply targeted `old`/`new` search-replace `edits` on `file` \
-(defaults to index.html), add/replace files via `put_files` or `source_path`, remove files via \
+(defaults to index.html), add/replace files via `put_files` or `source_path`, commit edits made \
+directly in the artifact's local editable folder with `from_folder: true`, remove files via \
 `delete_files`, and optionally migrate state with `state_ops` / `next_state_schema_version` or \
 record a `save_checkpoint`.";
 
@@ -57,6 +58,11 @@ pub fn definition(meta: Option<Map<String, Value>>) -> Value {
             "source_path": {
                 "type": "string",
                 "description": "Optional workspace file or folder to snapshot into put_files",
+            },
+            "from_folder": {
+                "type": "boolean",
+                "default": false,
+                "description": "Commit the current files from this artifact's local editable folder on disk as the new bundle",
             },
             "delete_files": {
                 "type": "array",
@@ -115,6 +121,8 @@ struct EditInput {
     put_files: BTreeMap<String, String>,
     source_path: Option<String>,
     #[serde(default)]
+    from_folder: bool,
+    #[serde(default)]
     delete_files: Vec<String>,
     note: Option<String>,
     next_state_schema_version: Option<u32>,
@@ -158,13 +166,14 @@ pub(crate) async fn execute(
     }
     if input.edits.is_empty()
         && put_files.is_empty()
+        && !input.from_folder
         && delete_files.is_empty()
         && input.state_ops.is_empty()
         && input.next_state_schema_version.is_none()
         && !input.save_checkpoint
     {
         return Err(
-            "provide at least one change (edits, put_files, source_path, delete_files, state_ops, next_state_schema_version, or save_checkpoint)"
+            "provide at least one change (edits, put_files, source_path, from_folder, delete_files, state_ops, next_state_schema_version, or save_checkpoint)"
                 .to_owned(),
         );
     }
@@ -177,6 +186,8 @@ pub(crate) async fn execute(
         edits: input.edits,
         put_files,
         delete_files,
+        replace_files: false,
+        from_folder: input.from_folder,
         note: input
             .note
             .map(|n| n.trim().to_owned())

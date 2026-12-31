@@ -1305,6 +1305,11 @@ impl meh_artifacts::ArtifactHost for ArtifactToolHost {
             .flatten()
     }
 
+    fn editable_folder_path(&self, artifact: meh_proto::id::ArtifactId) -> Option<String> {
+        self.local_device
+            .editable_artifact_path_for(self.thread, artifact)
+    }
+
     fn read_source_files<'a>(
         &'a self,
         source_path: String,

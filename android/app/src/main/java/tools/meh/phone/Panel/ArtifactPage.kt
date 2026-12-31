@@ -330,6 +330,7 @@ fun ArtifactPage(
     val pinned = current?.bool("pinned") == true
     val archived = current?.bool("archived") == true
     val deleted = current?.bool("deleted") == true
+    val offlineNotice = current?.str("offline_notice")?.ifEmpty { null }
     val loading = current == null || current.bool("loading")
     val updating = current?.bool("updating") == true
     val error = current?.str("error")?.ifEmpty { null }
@@ -659,6 +660,12 @@ fun ArtifactPage(
         } else if (evalPaused) {
             ArtifactBanner("Inspection paused") {
                 PlainButton("Resume") { gateway.artifact.resumeEval() }
+            }
+        }
+
+        if (offlineNotice != null) {
+            ArtifactBanner(offlineNotice) {
+                PlainButton("Retry") { gateway.artifact.reload() }
             }
         }
 

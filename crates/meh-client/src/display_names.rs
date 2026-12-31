@@ -73,6 +73,7 @@ mod tests {
                 id,
                 kind: ArtifactKind::Widget,
                 owner: ThreadId::made_at(1),
+                owner_device: None,
                 ownership_generation: 0,
                 name: "Initial Board".into(),
                 icon: None,

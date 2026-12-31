@@ -1,4 +1,4 @@
-use crate::id::{ArtifactId, ProjectId, SpaceId, ThreadId};
+use crate::id::{ArtifactId, DeviceId, ProjectId, SpaceId, ThreadId};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -91,6 +91,7 @@ pub struct ArtifactSummary {
     pub id: ArtifactId,
     pub kind: ArtifactKind,
     pub owner: ThreadId,
+    pub owner_device: Option<DeviceId>,
     pub ownership_generation: u64,
     pub name: String,
     pub icon: Option<String>,
@@ -110,6 +111,8 @@ struct ArtifactSummaryWire {
     kind: ArtifactKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     owner: Option<ThreadId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    owner_device: Option<DeviceId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     scope: Option<LegacyArtifactScope>,
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -136,6 +139,7 @@ impl Serialize for ArtifactSummary {
             id: self.id,
             kind: self.kind,
             owner: Some(self.owner),
+            owner_device: self.owner_device,
             scope: Some(LegacyArtifactScope::Thread(self.owner)),
             ownership_generation: self.ownership_generation,
             name: self.name.clone(),
@@ -167,6 +171,7 @@ impl<'de> Deserialize<'de> for ArtifactSummary {
             id: wire.id,
             kind: wire.kind,
             owner,
+            owner_device: wire.owner_device,
             ownership_generation: wire.ownership_generation,
             name: wire.name,
             icon: wire.icon,
@@ -720,10 +725,12 @@ mod tests {
     #[test]
     fn artifact_summary_wire_shim_emits_scope_and_accepts_legacy_thread_scope() {
         let owner = ThreadId::made_at(77);
+        let owner_device = Some(DeviceId::made_at(5));
         let summary = ArtifactSummary {
             id: ArtifactId::made_at(88),
             kind: ArtifactKind::Widget,
             owner,
+            owner_device,
             ownership_generation: 2,
             name: "Board".to_owned(),
             icon: None,

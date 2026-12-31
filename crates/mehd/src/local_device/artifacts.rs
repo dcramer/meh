@@ -1,24 +1,33 @@
 use super::LocalDevice;
-use crate::habitat::{ExportLimits, expand_home, read_up_to};
+use crate::{
+    habitat::{ExportLimits, expand_home, read_up_to},
+    now_ms,
+};
 use meh_daemon_common::formatting::error_string;
 use meh_link::{
     api::{
+        Report,
         artifacts::{
-            CreateArtifactReply, CreateArtifactRequest, EditArtifactReply, EditArtifactRequest,
-            EvalArtifactOutcome, ListArtifactsReply, WorkerEvalArtifactRequest,
-            WorkerListArtifactsRequest, WorkerManageArtifactRequest,
-            WorkerMutateArtifactStateRequest, WorkerReadArtifactReply, WorkerReadArtifactRequest,
+            ArtifactBlobSelection, ArtifactLocation, CreateArtifactReply, CreateArtifactRequest,
+            EditArtifactReply, EditArtifactRequest, EvalArtifactOutcome, ListArtifactVersionsReply,
+            ListArtifactsReply, ManageArtifactAction, MoveArtifactTarget, WorkerArtifactCreated,
+            WorkerArtifactData, WorkerArtifactEdited, WorkerArtifactManaged,
+            WorkerArtifactStateMutated, WorkerEvalArtifactRequest, WorkerListArtifactsRequest,
+            WorkerManageArtifactRequest, WorkerMutateArtifactStateRequest, WorkerReadArtifactReply,
+            WorkerReadArtifactRequest,
         },
         worker_rpc,
     },
     pairing::Bytes,
+    rpc::RpcError,
 };
 use meh_proto::{
     artifact::{
         ArtifactDiagnostic, ArtifactSummary, INDEX_HTML, MAX_BUNDLE_BYTES, MAX_FILES_PER_VERSION,
-        StateMutationOutcome, validate_rel_path,
+        StateMutation, StateMutationOutcome, validate_rel_path,
     },
     id::{ArtifactId, ThreadId},
+    thread::ThreadTarget,
 };
 use std::{
     collections::BTreeMap,
@@ -27,6 +36,227 @@ use std::{
 };
 
 impl LocalDevice {
+    fn report_artifact_ids(&self) {
+        let summaries = self.0.artifacts.artifact_summaries();
+        let ids = summaries.keys().copied().collect();
+        let generation = self.0.artifacts.generation();
+        self.set_info(|info| {
+            info.artifacts.is_supported = true;
+            info.artifacts.generation = generation;
+            info.artifacts.ids = ids;
+            info.artifacts.summaries = summaries;
+        });
+    }
+
+    pub(crate) fn editable_artifact_path_for(
+        &self,
+        thread: ThreadId,
+        artifact: ArtifactId,
+    ) -> Option<String> {
+        if self.worker().is_sandboxed(thread).unwrap_or(true) {
+            return None;
+        }
+        let dir = self.0.artifacts.editable_dir_for(artifact)?;
+        Some(dir.display().to_string())
+    }
+
+    pub(super) async fn worker_create_artifact(
+        &self,
+        location: ArtifactLocation,
+        is_sandboxed: bool,
+        request: CreateArtifactRequest,
+    ) -> Result<WorkerArtifactCreated, RpcError> {
+        let store = self.0.artifacts.clone();
+        let (reply, event) = meh_telemetry::blocking(move || {
+            store.create(location, is_sandboxed, &request, now_ms())
+        })
+        .await
+        .map_err(|e| RpcError::from(error_string(e)))??;
+        if let Some(event) = event {
+            self.report_artifact_ids();
+            self.report(Report::ArtifactEvent {
+                event: Box::new(event),
+            });
+        }
+        Ok(reply)
+    }
+
+    pub(super) async fn worker_edit_artifact(
+        &self,
+        caller_sandboxed: bool,
+        request: EditArtifactRequest,
+    ) -> Result<WorkerArtifactEdited, RpcError> {
+        let store = self.0.artifacts.clone();
+        let (reply, event) =
+            meh_telemetry::blocking(move || store.edit(caller_sandboxed, &request, now_ms()))
+                .await
+                .map_err(|e| RpcError::from(error_string(e)))??;
+        if let Some(event) = event {
+            self.report_artifact_ids();
+            self.report(Report::ArtifactEvent {
+                event: Box::new(event),
+            });
+        }
+        Ok(reply)
+    }
+
+    pub(super) async fn worker_read_artifact(
+        &self,
+        artifact: ArtifactId,
+        version: Option<u64>,
+        known_state_rev: Option<u64>,
+        include_state: bool,
+        include_checkpoint: bool,
+        blobs: ArtifactBlobSelection,
+    ) -> Result<WorkerArtifactData, RpcError> {
+        let store = self.0.artifacts.clone();
+        meh_telemetry::blocking(move || {
+            store.read(
+                artifact,
+                version,
+                known_state_rev,
+                include_state,
+                include_checkpoint,
+                &blobs,
+            )
+        })
+        .await
+        .map_err(|e| RpcError::from(error_string(e)))?
+    }
+
+    pub(super) async fn worker_list_artifact_versions(
+        &self,
+        artifact: ArtifactId,
+    ) -> Result<ListArtifactVersionsReply, RpcError> {
+        let store = self.0.artifacts.clone();
+        meh_telemetry::blocking(move || store.list_versions(artifact))
+            .await
+            .map_err(|e| RpcError::from(error_string(e)))?
+    }
+
+    pub(super) async fn worker_mutate_artifact_state(
+        &self,
+        artifact: ArtifactId,
+        mutation: StateMutation,
+        caller_thread: Option<ThreadId>,
+        caller_sandboxed: bool,
+    ) -> Result<WorkerArtifactStateMutated, RpcError> {
+        let store = self.0.artifacts.clone();
+        let (reply, event) = meh_telemetry::blocking(move || {
+            store.mutate_state(
+                artifact,
+                &mutation,
+                caller_thread,
+                caller_sandboxed,
+                now_ms(),
+            )
+        })
+        .await
+        .map_err(|e| RpcError::from(error_string(e)))??;
+        if let Some(event) = event {
+            self.report_artifact_ids();
+            self.report(Report::ArtifactEvent {
+                event: Box::new(event),
+            });
+        }
+        Ok(reply)
+    }
+
+    pub(super) async fn worker_manage_artifact(
+        &self,
+        artifact: ArtifactId,
+        action: ManageArtifactAction,
+        actor_thread: Option<ThreadId>,
+        actor_sandboxed: bool,
+        move_target: Option<MoveArtifactTarget>,
+    ) -> Result<WorkerArtifactManaged, RpcError> {
+        let store = self.0.artifacts.clone();
+        let (reply, event) = meh_telemetry::blocking(move || {
+            store.manage(
+                artifact,
+                &action,
+                actor_thread,
+                actor_sandboxed,
+                move_target,
+                now_ms(),
+            )
+        })
+        .await
+        .map_err(|e| RpcError::from(error_string(e)))??;
+        if let Some(event) = event {
+            self.report_artifact_ids();
+            self.report(Report::ArtifactEvent {
+                event: Box::new(event),
+            });
+        }
+        Ok(reply)
+    }
+
+    pub(super) async fn worker_delete_artifact(
+        &self,
+        artifact: ArtifactId,
+    ) -> Result<(), RpcError> {
+        let store = self.0.artifacts.clone();
+        let event = meh_telemetry::blocking(move || store.delete(artifact))
+            .await
+            .map_err(|e| RpcError::from(error_string(e)))??;
+        if let Some(event) = event {
+            self.report_artifact_ids();
+            self.report(Report::ArtifactEvent {
+                event: Box::new(event),
+            });
+        }
+        Ok(())
+    }
+
+    pub(super) async fn sync_thread_artifacts_on_turn_end(
+        &self,
+        thread: ThreadId,
+        _target: ThreadTarget,
+    ) {
+        if self.worker().is_sandboxed(thread).unwrap_or(true) {
+            return;
+        }
+        let owner = self.local_root_thread(thread);
+        let store = self.0.artifacts.clone();
+        let events =
+            meh_telemetry::blocking(move || store.sync_editable_for_owner(owner, thread, now_ms()))
+                .await
+                .unwrap_or_default();
+        if !events.is_empty() {
+            self.report_artifact_ids();
+        }
+        for event in events {
+            self.report(Report::ArtifactEvent {
+                event: Box::new(event),
+            });
+        }
+    }
+
+    pub(super) fn local_root_thread(&self, thread: ThreadId) -> ThreadId {
+        let mut cur = thread;
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..meh_link::api::artifacts::MAX_ROOT_DEPTH {
+            if !seen.insert(cur) {
+                break;
+            }
+            match self.worker().summary(cur).ok().and_then(|s| s.parent) {
+                Some(parent) => cur = parent,
+                None => break,
+            }
+        }
+        cur
+    }
+
+    pub(super) async fn gc_artifact_blobs(&self) -> Result<(), crate::worker::WorkerError> {
+        let store = self.0.artifacts.clone();
+        let _ = meh_telemetry::blocking(move || store.gc_blobs())
+            .await
+            .map_err(|e| crate::worker::WorkerError::Io(std::io::Error::other(e.to_string())))?
+            .map_err(|e| crate::worker::WorkerError::Io(std::io::Error::other(e)))?;
+        Ok(())
+    }
+
     pub(crate) async fn create_artifact_from_agent(
         &self,
         req: CreateArtifactRequest,

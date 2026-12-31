@@ -74,6 +74,17 @@ pub(crate) async fn execute(
         limit: input.limit.map(|n| n.clamp(1, 200)),
     };
     let reply = host.list_artifacts(req).await?;
-    let body = serde_json::to_string_pretty(&reply).map_err(|e| e.to_string())?;
+    let mut items = Vec::with_capacity(reply.artifacts.len());
+    for summary in &reply.artifacts {
+        let mut val = serde_json::to_value(summary).map_err(|e| e.to_string())?;
+        if let Some(path) = host.editable_folder_path(summary.id)
+            && let Some(obj) = val.as_object_mut()
+        {
+            obj.insert("path".to_owned(), Value::String(path));
+        }
+        items.push(val);
+    }
+    let body =
+        serde_json::to_string_pretty(&json!({ "artifacts": items })).map_err(|e| e.to_string())?;
     Ok(ToolOutput::text(body))
 }

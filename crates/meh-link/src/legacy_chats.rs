@@ -379,7 +379,8 @@ impl Retarget for Report {
             | Self::Quota { .. }
             | Self::Models { .. }
             | Self::Alert {}
-            | Self::Terminal { .. } => {}
+            | Self::Terminal { .. }
+            | Self::ArtifactEvent { .. } => {}
         }
     }
 }
@@ -424,6 +425,13 @@ impl Retarget for WorkerCommand {
             | Self::ReadSpaceFiles(_)
             | Self::WriteSpaceFile(_)
             | Self::RemoveSpaceFile(_)
+            | Self::CreateArtifact(_)
+            | Self::EditArtifact(_)
+            | Self::ReadArtifact(_)
+            | Self::ListArtifactVersions(_)
+            | Self::MutateArtifactState(_)
+            | Self::ManageArtifact(_)
+            | Self::DeleteArtifact(_)
             | Self::Terminal(_) => {}
         }
     }

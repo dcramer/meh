@@ -1460,6 +1460,7 @@ mod tests {
                 id: ArtifactId::made_at(2),
                 kind: ArtifactKind::Widget,
                 owner: ThreadId::made_at(3),
+                owner_device: None,
                 ownership_generation: 0,
                 name: "City Map".into(),
                 icon: Some("map".into()),

@@ -67,36 +67,36 @@ impl AgentGateway {
         &self.gateway
     }
 
-    pub fn create_artifact(
+    pub async fn create_artifact(
         &self,
         req: &meh_link::api::artifacts::CreateArtifactRequest,
         authorize: impl Fn(&Index) -> Result<()>,
     ) -> Result<meh_link::api::artifacts::CreateArtifactReply> {
-        artifacts::create_for_worker(&self.gateway, req, authorize)
+        artifacts::create_for_worker(&self.gateway, self.device, req, authorize).await
     }
 
-    pub fn edit_artifact(
+    pub async fn edit_artifact(
         &self,
         req: &meh_link::api::artifacts::EditArtifactRequest,
         authorize: impl FnOnce(&Index) -> Result<()>,
     ) -> Result<meh_link::api::artifacts::EditArtifactReply> {
-        artifacts::edit_for_worker(&self.gateway, req, authorize)
+        artifacts::edit_for_worker(&self.gateway, self.device, req, authorize).await
     }
 
-    pub fn read_artifact(
+    pub async fn read_artifact(
         &self,
         req: &meh_link::api::artifacts::WorkerReadArtifactRequest,
         authorize: impl FnOnce(&Index) -> Result<()>,
     ) -> Result<meh_link::api::artifacts::WorkerReadArtifactReply> {
-        artifacts::read_for_worker(&self.gateway, req, authorize)
+        artifacts::read_for_worker(&self.gateway, self.device, req, authorize).await
     }
 
-    pub fn mutate_artifact_state(
+    pub async fn mutate_artifact_state(
         &self,
         req: &meh_link::api::artifacts::WorkerMutateArtifactStateRequest,
         authorize: impl FnOnce(&Index) -> Result<()>,
     ) -> Result<meh_proto::artifact::StateMutationOutcome> {
-        artifacts::mutate_state_for_worker(&self.gateway, req, authorize)
+        artifacts::mutate_state_for_worker(&self.gateway, self.device, req, authorize).await
     }
 
     pub fn list_artifacts(
@@ -107,12 +107,12 @@ impl AgentGateway {
         artifacts::list_for_worker(&self.gateway, req, authorize)
     }
 
-    pub fn manage_artifact(
+    pub async fn manage_artifact(
         &self,
         req: &meh_link::api::artifacts::WorkerManageArtifactRequest,
         authorize: impl FnOnce(&Index) -> Result<()>,
     ) -> Result<meh_proto::artifact::ArtifactSummary> {
-        artifacts::manage_for_worker(&self.gateway, req, authorize)
+        artifacts::manage_for_worker(&self.gateway, self.device, req, authorize).await
     }
 
     pub async fn eval_artifact(

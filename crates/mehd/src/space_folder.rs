@@ -1,5 +1,5 @@
 mod instructions;
-mod safe_files;
+pub(crate) mod safe_files;
 #[cfg(test)]
 mod tests;
 

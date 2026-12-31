@@ -29,6 +29,8 @@ use std::{
 };
 
 static NEXT_OP_SEQ: AtomicU64 = AtomicU64::new(1);
+pub const DEFAULT_MAX_CACHED_SNAPSHOTS: usize = 64;
+pub const DEFAULT_MAX_CACHED_BLOB_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PendingArtifactMutation {
@@ -55,6 +57,20 @@ struct PersistedPending {
     conflict_reason: Option<String>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct PersistedSnapshot {
+    summary: ArtifactSummary,
+    version: ArtifactVersion,
+    confirmed_state: Value,
+    confirmed_rev: u64,
+    confirmed_version: u64,
+    confirmed_schema_version: u32,
+    #[serde(default)]
+    diagnostics: Vec<ArtifactDiagnostic>,
+    cached_at_ms: u64,
+    last_accessed_ms: u64,
+}
+
 #[derive(Clone, Debug)]
 pub struct ArtifactEntry {
     pub summary: Option<ArtifactSummary>,
@@ -70,6 +86,8 @@ pub struct ArtifactEntry {
     pub in_flight_owner: Option<u64>,
     pub conflict_reason: Option<String>,
     pub deleted: bool,
+    pub is_cached_snapshot: bool,
+    pub cached_at_ms: Option<u64>,
     pub next_subscription_id: u64,
     pub active_subscriptions: BTreeSet<u64>,
 }
@@ -90,6 +108,8 @@ impl Default for ArtifactEntry {
             in_flight_owner: None,
             conflict_reason: None,
             deleted: false,
+            is_cached_snapshot: false,
+            cached_at_ms: None,
             next_subscription_id: 0,
             active_subscriptions: BTreeSet::new(),
         }
@@ -209,10 +229,18 @@ pub fn move_targets_for_artifacts(
             .iter()
             .all(|&from| placement::shares_a_group(&index.state, from, cand))
     };
+    let matches_all_devices = |dev: DeviceId| {
+        affected
+            .iter()
+            .all(|summary| owner_device_id(index, summary).is_none_or(|d| d == dev))
+    };
 
     let mut spaces: Vec<(String, MoveArtifactTarget)> = Vec::new();
     for (&space_id, space) in &index.spaces {
-        if space.deleting || excluding.contains(&space.thread_id) {
+        if space.deleting
+            || excluding.contains(&space.thread_id)
+            || !matches_all_devices(space.owner_device_id)
+        {
             continue;
         }
         if index
@@ -251,6 +279,7 @@ pub fn move_targets_for_artifacts(
             || listed.summary.archived.is_some()
             || listed.summary.has_expired()
             || listed.is_hidden_automation()
+            || !matches_all_devices(listed.worker)
         {
             continue;
         }
@@ -421,9 +450,64 @@ pub fn format_diagnostics_prompt(
     lines.join("\n")
 }
 
+pub fn owner_device_id(index: &Index, summary: &ArtifactSummary) -> Option<DeviceId> {
+    if let Some(dev) = summary.owner_device {
+        return Some(dev);
+    }
+    let root = root_of(index, summary.owner);
+    if let Some(space_id) = space_for_owner(index, root)
+        && let Some(space) = index.spaces.get(&space_id)
+    {
+        return Some(space.owner_device_id);
+    }
+    index.threads.get(&root).map(|listed| listed.worker)
+}
+
+pub fn owner_offline_device(
+    index: &Index,
+    summary: &ArtifactSummary,
+    is_up_to_date: bool,
+) -> Option<String> {
+    if !is_up_to_date {
+        return None;
+    }
+    let device = owner_device_id(index, summary)?;
+    (index.device(device).is == meh_link::api::devices::DeviceIs::Offline)
+        .then(|| index.state.device_name(device))
+}
+
+pub fn offline_cached_label(device_name: &str) -> String {
+    format!("{device_name} is offline · cached snapshot")
+}
+
+pub fn offline_unavailable_label(device_name: &str) -> String {
+    format!("{device_name} is offline")
+}
+
+pub fn extract_offline_device_name(
+    index: &Index,
+    summary: Option<&ArtifactSummary>,
+    error_message: &str,
+) -> String {
+    if let Some(summary) = summary
+        && let Some(dev) = owner_device_id(index, summary)
+    {
+        return index.state.device_name(dev);
+    }
+    if let Some(name) = error_message.strip_suffix(" is offline")
+        && !name.trim().is_empty()
+    {
+        return name.trim().to_owned();
+    }
+    "Owner device".to_owned()
+}
+
 pub struct ArtifactStore {
     blob_dir: Option<PathBuf>,
+    snapshot_dir: Option<PathBuf>,
     pending_dir: Option<PathBuf>,
+    max_cached_snapshots: usize,
+    max_cached_blob_bytes: u64,
     memory_blobs: BTreeMap<String, Vec<u8>>,
     entries: BTreeMap<(DeviceId, ArtifactId), ArtifactEntry>,
     eval_paused: BTreeSet<ArtifactId>,
@@ -433,7 +517,10 @@ impl ArtifactStore {
     pub fn memory() -> Self {
         Self {
             blob_dir: None,
+            snapshot_dir: None,
             pending_dir: None,
+            max_cached_snapshots: DEFAULT_MAX_CACHED_SNAPSHOTS,
+            max_cached_blob_bytes: DEFAULT_MAX_CACHED_BLOB_BYTES,
             memory_blobs: BTreeMap::new(),
             entries: BTreeMap::new(),
             eval_paused: BTreeSet::new(),
@@ -441,13 +528,32 @@ impl ArtifactStore {
     }
 
     pub fn on_disk(cache_dir: PathBuf, data_dir: PathBuf) -> Self {
+        Self::on_disk_with_limits(
+            cache_dir,
+            data_dir,
+            DEFAULT_MAX_CACHED_SNAPSHOTS,
+            DEFAULT_MAX_CACHED_BLOB_BYTES,
+        )
+    }
+
+    pub fn on_disk_with_limits(
+        cache_dir: PathBuf,
+        data_dir: PathBuf,
+        max_cached_snapshots: usize,
+        max_cached_blob_bytes: u64,
+    ) -> Self {
         let blob_dir = cache_dir.join("artifact-blobs");
+        let snapshot_dir = cache_dir.join("artifact-snapshots");
         let pending_dir = data_dir.join("artifact-pending");
         let _ = fs::create_dir_all(&blob_dir);
+        let _ = fs::create_dir_all(&snapshot_dir);
         let _ = fs::create_dir_all(&pending_dir);
         Self {
             blob_dir: Some(blob_dir),
+            snapshot_dir: Some(snapshot_dir),
             pending_dir: Some(pending_dir),
+            max_cached_snapshots,
+            max_cached_blob_bytes,
             memory_blobs: BTreeMap::new(),
             entries: BTreeMap::new(),
             eval_paused: BTreeSet::new(),
@@ -470,6 +576,11 @@ impl ArtifactStore {
         self.entries.get(&(gateway, artifact))
     }
 
+    pub fn has_cached_snapshot(&mut self, gateway: DeviceId, artifact: ArtifactId) -> bool {
+        self.ensure_entry(gateway, artifact);
+        self.bundle_files(gateway, artifact).is_some()
+    }
+
     pub fn ensure_entry(&mut self, gateway: DeviceId, artifact: ArtifactId) -> &mut ArtifactEntry {
         let key = (gateway, artifact);
         if !self.entries.contains_key(&key) {
@@ -477,6 +588,29 @@ impl ArtifactStore {
             if let Some(loaded) = self.load_persisted_pending(gateway, artifact) {
                 entry.pending = loaded.pending;
                 entry.conflict_reason = loaded.conflict_reason;
+            }
+            if let Some(mut snap) = self.load_persisted_snapshot(gateway, artifact) {
+                let all_blobs_present = snap
+                    .version
+                    .files
+                    .values()
+                    .all(|meta| self.has_blob(&meta.hash));
+                if all_blobs_present {
+                    entry.summary = Some(snap.summary.clone());
+                    entry.version = Some(snap.version.clone());
+                    entry.confirmed_state = snap.confirmed_state.clone();
+                    entry.confirmed_rev = snap.confirmed_rev;
+                    entry.confirmed_version = snap.confirmed_version;
+                    entry.confirmed_schema_version = snap.confirmed_schema_version;
+                    entry.diagnostics = snap.diagnostics.clone();
+                    entry.is_cached_snapshot = true;
+                    entry.cached_at_ms = Some(snap.cached_at_ms);
+                    entry.touch_state();
+                    snap.last_accessed_ms = now_epoch_ms();
+                    self.write_snapshot_file(gateway, artifact, &snap);
+                } else {
+                    self.remove_persisted_snapshot(gateway, artifact);
+                }
             }
             self.entries.insert(key, entry);
         }
@@ -623,6 +757,8 @@ impl ArtifactStore {
         entry.confirmed_version = reply.summary.latest_version;
         entry.version = Some(reply.version);
         entry.diagnostics = reply.diagnostics;
+        entry.is_cached_snapshot = false;
+        entry.cached_at_ms = Some(now_epoch_ms());
         if !same_version_stale_rev {
             entry.confirmed_schema_version = reply.summary.state_schema_version;
             entry.confirmed_rev = reply.summary.state_rev;
@@ -637,6 +773,7 @@ impl ArtifactStore {
             merged.state_schema_version = entry.confirmed_schema_version;
             entry.summary = Some(merged);
         }
+        self.persist_snapshot(gateway, artifact);
     }
 
     pub fn sync_summary_from_index(
@@ -660,6 +797,7 @@ impl ArtifactStore {
         existing.name.clone_from(&summary.name);
         existing.icon.clone_from(&summary.icon);
         existing.owner = summary.owner;
+        existing.owner_device = summary.owner_device;
         existing.ownership_generation = summary.ownership_generation;
         existing.archived_at_ms = summary.archived_at_ms;
         existing.updated_at_ms = summary.updated_at_ms;
@@ -704,6 +842,7 @@ impl ArtifactStore {
             } => {
                 let prev_version = entry.confirmed_version;
                 entry.deleted = false;
+                entry.is_cached_snapshot = false;
                 entry.confirmed_rev = summary.state_rev;
                 entry.confirmed_version = summary.latest_version;
                 entry.confirmed_schema_version = summary.state_schema_version;
@@ -711,8 +850,10 @@ impl ArtifactStore {
                 entry.diagnostics = diagnostics;
                 entry.summary = Some(summary);
                 entry.touch_state();
+                let reload_content = prev_version != 0 && prev_version != entry.confirmed_version;
+                self.persist_snapshot(gateway, artifact);
                 ApplyEventResult::Applied(ArtifactEventEffect {
-                    reload_content: prev_version != 0 && prev_version != entry.confirmed_version,
+                    reload_content,
                     state_changed: true,
                     deleted: false,
                 })
@@ -735,6 +876,7 @@ impl ArtifactStore {
                     summary.state_schema_version = state_schema_version;
                 }
                 entry.touch_state();
+                self.persist_snapshot(gateway, artifact);
                 ApplyEventResult::Applied(ArtifactEventEffect {
                     reload_content: false,
                     state_changed: true,
@@ -770,6 +912,7 @@ impl ArtifactStore {
                 entry.conflict_reason = None;
                 entry.touch_state();
                 let _ = self.persist_pending(gateway, artifact);
+                self.remove_persisted_snapshot(gateway, artifact);
                 ApplyEventResult::Applied(ArtifactEventEffect {
                     reload_content: false,
                     state_changed: false,
@@ -984,6 +1127,7 @@ impl ArtifactStore {
         }
         entry.touch_state();
         let _ = self.persist_pending(gateway, artifact);
+        self.persist_snapshot(gateway, artifact);
     }
 
     pub fn resolve_use_latest(&mut self, gateway: DeviceId, artifact: ArtifactId) {
@@ -1065,6 +1209,10 @@ impl ArtifactStore {
             pending: entry.pending.clone(),
             conflict_reason: entry.conflict_reason.clone(),
         };
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|err| format!("couldn't prepare pending edits directory: {err}"))?;
+        }
         let raw = serde_json::to_vec(&saved)
             .map_err(|err| format!("couldn't encode pending edits: {err}"))?;
         let tmp = path.with_extension("tmp");
@@ -1072,6 +1220,220 @@ impl ArtifactStore {
         fs::rename(&tmp, &path).map_err(|err| format!("couldn't save pending edits: {err}"))?;
         Ok(())
     }
+
+    fn snapshot_path(&self, gateway: DeviceId, artifact: ArtifactId) -> Option<PathBuf> {
+        Some(
+            self.snapshot_dir
+                .as_ref()?
+                .join(format!("{gateway}-{artifact}.json")),
+        )
+    }
+
+    fn load_persisted_snapshot(
+        &self,
+        gateway: DeviceId,
+        artifact: ArtifactId,
+    ) -> Option<PersistedSnapshot> {
+        let path = self.snapshot_path(gateway, artifact)?;
+        let raw = fs::read_to_string(path).ok()?;
+        serde_json::from_str(&raw).ok()
+    }
+
+    fn write_snapshot_file(
+        &self,
+        gateway: DeviceId,
+        artifact: ArtifactId,
+        snap: &PersistedSnapshot,
+    ) {
+        let Some(path) = self.snapshot_path(gateway, artifact) else {
+            return;
+        };
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Ok(raw) = serde_json::to_vec(snap) {
+            let tmp = path.with_extension("tmp");
+            if fs::write(&tmp, raw).is_ok() {
+                let _ = fs::rename(&tmp, &path);
+            }
+        }
+    }
+
+    fn persist_snapshot(&mut self, gateway: DeviceId, artifact: ArtifactId) {
+        let Some(entry) = self.entries.get(&(gateway, artifact)) else {
+            return;
+        };
+        if entry.deleted {
+            return;
+        }
+        let (Some(summary), Some(version)) = (&entry.summary, &entry.version) else {
+            return;
+        };
+        if version.version != entry.confirmed_version {
+            return;
+        }
+        if let Some(dir) = &self.blob_dir {
+            for meta in version.files.values() {
+                if !is_valid_hash(&meta.hash) {
+                    continue;
+                }
+                let target = blob_path(dir, &meta.hash);
+                if !target.exists()
+                    && let Some(bytes) = self.memory_blobs.get(&meta.hash)
+                {
+                    if let Some(parent) = target.parent() {
+                        let _ = fs::create_dir_all(parent);
+                    }
+                    let tmp = target.with_extension("tmp");
+                    if fs::write(&tmp, bytes).is_ok() {
+                        let _ = fs::rename(&tmp, &target);
+                    }
+                }
+            }
+        }
+        let now = now_epoch_ms();
+        let snap = PersistedSnapshot {
+            summary: summary.clone(),
+            version: version.clone(),
+            confirmed_state: entry.confirmed_state.clone(),
+            confirmed_rev: entry.confirmed_rev,
+            confirmed_version: entry.confirmed_version,
+            confirmed_schema_version: entry.confirmed_schema_version,
+            diagnostics: entry.diagnostics.clone(),
+            cached_at_ms: entry.cached_at_ms.unwrap_or(now),
+            last_accessed_ms: now,
+        };
+        self.write_snapshot_file(gateway, artifact, &snap);
+        self.prune_snapshots();
+    }
+
+    fn remove_persisted_snapshot(&self, gateway: DeviceId, artifact: ArtifactId) {
+        if let Some(path) = self.snapshot_path(gateway, artifact) {
+            let _ = fs::remove_file(path);
+        }
+    }
+
+    fn prune_snapshots(&mut self) {
+        let Some(snap_dir) = &self.snapshot_dir else {
+            return;
+        };
+        let Ok(read_dir) = fs::read_dir(snap_dir) else {
+            return;
+        };
+        struct CachedSnap {
+            path: PathBuf,
+            last_accessed_ms: u64,
+            manifest_bytes: u64,
+            blobs: BTreeMap<String, u64>,
+        }
+        let mut items = Vec::new();
+        let mut blob_refs: BTreeMap<String, (usize, u64)> = BTreeMap::new();
+        let mut total_bytes: u64 = 0;
+        for entry in read_dir.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            let Ok(raw) = fs::read(&path) else {
+                continue;
+            };
+            let Ok(parsed) = serde_json::from_slice::<PersistedSnapshot>(&raw) else {
+                let _ = fs::remove_file(&path);
+                continue;
+            };
+            let manifest_bytes = raw.len() as u64;
+            total_bytes = total_bytes.saturating_add(manifest_bytes);
+            let mut blobs = BTreeMap::new();
+            for meta in parsed.version.files.values() {
+                if blobs.insert(meta.hash.clone(), meta.bytes).is_none() {
+                    let entry = blob_refs
+                        .entry(meta.hash.clone())
+                        .or_insert((0, meta.bytes));
+                    if entry.0 == 0 {
+                        total_bytes = total_bytes.saturating_add(meta.bytes);
+                    }
+                    entry.0 += 1;
+                }
+            }
+            items.push(CachedSnap {
+                path,
+                last_accessed_ms: parsed.last_accessed_ms,
+                manifest_bytes,
+                blobs,
+            });
+        }
+        items.sort_by(|a, b| {
+            a.last_accessed_ms
+                .cmp(&b.last_accessed_ms)
+                .then_with(|| a.path.cmp(&b.path))
+        });
+        let mut keep_from = 0usize;
+        while keep_from < items.len()
+            && (items.len() - keep_from > self.max_cached_snapshots
+                || (total_bytes > self.max_cached_blob_bytes && items.len() - keep_from > 1))
+        {
+            let evicted = &items[keep_from];
+            let _ = fs::remove_file(&evicted.path);
+            total_bytes = total_bytes.saturating_sub(evicted.manifest_bytes);
+            for hash in evicted.blobs.keys() {
+                if let Some((count, bytes)) = blob_refs.get_mut(hash) {
+                    *count = count.saturating_sub(1);
+                    if *count == 0 {
+                        total_bytes = total_bytes.saturating_sub(*bytes);
+                    }
+                }
+            }
+            keep_from += 1;
+        }
+        let mut referenced = BTreeSet::new();
+        for item in &items[keep_from..] {
+            referenced.extend(item.blobs.keys().cloned());
+        }
+        for entry in self.entries.values() {
+            if entry.active_subscriptions.is_empty() {
+                continue;
+            }
+            if let Some(version) = &entry.version {
+                for meta in version.files.values() {
+                    referenced.insert(meta.hash.clone());
+                }
+            }
+        }
+        if let Some(blob_dir) = &self.blob_dir
+            && let Ok(prefixes) = fs::read_dir(blob_dir)
+        {
+            for prefix in prefixes.flatten() {
+                if let Ok(files) = fs::read_dir(prefix.path()) {
+                    for file in files.flatten() {
+                        let path = file.path();
+                        if let Some(name) = path.file_name().and_then(|n| n.to_str())
+                            && is_valid_hash(name)
+                            && !referenced.contains(name)
+                        {
+                            let _ = fs::remove_file(path);
+                        }
+                    }
+                }
+            }
+        }
+        self.memory_blobs
+            .retain(|hash, _| referenced.contains(hash));
+    }
+}
+
+fn now_epoch_ms() -> u64 {
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let wall = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    LAST.try_update(
+        std::sync::atomic::Ordering::Relaxed,
+        std::sync::atomic::Ordering::Relaxed,
+        |prev| Some(wall.max(prev.saturating_add(1))),
+    )
+    .map(|prev| wall.max(prev.saturating_add(1)))
+    .unwrap_or(wall)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1126,6 +1488,7 @@ mod tests {
             id,
             kind: ArtifactKind::Widget,
             owner: ThreadId::made_at(1),
+            owner_device: None,
             ownership_generation: 0,
             name: "Map".into(),
             icon: None,
@@ -1138,6 +1501,138 @@ mod tests {
             updated_at_ms: 1,
             archived_at_ms: None,
         }
+    }
+
+    #[test]
+    fn offline_snapshot_persists_across_restart_and_evicts_lru_with_blob_sweep() {
+        let dir = TestDir::new();
+        let gw = DeviceId::made_at(1);
+        let a1 = ArtifactId::made_at(100);
+        let a2 = ArtifactId::made_at(101);
+        let a3 = ArtifactId::made_at(102);
+
+        let make_reply = |id: ArtifactId, html: &[u8], state: Value| {
+            let hash = sha256_hex(html);
+            let mut files = BTreeMap::new();
+            files.insert(
+                "index.html".to_owned(),
+                meh_proto::artifact::ArtifactFileMeta {
+                    hash: hash.clone(),
+                    mime: "text/html; charset=utf-8".to_owned(),
+                    bytes: html.len() as u64,
+                },
+            );
+            let mut blobs = BTreeMap::new();
+            blobs.insert(hash, meh_link::pairing::Bytes(html.to_vec()));
+            ReadArtifactReply {
+                summary: sample_summary(id, 3, 2),
+                version: ArtifactVersion {
+                    version: 2,
+                    files,
+                    state_schema_version: 1,
+                    state_checkpoint_hash: None,
+                    note: None,
+                    created_at_ms: 10,
+                },
+                state: Some(state),
+                checkpoint_state: None,
+                blobs,
+                diagnostics: vec![],
+            }
+        };
+
+        let mut store = ArtifactStore::on_disk_with_limits(
+            dir.join("cache"),
+            dir.join("data"),
+            2,
+            DEFAULT_MAX_CACHED_BLOB_BYTES,
+        );
+        store.apply_read_reply(gw, a1, make_reply(a1, b"<h1>one</h1>", json!({"v": 1})));
+        store.apply_read_reply(gw, a2, make_reply(a2, b"<h1>two</h1>", json!({"v": 2})));
+
+        let mut restarted = ArtifactStore::on_disk_with_limits(
+            dir.join("cache"),
+            dir.join("data"),
+            2,
+            DEFAULT_MAX_CACHED_BLOB_BYTES,
+        );
+        assert!(restarted.has_cached_snapshot(gw, a1));
+        assert!(restarted.has_cached_snapshot(gw, a2));
+        let entry1 = restarted.entry(gw, a1).unwrap();
+        assert!(entry1.is_cached_snapshot);
+        assert_eq!(entry1.confirmed_state, json!({"v": 1}));
+        assert_eq!(entry1.confirmed_rev, 3);
+        let files1 = restarted.bundle_files(gw, a1).unwrap();
+        assert_eq!(files1["index.html"], b"<h1>one</h1>");
+
+        restarted.apply_read_reply(gw, a2, make_reply(a2, b"<h1>two</h1>", json!({"v": 2})));
+        restarted.apply_read_reply(gw, a3, make_reply(a3, b"<h1>three</h1>", json!({"v": 3})));
+
+        let mut after_evict = ArtifactStore::on_disk_with_limits(
+            dir.join("cache"),
+            dir.join("data"),
+            2,
+            DEFAULT_MAX_CACHED_BLOB_BYTES,
+        );
+        assert!(!after_evict.has_cached_snapshot(gw, a1));
+        assert!(after_evict.has_cached_snapshot(gw, a2));
+        assert!(after_evict.has_cached_snapshot(gw, a3));
+        let h1 = sha256_hex(b"<h1>one</h1>");
+        assert!(after_evict.get_blob(&h1).is_none());
+    }
+
+    #[test]
+    fn stores_open_preserves_artifact_snapshots_across_local_store_layout_cleanup() {
+        let dir = TestDir::new();
+        let gw = DeviceId::made_at(1);
+        let a1 = ArtifactId::made_at(10);
+        let html = b"<h1>persisted</h1>";
+        let hash = sha256_hex(html);
+        let mut files = BTreeMap::new();
+        files.insert(
+            "index.html".to_owned(),
+            meh_proto::artifact::ArtifactFileMeta {
+                hash: hash.clone(),
+                mime: "text/html; charset=utf-8".to_owned(),
+                bytes: html.len() as u64,
+            },
+        );
+        let mut blobs = BTreeMap::new();
+        blobs.insert(hash, meh_link::pairing::Bytes(html.to_vec()));
+        let reply = ReadArtifactReply {
+            summary: sample_summary(a1, 2, 1),
+            version: ArtifactVersion {
+                version: 1,
+                files,
+                state_schema_version: 1,
+                state_checkpoint_hash: None,
+                note: None,
+                created_at_ms: 10,
+            },
+            state: Some(json!({"saved": true})),
+            checkpoint_state: None,
+            blobs,
+            diagnostics: vec![],
+        };
+
+        let mut stores = crate::client_state::Stores::open(dir.as_path()).unwrap();
+        stores.local.flush();
+        stores.artifacts.apply_read_reply(gw, a1, reply);
+        stores.local.clear();
+        stores.local.flush();
+        drop(stores);
+
+        let mut reopened = crate::client_state::Stores::open(dir.as_path()).unwrap();
+        reopened.local.flush();
+        assert!(reopened.artifacts.has_cached_snapshot(gw, a1));
+        assert_eq!(
+            reopened.artifacts.bundle_files(gw, a1).unwrap()["index.html"],
+            html
+        );
+        assert_eq!(
+            reopened.artifacts.entry(gw, a1).unwrap().confirmed_state,
+            json!({"saved": true})
+        );
     }
 
     #[test]
@@ -2007,5 +2502,64 @@ mod tests {
         assert!(can_undo_move(&index, root_thread, true, true));
         assert!(!can_undo_move(&index, adopted_child, false, false));
         assert!(!can_undo_move(&index, space_thread, false, false));
+    }
+
+    #[test]
+    fn prune_snapshots_evicts_memory_blobs_and_deduplicates_shared_blob_bytes() {
+        let dir = TestDir::new();
+        let cache_dir = dir.as_path().join("cache");
+        let data_dir = dir.as_path().join("data");
+        let gw = DeviceId::made_at(1);
+
+        let shared_bytes = vec![b'x'; 2000];
+        let shared_hash = sha256_hex(&shared_bytes);
+        let unique_bytes = vec![b'y'; 2000];
+        let unique_hash = sha256_hex(&unique_bytes);
+
+        let a1 = ArtifactId::made_at(1);
+        let a2 = ArtifactId::made_at(2);
+        let a3 = ArtifactId::made_at(3);
+
+        let make_reply = |id: ArtifactId, hash: &str, bytes: &[u8]| ReadArtifactReply {
+            summary: sample_summary(id, 1, 1),
+            version: ArtifactVersion {
+                version: 1,
+                files: BTreeMap::from([(
+                    "index.html".into(),
+                    meh_proto::artifact::ArtifactFileMeta {
+                        hash: hash.to_owned(),
+                        bytes: bytes.len() as u64,
+                        mime: "text/html".into(),
+                    },
+                )]),
+                state_schema_version: 1,
+                state_checkpoint_hash: None,
+                note: None,
+                created_at_ms: 1,
+            },
+            state: Some(json!({"id": id.to_string()})),
+            checkpoint_state: None,
+            blobs: BTreeMap::from([(hash.to_owned(), meh_link::pairing::Bytes(bytes.to_vec()))]),
+            diagnostics: vec![],
+        };
+
+        let mut store =
+            ArtifactStore::on_disk_with_limits(cache_dir.clone(), data_dir.clone(), 4, 4000);
+        store.apply_read_reply(gw, a1, make_reply(a1, &shared_hash, &shared_bytes));
+        store.apply_read_reply(gw, a2, make_reply(a2, &shared_hash, &shared_bytes));
+        assert!(store.snapshot_path(gw, a1).unwrap().exists());
+        assert!(store.snapshot_path(gw, a2).unwrap().exists());
+
+        store.apply_read_reply(gw, a3, make_reply(a3, &unique_hash, &unique_bytes));
+        let mut store2 =
+            ArtifactStore::on_disk_with_limits(cache_dir.clone(), data_dir.clone(), 1, 10_000);
+        store2.apply_read_reply(gw, a3, make_reply(a3, &unique_hash, &unique_bytes));
+        assert!(store2.snapshot_path(gw, a3).unwrap().exists());
+        assert!(!store2.snapshot_path(gw, a1).unwrap().exists());
+        assert!(!store2.snapshot_path(gw, a2).unwrap().exists());
+        assert!(
+            !store2.known_hashes().contains(&shared_hash),
+            "evicted unreferenced blob must be dropped from memory_blobs too"
+        );
     }
 }

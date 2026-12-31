@@ -87,6 +87,7 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
         devices::forget(step, *device)?;
         cut_off_beside(step, *device);
     }
+    artifacts::forget_devices(step, devices)?;
     Ok(())
 }
 
@@ -123,6 +124,7 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
     skills::forget_devices(step, &[old])?;
     projects::replace_device(step, old, new)?;
     spaces::replace_device(step, old, new)?;
+    artifacts::replace_device(step, old, new)?;
     threads::replace_device(step, old, new)?;
     views::replace_device(step, old, new)?;
     metrics::forget(step, old)?;

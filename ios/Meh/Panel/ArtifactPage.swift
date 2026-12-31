@@ -90,6 +90,8 @@ struct ArtifactState: Decodable, Equatable, Sendable {
     let pinned: Bool?
     let archived: Bool?
     let deleted: Bool?
+    let offlineNotice: String?
+    let offlineReadOnly: Bool?
     let loading: Bool?
     let updating: Bool?
     let error: String?
@@ -669,6 +671,11 @@ struct ArtifactPage: View {
             } else if state?.evalPaused == true {
                 banner("Inspection paused") {
                     PlainButton(words: "Resume") { gateway.artifact.resumeEval() }
+                }
+            }
+            if let offlineNotice = state?.offlineNotice, !offlineNotice.isEmpty {
+                banner(offlineNotice) {
+                    PlainButton(words: "Retry") { gateway.artifact.reload() }
                 }
             }
             if state?.archived == true {

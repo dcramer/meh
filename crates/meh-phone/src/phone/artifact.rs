@@ -490,6 +490,27 @@ impl Actor {
         self.tell_artifact();
     }
 
+    pub(super) fn refresh_offline_artifact_if_online(&mut self) {
+        if !self.board.is_up_to_date() {
+            return;
+        }
+        let Some((_, artifact)) = self.artifact.active() else {
+            return;
+        };
+        let Some(summary) = self.board.index.artifacts.get(&artifact) else {
+            return;
+        };
+        let owner_offline =
+            meh_client::artifact_store::owner_offline_device(&self.board.index, summary, true);
+        if self.artifact.offline_device().is_some() && owner_offline.is_none() {
+            self.fetch_artifact();
+            self.follow_artifact();
+        } else if self.artifact.offline_device().is_none() && owner_offline.is_some() {
+            self.artifact.set_offline_device(owner_offline);
+            self.tell_artifact();
+        }
+    }
+
     pub(super) fn fetch_artifact(&mut self) {
         let Some((_, artifact)) = self.artifact.active() else {
             return;
@@ -502,6 +523,21 @@ impl Actor {
             return;
         };
         let gateway = link.paired().gateway;
+        let cached_version = {
+            let store = self.board.artifacts_mut();
+            if store.has_cached_snapshot(gateway, artifact) {
+                store.entry(gateway, artifact).map(|e| e.confirmed_version)
+            } else {
+                None
+            }
+        };
+        if let Some(ver) = cached_version
+            && self.artifact.loaded_version().is_none()
+        {
+            self.artifact.set_loaded_version(Some(ver));
+            self.artifact
+                .sync_host(gateway, &mut self.board, &self.look);
+        }
         let known_hashes = self.board.artifacts().known_hashes_for(gateway, artifact);
         let generation = self.artifact.generation();
         self.artifact.set_loading(true);
@@ -603,6 +639,7 @@ impl Actor {
         match reply {
             Ok(reply) => {
                 self.artifact.set_deleted(false);
+                self.artifact.set_offline_device(None);
                 self.artifact.set_error(None);
                 if self
                     .artifact
@@ -627,9 +664,49 @@ impl Actor {
                 code: ErrorCode::Gone,
                 ..
             }) => {
+                self.artifact.set_offline_device(None);
                 self.artifact.set_deleted(true);
             }
+            Err(ClientError::Refused {
+                code: ErrorCode::Offline,
+                ref message,
+                ..
+            }) => {
+                let device_name = {
+                    let summary = self.board.index.artifacts.get(&artifact);
+                    meh_client::artifact_store::extract_offline_device_name(
+                        &self.board.index,
+                        summary,
+                        message,
+                    )
+                };
+                if self
+                    .board
+                    .artifacts_mut()
+                    .has_cached_snapshot(gateway, artifact)
+                {
+                    if self.artifact.loaded_version().is_none()
+                        && let Some(ver) = self
+                            .board
+                            .artifacts()
+                            .entry(gateway, artifact)
+                            .map(|e| e.confirmed_version)
+                    {
+                        self.artifact.set_loaded_version(Some(ver));
+                    }
+                    self.artifact.set_offline_device(Some(device_name));
+                    self.artifact.set_error(None);
+                    self.artifact
+                        .sync_host(gateway, &mut self.board, &self.look);
+                } else {
+                    self.artifact.set_offline_device(Some(device_name.clone()));
+                    self.artifact.set_error(Some(
+                        meh_client::artifact_store::offline_unavailable_label(&device_name),
+                    ));
+                }
+            }
             Err(err) => {
+                self.artifact.set_offline_device(None);
                 self.artifact.set_error(Some(err.to_string()));
             }
         }
@@ -1109,6 +1186,7 @@ impl Actor {
         }
         self.artifact.reload();
         self.fetch_artifact();
+        self.follow_artifact();
     }
 
     pub(super) fn archive_artifact_by_id(&mut self, artifact: ArtifactId) {
@@ -1362,6 +1440,13 @@ impl Actor {
                 if self.artifact.is_previewing() {
                     self.artifact
                         .reject_request(req, "Previewing an older version (read-only)");
+                    return;
+                }
+                if let Some(device) = self.artifact.offline_device().map(str::to_owned) {
+                    self.artifact.reject_request(
+                        req,
+                        &format!("{device} is offline — cached snapshot is read-only"),
+                    );
                     return;
                 }
                 if target != artifact {

@@ -466,7 +466,7 @@ fn insert_value(db: &Connection, kind: ValueKind, id: impl ToString, value: Valu
 
 fn artifacts(db: &Connection, its: &Those) {
     let artifact = meh_proto::id::ArtifactId::made_at(its.number + 20);
-    let hash = "a".repeat(64);
+    let deleted_artifact = meh_proto::id::ArtifactId::made_at(its.number + 25);
     add(
         db,
         "artifacts",
@@ -474,6 +474,7 @@ fn artifacts(db: &Connection, its: &Those) {
             "id": artifact,
             "kind": "widget",
             "owner_thread_id": its.thread,
+            "owner_device_id": its.device,
             "ownership_generation": 0,
             "name": "Board",
             "icon": "box",
@@ -481,45 +482,11 @@ fn artifacts(db: &Connection, its: &Those) {
             "state_schema_version": 1,
             "state_rev": 1,
             "created_by": its.thread,
-            "idempotency_key": "k1",
             "created_at_ms": 1,
             "updated_at_ms": 1,
             "archived_at_ms": null,
-        }),
-    );
-    add(
-        db,
-        "artifact_versions",
-        json!({
-            "artifact_id": artifact,
-            "version": 1,
-            "files_manifest_json": {
-                "index.html": {"hash": hash, "mime": "text/html", "bytes": 12}
-            },
-            "state_schema_version": 1,
-            "state_checkpoint_hash": hash,
-            "note": "initial",
-            "created_at_ms": 1,
-        }),
-    );
-    add(
-        db,
-        "artifact_state",
-        json!({
-            "artifact_id": artifact,
-            "state_rev": 1,
-            "state_schema_version": 1,
-            "state_json": {"count": 1},
-        }),
-    );
-    add(
-        db,
-        "artifact_receipts",
-        json!({
-            "artifact_id": artifact,
-            "operation_id": "op-1",
-            "seq": 1,
-            "outcome_json": {"state_rev": 1, "state_schema_version": 1},
+            "sandbox_tainted": 0,
+            "last_editor_thread": null,
         }),
     );
     add(
@@ -542,6 +509,14 @@ fn artifacts(db: &Connection, its: &Those) {
             "artifact_id": artifact,
             "extension_id": is_on(its),
             "value_json": {"url": "https://docs.invalid/s/abc"},
+        }),
+    );
+    add(
+        db,
+        "artifact_deletions",
+        json!({
+            "artifact_id": deleted_artifact,
+            "owner_device_id": its.device,
         }),
     );
 }

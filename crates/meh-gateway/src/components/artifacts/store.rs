@@ -1,46 +1,27 @@
-use super::{BlobStore, State};
+use super::State;
 use crate::{
     Result, Step, StoreError,
     base::db::{Stored, id, json, parse, text},
+    shared::devices::took_the_place_of,
 };
 use meh_link::{
     api::{
-        Artifacts, Index, News,
-        artifacts::{
-            ArtifactDisposition, ArtifactEvent, CreateArtifactReply, CreateArtifactRequest,
-            EditArtifactReply, EditArtifactRequest, ManageArtifactAction, ReadArtifactReply,
-            owner_target, root_of, space_for_owner,
-        },
+        Artifacts, Index, News, WorkerInfo,
+        artifacts::{ArtifactEvent, owner_target, root_of, space_for_owner},
     },
-    pairing::Bytes,
     placement,
     rpc::{RpcError, RpcErrorKind},
 };
 use meh_proto::{
     artifact::{
-        ArtifactDiagnostic, ArtifactFileMeta, ArtifactKind, ArtifactManifest, ArtifactSummary,
-        ArtifactVersion, INDEX_HTML, LegacyArtifactScope, MAX_BUNDLE_BYTES,
-        MAX_DIAGNOSTIC_MESSAGE_BYTES, MAX_DIAGNOSTIC_SOURCE_BYTES, MAX_DIAGNOSTICS_PER_ARTIFACT,
-        MAX_FILES_PER_VERSION, MAX_RECEIPTS_PER_ARTIFACT, RETAINED_CHECKPOINTS, RETAINED_VERSIONS,
-        StateMutation, StateMutationOutcome, apply_file_edits, apply_state_ops, guess_mime,
-        normalize_icon, normalize_name, sanitize_diagnostic_text, validate_rel_path,
-        validate_state_json,
+        ArtifactDiagnostic, ArtifactKind, ArtifactSummary, MAX_DIAGNOSTIC_MESSAGE_BYTES,
+        MAX_DIAGNOSTIC_SOURCE_BYTES, MAX_DIAGNOSTICS_PER_ARTIFACT, sanitize_diagnostic_text,
     },
-    id::{ArtifactId, ThreadId},
+    id::{ArtifactId, DeviceId, ThreadId},
 };
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::Path,
-};
-
-#[derive(Debug, Serialize, Deserialize)]
-struct AppliedReceipt {
-    state_rev: u64,
-    state_schema_version: u32,
-}
+use serde_json::Value;
+use std::collections::BTreeSet;
 
 pub const LEGACY_TABLES: &str = "CREATE TABLE living_artifacts (
     id TEXT PRIMARY KEY,
@@ -125,6 +106,16 @@ pub const EXTENSION_NOTES_TABLE: &str = "CREATE TABLE artifact_extension_notes (
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX artifact_extension_notes_by_extension
     ON artifact_extension_notes (extension_id);";
+
+const NOT_FOUND: &str = "artifact not found";
+
+pub(super) fn bad(msg: impl Into<String>) -> crate::GatewayError {
+    RpcError::from(msg.into()).into()
+}
+
+pub(super) fn gone(msg: impl Into<String>) -> crate::GatewayError {
+    RpcError::new(RpcErrorKind::Gone, msg).into()
+}
 
 pub fn load_extension_note(
     db: &Connection,
@@ -229,20 +220,11 @@ pub fn delete_extension_notes_for_missing(step: &mut Step) -> Result<()> {
     Ok(())
 }
 
-const NOT_FOUND: &str = "artifact not found";
-
-fn bad(msg: impl Into<String>) -> crate::GatewayError {
-    RpcError::from(msg.into()).into()
-}
-
-fn gone(msg: impl Into<String>) -> crate::GatewayError {
-    RpcError::new(RpcErrorKind::Gone, msg).into()
-}
-
 pub fn all(db: &Connection) -> Stored<Artifacts> {
     let mut query = db.prepare(
-        "SELECT id, kind, owner_thread_id, ownership_generation, name, icon, latest_version,
-                state_schema_version, state_rev, created_at_ms, updated_at_ms, archived_at_ms,
+        "SELECT id, kind, owner_thread_id, owner_device_id, ownership_generation, name, icon,
+                latest_version, state_schema_version, state_rev, created_at_ms, updated_at_ms,
+                archived_at_ms,
                 EXISTS (
                     SELECT 1 FROM artifact_diagnostics d
                     WHERE d.artifact_id = artifacts.id
@@ -258,23 +240,25 @@ pub fn all(db: &Connection) -> Stored<Artifacts> {
             let artifact_id: ArtifactId = id(&text(row, 0)?)?;
             let kind: ArtifactKind = parse(&format!("\"{}\"", text(row, 1)?))?;
             let owner: ThreadId = id(&text(row, 2)?)?;
-            let ownership_generation = row.get::<_, i64>(3)?.cast_unsigned();
-            let archived: Option<i64> = row.get(11)?;
-            let is_sandboxed: i64 = row.get(13)?;
+            let owner_device: DeviceId = id(&text(row, 3)?)?;
+            let ownership_generation = row.get::<_, i64>(4)?.cast_unsigned();
+            let archived: Option<i64> = row.get(12)?;
+            let is_sandboxed: i64 = row.get(14)?;
             let summary = ArtifactSummary {
                 id: artifact_id,
                 kind,
                 owner,
+                owner_device: Some(owner_device),
                 ownership_generation,
-                name: text(row, 4)?,
-                icon: row.get(5)?,
-                latest_version: row.get::<_, i64>(6)?.cast_unsigned(),
-                state_schema_version: row.get::<_, i64>(7)? as u32,
-                state_rev: row.get::<_, i64>(8)?.cast_unsigned(),
-                has_errors: row.get(12)?,
+                name: text(row, 5)?,
+                icon: row.get(6)?,
+                latest_version: row.get::<_, i64>(7)?.cast_unsigned(),
+                state_schema_version: row.get::<_, i64>(8)? as u32,
+                state_rev: row.get::<_, i64>(9)?.cast_unsigned(),
+                has_errors: row.get(13)?,
                 is_sandboxed: is_sandboxed != 0,
-                created_at_ms: row.get::<_, i64>(9)?.cast_unsigned(),
-                updated_at_ms: row.get::<_, i64>(10)?.cast_unsigned(),
+                created_at_ms: row.get::<_, i64>(10)?.cast_unsigned(),
+                updated_at_ms: row.get::<_, i64>(11)?.cast_unsigned(),
                 archived_at_ms: archived.map(i64::cast_unsigned),
             };
             Ok((artifact_id, summary))
@@ -282,18 +266,22 @@ pub fn all(db: &Connection) -> Stored<Artifacts> {
         match read() {
             Ok((artifact_id, summary)) => drop(found.insert(artifact_id, summary)),
             Err(error) => {
-                meh_telemetry::report!(error, "left a artifact alone that can't be read")
+                meh_telemetry::report!(error, "left an artifact alone that can't be read")
             }
         }
     }
     Ok(found)
 }
 
-pub fn load_summary(db: &Connection, artifact: ArtifactId) -> Result<ArtifactSummary> {
+pub fn load_summary_with_device(
+    db: &Connection,
+    artifact: ArtifactId,
+) -> Result<(ArtifactSummary, DeviceId)> {
     let mut query = db
         .prepare(
-            "SELECT id, kind, owner_thread_id, ownership_generation, name, icon, latest_version,
-                    state_schema_version, state_rev, created_at_ms, updated_at_ms, archived_at_ms,
+            "SELECT id, kind, owner_thread_id, owner_device_id, ownership_generation, name, icon,
+                    latest_version, state_schema_version, state_rev, created_at_ms, updated_at_ms,
+                    archived_at_ms,
                     EXISTS (
                         SELECT 1 FROM artifact_diagnostics d
                         WHERE d.artifact_id = artifacts.id
@@ -305,35 +293,22 @@ pub fn load_summary(db: &Connection, artifact: ArtifactId) -> Result<ArtifactSum
         .map_err(StoreError::from)?;
     let row = query
         .query_row([artifact.to_string()], |row| {
-            let id_str: String = row.get(0)?;
-            let kind_str: String = row.get(1)?;
-            let owner_str: String = row.get(2)?;
-            let ownership_generation: i64 = row.get(3)?;
-            let name: String = row.get(4)?;
-            let icon: Option<String> = row.get(5)?;
-            let latest_version: i64 = row.get(6)?;
-            let state_schema_version: i64 = row.get(7)?;
-            let state_rev: i64 = row.get(8)?;
-            let created_at_ms: i64 = row.get(9)?;
-            let updated_at_ms: i64 = row.get(10)?;
-            let archived_at_ms: Option<i64> = row.get(11)?;
-            let has_errors: bool = row.get(12)?;
-            let sandbox_tainted: i64 = row.get(13)?;
             Ok((
-                id_str,
-                kind_str,
-                owner_str,
-                ownership_generation,
-                name,
-                icon,
-                latest_version,
-                state_schema_version,
-                state_rev,
-                created_at_ms,
-                updated_at_ms,
-                archived_at_ms,
-                has_errors,
-                sandbox_tainted != 0,
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, String>(5)?,
+                row.get::<_, Option<String>>(6)?,
+                row.get::<_, i64>(7)?,
+                row.get::<_, i64>(8)?,
+                row.get::<_, i64>(9)?,
+                row.get::<_, i64>(10)?,
+                row.get::<_, i64>(11)?,
+                row.get::<_, Option<i64>>(12)?,
+                row.get::<_, bool>(13)?,
+                row.get::<_, i64>(14)? != 0,
             ))
         })
         .optional()
@@ -342,85 +317,56 @@ pub fn load_summary(db: &Connection, artifact: ArtifactId) -> Result<ArtifactSum
     let artifact_id: ArtifactId = id(&row.0)?;
     let kind: ArtifactKind = parse(&format!("\"{}\"", row.1))?;
     let owner: ThreadId = id(&row.2)?;
-    Ok(ArtifactSummary {
+    let owner_device: DeviceId = id(&row.3)?;
+    let summary = ArtifactSummary {
         id: artifact_id,
         kind,
         owner,
-        ownership_generation: row.3.cast_unsigned(),
-        name: row.4,
-        icon: row.5,
-        latest_version: row.6.cast_unsigned(),
-        state_schema_version: row.7 as u32,
-        state_rev: row.8.cast_unsigned(),
-        has_errors: row.12,
-        is_sandboxed: row.13,
-        created_at_ms: row.9.cast_unsigned(),
-        updated_at_ms: row.10.cast_unsigned(),
-        archived_at_ms: row.11.map(i64::cast_unsigned),
-    })
+        owner_device: Some(owner_device),
+        ownership_generation: row.4.cast_unsigned(),
+        name: row.5,
+        icon: row.6,
+        latest_version: row.7.cast_unsigned(),
+        state_schema_version: row.8 as u32,
+        state_rev: row.9.cast_unsigned(),
+        has_errors: row.13,
+        is_sandboxed: row.14,
+        created_at_ms: row.10.cast_unsigned(),
+        updated_at_ms: row.11.cast_unsigned(),
+        archived_at_ms: row.12.map(i64::cast_unsigned),
+    };
+    Ok((summary, owner_device))
 }
 
-pub fn load_version(
+pub fn load_summary(db: &Connection, artifact: ArtifactId) -> Result<ArtifactSummary> {
+    load_summary_with_device(db, artifact).map(|(summary, _)| summary)
+}
+
+pub fn load_routing_meta(
+    db: &Connection,
+    artifact: ArtifactId,
+) -> Result<(ArtifactSummary, bool, Option<ThreadId>)> {
+    let summary = load_summary(db, artifact)?;
+    let owner = summary.owner;
+    let tainted = summary.is_sandboxed;
+    Ok((summary, tainted, Some(owner)))
+}
+
+pub fn has_diagnostics_for_version(
     db: &Connection,
     artifact: ArtifactId,
     version: u64,
-) -> Result<ArtifactVersion> {
-    let row = db
-        .query_row(
-            "SELECT version, files_manifest_json, state_schema_version,
-                    state_checkpoint_hash, note, created_at_ms
-             FROM artifact_versions
-             WHERE artifact_id = ?1 AND version = ?2",
-            params![artifact.to_string(), version.cast_signed()],
-            |row| {
-                let version: i64 = row.get(0)?;
-                let manifest_json: String = row.get(1)?;
-                let schema: i64 = row.get(2)?;
-                let checkpoint: Option<String> = row.get(3)?;
-                let note: Option<String> = row.get(4)?;
-                let created_at_ms: i64 = row.get(5)?;
-                Ok((
-                    version,
-                    manifest_json,
-                    schema,
-                    checkpoint,
-                    note,
-                    created_at_ms,
-                ))
-            },
-        )
-        .optional()
-        .map_err(StoreError::from)?
-        .ok_or_else(|| bad(format!("artifact version {version} not found")))?;
-    let files: ArtifactManifest = parse(&row.1)?;
-    Ok(ArtifactVersion {
-        version: row.0.cast_unsigned(),
-        files,
-        state_schema_version: row.2 as u32,
-        state_checkpoint_hash: row.3,
-        note: row.4,
-        created_at_ms: row.5.cast_unsigned(),
-    })
-}
-
-pub fn load_state(db: &Connection, artifact: ArtifactId) -> Result<(u64, u32, Value)> {
-    let row = db
-        .query_row(
-            "SELECT state_rev, state_schema_version, state_json
-             FROM artifact_state WHERE artifact_id = ?1",
-            [artifact.to_string()],
-            |row| {
-                let rev: i64 = row.get(0)?;
-                let schema: i64 = row.get(1)?;
-                let raw: String = row.get(2)?;
-                Ok((rev, schema, raw))
-            },
-        )
-        .optional()
-        .map_err(StoreError::from)?
-        .ok_or_else(|| gone(NOT_FOUND))?;
-    let state: Value = parse(&row.2)?;
-    Ok((row.0.cast_unsigned(), row.1 as u32, state))
+) -> Result<bool> {
+    db.query_row(
+        "SELECT EXISTS (
+             SELECT 1 FROM artifact_diagnostics
+             WHERE artifact_id = ?1 AND version = ?2
+         )",
+        params![artifact.to_string(), version.cast_signed()],
+        |row| row.get(0),
+    )
+    .map_err(StoreError::from)
+    .map_err(Into::into)
 }
 
 pub fn load_diagnostics(
@@ -465,968 +411,158 @@ pub fn load_diagnostics(
     Ok(items)
 }
 
-fn validate_and_store_files(
-    blobs: &BlobStore,
-    kind: ArtifactKind,
-    raw_files: &BTreeMap<String, Bytes>,
-) -> Result<ArtifactManifest> {
-    if raw_files.is_empty() {
-        return Err(bad("artifact must contain at least one file"));
-    }
-    if raw_files.len() > MAX_FILES_PER_VERSION {
-        return Err(bad(format!(
-            "artifact exceeds maximum of {MAX_FILES_PER_VERSION} files"
-        )));
-    }
-    let mut normalized = BTreeMap::new();
-    let mut total_bytes: usize = 0;
-    for (path, content) in raw_files {
-        let clean = validate_rel_path(path).map_err(bad)?;
-        total_bytes = total_bytes
-            .checked_add(content.0.len())
-            .ok_or_else(|| bad("artifact bundle size overflow"))?;
-        if total_bytes > MAX_BUNDLE_BYTES {
-            return Err(bad(format!(
-                "artifact bundle exceeds maximum size of {MAX_BUNDLE_BYTES} bytes"
-            )));
-        }
-        normalized.insert(clean, content.0.as_slice());
-    }
-    if kind == ArtifactKind::Widget && !normalized.contains_key(INDEX_HTML) {
-        return Err(bad("widget artifact must include index.html"));
-    }
-    let mut manifest = ArtifactManifest::new();
-    for (path, bytes) in normalized {
-        let hash = blobs.put(bytes)?;
-        manifest.insert(
-            path.clone(),
-            ArtifactFileMeta {
-                hash,
-                mime: guess_mime(&path).to_owned(),
-                bytes: bytes.len() as u64,
-            },
-        );
-    }
-    Ok(manifest)
+fn is_deletion_queued(db: &Connection, artifact: ArtifactId) -> Result<bool> {
+    let exists: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM artifact_deletions WHERE artifact_id = ?1)",
+            [artifact.to_string()],
+            |row| row.get(0),
+        )
+        .map_err(StoreError::from)?;
+    Ok(exists)
 }
 
-pub struct PreparedCreate {
-    pub name: String,
-    pub icon: Option<String>,
-    pub manifest: ArtifactManifest,
-    pub state_json: String,
-    pub checkpoint_hash: String,
+fn is_stale_update(current: &ArtifactSummary, incoming: &ArtifactSummary) -> bool {
+    if incoming.ownership_generation < current.ownership_generation {
+        return true;
+    }
+    if incoming.ownership_generation > current.ownership_generation {
+        return false;
+    }
+    if incoming.latest_version < current.latest_version {
+        return true;
+    }
+    if incoming.latest_version > current.latest_version {
+        return false;
+    }
+    if incoming.state_rev < current.state_rev {
+        return true;
+    }
+    if incoming.state_rev > current.state_rev {
+        return false;
+    }
+    incoming.updated_at_ms < current.updated_at_ms
 }
 
-pub fn prepare_create(blobs: &BlobStore, req: &CreateArtifactRequest) -> Result<PreparedCreate> {
-    let name = normalize_name(&req.name).map_err(bad)?;
-    let icon = normalize_icon(req.icon.as_deref()).map_err(bad)?;
-    let manifest = validate_and_store_files(blobs, req.kind, &req.files)?;
-    let initial_state = req
-        .initial_state
-        .clone()
-        .unwrap_or_else(|| Value::Object(Map::new()));
-    let state_bytes = validate_state_json(&initial_state).map_err(bad)?;
-    let state_json = String::from_utf8(state_bytes).map_err(|e| bad(e.to_string()))?;
-    let checkpoint_hash = blobs.put(state_json.as_bytes())?;
-    Ok(PreparedCreate {
-        name,
-        icon,
-        manifest,
-        state_json,
-        checkpoint_hash,
-    })
-}
-
-pub fn create(
+pub fn insert_new_index(
     step: &mut Step,
-    req: &CreateArtifactRequest,
-    prepared: PreparedCreate,
-) -> Result<CreateArtifactReply> {
-    if matches!(
-        req.legacy_scope,
-        Some(LegacyArtifactScope::Project(_) | LegacyArtifactScope::Global)
-    ) {
-        return Err(bad(
-            "project and global artifact scopes have been removed; artifacts are owned by threads",
-        ));
+    summary: &ArtifactSummary,
+    owner_device: DeviceId,
+    created_by: Option<ThreadId>,
+    last_editor_thread: Option<ThreadId>,
+) -> Result<Option<ArtifactSummary>> {
+    if is_deletion_queued(step.tx(), summary.id)? {
+        return Ok(None);
     }
-    let owner = root_of(step.index(), req.thread);
-    verify_owner_exists(step, owner)?;
-    if let Some(idem) = req.idempotency_key.as_deref().filter(|s| !s.is_empty()) {
-        let existing: Option<String> = step
-            .tx()
-            .query_row(
-                "SELECT id FROM artifacts
-                 WHERE created_by = ?1 AND owner_thread_id = ?2 AND idempotency_key = ?3",
-                params![req.thread.to_string(), owner.to_string(), idem],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(StoreError::from)?;
-        if let Some(existing_id) = existing {
-            let artifact_id: ArtifactId = id(&existing_id)?;
-            let summary = load_summary(step.tx(), artifact_id)?;
-            let version = load_version(step.tx(), artifact_id, summary.latest_version)?;
-            return Ok(CreateArtifactReply {
-                summary,
-                files: version.files,
-                created: false,
-            });
-        }
+    let owner_alive = step.index().threads.contains_key(&summary.owner)
+        || space_for_owner(step.index(), summary.owner)
+            .and_then(|sid| step.index().spaces.get(&sid))
+            .is_some_and(|s| !s.deleting);
+    if !owner_alive {
+        return Ok(None);
     }
+    if let Ok((current, existing_device)) = load_summary_with_device(step.tx(), summary.id)
+        && (existing_device != owner_device || is_stale_update(&current, summary))
+    {
+        return Ok(Some(current));
+    }
+    let saved = write_index_row(step, summary, owner_device, created_by, last_editor_thread)?;
+    Ok(Some(saved))
+}
 
-    let PreparedCreate {
-        name,
-        icon,
-        manifest,
-        state_json,
-        checkpoint_hash,
-    } = prepared;
+pub fn update_existing_index(
+    step: &mut Step,
+    summary: &ArtifactSummary,
+    owner_device: DeviceId,
+    last_editor_thread: Option<ThreadId>,
+) -> Result<Option<ArtifactSummary>> {
+    if is_deletion_queued(step.tx(), summary.id)? {
+        return Ok(None);
+    }
+    let Ok((current, existing_device)) = load_summary_with_device(step.tx(), summary.id) else {
+        return Ok(None);
+    };
+    if existing_device != owner_device || is_stale_update(&current, summary) {
+        return Ok(None);
+    }
+    let saved = write_index_row(step, summary, owner_device, None, last_editor_thread)?;
+    Ok(Some(saved))
+}
 
-    let now = step.now_ms();
-    let artifact_id = ArtifactId::made_at(now);
-    let kind_str = match req.kind {
+fn write_index_row(
+    step: &mut Step,
+    summary: &ArtifactSummary,
+    owner_device: DeviceId,
+    created_by: Option<ThreadId>,
+    last_editor_thread: Option<ThreadId>,
+) -> Result<ArtifactSummary> {
+    let kind_str = match summary.kind {
         ArtifactKind::Widget => "widget",
     };
-    let is_sandboxed = step
-        .index()
-        .threads
-        .get(&req.thread)
-        .is_some_and(|t| t.summary.is_sandboxed)
-        || step
-            .index()
-            .threads
-            .get(&owner)
-            .is_some_and(|t| t.summary.is_sandboxed);
-
+    let has_errors = has_diagnostics_for_version(step.tx(), summary.id, summary.latest_version)?;
+    let normalized = ArtifactSummary {
+        owner_device: Some(owner_device),
+        has_errors,
+        ..summary.clone()
+    };
     step.tx()
         .execute(
             "INSERT INTO artifacts (
-                 id, kind, owner_thread_id, ownership_generation, name, icon, latest_version,
-                 state_schema_version, state_rev, created_by, idempotency_key,
+                 id, kind, owner_thread_id, owner_device_id, ownership_generation, name, icon,
+                 latest_version, state_schema_version, state_rev, created_by,
                  created_at_ms, updated_at_ms, archived_at_ms, sandbox_tainted, last_editor_thread
-             ) VALUES (?1, ?2, ?3, 0, ?4, ?5, 1, 1, 0, ?6, ?7, ?8, ?8, NULL, ?9, ?6)",
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+             ON CONFLICT (id) DO UPDATE SET
+                 owner_thread_id = excluded.owner_thread_id,
+                 owner_device_id = excluded.owner_device_id,
+                 ownership_generation = excluded.ownership_generation,
+                 name = excluded.name,
+                 icon = excluded.icon,
+                 latest_version = excluded.latest_version,
+                 state_schema_version = excluded.state_schema_version,
+                 state_rev = excluded.state_rev,
+                 updated_at_ms = excluded.updated_at_ms,
+                 archived_at_ms = excluded.archived_at_ms,
+                 sandbox_tainted = MAX(artifacts.sandbox_tainted, excluded.sandbox_tainted),
+                 last_editor_thread = COALESCE(excluded.last_editor_thread, artifacts.last_editor_thread)",
             params![
-                artifact_id.to_string(),
+                normalized.id.to_string(),
                 kind_str,
-                owner.to_string(),
-                name,
-                icon,
-                req.thread.to_string(),
-                req.idempotency_key.as_deref().filter(|s| !s.is_empty()),
-                now.cast_signed(),
-                i64::from(is_sandboxed),
+                normalized.owner.to_string(),
+                owner_device.to_string(),
+                normalized.ownership_generation.cast_signed(),
+                normalized.name,
+                normalized.icon,
+                normalized.latest_version.cast_signed(),
+                i64::from(normalized.state_schema_version),
+                normalized.state_rev.cast_signed(),
+                created_by.map(|t| t.to_string()),
+                normalized.created_at_ms.cast_signed(),
+                normalized.updated_at_ms.cast_signed(),
+                normalized.archived_at_ms.map(u64::cast_signed),
+                i64::from(normalized.is_sandboxed),
+                last_editor_thread.map(|t| t.to_string()),
             ],
         )
         .map_err(StoreError::from)?;
-
-    step.tx()
-        .execute(
-            "INSERT INTO artifact_versions (
-                 artifact_id, version, files_manifest_json, state_schema_version,
-                 state_checkpoint_hash, note, created_at_ms
-             ) VALUES (?1, 1, ?2, 1, ?3, NULL, ?4)",
-            params![
-                artifact_id.to_string(),
-                json(&manifest),
-                checkpoint_hash,
-                now.cast_signed(),
-            ],
-        )
-        .map_err(StoreError::from)?;
-
-    step.tx()
-        .execute(
-            "INSERT INTO artifact_state (
-                 artifact_id, state_rev, state_schema_version, state_json
-             ) VALUES (?1, 0, 1, ?2)",
-            params![artifact_id.to_string(), state_json],
-        )
-        .map_err(StoreError::from)?;
-
-    let summary = ArtifactSummary {
-        id: artifact_id,
-        kind: req.kind,
-        owner,
-        ownership_generation: 0,
-        name,
-        icon,
-        latest_version: 1,
-        state_schema_version: 1,
-        state_rev: 0,
-        has_errors: false,
-        is_sandboxed,
-        created_at_ms: now,
-        updated_at_ms: now,
-        archived_at_ms: None,
-    };
-    publish_summary(step, &summary);
-    Ok(CreateArtifactReply {
-        summary,
-        files: manifest,
-        created: true,
-    })
+    let saved = load_summary(step.tx(), normalized.id)?;
+    publish_summary(step, &saved);
+    Ok(saved)
 }
 
-pub fn edit(
-    step: &mut Step,
-    blobs: &BlobStore,
-    req: &EditArtifactRequest,
-) -> Result<EditArtifactReply> {
-    let summary = load_summary(step.tx(), req.artifact)?;
-    let caller_is_sandboxed = step
-        .index()
-        .threads
-        .get(&req.thread)
-        .is_some_and(|t| t.summary.is_sandboxed);
-    if caller_is_sandboxed && !summary.is_sandboxed {
-        return Err(bad("sandboxed thread cannot edit an untainted artifact"));
-    }
-    if summary.archived_at_ms.is_some() {
-        return Err(bad("archived artifact must be restored before editing"));
-    }
-    if summary.latest_version != req.expected_version {
-        return Err(bad(format!(
-            "version conflict: expected v{}, current is v{}",
-            req.expected_version, summary.latest_version
-        )));
-    }
-    let prev = load_version(step.tx(), req.artifact, summary.latest_version)?;
-    let prev_files = prev.files.clone();
-    let mut next_manifest = prev.files;
-
-    for del in &req.delete_files {
-        let clean = validate_rel_path(del).map_err(bad)?;
-        next_manifest.remove(&clean);
-    }
-
-    for (path, bytes) in &req.put_files {
-        let clean = validate_rel_path(path).map_err(bad)?;
-        let hash = blobs.put(&bytes.0)?;
-        next_manifest.insert(
-            clean.clone(),
-            ArtifactFileMeta {
-                hash,
-                mime: guess_mime(&clean).to_owned(),
-                bytes: bytes.0.len() as u64,
-            },
-        );
-    }
-
-    if !req.edits.is_empty() {
-        let target = req.file.as_deref().unwrap_or(INDEX_HTML);
-        let clean = validate_rel_path(target).map_err(bad)?;
-        let existing_meta = next_manifest
-            .get(&clean)
-            .ok_or_else(|| bad(format!("file {clean} does not exist in artifact")))?;
-        let raw = blobs
-            .get(&existing_meta.hash)?
-            .ok_or_else(|| bad(format!("blob missing for {clean}")))?;
-        let text_content = String::from_utf8(raw)
-            .map_err(|_| bad(format!("file {clean} is not valid UTF-8 text")))?;
-        let edited = apply_file_edits(&text_content, &req.edits).map_err(bad)?;
-        let hash = blobs.put(edited.as_bytes())?;
-        next_manifest.insert(
-            clean.clone(),
-            ArtifactFileMeta {
-                hash,
-                mime: guess_mime(&clean).to_owned(),
-                bytes: edited.len() as u64,
-            },
-        );
-    }
-
-    if next_manifest.len() > MAX_FILES_PER_VERSION {
-        return Err(bad(format!(
-            "artifact exceeds maximum of {MAX_FILES_PER_VERSION} files"
-        )));
-    }
-    let total_bytes: u64 = next_manifest.values().map(|f| f.bytes).sum();
-    if total_bytes as usize > MAX_BUNDLE_BYTES {
-        return Err(bad(format!(
-            "artifact bundle exceeds maximum size of {MAX_BUNDLE_BYTES} bytes"
-        )));
-    }
-    if summary.kind == ArtifactKind::Widget && !next_manifest.contains_key(INDEX_HTML) {
-        return Err(bad("widget artifact must include index.html"));
-    }
-
-    let (mut state_rev, mut state_schema_version, mut state) = load_state(step.tx(), req.artifact)?;
-    let mut state_changed = false;
-    if let Some(next_schema) = req.next_state_schema_version {
-        if next_schema < state_schema_version {
-            return Err(bad("state_schema_version cannot decrease"));
-        }
-        if next_schema != state_schema_version {
-            state_schema_version = next_schema;
-            state_changed = true;
-        }
-    }
-    if !req.state_ops.is_empty() {
-        state_changed = true;
-    }
-    if let Some(expected_rev) = req.expected_state_rev {
-        if expected_rev != state_rev {
-            return Err(bad(format!(
-                "state revision conflict: expected rev {expected_rev}, current is rev {state_rev}"
-            )));
-        }
-    } else if state_changed {
-        return Err(bad(format!(
-            "state-changing edit requires expected_state_rev (current is rev {state_rev})"
-        )));
-    }
-    if !req.state_ops.is_empty() {
-        apply_state_ops(&mut state, &req.state_ops).map_err(bad)?;
-    }
-
-    let now = step.now_ms();
-    let base_version = if state_changed {
-        let backup_note = if req
-            .next_state_schema_version
-            .is_some_and(|next| next != summary.state_schema_version)
-        {
-            "Before schema migration"
-        } else {
-            "Before state edit"
-        };
-        ensure_live_state_checkpoint(
-            step.tx(),
-            blobs,
-            req.artifact,
-            &summary,
-            &prev_files,
-            backup_note,
-            now,
-        )?
-    } else {
-        summary.latest_version
-    };
-
-    let checkpoint_hash = if req.save_checkpoint || state_changed {
-        let bytes = validate_state_json(&state).map_err(bad)?;
-        Some(blobs.put(&bytes)?)
-    } else {
-        None
-    };
-
-    if state_changed {
-        state_rev += 1;
-        let state_json = serde_json::to_string(&state).map_err(|e| bad(e.to_string()))?;
-        step.tx()
-            .execute(
-                "UPDATE artifact_state
-                 SET state_rev = ?2, state_schema_version = ?3, state_json = ?4
-                 WHERE artifact_id = ?1",
-                params![
-                    req.artifact.to_string(),
-                    state_rev.cast_signed(),
-                    i64::from(state_schema_version),
-                    state_json,
-                ],
-            )
-            .map_err(StoreError::from)?;
-    }
-
-    let next_version = base_version + 1;
-    step.tx()
-        .execute(
-            "INSERT INTO artifact_versions (
-                 artifact_id, version, files_manifest_json, state_schema_version,
-                 state_checkpoint_hash, note, created_at_ms
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                req.artifact.to_string(),
-                next_version.cast_signed(),
-                json(&next_manifest),
-                i64::from(state_schema_version),
-                checkpoint_hash,
-                req.note,
-                now.cast_signed(),
-            ],
-        )
-        .map_err(StoreError::from)?;
-
-    let is_sandboxed = step
-        .index()
-        .threads
-        .get(&req.thread)
-        .is_some_and(|t| t.summary.is_sandboxed);
-
-    step.tx()
-        .execute(
-            "UPDATE artifacts
-             SET latest_version = ?2, state_schema_version = ?3, state_rev = ?4, updated_at_ms = ?5,
-                 sandbox_tainted = sandbox_tainted | ?6, last_editor_thread = ?7
-             WHERE id = ?1",
-            params![
-                req.artifact.to_string(),
-                next_version.cast_signed(),
-                i64::from(state_schema_version),
-                state_rev.cast_signed(),
-                now.cast_signed(),
-                i64::from(is_sandboxed),
-                req.thread.to_string(),
-            ],
-        )
-        .map_err(StoreError::from)?;
-
-    prune_old_versions(step.tx(), req.artifact)?;
-
-    let updated = ArtifactSummary {
-        latest_version: next_version,
-        state_schema_version,
-        state_rev,
-        has_errors: false,
-        is_sandboxed: summary.is_sandboxed || is_sandboxed,
-        updated_at_ms: now,
-        ..summary
-    };
-    publish_summary(step, &updated);
-    emit_event(
-        step,
-        req.artifact,
-        ArtifactEvent::VersionUpdated {
-            summary: updated.clone(),
-        },
-    );
-    if state_changed {
-        emit_event(
-            step,
-            req.artifact,
-            ArtifactEvent::StateUpdated {
-                state_rev,
-                state_schema_version,
-                state,
-            },
-        );
-    }
-    Ok(EditArtifactReply {
-        summary: updated,
-        files: next_manifest,
-    })
-}
-
-pub fn mutate_state(
-    step: &mut Step,
-    artifact: ArtifactId,
-    mutation: &StateMutation,
-    caller_thread: Option<ThreadId>,
-) -> Result<StateMutationOutcome> {
-    if mutation.operation_id.trim().is_empty() {
-        return Err(bad("operation_id cannot be empty"));
-    }
-    let summary = load_summary(step.tx(), artifact)?;
-    let caller_is_sandboxed = caller_thread.is_some_and(|thread| {
-        step.index()
-            .threads
-            .get(&thread)
-            .is_some_and(|t| t.summary.is_sandboxed)
-    });
-    if caller_is_sandboxed && !summary.is_sandboxed {
-        return Err(bad("sandboxed thread cannot mutate an untainted artifact"));
-    }
-    if summary.archived_at_ms.is_some() {
-        return Err(bad("archived artifact state cannot be mutated"));
-    }
-
-    let existing_receipt: Option<String> = step
-        .tx()
-        .query_row(
-            "SELECT outcome_json FROM artifact_receipts
-             WHERE artifact_id = ?1 AND operation_id = ?2",
-            params![artifact.to_string(), mutation.operation_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(StoreError::from)?;
-    if let Some(raw) = existing_receipt {
-        let _: AppliedReceipt = parse(&raw)?;
-        let (current_rev, current_schema, current_state) = load_state(step.tx(), artifact)?;
-        return Ok(StateMutationOutcome::Applied {
-            state_rev: current_rev,
-            state_schema_version: current_schema,
-            state: current_state,
-        });
-    }
-
-    let (current_rev, current_schema, mut state) = load_state(step.tx(), artifact)?;
-    let conflict_reason = if mutation.state_schema_version != current_schema {
-        Some(format!(
-            "state schema mismatch: sent v{}, current is v{current_schema}",
-            mutation.state_schema_version
-        ))
-    } else if let Some(base_ver) = mutation.base_content_version
-        && base_ver != summary.latest_version
-    {
-        Some(format!(
-            "content version mismatch: sent v{base_ver}, current is v{}",
-            summary.latest_version
-        ))
-    } else if mutation.base_state_rev != current_rev {
-        Some(format!(
-            "state revision conflict: base rev {}, current rev {current_rev}",
-            mutation.base_state_rev
-        ))
-    } else {
-        None
-    };
-
-    if let Some(reason) = conflict_reason {
-        return Ok(StateMutationOutcome::Conflict {
-            current_state_rev: current_rev,
-            current_content_version: summary.latest_version,
-            current_state_schema_version: current_schema,
-            state,
-            reason,
-        });
-    }
-
-    apply_state_ops(&mut state, &mutation.ops).map_err(bad)?;
-    let next_rev = current_rev + 1;
-    let state_json = serde_json::to_string(&state).map_err(|e| bad(e.to_string()))?;
-    let now = step.now_ms();
-
-    step.tx()
-        .execute(
-            "UPDATE artifact_state
-             SET state_rev = ?2, state_json = ?3
-             WHERE artifact_id = ?1",
-            params![artifact.to_string(), next_rev.cast_signed(), state_json],
-        )
-        .map_err(StoreError::from)?;
-    let taint_delta = i64::from(caller_thread.is_some_and(|thread| {
-        step.index()
-            .threads
-            .get(&thread)
-            .is_some_and(|t| t.summary.is_sandboxed)
-    }));
-    step.tx()
-        .execute(
-            "UPDATE artifacts
-             SET state_rev = ?2, updated_at_ms = ?3, sandbox_tainted = sandbox_tainted | ?4
-             WHERE id = ?1",
-            params![
-                artifact.to_string(),
-                next_rev.cast_signed(),
-                now.cast_signed(),
-                taint_delta,
-            ],
-        )
-        .map_err(StoreError::from)?;
-
-    let outcome = StateMutationOutcome::Applied {
-        state_rev: next_rev,
-        state_schema_version: current_schema,
-        state: state.clone(),
-    };
-    record_receipt(
-        step.tx(),
-        artifact,
-        &mutation.operation_id,
-        &AppliedReceipt {
-            state_rev: next_rev,
-            state_schema_version: current_schema,
-        },
-    )?;
-
-    let updated = ArtifactSummary {
-        state_rev: next_rev,
-        is_sandboxed: summary.is_sandboxed || taint_delta != 0,
-        updated_at_ms: now,
-        ..summary
-    };
-    publish_summary(step, &updated);
-    if taint_delta != 0 {
-        step.change(move |state: &mut State| {
-            state.invalidate_inspect(artifact, "sandbox taint changed");
-        });
-    }
-    emit_event(
-        step,
-        artifact,
-        ArtifactEvent::StateUpdated {
-            state_rev: next_rev,
-            state_schema_version: current_schema,
-            state,
-        },
-    );
-    Ok(outcome)
-}
-
-pub fn manage(
-    step: &mut Step,
-    blobs: &BlobStore,
-    artifact: ArtifactId,
-    action: &ManageArtifactAction,
-    actor_thread: Option<ThreadId>,
-) -> Result<ArtifactSummary> {
-    let summary = load_summary(step.tx(), artifact)?;
-    let now = step.now_ms();
-    let sandbox_tainted = match actor_thread {
-        Some(thread) => {
-            let Some(listed) = step.index().threads.get(&thread) else {
-                return Err(bad("unknown actor thread"));
-            };
-            listed.summary.is_sandboxed
-        }
-        None => false,
-    };
-    if sandbox_tainted && !summary.is_sandboxed {
-        return Err(bad("sandboxed thread cannot modify an untainted artifact"));
-    }
-    match action {
-        ManageArtifactAction::LegacyPromote { .. } => Err(bad(
-            "artifact promote has been replaced by move; project and global scopes are no longer supported",
-        )),
-        ManageArtifactAction::Move {
-            thread,
-            expected_generation,
-        } => {
-            if actor_thread.is_some() {
-                return Err(bad(
-                    "moving artifacts between threads is only available from the app",
-                ));
-            }
-            if summary.archived_at_ms.is_some() {
-                return Err(bad("archived artifact cannot be moved"));
-            }
-            if summary.ownership_generation != *expected_generation {
-                return Err(RpcError::new(
-                    RpcErrorKind::MovedOn,
-                    format!(
-                        "artifact was already moved (expected generation {expected_generation}, current is {})",
-                        summary.ownership_generation
-                    ),
-                )
-                .into());
-            }
-            if *thread == summary.owner {
-                return Ok(summary);
-            }
-            validate_move_target(step.index(), summary.owner, *thread)?;
-            let target_sandboxed = step
-                .index()
-                .threads
-                .get(thread)
-                .is_some_and(|t| t.summary.is_sandboxed);
-            let next_generation = summary.ownership_generation + 1;
-            step.tx()
-                .execute(
-                    "UPDATE artifacts
-                     SET owner_thread_id = ?2, ownership_generation = ?3,
-                         sandbox_tainted = sandbox_tainted | ?4,
-                         idempotency_key = NULL, updated_at_ms = ?5
-                     WHERE id = ?1",
-                    params![
-                        artifact.to_string(),
-                        thread.to_string(),
-                        next_generation.cast_signed(),
-                        i64::from(target_sandboxed),
-                        now.cast_signed(),
-                    ],
-                )
-                .map_err(StoreError::from)?;
-            let updated = ArtifactSummary {
-                owner: *thread,
-                ownership_generation: next_generation,
-                is_sandboxed: summary.is_sandboxed || target_sandboxed,
-                updated_at_ms: now,
-                ..summary
-            };
-            publish_summary(step, &updated);
-            step.change(move |state: &mut State| {
-                state.invalidate_inspect(artifact, "artifact moved");
-            });
-            emit_event(
-                step,
-                artifact,
-                ArtifactEvent::VersionUpdated {
-                    summary: updated.clone(),
-                },
-            );
-            Ok(updated)
-        }
-        ManageArtifactAction::Archive => {
-            let archived_at_ms = summary.archived_at_ms.unwrap_or(now);
-            step.tx()
-                .execute(
-                    "UPDATE artifacts SET archived_at_ms = ?2, updated_at_ms = ?3 WHERE id = ?1",
-                    params![
-                        artifact.to_string(),
-                        archived_at_ms.cast_signed(),
-                        now.cast_signed()
-                    ],
-                )
-                .map_err(StoreError::from)?;
-            let updated = ArtifactSummary {
-                archived_at_ms: Some(archived_at_ms),
-                updated_at_ms: now,
-                ..summary
-            };
-            publish_summary(step, &updated);
-            emit_event(
-                step,
-                artifact,
-                ArtifactEvent::VersionUpdated {
-                    summary: updated.clone(),
-                },
-            );
-            Ok(updated)
-        }
-        ManageArtifactAction::RestoreArchived => {
-            step.tx()
-                .execute(
-                    "UPDATE artifacts SET archived_at_ms = NULL, updated_at_ms = ?2 WHERE id = ?1",
-                    params![artifact.to_string(), now.cast_signed()],
-                )
-                .map_err(StoreError::from)?;
-            let updated = ArtifactSummary {
-                archived_at_ms: None,
-                updated_at_ms: now,
-                ..summary
-            };
-            publish_summary(step, &updated);
-            emit_event(
-                step,
-                artifact,
-                ArtifactEvent::VersionUpdated {
-                    summary: updated.clone(),
-                },
-            );
-            Ok(updated)
-        }
-        ManageArtifactAction::Rename { name, icon } => {
-            let clean = normalize_name(name).map_err(bad)?;
-            let next_icon = match icon {
-                Some(raw) => normalize_icon(raw.as_deref()).map_err(bad)?,
-                None => summary.icon.clone(),
-            };
-            step.tx()
-                .execute(
-                    "UPDATE artifacts
-                     SET name = ?2, icon = ?3, updated_at_ms = ?4,
-                         sandbox_tainted = MAX(sandbox_tainted, ?5)
-                     WHERE id = ?1",
-                    params![
-                        artifact.to_string(),
-                        clean,
-                        next_icon,
-                        now.cast_signed(),
-                        i64::from(sandbox_tainted)
-                    ],
-                )
-                .map_err(StoreError::from)?;
-            let updated = ArtifactSummary {
-                name: clean,
-                icon: next_icon,
-                is_sandboxed: summary.is_sandboxed || sandbox_tainted,
-                updated_at_ms: now,
-                ..summary
-            };
-            publish_summary(step, &updated);
-            emit_event(
-                step,
-                artifact,
-                ArtifactEvent::VersionUpdated {
-                    summary: updated.clone(),
-                },
-            );
-            Ok(updated)
-        }
-        ManageArtifactAction::RestoreVersion {
-            version,
-            expected_version,
-        }
-        | ManageArtifactAction::RestoreCheckpoint {
-            version,
-            expected_version,
-            ..
-        } => {
-            if summary.archived_at_ms.is_some() {
-                return Err(bad(
-                    "archived artifact must be restored before changing version",
-                ));
-            }
-            if let Some(expected) = expected_version
-                && *expected != summary.latest_version
-            {
-                return Err(bad(format!(
-                    "version conflict: expected v{expected}, current is v{}",
-                    summary.latest_version
-                )));
-            }
-            let target_ver = load_version(step.tx(), artifact, *version)?;
-            for (path, meta) in &target_ver.files {
-                if blobs.get(&meta.hash)?.is_none() {
-                    return Err(bad(format!(
-                        "cannot restore v{version}: missing blob for {path}"
-                    )));
-                }
-            }
-            let with_state = matches!(action, ManageArtifactAction::RestoreCheckpoint { .. });
-            let expected_state_rev = match action {
-                ManageArtifactAction::RestoreCheckpoint {
-                    expected_state_rev, ..
-                } => *expected_state_rev,
-                _ => None,
-            };
-            let (mut state_rev, mut state_schema_version) = load_state_meta(step.tx(), artifact)?;
-            if let Some(expected_rev) = expected_state_rev
-                && expected_rev != state_rev
-            {
-                return Err(bad(format!(
-                    "state revision conflict: expected rev {expected_rev}, current is rev {state_rev}"
-                )));
-            }
-            if !with_state && target_ver.state_schema_version != state_schema_version {
-                return Err(bad(format!(
-                    "cannot restore code only: data structure changed (v{} vs current v{state_schema_version})",
-                    target_ver.state_schema_version
-                )));
-            }
-            let mut restored_state = None;
-            let mut new_checkpoint_hash = None;
-            let validated_checkpoint = if with_state {
-                let hash = target_ver
-                    .state_checkpoint_hash
-                    .as_deref()
-                    .ok_or_else(|| bad(format!("version {version} has no state checkpoint")))?;
-                let raw = blobs
-                    .get(hash)?
-                    .ok_or_else(|| bad("state checkpoint blob is missing"))?;
-                let state: Value = serde_json::from_slice(&raw).map_err(|e| bad(e.to_string()))?;
-                validate_state_json(&state).map_err(bad)?;
-                Some((hash.to_owned(), state))
-            } else {
-                None
-            };
-            let latest_ver = load_version(step.tx(), artifact, summary.latest_version)?;
-            let base_version = if validated_checkpoint.is_some() {
-                ensure_live_state_checkpoint(
-                    step.tx(),
-                    blobs,
-                    artifact,
-                    &summary,
-                    &latest_ver.files,
-                    "Before restore",
-                    now,
-                )?
-            } else {
-                summary.latest_version
-            };
-            if let Some((hash, state)) = validated_checkpoint {
-                state_rev += 1;
-                state_schema_version = target_ver.state_schema_version;
-                let state_json = serde_json::to_string(&state).map_err(|e| bad(e.to_string()))?;
-                step.tx()
-                    .execute(
-                        "UPDATE artifact_state
-                         SET state_rev = ?2, state_schema_version = ?3, state_json = ?4
-                         WHERE artifact_id = ?1",
-                        params![
-                            artifact.to_string(),
-                            state_rev.cast_signed(),
-                            i64::from(state_schema_version),
-                            state_json,
-                        ],
-                    )
-                    .map_err(StoreError::from)?;
-                new_checkpoint_hash = Some(hash);
-                restored_state = Some(state);
-            }
-            let next_version = base_version + 1;
-            let note = Some(format!(
-                "Restored {} from v{version}",
-                if with_state { "checkpoint" } else { "content" }
-            ));
-            step.tx()
-                .execute(
-                    "INSERT INTO artifact_versions (
-                         artifact_id, version, files_manifest_json, state_schema_version,
-                         state_checkpoint_hash, note, created_at_ms
-                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                    params![
-                        artifact.to_string(),
-                        next_version.cast_signed(),
-                        json(&target_ver.files),
-                        i64::from(state_schema_version),
-                        new_checkpoint_hash,
-                        note,
-                        now.cast_signed(),
-                    ],
-                )
-                .map_err(StoreError::from)?;
-            step.tx()
-                .execute(
-                    "UPDATE artifacts
-                     SET latest_version = ?2, state_schema_version = ?3,
-                         state_rev = ?4, updated_at_ms = ?5,
-                         sandbox_tainted = MAX(sandbox_tainted, ?6)
-                     WHERE id = ?1",
-                    params![
-                        artifact.to_string(),
-                        next_version.cast_signed(),
-                        i64::from(state_schema_version),
-                        state_rev.cast_signed(),
-                        now.cast_signed(),
-                        i64::from(sandbox_tainted),
-                    ],
-                )
-                .map_err(StoreError::from)?;
-            prune_old_versions(step.tx(), artifact)?;
-            let updated = ArtifactSummary {
-                latest_version: next_version,
-                state_schema_version,
-                state_rev,
-                has_errors: false,
-                is_sandboxed: summary.is_sandboxed || sandbox_tainted,
-                updated_at_ms: now,
-                ..summary
-            };
-            publish_summary(step, &updated);
-            emit_event(
-                step,
-                artifact,
-                ArtifactEvent::VersionUpdated {
-                    summary: updated.clone(),
-                },
-            );
-            if let Some(state) = restored_state {
-                emit_event(
-                    step,
-                    artifact,
-                    ArtifactEvent::StateUpdated {
-                        state_rev,
-                        state_schema_version,
-                        state,
-                    },
-                );
-            }
-            Ok(updated)
-        }
-    }
-}
-
-pub fn delete(step: &mut Step, artifact: ArtifactId) -> Result<()> {
+pub fn delete(step: &mut Step, artifact: ArtifactId) -> Result<Option<DeviceId>> {
+    let (_summary, owner_device) = load_summary_with_device(step.tx(), artifact)?;
     let key = artifact.to_string();
-    let changed = step
-        .tx()
+    step.tx()
         .execute("DELETE FROM artifacts WHERE id = ?1", [&key])
         .map_err(StoreError::from)?;
-    if changed == 0 {
-        return Err(gone(NOT_FOUND));
-    }
     for sql in [
-        "DELETE FROM artifact_versions WHERE artifact_id = ?1",
-        "DELETE FROM artifact_state WHERE artifact_id = ?1",
-        "DELETE FROM artifact_receipts WHERE artifact_id = ?1",
         "DELETE FROM artifact_diagnostics WHERE artifact_id = ?1",
         "DELETE FROM artifact_extension_notes WHERE artifact_id = ?1",
     ] {
         step.tx().execute(sql, [&key]).map_err(StoreError::from)?;
     }
+    let queued_device = queue_deletion(step, artifact, owner_device)?;
     step.edit(|state| {
         state.artifacts_pinned.remove(&artifact);
         Ok(())
@@ -1437,12 +573,218 @@ pub fn delete(step: &mut Step, artifact: ArtifactId) -> Result<()> {
     });
     step.change(move |state: &mut State| {
         state.cleanup_deleted(artifact);
+        state.publish_local_event(artifact, ArtifactEvent::Deleted);
     });
-    emit_event(step, artifact, ArtifactEvent::Deleted);
+    Ok(queued_device)
+}
+
+pub fn queue_deletion(
+    step: &mut Step,
+    artifact: ArtifactId,
+    owner_device: DeviceId,
+) -> Result<Option<DeviceId>> {
+    if !step.settings().devices.contains_key(&owner_device) {
+        return Ok(None);
+    }
+    step.tx()
+        .execute(
+            "INSERT INTO artifact_deletions (artifact_id, owner_device_id)
+             VALUES (?1, ?2)
+             ON CONFLICT (artifact_id) DO UPDATE SET owner_device_id = excluded.owner_device_id",
+            params![artifact.to_string(), owner_device.to_string()],
+        )
+        .map_err(StoreError::from)?;
+    Ok(Some(owner_device))
+}
+
+pub fn deletions_on(db: &Connection, owner: DeviceId) -> Stored<BTreeSet<ArtifactId>> {
+    let mut query =
+        db.prepare("SELECT artifact_id FROM artifact_deletions WHERE owner_device_id = ?1")?;
+    let mut rows = query.query([owner.to_string()])?;
+    let mut out = BTreeSet::new();
+    while let Some(row) = rows.next()? {
+        if let Ok(aid) = id::<ArtifactId>(&text(row, 0)?) {
+            out.insert(aid);
+        }
+    }
+    Ok(out)
+}
+
+pub fn finish_deletion(step: &mut Step, artifact: ArtifactId) -> Result<()> {
+    step.tx()
+        .execute(
+            "DELETE FROM artifact_deletions WHERE artifact_id = ?1",
+            [artifact.to_string()],
+        )
+        .map_err(StoreError::from)?;
     Ok(())
 }
 
-fn validate_eligible_move_root(index: &Index, target: ThreadId) -> Result<()> {
+pub fn forget_deletions(step: &mut Step, owner: DeviceId) -> Result<()> {
+    step.tx()
+        .execute(
+            "DELETE FROM artifact_deletions WHERE owner_device_id = ?1",
+            [owner.to_string()],
+        )
+        .map_err(StoreError::from)?;
+    Ok(())
+}
+
+pub fn forget_devices(step: &mut Step, gone: &[DeviceId]) -> Result<()> {
+    let live_space_threads: BTreeSet<ThreadId> = step
+        .index()
+        .spaces
+        .values()
+        .filter(|s| !s.deleting)
+        .map(|s| s.thread_id)
+        .collect();
+    for device in gone {
+        let mut query = step
+            .tx()
+            .prepare("SELECT id, owner_thread_id FROM artifacts WHERE owner_device_id = ?1")
+            .map_err(StoreError::from)?;
+        let orphans: Vec<ArtifactId> = query
+            .query_map([device.to_string()], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(StoreError::from)?
+            .filter_map(|r| {
+                let (aid, owner) = r.ok()?;
+                let aid: ArtifactId = aid.parse().ok()?;
+                let owner: ThreadId = owner.parse().ok()?;
+                (!live_space_threads.contains(&owner)).then_some(aid)
+            })
+            .collect();
+        drop(query);
+        for aid in orphans {
+            let _ = delete(step, aid)?;
+        }
+        forget_deletions(step, *device)?;
+    }
+    Ok(())
+}
+
+pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<()> {
+    step.tx()
+        .execute(
+            "UPDATE artifact_deletions SET owner_device_id = ?2 WHERE owner_device_id = ?1",
+            params![old.to_string(), new.to_string()],
+        )
+        .map_err(StoreError::from)?;
+
+    let new_has = step
+        .index()
+        .workers
+        .get(&new)
+        .filter(|info| info.artifacts.is_supported)
+        .map(|info| info.artifacts.ids.clone())
+        .unwrap_or_default();
+
+    let mut query = step
+        .tx()
+        .prepare("SELECT id, owner_device_id FROM artifacts WHERE owner_device_id = ?1")
+        .map_err(StoreError::from)?;
+    let ids: Vec<ArtifactId> = query
+        .query_map([old.to_string()], |row| row.get::<_, String>(0))
+        .map_err(StoreError::from)?
+        .filter_map(|r| r.ok().and_then(|s| s.parse().ok()))
+        .collect();
+    drop(query);
+
+    for artifact in ids {
+        if !new_has.contains(&artifact) {
+            continue;
+        }
+        step.tx()
+            .execute(
+                "UPDATE artifacts SET owner_device_id = ?2 WHERE id = ?1",
+                params![artifact.to_string(), new.to_string()],
+            )
+            .map_err(StoreError::from)?;
+        let updated = load_summary(step.tx(), artifact)?;
+        publish_summary(step, &updated);
+        step.change(move |st: &mut State| {
+            st.publish_resnapshot(artifact);
+        });
+    }
+    Ok(())
+}
+
+pub fn heard(step: &mut Step, worker: DeviceId, info: &WorkerInfo) -> Result<()> {
+    if !info.artifacts.is_supported || info.is_getting_ready {
+        return Ok(());
+    }
+    if info.artifacts.ids.is_empty() && info.artifacts.summaries.is_empty() {
+        return Ok(());
+    }
+    let mut query = step
+        .tx()
+        .prepare("SELECT id, owner_device_id FROM artifacts")
+        .map_err(StoreError::from)?;
+    let rows: Vec<(ArtifactId, DeviceId)> = query
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(StoreError::from)?
+        .filter_map(|r| {
+            let (aid, dev) = r.ok()?;
+            Some((aid.parse().ok()?, dev.parse().ok()?))
+        })
+        .collect();
+    drop(query);
+
+    for (artifact, current_owner) in rows {
+        let mut effective_owner = current_owner;
+        if current_owner != worker
+            && info.artifacts.ids.contains(&artifact)
+            && took_the_place_of(step, worker, current_owner)?
+        {
+            step.tx()
+                .execute(
+                    "UPDATE artifacts SET owner_device_id = ?2 WHERE id = ?1",
+                    params![artifact.to_string(), worker.to_string()],
+                )
+                .map_err(StoreError::from)?;
+            let updated = load_summary(step.tx(), artifact)?;
+            publish_summary(step, &updated);
+            step.change(move |st: &mut State| {
+                st.publish_resnapshot(artifact);
+            });
+            effective_owner = worker;
+        }
+        if effective_owner == worker
+            && let Some(reported) = info.artifacts.summaries.get(&artifact)
+            && let Ok((existing, _)) = load_summary_with_device(step.tx(), artifact)
+        {
+            let advanced = reported.ownership_generation > existing.ownership_generation
+                || (reported.ownership_generation == existing.ownership_generation
+                    && (reported.latest_version > existing.latest_version
+                        || (reported.latest_version == existing.latest_version
+                            && (reported.state_rev > existing.state_rev
+                                || (reported.state_rev == existing.state_rev
+                                    && reported.updated_at_ms > existing.updated_at_ms)))));
+            if advanced && update_existing_index(step, reported, worker, None)?.is_some() {
+                step.change(move |st: &mut State| {
+                    st.publish_resnapshot(artifact);
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn owner_device_for_thread(index: &Index, owner: ThreadId) -> Option<DeviceId> {
+    if let Some(space_id) = space_for_owner(index, owner) {
+        return index
+            .spaces
+            .get(&space_id)
+            .filter(|s| !s.deleting)
+            .map(|s| s.owner_device_id);
+    }
+    index.threads.get(&owner).map(|listed| listed.worker)
+}
+
+pub(super) fn validate_eligible_move_root(index: &Index, target: ThreadId) -> Result<()> {
     if root_of(index, target) != target {
         return Err(bad("artifacts can only be moved to a root thread or Space"));
     }
@@ -1474,7 +816,14 @@ fn validate_eligible_move_root(index: &Index, target: ThreadId) -> Result<()> {
     Ok(())
 }
 
-fn validate_move_target(index: &Index, current_owner: ThreadId, target: ThreadId) -> Result<()> {
+pub const CROSS_DEVICE_MOVE_UNSUPPORTED: &str = "Moving artifacts between different devices isn't supported yet; both threads must be on the same device.";
+
+pub(super) fn validate_move_target(
+    index: &Index,
+    current_owner: ThreadId,
+    current_device: DeviceId,
+    target: ThreadId,
+) -> Result<DeviceId> {
     validate_eligible_move_root(index, target)?;
     let Some(from_target) = owner_target(index, root_of(index, current_owner)) else {
         return Err(bad("current artifact owner is unavailable"));
@@ -1485,7 +834,12 @@ fn validate_move_target(index: &Index, current_owner: ThreadId, target: ThreadId
     if !placement::shares_a_group(&index.state, from_target, to_target) {
         return Err(bad("cannot move an artifact across groups"));
     }
-    Ok(())
+    let target_device = owner_device_for_thread(index, target)
+        .ok_or_else(|| bad("target thread device is unavailable"))?;
+    if target_device != current_device {
+        return Err(bad(CROSS_DEVICE_MOVE_UNSUPPORTED));
+    }
+    Ok(target_device)
 }
 
 pub fn affected_for_delete(
@@ -1520,6 +874,8 @@ pub fn validate_move_target_for_delete(
     let Some(to_target) = owner_target(index, target) else {
         return Err(bad("target thread is unavailable"));
     };
+    let target_device = owner_device_for_thread(index, target)
+        .ok_or_else(|| bad("target thread device is unavailable"))?;
     for summary in affected {
         let Some(from_target) = owner_target(index, summary.owner) else {
             return Err(bad("cannot verify group compatibility for artifact"));
@@ -1527,16 +883,21 @@ pub fn validate_move_target_for_delete(
         if !placement::shares_a_group(&index.state, from_target, to_target) {
             return Err(bad("cannot move artifacts across groups"));
         }
+        let source_device = summary
+            .owner_device
+            .or_else(|| owner_device_for_thread(index, summary.owner));
+        if source_device != Some(target_device) {
+            return Err(bad(CROSS_DEVICE_MOVE_UNSUPPORTED));
+        }
     }
     Ok(())
 }
 
-pub fn apply_delete_disposition(
+pub fn delete_affected_in_tx(
     step: &mut Step,
     deleting_threads: &BTreeSet<ThreadId>,
-    disposition: &ArtifactDisposition,
     expected_artifacts: &BTreeSet<ArtifactId>,
-) -> Result<()> {
+) -> Result<BTreeSet<DeviceId>> {
     let affected = load_affected_in_tx(step, deleting_threads)?;
     if affected.iter().any(|a| !expected_artifacts.contains(&a.id)) {
         return Err(RpcError::new(
@@ -1545,23 +906,16 @@ pub fn apply_delete_disposition(
         )
         .into());
     }
-    match disposition {
-        ArtifactDisposition::Delete => {
-            for summary in affected {
-                delete(step, summary.id)?;
-            }
-        }
-        ArtifactDisposition::Move { target } => {
-            validate_move_target_for_delete(step.index(), &affected, deleting_threads, *target)?;
-            for summary in affected {
-                move_owner_unchecked(step, summary, *target)?;
-            }
+    let mut devices = BTreeSet::new();
+    for summary in affected {
+        if let Some(dev) = delete(step, summary.id)? {
+            devices.insert(dev);
         }
     }
-    Ok(())
+    Ok(devices)
 }
 
-fn load_affected_in_tx(
+pub fn load_affected_in_tx(
     step: &Step,
     deleting_threads: &BTreeSet<ThreadId>,
 ) -> Result<Vec<ArtifactSummary>> {
@@ -1595,59 +949,6 @@ fn load_affected_in_tx(
     Ok(out)
 }
 
-fn move_owner_unchecked(
-    step: &mut Step,
-    summary: ArtifactSummary,
-    target: ThreadId,
-) -> Result<ArtifactSummary> {
-    if summary.owner == target {
-        return Ok(summary);
-    }
-    let now = step.now_ms();
-    let target_sandboxed = step
-        .index()
-        .threads
-        .get(&target)
-        .is_some_and(|t| t.summary.is_sandboxed);
-    let next_generation = summary.ownership_generation + 1;
-    let artifact = summary.id;
-    step.tx()
-        .execute(
-            "UPDATE artifacts
-             SET owner_thread_id = ?2, ownership_generation = ?3,
-                 sandbox_tainted = sandbox_tainted | ?4,
-                 idempotency_key = NULL, updated_at_ms = ?5
-             WHERE id = ?1",
-            params![
-                artifact.to_string(),
-                target.to_string(),
-                next_generation.cast_signed(),
-                i64::from(target_sandboxed),
-                now.cast_signed(),
-            ],
-        )
-        .map_err(StoreError::from)?;
-    let updated = ArtifactSummary {
-        owner: target,
-        ownership_generation: next_generation,
-        is_sandboxed: summary.is_sandboxed || target_sandboxed,
-        updated_at_ms: now,
-        ..summary
-    };
-    publish_summary(step, &updated);
-    step.change(move |state: &mut State| {
-        state.invalidate_inspect(artifact, "artifact moved");
-    });
-    emit_event(
-        step,
-        artifact,
-        ArtifactEvent::VersionUpdated {
-            summary: updated.clone(),
-        },
-    );
-    Ok(updated)
-}
-
 pub fn rehome_for_thread(step: &mut Step, from_thread: ThreadId, to_root: ThreadId) -> Result<()> {
     if from_thread == to_root {
         return Ok(());
@@ -1662,14 +963,50 @@ pub fn rehome_for_thread(step: &mut Step, from_thread: ThreadId, to_root: Thread
         .filter_map(|res| res.ok().and_then(|s| s.parse().ok()))
         .collect();
     drop(query);
+    let now = step.now_ms();
+    let target_sandboxed = step
+        .index()
+        .threads
+        .get(&to_root)
+        .is_some_and(|t| t.summary.is_sandboxed);
     for aid in ids {
         let summary = load_summary(step.tx(), aid)?;
-        move_owner_unchecked(step, summary, to_root)?;
+        step.tx()
+            .execute(
+                "UPDATE artifacts
+                 SET owner_thread_id = ?2,
+                     sandbox_tainted = sandbox_tainted | ?3,
+                     updated_at_ms = ?4
+                 WHERE id = ?1",
+                params![
+                    aid.to_string(),
+                    to_root.to_string(),
+                    i64::from(target_sandboxed),
+                    now.cast_signed(),
+                ],
+            )
+            .map_err(StoreError::from)?;
+        let updated = ArtifactSummary {
+            owner: to_root,
+            is_sandboxed: summary.is_sandboxed || target_sandboxed,
+            updated_at_ms: now,
+            ..summary
+        };
+        publish_summary(step, &updated);
+        step.change(move |state: &mut State| {
+            state.invalidate_inspect(aid, "artifact moved");
+            state.publish_local_event(
+                aid,
+                ArtifactEvent::VersionUpdated {
+                    summary: updated.clone(),
+                },
+            );
+        });
     }
     Ok(())
 }
 
-pub fn delete_for_thread(step: &mut Step, thread: ThreadId) -> Result<()> {
+pub fn delete_for_thread(step: &mut Step, thread: ThreadId) -> Result<BTreeSet<DeviceId>> {
     let mut query = step
         .tx()
         .prepare("SELECT id FROM artifacts WHERE owner_thread_id = ?1")
@@ -1680,10 +1017,13 @@ pub fn delete_for_thread(step: &mut Step, thread: ThreadId) -> Result<()> {
         .filter_map(|res| res.ok().and_then(|s| s.parse().ok()))
         .collect();
     drop(query);
+    let mut devices = BTreeSet::new();
     for artifact in ids {
-        delete(step, artifact)?;
+        if let Some(dev) = delete(step, artifact)? {
+            devices.insert(dev);
+        }
     }
-    Ok(())
+    Ok(devices)
 }
 
 pub fn fit(step: &mut Step) -> Result<()> {
@@ -1707,25 +1047,6 @@ pub fn fit(step: &mut Step) -> Result<()> {
         })?;
     }
     Ok(())
-}
-
-fn verify_owner_exists(step: &Step, owner: ThreadId) -> Result<()> {
-    let exists =
-        space_for_owner(step.index(), owner).is_some() || step.index().threads.contains_key(&owner);
-    if !exists {
-        return Err(bad("artifact owner thread does not exist"));
-    }
-    Ok(())
-}
-
-pub fn load_routing_meta(
-    db: &Connection,
-    artifact: ArtifactId,
-) -> Result<(ArtifactSummary, bool, Option<ThreadId>)> {
-    let summary = load_summary(db, artifact)?;
-    let owner = summary.owner;
-    let tainted = summary.is_sandboxed;
-    Ok((summary, tainted, Some(owner)))
 }
 
 pub struct RecordedDiagnostic {
@@ -1798,13 +1119,15 @@ pub fn report_diagnostic(
     } else {
         summary
     };
-    emit_event(
-        step,
-        artifact,
-        ArtifactEvent::Diagnostic {
-            diagnostic: diagnostic.clone(),
-        },
-    );
+    let diag_clone = diagnostic.clone();
+    step.change(move |state: &mut State| {
+        state.publish_local_event(
+            artifact,
+            ArtifactEvent::Diagnostic {
+                diagnostic: diag_clone,
+            },
+        );
+    });
     Ok(Some(RecordedDiagnostic {
         summary: updated,
         diagnostic,
@@ -1813,342 +1136,9 @@ pub fn report_diagnostic(
     }))
 }
 
-pub fn list_versions(db: &Connection, artifact: ArtifactId) -> Result<Vec<ArtifactVersion>> {
-    let _ = load_summary(db, artifact)?;
-    let mut query = db
-        .prepare(
-            "SELECT version, files_manifest_json, state_schema_version,
-                    state_checkpoint_hash, note, created_at_ms
-             FROM artifact_versions
-             WHERE artifact_id = ?1
-             ORDER BY version DESC",
-        )
-        .map_err(StoreError::from)?;
-    let mut rows = query
-        .query([artifact.to_string()])
-        .map_err(StoreError::from)?;
-    let mut versions = Vec::new();
-    while let Some(row) = rows.next().map_err(StoreError::from)? {
-        let ver: i64 = row.get(0).map_err(StoreError::from)?;
-        let manifest_json: String = row.get(1).map_err(StoreError::from)?;
-        let schema: i64 = row.get(2).map_err(StoreError::from)?;
-        let checkpoint_hash: Option<String> = row.get(3).map_err(StoreError::from)?;
-        let note: Option<String> = row.get(4).map_err(StoreError::from)?;
-        let created_at_ms: i64 = row.get(5).map_err(StoreError::from)?;
-        let files: ArtifactManifest = parse(&manifest_json)?;
-        versions.push(ArtifactVersion {
-            version: ver.cast_unsigned(),
-            files,
-            state_schema_version: schema as u32,
-            state_checkpoint_hash: checkpoint_hash,
-            note,
-            created_at_ms: created_at_ms.cast_unsigned(),
-        });
-    }
-    Ok(versions)
-}
-
-pub fn read_for_client(
-    db: &Connection,
-    blobs: &BlobStore,
-    artifact: ArtifactId,
-    version: Option<u64>,
-    known_state_rev: Option<u64>,
-    known_hashes: &BTreeSet<String>,
-) -> Result<ReadArtifactReply> {
-    let summary = load_summary(db, artifact)?;
-    let target_version = version.unwrap_or(summary.latest_version);
-    let version_info = load_version(db, artifact, target_version)?;
-    let is_historical = version.is_some() && target_version != summary.latest_version;
-    let checkpoint_state = if is_historical {
-        match version_info.state_checkpoint_hash.as_deref() {
-            Some(hash) => match blobs.get(hash)? {
-                Some(raw) => serde_json::from_slice::<Value>(&raw).ok(),
-                None => None,
-            },
-            None => None,
-        }
-    } else {
-        None
-    };
-    let (state_rev, _, state) = load_state(db, artifact)?;
-    let state = (known_state_rev != Some(state_rev)).then_some(state);
-    let diagnostics = load_diagnostics(db, artifact, target_version)?;
-    let mut missing = BTreeMap::new();
-    for (path, meta) in &version_info.files {
-        if known_hashes.contains(&meta.hash) || missing.contains_key(&meta.hash) {
-            continue;
-        }
-        let raw = blobs
-            .get(&meta.hash)?
-            .ok_or_else(|| bad(format!("artifact blob missing for {path}")))?;
-        missing.insert(meta.hash.clone(), Bytes(raw));
-    }
-    Ok(ReadArtifactReply {
-        summary,
-        version: version_info,
-        state,
-        checkpoint_state,
-        blobs: missing,
-        diagnostics,
-    })
-}
-
-pub fn referenced_blobs(db: &Connection) -> Stored<BTreeSet<String>> {
-    let mut query =
-        db.prepare("SELECT files_manifest_json, state_checkpoint_hash FROM artifact_versions")?;
-    let mut rows = query.query([])?;
-    let mut hashes = BTreeSet::new();
-    while let Some(row) = rows.next()? {
-        let manifest_json = text(row, 0)?;
-        let manifest: ArtifactManifest = parse(&manifest_json)?;
-        for meta in manifest.values() {
-            hashes.insert(meta.hash.clone());
-        }
-        let checkpoint: Option<String> = row.get(1)?;
-        if let Some(hash) = checkpoint {
-            hashes.insert(hash);
-        }
-    }
-    Ok(hashes)
-}
-
-pub fn pack_transfer_blobs(db_path: &Path, blobs: &BlobStore) -> Result<()> {
-    let _gc = blobs.hold_gc();
-    let conn = Connection::open(db_path).map_err(StoreError::from)?;
-    let hashes = referenced_blobs(&conn)?;
-    if hashes.is_empty() {
-        return Ok(());
-    }
-    let tx = conn.unchecked_transaction().map_err(StoreError::from)?;
-    tx.execute(
-        "CREATE TABLE IF NOT EXISTS artifact_transfer_blobs (
-             hash TEXT PRIMARY KEY,
-             gzip_bytes BLOB NOT NULL
-         ) STRICT, WITHOUT ROWID",
-        [],
-    )
-    .map_err(StoreError::from)?;
-    {
-        let mut insert = tx
-            .prepare(
-                "INSERT OR REPLACE INTO artifact_transfer_blobs (hash, gzip_bytes)
-                 VALUES (?1, ?2)",
-            )
-            .map_err(StoreError::from)?;
-        for hash in hashes {
-            match blobs.get_compressed(&hash) {
-                Ok(Some(compressed)) => {
-                    insert
-                        .execute(params![hash, compressed])
-                        .map_err(StoreError::from)?;
-                }
-                Ok(None) => {
-                    tracing::warn!(%hash, "skipping missing artifact blob during gateway transfer");
-                }
-                Err(error) => {
-                    return Err(error.into());
-                }
-            }
-        }
-    }
-    tx.commit().map_err(StoreError::from)?;
-    meh_daemon_common::private::bring_to_disk(db_path).map_err(StoreError::from)?;
-    Ok(())
-}
-
-pub fn unpack_transfer_blobs(tx: &Connection, blobs: &BlobStore) -> Result<()> {
-    let mut held_gc = None;
-    for table in ["artifact_transfer_blobs", "living_artifact_transfer_blobs"] {
-        let has_table: bool = tx
-            .query_row(
-                "SELECT EXISTS (
-                     SELECT 1 FROM sqlite_schema
-                     WHERE type = 'table' AND name = ?1
-                 )",
-                [table],
-                |row| row.get(0),
-            )
-            .map_err(StoreError::from)?;
-        if !has_table {
-            continue;
-        }
-        if held_gc.is_none() {
-            held_gc = Some(blobs.hold_gc());
-        }
-        {
-            let mut query = tx
-                .prepare(&format!("SELECT hash, gzip_bytes FROM {table}"))
-                .map_err(StoreError::from)?;
-            let mut rows = query.query([]).map_err(StoreError::from)?;
-            while let Some(row) = rows.next().map_err(StoreError::from)? {
-                let hash: String = row.get(0).map_err(StoreError::from)?;
-                let compressed: Vec<u8> = row.get(1).map_err(StoreError::from)?;
-                blobs.put_compressed(&hash, &compressed)?;
-            }
-        }
-        tx.execute(&format!("DROP TABLE {table}"), [])
-            .map_err(StoreError::from)?;
-    }
-    Ok(())
-}
-
-fn ensure_live_state_checkpoint(
-    db: &Connection,
-    blobs: &BlobStore,
-    artifact: ArtifactId,
-    summary: &ArtifactSummary,
-    current_manifest: &ArtifactManifest,
-    backup_note: &str,
-    now_ms: u64,
-) -> Result<u64> {
-    let row: Option<(i64, String)> = db
-        .query_row(
-            "SELECT state_schema_version, state_json
-             FROM artifact_state WHERE artifact_id = ?1",
-            [artifact.to_string()],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()
-        .map_err(StoreError::from)?;
-    let Some((live_schema, raw_json)) = row else {
-        return Ok(summary.latest_version);
-    };
-    let Ok(parsed) = serde_json::from_str::<Value>(&raw_json) else {
-        return Ok(summary.latest_version);
-    };
-    let Ok(canonical_bytes) = validate_state_json(&parsed) else {
-        return Ok(summary.latest_version);
-    };
-    let hash = blobs.put(&canonical_bytes)?;
-    let latest_ver = load_version(db, artifact, summary.latest_version)?;
-    if latest_ver.state_checkpoint_hash.as_deref() == Some(hash.as_str()) {
-        return Ok(summary.latest_version);
-    }
-    if latest_ver.state_checkpoint_hash.is_none()
-        && latest_ver.state_schema_version == live_schema as u32
-    {
-        db.execute(
-            "UPDATE artifact_versions
-             SET state_checkpoint_hash = ?3
-             WHERE artifact_id = ?1 AND version = ?2",
-            params![
-                artifact.to_string(),
-                summary.latest_version.cast_signed(),
-                hash,
-            ],
-        )
-        .map_err(StoreError::from)?;
-        return Ok(summary.latest_version);
-    }
-    let backup_version = summary.latest_version + 1;
-    db.execute(
-        "INSERT INTO artifact_versions (
-             artifact_id, version, files_manifest_json, state_schema_version,
-             state_checkpoint_hash, note, created_at_ms
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![
-            artifact.to_string(),
-            backup_version.cast_signed(),
-            json(current_manifest),
-            live_schema,
-            hash,
-            backup_note,
-            now_ms.cast_signed(),
-        ],
-    )
-    .map_err(StoreError::from)?;
-    Ok(backup_version)
-}
-
-fn load_state_meta(db: &Connection, artifact: ArtifactId) -> Result<(u64, u32)> {
-    let row = db
-        .query_row(
-            "SELECT state_rev, state_schema_version
-             FROM artifact_state WHERE artifact_id = ?1",
-            [artifact.to_string()],
-            |row| {
-                let rev: i64 = row.get(0)?;
-                let schema: i64 = row.get(1)?;
-                Ok((rev, schema))
-            },
-        )
-        .optional()
-        .map_err(StoreError::from)?
-        .ok_or_else(|| gone(NOT_FOUND))?;
-    Ok((row.0.cast_unsigned(), row.1 as u32))
-}
-
-fn record_receipt(
-    db: &Connection,
-    artifact: ArtifactId,
-    operation_id: &str,
-    receipt: &AppliedReceipt,
-) -> Result<()> {
-    let next_seq: i64 = db
-        .query_row(
-            "SELECT COALESCE(MAX(seq), 0) + 1 FROM artifact_receipts WHERE artifact_id = ?1",
-            [artifact.to_string()],
-            |row| row.get(0),
-        )
-        .map_err(StoreError::from)?;
-    db.execute(
-        "INSERT OR REPLACE INTO artifact_receipts (artifact_id, operation_id, seq, outcome_json)
-         VALUES (?1, ?2, ?3, ?4)",
-        params![artifact.to_string(), operation_id, next_seq, json(receipt)],
-    )
-    .map_err(StoreError::from)?;
-    db.execute(
-        "DELETE FROM artifact_receipts
-         WHERE artifact_id = ?1
-           AND seq NOT IN (
-               SELECT seq FROM artifact_receipts
-               WHERE artifact_id = ?1
-               ORDER BY seq DESC
-               LIMIT ?2
-           )",
-        params![artifact.to_string(), MAX_RECEIPTS_PER_ARTIFACT as i64],
-    )
-    .map_err(StoreError::from)?;
-    Ok(())
-}
-
-fn prune_old_versions(db: &Connection, artifact: ArtifactId) -> Result<()> {
-    db.execute(
-        "DELETE FROM artifact_versions
-         WHERE artifact_id = ?1
-           AND version NOT IN (
-               SELECT version FROM artifact_versions
-               WHERE artifact_id = ?1
-               ORDER BY version DESC
-               LIMIT ?2
-           )
-           AND version NOT IN (
-               SELECT version FROM artifact_versions
-               WHERE artifact_id = ?1
-                 AND state_checkpoint_hash IS NOT NULL
-               ORDER BY version DESC
-               LIMIT ?3
-           )",
-        params![
-            artifact.to_string(),
-            RETAINED_VERSIONS as i64,
-            RETAINED_CHECKPOINTS as i64
-        ],
-    )
-    .map_err(StoreError::from)?;
-    Ok(())
-}
-
-fn publish_summary(step: &mut Step, summary: &ArtifactSummary) {
+pub(super) fn publish_summary(step: &mut Step, summary: &ArtifactSummary) {
     step.show(News::Artifact {
         artifact: summary.id,
         summary: Some(Box::new(summary.clone())),
-    });
-}
-
-fn emit_event(step: &mut Step, artifact: ArtifactId, event: ArtifactEvent) {
-    step.change(move |state: &mut State| {
-        state.publish_event(artifact, event);
     });
 }

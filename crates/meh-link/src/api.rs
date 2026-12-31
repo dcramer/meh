@@ -1528,6 +1528,9 @@ pub enum Report {
         terminal: String,
         chunk: TerminalChunk,
     },
+    ArtifactEvent {
+        event: Box<artifacts::WorkerArtifactEvent>,
+    },
     Ask {
         ask: u64,
         what: WorkerRequest,

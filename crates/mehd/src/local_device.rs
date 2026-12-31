@@ -52,6 +52,7 @@ pub use crate::mcp_proxy::ServerTarget;
 
 use crate::{
     adapter::Catalog,
+    artifact_store::WorkerArtifactStore,
     connector_cache::ConnectorCache,
     gateway_client::GatewayClient,
     harness::Described,
@@ -145,6 +146,7 @@ struct Inner {
     receiving: Mutex<KeyedLock<(ThreadId, ParcelId)>>,
     starting_below: Mutex<KeyedLock<ThreadId>>,
     spaces: spaces::SpacesHere,
+    artifacts: WorkerArtifactStore,
 }
 
 struct Held {
@@ -206,6 +208,8 @@ impl LocalDevice {
         let installed_extensions = InstalledExtensions::load(&worker)?;
         let (own_hardware, hardware) = OwnHardware::first_look();
         let checkouts = Checkouts::load(&worker)?;
+        let artifacts = WorkerArtifactStore::open(home.clone(), own)
+            .map_err(|e| WorkerError::Io(std::io::Error::other(e)))?;
         let held = Mutex::new(Held {
             folders: Folders::new(),
             settings: Settings::load(&worker)?,
@@ -214,6 +218,9 @@ impl LocalDevice {
                 hardware,
                 clones_to,
                 installed_extensions.there(),
+                artifacts.generation(),
+                artifacts.artifact_ids(),
+                artifacts.artifact_summaries(),
             ),
             load: None,
             checkouts,
@@ -275,6 +282,7 @@ impl LocalDevice {
             receiving: Mutex::default(),
             starting_below: Mutex::default(),
             spaces,
+            artifacts,
         };
         let local_device = Self(Arc::new(inner));
         let weak = Arc::downgrade(&local_device.0);
@@ -345,6 +353,7 @@ impl LocalDevice {
             || own.reporting.is_broken()
             || own.skills.is_broken()
             || own.spaces.is_broken()
+            || own.artifacts.is_broken()
     }
 
     pub fn worker(&self) -> &Worker {

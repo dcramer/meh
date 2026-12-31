@@ -39,6 +39,7 @@ pub(super) fn summary(thread: ThreadId, at: u64) -> ArtifactSummary {
         id: ArtifactId::made_at(at),
         kind: ArtifactKind::Widget,
         owner: thread,
+        owner_device: None,
         ownership_generation: 0,
         name: NAME.to_owned(),
         icon: None,

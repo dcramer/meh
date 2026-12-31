@@ -81,10 +81,60 @@ async fn delete_space_inner(
 ) -> Result<()> {
     let lock = gateway.with(|core| spaces::lock(&mut core.view(), space));
     let _alone = lock.lock().await;
-    let blobs = with_artifacts
-        .is_some()
-        .then(|| gateway.with(|core| core.view().mine::<artifacts::State>().blobs().clone()));
-    let _gc = blobs.as_ref().map(|b| b.hold_gc());
+    if let Some((ArtifactDisposition::Move { target }, ref expected_artifacts)) = with_artifacts {
+        let to_move = gateway.with(|core| -> Result<_> {
+            let view = core.view();
+            let its = spaces::find(&view, space)?;
+            if its.deleting {
+                return Ok(Vec::new());
+            }
+            let unpromoted_runs = view.read(|db| {
+                automations::unpromoted_threads_for_owner(
+                    db,
+                    meh_proto::thread::ThreadTarget::Space(space),
+                )
+            })?;
+            let mut pre_deleting: BTreeSet<ThreadId> = all_of(&view, &its, delete_children)
+                .into_iter()
+                .map(|(tid, _)| tid)
+                .collect();
+            pre_deleting.insert(its.thread_id);
+            for (tid, _) in &unpromoted_runs {
+                pre_deleting.insert(*tid);
+            }
+            let pre_affected = artifacts::affected_for_delete(view.index(), &pre_deleting);
+            if pre_affected
+                .iter()
+                .any(|a| !expected_artifacts.contains(&a.id))
+            {
+                return Err(RpcError::new(
+                    RpcErrorKind::MovedOn,
+                    "another artifact was added since you looked",
+                )
+                .into());
+            }
+            if !pre_affected.is_empty() {
+                artifacts::validate_move_target_for_delete(
+                    view.index(),
+                    &pre_affected,
+                    &pre_deleting,
+                    target,
+                )?;
+            }
+            Ok(pre_affected)
+        })?;
+        for summary in to_move {
+            artifacts::move_for_delete(
+                &gateway,
+                &caller,
+                summary.id,
+                target,
+                summary.ownership_generation,
+            )
+            .await?;
+        }
+    }
+
     gateway.with(|core| {
         let view = core.view();
         let its = spaces::find(&view, space)?;
@@ -120,7 +170,7 @@ async fn delete_space_inner(
                     return Err(RpcError::new(RpcErrorKind::MovedOn, HAS_ARTIFACTS).into());
                 }
             }
-            Some((disposition, expected_artifacts)) => {
+            Some((ArtifactDisposition::Delete, expected_artifacts)) => {
                 if pre_affected
                     .iter()
                     .any(|a| !expected_artifacts.contains(&a.id))
@@ -131,15 +181,14 @@ async fn delete_space_inner(
                     )
                     .into());
                 }
-                if let ArtifactDisposition::Move { target } = disposition
-                    && !pre_affected.is_empty()
-                {
-                    artifacts::validate_move_target_for_delete(
-                        view.index(),
-                        &pre_affected,
-                        &pre_deleting,
-                        *target,
-                    )?;
+            }
+            Some((ArtifactDisposition::Move { .. }, _)) => {
+                if !pre_affected.is_empty() {
+                    return Err(RpcError::new(
+                        RpcErrorKind::MovedOn,
+                        "another artifact was added since you looked",
+                    )
+                    .into());
                 }
             }
         }
@@ -168,6 +217,7 @@ async fn delete_space_inner(
         let mut deleting_set: BTreeSet<ThreadId> = all.iter().map(|(tid, _)| *tid).collect();
         deleting_set.insert(its.thread_id);
         let space_thread_id = its.thread_id;
+        let mut artifact_devices = BTreeSet::new();
         let notes = |step: &mut Step| {
             step.log_anyway(format!("deleted the space {}", its.name));
             let deleted_runs =
@@ -179,7 +229,7 @@ async fn delete_space_inner(
             match has_owner {
                 true => Ok(()),
                 false => {
-                    artifacts::delete_for_thread(step, space_thread_id)?;
+                    let _ = artifacts::delete_for_thread(step, space_thread_id)?;
                     spaces::finish_deletion(step, space)
                 }
             }
@@ -190,21 +240,38 @@ async fn delete_space_inner(
             &all,
             [],
             |step| {
-                if let Some((disposition, expected_artifacts)) = &with_artifacts {
-                    artifacts::apply_delete_disposition(
-                        step,
-                        &deleting_set,
-                        disposition,
-                        expected_artifacts,
-                    )?;
-                } else if !artifacts::affected_for_delete(step.index(), &deleting_set).is_empty() {
-                    return Err(RpcError::new(RpcErrorKind::MovedOn, HAS_ARTIFACTS).into());
+                match &with_artifacts {
+                    Some((ArtifactDisposition::Delete, expected_artifacts)) => {
+                        artifact_devices = artifacts::delete_affected_in_tx(
+                            step,
+                            &deleting_set,
+                            expected_artifacts,
+                        )?;
+                    }
+                    Some((ArtifactDisposition::Move { .. }, _)) => {
+                        if !artifacts::affected_for_delete(step.index(), &deleting_set).is_empty() {
+                            return Err(RpcError::new(
+                                RpcErrorKind::MovedOn,
+                                "another artifact was added since you looked",
+                            )
+                            .into());
+                        }
+                    }
+                    None => {
+                        if !artifacts::affected_for_delete(step.index(), &deleting_set).is_empty() {
+                            return Err(RpcError::new(RpcErrorKind::MovedOn, HAS_ARTIFACTS).into());
+                        }
+                    }
                 }
                 Ok(())
             },
             notes,
         )?;
-        deletes_there(&mut core.view(), owner);
+        let mut view = core.view();
+        deletes_there(&mut view, owner);
+        for dev in artifact_devices {
+            crate::workflows::artifacts::deletes_there(&mut view, dev);
+        }
         Ok(())
     })
 }
@@ -214,19 +281,27 @@ pub fn deletes_there(view: &mut View, owner: DeviceId) {
 }
 
 fn is_deleted(core: &mut Core, owner: DeviceId, space: SpaceId) -> Result<()> {
-    core.save(
-        While::ItMoves,
-        Keep::ForSure,
-        |step| match spaces::deletions_on(step.tx(), owner)?.contains(&space) {
-            true => {
-                if let Some(space_thread) = step.index().spaces.get(&space).map(|s| s.thread_id) {
-                    artifacts::delete_for_thread(step, space_thread)?;
+    let artifact_devices =
+        core.save(
+            While::ItMoves,
+            Keep::ForSure,
+            |step| match spaces::deletions_on(step.tx(), owner)?.contains(&space) {
+                true => {
+                    let mut artifact_devices = BTreeSet::new();
+                    if let Some(space_thread) = step.index().spaces.get(&space).map(|s| s.thread_id)
+                    {
+                        artifact_devices.extend(artifacts::delete_for_thread(step, space_thread)?);
+                    }
+                    spaces::finish_deletion(step, space)?;
+                    Ok(artifact_devices)
                 }
-                spaces::finish_deletion(step, space)
-            }
-            false => Ok(()),
-        },
-    )
+                false => Ok(BTreeSet::new()),
+            },
+        )?;
+    for device in artifact_devices {
+        crate::workflows::artifacts::deletes_there(&mut core.view(), device);
+    }
+    Ok(())
 }
 
 async fn deletes(gateway: Gateway, owner: DeviceId) -> Did {

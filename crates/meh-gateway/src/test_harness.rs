@@ -1,6 +1,8 @@
 #[cfg(test)]
 pub(super) mod acme;
 #[cfg(test)]
+pub(super) mod artifact_worker;
+#[cfg(test)]
 mod in_github;
 #[cfg(test)]
 pub(super) mod remote_repository;

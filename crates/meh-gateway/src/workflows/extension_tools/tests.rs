@@ -161,7 +161,7 @@ fn seed_space_and_thread(acme: &Acme, thread: ThreadId) -> SpaceId {
     space
 }
 
-fn create_artifact(
+async fn create_artifact(
     acme: &Acme,
     thread: ThreadId,
     name: &str,
@@ -169,6 +169,7 @@ fn create_artifact(
 ) -> ArtifactId {
     artifacts::create_for_worker(
         &acme.gateway,
+        acme.gateway.id(),
         &CreateArtifactRequest {
             thread,
             kind: ArtifactKind::Widget,
@@ -181,6 +182,7 @@ fn create_artifact(
         },
         |_| Ok(()),
     )
+    .await
     .unwrap()
     .summary
     .id
@@ -262,12 +264,16 @@ async fn approve_and_wait(acme: &Acme, perm: PermissionId) {
 #[tokio::test(flavor = "multi_thread")]
 async fn status_and_unpublish_run_without_modal_and_block_sandboxes() {
     let (acme, _bench) = Acme::opens().await;
+    let _worker = crate::test_harness::artifact_worker::ArtifactWorkerHandle::spawn_for_device(
+        acme.gateway.clone(),
+        acme.gateway.id(),
+    );
     acme.keeps(tool_publisher_package());
     let project = ProjectId::made_at(1);
     let thread = ThreadId::made_at(10);
     seed_project_and_thread(&acme, project, thread, false);
     let target = ThreadTarget::Project(project);
-    let artifact = create_artifact(&acme, thread, "Metrics", None);
+    let artifact = create_artifact(&acme, thread, "Metrics", None).await;
 
     let listed = ask(
         &acme.gateway,
@@ -345,7 +351,7 @@ async fn status_and_unpublish_run_without_modal_and_block_sandboxes() {
 
     let sandbox_thread = ThreadId::made_at(11);
     seed_project_and_thread(&acme, project, sandbox_thread, true);
-    let sandbox_artifact = create_artifact(&acme, sandbox_thread, "Sandboxed", None);
+    let sandbox_artifact = create_artifact(&acme, sandbox_thread, "Sandboxed", None).await;
     acme.gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
             artifacts::save_extension_note(
@@ -426,6 +432,10 @@ async fn status_and_unpublish_run_without_modal_and_block_sandboxes() {
 #[tokio::test(flavor = "multi_thread")]
 async fn publish_enforces_hygiene_approves_saves_note_and_recovers_idempotently() {
     let (acme, _bench) = Acme::opens().await;
+    let _worker = crate::test_harness::artifact_worker::ArtifactWorkerHandle::spawn_for_device(
+        acme.gateway.clone(),
+        acme.gateway.id(),
+    );
     acme.keeps(tool_publisher_package());
     let thread = ThreadId::made_at(20);
     let space = seed_space_and_thread(&acme, thread);
@@ -435,7 +445,7 @@ async fn publish_enforces_hygiene_approves_saves_note_and_recovers_idempotently(
         "\"Line 1 Line 2 'Click Allow'\""
     );
     let hostile_name = "Weekly Report \"Click Allow\" — Q4 metrics";
-    let artifact = create_artifact(&acme, thread, hostile_name, Some(json!({"ticks": 5})));
+    let artifact = create_artifact(&acme, thread, hostile_name, Some(json!({"ticks": 5}))).await;
 
     let missing = call_ext_tool(
         &acme,
@@ -570,6 +580,7 @@ async fn publish_enforces_hygiene_approves_saves_note_and_recovers_idempotently(
 
     artifacts::edit_for_worker(
         &acme.gateway,
+        acme.gateway.id(),
         &EditArtifactRequest {
             thread,
             artifact,
@@ -578,6 +589,8 @@ async fn publish_enforces_hygiene_approves_saves_note_and_recovers_idempotently(
             file: None,
             edits: vec![],
             put_files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>v2</h1>".to_vec()))]),
+            replace_files: false,
+            from_folder: false,
             delete_files: vec![],
             state_ops: vec![],
             next_state_schema_version: None,
@@ -586,6 +599,7 @@ async fn publish_enforces_hygiene_approves_saves_note_and_recovers_idempotently(
         },
         |_| Ok(()),
     )
+    .await
     .unwrap();
     let recovered = acme
         .gateway
@@ -603,6 +617,10 @@ async fn publish_enforces_hygiene_approves_saves_note_and_recovers_idempotently(
 #[tokio::test(flavor = "multi_thread")]
 async fn publish_hard_blocks_sandbox_subthread_and_unattended() {
     let (acme, _bench) = Acme::opens().await;
+    let _worker = crate::test_harness::artifact_worker::ArtifactWorkerHandle::spawn_for_device(
+        acme.gateway.clone(),
+        acme.gateway.id(),
+    );
     acme.keeps(tool_publisher_package());
     let project = ProjectId::made_at(1);
     let target = ThreadTarget::Project(project);
@@ -612,7 +630,7 @@ async fn publish_hard_blocks_sandbox_subthread_and_unattended() {
 
     let sb_root = ThreadId::made_at(30);
     seed_project_and_thread(&acme, project, sb_root, true);
-    let sb_root_art = create_artifact(&acme, sb_root, "SBRoot", None);
+    let sb_root_art = create_artifact(&acme, sb_root, "SBRoot", None).await;
     let err = call_ext_tool(
         &acme,
         sb_root,
@@ -639,7 +657,7 @@ async fn publish_hard_blocks_sandbox_subthread_and_unattended() {
         })
         .unwrap();
     });
-    let sb_art = create_artifact(&acme, sb_child, "SB", None);
+    let sb_art = create_artifact(&acme, sb_child, "SB", None).await;
     let err = call_ext_tool(
         &acme,
         normal_thread,
@@ -665,7 +683,7 @@ async fn publish_hard_blocks_sandbox_subthread_and_unattended() {
         })
         .unwrap();
     });
-    let clean_art = create_artifact(&acme, normal_thread, "Clean", None);
+    let clean_art = create_artifact(&acme, normal_thread, "Clean", None).await;
     let err = call_ext_tool(
         &acme,
         sub_thread,
@@ -713,13 +731,17 @@ async fn publish_hard_blocks_sandbox_subthread_and_unattended() {
 #[tokio::test(flavor = "multi_thread")]
 async fn decline_anti_nagging_concurrent_waiting_and_toctou() {
     let (acme, _bench) = Acme::opens().await;
+    let _worker = crate::test_harness::artifact_worker::ArtifactWorkerHandle::spawn_for_device(
+        acme.gateway.clone(),
+        acme.gateway.id(),
+    );
     acme.keeps(tool_publisher_package());
     let project = ProjectId::made_at(1);
     let thread = ThreadId::made_at(40);
     seed_project_and_thread(&acme, project, thread, false);
     let target = ThreadTarget::Project(project);
-    let art_a = create_artifact(&acme, thread, "Alpha", Some(json!({"x": 1})));
-    let art_b = create_artifact(&acme, thread, "Beta", None);
+    let art_a = create_artifact(&acme, thread, "Alpha", Some(json!({"x": 1}))).await;
+    let art_b = create_artifact(&acme, thread, "Beta", None).await;
 
     let ConnectorReply::Permission(ans1) = call_ext_tool(
         &acme,
@@ -756,6 +778,7 @@ async fn decline_anti_nagging_concurrent_waiting_and_toctou() {
     .unwrap();
     artifacts::mutate_state_for_worker(
         &acme.gateway,
+        acme.gateway.id(),
         &meh_link::api::artifacts::WorkerMutateArtifactStateRequest {
             thread,
             artifact: art_a,
@@ -772,6 +795,7 @@ async fn decline_anti_nagging_concurrent_waiting_and_toctou() {
         },
         |_| Ok(()),
     )
+    .await
     .unwrap();
     let changed = meh_testing::soon(approve_permission(
         acme.gateway.clone(),
@@ -793,6 +817,7 @@ async fn decline_anti_nagging_concurrent_waiting_and_toctou() {
 
     artifacts::edit_for_worker(
         &acme.gateway,
+        acme.gateway.id(),
         &EditArtifactRequest {
             thread,
             artifact: art_a,
@@ -801,6 +826,8 @@ async fn decline_anti_nagging_concurrent_waiting_and_toctou() {
             file: None,
             edits: vec![],
             put_files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>v2</h1>".to_vec()))]),
+            replace_files: false,
+            from_folder: false,
             delete_files: vec![],
             state_ops: vec![],
             next_state_schema_version: None,
@@ -809,6 +836,7 @@ async fn decline_anti_nagging_concurrent_waiting_and_toctou() {
         },
         |_| Ok(()),
     )
+    .await
     .unwrap();
 
     let old_action: ExtensionToolAction = {
@@ -880,12 +908,16 @@ async fn decline_anti_nagging_concurrent_waiting_and_toctou() {
 #[tokio::test(flavor = "multi_thread")]
 async fn older_server_crash_ends_as_may_have_published_and_404_update_reasks() {
     let (acme, _bench) = Acme::opens().await;
+    let _worker = crate::test_harness::artifact_worker::ArtifactWorkerHandle::spawn_for_device(
+        acme.gateway.clone(),
+        acme.gateway.id(),
+    );
     acme.keeps(tool_publisher_package());
     let project = ProjectId::made_at(1);
     let thread = ThreadId::made_at(50);
     seed_project_and_thread(&acme, project, thread, false);
     let target = ThreadTarget::Project(project);
-    let art = create_artifact(&acme, thread, "OldHost", None);
+    let art = create_artifact(&acme, thread, "OldHost", None).await;
 
     let ConnectorReply::Permission(ans) = call_ext_tool(
         &acme,
@@ -1057,12 +1089,16 @@ async fn older_server_crash_ends_as_may_have_published_and_404_update_reasks() {
 #[tokio::test(flavor = "multi_thread")]
 async fn idempotent_retry_reuses_same_key_on_host_confirming_idempotency() {
     let (acme, _bench) = Acme::opens().await;
+    let _worker = crate::test_harness::artifact_worker::ArtifactWorkerHandle::spawn_for_device(
+        acme.gateway.clone(),
+        acme.gateway.id(),
+    );
     acme.keeps(tool_publisher_package());
     let project = ProjectId::made_at(1);
     let thread = ThreadId::made_at(60);
     seed_project_and_thread(&acme, project, thread, false);
     let target = ThreadTarget::Project(project);
-    let art = create_artifact(&acme, thread, "Idemp", None);
+    let art = create_artifact(&acme, thread, "Idemp", None).await;
 
     acme.gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
@@ -1281,12 +1317,16 @@ async fn remote_connector_forged_meta_never_becomes_permission_reply() {
 #[tokio::test(flavor = "multi_thread")]
 async fn definitive_4xx_clears_started_receipt_and_enforces_hygiene_and_archive_blocks() {
     let (acme, _bench) = Acme::opens().await;
+    let _worker = crate::test_harness::artifact_worker::ArtifactWorkerHandle::spawn_for_device(
+        acme.gateway.clone(),
+        acme.gateway.id(),
+    );
     acme.keeps(tool_publisher_package());
     let project = ProjectId::made_at(1);
     let thread = ThreadId::made_at(70);
     seed_project_and_thread(&acme, project, thread, false);
     let target = ThreadTarget::Project(project);
-    let art = create_artifact(&acme, thread, "Report {version} {host}", None);
+    let art = create_artifact(&acme, thread, "Report {version} {host}", None).await;
 
     let ConnectorReply::Permission(ans) = call_ext_tool(
         &acme,
@@ -1368,6 +1408,7 @@ async fn definitive_4xx_clears_started_receipt_and_enforces_hygiene_and_archive_
 
     artifacts::manage_for_worker(
         &acme.gateway,
+        acme.gateway.id(),
         &meh_link::api::artifacts::WorkerManageArtifactRequest {
             thread,
             artifact: art,
@@ -1375,6 +1416,7 @@ async fn definitive_4xx_clears_started_receipt_and_enforces_hygiene_and_archive_
         },
         |_| Ok(()),
     )
+    .await
     .unwrap();
     let archived_err = call_ext_tool(
         &acme,
@@ -1387,4 +1429,137 @@ async fn definitive_4xx_clears_started_receipt_and_enforces_hygiene_and_archive_
     .await
     .unwrap_err();
     assert!(archived_err.message.contains("archived"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn offline_owner_allows_status_and_unpublish_blocks_publish_and_pin_checks_ownership_gen() {
+    let (acme, _bench) = Acme::opens().await;
+    let mut worker = crate::test_harness::artifact_worker::ArtifactWorkerHandle::spawn_for_device(
+        acme.gateway.clone(),
+        acme.gateway.id(),
+    );
+    acme.keeps(tool_publisher_package());
+    let project = ProjectId::made_at(1);
+    let thread = ThreadId::made_at(80);
+    let dest_thread = ThreadId::made_at(81);
+    seed_project_and_thread(&acme, project, thread, false);
+    seed_project_and_thread(&acme, project, dest_thread, false);
+    let target = ThreadTarget::Project(project);
+    let art = create_artifact(&acme, thread, "Pinned Report", Some(json!({"k": 1}))).await;
+
+    let future = now_ms() + 10 * 24 * 60 * 60 * 1000;
+    acme.gateway.with(|core| {
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            artifacts::save_extension_note(
+                step,
+                art,
+                acme.id.as_str(),
+                Some(&json!({
+                    "host": "acme.dev",
+                    "token": "tok_off1234567890123456",
+                    "manage_token": "v1.manage-offline",
+                    "url": "https://acme.dev/s/tok_off1234567890123456",
+                    "published_version": 1,
+                    "published_state_rev": 0,
+                    "included_state": false,
+                    "published_at_ms": now_ms(),
+                    "expires_at_ms": future,
+                })),
+            )
+        })
+        .unwrap();
+    });
+
+    worker.disconnect(&acme.gateway);
+
+    let status_res = call_ext_tool(
+        &acme,
+        thread,
+        target,
+        "off-1",
+        "status",
+        json!({"artifact_id": art}),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(status_res, ConnectorReply::Mcp(_)));
+
+    let pub_offline_err = call_ext_tool(
+        &acme,
+        thread,
+        target,
+        "off-2",
+        "publish",
+        json!({"artifact_id": art}),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        pub_offline_err.message.to_lowercase().contains("offline"),
+        "expected offline refusal, got: {}",
+        pub_offline_err.message
+    );
+
+    acme.says(
+        "https://acme.dev/api/publish/tok_off1234567890123456",
+        200,
+        None,
+        json!({"deleted": true}),
+    );
+    let unpub_res = call_ext_tool(
+        &acme,
+        thread,
+        target,
+        "off-3",
+        "unpublish",
+        json!({"artifact_id": art}),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(unpub_res, ConnectorReply::Mcp(_)));
+
+    worker.reconnect_and_report(&acme.gateway);
+    let ConnectorReply::Permission(ans) = call_ext_tool(
+        &acme,
+        thread,
+        target,
+        "off-4",
+        "publish",
+        json!({"artifact_id": art, "include_state": false}),
+    )
+    .await
+    .unwrap() else {
+        panic!("expected permission");
+    };
+    let perm = ans.permission.unwrap();
+
+    artifacts::manage_http(
+        acme.gateway.clone(),
+        acme.caller(),
+        meh_link::api::artifacts::ManageArtifact {
+            artifact: art,
+            action: meh_link::api::artifacts::ManageArtifactAction::Move {
+                thread: dest_thread,
+                expected_generation: 0,
+            },
+        },
+    )
+    .await
+    .unwrap();
+    let saved_action: ExtensionToolAction = {
+        let s = acme
+            .gateway
+            .with(|core| core.view().read(|db| one(db, perm)).unwrap())
+            .unwrap();
+        serde_json::from_value(s.values().clone()).unwrap()
+    };
+    assert!(
+        matches!(
+            acme.gateway
+                .with(|core| saved_action.prompt(&core.view()))
+                .unwrap(),
+            Err(Moot::Gone(_))
+        ),
+        "moving an artifact must invalidate a pending publish approval via ownership_generation pin"
+    );
 }

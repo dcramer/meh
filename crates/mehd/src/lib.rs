@@ -1,5 +1,6 @@
 pub mod adapter;
 pub mod agent_socket;
+pub(crate) mod artifact_store;
 pub mod cli;
 pub mod commands;
 mod connector_cache;

@@ -13,13 +13,14 @@ use crate::{
     now_ms,
     shared::{api::once, permissions::AnyAction},
     workflows::{
+        artifacts::snapshot::{load_metadata_view, load_pinned_snapshot},
         for_agents::may_access_existing_artifact,
         permissions::ask_internal,
         views::render::{in_turn, turns},
     },
 };
 use axum::response::Response;
-use host::{AutoToolHost, ReadOnlyToolHost, load_live_snapshot};
+use host::{AutoToolHost, ReadOnlyToolHost};
 use meh_daemon_common::{
     mcp::{Refusal, skills},
     mcp_servers::{ServerSource, extension_tools_for},
@@ -302,44 +303,41 @@ async fn run_auto_tool(
     });
     let (package, thread_is_sandboxed) = loaded.map_err(|err| Refusal::from(err.to_string()))?;
 
-    let snapshot = match artifact_id {
+    let metadata = match artifact_id {
         Some(art_id) => {
-            let gw = gateway.clone();
-            let eid = ext_id.clone();
-            let snap = meh_telemetry::blocking(move || load_live_snapshot(&gw, art_id, &eid))
-                .await
-                .map_err(|err| Refusal::from(err.to_string()))?
+            let meta = load_metadata_view(gateway, art_id, &ext_id)
                 .map_err(|err| Refusal::from(err.to_string()))?;
-            if snap.summary.archived_at_ms.is_some() {
+            if meta.summary.archived_at_ms.is_some() {
                 return Err(Refusal::from(FROM_ARCHIVED_ARTIFACT));
             }
-            Some(snap)
+            Some(meta)
         }
         None => None,
     };
 
     let is_sandboxed =
-        thread_is_sandboxed || snapshot.as_ref().is_some_and(|s| s.summary.is_sandboxed);
-    let artifact_arg = snapshot.as_ref().map(|snap| Artifact {
-        id: snap.summary.id,
-        name: snap.summary.name.clone(),
-        icon: snap.summary.icon.clone(),
-        version: snap.version.version,
-        state_rev: snap.summary.state_rev,
-        updated_at_ms: snap.summary.updated_at_ms,
+        thread_is_sandboxed || metadata.as_ref().is_some_and(|m| m.summary.is_sandboxed);
+    let artifact_arg = metadata.as_ref().map(|meta| Artifact {
+        id: meta.summary.id,
+        name: meta.summary.name.clone(),
+        icon: meta.summary.icon.clone(),
+        version: meta.summary.latest_version,
+        state_rev: meta.summary.state_rev,
+        updated_at_ms: meta.summary.updated_at_ms,
         scope: "thread".to_owned(),
-        archived: snap.summary.archived_at_ms.is_some(),
-        is_sandboxed: snap.summary.is_sandboxed,
+        archived: meta.summary.archived_at_ms.is_some(),
+        is_sandboxed: meta.summary.is_sandboxed,
         hosts: hosts.clone(),
-        saved: snap.saved.clone(),
+        saved: meta.saved.clone(),
         idempotency_key: None,
     });
 
     let host = Arc::new(AutoToolHost::new(
         gateway.clone(),
+        worker,
         ext_id.clone(),
         hosts.clone(),
-        snapshot,
+        metadata,
         is_sandboxed,
     ));
     let tool_name = tool_def.name.clone();
@@ -449,11 +447,8 @@ async fn request_gated_tool(
 
     let snapshot = match artifact_id {
         Some(art_id) => {
-            let gw = gateway.clone();
-            let eid = ext_id.clone();
-            let snap = meh_telemetry::blocking(move || load_live_snapshot(&gw, art_id, &eid))
+            let snap = load_pinned_snapshot(gateway, worker, art_id, None, None, true, &ext_id)
                 .await
-                .map_err(|err| Refusal::from(err.to_string()))?
                 .map_err(|err| Refusal::from(err.to_string()))?;
             if snap.summary.is_sandboxed {
                 return Err(Refusal::from(FROM_SANDBOXED_ARTIFACT));
@@ -537,9 +532,15 @@ async fn request_gated_tool(
             });
         ArtifactPin {
             artifact_id: snap.summary.id,
+            ownership_generation: snap.summary.ownership_generation,
             pinned_version: snap.version.version,
+            manifest_hash: snap.identity.manifest_hash.clone(),
+            pinned_state_rev: include_state.then_some(snap.summary.state_rev),
             include_state,
             had_active_note,
+            file_count: snap.file_count(),
+            total_bytes: snap.total_bytes(),
+            state_bytes: snap.state_bytes,
         }
     });
 

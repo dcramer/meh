@@ -162,37 +162,52 @@ pub async fn answers(agent: &AgentGateway, what: WorkerRequest) -> RpcResult {
             answer(asked, |its| agent.read_space_file(its)).await
         }
         WorkerRequest::UpdateSpace(asked) => answer(asked, |its| agent.update_space(its)).await,
-        WorkerRequest::CreateArtifact(asked) => answer_now(asked, |its| {
-            let check =
-                |index: &Index| authorization::may_create_artifact(index, device, &its.request);
-            agent.create_artifact(&its.request, check)
-        }),
-        WorkerRequest::EditArtifact(asked) => answer_now(asked, |its| {
-            let check =
-                |index: &Index| authorization::may_edit_artifact(index, device, &its.request);
-            agent.edit_artifact(&its.request, check)
-        }),
-        WorkerRequest::ReadArtifact(asked) => answer_now(asked, |its| {
-            let check =
-                |index: &Index| authorization::may_read_artifact(index, device, &its.request);
-            agent.read_artifact(&its.request, check)
-        }),
-        WorkerRequest::MutateArtifactState(asked) => answer_now(asked, |its| {
-            let check = |index: &Index| {
-                authorization::may_mutate_artifact_state(index, device, &its.request)
-            };
-            agent.mutate_artifact_state(&its.request, check)
-        }),
+        WorkerRequest::CreateArtifact(asked) => {
+            answer(asked, |its| async move {
+                let req = its.request;
+                let check = |index: &Index| authorization::may_create_artifact(index, device, &req);
+                agent.create_artifact(&req, check).await
+            })
+            .await
+        }
+        WorkerRequest::EditArtifact(asked) => {
+            answer(asked, |its| async move {
+                let req = its.request;
+                let check = |index: &Index| authorization::may_edit_artifact(index, device, &req);
+                agent.edit_artifact(&req, check).await
+            })
+            .await
+        }
+        WorkerRequest::ReadArtifact(asked) => {
+            answer(asked, |its| async move {
+                let req = its.request;
+                let check = |index: &Index| authorization::may_read_artifact(index, device, &req);
+                agent.read_artifact(&req, check).await
+            })
+            .await
+        }
+        WorkerRequest::MutateArtifactState(asked) => {
+            answer(asked, |its| async move {
+                let req = its.request;
+                let check =
+                    |index: &Index| authorization::may_mutate_artifact_state(index, device, &req);
+                agent.mutate_artifact_state(&req, check).await
+            })
+            .await
+        }
         WorkerRequest::ListArtifacts(asked) => answer_now(asked, |its| {
             let check =
                 |index: &Index| authorization::may_list_artifacts(index, device, &its.request);
             agent.list_artifacts(&its.request, check)
         }),
-        WorkerRequest::ManageArtifact(asked) => answer_now(asked, |its| {
-            let check =
-                |index: &Index| authorization::may_manage_artifact(index, device, &its.request);
-            agent.manage_artifact(&its.request, check)
-        }),
+        WorkerRequest::ManageArtifact(asked) => {
+            answer(asked, |its| async move {
+                let req = its.request;
+                let check = |index: &Index| authorization::may_manage_artifact(index, device, &req);
+                agent.manage_artifact(&req, check).await
+            })
+            .await
+        }
         WorkerRequest::ListAutomations(asked) => {
             answer_now(asked, |its| agent.list_automations(its.owner))
         }

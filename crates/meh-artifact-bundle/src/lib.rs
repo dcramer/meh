@@ -278,6 +278,7 @@ mod tests {
             id: ArtifactId::made_at(1),
             kind: ArtifactKind::Widget,
             owner: ThreadId::made_at(1),
+            owner_device: None,
             ownership_generation: 0,
             name: "Demo Chart".to_owned(),
             icon: Some("bar-chart".to_owned()),

@@ -94,6 +94,7 @@ pub struct Given {
     pub who: String,
     pub tried: Option<Tried>,
     pub about: About,
+    pub artifact_pin: Option<(u64, u64)>,
     pub listed: Vec<ThreadInList>,
     pub signed_in: Option<SignedIn>,
     pub cache_access: Option<AccountCacheAccess>,
@@ -316,6 +317,7 @@ impl Given {
         let index = view.index();
         let state = &index.state;
         let options = options_for(state, id, manifest);
+        let mut artifact_pin = None;
         let (about, listed) = match of {
             Of::Thread(thread) => {
                 where_it_runs(view, thread)?;
@@ -333,6 +335,7 @@ impl Given {
                     .artifacts
                     .get(&artifact)
                     .ok_or_else(|| RpcError::new(RpcErrorKind::Gone, "artifact not found"))?;
+                artifact_pin = Some((summary.latest_version, summary.ownership_generation));
                 let saved =
                     view.read(|db| Ok(artifacts::load_extension_note(db, artifact, id)))??;
                 let hosts = state
@@ -392,6 +395,7 @@ impl Given {
             from,
             tried: None,
             about,
+            artifact_pin,
             listed,
             signed_in,
             cache_access,

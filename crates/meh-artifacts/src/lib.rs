@@ -40,7 +40,8 @@ use std::{collections::BTreeMap, future::Future, pin::Pin};
 pub const SERVER_NAME: &str = meh_link::servers::ARTIFACTS;
 
 const INSTRUCTIONS: &str = "Artifact tools in meh. Artifacts are interactive HTML/JS/CSS apps and \
-dashboards stored on the gateway with persistent shared JSON state.\n\n\
+dashboards hosted on the owning thread's device (`mehd`) with persistent shared JSON state and a \
+thin metadata index on the gateway.\n\n\
 Runtime bridge (`window.meh`): `meh.state.value` (sync getter) and `await meh.state.get()` (async) \
 return the current shared state object, `meh.state.watch(fn)` invokes `fn(state, meta)` immediately \
 and on live updates (returning an unsubscribe function), `meh.state.mutate(ops)` and \
@@ -68,7 +69,10 @@ Multi-file bundles support co-located relative imports (`./app.js`, `./styles.cs
 submit handlers, WebAssembly (`wasm-unsafe-eval`), and `data:`/`blob:` media without accessing \
 local files. Workflow: build with `artifact_create` (from `html`, inline `files`, or a workspace \
 `source_path`), verify layout, mobile width (`platform: 'mobile'`), and console output with \
-`artifact_check`, update code with `artifact_edit` (targeted `old`/`new` edits or file updates), \
+`artifact_check`, update code with `artifact_edit` (targeted `old`/`new` edits, file updates, or \
+`from_folder: true` after editing plain files in the editable folder `path` returned by \
+`artifact_create`/`artifact_read`/`artifact_list` for local unsandboxed callers; sandboxed threads \
+use MCP only), \
 and patch live state with `artifact_state`. Use `artifact_open` to open or bring an existing \
 Artifact into view for the person (in the conversation and workspace). Use `artifact_eval` whenever the user asks what \
 they are looking at, pointing at, or seeing in an open Artifact (viewport, camera/scroll position, \
@@ -124,6 +128,10 @@ pub trait ArtifactHost: Send + Sync {
     }
 
     fn tool_meta(&self, eager: bool) -> Option<Map<String, Value>>;
+
+    fn editable_folder_path(&self, _artifact: ArtifactId) -> Option<String> {
+        None
+    }
 
     fn read_source_files<'a>(
         &'a self,

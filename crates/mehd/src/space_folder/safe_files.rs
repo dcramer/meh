@@ -14,6 +14,7 @@ use sha2::{Digest as _, Sha256};
 use std::{
     fs::File,
     io::{self, Read as _, Write as _},
+    os::unix::fs::MetadataExt as _,
     path::Path,
 };
 
@@ -131,11 +132,26 @@ impl Folder {
         }
     }
 
+    fn open_file_strict(&self, name: &str) -> Result<File> {
+        let file = self.open_file(name)?;
+        if file.metadata()?.nlink() > 1 {
+            return Err(SpaceFolderError::Unsafe(name.to_owned()));
+        }
+        Ok(file)
+    }
+
     pub fn read(&self, name: &str, most: usize) -> Result<Read> {
-        let mut file = self.open_file(name)?;
-        let (mut bytes, mut hash) = (vec![], Sha256::new());
+        let file = self.open_file(name)?;
+        read_bounded_file(file, most)
+    }
+
+    pub fn read_strict_capped(&self, name: &str, most: usize) -> Result<Option<Vec<u8>>> {
+        let mut file = self.open_file_strict(name)?;
+        if file.metadata()?.len() > most as u64 {
+            return Ok(None);
+        }
+        let mut bytes = Vec::new();
         let mut chunk = vec![0; CHUNK_BYTES];
-        let mut is_cut_off = false;
         loop {
             let read = match file.read(&mut chunk) {
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
@@ -144,16 +160,39 @@ impl Folder {
             if read == 0 {
                 break;
             }
-            hash.update(&chunk[..read]);
-            let kept = read.min(most - bytes.len());
-            bytes.extend_from_slice(&chunk[..kept]);
-            is_cut_off |= kept < read;
+            if bytes.len().saturating_add(read) > most {
+                return Ok(None);
+            }
+            bytes.extend_from_slice(&chunk[..read]);
         }
-        Ok(Read {
-            bytes,
-            hash: meh_link::build::hex(hash),
-            is_cut_off,
-        })
+        Ok(Some(bytes))
+    }
+
+    pub fn list_raw(&self) -> Result<Vec<(String, FileType)>> {
+        let mut names = vec![];
+        for entry in Dir::read_from(&self.0).map_err(io::Error::from)? {
+            let entry = entry.map_err(io::Error::from)?;
+            let name = entry
+                .file_name()
+                .to_str()
+                .map(str::to_owned)
+                .map_err(|_| SpaceFolderError::Unsafe("non-UTF-8 file name".to_owned()))?;
+            if !matches!(&*name, "." | "..") {
+                names.push(name);
+            }
+        }
+        names.sort();
+        let mut out = Vec::with_capacity(names.len().min(MAX_ENTRIES));
+        for name in names {
+            let Some(stat) = self.stat(&name)? else {
+                continue;
+            };
+            out.push((name, type_of(&stat)));
+            if out.len() == MAX_ENTRIES {
+                break;
+            }
+        }
+        Ok(out)
     }
 
     pub fn is_exactly(&self, name: &str, bytes: &[u8], bits: u32) -> Result<bool> {
@@ -265,4 +304,28 @@ impl Folder {
         }
         Ok(())
     }
+}
+
+fn read_bounded_file(mut file: File, most: usize) -> Result<Read> {
+    let (mut bytes, mut hash) = (vec![], Sha256::new());
+    let mut chunk = vec![0; CHUNK_BYTES];
+    let mut is_cut_off = false;
+    loop {
+        let read = match file.read(&mut chunk) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            read => read?,
+        };
+        if read == 0 {
+            break;
+        }
+        hash.update(&chunk[..read]);
+        let kept = read.min(most - bytes.len());
+        bytes.extend_from_slice(&chunk[..kept]);
+        is_cut_off |= kept < read;
+    }
+    Ok(Read {
+        bytes,
+        hash: meh_link::build::hex(hash),
+        is_cut_off,
+    })
 }

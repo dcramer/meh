@@ -1579,10 +1579,15 @@ async fn prune_old_runs_exempts_artifact_owning_run_without_promoting() {
     })
     .unwrap();
 
+    let _art_worker = crate::test_harness::artifact_worker::ArtifactWorkerHandle::spawn_for_device(
+        gw.clone(),
+        worker,
+    );
     let (art_run_id, art_thread) = run_threads[0];
     let (plain_run_id, plain_thread) = run_threads[1];
     let art = create_for_worker(
         gw,
+        worker,
         &CreateArtifactRequest {
             thread: art_thread,
             kind: ArtifactKind::Widget,
@@ -1595,6 +1600,7 @@ async fn prune_old_runs_exempts_artifact_owning_run_without_promoting() {
         },
         |_| Ok(()),
     )
+    .await
     .unwrap()
     .summary
     .id;

@@ -1006,11 +1006,23 @@ mod tests {
                                 let (&project_thread, _) = index
                                     .threads
                                     .iter()
-                                    .find(|(_, l)| {
+                                    .find(|(tid, l)| {
                                         l.summary.archived.is_none()
                                             && !l.summary.has_expired()
                                             && l.summary.parent.is_none()
                                             && l.target.project().is_some()
+                                            && index
+                                                .threads
+                                                .iter()
+                                                .filter(|(other, ol)| {
+                                                    *other != *tid
+                                                        && ol.worker == l.worker
+                                                        && ol.summary.archived.is_none()
+                                                        && !ol.summary.has_expired()
+                                                        && ol.summary.parent.is_none()
+                                                })
+                                                .count()
+                                                >= 2
                                     })
                                     .expect("project thread");
                                 let (&subthread, _) = index
@@ -1031,6 +1043,7 @@ mod tests {
                                             id: artifact_id,
                                             kind: ArtifactKind::Widget,
                                             owner: project_thread,
+                                            owner_device: None,
                                             ownership_generation: 0,
                                             name: "Status Board".to_owned(),
                                             icon: Some("layout-grid".to_owned()),
@@ -1436,6 +1449,7 @@ mod tests {
                                 id: artifact_id,
                                 kind: ArtifactKind::Widget,
                                 owner: project_thread,
+                                owner_device: None,
                                 ownership_generation: 0,
                                 name: "Status Board".to_owned(),
                                 icon: Some("layout-grid".to_owned()),

@@ -538,8 +538,13 @@ async fn an_older_app_without_artifacts_capability_sees_none() {
         })
         .unwrap();
     });
+    let _art_worker = crate::test_harness::artifact_worker::ArtifactWorkerHandle::spawn_for_device(
+        bench.gateway.clone(),
+        bench.gateway.id(),
+    );
     let created = crate::components::artifacts::create_for_worker(
         &bench.gateway,
+        bench.gateway.id(),
         &CreateArtifactRequest {
             thread,
             kind: ArtifactKind::Widget,
@@ -552,6 +557,7 @@ async fn an_older_app_without_artifacts_capability_sees_none() {
         },
         |_| Ok(()),
     )
+    .await
     .unwrap();
 
     let old_index = get_index(
@@ -894,8 +900,13 @@ async fn thread_owned_artifacts_remain_visible_to_older_apps_with_wire_scope_com
         .unwrap();
     });
 
+    let _art_worker = crate::test_harness::artifact_worker::ArtifactWorkerHandle::spawn_for_device(
+        bench.gateway.clone(),
+        bench.gateway.id(),
+    );
     let created = crate::components::artifacts::create_for_worker(
         &bench.gateway,
+        bench.gateway.id(),
         &CreateArtifactRequest {
             thread,
             kind: ArtifactKind::Widget,
@@ -908,6 +919,7 @@ async fn thread_owned_artifacts_remain_visible_to_older_apps_with_wire_scope_com
         },
         |_| Ok(()),
     )
+    .await
     .unwrap();
     let id = created.summary.id;
 

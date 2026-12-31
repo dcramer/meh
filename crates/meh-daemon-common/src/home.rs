@@ -1,5 +1,6 @@
 use crate::{disk_reserve::DiskReserve, files::Files, private};
 pub use meh_harness::home_folder;
+use meh_proto::id::{ArtifactId, SpaceId, ThreadId};
 use std::{
     error::Error,
     fs::{File, TryLockError},
@@ -68,6 +69,29 @@ impl Home {
     }
     pub fn spaces(&self) -> PathBuf {
         self.0.join("spaces")
+    }
+    pub fn worker_artifacts_db(&self) -> PathBuf {
+        self.0.join("worker-artifacts.db")
+    }
+    pub fn worker_artifacts_root(&self) -> PathBuf {
+        self.0.join("worker-artifacts")
+    }
+    pub fn worker_artifacts_blobs(&self) -> PathBuf {
+        self.worker_artifacts_root().join("blobs")
+    }
+    pub fn thread_artifacts(&self) -> PathBuf {
+        self.0.join("thread-artifacts")
+    }
+    pub fn space_artifact_dir(&self, space: SpaceId, artifact: ArtifactId) -> PathBuf {
+        self.spaces()
+            .join(space.to_string())
+            .join("artifacts")
+            .join(artifact.to_string())
+    }
+    pub fn thread_artifact_dir(&self, thread: ThreadId, artifact: ArtifactId) -> PathBuf {
+        self.thread_artifacts()
+            .join(thread.to_string())
+            .join(artifact.to_string())
     }
     pub fn chat_repositories(&self) -> PathBuf {
         self.chats().join(".repositories")

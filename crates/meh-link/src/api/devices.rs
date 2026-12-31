@@ -7,6 +7,7 @@ pub use tags::TagState;
 use super::{
     CloneFolders, Diagnosis, Index, News,
     agents::AgentsThere,
+    artifacts::ArtifactsThere,
     connectors::ConnectorsThere,
     endpoint::{Live, endpoint},
     extensions::ExtensionsThere,
@@ -188,6 +189,8 @@ pub struct WorkerInfo {
     pub habitats: WorkerHabitats,
     #[serde(flatten)]
     pub spaces: SpacesThere,
+    #[serde(flatten)]
+    pub artifacts: ArtifactsThere,
 }
 
 impl WorkerInfo {
@@ -213,6 +216,10 @@ impl WorkerInfo {
         let inside = &before.habitats.signed_in_for_sandboxes;
         self.habitats.signed_in_for_sandboxes.clone_from(inside);
         self.spaces.folders.clone_from(&before.spaces.folders);
+        self.artifacts.ids.clone_from(&before.artifacts.ids);
+        self.artifacts
+            .summaries
+            .clone_from(&before.artifacts.summaries);
     }
 
     pub fn takes_messages(&self) -> bool {

@@ -62,6 +62,7 @@ impl LocalDevice {
                         let noted = self.note_changed_memory(space).await;
                         log_error("couldn't look at the memory of a space", noted);
                     }
+                    self.sync_thread_artifacts_on_turn_end(thread, target).await;
                     if matches!(event.kind, EventKind::TurnFinished { .. })
                         && let Ok(habitat) = self.worker().habitat(thread)
                     {

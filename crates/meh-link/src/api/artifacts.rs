@@ -1,6 +1,6 @@
 use super::{
     Index,
-    endpoint::{File, Live, endpoint},
+    endpoint::{Live, endpoint},
 };
 use crate::{
     pairing::Bytes,
@@ -134,13 +134,6 @@ pub struct ListArtifactVersionsReply {
 }
 
 endpoint!(ListArtifactVersions: GET "/v2/artifacts/{artifact}/versions" (artifact), Read => ListArtifactVersionsReply);
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReadArtifactBlob {
-    pub hash: String,
-}
-
-endpoint!(ReadArtifactBlob: GET "/v2/artifacts/blobs/{hash}" (hash), Read => File);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MutateArtifactState {
@@ -436,6 +429,140 @@ pub struct CreateArtifactReply {
     pub created: bool,
 }
 
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArtifactsThere {
+    #[serde(
+        rename = "device_artifacts",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub is_supported: bool,
+    #[serde(rename = "artifact_generation", skip_serializing_if = "is_zero_u64")]
+    pub generation: u64,
+    #[serde(rename = "artifact_ids", skip_serializing_if = "BTreeSet::is_empty")]
+    pub ids: BTreeSet<ArtifactId>,
+    #[serde(
+        rename = "artifact_summaries",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub summaries: BTreeMap<ArtifactId, ArtifactSummary>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactLocation {
+    pub owner: ThreadId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<SpaceId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MoveArtifactTarget {
+    pub owner: ThreadId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<SpaceId>,
+    #[serde(default)]
+    pub target_sandboxed: bool,
+    #[serde(default)]
+    pub allow_archived: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum ArtifactBlobSelection {
+    #[default]
+    None,
+    Missing {
+        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+        known_hashes: BTreeSet<String>,
+    },
+    Paths {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        paths: Vec<String>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkerArtifactCreated {
+    pub reply: CreateArtifactReply,
+    pub worker_generation: u64,
+    pub seq: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorkerArtifactEdited {
+    pub reply: EditArtifactReply,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<Value>,
+    pub worker_generation: u64,
+    pub seq: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorkerArtifactData {
+    pub summary: ArtifactSummary,
+    pub version: ArtifactVersion,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint_state: Option<Value>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub blobs: BTreeMap<String, Bytes>,
+    pub worker_generation: u64,
+    pub seq: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorkerArtifactStateMutated {
+    pub outcome: StateMutationOutcome,
+    pub summary: ArtifactSummary,
+    pub worker_generation: u64,
+    pub seq: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorkerArtifactManaged {
+    pub summary: ArtifactSummary,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restored_state: Option<Value>,
+    pub worker_generation: u64,
+    pub seq: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorkerArtifactEvent {
+    pub artifact: ArtifactId,
+    pub worker_generation: u64,
+    pub seq: u64,
+    pub ownership_generation: u64,
+    #[serde(flatten)]
+    pub change: WorkerArtifactChange,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "change", rename_all = "snake_case")]
+pub enum WorkerArtifactChange {
+    Created {
+        summary: ArtifactSummary,
+    },
+    VersionUpdated {
+        summary: ArtifactSummary,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        state: Option<Value>,
+    },
+    StateUpdated {
+        summary: ArtifactSummary,
+        state: Value,
+    },
+    MetadataUpdated {
+        summary: ArtifactSummary,
+    },
+    Deleted,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EditArtifactRequest {
     pub thread: ThreadId,
@@ -451,6 +578,10 @@ pub struct EditArtifactRequest {
     pub put_files: BTreeMap<String, Bytes>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub delete_files: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replace_files: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_folder: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

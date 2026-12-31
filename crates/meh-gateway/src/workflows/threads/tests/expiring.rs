@@ -450,8 +450,13 @@ async fn artifact_owning_expired_thread_is_protected_from_auto_purge() {
     let (protected, _) = clock.expired(&clock.home.near, 10, 120, None);
     let (unprotected, _) = clock.expired(&clock.home.near, 11, 120, None);
 
+    let _art_worker = crate::test_harness::artifact_worker::ArtifactWorkerHandle::spawn_for_device(
+        clock.home.gateway.clone(),
+        clock.home.near.id,
+    );
     let art = create_for_worker(
         &clock.home.gateway,
+        clock.home.near.id,
         &CreateArtifactRequest {
             thread: protected,
             kind: ArtifactKind::Widget,
@@ -464,6 +469,7 @@ async fn artifact_owning_expired_thread_is_protected_from_auto_purge() {
         },
         |_| Ok(()),
     )
+    .await
     .unwrap()
     .summary
     .id;

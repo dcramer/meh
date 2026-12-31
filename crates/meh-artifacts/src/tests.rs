@@ -67,6 +67,7 @@ impl MockHost {
             id,
             kind: ArtifactKind::Widget,
             owner,
+            owner_device: None,
             ownership_generation: 0,
             name: "Triage".to_owned(),
             icon: Some("table".to_owned()),

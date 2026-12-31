@@ -221,16 +221,17 @@ pub fn is_gone(core: &mut Core, worker: DeviceId, thread: ThreadId) -> Result<()
     let before = core.view().index().threads.get(&thread).cloned();
     let before = before.filter(|_| is_its);
     let has_begun = threads::begun_on(&core.view(), worker).contains(&thread);
-    core.save(While::ItMoves, Keep::ForSure, |step| {
+    let artifact_devices = core.save(While::ItMoves, Keep::ForSure, |step| {
         threads::has_deleted(step, thread, worker)?;
+        let mut artifact_devices = BTreeSet::new();
         if before.is_some() {
             threads::forget(step, thread)?;
-            is_forgotten(step, thread)?;
+            artifact_devices.extend(is_forgotten(step, thread)?);
         }
         if has_begun {
             threads::forget(step, thread)?;
         }
-        Ok(())
+        Ok(artifact_devices)
     })?;
     let mut view = core.view();
     let copies = &mut view.mine_mut::<threads::State>().listing.copies;
@@ -238,17 +239,24 @@ pub fn is_gone(core: &mut Core, worker: DeviceId, thread: ThreadId) -> Result<()
     if let Some(before) = before {
         went(&mut view, thread, &before);
     }
+    for device in artifact_devices {
+        crate::workflows::artifacts::deletes_there(&mut view, device);
+    }
     Ok(())
 }
 
 fn isnt_there_now(core: &mut Core, worker: DeviceId, thread: ThreadId) -> Result<()> {
-    let left = core.save(While::ItMoves, Keep::Soon, |step| {
+    let (left, artifact_devices) = core.save(While::ItMoves, Keep::Soon, |step| {
         let left = threads::left(step, thread, worker)?;
-        if let Some(left) = &left {
-            was_left(step, left)?;
-        }
-        Ok(left)
+        let artifact_devices = match &left {
+            Some(left) => was_left(step, left)?,
+            None => BTreeSet::new(),
+        };
+        Ok((left, artifact_devices))
     })?;
+    for device in artifact_devices {
+        crate::workflows::artifacts::deletes_there(&mut core.view(), device);
+    }
     let Some(Left { before, now, .. }) = left else {
         return Ok(());
     };

@@ -72,6 +72,7 @@ pub struct ArtifactView {
     visible: bool,
     loading: bool,
     deleted: bool,
+    offline_device: Option<String>,
     error: Option<String>,
     draining: bool,
     loaded_version: Option<u64>,
@@ -134,6 +135,7 @@ impl ArtifactView {
             visible: false,
             loading: false,
             deleted: false,
+            offline_device: None,
             error: None,
             draining: false,
             loaded_version: None,
@@ -409,6 +411,7 @@ impl ArtifactView {
         self.visible = true;
         self.loading = true;
         self.deleted = false;
+        self.offline_device = None;
         self.error = None;
         self.draining = false;
         self.loaded_version = None;
@@ -437,6 +440,7 @@ impl ArtifactView {
         self.visible = false;
         self.loading = false;
         self.deleted = false;
+        self.offline_device = None;
         self.error = None;
         self.draining = false;
         self.loaded_version = None;
@@ -473,9 +477,18 @@ impl ArtifactView {
         self.deleted = deleted;
         if deleted {
             self.loading = false;
+            self.offline_device = None;
             self.error = None;
             self.host.unload();
         }
+    }
+
+    pub fn offline_device(&self) -> Option<&str> {
+        self.offline_device.as_deref()
+    }
+
+    pub fn set_offline_device(&mut self, device: Option<String>) {
+        self.offline_device = device;
     }
 
     pub fn set_error(&mut self, error: Option<String>) {
@@ -789,6 +802,11 @@ impl ArtifactView {
             "pinned": pinned,
             "archived": summary.is_some_and(|s| s.archived_at_ms.is_some()),
             "deleted": self.deleted,
+            "offline_notice": self
+                .loaded_version
+                .and(self.offline_device.as_deref())
+                .map(meh_client::artifact_store::offline_cached_label),
+            "offline_read_only": self.offline_device.is_some(),
             "loading": self.loading && !self.host.is_visible(),
             "updating": self.loading && self.loaded_version.is_some() && self.preview.is_none(),
             "error": self.error.as_deref().or_else(|| self.host.problem()),

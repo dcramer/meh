@@ -894,7 +894,7 @@ async fn delete_thread_with_artifacts_moves_family_and_refuses_plain_or_stale_de
     use meh_proto::artifact::{ArtifactKind, INDEX_HTML};
     use std::collections::{BTreeMap, BTreeSet};
 
-    let home = Home::new();
+    let mut home = Home::new();
     home.lists();
     let top = home.start.id;
     let project = home.start.target.project().unwrap();
@@ -902,31 +902,54 @@ async fn delete_thread_with_artifacts_moves_family_and_refuses_plain_or_stale_de
     home.says(&home.near, child(), home.below());
     home.says(&home.near, destination, home.its());
 
-    let make_art = |thread: ThreadId, name: &str| {
-        create_for_worker(
-            &home.gateway,
-            &CreateArtifactRequest {
-                thread,
-                kind: ArtifactKind::Widget,
-                legacy_scope: None,
-                name: name.into(),
-                icon: None,
-                files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>x</h1>".to_vec()))]),
-                initial_state: None,
-                idempotency_key: None,
-            },
-            |_| Ok(()),
-        )
-        .unwrap()
-        .summary
-        .id
-    };
+    let art_worker = crate::test_harness::artifact_worker::ArtifactWorkerHandle::spawn_for_device(
+        home.gateway.clone(),
+        home.near.id,
+    );
+    home.near.link = art_worker.link;
 
-    let parent_art = make_art(top, "Parent Art");
-    let child_art = make_art(child(), "Child Archived Art");
+    let parent_art = create_for_worker(
+        &home.gateway,
+        home.near.id,
+        &CreateArtifactRequest {
+            thread: top,
+            kind: ArtifactKind::Widget,
+            legacy_scope: None,
+            name: "Parent Art".into(),
+            icon: None,
+            files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>x</h1>".to_vec()))]),
+            initial_state: None,
+            idempotency_key: None,
+        },
+        |_| Ok(()),
+    )
+    .await
+    .unwrap()
+    .summary
+    .id;
+    let child_art = create_for_worker(
+        &home.gateway,
+        home.near.id,
+        &CreateArtifactRequest {
+            thread: child(),
+            kind: ArtifactKind::Widget,
+            legacy_scope: None,
+            name: "Child Archived Art".into(),
+            icon: None,
+            files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>x</h1>".to_vec()))]),
+            initial_state: None,
+            idempotency_key: None,
+        },
+        |_| Ok(()),
+    )
+    .await
+    .unwrap()
+    .summary
+    .id;
     assert_eq!(home.gateway.index().artifacts[&child_art].owner, top);
     manage_for_worker(
         &home.gateway,
+        home.near.id,
         &WorkerManageArtifactRequest {
             thread: child(),
             artifact: child_art,
@@ -934,6 +957,7 @@ async fn delete_thread_with_artifacts_moves_family_and_refuses_plain_or_stale_de
         },
         |_| Ok(()),
     )
+    .await
     .unwrap();
 
     assert!(
@@ -1070,14 +1094,21 @@ async fn adopt_keeps_owner_detach_keeps_owner_and_non_root_delete_rehomes_to_roo
     };
     use meh_proto::artifact::{ArtifactKind, INDEX_HTML};
 
-    let home = Home::new();
+    let mut home = Home::new();
     home.lists();
     let root_b = home.start.id;
     let thread_a = ThreadId::made_at(91);
     home.says(&home.near, thread_a, home.its());
 
+    let art_worker = crate::test_harness::artifact_worker::ArtifactWorkerHandle::spawn_for_device(
+        home.gateway.clone(),
+        home.near.id,
+    );
+    home.near.link = art_worker.link;
+
     let art = create_for_worker(
         &home.gateway,
+        home.near.id,
         &CreateArtifactRequest {
             thread: thread_a,
             kind: ArtifactKind::Widget,
@@ -1090,6 +1121,7 @@ async fn adopt_keeps_owner_detach_keeps_owner_and_non_root_delete_rehomes_to_roo
         },
         |_| Ok(()),
     )
+    .await
     .unwrap()
     .summary
     .id;

@@ -242,6 +242,7 @@ mod tests {
             id: art,
             kind: ArtifactKind::Widget,
             owner: thread,
+            owner_device: None,
             ownership_generation: 0,
             name: "City Map".into(),
             icon: Some("map".into()),

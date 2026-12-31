@@ -1,4 +1,5 @@
 mod chats_out_of_projects;
+mod device_hosted_artifacts;
 #[cfg(test)]
 mod github_migration_tests;
 mod migrate_changes;
@@ -46,7 +47,7 @@ use std::{cell::Cell, collections::BTreeMap, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-pub const STEPS: [Step; 72] = [
+pub const STEPS: [Step; 73] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -181,6 +182,7 @@ pub const STEPS: [Step; 72] = [
     Step::Sql(settings::ALL_CLIENTS_HAVE_SWITCHES),
     Step::Sql(permissions::TOOL_RECEIPTS),
     code!(thread_owned_artifacts::step),
+    code!(device_hosted_artifacts::step),
 ];
 
 fn name_this_install(tx: &rusqlite::Transaction) -> std::result::Result<(), migrate::Failure> {
@@ -1619,16 +1621,24 @@ mod tests {
             [artifact.to_string()],
         )
         .unwrap();
+        migrate(&mut old, None, &STEPS[..72]).unwrap();
+        let (name, owner, ownership_gen, has_err): (String, String, i64, bool) = old
+            .query_row(
+                "SELECT a.name, a.owner_thread_id, a.ownership_generation,
+                        EXISTS(SELECT 1 FROM artifact_diagnostics d WHERE d.artifact_id = a.id)
+                 FROM artifacts a WHERE a.id = ?1",
+                [artifact.to_string()],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(name, "Map");
+        assert_eq!(owner, thread.to_string());
+        assert_eq!(ownership_gen, 0);
+        assert!(has_err);
         drop(old);
 
         let store = Store::open(&path).unwrap();
-        let all = store.read(artifacts::all).unwrap();
-        let summary = all.get(&artifact).expect("artifact migrated");
-        assert_eq!(summary.name, "Map");
-        assert_eq!(summary.owner, thread);
-        assert_eq!(summary.ownership_generation, 0);
-        assert!(summary.has_errors);
-        assert!(!summary.is_sandboxed);
+        assert!(store.read(artifacts::all).unwrap().is_empty());
     }
 
     #[test]
@@ -1895,31 +1905,52 @@ mod tests {
             None,
             0,
         );
+        migrate(&mut old, None, &STEPS[..72]).unwrap();
         drop(old);
 
-        let store = Store::open(&path).unwrap();
-        let all = store.read(artifacts::all).unwrap();
+        let db = Connection::open(&path).unwrap();
+        let load_owner_and_taint = |id: ArtifactId| -> Option<(String, bool)> {
+            db.query_row(
+                "SELECT owner_thread_id, sandbox_tainted != 0 FROM artifacts WHERE id = ?1",
+                [id.to_string()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .unwrap()
+        };
 
-        assert_eq!(all[&art_live_space].owner, live_space_thread);
-        assert!(all[&art_live_space].is_sandboxed);
-
-        assert_eq!(all[&art_root].owner, root_thread);
-        assert_eq!(all[&art_child_collide].owner, root_thread);
-        assert!(all[&art_child_collide].is_sandboxed);
-
-        assert_eq!(all[&art_unpromoted_run].owner, live_space_thread);
-        assert_eq!(all[&art_promoted_run].owner, promoted_run_thread);
-        assert_eq!(all[&art_stranded_child].owner, stranded_child);
+        assert_eq!(
+            load_owner_and_taint(art_live_space),
+            Some((live_space_thread.to_string(), true))
+        );
+        assert_eq!(
+            load_owner_and_taint(art_root),
+            Some((root_thread.to_string(), false))
+        );
+        assert_eq!(
+            load_owner_and_taint(art_child_collide),
+            Some((root_thread.to_string(), true))
+        );
+        assert_eq!(
+            load_owner_and_taint(art_unpromoted_run),
+            Some((live_space_thread.to_string(), false))
+        );
+        assert_eq!(
+            load_owner_and_taint(art_promoted_run),
+            Some((promoted_run_thread.to_string(), false))
+        );
+        assert_eq!(
+            load_owner_and_taint(art_stranded_child),
+            Some((stranded_child.to_string(), false))
+        );
 
         for dropped in [art_deleting_space, art_global, art_project, art_orphan] {
             assert!(
-                !all.contains_key(&dropped),
+                load_owner_and_taint(dropped).is_none(),
                 "expected {dropped} to be dropped"
             );
         }
-        drop(store);
 
-        let db = Connection::open(&path).unwrap();
         let root_idem: Option<String> = db
             .query_row(
                 "SELECT idempotency_key FROM artifacts WHERE id = ?1",
@@ -1969,6 +2000,62 @@ mod tests {
             )
             .unwrap();
         assert_eq!(stale_pins, 0, "leaked artifact_pinned settings");
+        drop(db);
+
+        let store = Store::open(&path).unwrap();
+        assert!(store.read(artifacts::all).unwrap().is_empty());
+        drop(store);
+
+        let db = Connection::open(&path).unwrap();
+        for dropped_table in [
+            "artifact_versions",
+            "artifact_state",
+            "artifact_receipts",
+            "artifact_transfer_blobs",
+            "living_artifact_transfer_blobs",
+        ] {
+            let exists: bool = db
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?1)",
+                    [dropped_table],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert!(!exists, "{dropped_table} must be dropped by step 73");
+        }
+        for table in [
+            "artifacts",
+            "artifact_diagnostics",
+            "artifact_extension_notes",
+            "artifact_deletions",
+        ] {
+            let count: i64 = db
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(count, 0, "{table} should exist and be empty after step 73");
+        }
+        let remaining_pins: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM settings WHERE kind = 'artifact_pinned'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            remaining_pins, 0,
+            "all pre-cutover artifact_pinned settings must be wiped"
+        );
+        let has_owner_device_col: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('artifacts') WHERE name = 'owner_device_id')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(
+            has_owner_device_col,
+            "artifacts must have owner_device_id column"
+        );
     }
 
     #[test]

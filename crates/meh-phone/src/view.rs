@@ -1545,6 +1545,7 @@ mod tests {
             name: name.into(),
             kind: meh_proto::artifact::ArtifactKind::Widget,
             owner,
+            owner_device: None,
             ownership_generation: 0,
             state_schema_version: 1,
             latest_version: 1,

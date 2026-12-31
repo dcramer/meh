@@ -519,11 +519,44 @@ impl LocalDevice {
     }
 
     fn is_in_its_space(&self, thread: ThreadId, canonical: &Path) -> bool {
-        let target = self.worker().target(thread).ok();
-        let folder = target
-            .and_then(|target| target.space())
-            .map(|id| self.home().spaces().join(id.to_string()));
-        folder.is_some_and(|its| is_within_safe_root(canonical, &self.home().0, &its))
+        let sandboxed = self.worker().is_sandboxed(thread).unwrap_or(true);
+        let mut cur = thread;
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..meh_link::api::artifacts::MAX_ROOT_DEPTH {
+            if !seen.insert(cur) {
+                break;
+            }
+            if cur != thread && sandboxed {
+                break;
+            }
+            if let Ok(target) = self.worker().target(cur)
+                && let Some(id) = target.space()
+            {
+                let folder = self.home().spaces().join(id.to_string());
+                if is_within_safe_root(canonical, &self.home().0, &folder) {
+                    if sandboxed
+                        && is_within_safe_root(canonical, &self.home().0, &folder.join("artifacts"))
+                    {
+                        return false;
+                    }
+                    return true;
+                }
+            }
+            match self.worker().summary(cur).ok().and_then(|s| s.parent) {
+                Some(parent) => cur = parent,
+                None => break,
+            }
+        }
+        false
+    }
+
+    fn is_in_thread_artifacts(&self, thread: ThreadId, canonical: &Path) -> bool {
+        if self.worker().is_sandboxed(thread).unwrap_or(true) {
+            return false;
+        }
+        let root = self.local_root_thread(thread);
+        let dir = self.home().thread_artifacts().join(root.to_string());
+        is_within_safe_root(canonical, &self.home().0, &dir) && !has_git_component(canonical)
     }
 
     fn check_meh_home_path(&self, thread: ThreadId, canonical: &Path) -> Result<(), Denied> {
@@ -536,6 +569,9 @@ impl LocalDevice {
             if has_git_component(canonical) {
                 return Err(Denied::GitInternal);
             }
+            return Ok(());
+        }
+        if self.is_in_thread_artifacts(thread, canonical) {
             return Ok(());
         }
         let skills = self.home().skills_laid_out();
@@ -583,6 +619,9 @@ impl LocalDevice {
         };
         if self.is_in_its_space(thread, &real) {
             return !has_git_component(&real);
+        }
+        if self.is_in_thread_artifacts(thread, &real) {
+            return true;
         }
         let home = &self.home().0;
         let worktrees = self.home().worktrees();

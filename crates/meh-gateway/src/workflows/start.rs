@@ -44,7 +44,7 @@ pub fn load(
         exports: exports::load()?,
         extensions: extensions::load(tx, &apps, storage)?,
         github: github::load(tx)?,
-        artifacts: artifacts::State::load(tx, storage)?,
+        artifacts: artifacts::State::load(),
         members: members::load(tx)?,
         flags: flags::load(tx)?,
         notifications: notifications::load(tx, key)?,

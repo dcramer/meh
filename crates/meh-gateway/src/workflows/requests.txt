@@ -6,7 +6,6 @@ POST   /v2/agents/update                manage   UpdateAgents
 POST   /v2/agents/{agent}/check         manage   CheckAgent
 POST   /v2/agents/{agent}/update        manage   UpdateAgent
 GET    /v2/artifacts                    read     ListArtifacts
-GET    /v2/artifacts/blobs/{hash}       read     ReadArtifactBlob
 DELETE /v2/artifacts/{artifact}         admin    DeleteArtifact
 POST   /v2/artifacts/{artifact}/diagnostics operate  ReportArtifactDiagnostic
 POST   /v2/artifacts/{artifact}/eval/{eval_id}/claim operate  ClaimArtifactEval

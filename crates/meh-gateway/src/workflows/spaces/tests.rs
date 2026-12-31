@@ -1897,14 +1897,28 @@ async fn delete_space_with_artifacts_guards_expected_before_detaching_and_forget
     let child = office.has_a_child();
     let dest = ThreadId::made_at(88);
     office.lists(
-        &office.far,
+        &office.near,
         dest,
         office.api.into(),
         summary(office.profile),
     );
+    let far_dest = ThreadId::made_at(89);
+    office.lists(
+        &office.far,
+        far_dest,
+        office.api.into(),
+        summary(office.profile),
+    );
+
+    let art_worker = crate::test_harness::artifact_worker::ArtifactWorkerHandle::spawn_for_device(
+        office.gateway.clone(),
+        office.near.id,
+    );
+    office.near.link = art_worker.link;
 
     let space_art = create_for_worker(
         &office.gateway,
+        office.near.id,
         &CreateArtifactRequest {
             thread: space_thread,
             kind: ArtifactKind::Widget,
@@ -1917,9 +1931,27 @@ async fn delete_space_with_artifacts_guards_expected_before_detaching_and_forget
         },
         |_| Ok(()),
     )
+    .await
     .unwrap()
     .summary
     .id;
+
+    let cross_device_err = delete_space_with_artifacts(
+        office.gateway.clone(),
+        office.someone(),
+        DeleteSpaceWithArtifacts {
+            space: office.space,
+            delete_children: false,
+            expected_children: Some(BTreeSet::from([child])),
+            expected_artifacts: BTreeSet::from([space_art]),
+            disposition: ArtifactDisposition::Move { target: far_dest },
+        },
+    )
+    .await;
+    assert!(
+        cross_device_err.is_err(),
+        "cross-device move during space delete must be rejected"
+    );
 
     office.near.reports(
         &office.gateway,

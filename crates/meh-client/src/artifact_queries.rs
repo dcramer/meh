@@ -572,6 +572,7 @@ mod tests {
             id: art_id,
             kind: ArtifactKind::Widget,
             owner: thread,
+            owner_device: None,
             ownership_generation: 0,
             name: "Megacity Map".into(),
             icon: Some("map".into()),

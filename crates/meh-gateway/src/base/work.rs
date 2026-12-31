@@ -57,6 +57,7 @@ fn most(of: JobKind) -> Option<usize> {
         | JobKind::Exports
         | JobKind::Deletions
         | JobKind::SpaceDeletions
+        | JobKind::ArtifactDeletions
         | JobKind::HeldMessages
         | JobKind::Archiving
         | JobKind::Changes

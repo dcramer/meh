@@ -155,7 +155,7 @@ pub(crate) async fn execute(
         idempotency_key,
     };
     let reply = host.create_artifact(req).await?;
-    let body = serde_json::to_string_pretty(&json!({
+    let mut out = json!({
         "id": reply.summary.id,
         "name": reply.summary.name,
         "owner": reply.summary.owner,
@@ -164,7 +164,12 @@ pub(crate) async fn execute(
         "state_rev": reply.summary.state_rev,
         "state_schema_version": reply.summary.state_schema_version,
         "files": reply.files,
-    }))
-    .map_err(|e| e.to_string())?;
+    });
+    if let Some(path) = host.editable_folder_path(reply.summary.id)
+        && let Some(obj) = out.as_object_mut()
+    {
+        obj.insert("path".to_owned(), Value::String(path));
+    }
+    let body = serde_json::to_string_pretty(&out).map_err(|e| e.to_string())?;
     Ok(ToolOutput::text(body))
 }

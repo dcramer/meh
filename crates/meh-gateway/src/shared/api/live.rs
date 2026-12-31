@@ -57,14 +57,41 @@ pub struct Listener<T> {
     out: mpsc::Sender<Event>,
     of: PhantomData<fn(&T)>,
     pub software: Software,
+    #[cfg(test)]
+    test_out: Option<mpsc::Sender<String>>,
 }
 
 impl<T: Serialize> Listener<T> {
+    #[cfg(test)]
+    pub fn for_test(cap: usize) -> (Self, mpsc::Receiver<String>) {
+        let (out, _rx) = mpsc::channel(1);
+        let (test_tx, test_rx) = mpsc::channel(cap);
+        (
+            Self {
+                out,
+                of: PhantomData,
+                software: Software::of(&HeaderMap::new()),
+                test_out: Some(test_tx),
+            },
+            test_rx,
+        )
+    }
+
     pub async fn hears(&self, message: &T) -> bool {
+        #[cfg(test)]
+        if let Some(tx) = &self.test_out {
+            let json = serde_json::to_string(message).expect("messages always serialize");
+            return tx.send(json).await.is_ok();
+        }
         self.out.send(event(message)).await.is_ok()
     }
 
     pub async fn leaves(&self) {
+        #[cfg(test)]
+        if let Some(tx) = &self.test_out {
+            tx.closed().await;
+            return;
+        }
         self.out.closed().await;
     }
 }
@@ -173,6 +200,8 @@ where
         out,
         of: PhantomData,
         software: Software::of(headers),
+        #[cfg(test)]
+        test_out: None,
     };
     let stops = gateway.clone();
     let goes = begins(gateway, caller, asked, listener).await?;

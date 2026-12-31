@@ -58,6 +58,7 @@ use crate::{
 };
 use meh_link::api::threads::{FollowThread, SearchThreads};
 use meh_proto::id::{DeviceId, ThreadId};
+use std::collections::BTreeSet;
 
 pub fn routes() -> Routes {
     Routes::default()
@@ -104,9 +105,10 @@ pub fn threads_changed(step: &mut Step, turned: &[Turned]) -> Result<()> {
     notifications::threads_changed(step, settled.as_deref().unwrap_or(turned))
 }
 
-fn is_forgotten(step: &mut Step, thread: ThreadId) -> Result<()> {
+fn is_forgotten(step: &mut Step, thread: ThreadId) -> Result<BTreeSet<DeviceId>> {
     thread_is_gone(step, thread)?;
     notifications::forget(step, thread)?;
+    let mut artifact_devices = BTreeSet::new();
     let is_live_space_thread = step
         .index()
         .spaces
@@ -120,10 +122,11 @@ fn is_forgotten(step: &mut Step, thread: ThreadId) -> Result<()> {
         if root_survives {
             artifacts::rehome_for_thread(step, thread, root)?;
         } else {
-            artifacts::delete_for_thread(step, thread)?;
+            artifact_devices = artifacts::delete_for_thread(step, thread)?;
         }
     }
-    crate::components::automations::thread_is_gone(step, thread)
+    crate::components::automations::thread_is_gone(step, thread)?;
+    Ok(artifact_devices)
 }
 
 fn catches_up(view: &mut View, device: DeviceId) {
@@ -135,6 +138,7 @@ fn catches_up(view: &mut View, device: DeviceId) {
     read_state::hears_what_it_missed(view, device);
     delivering::delivers_there(view, device);
     spaces::deletes_there(view, device);
+    super::artifacts::deletes_there(view, device);
     permissions::delivers_there(view, device);
     super::automations::worker_online(view);
 }
@@ -149,12 +153,12 @@ pub fn follow(view: &mut View) {
 
 pub fn forget_device(step: &mut Step, device: DeviceId) -> Result<()> {
     for left in threads::forget_device(step, device)? {
-        was_left(step, &left)?;
+        let _ = was_left(step, &left)?;
     }
     Ok(())
 }
 
-fn was_left(step: &mut Step, left: &Left) -> Result<()> {
+fn was_left(step: &mut Step, left: &Left) -> Result<BTreeSet<DeviceId>> {
     let Left {
         thread,
         before,
@@ -167,7 +171,8 @@ fn was_left(step: &mut Step, left: &Left) -> Result<()> {
                 before: Some(before.clone()),
                 now: now.clone(),
             };
-            threads_changed(step, &[turned])
+            threads_changed(step, &[turned])?;
+            Ok(BTreeSet::new())
         }
         None => is_forgotten(step, *thread),
     }

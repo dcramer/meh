@@ -27,6 +27,7 @@ fn add_artifact(shell: &mut Shell, cx: &mut Context<Shell>) -> ArtifactId {
                     id: artifact,
                     kind: ArtifactKind::Widget,
                     owner: ThreadId::made_at(1),
+                    owner_device: None,
                     ownership_generation: 0,
                     name: "Release Dashboard".to_owned(),
                     icon: None,

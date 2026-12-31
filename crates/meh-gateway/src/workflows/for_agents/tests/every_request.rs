@@ -501,6 +501,8 @@ fn next(
                     INDEX_HTML.to_owned(),
                     Bytes(b"<h1>Updated</h1>".to_vec()),
                 )]),
+                replace_files: false,
+                from_folder: false,
                 delete_files: vec![],
                 state_ops: vec![],
                 next_state_schema_version: None,
@@ -784,6 +786,8 @@ async fn changes_no_setting_or_key(is_the_gateway: bool) {
     info.threads.sets_parents = true;
     info.spaces.is_supported = true;
     info.spaces.folders.insert(space());
+    info.artifacts.is_supported = true;
+    info.artifacts.generation = 1;
     let has = |parent, pr| {
         let mut its = github::tests::with(pr, None);
         its.parent = parent;
@@ -878,11 +882,19 @@ async fn changes_no_setting_or_key(is_the_gateway: bool) {
             })
         })
         .unwrap();
-    let (its, mut orders) = (gateway.clone(), desk.worker.orders);
+    let mut art_worker = crate::test_harness::artifact_worker::ArtifactWorkerHandle::spawn(
+        gateway.clone(),
+        desk.worker,
+    );
+    let its = gateway.clone();
+    let mut other_orders = std::mem::replace(
+        &mut art_worker.other_orders,
+        tokio::sync::mpsc::channel(1).1,
+    );
     tokio::spawn(async move {
         while let Some(GatewayEnvelope {
             id: order, what, ..
-        }) = orders.recv().await
+        }) = other_orders.recv().await
         {
             let result = Ok(reply(what));
             let _ = its.report(by, link, vec![Report::Answer { order, result }]);
@@ -897,6 +909,7 @@ async fn changes_no_setting_or_key(is_the_gateway: bool) {
 
     let seeded_artifact = artifacts::create_for_worker(
         &gateway,
+        by,
         &CreateArtifactRequest {
             thread: parent(),
             kind: ArtifactKind::Widget,
@@ -909,6 +922,7 @@ async fn changes_no_setting_or_key(is_the_gateway: bool) {
         },
         |_| Ok(()),
     )
+    .await
     .unwrap()
     .summary
     .id;

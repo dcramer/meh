@@ -130,3 +130,4 @@ gateway 69 93d75028 sql 3ae1dccc
 gateway 70 93d75028 sql 17db4fd3
 gateway 71 6b1ea857 sql 526c8128
 gateway 72 aa2abba8 code thread_owned_artifacts::step
+gateway 73 13bd0791 code device_hosted_artifacts::step

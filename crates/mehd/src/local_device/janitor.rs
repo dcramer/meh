@@ -47,6 +47,7 @@ enum Chore {
     CleanFiles,
     TidyExtensions,
     ForgetSkills,
+    GcArtifactBlobs,
 }
 
 impl Chore {
@@ -58,7 +59,7 @@ impl Chore {
         Self::FindStale,
         Self::MeasureFolders,
     ];
-    const SLOW: [Self; 11] = [
+    const SLOW: [Self; 12] = [
         Self::CleanWorktrees,
         Self::DeleteWhatsLeft,
         Self::DropMergedBranches,
@@ -70,13 +71,14 @@ impl Chore {
         Self::CleanFiles,
         Self::TidyExtensions,
         Self::ForgetSkills,
+        Self::GcArtifactBlobs,
     ];
 
     fn every(self) -> Duration {
         match self {
             Self::MeasureFolders => MEASURES_EVERY,
             Self::DeleteWhatsLeft => DELETES_AGAIN_EVERY,
-            Self::DropMergedBranches => DROPS_EVERY,
+            Self::DropMergedBranches | Self::GcArtifactBlobs => DROPS_EVERY,
             _ => EVERY,
         }
     }
@@ -104,6 +106,7 @@ impl Chore {
             Self::CleanFiles => "couldn't clean up old files",
             Self::TidyExtensions => "couldn't clean up after extensions",
             Self::ForgetSkills => "couldn't clean up old skills",
+            Self::GcArtifactBlobs => "couldn't clean up old artifact blobs",
         }
     }
 }
@@ -179,6 +182,7 @@ impl Janitor {
             Chore::CleanFiles => local_device.clean_files().await,
             Chore::TidyExtensions => local_device.tidy_extensions(&mut self.extensions).await,
             Chore::ForgetSkills => Ok(local_device.forget_skills().await?),
+            Chore::GcArtifactBlobs => local_device.gc_artifact_blobs().await,
         }
     }
 }

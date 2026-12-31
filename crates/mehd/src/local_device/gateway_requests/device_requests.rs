@@ -94,6 +94,60 @@ impl LocalDevice {
             WorkerCommand::RemoveSpaceFile(remove) => {
                 answer(remove, |its| self.remove_space_file(its.space, its.path)).await
             }
+            WorkerCommand::CreateArtifact(create) => {
+                answer(create, |its| {
+                    self.worker_create_artifact(its.location, its.is_sandboxed, *its.request)
+                })
+                .await
+            }
+            WorkerCommand::EditArtifact(edit) => {
+                answer(edit, |its| {
+                    self.worker_edit_artifact(its.caller_sandboxed, *its.request)
+                })
+                .await
+            }
+            WorkerCommand::ReadArtifact(read) => {
+                answer(read, |its| {
+                    self.worker_read_artifact(
+                        its.artifact,
+                        its.version,
+                        its.known_state_rev,
+                        its.include_state,
+                        its.include_checkpoint,
+                        its.blobs,
+                    )
+                })
+                .await
+            }
+            WorkerCommand::ListArtifactVersions(list) => {
+                answer(list, |its| self.worker_list_artifact_versions(its.artifact)).await
+            }
+            WorkerCommand::MutateArtifactState(mutate) => {
+                answer(mutate, |its| {
+                    self.worker_mutate_artifact_state(
+                        its.artifact,
+                        its.mutation,
+                        its.caller_thread,
+                        its.caller_sandboxed,
+                    )
+                })
+                .await
+            }
+            WorkerCommand::ManageArtifact(manage) => {
+                answer(manage, |its| {
+                    self.worker_manage_artifact(
+                        its.artifact,
+                        its.action,
+                        its.actor_thread,
+                        its.actor_sandboxed,
+                        its.move_target,
+                    )
+                })
+                .await
+            }
+            WorkerCommand::DeleteArtifact(delete) => {
+                answer(delete, |its| self.worker_delete_artifact(its.artifact)).await
+            }
             WorkerCommand::UpdateAgent(update) => {
                 answer_now(update, |its| self.0.catalog.update(its.harness))
             }

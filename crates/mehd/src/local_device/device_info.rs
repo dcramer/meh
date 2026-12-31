@@ -5,13 +5,15 @@ use meh_link::{
     api::{
         ProjectsThere, Report, ThreadsThere, UpdateThere, WorkerInfo,
         agents::AgentsThere,
+        artifacts::ArtifactsThere,
         extensions::{ExtensionThere, ExtensionsThere},
         spaces::SpacesThere,
     },
     habitat::{SandboxAvailability, WorkerHabitats},
     hardware::Hardware,
 };
-use std::collections::BTreeMap;
+use meh_proto::id::ArtifactId;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct DeviceInfo(WorkerInfo);
 
@@ -21,6 +23,9 @@ impl DeviceInfo {
         hardware: Hardware,
         clones_to: String,
         checked: BTreeMap<String, ExtensionThere>,
+        artifact_generation: u64,
+        artifact_ids: BTreeSet<ArtifactId>,
+        artifact_summaries: BTreeMap<ArtifactId, meh_proto::artifact::ArtifactSummary>,
     ) -> Self {
         Self(WorkerInfo {
             is_getting_ready: true,
@@ -78,6 +83,12 @@ impl DeviceInfo {
             spaces: SpacesThere {
                 is_supported: true,
                 folders: space_folder::existing(&home.spaces()).unwrap_or_default(),
+            },
+            artifacts: ArtifactsThere {
+                is_supported: true,
+                generation: artifact_generation,
+                ids: artifact_ids,
+                summaries: artifact_summaries,
             },
             ..WorkerInfo::default()
         })
