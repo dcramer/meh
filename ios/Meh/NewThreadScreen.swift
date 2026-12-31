@@ -148,8 +148,9 @@ struct NewThreadScreen: View {
             if showsGreeting {
                 ViewThatFits(in: .vertical) {
                     VStack(spacing: 14) {
-                        if !gateway.illustration.isEmpty {
-                            Image(gateway.illustration + (look.isDark ? "-dark" : "-light"))
+                        let name = gateway.illustration + (look.isDark ? "-dark" : "-light")
+                        if !gateway.illustration.isEmpty, let drawing = UIImage(named: name) {
+                            Image(uiImage: drawing)
                                 .renderingMode(.template)
                                 .resizable()
                                 .scaledToFit()
