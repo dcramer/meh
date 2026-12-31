@@ -805,6 +805,7 @@ impl Session {
 
         let mut translator = Translator::new(thread, options.folder.clone());
         translator.on_plan = options.on_plan;
+        translator.set_model(reply["model"].as_str());
         let (outputs, receiver) = mpsc::unbounded_channel();
         let state = Arc::new(Mutex::new(State::default()));
         let pump = Pump {

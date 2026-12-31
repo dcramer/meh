@@ -16,6 +16,7 @@ pub struct TurnTiming {
     wrote_ms: Option<u64>,
     has_run_one: bool,
     has_called: bool,
+    waiting_for_tools: bool,
     runs: BTreeSet<String>,
     waits_for: BTreeSet<String>,
 }
@@ -31,6 +32,7 @@ impl TurnTiming {
             wrote_ms: None,
             has_run_one: false,
             has_called: false,
+            waiting_for_tools: !waits_for.is_empty(),
             runs: BTreeSet::new(),
             waits_for,
         }
@@ -38,6 +40,7 @@ impl TurnTiming {
 
     pub fn writes(&mut self, now_ms: u64) {
         self.waits_for.clear();
+        self.waiting_for_tools = false;
         self.wrote_ms = Some(now_ms);
     }
 
@@ -61,6 +64,7 @@ impl TurnTiming {
                 self.runs.insert(id.to_owned());
             }
         } else if !is_over {
+            self.waiting_for_tools = true;
             self.waits_for.insert(id.to_owned());
         } else if self.waits_for.remove(id) && self.waits_for.is_empty() {
             self.began_ms = now_ms;
@@ -69,13 +73,14 @@ impl TurnTiming {
 
     fn calls(&mut self, now_ms: u64) {
         self.has_called = true;
+        self.waiting_for_tools = true;
         if !self.has_run_one {
             self.wrote_ms = Some(now_ms);
         }
     }
 
     pub fn is_waiting_for_tools(&self) -> bool {
-        self.has_called
+        self.waiting_for_tools
     }
 
     pub fn has_begun(&self) -> bool {

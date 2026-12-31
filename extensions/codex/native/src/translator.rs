@@ -18,7 +18,7 @@ use meh_proto::{
 use meh_thread::Question;
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
 };
 use timing::TurnTiming;
@@ -39,6 +39,7 @@ fn server_name(call: &Value) -> &str {
 struct Tokens {
     input: u64,
     cached: u64,
+    cache_write: u64,
     output: u64,
 }
 
@@ -48,14 +49,17 @@ impl Tokens {
         Self {
             input: count("inputTokens"),
             cached: count("cachedInputTokens"),
+            cache_write: count("cacheWriteInputTokens"),
             output: count("outputTokens"),
         }
     }
 
+    #[allow(dead_code)]
     fn and(self, more: Self) -> Self {
         Self {
             input: self.input.saturating_add(more.input),
             cached: self.cached.saturating_add(more.cached),
+            cache_write: self.cache_write.saturating_add(more.cache_write),
             output: self.output.saturating_add(more.output),
         }
     }
@@ -64,18 +68,101 @@ impl Tokens {
         Self {
             input: self.input.saturating_sub(start.input),
             cached: self.cached.saturating_sub(start.cached),
+            cache_write: self.cache_write.saturating_sub(start.cache_write),
             output: self.output.saturating_sub(start.output),
         }
     }
 
+    fn covers(self, other: Self) -> bool {
+        self.input >= other.input
+            && self.cached >= other.cached
+            && self.cache_write >= other.cache_write
+            && self.output >= other.output
+    }
+
     fn usage(self) -> Usage {
         Usage {
-            input: self.input.saturating_sub(self.cached),
+            input: self
+                .input
+                .saturating_sub(self.cached)
+                .saturating_sub(self.cache_write),
             output: self.output,
             cache_read: self.cached,
+            cache_write: self.cache_write,
             ..Usage::default()
         }
     }
+}
+
+#[derive(Debug, Default)]
+struct CumulativeCounter {
+    total: Option<Tokens>,
+}
+
+impl CumulativeCounter {
+    fn observe(&mut self, total: Tokens, last: Tokens, full_window_reset: bool) -> Tokens {
+        if full_window_reset {
+            self.total = Some(Tokens::default());
+            return Tokens::default();
+        }
+        if total == Tokens::default() {
+            return Tokens::default();
+        }
+        match self.total {
+            None => {
+                let before = total.since(last);
+                self.total = Some(total);
+                total.since(before)
+            }
+            Some(before) if before == total => Tokens::default(),
+            Some(before) if !total.covers(before) => {
+                self.total = Some(total);
+                last
+            }
+            Some(before) => {
+                self.total = Some(total);
+                total.since(before)
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+struct TokenSnapshot {
+    total: Tokens,
+    last: Tokens,
+    total_tokens: u64,
+    last_tokens: u64,
+    window: Option<u64>,
+    full_marker: bool,
+}
+
+impl TokenSnapshot {
+    fn of(usage: &Value) -> Self {
+        let total = Tokens::read(&usage["total"]);
+        let last = Tokens::read(&usage["last"]);
+        let total_tokens = usage["total"]["totalTokens"].as_u64().unwrap_or(0);
+        let last_tokens = usage["last"]["totalTokens"].as_u64().unwrap_or(0);
+        let window = usage["modelContextWindow"].as_u64();
+        let full_marker = total == Tokens::default()
+            && window.is_some_and(|window| window > 0 && total_tokens == window);
+        Self {
+            total,
+            last,
+            total_tokens,
+            last_tokens,
+            window,
+            full_marker,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct HelperTurn {
+    id: Option<String>,
+    root_turn_id: Option<String>,
+    active: bool,
+    finished_turns: HashSet<String>,
 }
 
 struct Starts {
@@ -87,15 +174,24 @@ pub struct Translator {
     thread: String,
     folder: PathBuf,
     messages: HashMap<String, MessageId>,
-    total: Option<Tokens>,
-    turn_start: Option<Tokens>,
+    main_tokens: CumulativeCounter,
+    turn_usage: UsageTotals,
+    main_turn_active: bool,
+    active_turn_id: Option<String>,
+    finished_turns: HashSet<String>,
     context: Option<ContextUsed>,
-    helpers: HashMap<String, Tokens>,
-    helped: Tokens,
+    full_window: bool,
+    full_window_last: Option<u64>,
+    compacting: Option<String>,
+    fresh_compaction_context: bool,
+    helpers: HashMap<String, CumulativeCounter>,
+    helper_turns: HashMap<String, HelperTurn>,
     started_by: HashMap<String, Step>,
     starts: Vec<Starts>,
     timings: HashMap<String, TurnTiming>,
     readings: BTreeMap<(String, String), Reading>,
+    model: Option<String>,
+    rerouted_model: Option<String>,
     thought: ThoughtLine,
     pub on_plan: bool,
 }
@@ -132,6 +228,15 @@ fn rerouted(params: &Value) -> Blocked {
     }
 }
 
+fn settings_model(params: &Value) -> Option<&str> {
+    let direct = params["model"].as_str();
+    let nested = params["settings"]["model"]
+        .as_str()
+        .or_else(|| params["threadSettings"]["model"].as_str())
+        .or_else(|| params["thread"]["model"].as_str());
+    direct.or(nested).filter(|model| !model.is_empty())
+}
+
 const STARTED: &str = "subAgentActivity";
 const TRY_AGAIN_MS: u64 = 30 * 60 * 1000;
 
@@ -141,17 +246,117 @@ impl Translator {
             thread: thread.into(),
             folder: folder.into(),
             messages: HashMap::new(),
-            total: None,
-            turn_start: None,
+            main_tokens: CumulativeCounter::default(),
+            turn_usage: UsageTotals::default(),
+            main_turn_active: false,
+            active_turn_id: None,
+            finished_turns: HashSet::new(),
             context: None,
+            full_window: false,
+            full_window_last: None,
+            compacting: None,
+            fresh_compaction_context: false,
             helpers: HashMap::new(),
-            helped: Tokens::default(),
+            helper_turns: HashMap::new(),
             started_by: HashMap::new(),
             starts: vec![],
             timings: HashMap::new(),
             readings: BTreeMap::new(),
+            model: None,
+            rerouted_model: None,
             thought: ThoughtLine::default(),
             on_plan: false,
+        }
+    }
+
+    pub fn set_model(&mut self, model: Option<&str>) {
+        self.model = model.filter(|model| !model.is_empty()).map(str::to_owned);
+    }
+
+    fn effective_model(&self) -> Option<String> {
+        self.rerouted_model.clone().or_else(|| self.model.clone())
+    }
+
+    fn add_turn_usage(&mut self, used: Tokens, model: Option<String>) {
+        if used == Tokens::default() {
+            return;
+        }
+        let response = Response {
+            model,
+            usage: Some(used.usage()),
+            ..Response::default()
+        };
+        self.turn_usage.add(&UsageTotals::from(response));
+    }
+
+    fn main_usage_is_current(&self, turn_id: Option<&str>) -> bool {
+        let Some(turn_id) = turn_id else {
+            return true;
+        };
+        if let Some(active) = &self.active_turn_id {
+            return active == turn_id;
+        }
+        !self.finished_turns.contains(turn_id)
+    }
+
+    fn helper_usage_belongs_to_main(&self, helper: &str) -> bool {
+        if !self.main_turn_active {
+            return false;
+        }
+        let root = self
+            .helper_turns
+            .get(helper)
+            .and_then(|state| state.root_turn_id.as_deref());
+        root.is_none_or(|root| self.active_turn_id.as_deref() == Some(root))
+    }
+
+    fn observe_context(&mut self, snapshot: &TokenSnapshot) {
+        let old_tokens = self.context.as_ref().map(|used| used.tokens);
+        let mut next = None;
+        if snapshot.full_marker
+            && self.compacting.is_some()
+            && snapshot.last_tokens > 0
+            && snapshot.last_tokens != snapshot.total_tokens
+        {
+            self.full_window = false;
+            self.full_window_last = None;
+            next = Some(snapshot.last_tokens);
+        } else if snapshot.full_marker {
+            if !self.full_window {
+                self.full_window = true;
+                self.full_window_last = (snapshot.last_tokens > 0).then_some(snapshot.last_tokens);
+                next = Some(snapshot.total_tokens);
+            } else if snapshot.last_tokens == 0 {
+                if self.context.is_none() {
+                    next = Some(snapshot.total_tokens);
+                }
+            } else if Some(snapshot.last_tokens) == self.full_window_last {
+                next = Some(snapshot.total_tokens);
+            } else {
+                self.full_window_last = Some(snapshot.last_tokens);
+                next = Some(snapshot.last_tokens);
+            }
+        } else {
+            self.full_window = false;
+            self.full_window_last = None;
+            if snapshot.last_tokens > 0 {
+                next = Some(snapshot.last_tokens);
+            }
+        }
+        if let Some(tokens) = next {
+            let changed = old_tokens != Some(tokens);
+            self.context = Some(ContextUsed {
+                tokens,
+                window: snapshot.window,
+                model: self.effective_model(),
+            });
+            if self.compacting.is_some() {
+                if changed {
+                    self.fresh_compaction_context = true;
+                }
+            } else if changed && old_tokens.is_some() {
+                self.fresh_compaction_context = true;
+            }
         }
     }
 
@@ -164,39 +369,87 @@ impl Translator {
         match (method, &helper) {
             ("turn/started", None) => {
                 self.thought.clear();
-                self.turn_start = self.total;
+                self.main_turn_active = true;
+                self.active_turn_id = params["turn"]["id"]
+                    .as_str()
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_owned);
+                if let Some(id) = &self.active_turn_id {
+                    self.finished_turns.remove(id);
+                }
+                self.turn_usage = UsageTotals::default();
+                self.rerouted_model = None;
                 vec![Output::Event(EventKind::TurnStarted)]
             }
+            ("turn/started", Some(helper)) => {
+                let id = params["turn"]["id"]
+                    .as_str()
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_owned);
+                let root_turn_id = params["turn"]["rootTurnId"]
+                    .as_str()
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_owned);
+                let state = self.helper_turns.entry(helper.clone()).or_default();
+                if let Some(id) = &id {
+                    state.finished_turns.remove(id);
+                }
+                state.id = id;
+                state.root_turn_id = root_turn_id;
+                state.active = true;
+                vec![]
+            }
             ("thread/tokenUsage/updated", None) => {
-                let usage = &params["tokenUsage"];
-                let total = Tokens::read(&usage["total"]);
-                let before = total.since(Tokens::read(&usage["last"]));
-                self.turn_start.get_or_insert(before);
-                let before = self.total.replace(total).unwrap_or(before);
-                let thread = self.thread.clone();
-                let mut outputs = self.responded(&thread, None, total.since(before), now_ms);
-                let got_full = total == Tokens::default() && before != total;
-                let filled = &usage[if got_full { "total" } else { "last" }];
-                let tokens = filled["totalTokens"].as_u64().filter(|used| *used > 0);
-                if let Some(tokens) = tokens {
-                    self.context = Some(ContextUsed {
-                        tokens,
-                        window: usage["modelContextWindow"].as_u64(),
-                        model: None,
-                    });
+                let turn_id = params["turnId"].as_str().filter(|id| !id.is_empty());
+                if !self.main_usage_is_current(turn_id) {
+                    return vec![];
+                }
+                let snapshot = TokenSnapshot::of(&params["tokenUsage"]);
+                let used =
+                    self.main_tokens
+                        .observe(snapshot.total, snapshot.last, snapshot.full_marker);
+                self.observe_context(&snapshot);
+                let mut outputs = vec![];
+                if self.main_turn_active && used != Tokens::default() {
+                    let model = self.effective_model();
+                    self.add_turn_usage(used, model.clone());
+                    let thread = self.thread.clone();
+                    outputs.extend(self.responded(&thread, None, model, used, now_ms));
                 }
                 outputs.extend(self.context_used());
                 outputs
             }
             ("thread/tokenUsage/updated", Some(helper)) => {
-                let usage = &params["tokenUsage"];
-                let total = Tokens::read(&usage["total"]);
-                let before = self.helpers.insert(helper.clone(), total);
-                let before = before.unwrap_or_else(|| total.since(Tokens::read(&usage["last"])));
-                let used = total.since(before);
-                self.helped = self.helped.and(used);
+                let helper = helper.clone();
+                let turn_id = params["turnId"].as_str().filter(|id| !id.is_empty());
+                if let Some(state) = self.helper_turns.get(&helper) {
+                    if let Some(turn_id) = turn_id {
+                        if state.finished_turns.contains(turn_id) {
+                            return vec![];
+                        }
+                        if state.active {
+                            if let Some(active_id) = state.id.as_deref() {
+                                if active_id != turn_id {
+                                    return vec![];
+                                }
+                            }
+                        }
+                    }
+                }
+                let snapshot = TokenSnapshot::of(&params["tokenUsage"]);
+                let counter = self.helpers.entry(helper.clone()).or_default();
+                let used = counter.observe(snapshot.total, snapshot.last, snapshot.full_marker);
+                if used != Tokens::default() && self.helper_usage_belongs_to_main(&helper) {
+                    self.add_turn_usage(used, None);
+                }
                 let step = self.what_started(helper.clone());
-                self.responded(helper, Some(step), used, now_ms)
+                self.responded(&helper, Some(step), None, used, now_ms)
+            }
+            ("thread/settings/updated", None) => {
+                if let Some(model) = settings_model(params) {
+                    self.model = Some(model.to_owned());
+                }
+                vec![]
             }
             ("error", None) if params["willRetry"] == true => {
                 let (error, info) = (&params["error"], &params["error"]["codexErrorInfo"]);
@@ -245,15 +498,37 @@ impl Translator {
                 self.thought.clear();
                 vec![]
             }
+            ("item/started", None) if params["item"]["type"] == "contextCompaction" => {
+                self.compacting =
+                    Some(params["item"]["id"].as_str().unwrap_or_default().to_owned());
+                self.fresh_compaction_context = false;
+                vec![]
+            }
             ("item/completed", None) if params["item"]["type"] == "contextCompaction" => {
+                let fresh = self.fresh_compaction_context;
+                self.compacting = None;
+                self.fresh_compaction_context = false;
                 let compacted = Output::Event(EventKind::Compacted);
-                [compacted].into_iter().chain(self.context_used()).collect()
+                if fresh {
+                    [compacted].into_iter().chain(self.context_used()).collect()
+                } else {
+                    vec![compacted]
+                }
             }
             ("turn/completed", None) => {
                 self.thought.clear();
                 self.turn_completed(&params["turn"], now_ms)
             }
-            ("model/rerouted", _) => vec![Output::Event(EventKind::blocked(rerouted(params)))],
+            ("model/rerouted", helper) => {
+                if helper.is_none() {
+                    if let Some(model) =
+                        params["toModel"].as_str().filter(|model| !model.is_empty())
+                    {
+                        self.rerouted_model = Some(model.to_owned());
+                    }
+                }
+                vec![Output::Event(EventKind::blocked(rerouted(params)))]
+            }
             ("item/agentMessage/delta", None) => {
                 self.thought.clear();
                 let (Some(item), Some(text)) =
@@ -267,13 +542,26 @@ impl Translator {
                     append: text.to_owned(),
                 })]
             }
-            ("turn/completed" | "thread/closed", Some(helper)) => {
-                self.timings.remove(helper);
-                let status = params["turn"]["status"].as_str();
-                let has_failed = matches!(status, Some("failed" | "interrupted"));
-                let blocked = blocked(&params["turn"]["error"]).map(Output::Event);
-                let over = self.helper_is_over(helper, has_failed);
-                blocked.into_iter().chain(over).collect()
+            ("turn/completed", Some(helper)) => {
+                let ended = params["turn"]["id"]
+                    .as_str()
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_owned);
+                if let Some(state) = self.helper_turns.get_mut(helper) {
+                    let ended = ended.or_else(|| state.id.take());
+                    if let Some(id) = ended {
+                        state.finished_turns.insert(id);
+                    }
+                    state.id = None;
+                    state.active = false;
+                }
+                self.helper_ended(helper, params)
+            }
+            ("thread/closed", Some(helper)) => {
+                self.helper_turns.remove(helper);
+                self.helpers.remove(helper);
+                self.started_by.remove(helper);
+                self.helper_ended(helper, params)
             }
             ("item/started" | "item/completed", _) => {
                 let helper = helper.map(|helper| self.what_started(helper));
@@ -302,10 +590,20 @@ impl Translator {
         }
     }
 
+    fn helper_ended(&mut self, helper: &str, params: &Value) -> Vec<Output> {
+        self.timings.remove(helper);
+        let status = params["turn"]["status"].as_str();
+        let has_failed = matches!(status, Some("failed" | "interrupted"));
+        let blocked = blocked(&params["turn"]["error"]).map(Output::Event);
+        let over = self.helper_is_over(helper, has_failed);
+        blocked.into_iter().chain(over).collect()
+    }
+
     fn responded(
         &mut self,
         thread: &str,
         helper: Option<String>,
+        model: Option<String>,
         used: Tokens,
         now_ms: u64,
     ) -> Vec<Output> {
@@ -319,6 +617,7 @@ impl Translator {
         vec![Output::Event(EventKind::responded(Response {
             began_ms,
             ended_ms,
+            model,
             usage: Some(used.usage()),
             helper,
             ..Response::default()
@@ -326,17 +625,20 @@ impl Translator {
     }
 
     fn context_used(&self) -> Option<Output> {
-        let used = self.context.clone();
-        used.map(|used| Output::Event(EventKind::ContextUsed(used)))
+        let mut used = self.context.clone()?;
+        used.model = self.effective_model();
+        Some(Output::Event(EventKind::ContextUsed(used)))
     }
 
     fn was_cut_off(&mut self, now_ms: u64) -> Option<Output> {
         let timing = self.timings.remove(&self.thread);
+        let model = self.effective_model();
         let timing = timing.filter(TurnTiming::has_begun)?;
         let (began_ms, ended_ms) = timing.times(now_ms);
         Some(Output::Event(EventKind::responded(Response {
             began_ms,
             ended_ms,
+            model,
             cut_off: !timing.is_waiting_for_tools(),
             ..Response::default()
         })))
@@ -374,15 +676,20 @@ impl Translator {
     }
 
     fn turn_completed(&mut self, turn: &Value, now_ms: u64) -> Vec<Output> {
-        let used = match (self.total, self.turn_start.take()) {
-            (Some(total), Some(start)) => total.since(start),
-            _ => Tokens::default(),
-        };
-        let used = used.and(std::mem::take(&mut self.helped));
-        let usage = UsageTotals::from(used.usage());
+        let usage = std::mem::take(&mut self.turn_usage);
+        let turn_id = turn["id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned);
+        if let Some(id) = turn_id.or_else(|| self.active_turn_id.clone()) {
+            self.finished_turns.insert(id);
+        }
+        self.active_turn_id = None;
+        self.main_turn_active = false;
         let left = self
             .was_cut_off(now_ms)
             .filter(|_| turn["status"] != "completed");
+        self.rerouted_model = None;
         self.messages.clear();
 
         if turn["status"] == "failed" && is_signed_out(&turn["error"]["codexErrorInfo"]) {
@@ -1401,6 +1708,379 @@ mod tests {
             .map(|r| (r.window.as_str(), r.used_percent))
             .collect();
         assert_eq!(used, [("5-hour", 15.0), ("week", 20.0)]);
+    }
+
+    #[test]
+    fn cache_writes_are_not_counted_as_plain_input() {
+        let mut codex = codex();
+        let started = json!({"threadId": "main", "turn": {"id": "t1"}});
+        codex.notification("turn/started", &started, NOW);
+        let count = json!({"inputTokens": 100, "cachedInputTokens": 40,
+            "cacheWriteInputTokens": 30, "outputTokens": 5});
+        let params = json!({"threadId": "main", "tokenUsage": {"total": count, "last": count}});
+        codex.notification("thread/tokenUsage/updated", &params, NOW);
+        let usage = end_usage(&mut codex);
+        assert_eq!(
+            (
+                usage.input,
+                usage.cache_read,
+                usage.cache_write,
+                usage.output
+            ),
+            (30, 40, 30, 5)
+        );
+    }
+
+    #[test]
+    fn a_full_window_reset_keeps_what_was_used_before_it() {
+        let mut codex = codex();
+        let started = json!({"threadId": "main", "turn": {"id": "t1"}});
+        codex.notification("turn/started", &started, NOW);
+        let count = |input: u64, total_tokens: u64| json!({"inputTokens": input, "outputTokens": 0, "totalTokens": total_tokens});
+        let usage = |total: Value, last: Value| {
+            json!({"threadId": "main", "tokenUsage": {
+                "total": total, "last": last, "modelContextWindow": 200_000}})
+        };
+        let first = usage(count(10_000, 10_000), count(10_000, 10_000));
+        codex.notification("thread/tokenUsage/updated", &first, NOW);
+        let reset = usage(
+            json!({"inputTokens": 0, "outputTokens": 0, "totalTokens": 200_000}),
+            json!({"inputTokens": 0, "outputTokens": 0, "totalTokens": 50_000}),
+        );
+        let reset = codex.notification("thread/tokenUsage/updated", &reset, NOW);
+        assert!(
+            reset
+                .iter()
+                .all(|output| !matches!(output, Output::Event(EventKind::Responded(_))))
+        );
+        let after = usage(count(30_000, 30_000), count(30_000, 30_000));
+        codex.notification("thread/tokenUsage/updated", &after, NOW);
+        let usage = end_usage(&mut codex);
+        assert_eq!(usage.input, 40_000);
+    }
+
+    #[test]
+    fn duplicate_and_restarted_counters_are_counted_once() {
+        let mut codex = codex();
+        let started = json!({"threadId": "main", "turn": {"id": "t1"}});
+        codex.notification("turn/started", &started, NOW);
+        let usage = |total: Value, last: Value| json!({"threadId": "main", "tokenUsage": {"total": total, "last": last}});
+        let count = |input: u64, output: u64| json!({"inputTokens": input, "outputTokens": output});
+        codex.notification(
+            "thread/tokenUsage/updated",
+            &usage(count(1_000, 0), count(1_000, 0)),
+            NOW,
+        );
+        codex.notification(
+            "thread/tokenUsage/updated",
+            &usage(count(1_000, 0), count(1_000, 0)),
+            NOW,
+        );
+        codex.notification(
+            "thread/tokenUsage/updated",
+            &usage(json!({}), json!({})),
+            NOW,
+        );
+        codex.notification(
+            "thread/tokenUsage/updated",
+            &usage(count(50, 0), count(50, 0)),
+            NOW,
+        );
+        let usage = end_usage(&mut codex);
+        assert_eq!(usage.input, 1_050);
+    }
+
+    #[test]
+    fn a_late_update_from_an_earlier_turn_is_not_ours() {
+        let mut codex = codex();
+        let turn = |id: &str, status: &str| json!({"threadId": "main", "turn": {"id": id, "status": status}});
+        codex.notification("turn/started", &turn("a", "inProgress"), NOW);
+        let count = |input: u64, total_tokens: u64| json!({"inputTokens": input, "totalTokens": total_tokens});
+        let usage = |turn: &str, total: Value, last: Value| {
+            json!({"threadId": "main", "turnId": turn, "tokenUsage": {
+                "total": total, "last": last, "modelContextWindow": 1_000}})
+        };
+        codex.notification(
+            "thread/tokenUsage/updated",
+            &usage("a", count(100, 100), count(100, 100)),
+            NOW,
+        );
+        codex.notification("turn/completed", &turn("a", "completed"), NOW);
+        codex.notification("turn/started", &turn("b", "inProgress"), NOW + 10);
+        let late = usage("a", count(200, 200), count(100, 100));
+        assert_eq!(
+            codex.notification("thread/tokenUsage/updated", &late, NOW + 20),
+            []
+        );
+        let current = usage("b", count(150, 150), count(50, 50));
+        let said = codex.notification("thread/tokenUsage/updated", &current, NOW + 30);
+        let responded: Vec<_> = said
+            .iter()
+            .filter_map(|output| match output {
+                Output::Event(EventKind::Responded(response)) => Some(response),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(responded[0].began_ms, NOW + 10);
+        assert_eq!(responded[0].ended_ms, NOW + 30);
+        let context: Vec<_> = said
+            .iter()
+            .filter_map(|output| match output {
+                Output::Event(EventKind::ContextUsed(used)) => Some(used.tokens),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(context, [50]);
+        assert_eq!(end_usage(&mut codex).input, 50);
+    }
+
+    #[test]
+    fn idle_helper_usage_does_not_leak_into_the_next_turn() {
+        let mut codex = codex();
+        let main = |id: &str, status: &str| json!({"threadId": "main", "turn": {"id": id, "status": status}});
+        let count = |input: u64| json!({"inputTokens": input});
+        let helper = |thread: &str, input: u64, last: u64| {
+            json!({"threadId": thread, "tokenUsage": {
+                "total": count(input), "last": count(last)}})
+        };
+        codex.notification("turn/started", &main("a", "inProgress"), NOW);
+        let helper_start = json!({"threadId": "h1", "turn": {
+            "id": "ha", "rootTurnId": "a", "status": "inProgress"}});
+        codex.notification("turn/started", &helper_start, NOW);
+        codex.notification("thread/tokenUsage/updated", &helper("h1", 50, 50), NOW);
+        let helper_over = json!({"threadId": "h1", "turn": {"id": "ha", "status": "completed"}});
+        codex.notification("turn/completed", &helper_over, NOW);
+        assert_eq!(end_usage(&mut codex).input, 50);
+
+        codex.notification("thread/tokenUsage/updated", &helper("h1", 80, 30), NOW);
+        codex.notification("turn/started", &main("b", "inProgress"), NOW);
+        let helper_start = json!({"threadId": "h1", "turn": {
+            "id": "hb", "rootTurnId": "b", "status": "inProgress"}});
+        codex.notification("turn/started", &helper_start, NOW);
+        codex.notification("thread/tokenUsage/updated", &helper("h1", 100, 20), NOW);
+        assert_eq!(end_usage(&mut codex).input, 20);
+    }
+
+    #[test]
+    fn a_helper_for_another_turn_does_not_count_here() {
+        let mut codex = codex();
+        let main = json!({"threadId": "main", "turn": {"id": "b", "status": "inProgress"}});
+        codex.notification("turn/started", &main, NOW);
+        let helper_start = json!({"threadId": "h1", "turn": {
+            "id": "ha", "rootTurnId": "a", "status": "inProgress"}});
+        codex.notification("turn/started", &helper_start, NOW);
+        let update = json!({"threadId": "h1", "tokenUsage": {
+            "total": {"inputTokens": 50}, "last": {"inputTokens": 50}}});
+        codex.notification("thread/tokenUsage/updated", &update, NOW);
+        assert_eq!(end_usage(&mut codex).input, 0);
+    }
+
+    #[test]
+    fn a_closed_helper_forgets_its_old_baseline() {
+        let mut codex = codex();
+        let main = json!({"threadId": "main", "turn": {"id": "b", "status": "inProgress"}});
+        codex.notification("turn/started", &main, NOW);
+        let update = |input: u64, last: u64| {
+            json!({"threadId": "h1", "tokenUsage": {
+                "total": {"inputTokens": input}, "last": {"inputTokens": last}}})
+        };
+        codex.notification("thread/tokenUsage/updated", &update(100, 100), NOW);
+        codex.notification(
+            "turn/completed",
+            &json!({"threadId": "main",
+            "turn": {"id": "b", "status": "completed"}}),
+            NOW,
+        );
+        codex.notification("thread/closed", &json!({"threadId": "h1"}), NOW);
+        codex.notification(
+            "turn/started",
+            &json!({"threadId": "main",
+            "turn": {"id": "c", "status": "inProgress"}}),
+            NOW,
+        );
+        let update = json!({"threadId": "h1", "tokenUsage": {
+            "total": {"inputTokens": 3_000}, "last": {"inputTokens": 2_900}}});
+        codex.notification("thread/tokenUsage/updated", &update, NOW);
+        assert_eq!(end_usage(&mut codex).input, 2_900);
+    }
+
+    #[test]
+    fn a_stale_context_value_is_not_repeated_after_compaction() {
+        let mut codex = codex();
+        let tokens = |tokens: u64| {
+            json!({"threadId": "main", "tokenUsage": {
+                "total": {}, "last": {"totalTokens": tokens}, "modelContextWindow": 258_400}})
+        };
+        codex.notification("thread/tokenUsage/updated", &tokens(212_000), NOW);
+        let compaction =
+            json!({"threadId": "main", "item": {"id": "c", "type": "contextCompaction"}});
+        assert_eq!(codex.notification("item/started", &compaction, NOW), []);
+        assert_eq!(
+            codex.notification("item/completed", &compaction, NOW),
+            [Output::Event(EventKind::Compacted)]
+        );
+    }
+
+    #[test]
+    fn helper_compaction_never_touches_the_main_context() {
+        let mut codex = codex();
+        let tokens = |thread: &str, tokens: u64| {
+            json!({"threadId": thread, "tokenUsage": {
+                "total": {}, "last": {"totalTokens": tokens}, "modelContextWindow": 258_400}})
+        };
+        codex.notification("thread/tokenUsage/updated", &tokens("main", 100), NOW);
+        let compaction =
+            json!({"threadId": "h1", "item": {"id": "c", "type": "contextCompaction"}});
+        assert_eq!(codex.notification("item/started", &compaction, NOW), []);
+        assert_eq!(codex.notification("item/completed", &compaction, NOW), []);
+        let said = codex.notification("thread/tokenUsage/updated", &tokens("main", 100), NOW);
+        let context: Vec<_> = said
+            .into_iter()
+            .filter_map(|output| match output {
+                Output::Event(EventKind::ContextUsed(used)) => Some(used.tokens),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(context, [100]);
+    }
+
+    #[test]
+    fn main_usage_is_attributed_to_the_model_in_charge() {
+        let mut codex = codex();
+        codex.set_model(Some("gpt-configured"));
+        let turn = |id: &str, status: &str| json!({"threadId": "main", "turn": {"id": id, "status": status}});
+        codex.notification("turn/started", &turn("t1", "inProgress"), NOW);
+        let update = |turn_id: &str, input: u64| {
+            json!({"threadId": "main", "turnId": turn_id, "tokenUsage": {
+                "total": {"inputTokens": input, "outputTokens": 1},
+                "last": {"inputTokens": input, "outputTokens": 1, "totalTokens": input}}})
+        };
+        codex.notification("thread/tokenUsage/updated", &update("t1", 100), NOW);
+        let rerouted = json!({"threadId": "main", "turnId": "t1",
+            "fromModel": "gpt-configured", "toModel": "gpt-rerouted", "reason": "highRiskCyberActivity"});
+        codex.notification("model/rerouted", &rerouted, NOW);
+        codex.notification("thread/tokenUsage/updated", &update("t1", 150), NOW);
+        let over = codex.notification("turn/completed", &turn("t1", "completed"), NOW);
+        let usage = over
+            .into_iter()
+            .find_map(|output| match output {
+                Output::Event(EventKind::TurnFinished { usage, .. }) => Some(usage),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(usage.by_model.len(), 2);
+        assert_eq!(usage.by_model["gpt-configured"].input, 100);
+        assert_eq!(usage.by_model["gpt-rerouted"].input, 50);
+        codex.notification("turn/started", &turn("t2", "inProgress"), NOW);
+        let said = codex.notification("thread/tokenUsage/updated", &update("t2", 200), NOW);
+        let model = said.into_iter().find_map(|output| match output {
+            Output::Event(EventKind::Responded(response)) => response.model,
+            _ => None,
+        });
+        assert_eq!(model.as_deref(), Some("gpt-configured"));
+    }
+
+    #[test]
+    fn a_finished_helpers_root_still_keeps_idle_usage_out_of_a_later_turn() {
+        let mut codex = codex();
+        let main = |id: &str, status: &str| json!({"threadId": "main", "turn": {"id": id, "status": status}});
+        let helper = |input: u64, last: u64| {
+            json!({"threadId": "h1", "tokenUsage": {
+                "total": {"inputTokens": input}, "last": {"inputTokens": last}}})
+        };
+        codex.notification("turn/started", &main("a", "inProgress"), NOW);
+        let helper_start = json!({"threadId": "h1", "turn": {
+            "id": "ha", "rootTurnId": "a", "status": "inProgress"}});
+        codex.notification("turn/started", &helper_start, NOW);
+        codex.notification("thread/tokenUsage/updated", &helper(50, 50), NOW);
+        let helper_over = json!({"threadId": "h1", "turn": {"id": "ha", "status": "completed"}});
+        codex.notification("turn/completed", &helper_over, NOW);
+        assert_eq!(end_usage(&mut codex).input, 50);
+        codex.notification("turn/started", &main("b", "inProgress"), NOW);
+        codex.notification("thread/tokenUsage/updated", &helper(80, 30), NOW);
+        assert_eq!(end_usage(&mut codex).input, 0);
+    }
+
+    #[test]
+    fn compaction_can_use_a_smaller_context_than_the_old_full_marker() {
+        let mut codex = codex();
+        let tokens = |tokens: u64| {
+            json!({"threadId": "main", "tokenUsage": {
+                "total": {}, "last": {"totalTokens": tokens}, "modelContextWindow": 258_400}})
+        };
+        codex.notification("thread/tokenUsage/updated", &tokens(212_000), NOW);
+        let compaction =
+            json!({"threadId": "main", "item": {"id": "c", "type": "contextCompaction"}});
+        codex.notification("item/started", &compaction, NOW);
+        let full = json!({"threadId": "main", "tokenUsage": {
+            "total": {"totalTokens": 258_400}, "last": {"totalTokens": 24_000},
+            "modelContextWindow": 258_400}});
+        let said = codex.notification("thread/tokenUsage/updated", &full, NOW);
+        let context: Vec<_> = said
+            .into_iter()
+            .filter_map(|output| match output {
+                Output::Event(EventKind::ContextUsed(used)) => Some(used.tokens),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(context, [24_000]);
+        let done = codex.notification("item/completed", &compaction, NOW);
+        assert_eq!(
+            done,
+            [
+                Output::Event(EventKind::Compacted),
+                Output::Event(EventKind::ContextUsed(ContextUsed {
+                    tokens: 24_000,
+                    window: Some(258_400),
+                    model: None,
+                })),
+            ]
+        );
+    }
+
+    #[test]
+    fn repeated_full_markers_stay_at_the_full_window() {
+        let mut codex = codex();
+        let full = json!({"threadId": "main", "tokenUsage": {
+            "total": {"totalTokens": 258_400}, "last": {"totalTokens": 58_400},
+            "modelContextWindow": 258_400}});
+        let context = |said: Vec<Output>| {
+            said.into_iter().find_map(|output| match output {
+                Output::Event(EventKind::ContextUsed(used)) => Some(used.tokens),
+                _ => None,
+            })
+        };
+        assert_eq!(
+            context(codex.notification("thread/tokenUsage/updated", &full, NOW)),
+            Some(258_400)
+        );
+        assert_eq!(
+            context(codex.notification("thread/tokenUsage/updated", &full, NOW)),
+            Some(258_400)
+        );
+    }
+
+    #[test]
+    fn a_response_cut_off_after_writing_is_still_cut_off() {
+        let mut codex = codex();
+        codex.notification(
+            "turn/started",
+            &json!({"threadId": "main", "turn": {"id": "t1"}}),
+            NOW,
+        );
+        let run = json!({"type": "commandExecution", "id": "c", "command": "make"});
+        let item = |item: Value| json!({"threadId": "main", "item": item});
+        codex.notification("item/started", &item(run.clone()), NOW + 10);
+        codex.notification("item/completed", &item(run), NOW + 20);
+        let delta = json!({"threadId": "main", "itemId": "m", "delta": "done"});
+        codex.notification("item/agentMessage/delta", &delta, NOW + 30);
+        let over = json!({"threadId": "main", "turn": {"id": "t1", "status": "interrupted"}});
+        let over = codex.notification("turn/completed", &over, NOW + 40);
+        let cut_off = over.into_iter().find_map(|output| match output {
+            Output::Event(EventKind::Responded(response)) => Some(response.cut_off),
+            _ => None,
+        });
+        assert_eq!(cut_off, Some(true));
     }
 
     fn usual() -> Vec<Value> {

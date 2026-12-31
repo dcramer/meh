@@ -152,7 +152,53 @@ const input = (content) =>
     if (block.type === 'resource' && block.data.text) return text(`${block.uri}:\n${block.data.text}`);
     return [];
   });
-const tokens = ({ inputTokens, cachedInputTokens, outputTokens }) => ({ input: inputTokens - cachedInputTokens, output: outputTokens, cache_read: cachedInputTokens, cache_write: 0 });
+const tokenKeys = ['inputTokens', 'cachedInputTokens', 'cacheWriteInputTokens', 'outputTokens'];
+const zeroTokens = () => Object.fromEntries(tokenKeys.map((key) => [key, 0]));
+const readTokens = (value = {}) => Object.fromEntries(tokenKeys.map((key) => [key, value?.[key] ?? 0]));
+const tokensZero = (its) => tokenKeys.every((key) => its[key] === 0);
+const tokensSame = (one, other) => tokenKeys.every((key) => one[key] === other[key]);
+const tokensCover = (one, other) => tokenKeys.every((key) => one[key] >= other[key]);
+const tokensSince = (one, other) => Object.fromEntries(tokenKeys.map((key) => [key, Math.max(0, one[key] - other[key])]));
+const tokens = ({ inputTokens = 0, cachedInputTokens = 0, cacheWriteInputTokens = 0, outputTokens = 0 } = {}) => ({
+  input: Math.max(0, inputTokens - cachedInputTokens - cacheWriteInputTokens),
+  output: outputTokens,
+  cache_read: cachedInputTokens,
+  cache_write: cacheWriteInputTokens,
+});
+const readSnapshot = (usage = {}) => {
+  const total = readTokens(usage.total);
+  const last = readTokens(usage.last);
+  const totalTokens = usage.total?.totalTokens ?? 0;
+  const lastTokens = usage.last?.totalTokens ?? 0;
+  const window = Number.isFinite(usage.modelContextWindow) ? usage.modelContextWindow : undefined;
+  const fullMarker = tokensZero(total) && window !== undefined && window > 0 && totalTokens === window;
+  return { total, last, totalTokens, lastTokens, window, fullMarker };
+};
+
+class CumulativeCounter {
+  #total = null;
+
+  observe(total, last, fullWindowReset) {
+    if (fullWindowReset) {
+      this.#total = zeroTokens();
+      return zeroTokens();
+    }
+    if (tokensZero(total)) return zeroTokens();
+    if (!this.#total) {
+      const before = tokensSince(total, last);
+      this.#total = total;
+      return tokensSince(total, before);
+    }
+    if (tokensSame(this.#total, total)) return zeroTokens();
+    if (!tokensCover(total, this.#total)) {
+      this.#total = total;
+      return { ...last };
+    }
+    const delta = tokensSince(total, this.#total);
+    this.#total = total;
+    return delta;
+  }
+}
 
 const stepOf = (item, isOver) => {
   const status = ['failed', 'declined'].includes(item.status) ? 'failed' : isOver ? 'done' : 'running';
@@ -184,6 +230,16 @@ class Session {
   #held = null;
   #limits = new Map();
   #since = 0;
+  #model = null;
+  #reroutedModel = null;
+  #counters = new Map();
+  #helperTurns = new Map();
+  #finishedTurns = new Set();
+  #context = null;
+  #fullWindow = false;
+  #fullWindowLast = null;
+  #compaction = null;
+  #freshCompaction = false;
   #hook = join(tmpdir(), `meh-${randomUUID().slice(0, 8)}.sock`);
 
   async start(at) {
@@ -206,8 +262,10 @@ class Session {
     };
     const asked = { cwd: at.folder, model: at.choice.model, approvalPolicy: 'never', sandbox: 'danger-full-access', config };
     const started = at.session ? peer.ask('thread/resume', { ...asked, threadId: at.session }) : peer.ask('thread/start', asked);
-    const { thread } = await started.catch((error) => refuse(error.message.startsWith('no rollout found') ? GONE : REFUSED, error.message));
+    const reply = await started.catch((error) => refuse(error.message.startsWith('no rollout found') ? GONE : REFUSED, error.message));
+    const { thread } = reply;
     this.#thread = thread.id;
+    this.#model = reply.model ?? at.choice?.model ?? null;
     this.#rests();
     return { session: thread.id, can: { steer: true, says_when_blocked: true }, ...(at.pays ? { who: await whoPays(peer) } : {}) };
   }
@@ -218,6 +276,7 @@ class Session {
 
   async say({ message, content, choice }) {
     const { model, effort } = choice;
+    this.#model = model ?? this.#model;
     const { turn } = await this.#gives(message, 'turn/start', { input: input(content), model, effort });
     this.#turn ??= turn.id;
   }
@@ -273,33 +332,183 @@ class Session {
 
   #hears(method, params) {
     if (method === 'account/rateLimits/updated') return this.#left(params.rateLimits);
-    if (params?.threadId !== this.#thread) return;
+    const thread = params?.threadId;
+    if (thread && thread !== this.#thread) return this.#hearsHelper(thread, method, params);
+    if (thread !== this.#thread) return;
     const { item } = params;
     const does = {
       'turn/started': () => {
         [this.#turn, this.#inTurn, this.#since] = [params.turn.id, true, Date.now()];
+        if (params.turn.id) this.#finishedTurns.delete(params.turn.id);
+        this.#reroutedModel = null;
         meh.peer.say('turn_began');
       },
       'item/started': () => {
         if (item.type === 'userMessage' && item.clientId === this.#given) this.#heard();
         if (item.type === 'reasoning') meh.peer.say('thinks');
+        if (item.type === 'contextCompaction') {
+          this.#compaction = item.id ?? '';
+          this.#freshCompaction = false;
+        }
         this.#steps(item, false);
       },
       'item/agentMessage/delta': () => meh.peer.say('writes', { reply: params.itemId, append: params.delta }),
       'item/completed': () => {
         if (item.type === 'agentMessage' && item.text) meh.peer.say('wrote', { reply: item.id, text: item.text });
-        if (item.type === 'contextCompaction') meh.peer.say('compacted');
+        if (item.type === 'contextCompaction') {
+          meh.peer.say('compacted');
+          if (this.#freshCompaction && this.#context) this.#sayContext();
+          this.#compaction = null;
+          this.#freshCompaction = false;
+        }
         this.#steps(item, true);
       },
       'thread/tokenUsage/updated': () => {
-        const [began_ms, ended_ms] = [this.#since, Date.now()];
-        this.#since = ended_ms;
-        if (this.#inTurn) meh.peer.say('used', { usage: tokens(params.tokenUsage.last), began_ms, ended_ms });
+        const turnId = params.turnId;
+        if (turnId) {
+          if (this.#turn) {
+            if (turnId !== this.#turn) return;
+          } else if (this.#finishedTurns.has(turnId)) return;
+        }
+        this.#mainTokenUsage(params.tokenUsage);
+      },
+      'thread/settings/updated': () => {
+        const model = params.model ?? params.settings?.model ?? params.threadSettings?.model ?? params.thread?.model;
+        if (model) this.#model = model;
+      },
+      'model/rerouted': () => {
+        if (params.toModel) this.#reroutedModel = params.toModel;
+        meh.peer.say('blocked', {
+          ...(params.reason === 'highRiskCyberActivity' ? { category: 'cyber' } : params.reason ? { category: params.reason } : {}),
+          ...(params.fromModel ? { model: params.fromModel } : {}),
+          ...(params.toModel ? { went_on_with: params.toModel } : {}),
+        });
       },
       error: () => params.willRetry && meh.peer.say('retries', { why: params.error.message }),
       'turn/completed': () => this.#over(params.turn),
     };
     does[method]?.();
+  }
+
+  #effectiveModel() {
+    return this.#reroutedModel ?? this.#model;
+  }
+
+  #counterFor(thread) {
+    let counter = this.#counters.get(thread);
+    if (!counter) {
+      counter = new CumulativeCounter();
+      this.#counters.set(thread, counter);
+    }
+    return counter;
+  }
+
+  #sayContext() {
+    if (!this.#context) return;
+    const model = this.#effectiveModel();
+    meh.peer.say('context_used', {
+      tokens: this.#context.tokens,
+      ...(this.#context.window !== undefined ? { window: this.#context.window } : {}),
+      ...(model ? { model } : {}),
+    });
+  }
+
+  #observeContext(snapshot) {
+    const oldTokens = this.#context?.tokens;
+    let next = null;
+    if (snapshot.fullMarker) {
+      if (!this.#fullWindow) {
+        this.#fullWindow = true;
+        this.#fullWindowLast = snapshot.lastTokens > 0 ? snapshot.lastTokens : null;
+        next = snapshot.totalTokens;
+      } else if (snapshot.lastTokens === 0) {
+        if (!this.#context) next = snapshot.totalTokens;
+      } else if (this.#fullWindowLast === snapshot.lastTokens) {
+        next = snapshot.totalTokens;
+      } else {
+        this.#fullWindowLast = snapshot.lastTokens;
+        next = snapshot.lastTokens;
+      }
+    } else {
+      this.#fullWindow = false;
+      this.#fullWindowLast = null;
+      if (snapshot.lastTokens > 0) next = snapshot.lastTokens;
+    }
+    if (next === null) return;
+    const changed = oldTokens !== next;
+    this.#context = { tokens: next, window: snapshot.window, model: this.#effectiveModel() };
+    if (this.#compaction !== null) {
+      if (changed) this.#freshCompaction = true;
+    } else if (changed && oldTokens != null) this.#freshCompaction = true;
+  }
+
+  #mainTokenUsage(usage) {
+    if (!usage) return;
+    const snapshot = readSnapshot(usage);
+    const counter = this.#counterFor(this.#thread);
+    const delta = counter.observe(snapshot.total, snapshot.last, snapshot.fullMarker);
+    this.#observeContext(snapshot);
+    const model = this.#effectiveModel();
+    if (this.#inTurn && !tokensZero(delta)) {
+      const began_ms = this.#since;
+      const ended_ms = Date.now();
+      this.#since = ended_ms;
+      meh.peer.say('used', {
+        ...(model ? { model } : {}),
+        usage: tokens(delta),
+        began_ms,
+        ended_ms,
+      });
+    }
+    this.#sayContext();
+  }
+
+  #hearsHelper(helper, method, params) {
+    if (method === 'thread/closed') {
+      this.#counters.delete(helper);
+      this.#helperTurns.delete(helper);
+      return;
+    }
+    if (method === 'turn/started') {
+      const known = this.#helperTurns.get(helper) ?? { finished: new Set() };
+      const id = params.turn?.id;
+      if (id) known.finished.delete(id);
+      this.#helperTurns.set(helper, {
+        ...known,
+        id,
+        root: params.turn?.rootTurnId,
+        since: Date.now(),
+        active: true,
+      });
+      return;
+    }
+    if (method === 'turn/completed') {
+      const state = this.#helperTurns.get(helper);
+      if (state) {
+        const id = params.turn?.id ?? state.id;
+        if (id) state.finished.add(id);
+        state.id = null;
+        state.active = false;
+      }
+      return;
+    }
+    if (method !== 'thread/tokenUsage/updated' || !params.tokenUsage) return;
+    const active = this.#helperTurns.get(helper);
+    const turnId = params.turnId;
+    if (turnId) {
+      if (active?.finished?.has(turnId)) return;
+      if (active?.active && active.id && active.id !== turnId) return;
+    }
+    const snapshot = readSnapshot(params.tokenUsage);
+    const counter = this.#counterFor(helper);
+    const delta = counter.observe(snapshot.total, snapshot.last, snapshot.fullMarker);
+    if (tokensZero(delta)) return;
+    const belongs = this.#inTurn && (!active?.root || active.root === this.#turn);
+    if (!belongs) return;
+    const ended_ms = Date.now();
+    const began_ms = active?.active ? active.since : ended_ms;
+    if (active?.active) active.since = ended_ms;
+    meh.peer.say('used', { usage: tokens(delta), began_ms, ended_ms, helper });
   }
 
   #left(its) {
@@ -317,9 +526,13 @@ class Session {
     if (step) meh.peer.say('step', step);
   }
 
-  #over({ status, error }) {
+  #over(turn) {
+    const { status, error } = turn;
+    const turnId = turn.id ?? this.#turn;
+    if (turnId) this.#finishedTurns.add(turnId);
     for (const message of [this.#given, this.#held?.message].filter(Boolean)) meh.peer.say('dropped', { message });
     [this.#turn, this.#inTurn, this.#given, this.#held] = [null, false, null, null];
+    this.#reroutedModel = null;
     const why = error?.codexErrorInfo;
     const isOut = this.#at.pays && why === 'usageLimitExceeded';
     if (isOut) meh.peer.say('paused', pauseFor([...this.#limits.values()].flat()));
