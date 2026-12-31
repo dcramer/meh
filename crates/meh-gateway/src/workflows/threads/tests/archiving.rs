@@ -1144,3 +1144,82 @@ async fn adopt_keeps_owner_detach_keeps_owner_and_non_root_delete_rehomes_to_roo
         "deleting a non-root thread must re-home its artifacts to the surviving root"
     );
 }
+
+#[tokio::test]
+async fn an_artifact_stays_with_the_thread_above_once_its_adopted_owner_is_deleted() {
+    use crate::components::artifacts::{create_for_worker, edit_for_worker, read_for_worker};
+    use meh_link::{
+        api::{
+            artifacts::{CreateArtifactRequest, EditArtifactRequest, WorkerReadArtifactRequest},
+            threads::DeleteThread,
+        },
+        pairing::Bytes,
+    };
+    use meh_proto::artifact::{ArtifactKind, INDEX_HTML};
+    use std::collections::BTreeMap;
+
+    let mut home = Home::new();
+    home.lists();
+    let top = home.start.id;
+    home.says(&home.near, child(), home.its());
+    let art_worker = crate::test_harness::artifact_worker::ArtifactWorkerHandle::spawn_for_device(
+        home.gateway.clone(),
+        home.near.id,
+    );
+    home.near.link = art_worker.link;
+    let near = home.near.id;
+    let files =
+        |html: &str| BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(html.as_bytes().to_vec()))]);
+    let create = CreateArtifactRequest {
+        thread: child(),
+        kind: ArtifactKind::Widget,
+        legacy_scope: None,
+        name: "Board".into(),
+        icon: None,
+        files: files("<h1>v1</h1>"),
+        initial_state: None,
+        idempotency_key: None,
+    };
+    let created = create_for_worker(&home.gateway, near, &create, |_| Ok(())).await;
+    let artifact = created.unwrap().summary.id;
+    assert_eq!(home.gateway.index().artifacts[&artifact].owner, child());
+
+    home.says(&home.near, child(), home.below());
+    let delete = DeleteThread { thread: child() };
+    super::super::deleting::delete_thread(home.gateway.clone(), home.someone(), delete)
+        .await
+        .unwrap();
+    assert_eq!(home.gateway.index().artifacts[&artifact].owner, top);
+
+    let edit = EditArtifactRequest {
+        thread: top,
+        artifact,
+        expected_version: 1,
+        expected_state_rev: None,
+        file: None,
+        edits: vec![],
+        put_files: files("<h1>v2</h1>"),
+        delete_files: vec![],
+        replace_files: false,
+        from_folder: false,
+        note: None,
+        next_state_schema_version: None,
+        state_ops: vec![],
+        save_checkpoint: false,
+    };
+    let edited = edit_for_worker(&home.gateway, near, &edit, |_| Ok(())).await;
+    assert_eq!(edited.unwrap().summary.owner, top);
+    let indexed = home.gateway.index().artifacts[&artifact].clone();
+    assert_eq!((indexed.owner, indexed.latest_version), (top, 2));
+
+    let read = WorkerReadArtifactRequest {
+        thread: top,
+        artifact,
+        version: None,
+        include_files: vec![],
+        include_state: false,
+        include_diagnostics: false,
+    };
+    let read = read_for_worker(&home.gateway, near, &read, |_| Ok(())).await;
+    assert_eq!(read.unwrap().summary.owner, top);
+}

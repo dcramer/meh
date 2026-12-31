@@ -11,6 +11,7 @@ pub use store::{
     finish_deletion, fit, forget_devices, heard, load_extension_note, load_routing_meta,
     load_summary, load_summary_with_device, rehome_for_thread, replace_device, report_diagnostic,
     save_extension_note, update_existing_index, validate_move_target_for_delete,
+    with_indexed_owner,
 };
 
 use crate::{
@@ -407,11 +408,16 @@ async fn read_http(
     )
     .await?;
     let target_version = data.version.version;
-    let diagnostics = gateway.with(|core| {
-        core.view()
-            .read(|db| Ok(store::load_diagnostics(db, asked.artifact, target_version)))?
+    let (indexed, diagnostics) = gateway.with(|core| {
+        core.view().read(|db| {
+            let indexed = store::load_summary(db, asked.artifact);
+            Ok(indexed.and_then(|indexed| {
+                let found = store::load_diagnostics(db, asked.artifact, target_version)?;
+                Ok((indexed, found))
+            }))
+        })?
     })?;
-    let mut summary = data.summary;
+    let mut summary = store::with_indexed_owner(&indexed, data.summary);
     summary.has_errors = !diagnostics.is_empty() && target_version == summary.latest_version;
     Ok(ReadArtifactReply {
         summary,
@@ -717,16 +723,16 @@ async fn subscribe_and_fetch_snapshot(
     )
     .await?;
 
-    let diagnostics = gateway.with(|core| {
+    let (indexed, diagnostics) = gateway.with(|core| {
         core.view().read(|db| {
-            Ok(store::load_diagnostics(
-                db,
-                artifact,
-                data.summary.latest_version,
-            ))
+            let indexed = store::load_summary(db, artifact);
+            Ok(indexed.and_then(|indexed| {
+                let found = store::load_diagnostics(db, artifact, data.summary.latest_version)?;
+                Ok((indexed, found))
+            }))
         })?
     })?;
-    let mut summary = data.summary;
+    let mut summary = store::with_indexed_owner(&indexed, data.summary);
     summary.has_errors = !diagnostics.is_empty();
     let cursor = SnapshotCursor {
         owner_device,
@@ -1286,20 +1292,19 @@ pub async fn read_for_worker(
             files.insert(clean, raw.clone());
         }
     }
-    let diagnostics = if req.include_diagnostics {
-        gateway.with(|core| {
-            core.view().read(|db| {
-                Ok(store::load_diagnostics(
-                    db,
-                    req.artifact,
-                    data.version.version,
-                ))
-            })?
+    let (indexed, diagnostics) = gateway.with(|core| {
+        core.view().read(|db| {
+            let indexed = store::load_summary(db, req.artifact);
+            Ok(indexed.and_then(|indexed| {
+                let found = match req.include_diagnostics {
+                    true => store::load_diagnostics(db, req.artifact, data.version.version)?,
+                    false => vec![],
+                };
+                Ok((indexed, found))
+            }))
         })?
-    } else {
-        vec![]
-    };
-    let mut summary = data.summary;
+    })?;
+    let mut summary = store::with_indexed_owner(&indexed, data.summary);
     summary.has_errors = !diagnostics.is_empty() && data.version.version == summary.latest_version;
     Ok(WorkerReadArtifactReply {
         summary,

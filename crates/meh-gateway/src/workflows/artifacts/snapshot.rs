@@ -205,9 +205,14 @@ pub async fn load_pinned_snapshot(
         files.insert(path.clone(), raw.0.clone());
     }
 
-    let saved = gateway.with(|core| {
-        core.view()
-            .read(|db| Ok(artifacts::load_extension_note(db, artifact, extension_id)))?
+    let (summary, saved) = gateway.with(|core| {
+        core.view().read(|db| {
+            let indexed = artifacts::load_summary(db, artifact);
+            Ok(indexed.and_then(|indexed| {
+                let saved = artifacts::load_extension_note(db, artifact, extension_id)?;
+                Ok((artifacts::with_indexed_owner(&indexed, data.summary), saved))
+            }))
+        })?
     })?;
 
     let state_bytes = data
@@ -218,16 +223,16 @@ pub async fn load_pinned_snapshot(
 
     let manifest_hash = compute_manifest_hash(&data.version.files);
     let identity = SnapshotIdentity {
-        artifact_id: data.summary.id,
-        ownership_generation: data.summary.ownership_generation,
+        artifact_id: summary.id,
+        ownership_generation: summary.ownership_generation,
         version: data.version.version,
         manifest_hash,
-        state_rev: include_state.then_some(data.summary.state_rev),
+        state_rev: include_state.then_some(summary.state_rev),
     };
 
     Ok(PinnedArtifactSnapshot {
         identity,
-        summary: data.summary,
+        summary,
         version: data.version,
         files,
         state: data.state,

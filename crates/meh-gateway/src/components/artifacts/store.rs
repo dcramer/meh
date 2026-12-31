@@ -444,6 +444,17 @@ fn is_stale_update(current: &ArtifactSummary, incoming: &ArtifactSummary) -> boo
     incoming.updated_at_ms < current.updated_at_ms
 }
 
+pub fn with_indexed_owner(current: &ArtifactSummary, reported: ArtifactSummary) -> ArtifactSummary {
+    if reported.ownership_generation > current.ownership_generation {
+        return reported;
+    }
+    ArtifactSummary {
+        owner: current.owner,
+        is_sandboxed: current.is_sandboxed || reported.is_sandboxed,
+        ..reported
+    }
+}
+
 pub fn insert_new_index(
     step: &mut Step,
     summary: &ArtifactSummary,
@@ -461,11 +472,15 @@ pub fn insert_new_index(
     if !owner_alive {
         return Ok(None);
     }
-    if let Ok((current, existing_device)) = load_summary_with_device(step.tx(), summary.id)
-        && (existing_device != owner_device || is_stale_update(&current, summary))
-    {
-        return Ok(Some(current));
-    }
+    let summary = match load_summary_with_device(step.tx(), summary.id) {
+        Ok((current, existing_device))
+            if existing_device != owner_device || is_stale_update(&current, summary) =>
+        {
+            return Ok(Some(current));
+        }
+        Ok((current, _)) => with_indexed_owner(&current, summary.clone()),
+        Err(_) => summary.clone(),
+    };
     let saved = write_index_row(step, summary, owner_device, created_by, last_editor_thread)?;
     Ok(Some(saved))
 }
@@ -485,13 +500,14 @@ pub fn update_existing_index(
     if existing_device != owner_device || is_stale_update(&current, summary) {
         return Ok(None);
     }
+    let summary = with_indexed_owner(&current, summary.clone());
     let saved = write_index_row(step, summary, owner_device, None, last_editor_thread)?;
     Ok(Some(saved))
 }
 
 fn write_index_row(
     step: &mut Step,
-    summary: &ArtifactSummary,
+    summary: ArtifactSummary,
     owner_device: DeviceId,
     created_by: Option<ThreadId>,
     last_editor_thread: Option<ThreadId>,
@@ -503,7 +519,7 @@ fn write_index_row(
     let normalized = ArtifactSummary {
         owner_device: Some(owner_device),
         has_errors,
-        ..summary.clone()
+        ..summary
     };
     step.tx()
         .execute(
