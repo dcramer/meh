@@ -17,6 +17,7 @@ use crate::{
         self, CommitStatsCursor, CommitStatsResult, Folder, Habitat, HabitatLocation, Host,
         NewSandbox, NewWorktree, Repo, RepoLookup, Worktree, sandbox::Sandbox,
     },
+    local_device::SessionPlace,
     log_error, now_ms, repository,
     runner::{Attached, RunId, Runtime, ScriptKind},
     store::{
@@ -2066,8 +2067,29 @@ impl Worker {
     }
 
     pub async fn forget_sessions(&self, profile: ProfileId, left: &[Left]) -> Result<Vec<Left>> {
+        self.forget_sessions_at(profile, None, left).await
+    }
+
+    pub async fn forget_sessions_at(
+        &self,
+        profile: ProfileId,
+        place: Option<SessionPlace>,
+        left: &[Left],
+    ) -> Result<Vec<Left>> {
         let sessions: Vec<_> = left.iter().map(|its| its.session.clone()).collect();
-        let gone = self.shared.catalog.forget(profile, &sessions).await;
+        let gone = self
+            .shared
+            .catalog
+            .forget_at(profile, place.as_ref(), &sessions)
+            .await;
+        self.mark_sessions_forgotten(left, gone).await
+    }
+
+    async fn mark_sessions_forgotten(
+        &self,
+        left: &[Left],
+        gone: std::result::Result<Vec<String>, String>,
+    ) -> Result<Vec<Left>> {
         let gone = gone.map_err(WorkerError::Agent)?;
         let gone = left.iter().filter(|its| gone.contains(&its.session));
         let gone: Vec<_> = gone.cloned().collect();
