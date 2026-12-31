@@ -44,9 +44,9 @@ your change too. We hold it to what we hold ours to:
 The description answers what [the template](.github/pull_request_template.md) asks. GitHub's website puts it there. With
 `gh pr create`, write the answers to a file outside the repository and pass it with `--body-file`.
 
-**Then we review it ourselves,** as [garden-github](.agents/skills/garden-github/pull-requests.md) says. We merge it, say what's
-missing, or land the change another way and name you as co-author. If a change doesn't fit how meh is designed, or adds more to
-maintain than it's worth, we'll say why and close it. What you send is under the [license](LICENSE) of the rest.
+**Then we review it ourselves,** as [garden-github](.agents/skills/garden-github/pull-requests.md) says. We merge it, or finish it
+ourselves and name you as co-author. If a change doesn't fit how meh is designed, or adds more to maintain than it's worth, we'll
+say why and close it. What you send is under the [license](LICENSE) of the rest.
 
 ## How we work
 

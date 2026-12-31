@@ -118,6 +118,6 @@ Don't fix what you find on the way or file issues for it. Say it in the report.
 
 ## Report
 
-Pull requests first: what became of each, and which wait for their author. Then users' issues: what's left in each, and who still
+Pull requests first: what became of each. Then users' issues: what's left in each, and who still
 waits for an answer. Then, short: how many you read and labelled, what you closed and why, and the ones you nearly closed,
 with what was missing.

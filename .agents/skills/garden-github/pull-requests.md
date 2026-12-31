@@ -15,7 +15,6 @@ Then read what was already said, also about single lines: `gh api --paginate 're
 | --- | --- |
 | **It's a feature nobody agreed to,** and not a small one that fits, by `CONTRIBUTING.md` | Close it. Name the issue that has what they need, or ask them to open one |
 | **The bug is gone** from `origin/main`, or never was one | Close it, with the same proof as for an issue |
-| **We asked for something,** and they neither answered nor pushed | Nothing for a month. Then close it, and say that a comment is enough for us to open it again |
 | **It's a draft** | Nothing, unless it's a feature |
 
 If its issue says that someone may build it, it's agreed. When you can't tell a fix from a feature, ask the person. A pull request
@@ -54,9 +53,10 @@ Then decide yourself. Its verdict is advice:
 | | When |
 | --- | --- |
 | **Merge it** | It would land as it is, had we written it |
-| **Ask for changes** | What's missing is small, and theirs to do. Say all of it at once |
-| **Fix it ourselves** | They found a real bug, but the fix belongs elsewhere or is much smaller. Land ours with a `Co-Authored-By:` line for them, and close theirs with the commit |
-| **Close it** | It's a feature, or nothing's wrong |
+| **Fix it ourselves** | What it's for is right, and anything about the patch isn't, however small |
+| **Close it** | It's a feature nobody agreed to, or nothing's wrong |
+
+**Never ask the author for changes.** What's missing, we do. A question about what they saw is fine.
 
 ## 4. Ask, one at a time
 
@@ -71,7 +71,10 @@ decide, the next reviewers can work.
   package, or changes what agents read or what runs by itself. Merge it as one commit with a message of ours, which also closes
   every issue in `closingIssuesReferences`:
   `gh pr merge 12 --squash --match-head-commit <commit> --subject … --body …`
-- **To fix it ourselves,** start a thread with the review, and have the fix reviewed like any other change of ours.
+- **To fix it ourselves,** start from the findings, and hold it to what any change of ours is held to. Then close theirs with a
+  thank-you, the commit, and what we did differently and why.
+- **The author is always credited,** however little of the patch is left. Take the name and address from their commit
+  (`git log -1 --format='%an <%ae>' <commit>`) for a `Co-Authored-By:` line. Merging keeps them as the author.
 - **What you post** follows "What you write on GitHub" in [SKILL.md](SKILL.md).
 
 If a reviewer or the person had to tell you something this routine should have, add it here, and take out what didn't help.
