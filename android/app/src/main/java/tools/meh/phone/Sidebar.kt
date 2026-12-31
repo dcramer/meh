@@ -740,12 +740,13 @@ private fun ThreadRow(
     val detail = row.str("detail")
     val pr = row.obj("pr")
     var menu by remember { mutableStateOf(false) }
+    val openMenu = { menu = true }
 
     Box(Modifier.padding(top = Size.betweenThreads)) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = height.grown)
                 .pick(active, look, Rounded.control)
-                .press(longPress = { menu = true }, action = choose)
+                .press(longPress = openMenu.takeIf { hasThreadMenu(gateway, acts, row.str("thread")) }, action = choose)
                 .clearAndSetSemantics { contentDescription = row.str("aloud") }
                 .padding(horizontal = Edge.icon)
                 .padding(vertical = if (isTwoLine) 9.dp else 0.dp),

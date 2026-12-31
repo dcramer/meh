@@ -69,12 +69,19 @@ class Acts(private val gateway: Gateway) {
     }
 }
 
+private fun pullsOf(info: JSONObject) = info.obj("pr")?.rows("each").orEmpty()
+
+fun hasThreadMenu(gateway: Gateway, acts: Acts, thread: String): Boolean {
+    val info = gateway.info(thread) ?: return false
+    return pullsOf(info).size > 1 || acts.on(thread, info).isNotEmpty()
+}
+
 @Composable
 fun ThreadMenu(gateway: Gateway, acts: Acts, thread: String, expanded: Boolean, dismiss: () -> Unit) {
     val info = gateway.info(thread) ?: return
     Menu(expanded, dismiss, 220.dp) {
         val pr = info.obj("pr")
-        val pulls = pr?.rows("each").orEmpty()
+        val pulls = pullsOf(info)
         var showsPulls by remember(thread, expanded) { mutableStateOf(false) }
         if (pr != null && pulls.size > 1) {
             if (!showsPulls) {
