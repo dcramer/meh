@@ -43,6 +43,7 @@ pub struct SignIns {
     in_browser: Option<ToolOwner>,
     agent: Option<AgentSignIn>,
     provider: Option<ActiveProviderSignIn>,
+    provider_attempts: u64,
 }
 
 impl SignIns {

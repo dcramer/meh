@@ -219,6 +219,22 @@ fn full_newest_if_gone(view: &View, id: &str, kept: &mut InstalledExtension) -> 
     full_package(view, &kept.mark)
 }
 
+fn with_full_oauth_package(view: &View, kept: &InstalledExtension) -> Option<InstalledExtension> {
+    kept.provider().filter(|its| its.has_oauth())?;
+    let full = full_package(view, &kept.mark)?;
+    Some(kept.clone().with_files_of(&full))
+}
+
+fn without_provider_oauth(view: &View, kept: &InstalledExtension) -> Option<InstalledExtension> {
+    let full = with_full_oauth_package(view, kept);
+    full.as_ref().unwrap_or(kept).without_provider_oauth()
+}
+
+fn package_without_provider_oauth(view: &View, kept: &InstalledExtension) -> Option<Package> {
+    with_full_oauth_package(view, kept)?.package_without_provider_oauth()
+}
+
+#[cfg(test)]
 fn as_a_device_knows_it(kept: &InstalledExtension, knows: u32) -> Option<InstalledExtension> {
     match kept.is_known_to(knows) {
         true => kept.without_provider_oauth(),
@@ -228,12 +244,14 @@ fn as_a_device_knows_it(kept: &InstalledExtension, knows: u32) -> Option<Install
 
 pub fn mark_on_a_device(view: &View, id: &str, knows: u32) -> Option<String> {
     let kept = view.index().state.extensions.get(id)?.clone();
-    let package = match kept.is_known_to(knows) {
-        true => package(view, id)?,
-        false => full_package(view, &kept.mark)?,
+    let known = match kept.is_known_to(knows) {
+        true => without_provider_oauth(view, &kept.with_files_of(&package(view, id)?)),
+        false => {
+            let full = full_package(view, &kept.mark)?;
+            kept.with_files_of(&full).as_known_to(knows)
+        }
     };
-    let kept = kept.with_files_of(&package);
-    as_a_device_knows_it(&kept, knows).map(|its| its.mark)
+    known.map(|its| its.mark)
 }
 
 pub fn without_newer_for(view: &View, state: &mut shared::State, knows: u32) {
@@ -241,7 +259,7 @@ pub fn without_newer_for(view: &View, state: &mut shared::State, knows: u32) {
     state.extensions.retain(|id, kept| {
         let is_for_agents = kept.is_an_agent() || kept.provider().is_some();
         let projected = match kept.is_known_to(knows) {
-            true => kept.without_provider_oauth(),
+            true => without_provider_oauth(view, kept),
             false => full_package(view, &kept.mark)
                 .map(|full| kept.clone().with_files_of(&full))
                 .and_then(|full| full.as_known_to(knows))

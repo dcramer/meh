@@ -32,7 +32,7 @@ use meh_proto::{
 };
 
 const BROWSER_EXPIRES_MS: u64 = 10 * 60 * 1000;
-const TERMINAL_TTL_MS: u64 = 30 * 1000;
+const TERMINAL_TTL_MS: u64 = 10 * 60 * 1000;
 
 #[derive(Clone, Debug)]
 pub(super) struct ActiveRun {
@@ -196,11 +196,15 @@ pub async fn start(
         let state = &mut view.mine_mut::<Agents>().provider_oauth;
         let run = now.max(state.next_run.saturating_add(1)).max(1);
         state.next_run = run;
+        let shown_url = match &flow {
+            Flow::DeviceCode(_) => url.clone(),
+            Flow::Browser(_) => String::new(),
+        };
         let shown = ProviderSignIn {
             run,
             provider: asked.provider.clone(),
             key: asked.key,
-            url: url.clone(),
+            url: shown_url,
             code: code.clone(),
             expires_at_ms,
             is: ProviderSignInIs::Waiting,
@@ -461,7 +465,14 @@ async fn goes_on_with_flow(gateway: Gateway, which: String) -> Did {
         (Flow::Browser(_), None) if is_answered => fails(
             &gateway,
             run,
-            "That sign-in was interrupted. Start again.".into(),
+            match &active.oauth.grant {
+                OAuthGrant::Session { .. } => "That sign-in was interrupted. Start again.".into(),
+                OAuthGrant::ApiKey { .. } => format!(
+                    "That sign-in was interrupted. {} may have made a key that meh doesn't use. \
+                     Start again.",
+                    active.provider_name
+                ),
+            },
         ),
         (Flow::Browser(_), None) => Ok(Next::At(active.expires_at_ms)),
     }

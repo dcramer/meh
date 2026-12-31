@@ -21,7 +21,7 @@ use meh_link::api::{
     },
 };
 use meh_proto::{
-    extension::API,
+    extension::{API, Package},
     id::{DeviceId, KeyId, ProfileId},
 };
 use meh_testing::{soon, until};
@@ -773,4 +773,55 @@ async fn a_sign_in_cut_off_before_its_saved_gives_its_session_back() {
     )
     .await;
     assert!(gateway.index().state.keys.is_empty());
+}
+
+#[tokio::test]
+async fn only_who_starts_it_gets_the_page_and_a_worked_one_can_be_asked_about_later() {
+    let profile = ProfileId::made_at(10);
+    let office = Office::new().await;
+    let gateway = &office.bench.gateway;
+    let started = office.starts(RADIUS, profile, None).await;
+    let shown = || gateway.index().provider_sign_ins[&started.run.to_string()].clone();
+    assert!(started.url.contains("state="));
+    assert_eq!(shown().url, "", "everyone who may read sees this one");
+
+    let back = office.sites.approves(&started.url);
+    office.comes_back(RADIUS, started.run, &back).await.unwrap();
+    let is_over = |is: &ProviderSignInIs| is.is_over();
+    let is = until(async || shown().is, is_over).await;
+    assert!(matches!(is, ProviderSignInIs::Done { .. }), "{is:?}");
+    let again = office.comes_back(RADIUS, started.run, &back).await;
+    again.expect("a client that didn't hear it asks again");
+}
+
+#[tokio::test]
+async fn a_worker_fetches_a_large_one_without_its_sign_in() {
+    let office = Office::new().await;
+    let gateway = &office.bench.gateway;
+    let mut large = meh_bundle::package("pi");
+    let padding = "/".repeat(Package::LARGEST_SENT_WHOLE);
+    large.files.insert("padding.mjs".to_owned(), padding.into());
+    assert!(!large.can_be_sent_whole());
+    gateway.keeps(RADIUS, large.clone());
+    let mut worker = Worker::joins(gateway, 2);
+    worker.comes_back_as(gateway, Links::OURS);
+    let got = soon(async {
+        loop {
+            let order = worker.orders.recv().await.unwrap();
+            if let GatewayRequest::State(order) = order.what {
+                break order.state.extensions[RADIUS].clone();
+            }
+        }
+    })
+    .await;
+    assert!(!got.package().unwrap().files.contains_key("padding.mjs"));
+    assert!(!got.manifest.contains("oauth"), "{}", got.manifest);
+    assert_ne!(got.mark, large.mark());
+    let sent = gateway.own_extension(&got.mark).await.unwrap();
+    let sent: Package = serde_json::from_slice(&sent).unwrap();
+    assert_eq!(sent.mark(), got.mark);
+    assert_eq!(
+        (&*sent.manifest, &sent.files),
+        (&*got.manifest, &large.files)
+    );
 }

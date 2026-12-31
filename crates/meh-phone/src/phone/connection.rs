@@ -376,6 +376,8 @@ impl Actor {
                         large.reconnected();
                     }
                     self.send_answered_early();
+                    let finishes = self.sign_ins.finishes_provider_again();
+                    self.finish_provider_sign_in(finishes);
                     if let Some(to) = self.sign_ins.waited() {
                         self.sign_in(to);
                     }

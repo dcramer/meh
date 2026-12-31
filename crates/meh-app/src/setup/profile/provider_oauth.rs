@@ -35,7 +35,6 @@ pub(super) struct ProviderOAuthFlow {
     code: Option<String>,
     stage: ProviderSignInIs,
     starting: bool,
-    opened_browser: bool,
     seen_in_index: bool,
     waiting: Option<Task<()>>,
 }
@@ -57,7 +56,6 @@ impl ProviderOAuthFlow {
             code: None,
             stage: ProviderSignInIs::Waiting,
             starting: false,
-            opened_browser: false,
             seen_in_index: false,
             waiting: None,
         }
@@ -69,7 +67,6 @@ impl ProviderOAuthFlow {
         self.code = None;
         self.stage = ProviderSignInIs::Waiting;
         self.starting = false;
-        self.opened_browser = false;
         self.seen_in_index = false;
         self.waiting = None;
     }
@@ -253,7 +250,6 @@ impl Shell {
                             flow.url = Some(started.url.clone());
                             flow.code = Some(started.code.clone());
                             flow.stage = ProviderSignInIs::Waiting;
-                            flow.opened_browser = true;
                             let server = server.filter(|_| started.comes_back_to_redirect());
                             flow.waiting = server.map(|server| {
                                 Self::waits_for_callback(link, server, &started.url, window, cx)
@@ -300,7 +296,7 @@ impl Shell {
     ) -> Task<()> {
         let page = page.to_owned();
         cx.spawn_in(window, async move |shell, cx| {
-            let back = link.run(async move { Ok(server.answer_to(&page).await) });
+            let back = link.run(async move { Ok(server.answer_or_refusal_to(&page).await) });
             if let Ok(Ok(back)) = back.while_its_wanted().await {
                 let _ = shell.update_in(cx, |shell, window, cx| {
                     shell.back_from_provider(back, window, cx);
@@ -382,13 +378,7 @@ impl Shell {
                 if let Some(adding) = self.adding()
                     && let Stage::ProviderOAuth(flow) = &mut adding.stage
                 {
-                    flow.url = Some(its.url.clone());
-                    flow.code = Some(its.code.clone());
                     flow.stage = ProviderSignInIs::Waiting;
-                    if !flow.opened_browser {
-                        flow.opened_browser = true;
-                        cx.open_url(&its.url);
-                    }
                 }
             }
             ProviderSignInIs::Checking => {

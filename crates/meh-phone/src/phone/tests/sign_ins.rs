@@ -1,5 +1,10 @@
 use super::*;
-use meh_link::api::{profiles::StartChatGptSignIn, provider_keys::FinishProviderSignIn};
+use meh_client::{actions::NotDone, client_state::Problem};
+use meh_link::api::{
+    ErrorCode,
+    profiles::StartChatGptSignIn,
+    provider_keys::{FinishProviderSignIn, ProviderSignIn, ProviderSignInIs},
+};
 use meh_proto::profile::Harness;
 
 #[test]
@@ -193,7 +198,7 @@ fn a_page_you_closed_opens_again_and_goes_with_its_gateway() {
 
 #[test]
 fn the_sheet_follows_provider_oauth_sign_in() {
-    use meh_link::api::provider_keys::{ProviderSignIn, ProviderSignInIs, ProviderSignInStarted};
+    use meh_link::api::provider_keys::ProviderSignInStarted;
     use meh_proto::id::KeyId;
 
     let mut bench = bench();
@@ -215,8 +220,8 @@ fn the_sheet_follows_provider_oauth_sign_in() {
     assert_eq!(initial[0]["stage"], "starting");
 
     bench.actor.finished(Done::ProviderSignInBegan(
+        1,
         "opencode-go".into(),
-        profile,
         Some(Ok(Arc::new(ProviderSignInStarted {
             run: 42,
             url: "https://opencode.ai/console/device?user_code=ABCD".into(),
@@ -265,8 +270,8 @@ fn a_gateway_restart_fails_an_open_provider_oauth_sign_in() {
     }));
     let _ = stages(&mut bench);
     bench.actor.finished(Done::ProviderSignInBegan(
+        1,
         "opencode-go".into(),
-        profile,
         Some(Ok(Arc::new(ProviderSignInStarted {
             run: 77,
             url: "https://opencode.ai/console/device?user_code=WXYZ".into(),
@@ -294,6 +299,15 @@ fn provider_stages(bench: &Bench) -> Vec<Value> {
         .collect()
 }
 
+fn not_done(why: &str, code: Option<ErrorCode>) -> NotDone {
+    NotDone {
+        problem: Box::new(Problem::once("Couldn't sign in", why)),
+        why: why.to_owned(),
+        code,
+        may_have_arrived: false,
+    }
+}
+
 fn next_done(bench: &mut Bench, is_it: impl Fn(&Done) -> bool) -> Done {
     let runtime = bench.actor.runtime.clone();
     loop {
@@ -315,10 +329,10 @@ fn starts_in_the_browser(bench: &mut Bench, run: u64) -> String {
     assert_eq!(provider_stages(bench)[0]["stage"], "starting");
     let is_open = |done: &Done| matches!(done, Done::ProviderCallbackServerOpened(..));
     let opened = next_done(bench, is_open);
-    let Done::ProviderCallbackServerOpened(_, Some(server)) = &opened else {
+    let Done::ProviderCallbackServerOpened(attempt, _, Some(server)) = &opened else {
         panic!("it listens");
     };
-    let redirect = server.redirect();
+    let (attempt, redirect) = (*attempt, server.redirect());
     bench.actor.finished(opened);
     let started = ProviderSignInStarted {
         run,
@@ -329,7 +343,7 @@ fn starts_in_the_browser(bench: &mut Bench, run: u64) -> String {
     let began = Some(Ok(Arc::new(started)));
     bench
         .actor
-        .finished(Done::ProviderSignInBegan("acme".into(), profile, began));
+        .finished(Done::ProviderSignInBegan(attempt, "acme".into(), began));
     let waiting = provider_stages(bench);
     assert_eq!(waiting[0]["stage"], "waiting");
     assert_eq!(waiting[0]["url"], AUTHORIZE);
@@ -371,12 +385,44 @@ fn a_provider_that_comes_back_to_the_phone_is_finished_without_the_sheet() {
     let is_it = |its: &FinishProviderSignIn| its.run == 42 && its.back.0 == back;
     assert!(bench.actor.board.is_doing(is_it));
 
-    let actor = &mut bench.actor;
-    let why = "that sign-in isn't open any more".to_owned();
-    let said = actor
-        .sign_ins
-        .couldnt_finish_provider(&mut actor.board, 42, why);
-    actor.tell_each(said);
+    let lost = || {
+        let why = not_done("the connection to the gateway was lost", None);
+        Done::ProviderFinished(42, Some(Err(why)))
+    };
+    let offline = Standing::Offline("nothing answered".into());
+    bench.actor.set_standing(offline);
+    provider_stages(&bench);
+    bench.actor.finished(lost());
+    assert_eq!(provider_stages(&bench), [Value::Null; 0], "it's still open");
+    bench
+        .actor
+        .board
+        .stops(|its: &FinishProviderSignIn| its.run == 42);
+    assert!(!bench.actor.board.is_doing(is_it));
+    let mut index = Index::default();
+    index.provider_sign_ins.insert(
+        "42".into(),
+        ProviderSignIn {
+            run: 42,
+            provider: "acme".into(),
+            key: None,
+            url: String::new(),
+            code: String::new(),
+            expires_at_ms: 999_999,
+            is: ProviderSignInIs::Waiting,
+        },
+    );
+    bench.actor.told(Told::News(News::All {
+        index: Box::new(index),
+    }));
+    assert!(bench.actor.board.is_doing(is_it), "it's sent once more");
+    let waiting = provider_stages(&bench);
+    assert!(waiting.iter().all(|said| said["url"] == AUTHORIZE));
+
+    let refused = not_done("that sign-in isn't open any more", Some(ErrorCode::Refused));
+    bench
+        .actor
+        .finished(Done::ProviderFinished(42, Some(Err(refused))));
     let failed = provider_stages(&bench);
     assert_eq!(failed[0]["stage"], "failed");
     assert_eq!(failed[0]["why"], "that sign-in isn't open any more");
@@ -403,4 +449,40 @@ fn a_provider_sign_in_you_leave_stops_listening() {
     let late = Done::ProviderCameBack(43, format!("{redirect}?code=a&state=b"));
     bench.actor.finished(late);
     assert_eq!(provider_stages(&bench), [Value::Null; 0]);
+}
+
+#[test]
+fn a_late_answer_to_one_you_left_keeps_the_next_one_listening() {
+    use meh_link::api::provider_keys::ProviderSignInStarted;
+
+    let mut bench = bench();
+    starts_in_the_browser(&mut bench, 44);
+    bench.ask(json!({"ask": "end_provider_sign_in"}));
+    bench.ask(json!({
+        "ask": "start_provider_sign_in", "provider": "acme", "profile": ProfileId::made_at(14),
+    }));
+    let is_open = |done: &Done| matches!(done, Done::ProviderCallbackServerOpened(..));
+    let opened = next_done(&mut bench, is_open);
+    let Done::ProviderCallbackServerOpened(attempt, _, Some(server)) = &opened else {
+        panic!("it listens");
+    };
+    let (attempt, redirect) = (*attempt, server.redirect());
+    bench.actor.finished(opened);
+    provider_stages(&bench);
+    let began = |attempt, run| {
+        let started = ProviderSignInStarted {
+            run,
+            url: AUTHORIZE.into(),
+            code: String::new(),
+            expires_at_ms: 999_999,
+        };
+        Done::ProviderSignInBegan(attempt, "acme".into(), Some(Ok(Arc::new(started))))
+    };
+    bench.actor.finished(began(attempt - 1, 45));
+    assert_eq!(provider_stages(&bench), [Value::Null; 0]);
+    bench.actor.finished(began(attempt, 46));
+    assert_eq!(provider_stages(&bench)[0]["run"], 46);
+    browser_goes_to(&bench, &format!("{redirect}?error=access_denied")).expect("it listens");
+    let is_back = |done: &Done| matches!(done, Done::ProviderCameBack(46, _));
+    next_done(&mut bench, is_back);
 }

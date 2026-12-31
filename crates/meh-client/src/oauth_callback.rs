@@ -45,9 +45,23 @@ impl OAuthCallbackServer {
 
     pub async fn answer_to(self, page: &str) -> io::Result<String> {
         let state = state_in(page);
+        self.first(|target: &str| state.is_none() || state_in(target) == state)
+            .await
+    }
+
+    pub async fn answer_or_refusal_to(self, page: &str) -> io::Result<String> {
+        let state = state_in(page);
+        let is_refusal = |target: &str| state_in(target).is_none() && is_an_error(target);
+        self.first(|target: &str| {
+            state.is_none() || state_in(target) == state || is_refusal(target)
+        })
+        .await
+    }
+
+    async fn first(self, is_it: impl Fn(&str) -> bool) -> io::Result<String> {
         loop {
             let (stream, _) = self.listener.accept().await?;
-            if let Ok(Ok(Some(target))) = timeout(TIMEOUT, answer(stream, state)).await {
+            if let Ok(Ok(Some(target))) = timeout(TIMEOUT, answer(stream, &is_it)).await {
                 return Ok(format!("{}{target}", self.address()));
             }
         }
@@ -59,7 +73,12 @@ fn state_in(address: &str) -> Option<&str> {
     asks.split('&').find_map(|it| it.strip_prefix("state="))
 }
 
-async fn answer(stream: TcpStream, state: Option<&str>) -> io::Result<Option<String>> {
+fn is_an_error(address: &str) -> bool {
+    let asks = address.split_once('?').map_or("", |(_, asks)| asks);
+    asks.split('&').any(|it| it.starts_with("error="))
+}
+
+async fn answer(stream: TcpStream, is_it: impl Fn(&str) -> bool) -> io::Result<Option<String>> {
     let (reader, writer) = stream.into_split();
     let mut reader = BufReader::new(reader.take(REQUEST_LINE_LIMIT));
     let mut line = String::new();
@@ -68,7 +87,7 @@ async fn answer(stream: TcpStream, state: Option<&str>) -> io::Result<Option<Str
         .strip_prefix("GET ")
         .and_then(|rest| rest.split(' ').next());
     let target = target.filter(|target| target.starts_with(&format!("{PATH}?")));
-    let target = target.filter(|target| state.is_none() || state_in(target) == state);
+    let target = target.filter(|target| is_it(target));
     let (status, page) = if target.is_some() {
         ("200 OK", DONE)
     } else {
@@ -164,6 +183,29 @@ mod tests {
             waiting.await.unwrap().unwrap(),
             format!("{redirect}?code=a&state=b")
         );
+    }
+
+    #[tokio::test]
+    async fn a_refusal_counts_without_a_state_only_where_its_asked_for() {
+        let page = "https://its.example/authorize?state=b";
+        let server = OAuthCallbackServer::open().await.unwrap();
+        let (address, redirect) = (server.address(), server.redirect());
+        let waiting = tokio::spawn(server.answer_or_refusal_to(page));
+        for other in ["code=a", "error=access_denied&state=a", "code=a&state=a"] {
+            let said = ask(&address, &format!("{PATH}?{other}")).await;
+            assert!(said.starts_with("HTTP/1.1 404"), "{other}");
+        }
+        let said = ask(&address, &format!("{PATH}?error=access_denied")).await;
+        assert!(said.starts_with("HTTP/1.1 200"));
+        let back = waiting.await.unwrap().unwrap();
+        assert_eq!(back, format!("{redirect}?error=access_denied"));
+
+        let server = OAuthCallbackServer::open().await.unwrap();
+        let address = server.address();
+        let waiting = tokio::spawn(server.answer_to(page));
+        let said = ask(&address, &format!("{PATH}?error=access_denied")).await;
+        assert!(said.starts_with("HTTP/1.1 404"));
+        waiting.abort();
     }
 
     #[tokio::test]

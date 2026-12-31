@@ -125,6 +125,16 @@ pub struct Goes {
 }
 
 impl NotDone {
+    pub fn is_refused(&self) -> bool {
+        let is_no_answer = |code| {
+            matches!(
+                code,
+                ErrorCode::Moving | ErrorCode::Offline | ErrorCode::TooSlow | ErrorCode::Busy
+            )
+        };
+        self.code.is_some_and(|code| !is_no_answer(code))
+    }
+
     pub fn words(&self) -> String {
         match self.may_have_arrived {
             true => format!("{}. It may have worked", self.why),

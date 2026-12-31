@@ -345,23 +345,36 @@ impl InstalledExtension {
         }
     }
 
+    pub fn package_without_provider_oauth(&self) -> Option<Package> {
+        let manifest = self.manifest_for_with(API, false, true)?.into();
+        let package = self.package()?;
+        Some(Package {
+            manifest,
+            ..package
+        })
+    }
+
     pub fn without_provider_oauth(&self) -> Option<Self> {
         let has_oauth = self.provider().is_some_and(|provider| provider.has_oauth());
         if !has_oauth {
             return Some(self.clone());
         }
-        let manifest: Arc<str> = self.manifest_for_with(API, false, true)?.into();
-        let mark = self.package().map_or_else(
-            || Package::new(&*manifest, "").mark(),
-            |mut pkg| {
-                pkg.manifest = Arc::clone(&manifest);
-                pkg.mark()
-            },
-        );
-        Some(Self {
-            manifest,
-            mark,
+        let stripped = Self {
+            manifest: self.manifest_for_with(API, false, true)?.into(),
             ..self.clone()
+        };
+        let Some(package) = stripped.package() else {
+            let mark = Package::new(&*stripped.manifest, "").mark();
+            return Some(Self { mark, ..stripped });
+        };
+        let mark = package.mark();
+        let package = match package.can_be_sent_whole() {
+            true => package,
+            false => package.to_be_fetched(),
+        };
+        Some(Self {
+            mark,
+            ..stripped.with_files_of(&package)
         })
     }
 
@@ -398,7 +411,8 @@ impl InstalledExtension {
             .chain(files)
             .chain(shape)
             .chain(whole_folder);
-        let least = least.max().unwrap_or(1);
+        let as_before = drop_provider_oauth.then_some(ours.api);
+        let least = least.chain(as_before).max().unwrap_or(1);
         let manifest = manifest.written_for(least.min(api))?;
         let is_known = ours_in(&manifest).is_ok_and(|ours| ours.is_all_known().is_ok());
         is_known.then_some(manifest)

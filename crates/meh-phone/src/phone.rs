@@ -90,6 +90,7 @@ use meh_link::{
         profiles::{
             AddProfile, GetAccounts, GroupProfile, RemoveProfile, RenameProfile, SetProfileEnv,
         },
+        provider_keys::{FinishProviderSignIn, ProviderSignInStarted, StartProviderSignIn},
         settings::{Change, SetHeardAs, SetWord},
         sign_ins::SignInTo,
         threads::{SuggestTitle, ThreadsFound},
@@ -157,15 +158,8 @@ enum Done {
         Result<OAuthCallbackServer, String>,
     ),
     AgentSignInBegan(ProfileId, Option<Ended<u64>>),
-    ProviderCallbackServerOpened(
-        meh_link::api::provider_keys::StartProviderSignIn,
-        Option<OAuthCallbackServer>,
-    ),
-    ProviderSignInBegan(
-        String,
-        ProfileId,
-        Option<Ended<meh_link::api::provider_keys::ProviderSignInStarted>>,
-    ),
+    ProviderCallbackServerOpened(u64, StartProviderSignIn, Option<OAuthCallbackServer>),
+    ProviderSignInBegan(u64, String, Option<Ended<ProviderSignInStarted>>),
     ProviderCameBack(u64, String),
     ProviderFinished(u64, Option<Ended<()>>),
     CodeSent(ProfileId, Option<u64>, Option<Ended<()>>),
@@ -1026,10 +1020,10 @@ impl Actor {
                 let said = self.sign_ins.began(&mut self.board, profile, began);
                 self.tell_each(said);
             }
-            Done::ProviderSignInBegan(provider, profile, began) => {
+            Done::ProviderSignInBegan(attempt, provider, began) => {
                 let said = self
                     .sign_ins
-                    .provider_began(&mut self.board, provider, profile, began);
+                    .provider_began(&mut self.board, attempt, provider, began);
                 self.tell_each(said);
                 let done = self.done.clone();
                 let hears = move |run, back| {
@@ -1038,27 +1032,28 @@ impl Actor {
                 let runtime = &self.runtime;
                 self.sign_ins.waits_for_callback(runtime, hears);
             }
-            Done::ProviderCallbackServerOpened(asked, server) => {
-                let (provider, profile) = (asked.provider.clone(), asked.profile);
-                if let Some(asked) = self.sign_ins.with_redirect(asked, server) {
+            Done::ProviderCallbackServerOpened(attempt, asked, server) => {
+                let provider = asked.provider.clone();
+                if let Some(asked) = self.sign_ins.with_redirect(attempt, asked, server) {
                     self.does_then(asked, move |began| {
-                        Done::ProviderSignInBegan(provider, profile, began)
+                        Done::ProviderSignInBegan(attempt, provider, began)
                     });
                 }
             }
             Done::ProviderCameBack(run, back) => {
-                let finishes = self.sign_ins.finishes_provider(back);
-                if let Some(finishes) = finishes.filter(|its| its.run == run) {
-                    self.does_then(finishes, move |ended| Done::ProviderFinished(run, ended));
-                }
+                let finishes = self.sign_ins.provider_came_back(run, back);
+                self.finish_provider_sign_in(finishes);
             }
-            Done::ProviderFinished(run, ended) => {
-                if let Some(Err(why)) = ended {
-                    let (board, why) = (&mut self.board, why.words());
-                    let said = self.sign_ins.couldnt_finish_provider(board, run, why);
+            Done::ProviderFinished(run, ended) => match ended {
+                Some(Ok(_)) => self.sign_ins.has_finished_provider(run),
+                Some(Err(why)) => {
+                    let is_online = self.standing == Standing::Online;
+                    let (board, sign_ins) = (&mut self.board, &mut self.sign_ins);
+                    let said = sign_ins.couldnt_finish_provider(board, run, &why, is_online);
                     self.tell_each(said);
                 }
-            }
+                None => {}
+            },
             Done::CodeSent(profile, id, sent) => {
                 if !matches!(sent, Some(Ok(_))) {
                     let state = &self.board.index.state;
@@ -1333,6 +1328,12 @@ impl Actor {
             doing.is_heard();
             let _ = done.send(then(ended));
         });
+    }
+
+    fn finish_provider_sign_in(&mut self, finishes: Option<FinishProviderSignIn>) {
+        let Some(finishes) = finishes else { return };
+        let run = finishes.run;
+        self.does_then(finishes, move |ended| Done::ProviderFinished(run, ended));
     }
 
     fn ask(&mut self, Asked { id, ask }: Asked) {
@@ -2061,12 +2062,12 @@ impl Actor {
                     Ok(asked) => asked,
                     Err(why) => return self.reply(id, Err(why)),
                 };
-                let said = self.sign_ins.starts_provider(&asked);
+                let (attempt, said) = self.sign_ins.starts_provider(&asked);
                 self.tell(said);
                 let done = self.done.clone();
                 self.runtime.spawn(async move {
                     let server = OAuthCallbackServer::open().await.ok();
-                    let _ = done.send(Done::ProviderCallbackServerOpened(asked, server));
+                    let _ = done.send(Done::ProviderCallbackServerOpened(attempt, asked, server));
                 });
             }
             Ask::FinishProviderSignIn { back } => {

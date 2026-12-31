@@ -3,7 +3,7 @@ use super::{
     catalog::{self, recommended},
     full_package, icons,
     installing::{InstallExtension, ToInstall, to_install},
-    mark_of_the_one_kept, repositories,
+    mark_of_the_one_kept, package_without_provider_oauth, repositories,
     storage::{CHANGED, add, choose_server, refused},
     store,
     view_model::{ApprovalOutcome, ExtensionViewModel},
@@ -309,6 +309,11 @@ pub async fn files_for_device(gateway: Gateway, _: WorkerCaller, mark: String) -
                     as_older_ones_know_it(&full).find(|older| older.mark() == mark)
                 }),
         };
+        let package = package.or_else(|| {
+            let all = view.index().state.extensions.values();
+            let mut stripped = all.filter_map(|kept| package_without_provider_oauth(&view, kept));
+            stripped.find(|package| package.mark() == mark)
+        });
         let package = package.ok_or(CantSet::Gone("extension"))?;
         Ok(json(&package).into_bytes())
     })

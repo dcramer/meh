@@ -1,6 +1,10 @@
 use super::{ISNT_OPEN, SignIns, WAITS_FOR_THE_BROWSER};
 use crate::profiles;
-use meh_client::{actions::Ended, client_state::ClientState, oauth_callback::OAuthCallbackServer};
+use meh_client::{
+    actions::{Ended, NotDone},
+    client_state::ClientState,
+    oauth_callback::OAuthCallbackServer,
+};
 use meh_link::api::{
     Hidden, Index,
     provider_keys::{
@@ -19,44 +23,47 @@ use tokio::{runtime::Handle, task::JoinSet, time::timeout};
 
 pub(super) struct ActiveProviderSignIn {
     provider: String,
-    profile: ProfileId,
+    attempt: u64,
     run: Option<u64>,
     pub(super) seen_in_index: bool,
     last: Option<Value>,
     callback_server: Option<OAuthCallbackServer>,
     page: Option<String>,
+    answer: Option<String>,
     waiting: JoinSet<()>,
 }
 
 impl SignIns {
-    pub fn starts_provider(&mut self, asked: &StartProviderSignIn) -> Value {
+    pub fn starts_provider(&mut self, asked: &StartProviderSignIn) -> (u64, Value) {
         let said = json!({
             "heard": "provider_sign_in",
             "provider": asked.provider,
             "stage": "starting",
         });
+        self.provider_attempts += 1;
+        let attempt = self.provider_attempts;
         self.provider = Some(ActiveProviderSignIn {
             provider: asked.provider.clone(),
-            profile: asked.profile,
+            attempt,
             run: None,
             seen_in_index: false,
             last: Some(said.clone()),
             callback_server: None,
             page: None,
+            answer: None,
             waiting: JoinSet::new(),
         });
-        said
+        (attempt, said)
     }
 
     pub fn with_redirect(
         &mut self,
+        attempt: u64,
         asked: StartProviderSignIn,
         server: Option<OAuthCallbackServer>,
     ) -> Option<StartProviderSignIn> {
-        let its = self.provider.as_mut()?;
-        if its.provider != asked.provider || its.profile != asked.profile {
-            return None;
-        }
+        let its = self.provider.as_mut();
+        let its = its.filter(|its| its.attempt == attempt)?;
         let redirect = server.as_ref().map(OAuthCallbackServer::redirect);
         its.callback_server = server;
         Some(StartProviderSignIn { redirect, ..asked })
@@ -70,12 +77,14 @@ impl SignIns {
         let Some(its) = &mut self.provider else {
             return;
         };
-        let server = its.callback_server.take();
-        let Some(((server, page), run)) = server.zip(its.page.take()).zip(its.run) else {
+        let Some((page, run)) = its.page.clone().zip(its.run) else {
+            return;
+        };
+        let Some(server) = its.callback_server.take() else {
             return;
         };
         let waits = async move {
-            let back = timeout(WAITS_FOR_THE_BROWSER, server.answer_to(&page));
+            let back = timeout(WAITS_FOR_THE_BROWSER, server.answer_or_refusal_to(&page));
             if let Ok(Ok(back)) = back.await {
                 hears(run, back);
             }
@@ -92,14 +101,37 @@ impl SignIns {
         })
     }
 
+    pub fn provider_came_back(&mut self, run: u64, back: String) -> Option<FinishProviderSignIn> {
+        let its = self.provider.as_mut()?;
+        if its.run != Some(run) {
+            return None;
+        }
+        its.answer = Some(back);
+        self.finishes_provider_again()
+    }
+
+    pub fn finishes_provider_again(&self) -> Option<FinishProviderSignIn> {
+        let answer = self.provider.as_ref()?.answer.clone()?;
+        self.finishes_provider(answer)
+    }
+
+    pub fn has_finished_provider(&mut self, run: u64) {
+        if let Some(its) = &mut self.provider
+            && its.run == Some(run)
+        {
+            its.answer = None;
+        }
+    }
+
     pub fn couldnt_finish_provider(
         &mut self,
         board: &mut ClientState,
         run: u64,
-        why: String,
+        why: &NotDone,
+        is_online: bool,
     ) -> Option<Value> {
         let its = self.provider.as_ref()?;
-        if its.run != Some(run) {
+        if its.run != Some(run) || !(is_online || why.is_refused()) {
             return None;
         }
         let said = json!({
@@ -107,7 +139,7 @@ impl SignIns {
             "provider": its.provider,
             "run": run,
             "stage": "failed",
-            "why": why,
+            "why": why.words(),
         });
         self.ends_provider(board);
         Some(said)
@@ -116,14 +148,12 @@ impl SignIns {
     pub fn provider_began(
         &mut self,
         board: &mut ClientState,
+        attempt: u64,
         provider: String,
-        profile: ProfileId,
         began: Option<Ended<ProviderSignInStarted>>,
     ) -> Option<Value> {
-        let matches = self
-            .provider
-            .as_ref()
-            .is_some_and(|its| its.provider == provider && its.profile == profile);
+        let its = self.provider.as_ref();
+        let matches = its.is_some_and(|its| its.attempt == attempt);
         if !matches {
             if let Some(Ok(started)) = began {
                 board.ends_provider_sign_in(EndProviderSignIn {
@@ -140,6 +170,9 @@ impl SignIns {
                     its.page = started
                         .comes_back_to_redirect()
                         .then(|| started.url.clone());
+                    if its.page.is_none() {
+                        its.callback_server = None;
+                    }
                 }
                 if let Some(followed) = self.follow_provider(&board.index) {
                     return Some(followed);
@@ -196,12 +229,13 @@ impl SignIns {
             return None;
         };
         active.seen_in_index = true;
+        let url = active.page.as_ref().unwrap_or(&its.url);
         let said = match &its.is {
             ProviderSignInIs::Waiting => json!({
                 "heard": "provider_sign_in",
                 "provider": its.provider,
                 "run": its.run,
-                "url": its.url,
+                "url": url,
                 "code": shown_code(&its.code),
                 "stage": "waiting",
             }),
@@ -209,7 +243,7 @@ impl SignIns {
                 "heard": "provider_sign_in",
                 "provider": its.provider,
                 "run": its.run,
-                "url": its.url,
+                "url": url,
                 "code": shown_code(&its.code),
                 "stage": "checking",
             }),
