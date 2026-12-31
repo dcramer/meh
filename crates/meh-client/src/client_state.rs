@@ -22,7 +22,7 @@ use crate::{
     query::{self, LiveQuery, Queries, Query, Told},
     queue::{self, By, Queue, Waiting, Went, is_an_older_gateways},
     settings::Wanted,
-    sidebar::{self, Direction, Showing},
+    sidebar::{self, Direction, DropAction, DropTarget, Group, Section, Showing},
     tabs::Key,
     thread_commands::ToThread,
     webview_inbound::WebviewCall,
@@ -634,6 +634,17 @@ impl ClientState {
         self.can_operate() && self.index.thread_order.is_some()
     }
 
+    pub fn can_drag(&self, row: &sidebar::Row) -> bool {
+        self.can_operate() && (row.space.is_none() || self.can_reorder_threads())
+    }
+
+    pub fn drop_targets(&self, sections: &[Section], thread: ThreadId) -> Vec<DropTarget> {
+        if !self.can_operate() {
+            return vec![];
+        }
+        sidebar::drop_targets(sections, thread, self.can_reorder_threads())
+    }
+
     pub fn move_by_one(
         &self,
         showing: &Showing,
@@ -654,6 +665,32 @@ impl ClientState {
             before,
             pin,
         });
+    }
+
+    pub fn drop_row(
+        &mut self,
+        showing: &Showing,
+        thread: ThreadId,
+        group: Group,
+        before: Option<ThreadId>,
+    ) {
+        let sections = sidebar::sections(&self.index, showing, now_ms());
+        let targets = self.drop_targets(&sections, thread);
+        let target = targets.into_iter().find(|target| target.group == group);
+        let Some(target) = target.filter(|target| target.changes_at(before)) else {
+            return;
+        };
+        match target.action {
+            DropAction::Move | DropAction::PinAt => self.reorder_thread(thread, before),
+            DropAction::Pin => {
+                let pinned = sidebar::rows_in(&self.index, showing, OrderedSection::Pinned);
+                match pinned.first() {
+                    Some(&first) => self.reorder_thread(thread, Some(first)),
+                    None => self.pin(thread, true),
+                }
+            }
+            DropAction::Unpin => self.pin(thread, false),
+        }
     }
 
     fn pin(&mut self, thread: ThreadId, pinned: bool) {
@@ -1973,9 +2010,42 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn an_app_that_may_only_read_moves_nothing() {
+    async fn a_dropped_row_moves_pins_or_unpins_as_its_section_takes_it() {
+        let mut bench = Bench::new();
+        let [_, recent] = ["Quiet", "Recent"].map(|title| bench.thread(title, |_| {}));
+        let [three, two, one] =
+            ["Three", "Two", "One"].map(|title| bench.thread(title, |s| s.pinned = true));
+        let (_, space) = bench.space("Launch");
+        let (mut board, _happened) = board(bench);
+        let order = ThreadOrder::default();
+        board.hears(News::ThreadOrder { order });
+        let mut showing = Showing::default();
+        let mut drops = |showing: &Showing, thread, group, before| {
+            let asked = board.queue.threads().count();
+            board.drop_row(showing, thread, group, before);
+            let pinned = sidebar::rows_in(&board.index, showing, OrderedSection::Pinned);
+            (pinned, board.queue.threads().count() - asked)
+        };
+        let nothing = (vec![one, two, three], 0);
+        assert_eq!(drops(&showing, one, Group::Pinned, Some(two)), nothing);
+        assert_eq!(drops(&showing, space, Group::Pinned, Some(two)), nothing);
+        assert_eq!(drops(&showing, recent, Group::Recent, None), nothing);
+        let (pinned, _) = drops(&showing, one, Group::Pinned, None);
+        assert_eq!(pinned, [two, three, one]);
+        let (pinned, _) = drops(&showing, recent, Group::Pinned, Some(three));
+        assert_eq!(pinned, [two, recent, three, one]);
+        let (pinned, _) = drops(&showing, two, Group::Recent, None);
+        assert_eq!(pinned, [recent, three, one]);
+        showing.folded_groups.insert(Group::Pinned);
+        let (pinned, _) = drops(&showing, two, Group::Pinned, None);
+        assert_eq!(pinned, [two, recent, three, one], "it's on top");
+    }
+
+    #[tokio::test]
+    async fn an_app_that_may_only_read_moves_and_pins_nothing() {
         let mut bench = Bench::new();
         let [_, one] = ["Two", "One"].map(|title| bench.thread(title, |s| s.pinned = true));
+        let recent = bench.thread("Recent", |_| {});
         let (_, space) = bench.space("Launch");
         bench.space("Beside it");
         bench.index.thread_order = Some(ThreadOrder::default());
@@ -1984,19 +2054,30 @@ pub(crate) mod tests {
         let key = DeviceKey::generate().public();
         let its = Device::new("air".into(), DeviceKind::App, key);
         let showing = Showing::default();
-        let mut moves = |scopes: &[&str]| {
+        let mut may = |scopes: &[&str]| {
             let may = Some(scopes.iter().map(|&scope| scope.to_owned()).collect());
             let its = Device { may, ..its.clone() };
             board
                 .index
                 .beneath(|index| index.state.devices.insert(own, its));
-            [one, space].map(|thread| {
+            let sections = sidebar::sections(&board.index, &showing, now_ms());
+            let rows = sections.iter().flat_map(|section| &section.rows);
+            let is_movable = rows.map(|row| {
+                let targets = board.drop_targets(&sections, row.thread);
+                assert_eq!(targets.is_empty(), !board.can_drag(row), "{}", row.title);
+                board.can_drag(row)
+            });
+            let is_movable: BTreeSet<_> = is_movable.collect();
+            let moves = [one, space].map(|thread| {
                 let down = board.move_by_one(&showing, thread, Direction::Down);
                 down.is_some()
-            })
+            });
+            board.drop_row(&showing, recent, Group::Pinned, Some(one));
+            let is_pinned = board.index.threads[&recent].summary.pinned;
+            (is_movable, moves, is_pinned)
         };
-        assert_eq!(moves(&["read"]), [false; 2]);
-        assert_eq!(moves(&["read", "operate"]), [true; 2]);
+        assert_eq!(may(&["read"]), ([false].into(), [false; 2], false));
+        assert_eq!(may(&["read", "operate"]), ([true].into(), [true; 2], true));
     }
 
     #[tokio::test]

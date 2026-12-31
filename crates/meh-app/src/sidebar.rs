@@ -1,6 +1,7 @@
 mod pages;
 #[cfg(all(test, target_os = "linux"))]
 mod reorder_tests;
+mod row_drag;
 pub(crate) mod sky;
 
 use crate::{
@@ -26,6 +27,9 @@ use meh_link::api::threads::{
     RestoreThread,
 };
 use meh_proto::{id::ThreadId, thread::State};
+pub use row_drag::ActiveRowDrag;
+use row_drag::{DraggedRow, RowDrag, section_id};
+use std::rc::Rc;
 
 const BETWEEN: Pixels = px(1.);
 const ABOVE_FIRST: Pixels = px(4.);
@@ -40,6 +44,7 @@ const FOCUS_BORDER: Pixels = px(1.);
 const TITLE: Pixels = px(20.);
 const MORE: Pixels = px(22.);
 const PAST_EDGE: Pixels = px(12.);
+const DRAGGED_OPACITY: f32 = 0.45;
 const NEW_MENU: &str = "new-menu";
 
 pub(crate) fn icon_center() -> f32 {
@@ -107,27 +112,6 @@ fn stays_full_screen_on_thread_artifact(
         Some(meh_client::tabs::Key::Artifact(open_id))
             if sidebar::owner_of_artifact(index, *open_id) == Some(owner_thread)
     )
-}
-
-#[derive(Clone)]
-struct Dragged {
-    thread: ThreadId,
-    title: SharedString,
-}
-
-impl Render for Dragged {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let look = look(cx);
-        div()
-            .px(px(10.))
-            .py(px(5.))
-            .rounded(ui::corner::CONTROL)
-            .bg(look.raise_3)
-            .text_color(look.text)
-            .font_family(crate::theme::SANS)
-            .text_size(ui::text::CONTROL)
-            .child(self.title.clone())
-    }
 }
 
 impl Shell {
@@ -228,9 +212,6 @@ impl Shell {
         let hub = self.hub.read(cx);
         let can_operate = hub.may(meh_link::api::Scope::Operate);
         let can_admin = hub.may(meh_link::api::Scope::Admin);
-        let has_pinned = sections
-            .iter()
-            .any(|section| section.group == Group::Pinned);
         let can_create_a_space = spaces::can_create(&hub.index);
         let automations_on = meh_client::automations::is_enabled(&hub.index);
         let (auto_badge_count, auto_has_attention) =
@@ -246,13 +227,9 @@ impl Shell {
         let pages = self.render_pages_of_extensions(window, cx);
         let has_pages = pages.is_some();
         list = list.children(pages);
-        let dragging_artifact = self.is_dragging_pinnable_artifact(cx);
-        if dragging_artifact
-            || (!has_pinned
-                && cx.has_active_drag()
-                && self.held_edge(cx).is_none()
-                && self.active_tab_drag(cx).is_none())
-        {
+        let drag = self.active_row_drag(&sections, cx);
+        let is_first_pin = drag.as_ref().is_some_and(|drag| drag.can_make_first_pin());
+        if is_first_pin || self.is_dragging_pinnable_artifact(cx) {
             let drop = div().child(self.render_drop_to_pin(cx));
             list = list.child(self.places.label("drop", drop, cx));
         }
@@ -266,7 +243,9 @@ impl Shell {
         for (index, section) in sections.into_iter().enumerate() {
             let first = index == 0 && !has_pages && !empty;
             let is_pinned = section.group == Group::Pinned;
-            list = list.child(self.render_section(section, first, prev_pinned, window, cx));
+            let section =
+                self.render_section(section, first, prev_pinned, drag.as_ref(), window, cx);
+            list = list.child(section);
             prev_pinned = is_pinned;
         }
         let list = div()
@@ -276,7 +255,11 @@ impl Shell {
             .flex()
             .flex_col()
             .child(self.spots.record("threads".into()))
-            .child(ui::vertical_scroll("threads-area", &self.sidebar_scroll, list).flex_1());
+            .child(ui::vertical_scroll("threads-area", &self.sidebar_scroll, list).flex_1())
+            .children(drag.map(|drag| drag.render_line(cx)))
+            .on_drop(cx.listener(|shell, dragged: &DraggedRow, window, cx| {
+                shell.drop_row(dragged.thread, window, cx)
+            }));
         let top_actions = can_operate
             .then(|| self.render_new_action(new, can_create_a_space || automations_on, cx));
         let frame = frame
@@ -624,9 +607,9 @@ impl Shell {
             .text_color(look.quiet)
             .child("Drop here to pin")
             .child(self.record_sidebar_pin_bounds())
-            .drag_over::<Dragged>(move |style, _, _, _| style.bg(look.pick))
-            .on_drop(cx.listener(|shell, dragged: &Dragged, window, cx| {
-                shell.drop_row(dragged.thread, true, window, cx)
+            .drag_over::<DraggedRow>(move |style, _, _, _| style.bg(look.pick))
+            .on_drop(cx.listener(|shell, dragged: &DraggedRow, window, cx| {
+                shell.drop_row_on(Group::Pinned, dragged.thread, None, window, cx)
             }))
     }
 
@@ -635,17 +618,21 @@ impl Shell {
         section: Section,
         is_first: bool,
         after_pinned: bool,
+        drag: Option<&Rc<RowDrag>>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let look = look(cx);
-        let shown_in = section.group;
-        let id = shown_in.id();
-        let is_pinned = shown_in == Group::Pinned;
-        let is_of_spaces = shown_in == Group::Spaces;
+        let group = section.group;
+        let is_pinned = group == Group::Pinned;
         let header = (!section.name.is_empty()).then(|| {
             let row = self.render_section_toggle(&section, cx);
-            self.places.label(format!("name-{id}"), row, cx)
+            self.places.label(format!("name-{}", group.id()), row, cx)
+        });
+        let ground = drag.map(|drag| drag.render_ground(group, cx));
+        let dragged = drag.map(|drag| drag.thread);
+        let rows = section.rows.into_iter().map(|row| {
+            let is_dragged = dragged == Some(row.thread);
+            self.render_row(row, is_dragged, window, cx)
         });
         let top_gap = if is_first {
             ABOVE_FIRST
@@ -654,26 +641,18 @@ impl Shell {
         } else {
             px(14.)
         };
+        let id = section_id(group);
         div()
-            .id(SharedString::from(format!("rows-{id}")))
+            .id(id.clone())
+            .relative()
             .flex()
             .flex_col()
             .gap(BETWEEN)
             .mt(top_gap)
+            .children(ground)
+            .child(self.spots.record_borderless(id.into()))
             .children(header)
-            .children(
-                section
-                    .rows
-                    .into_iter()
-                    .map(|row| self.render_row(row, window, cx)),
-            )
-            .when(!is_of_spaces, |it| {
-                it.rounded(ui::corner::CARD)
-                    .drag_over::<Dragged>(move |style, _, _, _| style.bg(look.pick))
-                    .on_drop(cx.listener(move |shell, dragged: &Dragged, window, cx| {
-                        shell.drop_row(dragged.thread, is_pinned, window, cx)
-                    }))
-            })
+            .children(rows)
     }
 
     fn render_section_toggle(&self, section: &Section, cx: &mut Context<Self>) -> Div {
@@ -780,7 +759,13 @@ impl Shell {
         .into_any_element()
     }
 
-    fn render_row(&self, row: Row, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_row(
+        &self,
+        row: Row,
+        is_dragged: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let look = look(cx);
         let thread = row.thread;
         let key = thread.to_string();
@@ -795,7 +780,7 @@ impl Shell {
             Some(_) => ", space".to_owned(),
             None => format!(", in {}", row.project_name),
         };
-        let is_a_space = row.space.is_some();
+        let can_drag = self.hub.read(cx).can_drag(&row);
         let state = match row.says {
             "" => String::new(),
             says => format!(", {says}"),
@@ -1009,10 +994,9 @@ impl Shell {
                 shell.menu_is_of(thread);
             }),
         )
-        .when(!is_a_space, |line| {
-            line.on_drag(Dragged { thread, title }, |dragged, _, _, cx| {
-                cx.new(|_| dragged.clone())
-            })
+        .when(is_dragged, |line| line.opacity(DRAGGED_OPACITY))
+        .when(can_drag, |line| {
+            line.on_drag(DraggedRow { thread, title }, Self::row_drag_constructor(cx))
         });
         let artifact_sublist = artifacts_expanded.then(|| {
             self.render_thread_artifacts_sublist(
@@ -1238,18 +1222,6 @@ impl Shell {
             owner_thread,
             self.side.tabs.main_current().map(|tab| &tab.key),
         )
-    }
-
-    fn drop_row(
-        &mut self,
-        thread: ThreadId,
-        pinned: bool,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.places
-            .dropped(thread.to_string(), window.mouse_position());
-        self.pin(thread, pinned, cx);
     }
 
     pub fn pin(&mut self, thread: ThreadId, pinned: bool, cx: &mut Context<Self>) {

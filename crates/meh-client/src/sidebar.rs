@@ -1,3 +1,7 @@
+mod drop_targets;
+pub(crate) use drop_targets::drop_targets;
+pub use drop_targets::{DropAction, DropTarget};
+
 use crate::{
     formatting,
     project_icon::{self, ProjectIcon},
@@ -55,6 +59,14 @@ impl Group {
             Self::Pinned => "Pinned",
             Self::Recent => "Recent",
             Self::Other => "Older",
+        }
+    }
+
+    pub fn ordered(self) -> Option<OrderedSection> {
+        match self {
+            Self::Spaces => Some(OrderedSection::Spaces),
+            Self::Pinned => Some(OrderedSection::Pinned),
+            Self::Recent | Self::Other => None,
         }
     }
 }

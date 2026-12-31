@@ -20,7 +20,7 @@ use meh_client::{
     presence::PresenceTracker,
     reachability::Reachability,
     settings::Wanted,
-    sidebar::is_archived,
+    sidebar::{Group, Showing, is_archived},
     sign_ins,
     tabs::Key,
     theme::Theme,
@@ -1179,6 +1179,18 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         self.board.reorder_thread(thread, before);
+        cx.notify();
+    }
+
+    pub fn drop_row(
+        &mut self,
+        showing: &Showing,
+        thread: ThreadId,
+        group: Group,
+        before: Option<ThreadId>,
+        cx: &mut Context<Self>,
+    ) {
+        self.board.drop_row(showing, thread, group, before);
         cx.notify();
     }
 

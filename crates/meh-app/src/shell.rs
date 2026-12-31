@@ -28,6 +28,7 @@ use crate::{
     row_transitions::RowTransitions,
     settings::Fields,
     setup::{Settling, Setup, Step, add_device::Added, first_run::own_name},
+    sidebar::ActiveRowDrag,
     speech::{Talk, TalkKey},
     startup_trace::StartupTrace,
     tab_drag::{ActiveTabDrag, TabRects},
@@ -247,6 +248,7 @@ pub struct Shell {
     activity: Entity<ActivityView>,
     pub automations: Entity<AutomationsView>,
     pub held: Option<WeakEntity<Held>>,
+    pub(crate) row_drag: Option<ActiveRowDrag>,
     pub(crate) sidebar_scroll: ScrollHandle,
     pub(crate) tab_drag: Option<ActiveTabDrag>,
     pub(crate) tab_drag_row: Region,
@@ -600,6 +602,7 @@ impl Shell {
             activity,
             automations,
             held: None,
+            row_drag: None,
             sidebar_scroll: ScrollHandle::new(),
             tab_drag: None,
             tab_drag_row: Rc::default(),
@@ -3131,7 +3134,7 @@ impl Render for Shell {
                 shell.is_used(cx);
                 if event.keystroke.key == "escape"
                     && !event.keystroke.modifiers.modified()
-                    && shell.cancel_tab_drag(window, cx)
+                    && shell.cancel_drag(window, cx)
                 {
                     cx.stop_propagation();
                     return;
