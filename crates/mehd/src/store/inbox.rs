@@ -677,6 +677,16 @@ impl Store {
         self.read_items(thread, rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    pub fn paused(&self, thread: ThreadId) -> Result<Vec<Item>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT id, body, starts, doubtful, event FROM inbox
+             WHERE thread = ?1 AND state = 'held'
+             ORDER BY heard_as IS NULL, heard_as, place",
+        )?;
+        let rows = query.query_map([thread.to_string()], raw)?;
+        self.read_items(thread, rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn told_in(&self, thread: ThreadId, handover: &str) -> Result<Vec<Item>> {
         let mut query = self.db.prepare_cached(
             "SELECT id, body, starts, doubtful, event FROM inbox

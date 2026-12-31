@@ -29,6 +29,17 @@ impl Actor {
         }
     }
 
+    pub(super) fn paused_items(&self) -> Vec<Item> {
+        let thread = self.thread;
+        match self.shared.store.with(|store| store.paused(thread)) {
+            Ok(items) => items,
+            Err(error) => {
+                meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "couldn't read what a thread has paused");
+                vec![]
+            }
+        }
+    }
+
     pub(super) fn take_in(&mut self) {
         if let Err(error) = self.show_whats_new() {
             meh_telemetry::report!(error, "gen_ai.conversation.id" = %self.thread, "couldn't take in what happened elsewhere");
