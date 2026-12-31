@@ -16,6 +16,10 @@ use meh_proto::{
 
 const AROUND: f32 = 4.;
 const ICON: f32 = 12.;
+const PROJECT_ICON: f32 = 14.;
+const LABEL_GAP: f32 = 5.;
+const PART_GAP: f32 = 12. - 2. * AROUND;
+const OVERHANG: f32 = AROUND + 1.;
 const PULL_REQUESTS: &str = "pull-request-of";
 
 impl Shell {
@@ -50,7 +54,12 @@ impl Shell {
         }
     }
 
-    pub(super) fn render_place(&self, thread: ThreadId, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn render_place(
+        &self,
+        thread: ThreadId,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(Div, f32)> {
         let look = look(cx);
         let hub = self.hub.read(cx);
         let index = &hub.index;
@@ -58,27 +67,38 @@ impl Shell {
         let target = listed.target;
         if let Some((space, its)) = spaces::of_thread(index, thread) {
             let its = its.clone();
-            return Some(self.render_place_of_space(space, &its, cx));
+            return Some(self.render_place_of_space(space, &its, window, cx));
         }
         let small = |name| ui::icon(name).size(px(ICON)).text_color(look.faint);
         let project_mark = |target: ThreadTarget| {
             project_icon::of_target(&index.state.projects, target)
                 .map(|icon| {
-                    icon_tiles::project_tile_sized(&icon, px(14.), hub, cx).into_any_element()
+                    icon_tiles::project_tile_sized(&icon, px(PROJECT_ICON), hub, cx)
+                        .into_any_element()
                 })
                 .unwrap_or_else(|| small(meh_client::target_icon(target)).into_any_element())
+        };
+        let mut width = -PART_GAP - 2. * OVERHANG;
+        let mut link = |id, icon: AnyElement, name: String, aloud: String| {
+            width += PART_GAP + part_width(&name, window);
+            part(id, icon, name, aloud)
         };
         let (within, opens) = match meh_client::parent(index, thread) {
             Some((parent, title)) if meh_client::tabs::root_of(index, thread) == thread => {
                 let aloud = format!("Back to {title}");
-                let within = part("within", small("corner-left-up").flex_none(), title, aloud);
+                let within = link(
+                    "within",
+                    small("corner-left-up").flex_none().into_any_element(),
+                    title,
+                    aloud,
+                );
                 (Some(within), Some(At::Thread(parent)))
             }
             Some(_) => (None, None),
             None => {
                 let name = meh_client::project_name(index, target);
                 let aloud = format!("{name} settings");
-                let within = part("within", project_mark(target), name, aloud);
+                let within = link("within", project_mark(target), name, aloud);
                 let opens = target.project().map(At::Project);
                 (Some(within), opens)
             }
@@ -89,7 +109,7 @@ impl Shell {
                 Some(_) => format!("{name} settings"),
                 None => name.clone(),
             };
-            let part = part("project", project_mark(target), name, aloud);
+            let part = link("project", project_mark(target), name, aloud);
             (
                 part.flex_none().max_w(relative(0.35)),
                 target.project().map(At::Project),
@@ -110,19 +130,22 @@ impl Shell {
             let name = hub.device_name(device);
             let aloud = format!("{name} settings");
             let icon = small(logos::device(hub, device)).flex_none();
-            let part = part("on", icon, name, aloud);
+            let part = link("on", icon.into_any_element(), name, aloud);
             (part.flex_none().max_w(relative(0.35)), At::Device(device))
         });
         let pr = self.pull_requests(thread, cx).map(|pr| {
             let icon = ui::pr(pr.icon, pr.tone, &look).size(px(ICON)).flex_none();
             let has_several = pr.has_several();
-            let part = part(PULL_REQUESTS, icon, pr.words, pr.says)
+            let part = link(PULL_REQUESTS, icon.into_any_element(), pr.words, pr.says)
                 .flex_none()
                 .relative()
                 .font_features(ui::even_digits())
                 .child(self.spots.record(PULL_REQUESTS.into()));
             (part, has_several)
         });
+        if is_in_one {
+            width += PART_GAP + ICON + 2. * AROUND;
+        }
         if within.is_none()
             && elsewhere.is_none()
             && room.is_none()
@@ -160,8 +183,8 @@ impl Shell {
         let line = div()
             .flex()
             .items_center()
-            .gap(px(12. - 2. * AROUND))
-            .mx(px(-AROUND - 1.))
+            .gap(px(PART_GAP))
+            .mx(px(-OVERHANG))
             .text_size(ui::text::NOTE)
             .line_height(px(16.))
             .text_color(look.quiet)
@@ -170,35 +193,38 @@ impl Shell {
             .children(room)
             .children(device)
             .children(pr);
-        Some(line)
+        Some((line, width))
     }
 
     fn render_place_of_space(
         &self,
         space: SpaceId,
         its: &SpaceSummary,
+        window: &Window,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> (Div, f32) {
         let look = look(cx);
         let hub = self.hub.read(cx);
         let device = logos::device(hub, its.owner_device_id);
         let device = ui::icon(device).size(px(ICON)).text_color(look.faint);
         let aloud = format!("{} settings", its.name);
         let where_it_is = spaces::where_it_is(&hub.index, its);
+        let width = part_width(&where_it_is, window) - 2. * OVERHANG;
         let place = part("within", device.flex_none(), where_it_is, aloud);
         let place =
             self.lead(place, cx)
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     shell.show_space_settings(space, window, cx)
                 }));
-        div()
+        let line = div()
             .flex()
             .items_center()
-            .mx(px(-AROUND - 1.))
+            .mx(px(-OVERHANG))
             .text_size(ui::text::NOTE)
             .line_height(px(16.))
             .text_color(look.quiet)
-            .child(place)
+            .child(place);
+        (line, width)
     }
 
     pub(crate) fn render_whose_page(&self, at: At, cx: &mut Context<Self>) -> Option<Div> {
@@ -225,7 +251,9 @@ impl Shell {
         let name = meh_client::project_name(&hub.index, project);
         let aloud = format!("Project: {name}");
         let icon = project_icon::of(&hub.index.state.projects, project)
-            .map(|icon| icon_tiles::project_tile_sized(&icon, px(14.), hub, cx).into_any_element())
+            .map(|icon| {
+                icon_tiles::project_tile_sized(&icon, px(PROJECT_ICON), hub, cx).into_any_element()
+            })
             .unwrap_or_else(|| {
                 small(meh_client::icons::PROJECT)
                     .flex_none()
@@ -252,6 +280,13 @@ impl Shell {
     }
 }
 
+fn part_width(name: &str, window: &Window) -> f32 {
+    PROJECT_ICON
+        + LABEL_GAP
+        + 2. * AROUND
+        + ui::width_of(name, ui::text::NOTE, FontWeight::NORMAL, window)
+}
+
 fn part(id: &'static str, icon: impl IntoElement, name: String, aloud: String) -> Stateful<Div> {
     div()
         .id(id)
@@ -260,7 +295,7 @@ fn part(id: &'static str, icon: impl IntoElement, name: String, aloud: String) -
         .items_center()
         .min_w(px(ICON + 2. * AROUND))
         .overflow_hidden()
-        .gap(px(5.))
+        .gap(px(LABEL_GAP))
         .px(px(AROUND))
         .rounded(ui::corner::CONTROL)
         .child(icon)

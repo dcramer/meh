@@ -40,6 +40,7 @@ const THREAD_TAB_MAX: f32 = 260.;
 const PAGE_TAB_MAX: f32 = 180.;
 const TAB_MORE: f32 = 22.;
 const TAB_GAP: f32 = 4.;
+const PLACE_PADDING: f32 = 10.;
 const SPACE_ICON: Pixels = px(18.);
 const MORE_BUTTON_WIDTH: f32 = 76.;
 const DRAG_RESERVE: f32 = 48.;
@@ -164,6 +165,10 @@ impl Layout {
     fn side_toggle_right_x(self, window_width: f32) -> f32 {
         window_width - self.right_pad
     }
+}
+
+fn place_width(content: f32, available: f32) -> f32 {
+    (content + 2. * PLACE_PADDING).min(available / 3.).min(240.)
 }
 
 fn estimate_thread_tab_width(title: &str, leading: f32) -> f32 {
@@ -530,13 +535,9 @@ impl Shell {
         let available = (window_width - layout.left_used() - right_reserved).max(0.);
         let place = thread
             .filter(|&id| self.place_in_titlebar(id, window, cx))
-            .and_then(|id| self.render_place(id, cx));
-        let place_width = if place.is_some() {
-            (available / 3.).min(240.)
-        } else {
-            0.
-        };
-        let tabs_available = available - place_width;
+            .and_then(|id| self.render_place(id, window, cx))
+            .map(|(line, width)| (line, place_width(width, available)));
+        let tabs_available = available - place.as_ref().map_or(0., |(_, width)| width + TAB_GAP);
         let row_tabs = show_content.then(|| self.row_tabs(cx)).flatten();
         let has_extra_tabs = row_tabs
             .as_ref()
@@ -664,12 +665,12 @@ impl Shell {
             .children(waits.map(|button| centered(button.into_any_element())))
             .children(trouble)
             .children(artifact_top_actions)
-            .when_some(place, |row, place| {
+            .when_some(place, |row, (place, width)| {
                 row.child(
                     centered(place.into_any_element())
                         .min_w_0()
-                        .max_w(px(place_width))
-                        .px(px(10.)),
+                        .max_w(px(width))
+                        .px(px(PLACE_PADDING)),
                 )
             })
             .children(side_toggle);
@@ -2122,6 +2123,22 @@ mod tests {
         });
         assert!(!wide.compact_trouble);
         assert!(narrow.compact_trouble);
+    }
+
+    #[test]
+    fn a_short_project_name_leaves_room_for_the_last_tab() {
+        let available = 720.;
+        let tabs = layout_tabs(
+            available - place_width(40., available) - TAB_GAP,
+            THREAD_TAB_MAX,
+            &[160., 160.],
+            None,
+            TAB_GAP,
+            MORE_BUTTON_WIDTH,
+            DRAG_RESERVE,
+        );
+        assert!(tabs.overflow.is_empty());
+        assert_eq!(place_width(500., 600.), 200.);
     }
 
     #[test]

@@ -2162,9 +2162,7 @@ impl Shell {
         }
         let is_space_main = spaces::is_main_thread(&hub.index, thread);
         let space_transcript = hub.prefs.space_transcript;
-        let place = self
-            .render_place(thread, cx)
-            .map(IntoElement::into_any_element);
+        let place = self.render_place(thread, window, cx).map(|(line, _)| line);
         if place.is_none() && !is_space_main {
             return None;
         }
