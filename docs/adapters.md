@@ -52,8 +52,9 @@ Here is the message sequence for a single turn in which the agent runs one tool:
 7. After each model response, the adapter sends `used` with token counts and timing.
 8. When the turn finishes, the adapter sends `turn_ended`, and then `rests` once it is idle and safe to stop.
 
-While no turn is running, meh ignores turn-scoped notifications: `turn_ended`, `cut_off`, `writes`, `wrote`, `thinks`, `step`,
-`asks`, `paused`, and `blocked`. While a turn is already running, meh ignores a duplicate `turn_began`.
+While no turn is running, meh ignores turn-scoped notifications: `turn_ended`, `cut_off`, `used`, `writes`, `wrote`, `thinks`,
+`step`, `asks`, `paused`, and `blocked`. While a turn is already running, meh ignores a duplicate `turn_began` without
+discarding what was already observed.
 
 ## Who pays, and saying who is signed in
 
@@ -350,13 +351,17 @@ and keeps none of them.
 
 Send `turn_began` when a turn starts and `turn_ended` with `finished`, `stopped`, or `failed` when it ends. Include `used` on
 `turn_ended` only if the agent computes the whole turn's token total itself; otherwise meh sums the `used` notifications from the
-turn.
+turn. `used` is turn-scoped and ignored outside an active turn.
+
+`counted` on `turn_ended` is an optional authoritative cumulative session checkpoint for agents that track a running total across
+turns. When present, meh reconciles it against its previous checkpoint and uses it as the session baseline; each turn's usage is
+the difference from that baseline. Omit `counted` when the agent only reports per-response usage.
 
 ```json
 {"method": "turn_began"}
 {"method": "turn_ended", "params": {"how": "finished"}}
 {"method": "turn_ended", "params": {"how": "stopped"}}
-{"method": "turn_ended", "params": {"how": "failed", "error": "Acme is overloaded", "used": {"input": 1200, "output": 300, "cache_read": 0, "cache_write": 0}}}
+{"method": "turn_ended", "params": {"how": "failed", "error": "Acme is overloaded", "used": {"input": 1200, "output": 300, "cache_read": 0, "cache_write": 0}, "counted": {"input": 4200, "output": 900, "cache_read": 1200, "cache_write": 100, "cost_micros": 12500}}}
 ```
 
 Send `cut_off` if the agent's own program dies during a turn. meh marks any still-running steps as failed, stops listening to this
@@ -424,8 +429,13 @@ Each `plan` notification replaces the previous plan list. Each item's `status` i
 
 ### Usage
 
-Send `used` after each model response (`began_ms` must be at most `ended_ms`). `cost_micros` is in millionths of a US dollar—include
-it only when the agent knows the actual price. Set `cut_off: true` if the model response stopped before finishing.
+Send `used` after each model response (`began_ms` must be at most `ended_ms`). It is turn-scoped: meh ignores `used` outside an
+active turn. It may carry cost-only charges (zero tokens with a positive `cost_micros`).
+
+`input` excludes `cache_read` and `cache_write`; the cache buckets are additive, so the total is
+`input + output + cache_read + cache_write`. `output` includes reasoning or thinking tokens, counted once. `cost_micros` is in
+millionths of a US dollar—include it only when the agent knows the actual price. Set `cut_off: true` if the model response stopped
+before finishing.
 
 ```json
 {"method": "used", "params": {
@@ -436,8 +446,10 @@ it only when the agent knows the actual price. Set `cut_off: true` if the model 
 }}
 ```
 
-`context_used` says how much of the model's context the conversation takes up now, without its helpers. Leave out `window` if you
-don't know how much fits: meh keeps the last one for the same `model`.
+`context_used` says how much of the model's context the latest single request occupied, without its helpers—not the cumulative
+turn or session spend. Leave out `window` if you don't know how much fits: meh keeps the last one while the same named `model` is
+reported, but never inherits a window for an unknown (`null`) model. A default measurement with `tokens: 0` and no `window` or
+`model` resets the context figure for a new session.
 
 ```json
 {"method": "context_used", "params": {"tokens": 212400, "window": 1000000, "model": "acme-1"}}

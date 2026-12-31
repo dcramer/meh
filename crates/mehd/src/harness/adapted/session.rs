@@ -12,7 +12,7 @@ use crate::{
     rpc::{self, Incoming, Peer, RpcError},
     runner::{AdapterSpec, Capabilities, GivenBack, NotSent, SignInSpec},
 };
-use meh_harness::{moves_nothing_to_the_background, shown, shows_itself};
+use meh_harness::{moves_nothing_to_the_background, shown, shows_itself, usage::TurnUsage};
 use meh_proto::{
     content::Block,
     event::{EventKind, Live, ModelChoice, Response, Step, StepStatus, TurnEnd},
@@ -82,7 +82,7 @@ struct State {
     session: String,
     can: Can,
     has_limits: bool,
-    in_turn: bool,
+    turn: Option<TurnUsage>,
     unheard: Vec<String>,
     rests: bool,
     may_begin: bool,
@@ -94,7 +94,6 @@ struct State {
     waits_for: Option<QuestionId>,
     asks_later: VecDeque<wire::Question>,
     answered: Vec<String>,
-    used: UsageTotals,
     is_over: bool,
 }
 
@@ -104,7 +103,7 @@ impl State {
             session,
             can,
             has_limits,
-            in_turn: false,
+            turn: None,
             unheard: vec![],
             rests: false,
             may_begin: false,
@@ -116,7 +115,6 @@ impl State {
             waits_for: None,
             asks_later: VecDeque::new(),
             answered: vec![],
-            used: UsageTotals::default(),
             is_over: false,
         }
     }
@@ -136,20 +134,20 @@ impl State {
         at.map(|at| self.answered.remove(at)).is_some()
     }
 
-    fn leaves_the_turn(&mut self) -> Vec<Output> {
+    fn leaves_the_turn(&mut self) -> Option<(TurnUsage, Vec<Output>)> {
+        let turn = self.turn.take()?;
         let left = std::mem::take(&mut self.steps).into_values();
         let failed = left.map(|step| {
             let status = StepStatus::Failed;
             Output::Event(EventKind::Step(Step { status, ..step }))
         });
-        self.in_turn = false;
         self.finished.clear();
         self.questions.clear();
         self.waits_for = None;
         self.asks_later.clear();
         self.answered.clear();
         self.replies.clear();
-        failed.collect()
+        Some((turn, failed.collect()))
     }
 
     fn ends(
@@ -158,16 +156,10 @@ impl State {
         its_own_count: Option<UsageTotals>,
         counted: Option<UsageTotals>,
     ) -> Vec<Output> {
-        let mut outputs = self.leaves_the_turn();
-        let used = its_own_count.unwrap_or_else(|| std::mem::take(&mut self.used));
-        outputs.push(match counted {
-            Some(counted) => Output::TurnFinished {
-                end,
-                usage: Box::new(used),
-                counted: Box::new(counted),
-            },
-            None => Output::Event(EventKind::turn_finished(end, used)),
-        });
+        let Some((turn, mut outputs)) = self.leaves_the_turn() else {
+            return vec![];
+        };
+        outputs.push(turn.finish(its_own_count, counted).into_output(end));
         outputs
     }
 
@@ -183,7 +175,9 @@ impl State {
         };
         tracing::warn!("{error}");
         match method {
-            wire::TURN_ENDED if self.in_turn => self.ends(TurnEnd::Failed { error }, None, None),
+            wire::TURN_ENDED if self.turn.is_some() => {
+                self.ends(TurnEnd::Failed { error }, None, None)
+            }
             wire::CUT_OFF => self.is_gone(error),
             _ if waits_for_an_answer => self.is_gone(error),
             _ => vec![],
@@ -196,11 +190,12 @@ impl State {
         }
         let event = |event| vec![Output::Event(event)];
         Ok(match said {
-            Said::TurnBegan if !self.in_turn => {
-                (self.in_turn, self.rests) = (true, false);
+            Said::TurnBegan if self.turn.is_none() => {
+                self.turn = Some(TurnUsage::default());
+                self.rests = false;
                 event(EventKind::TurnStarted)
             }
-            Said::TurnEnded(wire::TurnEnded { how, used, counted }) if self.in_turn => {
+            Said::TurnEnded(wire::TurnEnded { how, used, counted }) if self.turn.is_some() => {
                 let end = match how {
                     Ended::Finished => TurnEnd::Finished,
                     Ended::Stopped => TurnEnd::Interrupted,
@@ -218,11 +213,11 @@ impl State {
                 }]
             }
             Said::Dropped { message } if self.settles(&message) => vec![Output::Dropped(message)],
-            Said::Writes { reply, append } if self.in_turn => {
+            Said::Writes { reply, append } if self.turn.is_some() => {
                 let message = self.reply(reply);
                 vec![Output::Live(Live::Text { message, append })]
             }
-            Said::Wrote(its) if self.in_turn => {
+            Said::Wrote(its) if self.turn.is_some() => {
                 let id = self.reply(its.reply);
                 let text = its.text.into_iter().map(|text| Block::Text { text });
                 let content: Vec<_> = text.chain(its.content).collect();
@@ -231,21 +226,23 @@ impl State {
                     false => event(EventKind::AgentMessage { id, content }),
                 }
             }
-            Said::Thinks if self.in_turn => vec![Output::Live(Live::Thinking { summary: None })],
-            Said::Thinking { summary } if self.in_turn => {
+            Said::Thinks if self.turn.is_some() => {
+                vec![Output::Live(Live::Thinking { summary: None })]
+            }
+            Said::Thinking { summary } if self.turn.is_some() => {
                 let summary = (!summary.trim().is_empty()).then_some(summary);
                 vec![Output::Live(Live::Thinking { summary })]
             }
-            Said::Step(step) if self.in_turn => self.step(step),
+            Said::Step(step) if self.turn.is_some() => self.step(step),
             Said::Plan { items } => event(EventKind::Plan { items }),
             Said::Compacted => event(EventKind::Compacted),
             Said::Retries { why } => vec![Output::Live(Live::Trouble { text: why })],
-            Said::Used(used) => self.uses(checks::used(used)?),
+            Said::Used(used) if self.turn.is_some() => self.uses(checks::used(used)?),
             Said::ContextUsed(used) => event(EventKind::context_used(used)),
             Said::Limits(its) if self.has_limits => {
                 vec![Output::Quota(limits::read(its.limits, now_ms())?)]
             }
-            Said::Paused(its) if self.has_limits && self.in_turn => {
+            Said::Paused(its) if self.has_limits && self.turn.is_some() => {
                 let its = checks::paused(its, now_ms())?;
                 event(EventKind::Paused {
                     window: its.window,
@@ -255,7 +252,7 @@ impl State {
                     cut_off: None,
                 })
             }
-            Said::Blocked(blocked) if self.in_turn => event(EventKind::blocked(blocked)),
+            Said::Blocked(blocked) if self.turn.is_some() => event(EventKind::blocked(blocked)),
             Said::Background { tasks } if self.can.runs_in_the_background => {
                 let mut tasks = checks::tasks(tasks)?;
                 for task in &mut tasks {
@@ -281,7 +278,7 @@ impl State {
                 event(EventKind::WakeUps { wake_ups })
             }
             Said::PlansNothing { is_so } => vec![Output::HasNoPlans(is_so)],
-            Said::Asks(asked) if self.in_turn => {
+            Said::Asks(asked) if self.turn.is_some() => {
                 let asked = checks::question(asked)?;
                 match asked.blocks && self.waits_for.is_some() {
                     true if self.asks_later.len() >= MOST_QUESTIONS_WAITING => {
@@ -296,8 +293,13 @@ impl State {
             }
             Said::Named { title } if self.can.names_threads => vec![Output::Title(title)],
             Said::Session { session } => {
-                self.session = checks::session(session)?;
-                vec![Output::Session(self.session.clone())]
+                let session = checks::session(session)?;
+                if session == self.session {
+                    vec![]
+                } else {
+                    self.session = session;
+                    vec![Output::Session(self.session.clone())]
+                }
             }
             Said::Can(can) if can != self.can => {
                 self.can = can;
@@ -310,6 +312,7 @@ impl State {
             Said::SignedOut => vec![Output::SignedOut],
             Said::TurnBegan
             | Said::TurnEnded(_)
+            | Said::Used(_)
             | Said::Heard { .. }
             | Said::Dropped { .. }
             | Said::Writes { .. }
@@ -440,16 +443,21 @@ impl State {
             helper: self.helper(used.helper),
             cut_off: used.cut_off,
         };
-        self.used.add(&response.clone().into());
+        let Some(turn) = &mut self.turn else {
+            return vec![];
+        };
+        turn.record(&response);
         vec![Output::Event(EventKind::responded(response))]
     }
 
     fn is_gone(&mut self, error: String) -> Vec<Output> {
-        if !self.in_turn {
+        if self.turn.is_none() {
             return vec![];
         }
         self.is_over = true;
-        let mut outputs = self.leaves_the_turn();
+        let Some((_turn, mut outputs)) = self.leaves_the_turn() else {
+            return vec![];
+        };
         outputs.push(Output::CutOff(error));
         outputs
     }
@@ -710,7 +718,7 @@ impl LiveAgent for Adapted {
 
     fn can_rest(&self) -> bool {
         let state = self.session.state.lock().unwrap();
-        state.rests && !state.in_turn && state.unheard.is_empty()
+        state.rests && state.turn.is_none() && state.unheard.is_empty()
     }
 }
 

@@ -841,6 +841,51 @@ mod tests {
         );
     }
 
+    #[test]
+    fn unknown_models_never_inherit_a_window_and_a_reset_clears_it() {
+        let mut log = Log::new();
+        let named = EventKind::context_used(ContextUsed {
+            tokens: 40,
+            window: Some(1_000),
+            model: Some("big".into()),
+        });
+        log.push(named);
+        let unknown = EventKind::context_used(ContextUsed {
+            tokens: 50,
+            window: None,
+            model: None,
+        });
+        log.push(unknown);
+        assert_eq!(
+            log.0.context.as_ref().map(|its| (its.tokens, its.window)),
+            Some((50, None))
+        );
+        let named_again = EventKind::context_used(ContextUsed {
+            tokens: 60,
+            window: Some(2_000),
+            model: Some("big".into()),
+        });
+        log.push(named_again);
+        let other_unknown = EventKind::context_used(ContextUsed {
+            tokens: 70,
+            window: None,
+            model: None,
+        });
+        log.push(other_unknown);
+        assert_eq!(
+            log.0.context.as_ref().map(|its| (its.tokens, its.window)),
+            Some((70, None))
+        );
+        let named_once_more = EventKind::context_used(ContextUsed {
+            tokens: 80,
+            window: Some(3_000),
+            model: Some("big".into()),
+        });
+        log.push(named_once_more);
+        log.push(EventKind::context_used(ContextUsed::default()));
+        assert_eq!(log.0.context, Some(ContextUsed::default()));
+    }
+
     fn finished(end: TurnEnd) -> EventKind {
         EventKind::turn_finished(
             end,

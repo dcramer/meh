@@ -21,6 +21,7 @@ pub mod stub_shop;
 mod test_session;
 pub mod thinking_summary;
 pub mod timed_command;
+pub mod usage;
 
 use axum::http::HeaderName;
 use meh_link::{

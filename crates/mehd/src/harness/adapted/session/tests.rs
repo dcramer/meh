@@ -135,7 +135,7 @@ fn only_a_tool_that_doesnt_show_itself_is_a_step() {
             "tool": tool});
         let said: Said = from_value(json!({"method": "step", "params": step})).unwrap();
         let mut state = State::of("s1".to_owned(), Can::default(), false);
-        state.in_turn = true;
+        state.turn = Some(TurnUsage::default());
         let subjects = state.hears(said).unwrap().into_iter().map(|out| match out {
             Output::Event(EventKind::Step(step)) => step.subject,
             other => panic!("{other:?}"),
@@ -336,7 +336,7 @@ fn whatever_an_adapter_says_a_turn_stays_whole() {
                     .for_each(|it| heard.hears(it));
             }
         }
-        assert_eq!(heard.in_turn, state.in_turn);
+        assert_eq!(heard.in_turn, state.turn.is_some());
         let once = |all: &[String], one: &str| all.iter().filter(|it| *it == one).count();
         for one in ["h1", "h2"] {
             assert!(once(&heard.heard, one) + once(&heard.dropped, one) <= 1);
@@ -516,6 +516,34 @@ fn its_own_count_of_a_turn_goes_before_what_was_added_up() {
 }
 
 #[test]
+fn used_outside_a_turn_does_not_leak_into_the_next_and_a_duplicate_begin_keeps_observations() {
+    let usage = |input: u64| {
+        let used = json!({"model": "acme/one", "usage": {"input": input, "output": 0,
+            "cache_read": 0, "cache_write": 0}, "began_ms": 1, "ended_ms": 2});
+        from_value::<Said>(json!({"method": "used", "params": used})).unwrap()
+    };
+    let mut state = State::of("s1".to_owned(), Can::default(), false);
+    assert_eq!(state.hears(usage(11)), Ok(vec![]));
+    assert_eq!(
+        state.hears(Said::TurnBegan),
+        Ok(vec![Output::Event(EventKind::TurnStarted)])
+    );
+    assert_eq!(state.hears(usage(3)).unwrap().len(), 1);
+    assert_eq!(state.hears(Said::TurnBegan), Ok(vec![]));
+    assert_eq!(state.hears(usage(4)).unwrap().len(), 1);
+    let ended =
+        from_value::<Said>(json!({"method": "turn_ended", "params": {"how": "finished"}})).unwrap();
+    let outputs = state.hears(ended).unwrap();
+    match &outputs[..] {
+        [Output::Event(EventKind::TurnFinished { usage, .. })] => {
+            assert_eq!(usage.all.input, 7);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(state.hears(usage(9)), Ok(vec![]));
+}
+
+#[test]
 fn a_new_session_is_the_one_it_goes_on_with() {
     let mut state = State::of("s1".to_owned(), Can::default(), false);
     let session = |to: &str| Said::Session {
@@ -525,6 +553,7 @@ fn a_new_session_is_the_one_it_goes_on_with() {
         state.hears(session("s2")),
         Ok(vec![Output::Session("s2".to_owned())])
     );
+    assert_eq!(state.hears(session("s2")), Ok(vec![]));
     assert!(state.hears(session("")).is_err());
     assert_eq!(state.session, "s2");
 }
@@ -553,7 +582,7 @@ fn a_turn_whose_end_or_question_cant_be_read_is_over() {
         let mut state = State::of("s1".to_owned(), Can::default(), false);
         reads(&mut state, "turn_began", Value::Null);
         let outputs = reads(&mut state, method, params);
-        (outputs, state.in_turn)
+        (outputs, state.turn.is_some())
     };
     let (outputs, in_turn) = after("turn_ended", json!({"how": "tired"}));
     let [Output::Event(EventKind::TurnFinished { end, .. })] = &outputs[..] else {
