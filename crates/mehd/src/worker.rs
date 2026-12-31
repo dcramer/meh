@@ -803,8 +803,7 @@ impl Worker {
                     session.ended && actor.is_already_ended(&session.run_id, session.last_seq);
                 if already_ended {
                     runtime.ack(&session.run_id, session.last_seq);
-                } else {
-                    actor.attach_session(session);
+                } else if actor.attach_session(session) {
                     handled = true;
                 }
             }
@@ -818,7 +817,7 @@ impl Worker {
                     runtime.ack_script(&script.script_id);
                 }
             }
-            if !handled {
+            if !handled && !actor.is_closing_session() {
                 actor.recover_after_disconnect(CutOff::Meh, None);
             }
             actors.push((thread, actor));

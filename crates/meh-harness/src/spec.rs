@@ -3,7 +3,7 @@ use meh_link::{icons::sum_of, release::Version};
 use meh_proto::{
     event::ModelChoice,
     extension::{Api, OfferedModel},
-    id::ThreadId,
+    id::{ProfileId, ThreadId},
     profile::{Account, Harness},
     usage_totals::UsageTotals,
 };
@@ -226,6 +226,8 @@ impl SignInSpec {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StartSession {
     pub thread: ThreadId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<ProfileId>,
     pub harness: Harness,
     pub program: ProgramSpec,
     #[serde(default)]

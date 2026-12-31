@@ -615,11 +615,13 @@ async fn stuck_after_a_restart(did_something: bool) -> Option<StuckBy> {
             run_id: run_id.clone(),
             runner_id: "runner-1".into(),
             harness: Harness::ClaudeCode,
+            profile: Some(bench.profile),
             session: Box::new(FakeSession {
                 run_id,
                 fake: bench.fake.clone(),
                 session: session_id.clone(),
             }),
+            session_ids: vec![session_id.clone()],
             session_id,
             program_version: None,
             program_match: None,

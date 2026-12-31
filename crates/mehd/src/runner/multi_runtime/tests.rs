@@ -144,6 +144,8 @@ fn session(run: &str, thread: ThreadId) -> SessionInventory {
         thread,
         harness: Harness::ClaudeCode,
         session_id: run.to_owned(),
+        profile: None,
+        session_ids: vec![run.to_owned()],
         program_version: None,
         program_match: None,
         paid_with: None,

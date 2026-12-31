@@ -17,7 +17,7 @@ use meh_proto::{
     content::Block,
     event::{EventKind, Live, ModelChoice},
     extension::Works,
-    id::{QuestionId, ThreadId},
+    id::{ProfileId, QuestionId, ThreadId},
     profile::Harness,
     quota::Reading,
     usage_totals::UsageTotals,
@@ -290,6 +290,10 @@ pub struct SessionInventory {
     pub thread: ThreadId,
     pub harness: Harness,
     pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<ProfileId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub session_ids: Vec<String>,
     #[serde(default, with = "version")]
     pub program_version: Option<Version>,
     #[serde(default)]
@@ -949,6 +953,7 @@ mod tests {
     fn mehd_to_runner_wire_json_stays_compatible() {
         let thread: ThreadId = "01ARZ3NDEKTSV4RRFFQ69G5FAV".parse().unwrap();
         let question: QuestionId = "01ARZ3NDEKTSV4RRFFQ69G5FAW".parse().unwrap();
+        let profile: ProfileId = "01ARZ3NDEKTSV4RRFFQ69G5FAV".parse().unwrap();
 
         assert_wire_json(
             r#"{"frame":"req","id":1,"body":{"op":"attach","protocol_version":1,"mehd_version":"1.2.3","says_may_go_on":true}}"#,
@@ -993,11 +998,12 @@ mod tests {
         );
         assert_wire_json(r#"{"op":"prepare_detach"}"#, &RunnerRequest::PrepareDetach);
         assert_wire_json(
-            r#"{"op":"start_session","spec":{"thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","harness":"claude_code","program":{"path":"/opt/claude","version":"2.1.0"},"sidecar":{"node":"/opt/node","script":"/opt/sidecar.mjs"},"sign_in":{"home":"/acc","api_key":"k","plan":{"name":"p","api":"https://a"},"cloud":{"project":"pr","location":"us"},"as_it_is":false,"on_plan":true},"folder":"/work","title":"Fix","resume":"s1","counted":{"input":1,"output":2,"cache_read":0,"cache_write":0},"has_no_plans":false,"choice":{"model":"sonnet"},"port":4100,"path":"/usr/bin","instructions":"Hi","tools":[],"servers":["gh"],"skills":["/sk"]},"program_match":{"Prefix":"/opt/claude-"}}"#,
+            r#"{"op":"start_session","spec":{"thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","profile":"01ARZ3NDEKTSV4RRFFQ69G5FAV","harness":"claude_code","program":{"path":"/opt/claude","version":"2.1.0"},"sidecar":{"node":"/opt/node","script":"/opt/sidecar.mjs"},"sign_in":{"home":"/acc","api_key":"k","plan":{"name":"p","api":"https://a"},"cloud":{"project":"pr","location":"us"},"as_it_is":false,"on_plan":true},"folder":"/work","title":"Fix","resume":"s1","counted":{"input":1,"output":2,"cache_read":0,"cache_write":0},"has_no_plans":false,"choice":{"model":"sonnet"},"port":4100,"path":"/usr/bin","instructions":"Hi","tools":[],"servers":["gh"],"skills":["/sk"]},"program_match":{"Prefix":"/opt/claude-"}}"#,
             &RunnerRequest::StartSession {
                 spec: Box::new(StartSession {
                     adapter: None,
                     thread,
+                    profile: Some(profile),
                     told: Default::default(),
                     models_file: None,
                     paid_with: None,
@@ -1402,6 +1408,7 @@ mod tests {
         let thread: ThreadId = "01ARZ3NDEKTSV4RRFFQ69G5FAV".parse().unwrap();
         let question: QuestionId = "01ARZ3NDEKTSV4RRFFQ69G5FAW".parse().unwrap();
         let message: MessageId = "01ARZ3NDEKTSV4RRFFQ69G5FAX".parse().unwrap();
+        let profile: ProfileId = "01ARZ3NDEKTSV4RRFFQ69G5FAV".parse().unwrap();
 
         assert_wire_json(r#"{"reply":"ok"}"#, &RunnerReply::Ok);
         let uses = |cpu| {
@@ -1419,7 +1426,7 @@ mod tests {
             &uses(Some([(thread, 3)].into())),
         );
         assert_wire_json(
-            r#"{"reply":"inventory","protocol_version":1,"runner_id":"r0","version":"1.2.0","started_at_ms":100,"pid":42,"using_paths":["/opt/claude"],"sessions":[{"run_id":"run1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","harness":"codex","session_id":"s1","program_version":"0.150.0","program_match":null,"capabilities":{"steer":true,"steers_at_once":false,"names_threads":false,"says_when_blocked":false},"in_turn":true,"ended":false,"pending_question":"01ARZ3NDEKTSV4RRFFQ69G5FAW","in_flight":["h1"],"sent":["h0"],"last_seq":5,"acked":3}],"scripts":[{"script_id":"sc1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","kind":"Setup","finished":{"Ok":null}}],"servers":[{"slot":"s1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","config_hash":"h","era":"e1","hello":{"serverInfo":{"name":"gh"}},"tools_changed":true,"is_closed":false,"has_screen":true}],"screens":[{"thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","open":{"at":2,"all":[]}}],"terminals":[{"id":"t1","end":12}],"succeeded_terminals":["t0"],"pending_calls":[{"call_id":"c1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","run_id":"run1","after_seq":5}]}"#,
+            r#"{"reply":"inventory","protocol_version":1,"runner_id":"r0","version":"1.2.0","started_at_ms":100,"pid":42,"using_paths":["/opt/claude"],"sessions":[{"run_id":"run1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","harness":"codex","session_id":"s1","profile":"01ARZ3NDEKTSV4RRFFQ69G5FAV","session_ids":["s0","s1"],"program_version":"0.150.0","program_match":null,"capabilities":{"steer":true,"steers_at_once":false,"names_threads":false,"says_when_blocked":false},"in_turn":true,"ended":false,"pending_question":"01ARZ3NDEKTSV4RRFFQ69G5FAW","in_flight":["h1"],"sent":["h0"],"last_seq":5,"acked":3}],"scripts":[{"script_id":"sc1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","kind":"Setup","finished":{"Ok":null}}],"servers":[{"slot":"s1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","config_hash":"h","era":"e1","hello":{"serverInfo":{"name":"gh"}},"tools_changed":true,"is_closed":false,"has_screen":true}],"screens":[{"thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","open":{"at":2,"all":[]}}],"terminals":[{"id":"t1","end":12}],"succeeded_terminals":["t0"],"pending_calls":[{"call_id":"c1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","run_id":"run1","after_seq":5}]}"#,
             &RunnerReply::Inventory(Box::new(Inventory {
                 protocol_version: 1,
                 runner_id: "r0".to_owned(),
@@ -1432,6 +1439,8 @@ mod tests {
                     thread,
                     harness: Harness::Codex,
                     session_id: "s1".to_owned(),
+                    profile: Some(profile),
+                    session_ids: vec!["s0".to_owned(), "s1".to_owned()],
                     program_version: Some(Version::new(0, 150, 0)),
                     program_match: None,
                     paid_with: None,

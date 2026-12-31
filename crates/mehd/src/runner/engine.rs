@@ -25,7 +25,7 @@ use meh_harness::Host;
 use meh_link::{api::Takes, dev_overrides, pairing::Bytes, release::Version};
 use meh_proto::{
     event::EventKind,
-    id::{MessageId, QuestionId, ThreadId},
+    id::{MessageId, ProfileId, QuestionId, ThreadId},
     profile::Harness,
     usage_totals::UsageTotals,
 };
@@ -71,6 +71,7 @@ struct AttachedLink {
 
 struct SessionState {
     session_id: String,
+    session_ids: Vec<String>,
     capabilities: super::Capabilities,
     in_turn: bool,
     ended: bool,
@@ -87,9 +88,19 @@ struct SessionState {
 }
 
 impl SessionState {
-    fn of(session_id: String, capabilities: super::Capabilities) -> Self {
+    fn of(session_id: String, capabilities: super::Capabilities, resume: Option<String>) -> Self {
+        let mut session_ids = Vec::new();
+        if let Some(resume) = resume.filter(|its| !its.is_empty())
+            && !session_ids.contains(&resume)
+        {
+            session_ids.push(resume);
+        }
+        if !session_id.is_empty() && !session_ids.contains(&session_id) {
+            session_ids.push(session_id.clone());
+        }
         Self {
             session_id,
+            session_ids,
             capabilities,
             in_turn: false,
             ended: false,
@@ -111,6 +122,7 @@ struct SessionEntry {
     run_id: RunId,
     thread: ThreadId,
     harness: Harness,
+    profile: Option<ProfileId>,
     program_version: Option<Version>,
     program_match: Option<ProgramMatch>,
     paid_with: Option<String>,
@@ -1093,6 +1105,8 @@ impl Engine {
                         thread: entry.thread,
                         harness: entry.harness,
                         session_id: state.session_id.clone(),
+                        profile: entry.profile,
+                        session_ids: state.session_ids.clone(),
                         program_version: entry.program_version,
                         program_match: entry.program_match.clone(),
                         paid_with: entry.paid_with.clone(),
@@ -1387,6 +1401,8 @@ impl Engine {
         let _guard = StartingGuard(self.clone());
         let run_id = format!("{:032x}", rand::random::<u128>());
         let thread = spec.thread;
+        let profile = spec.profile;
+        let resumed = spec.resume.clone();
         let harness = spec.harness;
         let program_version = spec.program.version;
         let paid_with = spec.paid_with.clone();
@@ -1481,6 +1497,7 @@ impl Engine {
                     run_id: run_id.clone(),
                     thread,
                     harness,
+                    profile,
                     program_version,
                     program_match,
                     paid_with,
@@ -1490,7 +1507,7 @@ impl Engine {
                     instructions,
                     agent: Arc::from(agent),
                     _door: host_door,
-                    state: Mutex::new(SessionState::of(session_id.clone(), capabilities)),
+                    state: Mutex::new(SessionState::of(session_id.clone(), capabilities, resumed)),
                     drained: Notify::new(),
                     may_go_on: Notify::new(),
                 };
@@ -1682,7 +1699,12 @@ impl Engine {
             }) => {
                 state.pending_question.take_if(|its| its == id);
             }
-            DurableOutput::Session(id) => state.session_id = id.clone(),
+            DurableOutput::Session(id) => {
+                state.session_id = id.clone();
+                if !id.is_empty() && !state.session_ids.iter().any(|its| its == id) {
+                    state.session_ids.push(id.clone());
+                }
+            }
             DurableOutput::Heard { handover, .. } | DurableOutput::Dropped(handover) => {
                 state.in_flight.retain(|h| h != handover);
                 state.sent.retain(|h| h != handover);
@@ -2181,6 +2203,7 @@ fn session_environment(
 mod tests {
     use super::*;
     use crate::adapter::Reply;
+    use crate::harness::LiveHarness;
     use meh_proto::{
         content::Block,
         event::{ModelChoice, TurnEnd},
@@ -2265,6 +2288,72 @@ mod tests {
         }
     }
 
+    struct ReportsSession(String);
+
+    impl LiveAgent for ReportsSession {
+        fn session(&self) -> String {
+            self.0.clone()
+        }
+        fn capabilities(&self) -> super::super::Capabilities {
+            super::super::Capabilities::default()
+        }
+        fn send<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a [Block],
+            _: &'a ModelChoice,
+        ) -> Reply<'a, (), NotSent> {
+            Box::pin(pending())
+        }
+        fn steer<'a>(&'a self, _: &'a str, _: &'a [Block]) -> Reply<'a, (), NotSent> {
+            Box::pin(pending())
+        }
+        fn move_to_background(&self) -> Reply<'_, bool> {
+            meh_harness::moves_nothing_to_the_background()
+        }
+        fn give_back<'a>(&'a self, _: &'a str) -> Reply<'a, GivenBack> {
+            Box::pin(async { Ok(GivenBack::CantSay) })
+        }
+        fn interrupt(&self) -> Reply<'_, ()> {
+            Box::pin(async { Ok(()) })
+        }
+        fn close(&self) -> Reply<'_, ()> {
+            Box::pin(async { Ok(()) })
+        }
+        fn stop_task<'a>(&'a self, _: &'a str) -> Reply<'a, ()> {
+            Box::pin(async { Ok(()) })
+        }
+        fn answer<'a>(&'a self, _: QuestionId, _: &'a str) -> Reply<'a, (), NotSent> {
+            Box::pin(async { Ok(()) })
+        }
+        fn may_begin_what_it_hasnt_read(&self) -> bool {
+            false
+        }
+        fn can_rest(&self) -> bool {
+            false
+        }
+    }
+
+    struct ReportsHarness(&'static str);
+
+    impl LiveHarness for ReportsHarness {
+        fn start<'a>(
+            &'a self,
+            _: &'a LiveEnv,
+            _: StartSession,
+            _: meh_harness::processes::Environment,
+        ) -> Reply<'a, LiveStart> {
+            let session = self.0.to_owned();
+            Box::pin(async move {
+                let (_say, outputs) = mpsc::unbounded_channel();
+                Ok(LiveStart::Started {
+                    agent: Box::new(ReportsSession(session)),
+                    outputs,
+                })
+            })
+        }
+    }
+
     struct Bench {
         _folder: meh_testing::TestDir,
         engine: Arc<Engine>,
@@ -2273,6 +2362,10 @@ mod tests {
 
     impl Bench {
         fn new() -> Self {
+            Self::with_harnesses(LiveHarnesses::default())
+        }
+
+        fn with_harnesses(harnesses: LiveHarnesses) -> Self {
             let folder = meh_testing::TestDir::new();
             let agent_socket = AgentSocket::new(&folder, "mehd".into());
             let engine = Engine::new(
@@ -2280,7 +2373,7 @@ mod tests {
                 Version::own(),
                 Home(folder.to_path_buf()),
                 agent_socket,
-                LiveHarnesses::default(),
+                harnesses,
             );
             Self {
                 _folder: folder,
@@ -2295,6 +2388,7 @@ mod tests {
                 run_id: run_id.to_owned(),
                 thread: self.thread,
                 harness: Harness::ClaudeCode,
+                profile: None,
                 program_version: None,
                 program_match: None,
                 paid_with: None,
@@ -2307,6 +2401,7 @@ mod tests {
                 state: Mutex::new(SessionState::of(
                     "session".into(),
                     super::super::Capabilities::default(),
+                    None,
                 )),
                 drained: Notify::new(),
                 may_go_on: Notify::new(),
@@ -2898,6 +2993,37 @@ mod tests {
             }
         ));
         assert!(engine.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_resumed_session_keeps_both_the_asked_and_reported_session_ids() {
+        let harnesses = LiveHarnesses::default().each(|_| Box::new(ReportsHarness("s2")));
+        let bench = Bench::with_harnesses(harnesses);
+        let _mehd = bench.is_attached(|| Value::Null, |_| {});
+        let spec = StartSession {
+            resume: Some("s1".to_owned()),
+            ..StartSession::pretend(
+                bench.thread,
+                Harness::ClaudeCode,
+                bench._folder.to_path_buf(),
+            )
+        };
+        let reply = bench.engine.start_session(1, spec, None).await;
+        assert!(
+            matches!(
+                reply,
+                RunnerReply::StartSession(StartOutcome::Started { .. })
+            ),
+            "{reply:?}"
+        );
+        let inventory = bench.engine.inventory();
+        let session = inventory
+            .sessions
+            .iter()
+            .find(|its| its.thread == bench.thread)
+            .unwrap();
+        assert_eq!(session.session_id, "s2");
+        assert_eq!(session.session_ids, ["s1", "s2"]);
     }
 
     #[tokio::test]
