@@ -17,6 +17,7 @@ declare module "meh" {
     readonly options?: Readonly<Record<string, boolean>>;
     readonly saved?: Json;
     readonly saved_for_project?: Json;
+    readonly cache: Cache;
     branch(): Promise<string | null>;
     changes(): Promise<Change[]>;
     diff(path: string): Promise<string>;
@@ -142,7 +143,13 @@ declare module "meh" {
     bundle(options?: { include_state?: boolean }): Promise<ArtifactBundle>;
   }
 
-  export interface ClickedArtifact extends Artifact {
+  interface HasCache {
+    readonly cache: Cache;
+  }
+
+  export interface DrawnArtifact extends Artifact, HasCache {}
+
+  export interface ClickedArtifact extends DrawnArtifact {
     readonly idempotency_key?: string;
     save(what: Plain | undefined): Promise<void>;
     readonly http: HttpClient;
@@ -157,6 +164,7 @@ declare module "meh" {
     readonly artifact?: ClickedArtifact;
     readonly hosts: readonly string[];
     readonly http: HttpClient;
+    readonly cache: Cache;
     readonly idempotency_key?: string;
   }
 
@@ -195,8 +203,8 @@ declare module "meh" {
       };
 
   export interface ArtifactPanel<At = Json> {
-    glance?(artifact: Artifact): MayBe<Glance | void>;
-    render(artifact: Artifact, at?: At): MayBe<ViewOfSettings>;
+    glance?(artifact: DrawnArtifact): MayBe<Glance | void>;
+    render(artifact: DrawnArtifact, at?: At): MayBe<ViewOfSettings>;
     actions?: Record<string, Action<ClickedArtifact>>;
   }
 
@@ -208,8 +216,8 @@ declare module "meh" {
 
   export type PageRenderOptions = { readonly reload: boolean };
   export interface Page<At = Json, Of extends Project | Account = Project> {
-    glance?(of: Of): MayBe<PageGlance | void>;
-    render(of: Of, at?: At, options?: PageRenderOptions): Promise<ViewOf<Of>> | ViewOf<Of>;
+    glance?(of: Of & HasCache): MayBe<PageGlance | void>;
+    render(of: Of & HasCache, at?: At, options?: PageRenderOptions): Promise<ViewOf<Of>> | ViewOf<Of>;
   }
 
   type ViewOf<Of> = Of extends Account ? ViewOfAccount : ViewOfThreads;
@@ -217,6 +225,7 @@ declare module "meh" {
   export interface Cache {
     get<T = Json>(key: string): Promise<T | undefined>;
     set(key: string, value: Plain, options?: { ttl_ms?: number }): Promise<void>;
+    add(key: string, value: Plain, options?: { ttl_ms?: number }): Promise<boolean>;
     delete(key: string): Promise<void>;
     clear(prefix?: string): Promise<void>;
   }
@@ -234,13 +243,13 @@ declare module "meh" {
   }
 
   export type Destination = { url: string; pointer: string; label: string; value: Json };
-  export interface ClickedAccount extends AccountKnows {
+  export interface ClickedAccount extends AccountKnows, HasCache {
     post<T = Json>(url: string, body: Plain): Promise<T>;
     send_threads_to(it: Destination | undefined): Promise<void>;
   }
 
   export interface Settings<At = Json> {
-    render(its: Account, at?: At): Promise<ViewOfSettings> | ViewOfSettings;
+    render(its: Account & HasCache, at?: At): Promise<ViewOfSettings> | ViewOfSettings;
     actions?: Record<string, Action<ClickedAccount>>;
   }
 
@@ -440,11 +449,12 @@ declare module "meh/test" {
     state?: Json;
     responses?: Record<string, MockResponse> | ((url: string, request: { method: string; body?: Json; headers?: Record<string, string>; compress?: string }) => MockResponse | undefined);
   };
-  type ArtifactInput = { artifact: MockArtifact };
-  type ThreadInput = { thread: MockThread };
-  type ProjectInput = { project: MockProject };
-  type AccountInput = { account: MockAccount };
-  type AccountPageInput = { account: MockAccount; cache?: TestCache };
+  type WithCache = { cache?: Pick<Cache, "get" | "set" | "delete" | "clear"> };
+  type ArtifactInput = { artifact: MockArtifact } & WithCache;
+  type ThreadInput = { thread: MockThread } & WithCache;
+  type ProjectInput = { project: MockProject } & WithCache;
+  type AccountInput = { account: MockAccount } & WithCache;
+  type AccountPageInput = AccountInput;
   type NamedPage = { page?: string };
   type AtStep = { at?: Json };
   type ReloadStep = { reload?: boolean };
@@ -505,6 +515,7 @@ declare module "meh/test" {
     artifact?: MockArtifact;
     mode?: "run" | "describe";
     idempotency_key?: string;
+    cache?: TestCache;
   };
 
   export type ToolRan = {
@@ -516,11 +527,11 @@ declare module "meh/test" {
   export const render: {
     panel(input: ThreadInput & AtStep): Promise<Rendered>;
     artifact(input: ArtifactInput & AtStep): Promise<Rendered>;
-    page(input: (ProjectInput | AccountPageInput) & NamedPage & AtStep & ReloadStep): Promise<Rendered>;
+    page(input: (ProjectInput | AccountInput) & NamedPage & AtStep & ReloadStep): Promise<Rendered>;
     settings(input: AccountInput): Promise<Rendered>;
     glance(input: ThreadInput): Promise<Glance | undefined>;
     glance(input: ArtifactInput): Promise<Glance | undefined>;
-    glance(input: (ProjectInput | AccountPageInput) & NamedPage): Promise<PageGlance | undefined>;
+    glance(input: (ProjectInput | AccountInput) & NamedPage): Promise<PageGlance | undefined>;
     widget(step: ToolStep): Promise<Widget | undefined>;
     tool(input: ToolInput): Promise<ToolRan>;
   };

@@ -261,6 +261,15 @@
         await asks({ does: "cache_set", id, key, value: checked, ...checkCacheSetOptions(options, stack) }, undefined, stack);
       }));
     },
+    add: (key, value, options) => {
+      const stack = place();
+      return waits(Promise.resolve().then(async () => {
+        if (typeof key !== "string") throw thrown("cache.add expects a string key", stack);
+        const checked = checkCacheValue(value, stack);
+        const res = await asks({ does: "cache_add", id, key, value: checked, ...checkCacheSetOptions(options, stack) }, undefined, stack);
+        return res?.added === true;
+      }));
+    },
     delete: (key) => {
       const stack = place();
       return waits(Promise.resolve().then(async () => {
@@ -342,11 +351,13 @@
   const renders = (part) => ({ at, ...given }) => waits(draws(part, given, at, place()));
   const glances = async (rawGiven, stack) => {
     if (rawGiven && Object.hasOwn(rawGiven, "thread")) {
-      const { glance, names } = await asks({ does: "glance", part: "panel" }, rawGiven, stack);
+      const { given, cache_id } = extractCache(rawGiven, stack);
+      const { glance, names } = await asks({ does: "glance", part: "panel", cache: cache_id }, given, stack);
       return named(glance, names) ?? undefined;
     }
     if (rawGiven && Object.hasOwn(rawGiven, "artifact")) {
-      const { glance, names } = await asks({ does: "glance", part: "artifact" }, rawGiven, stack);
+      const { given, cache_id } = extractCache(rawGiven, stack);
+      const { glance, names } = await asks({ does: "glance", part: "artifact", cache: cache_id }, given, stack);
       return named(glance, names) ?? undefined;
     }
     const { page, ...rest } = rawGiven ?? {};
@@ -358,7 +369,8 @@
     const { widget } = await asks({ does: "widget", step }, undefined, stack);
     return widget ?? undefined;
   };
-  const runTool = async ({ tool, args, mode, idempotency_key, ...given }, stack) => {
+  const runTool = async ({ tool, args, mode, idempotency_key, ...rest }, stack) => {
+    const { given, cache_id } = extractCache(rest, stack);
     const hasArtifact = Object.hasOwn(given, "artifact");
     const res = await asks(
       {
@@ -367,6 +379,7 @@
         tool,
         args: args ?? {},
         mode: mode ?? "run",
+        cache: cache_id,
         ...(idempotency_key ? { idempotency_key } : {}),
       },
       hasArtifact ? given : undefined,

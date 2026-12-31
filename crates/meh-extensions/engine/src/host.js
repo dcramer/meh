@@ -27,6 +27,7 @@
     github: github ?? undefined,
     pull_request: pull_request ? onlyShown(pull_request) : undefined,
     options: frozenOptions(options),
+    cache: cacheOf(),
     saved: kept ?? undefined,
     saved_for_project: chosen ?? undefined,
     start: (it) => starts(it, it.save),
@@ -60,7 +61,12 @@
 
   const hostOf = (url) => /^https:\/\/([^/?#]*)/.exec(url)?.[1] ?? "It";
 
-  const knownTo = ({ account, sends_to, options }) => ({ account, sends_to: sends_to ?? undefined, options: frozenOptions(options) });
+  const knownTo = ({ account, sends_to, options }) => ({
+    account,
+    sends_to: sends_to ?? undefined,
+    options: frozenOptions(options),
+    cache: cacheOf(),
+  });
 
   const answered = (url, { status, json }) => {
     if (status >= 200 && status < 300) return json;
@@ -126,6 +132,12 @@
       const checked = checkCacheValue(value);
       await wants("cache_set", { key, value: checked, ...checkCacheSetOptions(options) });
     },
+    add: async (key, value, options) => {
+      if (typeof key !== "string") throw new Error("cache.add expects a string key");
+      const checked = checkCacheValue(value);
+      const res = await wants("cache_add", { key, value: checked, ...checkCacheSetOptions(options) });
+      return res?.added === true;
+    },
     delete: async (key) => {
       if (typeof key !== "string") throw new Error("cache.delete expects a string key");
       await wants("cache_delete", { key });
@@ -167,7 +179,12 @@
     return view;
   };
 
-  const projectOf = ({ options, ...known }) => ({ ...known, options: frozenOptions(options), threads: () => wants("threads") });
+  const projectOf = ({ options, ...known }) => ({
+    ...known,
+    options: frozenOptions(options),
+    cache: cacheOf(),
+    threads: () => wants("threads"),
+  });
 
   const httpOf = () => {
     const request = (url, options = {}) => {
@@ -206,9 +223,12 @@
             this.saved = what ?? undefined;
           },
           http: httpOf(),
+          cache: cacheOf(),
         }
       : {}),
   });
+
+  const drawnArtifactOf = (known) => ({ ...artifactOf(known), cache: cacheOf() });
 
   const isFunction = (it) => typeof it === "function";
   const has = (what) => `plugin.json has ${what === "settings" ? what : `a ${what}`}, and main.ts has no`;
@@ -350,6 +370,7 @@
         ...(artifact ? { artifact: artifactOf(artifact, true) } : {}),
         hosts: Object.freeze([...(hosts ?? [])]),
         http: httpOf(),
+        cache: cacheOf(),
         ...(idempotency_key ? { idempotency_key } : {}),
       };
       let out;
@@ -366,18 +387,18 @@
     }
     if (call === "has_page_glance") return hasPageGlance(page);
     if (call === "page_glance") {
-      const of = account ? { ...readsOf(account), cache: cacheOf() } : projectOf(project);
+      const of = account ? readsOf(account) : projectOf(project);
       return (await pageGlance(page, of)) ?? null;
     }
-    if (call === "artifact_glance") return (await artifactGlance(artifactOf(artifact, false))) ?? null;
-    if (call === "artifact") return draws("artifact")(artifactOf(artifact, false), at ?? undefined);
+    if (call === "artifact_glance") return (await artifactGlance(drawnArtifactOf(artifact))) ?? null;
+    if (call === "artifact") return draws("artifact")(drawnArtifactOf(artifact), at ?? undefined);
     if (call === "click_in_artifact") return clicks(actions("artifact"), does, artifactOf(artifact, true), about);
     if (call === "widget") {
       const rendered = await widget(tool)(step);
       return rendered ?? null;
     }
     if (call === "page") return draws("page", page)(projectOf(project), at ?? undefined, { reload: Boolean(reload) });
-    if (call === "page_of_account") return draws("page", page)({ ...readsOf(account), cache: cacheOf() }, at ?? undefined, { reload: Boolean(reload) });
+    if (call === "page_of_account") return draws("page", page)(readsOf(account), at ?? undefined, { reload: Boolean(reload) });
     if (call === "settings") return isInSettings(await draws("settings")(readsOf(account), at));
     if (call === "click_in_settings") return clicks(actions("settings"), does, clickedOf(account), about);
     const thread = shown(known);

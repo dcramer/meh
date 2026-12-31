@@ -1,7 +1,8 @@
 use super::{artifact_host::InArtifact, settings_host::InSettings};
 use crate::{
     Gateway, GatewayError, Result,
-    components::extensions::{self, AccountCacheAccess},
+    components::extensions::{self, AccountCacheAccess, OwnCache},
+    now_ms,
     shared::{
         access::{Asker, RequestedBy},
         account,
@@ -11,7 +12,7 @@ use crate::{
         PinnedArtifactSnapshot, answer_snapshot_read, load_pinned_snapshot,
     },
 };
-use meh_extensions::{Ask, CacheBudget, OfAccount, OfArtifact, Say, ThreadInList};
+use meh_extensions::{Ask, CacheBudget, MemoryCache, OfAccount, OfArtifact, Say, ThreadInList};
 use meh_link::{
     api::{extensions::ReadAccount, gateway_rpc, thread_rpc, views::mark_of},
     rpc::read,
@@ -88,11 +89,13 @@ pub struct Host {
     pub thread: Option<ThreadId>,
     pub artifact: Option<ArtifactId>,
     pub artifact_pin: Option<(u64, u64)>,
-    pub artifact_extension: String,
+    pub extension: String,
     pub artifact_snapshot: tokio::sync::OnceCell<PinnedArtifactSnapshot>,
     pub listed: Vec<ThreadInList>,
     pub signed_in: Option<SignedIn>,
     pub cache_access: Option<AccountCacheAccess>,
+    pub own_cache: OwnCache,
+    pub trial_cache: Option<Mutex<MemoryCache>>,
     pub cache_budget: Arc<Mutex<CacheBudget>>,
     pub trail: Mutex<Trail>,
     pub bundles: Mutex<BTreeMap<String, Vec<u8>>>,
@@ -168,12 +171,14 @@ impl Host {
                 }
             },
             Ask::Cache(ask) => {
+                if let Some(cache) = &self.trial_cache {
+                    let mut budget = self.cache_budget.lock().unwrap();
+                    return cache.lock().unwrap().run(&ask, Some(&mut budget), now_ms());
+                }
                 let Some(expected) = self.cache_access.clone() else {
-                    let why = match self.signed_in {
-                        Some(_) => "sign in again",
-                        None => "sign in first",
-                    };
-                    return Err(why.to_owned());
+                    let answer = self.own_cache.run(ask).await;
+                    self.trail.lock().unwrap().read.push(mark_of(&answer));
+                    return answer;
                 };
                 let cache = self
                     .gateway
@@ -246,7 +251,7 @@ impl Host {
                     expected_version,
                     expected_gen,
                     true,
-                    &self.artifact_extension,
+                    &self.extension,
                 )
                 .await
                 .map_err(|err| err.to_string())

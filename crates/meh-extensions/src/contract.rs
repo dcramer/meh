@@ -236,7 +236,18 @@ fn needs(ask: &Ask) -> Needs {
         Ask::Account(OfAccount::Get { .. }) => (None, &["settings", "page_of_account"]),
         Ask::Account(OfAccount::Post { .. }) => (Some("writes"), &["click_in_settings"]),
         Ask::Account(OfAccount::SendThreadsTo { .. }) => (Some("exports"), &["click_in_settings"]),
-        Ask::Cache(_) => (None, &["page_of_account"]),
+        Ask::Cache(_) => (
+            None,
+            &[
+                "glance",
+                "panel",
+                "click",
+                "page",
+                "page_of_account",
+                "settings",
+                "click_in_settings",
+            ],
+        ),
         Ask::Artifact(_) => (Some("artifacts"), &["click_in_artifact"]),
         Ask::Http(_) => (Some("hosts"), &["click_in_artifact"]),
     };

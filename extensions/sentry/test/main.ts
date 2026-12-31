@@ -966,6 +966,7 @@ test("transcripts detail shows chronological turns, tools, own-thread link only 
       writtenPayloads.push(JSON.stringify(v));
       await spyCache.set(k, v, opts);
     },
+    add: spyCache.add.bind(spyCache),
     delete: spyCache.delete.bind(spyCache),
     clear: spyCache.clear.bind(spyCache),
   };

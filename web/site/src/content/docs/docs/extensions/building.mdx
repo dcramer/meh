@@ -339,6 +339,7 @@ What `render`, `glance` and an action of a panel can do with the `thread` they g
 | `thread.options` | Read-only map of this extension's `options` from `plugin.json` (`true` when turned on in Settings) |
 | `thread.saved` | What this extension saved about the thread |
 | `thread.saved_for_project` | What it saved for the whole project |
+| `thread.cache` | This extension's own [cache](#cache) |
 
 </May>
 
@@ -369,6 +370,21 @@ What `render`, `glance` and an action of a panel can do with the `thread` they g
 Paths are relative to the thread's worktree; anything outside it, including through a symlink, and `.git` are refused. An action's
 side effects happen only after it finishes, so if it throws, nothing is sent, started, or saved. Removing an extension deletes its
 saved data everywhere, while replacing it keeps that data.
+
+### Cache
+
+An extension has one cache of its own on the gateway, for JSON it can get or work out again. A thread, a project, an artifact, a settings view
+and a tool's `run` all have it as `cache` (`"api": 19`), and all of them see the same values. So put the ID of what a value is about in its key.
+
+`cache.get(key)` returns the value, or `undefined`. `cache.set(key, value, { ttl_ms })` stores one, until `ttl_ms` is over if you pass it.
+`cache.add(key, value, { ttl_ms })` only stores it if the key has no value yet, and returns whether it did. With that, only one of several runs at the same
+time goes on: the one that got `true`. `cache.delete(key)` and `cache.clear(prefix?)` remove values.
+
+All of this happens at once, also in an action that fails after it.
+
+A cache holds up to 512 values or 8 MB, and all of them together 64 MB. Beyond that, meh drops the values that weren't used for the longest time. Turning
+off or removing the extension clears its cache. Keep what must not get lost in `saved`. A page of an account has [a separate cache](#a-page-of-an-account)
+for each sign-in. While you try an extension, its cache starts empty each time.
 
 ### A panel of your server
 
@@ -424,6 +440,7 @@ export default extension({
 | `page.glance` | Optional (`"api": 19`). Returns `{ latest, unread, tone }` to surface unread state and a short status line for the page |
 | `project.id`, `project.name` | |
 | `project.options` | Read-only map of this extension's `options` from `plugin.json` |
+| `project.cache` | This extension's own [cache](#cache) |
 | `project.threads()` | A promise of its open threads, each with `id`, `title`, `state`, and `parent` if it's a subthread. Needs the scope `threads` |
 | `state` | What a thread's mark says: `needs_you`, `failed`, `unread`, `working`, `later` or `quiet` |
 
@@ -462,9 +479,7 @@ export default extension({ page });
 ```
 
 An account page receives the read-only fields of [a settings view](#settings) — `account`, `sends_to`, `options`, and `get(url, { pages })` —
-plus a per-account `cache` (`get`, `set(key, value, { ttl_ms })`, `delete`, `clear(prefix?)`, requires `"api": 19`), with no project, threads,
-or saved notes. Cache data is isolated to this extension, installation, and sign-in session (cleared on sign-out or uninstall), and bounded
-per namespace (1,000 entries / 5 MB) and globally (20 MB). A row can still open a [thread](#rows) if the service knows its ID.
+plus a [`cache`](#cache) for this sign-in only, which signing out clears. It has no project, threads, or saved notes. A row can still open a [thread](#rows) if the service knows its ID.
 
 meh renders the page when you open it, when you change a picker, and when the sign-in or `sends_to` changes. The previous output
 stays visible while a picker update loads, and clears immediately when the sign-in or `sends_to` changes. Account pages aren't shown
@@ -1065,6 +1080,7 @@ export default extension({ settings });
 | `its.account.user_id` | The service's own ID of who signed in, if it ever said one. Each span that meh sends has it as `user.id` |
 | `its.options` | Read-only map of this extension's `options` from `plugin.json` (`true` when turned on in Settings) |
 | `its.get(url, { pages })` | A promise of the JSON at an address on one of the account's `hosts`. The gateway asks, and adds the sign-in. Pass `{ pages }` to cap pagination |
+| `its.cache` | This extension's own [cache](#cache) |
 | `its.sends_to` | The `label` and `value` of where threads go, if this extension chose it |
 | `at` | What was picked in a `ui.pick` without `does`, and `undefined` at first. Its type is the one in `Settings<At>` |
 

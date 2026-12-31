@@ -670,7 +670,7 @@ fn the_spec_has_all_that_an_extension_can_use() {
     let of = [
         "interface AccountKnows {\n",
         "export interface Account extends AccountKnows {\n",
-        "export interface ClickedAccount extends AccountKnows {\n",
+        "export interface ClickedAccount extends AccountKnows, HasCache {\n",
     ];
     let settings = of.map(|of| members(types, of)).concat();
     assert_eq!(
@@ -1173,7 +1173,7 @@ async fn settings_and_its_other_views_know_nothing_of_each_other() {
     }
     for was in ["nothing", "an account"] {
         let drawn = it.settings(&signed_in(), None, nothing).await;
-        let expected = text(&format!("{was}, account,sends_to,options,get"));
+        let expected = text(&format!("{was}, account,sends_to,options,cache,get"));
         assert_eq!(drawn, Ok(expected));
     }
     let is_refused = |ask: &Ask| {
@@ -1274,7 +1274,7 @@ async fn a_page_of_an_account_reads_it_and_knows_no_project() {
         .unwrap();
     assert_eq!(
         drawn.view,
-        text("account,sends_to,options,get,cache,7,a,Dana")
+        text("account,sends_to,options,cache,get,7,a,Dana")
     );
     assert_eq!(drawn.around.up, Some(json!(1)));
     let why = it

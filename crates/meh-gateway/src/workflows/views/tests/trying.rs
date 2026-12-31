@@ -26,7 +26,7 @@ impl Desk {
         self.has(&format!("{FOLDER}/{CODE}"), &package.code);
     }
 
-    fn tries(&self, package: &Package) {
+    pub(super) fn tries(&self, package: &Package) {
         self.writes(package);
         let folder = Some(FOLDER.to_owned());
         let agreed = None;

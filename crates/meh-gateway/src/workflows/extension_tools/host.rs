@@ -1,6 +1,6 @@
 use crate::{
     Gateway, Keep, While,
-    components::artifacts,
+    components::{artifacts, extensions::OwnCache},
     shared::{
         permissions::{
             Approval, delete_tool_receipt, host_supports_idempotency, record_host_idempotent,
@@ -74,6 +74,7 @@ pub struct AutoToolHost {
     lazy_snapshot: tokio::sync::OnceCell<PinnedArtifactSnapshot>,
     is_sandboxed: bool,
     bundles: Mutex<BTreeMap<String, Vec<u8>>>,
+    cache: OwnCache,
 }
 
 impl AutoToolHost {
@@ -85,6 +86,7 @@ impl AutoToolHost {
         metadata: Option<ArtifactMetadataView>,
         is_sandboxed: bool,
     ) -> Self {
+        let cache = gateway.with(|core| OwnCache::of(&core.view(), &extension_id));
         Self {
             gateway,
             caller_worker,
@@ -94,6 +96,7 @@ impl AutoToolHost {
             lazy_snapshot: tokio::sync::OnceCell::new(),
             is_sandboxed,
             bundles: Mutex::default(),
+            cache,
         }
     }
 
@@ -166,6 +169,10 @@ impl AutoToolHost {
                     .map(|out| out.response)
                     .map_err(|err| err.message)
             }
+            Ask::Cache(_) if self.is_sandboxed => {
+                Err("sandboxed threads and artifacts can't save external state".to_owned())
+            }
+            Ask::Cache(ask) => self.cache.run(ask).await,
             _ => Err("this tool can't ask for that".to_owned()),
         }
     }
@@ -187,6 +194,7 @@ pub struct ApprovedToolHost {
     hosts: Vec<String>,
     snapshot: Option<PinnedArtifactSnapshot>,
     bundles: Mutex<BTreeMap<String, Vec<u8>>>,
+    cache: OwnCache,
     state: Mutex<ApprovedState>,
 }
 
@@ -197,12 +205,15 @@ impl ApprovedToolHost {
         hosts: Vec<String>,
         snapshot: Option<PinnedArtifactSnapshot>,
     ) -> Self {
+        let extension = approval.action().extension.as_str();
+        let cache = gateway.with(|core| OwnCache::of(&core.view(), extension));
         Self {
             gateway,
             approval,
             hosts,
             snapshot,
             bundles: Mutex::default(),
+            cache,
             state: Mutex::default(),
         }
     }
@@ -357,6 +368,7 @@ impl ApprovedToolHost {
                     }
                 }
             }
+            Ask::Cache(ask) => self.cache.run(ask).await,
             _ => Err("this tool can't ask for that".to_owned()),
         }
     }

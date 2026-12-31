@@ -28,6 +28,12 @@ pub enum CacheAsk {
         #[serde(default)]
         ttl_ms: Option<u64>,
     },
+    CacheAdd {
+        key: String,
+        value: Value,
+        #[serde(default)]
+        ttl_ms: Option<u64>,
+    },
     CacheDelete {
         key: String,
     },
@@ -198,29 +204,12 @@ impl MemoryCache {
                 Ok(json!({ "hit": true, "value": value }))
             }
             CacheAsk::CacheSet { key, value, ttl_ms } => {
-                validate_key(key)?;
-                let ttl_ms = validate_ttl(*ttl_ms)?;
-                let serialized = serialize_value(value)?;
-                let bytes = key.len() + serialized.len();
-                if let Some(budget) = budget {
-                    budget.charge_write(bytes)?;
-                }
-                self.purge_expired(now_ms);
-                self.remove_entry(key);
-                self.next_seq += 1;
-                let expires_ms = ttl_ms.map(|ttl| now_ms.saturating_add(ttl));
-                self.entries.insert(
-                    key.clone(),
-                    Entry {
-                        value: value.clone(),
-                        bytes,
-                        expires_ms,
-                        access_seq: self.next_seq,
-                    },
-                );
-                self.total_bytes = self.total_bytes.saturating_add(bytes);
-                self.evict_if_needed(key);
+                self.store((key, value, *ttl_ms), false, budget, now_ms)?;
                 Ok(Value::Null)
+            }
+            CacheAsk::CacheAdd { key, value, ttl_ms } => {
+                let added = self.store((key, value, *ttl_ms), true, budget, now_ms)?;
+                Ok(json!({ "added": added }))
             }
             CacheAsk::CacheDelete { key } => {
                 validate_key(key)?;
@@ -249,6 +238,37 @@ impl MemoryCache {
                 Ok(Value::Null)
             }
         }
+    }
+
+    fn store(
+        &mut self,
+        (key, value, ttl_ms): (&str, &Value, Option<u64>),
+        only_if_absent: bool,
+        budget: Option<&mut CacheBudget>,
+        now_ms: u64,
+    ) -> Result<bool, String> {
+        validate_key(key)?;
+        let ttl_ms = validate_ttl(ttl_ms)?;
+        let bytes = key.len() + serialize_value(value)?.len();
+        if let Some(budget) = budget {
+            budget.charge_write(bytes)?;
+        }
+        self.purge_expired(now_ms);
+        if only_if_absent && self.entries.contains_key(key) {
+            return Ok(false);
+        }
+        self.remove_entry(key);
+        self.next_seq += 1;
+        let entry = Entry {
+            value: value.clone(),
+            bytes,
+            expires_ms: ttl_ms.map(|ttl| now_ms.saturating_add(ttl)),
+            access_seq: self.next_seq,
+        };
+        self.entries.insert(key.to_owned(), entry);
+        self.total_bytes = self.total_bytes.saturating_add(bytes);
+        self.evict_if_needed(key);
+        Ok(true)
     }
 
     fn remove_entry(&mut self, key: &str) {

@@ -876,6 +876,15 @@ test("signed-out cache access and invalid values are rejected", async () => {
   await assert.rejects(handle.set("sparse", sparse as any), /JSON/);
 });
 
+test("add only stores a value where there is none", async () => {
+  const handle = await cache.open();
+  assert.equal(await handle.add("k", 1, { ttl_ms: 60_000 }), true);
+  assert.equal(await handle.add("k", 2), false);
+  assert.equal(await handle.get("k"), 1);
+  await handle.delete("k");
+  assert.equal(await handle.add("k", 2), true);
+});
+
 test("handles are auto-disposed between tests", async () => {
   for (let i = 0; i < 16; i += 1) {
     await cache.open();

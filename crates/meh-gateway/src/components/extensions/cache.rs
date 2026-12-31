@@ -16,7 +16,7 @@ use meh_extensions::{
         validate_ttl,
     },
 };
-use meh_link::shared::ToolOwner;
+use meh_link::shared::{State, ToolOwner};
 use meh_proto::extension::{ExtensionId, ours_in};
 use rusqlite::{Connection, OptionalExtension as _, TransactionBehavior, params};
 use serde_json::{Value, json};
@@ -73,6 +73,40 @@ pub fn namespace_for(extension: ExtensionId, installation: &str, generation: &st
     sha256_hex(&format!(
         "{extension}\0{installation}\0account:{generation}"
     ))
+}
+
+fn own_namespace(extension: &str, installation: &str) -> String {
+    sha256_hex(&format!("{extension}\0{installation}\0extension"))
+}
+
+fn own_namespaces(state: &State) -> impl Iterator<Item = String> {
+    let on = state.extensions.keys().filter(|id| state.has_on(id));
+    on.map(|id| own_namespace(id, &state.installation(id).unwrap_or_default()))
+}
+
+pub struct OwnCache {
+    cache: ExtensionCache,
+    namespace: String,
+    budget: Arc<Mutex<CacheBudget>>,
+}
+
+impl OwnCache {
+    pub fn of(view: &View, extension: &str) -> Self {
+        let installation = view.index().state.installation(extension);
+        Self {
+            cache: super::cache(view),
+            namespace: own_namespace(extension, &installation.unwrap_or_default()),
+            budget: Arc::default(),
+        }
+    }
+
+    pub async fn run(&self, ask: CacheAsk) -> std::result::Result<Value, String> {
+        let (cache, namespace) = (self.cache.clone(), self.namespace.clone());
+        let budget = Arc::clone(&self.budget);
+        meh_telemetry::blocking(move || cache.run(&namespace, &ask, &mut budget.lock().unwrap()))
+            .await
+            .map_err(|error| error.to_string())?
+    }
 }
 
 fn sha256_hex(input: &str) -> String {
@@ -149,6 +183,7 @@ pub fn live_namespaces_from_view(view: &View) -> BTreeSet<String> {
             live.insert(access.namespace());
         }
     }
+    live.extend(own_namespaces(state));
     live
 }
 
@@ -184,6 +219,7 @@ pub fn live_namespaces_from_step(step: &mut Step) -> BTreeSet<String> {
         let generation = generation_hash(since_ms, user_id.as_deref(), who.as_deref(), &scopes);
         live.insert(namespace_for(id, &installation, &generation));
     }
+    live.extend(own_namespaces(step.settings()));
     live
 }
 
@@ -393,7 +429,7 @@ impl ExtensionCache {
             return Err("cache is closed".to_owned());
         }
         if !inner.live.contains(namespace) {
-            return Err("sign in again".to_owned());
+            return Err("this cache was removed".to_owned());
         }
         let now = i64::try_from(now_ms).unwrap_or(i64::MAX);
         match ask {
@@ -463,24 +499,30 @@ impl ExtensionCache {
                 };
                 Ok(json!({ "hit": true, "value": value }))
             }
-            CacheAsk::CacheSet { key, value, ttl_ms } => {
+            CacheAsk::CacheSet { key, value, ttl_ms }
+            | CacheAsk::CacheAdd { key, value, ttl_ms } => {
                 validate_key(key)?;
-                let ttl_ms = validate_ttl(*ttl_ms)?;
-                let serialized = serialize_value(value)?;
-                let bytes = key.len() + serialized.len();
-                budget.charge_write(bytes)?;
+                let entry = NewEntry {
+                    key,
+                    serialized: &serialize_value(value)?,
+                    ttl_ms: validate_ttl(*ttl_ms)?,
+                    only_if_absent: matches!(ask, CacheAsk::CacheAdd { .. }),
+                };
+                budget.charge_write(entry.bytes())?;
                 inner.ensure_open()?;
-                match write_entry(&mut inner, namespace, key, &serialized, now, ttl_ms, bytes) {
-                    Ok(()) => Ok(Value::Null),
+                let wrote = match write_entry(&mut inner, namespace, &entry, now) {
                     Err(err) if is_corrupt_sqlite_error(&err) => {
                         inner.heal_corrupt("cache set", &err);
                         inner.ensure_open()?;
-                        write_entry(&mut inner, namespace, key, &serialized, now, ttl_ms, bytes)
-                            .map_err(|retry| format!("cache error: {retry}"))?;
-                        Ok(Value::Null)
+                        write_entry(&mut inner, namespace, &entry, now)
                     }
-                    Err(err) => Err(format!("cache error: {err}")),
-                }
+                    wrote => wrote,
+                };
+                let added = wrote.map_err(|err| format!("cache error: {err}"))?;
+                Ok(match entry.only_if_absent {
+                    true => json!({ "added": added }),
+                    false => Value::Null,
+                })
             }
             CacheAsk::CacheDelete { key } => {
                 validate_key(key)?;
@@ -567,25 +609,41 @@ fn is_corrupt_sqlite_error(err: &rusqlite::Error) -> bool {
     )
 }
 
+struct NewEntry<'a> {
+    key: &'a str,
+    serialized: &'a str,
+    ttl_ms: Option<u64>,
+    only_if_absent: bool,
+}
+
+impl NewEntry<'_> {
+    fn bytes(&self) -> usize {
+        self.key.len() + self.serialized.len()
+    }
+}
+
 fn write_entry(
     inner: &mut Inner,
     namespace: &str,
-    key: &str,
-    serialized: &str,
+    entry: &NewEntry<'_>,
     now: i64,
-    ttl_ms: Option<u64>,
-    bytes: usize,
-) -> rusqlite::Result<()> {
+) -> rusqlite::Result<bool> {
     let seq = inner.next_seq();
+    let NewEntry {
+        key,
+        serialized,
+        ttl_ms,
+        only_if_absent,
+    } = *entry;
     let expires_ms = ttl_ms.map(|ttl| now.saturating_add(i64::try_from(ttl).unwrap_or(i64::MAX)));
-    let bytes_i64 = i64::try_from(bytes).unwrap_or(i64::MAX);
+    let bytes = i64::try_from(entry.bytes()).unwrap_or(i64::MAX);
     let conn = inner.conn.as_mut().unwrap();
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     tx.execute(
         "DELETE FROM entries WHERE expires_ms IS NOT NULL AND expires_ms <= ?1",
         params![now],
     )?;
-    tx.execute(
+    let wrote = tx.execute(
         "INSERT INTO entries (namespace, key, value, updated_ms, expires_ms, accessed_ms, access_seq, bytes)
          VALUES (?1, ?2, ?3, ?4, ?5, ?4, ?6, ?7)
          ON CONFLICT (namespace, key) DO UPDATE SET
@@ -594,12 +652,14 @@ fn write_entry(
              expires_ms = excluded.expires_ms,
              accessed_ms = excluded.accessed_ms,
              access_seq = excluded.access_seq,
-             bytes = excluded.bytes",
-        params![namespace, key, serialized, now, expires_ms, seq, bytes_i64],
+             bytes = excluded.bytes
+         WHERE NOT ?8",
+        params![namespace, key, serialized, now, expires_ms, seq, bytes, only_if_absent],
     )?;
     evict_namespace(&tx, namespace, key)?;
     evict_global(&tx, namespace, key)?;
-    tx.commit()
+    tx.commit()?;
+    Ok(wrote > 0)
 }
 
 fn evict_namespace(

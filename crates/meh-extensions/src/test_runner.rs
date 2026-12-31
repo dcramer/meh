@@ -134,6 +134,13 @@ enum Tries {
         #[serde(default)]
         ttl_ms: Option<u64>,
     },
+    CacheAdd {
+        id: u32,
+        key: String,
+        value: Value,
+        #[serde(default)]
+        ttl_ms: Option<u64>,
+    },
     CacheDelete {
         id: u32,
         key: String,
@@ -372,6 +379,16 @@ impl TestRunner {
                 cache.run(&CacheAsk::CacheSet { key, value, ttl_ms }, None, now_ms())?;
                 return Ok(json!({}));
             }
+            Tries::CacheAdd {
+                id,
+                key,
+                value,
+                ttl_ms,
+            } => {
+                let handle = caches.get(id)?;
+                let mut cache = handle.lock().unwrap();
+                return cache.run(&CacheAsk::CacheAdd { key, value, ttl_ms }, None, now_ms());
+            }
             Tries::CacheDelete { id, key } => {
                 let handle = caches.get(id)?;
                 let mut cache = handle.lock().unwrap();
@@ -462,25 +479,10 @@ impl TestRunner {
     ) -> Result<Going<'a>, String> {
         let names = IdAliases::of(&mut of.given);
         let given = MockFixture::read(of.part, of.given)?;
-        let cache = match of.cache {
-            Some(id) => {
-                if of.part != Part::Page || !matches!(given, MockFixture::Account(_)) {
-                    return Err(
-                        "cache can only be passed to render.page({ account, cache }) or render.glance({ account, cache })"
-                            .to_owned(),
-                    );
-                }
-                Some(caches.get(id)?)
-            }
-            None => None,
-        };
+        let cache = of.cache.map(|id| caches.get(id)).transpose()?;
         self.it.forgets();
-        let host = Arc::new(MockHost::with_cache(
-            &self.it,
-            given,
-            of.has_a_function,
-            cache,
-        ));
+        let host = MockHost::of(&self.it, given, of.has_a_function);
+        let host = Arc::new(host.for_part(of.part, cache));
         let run = run(of.part, of.page, host.clone());
         Ok(Going { host, names, run })
     }

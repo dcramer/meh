@@ -17,8 +17,8 @@ pub use bundled::{App, Apps, comes_with_meh};
 #[cfg(any(test, feature = "test"))]
 pub use cache::namespace_for;
 pub use cache::{
-    AccountCacheAccess, ExtensionCache, account_cache_access, delete_all as delete_extension_cache,
-    live_namespaces_from_view, validate_account_cache_access,
+    AccountCacheAccess, ExtensionCache, OwnCache, account_cache_access,
+    delete_all as delete_extension_cache, live_namespaces_from_view, validate_account_cache_access,
 };
 pub use finding::{ExtensionWanted, Found, listed_for_agents};
 pub use icons::sums as drawings;

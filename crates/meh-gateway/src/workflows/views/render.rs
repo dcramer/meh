@@ -108,12 +108,15 @@ impl Runs {
         given: Given,
         clicks: Clicks,
     ) -> Result<std::result::Result<Self, String>> {
-        let package = gateway.with(|core| {
+        let (package, own_cache) = gateway.with(|core| {
             let view = core.view();
             if let Some(expected) = &given.cache_access {
                 extensions::validate_account_cache_access(&view, expected)?;
             }
-            given.package(&view)
+            Result::Ok((
+                given.package(&view)?,
+                extensions::OwnCache::of(&view, &given.id),
+            ))
         })?;
         let (mark, it) = match package
             .and_then(|package| given.loads(&package).map(|it| (package.mark(), it)))
@@ -135,11 +138,13 @@ impl Runs {
             thread,
             artifact,
             artifact_pin: given.artifact_pin,
-            artifact_extension: given.id.clone(),
+            extension: given.id.clone(),
             artifact_snapshot: tokio::sync::OnceCell::new(),
             listed: given.listed.clone(),
             signed_in: given.signed_in.clone(),
             cache_access: given.cache_access.clone(),
+            own_cache,
+            trial_cache: given.tried.is_some().then(Mutex::default),
             cache_budget: Arc::new(Mutex::new(CacheBudget::default())),
             trail: Mutex::default(),
             bundles: Mutex::default(),

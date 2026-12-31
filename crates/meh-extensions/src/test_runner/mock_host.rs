@@ -444,6 +444,7 @@ pub struct MockHost<'a> {
     otherwise: Option<FallbackHost>,
     cache: Mutex<Option<Arc<Mutex<MemoryCache>>>>,
     cache_budget: Mutex<CacheBudget>,
+    is_signed_out_page: bool,
     bundles: Mutex<BTreeMap<String, String>>,
     effects: Mutex<Effects>,
     seen: Mutex<Seen>,
@@ -511,26 +512,25 @@ fn missing(ask: &Ask) -> String {
 
 impl<'a> MockHost<'a> {
     pub fn of(of: &'a Extension, given: MockFixture, has_a_function: bool) -> Self {
-        Self::with_cache(of, given, has_a_function, None)
-    }
-
-    pub fn with_cache(
-        of: &'a Extension,
-        given: MockFixture,
-        has_a_function: bool,
-        cache: Option<Arc<Mutex<MemoryCache>>>,
-    ) -> Self {
         Self {
             of,
             given,
             known: has_a_function.then(Mutex::default),
             otherwise: None,
-            cache: Mutex::new(cache),
+            cache: Mutex::default(),
             cache_budget: Mutex::default(),
+            is_signed_out_page: false,
             bundles: Mutex::default(),
             effects: Mutex::default(),
             seen: Mutex::default(),
         }
+    }
+
+    pub fn for_part(mut self, part: Part, cache: Option<Arc<Mutex<MemoryCache>>>) -> Self {
+        let is_signed_out = matches!(&self.given, MockFixture::Account(its) if !its.signed_in);
+        self.is_signed_out_page = is_signed_out && part == Part::Page;
+        self.cache = Mutex::new(cache);
+        self
     }
 
     pub fn record_feedback(&self, feedback: ActionFeedback) {
@@ -645,10 +645,7 @@ impl<'a> MockHost<'a> {
     }
 
     fn in_cache(&self, ask: CacheAsk) -> Option<Result<Value, String>> {
-        let MockFixture::Account(its) = &self.given else {
-            return None;
-        };
-        if !its.signed_in {
+        if self.is_signed_out_page {
             return Some(Err("sign in first".to_owned()));
         }
         let handle = {

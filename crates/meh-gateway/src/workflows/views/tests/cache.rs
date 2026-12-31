@@ -1,7 +1,9 @@
 use super::*;
 use crate::{
     Keep, While,
-    components::extensions::{self, ExtensionCache, delete_extension_cache, namespace_for},
+    components::extensions::{
+        self, ExtensionCache, OwnCache, delete_extension_cache, namespace_for,
+    },
 };
 use meh_extensions::{CacheAsk, CacheBudget};
 use meh_link::api::settings::Change;
@@ -242,4 +244,36 @@ async fn expired_sign_in_refuses_account_page_before_render() {
         .to_string();
     assert!(err.contains("sign in again"), "{err}");
     assert_eq!(acme.asked().len(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_has_one_cache_that_goes_with_it_and_is_empty_while_its_tried() {
+    let render = r#"async render(thread) {
+        const added = await thread.cache.add("first", thread.title);
+        return ui.text(added ? "added" : "there already");
+    }"#;
+    let package = toy(&json!({"api": API}), render);
+    let desk = Desk::with(package.clone());
+    assert_eq!(desk.says().await, "added");
+    assert_eq!(desk.says().await, "there already");
+
+    desk.tries(&package);
+    assert_eq!(desk.says().await, "added");
+    assert_eq!(desk.says().await, "added");
+    let (folder, agreed) = (None, None);
+    desk.goes_on([EventKind::Trying { folder, agreed }]);
+    assert_eq!(desk.says().await, "there already");
+
+    let began_before = desk.gateway.with(|core| OwnCache::of(&core.view(), TOY));
+    let get = CacheAsk::CacheGet {
+        key: "first".into(),
+    };
+    assert!(began_before.run(get.clone()).await.is_ok());
+    for on in [false, true] {
+        let extension = TOY.to_owned();
+        let turned = Change::TurnExtension { extension, on };
+        desk.gateway.set(turned).unwrap();
+    }
+    assert_eq!(desk.says().await, "added");
+    assert!(began_before.run(get).await.is_err());
 }

@@ -364,14 +364,13 @@ impl Ask {
                 (is.exports_threads(), "settings.exports")
             }
             Self::Account(OfAccount::Post { .. }) => (is.settings_write(), "settings.writes"),
-            Self::Cache(_) => (is.account.is_some(), "account"),
             Self::Artifact(
                 OfArtifact::ArtifactFiles
                 | OfArtifact::ArtifactRead { .. }
                 | OfArtifact::ArtifactState
                 | OfArtifact::ArtifactBundle { .. },
             ) => (scopes.artifacts, "scopes.artifacts"),
-            Self::Artifact(OfArtifact::ArtifactSave { .. }) => return None,
+            Self::Artifact(OfArtifact::ArtifactSave { .. }) | Self::Cache(_) => return None,
             Self::Http(_) => (!is.hosts.is_empty(), "hosts"),
         };
         (!has_it).then_some(named)
@@ -421,14 +420,7 @@ impl Ask {
                 matches!(call, Call::ClickInArtifact { .. } | Call::RunTool { .. })
             }
             Self::Http(_) => matches!(call, Call::ClickInArtifact { .. } | Call::RunTool { .. }),
-            Self::Cache(_) => matches!(
-                call,
-                Call::PageOfAccount { .. }
-                    | Call::PageGlance {
-                        of: PageOf::Account,
-                        ..
-                    }
-            ),
+            Self::Cache(_) => !matches!(call, Call::DescribeTool { .. }),
         }
     }
 }
