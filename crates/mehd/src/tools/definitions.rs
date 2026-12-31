@@ -1451,18 +1451,7 @@ mod tests {
 
     #[test]
     fn eager_tool_metadata_is_only_applied_where_the_harness_wants_it() {
-        let claude = crate::harness::on_device(meh_proto::profile::Harness::ClaudeCode);
-        let listed = definitions_for(&*claude);
-        let eager: BTreeSet<_> = listed
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|tool| {
-                let meta = tool.get("_meta")?;
-                assert_eq!(meta, &json!({"anthropic/alwaysLoad": true}));
-                tool["name"].as_str()
-            })
-            .collect();
+        use meh_proto::profile::Harness;
         let expected: BTreeSet<_> = [
             "plan_update",
             "thread_suggest",
@@ -1474,22 +1463,21 @@ mod tests {
         ]
         .into_iter()
         .collect();
-        assert_eq!(eager, expected);
-
-        for harness in [
-            meh_proto::profile::Harness::Codex,
-            meh_proto::profile::Harness::Antigravity,
+        for (harness, key) in [
+            (Harness::ClaudeCode, "anthropic/alwaysLoad"),
+            (Harness::Antigravity, "antigravity/alwaysLoad"),
         ] {
-            let device = crate::harness::on_device(harness);
-            let listed = definitions_for(&*device);
-            assert!(
-                listed
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .all(|tool| tool.get("_meta").is_none()),
-                "{harness:?}"
-            );
+            let listed = definitions_for(&*crate::harness::on_device(harness));
+            let marked = |tool: &&Value| tool.get("_meta") == Some(&json!({key: true}));
+            let tools = listed.as_array().unwrap().iter();
+            let eager: BTreeSet<_> = tools
+                .filter(marked)
+                .filter_map(|tool| tool["name"].as_str())
+                .collect();
+            assert_eq!(eager, expected, "{harness:?}");
         }
+        let listed = definitions_for(&*crate::harness::on_device(Harness::Codex));
+        let mut tools = listed.as_array().unwrap().iter();
+        assert!(tools.all(|tool| tool.get("_meta").is_none()));
     }
 }

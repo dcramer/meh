@@ -257,6 +257,10 @@ pub trait OnDevice: Send + Sync {
         None
     }
 
+    fn shows_server_instructions(&self) -> bool {
+        true
+    }
+
     fn waits_for_its_first_use(&self) -> bool {
         false
     }

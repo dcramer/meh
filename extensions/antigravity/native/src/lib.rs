@@ -6,7 +6,7 @@ mod translator;
 use meh_harness::{
     Accounts as AccountsTrait, AdditionalAccountKind, Asks, Inspected, KeyCheck, Known, LiveEnv,
     LiveHarness, LiveStart, Native, NotStarted, OnDevice as OnDeviceTrait, Probes as ProbesTrait,
-    Reply, Shop, SignInSpec, SignOfASignIn, Source, StartSession,
+    Reply, Shop, SignInSpec, SignOfASignIn, Source, StartSession, ToolLoading,
     process::{Process, pipes},
     processes::Environment,
     rpc::{self, Incoming, Peer, RpcError},
@@ -15,6 +15,7 @@ use meh_harness::{
 use meh_link::release::Version;
 use meh_proto::{profile::Harness, quota::Reading};
 use reqwest::header::HeaderName;
+use serde_json::{Map, Value};
 use session::{Antigravity, Made, Meh, Options, Session, SessionError};
 use std::{
     io,
@@ -43,6 +44,20 @@ impl OnDeviceTrait for OnDevice {
         Source::Google {
             oldest: ONE_PROCESS_LEAVES_ANOTHERS_THREADS_ALONE,
         }
+    }
+
+    fn tool_meta(&self, loading: ToolLoading) -> Option<Map<String, Value>> {
+        match loading {
+            ToolLoading::Eager => Some(Map::from_iter([(
+                "antigravity/alwaysLoad".to_owned(),
+                Value::Bool(true),
+            )])),
+            ToolLoading::Default => None,
+        }
+    }
+
+    fn shows_server_instructions(&self) -> bool {
+        false
     }
 
     fn instructions_in_a_project(&self) -> Option<&'static str> {

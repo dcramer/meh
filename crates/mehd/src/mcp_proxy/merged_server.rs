@@ -9,6 +9,7 @@ use meh_daemon_common::{
     mcp_servers::server_names::assign_name,
     mcp_servers::{ServerCapabilities, ServerSource},
 };
+use meh_harness::{OnDevice, ToolLoading};
 use meh_link::servers::{CONNECTORS, CONNECTORS_BEFORE};
 use meh_proto::{
     event::{StepMcp, StepMcpSource},
@@ -44,6 +45,7 @@ pub struct MergedServer {
     backends: Vec<Backend>,
     tools: Vec<PrefixedTool>,
     prompts: PromptRegistry,
+    locked_out: Vec<String>,
 }
 
 #[derive(Default)]
@@ -61,6 +63,7 @@ struct Backend {
     prefix: String,
     scheme: String,
     capabilities: Value,
+    instructions: String,
 }
 
 #[derive(PartialEq)]
@@ -142,6 +145,10 @@ impl MergedServer {
                 prefix,
                 scheme,
                 capabilities: server_caps,
+                instructions: caps.hello["instructions"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
             });
         }
         let hello = json!({"capabilities": capabilities, "instructions": instructions});
@@ -151,10 +158,21 @@ impl MergedServer {
             backends,
             tools,
             prompts: PromptRegistry::default(),
+            locked_out,
         }
     }
 
-    fn list_tools_response(&self) -> Value {
+    fn said(&self) -> Vec<Said<'_>> {
+        let backends = self.backends.iter();
+        let said = backends.map(|backend| Said {
+            name: &backend.target.name,
+            prefix: backend.prefix.clone(),
+            words: &backend.instructions,
+        });
+        said.collect()
+    }
+
+    fn list_tools_response(&self, agent: Option<&dyn OnDevice>) -> Value {
         let tools = self
             .tools
             .iter()
@@ -164,7 +182,16 @@ impl MergedServer {
             definition["name"] = json!(tool.name);
             definition
         });
-        json!({"tools": tools.collect::<Vec<_>>()})
+        let instructions = agent
+            .filter(|agent| !agent.shows_server_instructions())
+            .and_then(|agent| {
+                instructions::tool(
+                    &self.said(),
+                    &self.locked_out,
+                    agent.tool_meta(ToolLoading::Eager),
+                )
+            });
+        json!({"tools": instructions.into_iter().chain(tools).collect::<Vec<_>>()})
     }
 
     fn resolve_tool(&self, name: &Value) -> Result<ResolvedTool<'_>, Refusal> {
@@ -539,7 +566,15 @@ impl McpProxy {
                 &merged().await.hello,
                 server,
             )),
-            "tools/list" => Ok(merged().await.list_tools_response()),
+            "tools/list" => {
+                let agent = crate::tools::on_device_of(local_device, thread);
+                Ok(merged().await.list_tools_response(agent.as_deref()))
+            }
+            "tools/call" if params["name"] == instructions::TOOL => {
+                let merged = merged().await;
+                let text = instructions::on_request(&merged.said(), &merged.locked_out);
+                Ok(json!({"content": [{"type": "text", "text": text}]}))
+            }
             "tools/call" => {
                 let merged = merged().await;
                 let ResolvedTool {
@@ -809,6 +844,31 @@ mod tests {
         let ours = Names::from([("skill".to_owned(), "meh".to_owned())]);
         let legacy = tool_names(CONNECTORS_BEFORE, ours);
         assert_eq!(legacy[0], "skill-2_load");
+    }
+
+    #[test]
+    fn only_an_agent_that_doesnt_get_instructions_has_a_tool_for_them() {
+        use meh_proto::profile::Harness;
+        let (target, mut caps) = test_server(1, "Board", vec![json!({"name": "check_in"})]);
+        caps.hello["instructions"] = json!("Call `check_in` first. Then go on.");
+        let collected = CollectedServers {
+            servers: vec![(target, caps)],
+            ..CollectedServers::default()
+        };
+        let merged = MergedServer::build(CONNECTORS, collected, &mut Names::new());
+        let seen_by = |harness| {
+            let agent = crate::harness::on_device(harness);
+            merged.list_tools_response(Some(&*agent))["tools"].take()
+        };
+        let own = json!([{"name": "board_check_in"}]);
+        assert_eq!(seen_by(Harness::ClaudeCode), own);
+        assert_eq!(seen_by(Harness::Codex), own);
+        let seen = seen_by(Harness::Antigravity);
+        assert_eq!(seen[0]["name"], instructions::TOOL);
+        assert_eq!(seen[0]["_meta"], json!({"antigravity/alwaysLoad": true}));
+        let description = seen[0]["description"].as_str().unwrap();
+        assert!(description.ends_with("- board_: Call `check_in` first"));
+        assert_eq!(seen[1], own[0]);
     }
 
     #[test]
