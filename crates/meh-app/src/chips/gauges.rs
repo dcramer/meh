@@ -3,9 +3,9 @@ use crate::{
     settings::meters::bar,
     shell::{At, Shell},
     theme::look,
-    ui::{self, Ring as _, rows::chevron},
-    ui_inspector::Named as _,
+    ui::{self, rows::chevron},
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     compose, devices, formatting,
@@ -216,18 +216,14 @@ fn render_head(
     let look = look(cx);
     div()
         .id("settings")
-        .role(Role::Link)
-        .named(format!("{name}'s settings"))
-        .tab_index(0)
         .flex()
         .items_center()
         .gap(px(8.))
         .h(px(32.))
         .px(px(8.))
         .rounded(ui::corner::CONTROL)
-        .cursor_pointer()
-        .hover(|style| style.bg(look.raise_2))
-        .ring(look.focus)
+        .map(|row| ui::pressable_row(row, format!("{name}'s settings"), &look))
+        .role(Role::Link)
         .child(icon.flex_none())
         .child(
             div()

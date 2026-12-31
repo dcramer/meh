@@ -1,7 +1,7 @@
 use crate::{
     app_state::AppState,
     theme::{look, mix},
-    ui::{self, Ring as _},
+    ui::{self, Compact as _, Ring as _},
     ui_inspector::{self, Named as _},
 };
 use gpui_kit::{
@@ -1215,29 +1215,19 @@ impl Render for AutomationForm {
         } else {
             "chevron-right"
         };
-        let disclosure = div()
-            .id("auto-options-toggle")
-            .role(Role::Button)
-            .named(disclosure_label)
-            .tab_index(0)
-            .flex()
-            .items_center()
-            .gap(px(4.))
-            .py(px(2.))
-            .cursor_pointer()
-            .text_size(ui::text::NOTE)
-            .text_color(look.quiet)
-            .hover(move |s| s.text_color(look.text))
-            .ring(look.focus)
-            .child(
-                ui::icon(disclosure_icon)
-                    .size(px(12.))
-                    .text_color(look.quiet),
-            )
-            .child(disclosure_label)
-            .on_click(cx.listener(|form, _, _, cx| {
-                form.set_options_open(!form.options_open, cx);
-            }));
+        let disclosure = ui::button_with_icon(
+            "auto-options-toggle",
+            disclosure_icon,
+            disclosure_label,
+            disclosure_label,
+            ui::Weight::Subtle,
+            cx,
+        )
+        .compact_hangs_left()
+        .aria_expanded(self.options_open)
+        .on_click(cx.listener(|form, _, _, cx| {
+            form.set_options_open(!form.options_open, cx);
+        }));
 
         div()
             .flex()

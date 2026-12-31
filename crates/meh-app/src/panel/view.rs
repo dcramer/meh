@@ -10,10 +10,10 @@ use crate::{
     shell::Shell,
     theme::{AppTheme, look},
     ui::{
-        self, Ring as _, Weight, mono,
+        self, Weight, mono,
         rows::{self, group, panel},
     },
-    ui_inspector::{self, Named as _},
+    ui_inspector,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{component::input::InputState, *};
@@ -472,50 +472,15 @@ fn render_copy_field<H: ViewHost>(
     });
     let has_value = !value.is_empty();
     let copy_click = host.on_copy(value.to_owned());
-    let copy_fg = if primary { look.ink } else { look.text };
-    let copy_bg = if primary {
-        look.text
-    } else {
-        crate::theme::button_ground(&look)
-    };
-    let copy_hover_bg = crate::theme::button_pointed_at(&look);
-    let copy_btn = div()
-        .id(SharedString::from(format!("copy-field-copy-{key}")))
-        .role(Role::Button)
-        .named("Copy")
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(5.))
-        .h(px(28.))
-        .px(px(10.))
-        .rounded(ui::corner::CONTROL)
-        .text_size(ui::text::LABEL)
-        .bg(copy_bg)
-        .text_color(copy_fg)
-        .font_weight(if primary {
-            FontWeight::SEMIBOLD
+    let weight = if primary { Weight::Main } else { Weight::Plain };
+    let id = SharedString::from(format!("copy-field-copy-{key}"));
+    let copy_btn = ui::button_with_icon(id, "copy", "Copy", "Copy", weight, cx).map(|button| {
+        if has_value {
+            button.on_click(move |event, window, cx| copy_click(event, window, cx))
         } else {
-            FontWeight::MEDIUM
-        })
-        .when(has_value, |btn| {
-            btn.tab_index(0)
-                .cursor_pointer()
-                .active(|style| style.opacity(ui::PRESSED))
-                .when(primary, |btn| {
-                    btn.ring_outside(&look).hover(|style| style.opacity(0.9))
-                })
-                .when(!primary, |btn| {
-                    btn.ring(look.focus)
-                        .hover(move |style| style.bg(copy_hover_bg))
-                })
-                .on_click(move |event, window, cx| copy_click(event, window, cx))
-        })
-        .when(!has_value, |btn| {
-            btn.opacity(0.45).children(ui_inspector::off(true))
-        })
-        .child(ui::icon("copy").size(px(13.)).text_color(copy_fg))
-        .child("Copy");
+            button.opacity(0.45).children(ui_inspector::off(true))
+        }
+    });
 
     let open_btn = open.map(|url| {
         let open_click = host.on_open_link(url.to_owned());
@@ -971,15 +936,9 @@ fn render_waterfall_row<H: ViewHost>(
         .children(body)
         .children(buttons);
     match to {
-        Some(to) => line
-            .role(Role::Button)
-            .named(name)
-            .tab_index(0)
+        Some(to) => ui::pressable_row(line, name, &look)
             .mx(px(-8.))
             .px(px(7.))
-            .cursor_pointer()
-            .hover(|style| style.bg(look.raise_2))
-            .ring(look.focus)
             .on_click(follow(host, to))
             .into_any_element(),
         None => line.into_any_element(),

@@ -9,10 +9,9 @@ use crate::{
     settings::page::{centred, page_header},
     theme::look,
     ui::{
-        self, Ring as _, Weight, heading,
+        self, Compact as _, Weight, heading,
         segments::{segment, segments},
     },
-    ui_inspector::Named as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{automations, formatting, now_ms};
@@ -625,7 +624,6 @@ impl AutomationsView {
 
 impl Render for AutomationsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let look = look(cx);
         let (inbox_count, schedules_count, is_enabled) = {
             let index = &self.hub.read(cx).index;
             let enabled = automations::is_enabled(index);
@@ -660,29 +658,19 @@ impl Render for AutomationsView {
                 .get(&id)
                 .map(|a| a.name.clone())
                 .unwrap_or_else(|| "Automation".to_owned());
-            let back = div()
-                .id("auto-detail-back")
-                .role(Role::Button)
-                .named("Back to automations")
-                .tab_index(0)
-                .flex()
-                .items_center()
-                .gap(px(5.))
-                .cursor_pointer()
-                .text_size(ui::text::LABEL)
-                .text_color(look.quiet)
-                .hover(move |s| s.text_color(look.text))
-                .ring(look.focus)
-                .child(
-                    ui::icon("chevron-left")
-                        .size(px(14.))
-                        .text_color(look.quiet),
-                )
-                .child("Automations")
-                .on_click(cx.listener(|view, _, _, cx| {
-                    view.selected = None;
-                    cx.notify();
-                }));
+            let back = ui::button_with_icon(
+                "auto-detail-back",
+                "chevron-left",
+                "Back to automations",
+                "Automations",
+                Weight::Subtle,
+                cx,
+            )
+            .compact_hangs_left()
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.selected = None;
+                cx.notify();
+            }));
             let content = centred(
                 div()
                     .flex()

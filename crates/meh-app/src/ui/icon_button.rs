@@ -41,12 +41,23 @@ pub fn icon_button_with(
     holes: &Holes,
     cx: &App,
 ) -> Stateful<Div> {
-    let look = look(cx);
     let label = label.into();
+    icon_button_with_tip(icon, id, label.clone(), label, holes, cx)
+}
+
+pub fn icon_button_with_tip(
+    icon: impl IntoElement,
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    says: impl Into<SharedString>,
+    holes: &Holes,
+    cx: &App,
+) -> Stateful<Div> {
+    let look = look(cx);
     div()
         .id(id.into())
         .role(Role::Button)
-        .named(label.clone())
+        .named(name)
         .tab_index(0)
         .flex()
         .flex_none()
@@ -59,7 +70,7 @@ pub fn icon_button_with(
         .hover(|style| style.bg(button_ground(&look)).text_color(look.text))
         .active(|style| style.opacity(PRESSED))
         .ring(look.focus)
-        .tooltip(tip(label, holes))
+        .tooltip(tip(says, holes))
         .child(icon)
 }
 

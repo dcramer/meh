@@ -7,8 +7,7 @@ use crate::{
     app_state::Status,
     shell::{At, Shell},
     theme::look,
-    ui::{self, Hangs as _, Ring as _, mono, rows::group, sentence},
-    ui_inspector::Named as _,
+    ui::{self, Hangs as _, rows::group, sentence},
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
@@ -875,24 +874,7 @@ impl Shell {
                 .text_color(look.quiet)
                 .into_any_element()
         };
-        let reload = div()
-            .id("page-reload")
-            .role(Role::Button)
-            .named("Reload")
-            .aria_label("Reload")
-            .tab_index(0)
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(28.))
-            .rounded(ui::corner::CONTROL)
-            .cursor_pointer()
-            .hover(|style| style.bg(look.hover))
-            .active(|style| style.opacity(ui::PRESSED))
-            .ring(look.focus)
-            .tooltip(ui::tip(tip, &self.holes))
-            .child(icon)
+        let reload = ui::icon_button_with_tip(icon, "page-reload", "Reload", tip, &self.holes, cx)
             .on_click(cx.listener(|shell, _, window, cx| {
                 shell.reload_current_page(window, cx);
             }));
@@ -980,38 +962,14 @@ impl Shell {
             .enumerate()
             .map(|(at, (label, step))| {
                 let is_last = at == last;
-                let slash = (at > 0).then(|| mono("/").px(px(3.)).text_color(look.faint));
-                let name = mono(label).truncate();
                 let open = step.open.clone().filter(|_| !is_last);
-                let its = match open {
-                    None => name.text_color(look.text).into_any_element(),
-                    Some(open) => {
-                        let clicked = clicked.clone();
-                        name.id(("page-step", at))
-                            .role(Role::Button)
-                            .named(step.label.clone())
-                            .relative()
-                            .tab_index(0)
-                            .rounded(ui::corner::SMALL)
-                            .cursor_pointer()
-                            .text_color(look.quiet)
-                            .hover(|style| style.text_color(look.text))
-                            .ring(look.focus)
-                            .on_click(cx.listener(move |shell, _, window, cx| {
-                                shell.look_at(open.clone(), &clicked, window, cx);
-                            }))
-                            .into_any_element()
-                    }
-                };
-                div()
-                    .flex()
-                    .items_center()
-                    .map(|el| match is_last {
-                        true => el.min_w_0(),
-                        false => el.flex_none(),
-                    })
-                    .children(slash)
-                    .child(its)
+                let open = open.map(|open| -> ui::rows::Open {
+                    let clicked = clicked.clone();
+                    Box::new(cx.listener(move |shell, _, window, cx| {
+                        shell.look_at(open.clone(), &clicked, window, cx);
+                    }))
+                });
+                ui::path_step(at, label, step.label.clone(), is_last, open, cx)
             })
             .collect();
         let trail_row = (!steps.is_empty()).then(|| {

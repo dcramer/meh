@@ -61,12 +61,10 @@ impl Shell {
             What::Skills(_) => (0., At::Settings(Page::Skills)),
             What::App => (0., At::Settings(Page::Devices)),
         };
+        let row_name = row.aloud();
         let ring = update_ring::draw(row.shows, proven, format!("bell-ring-{key}"), cx);
         div()
             .id(SharedString::from(format!("underway-{key}")))
-            .role(Role::Button)
-            .named(row.aloud())
-            .tab_index(0)
             .flex()
             .flex_none()
             .items_center()
@@ -75,9 +73,7 @@ impl Shell {
             .pl(px(9.))
             .pr(px(6.))
             .rounded(ui::corner::CONTROL)
-            .cursor_pointer()
-            .hover(|style| style.bg(look.raise_2))
-            .ring(look.focus)
+            .map(|row| ui::pressable_row(row, row_name, &look))
             .child(self.render_logo(&row.logo, cx))
             .child(name_and_version(&row.name, row.version.as_ref(), &look))
             .child(

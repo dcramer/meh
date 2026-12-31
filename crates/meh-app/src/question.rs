@@ -1,11 +1,10 @@
 use crate::{
     theme::look,
     ui::{
-        self, Ring as _,
+        self,
         dialog::{self, BadgeTone},
         rows::{CORNER, panel},
     },
-    ui_inspector::Named as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_link::api::permissions::{
@@ -286,9 +285,6 @@ pub fn source_link(source: &Source, on_page: bool, cx: &App) -> Stateful<Div> {
         });
     div()
         .id("extension-source")
-        .role(Role::Link)
-        .named(format!("Open {named} on GitHub"))
-        .tab_index(0)
         .flex()
         .gap(px(10.))
         .when(on_page, |row| {
@@ -299,9 +295,8 @@ pub fn source_link(source: &Source, on_page: bool, cx: &App) -> Stateful<Div> {
                 .gap(px(16.))
                 .items_center()
         })
-        .cursor_pointer()
-        .hover(|style| style.bg(look.raise_2))
-        .ring(look.focus)
+        .map(|row| ui::pressable_row(row, format!("Open {named} on GitHub"), &look))
+        .role(Role::Link)
         .child(
             ui::icon(icon)
                 .text_color(look.quiet)

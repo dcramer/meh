@@ -7,13 +7,14 @@ use crate::{
     shell::{At, Shell},
     theme::look,
     ui::{
-        self, Hangs as _, Ring as _, Weight, busy, failed, field,
+        self, Hangs as _, Weight, busy, failed, field,
         rows::{CORNER, Row, grid, group},
         text,
     },
-    ui_inspector::{self, Named as _},
+    ui_inspector,
 };
 use agent::{SetsUp, could_sign_in_on};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{component::input::InputState, *};
 use meh_client::{
     billing_options::{self, KeyFrom},
@@ -994,10 +995,7 @@ impl Shell {
         let look = look(cx);
         let tile = div()
             .id(SharedString::from(format!("key-of-{}", from.id())))
-            .role(Role::Link)
-            .named(from.name().to_owned())
             .relative()
-            .tab_index(0)
             .size_full()
             .min_h(height)
             .px(px(16.))
@@ -1005,9 +1003,8 @@ impl Shell {
             .flex()
             .flex_col()
             .justify_center()
-            .cursor_pointer()
-            .hover(|style| style.bg(look.raise_2))
-            .ring(look.focus)
+            .map(|row| ui::pressable_row(row, from.name().to_owned(), &look))
+            .role(Role::Link)
             .child(shown)
             .on_click(cx.listener(move |shell, _, window, cx| {
                 shell.asks_for_a_key(from.clone(), device, window, cx);

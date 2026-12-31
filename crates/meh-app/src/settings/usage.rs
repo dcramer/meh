@@ -2,11 +2,11 @@ use crate::{
     shell::{At, Shell},
     theme::look,
     ui::{
-        self, Ring as _, busy,
+        self, busy,
         rows::{Row, panel, section_with},
     },
-    ui_inspector::Named as _,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     activity::Asked,
@@ -64,12 +64,8 @@ impl Shell {
         let chart = panel(cx)
             .p(px(16.))
             .id("used")
+            .map(|row| ui::pressable_row(row, "Activity of this profile", &look))
             .role(Role::Link)
-            .named("Activity of this profile")
-            .tab_index(0)
-            .cursor_pointer()
-            .hover(|style| style.bg(look.raise_2))
-            .ring(look.focus)
             .on_click(cx.listener(move |shell, _, window, cx| {
                 let its = Asked {
                     profile: Some(id),

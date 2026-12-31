@@ -8,8 +8,8 @@ use crate::{
         layout, reply_menu, view,
     },
     theme::{MONO, look},
-    ui::{self, Ring as _, rows::scrolls_by_page},
-    ui_inspector::{self, Named as _},
+    ui::{self, Compact as _, rows::scrolls_by_page},
+    ui_inspector,
 };
 use gpui_kit::{
     base::{ElementExt as _, TextSelection},
@@ -1914,27 +1914,19 @@ fn render_unfolded_error(
                 .child(ui::sentence(why)),
         )
         .child(
-            div()
-                .id(SharedString::from(format!("retry-{card_key}")))
-                .role(Role::Button)
-                .named("Try again")
-                .tab_index(0)
-                .cursor_pointer()
-                .px(px(8.))
-                .py(px(4.))
-                .rounded(ui::corner::CONTROL)
-                .text_size(ui::text::NOTE)
-                .text_color(look.text)
-                .bg(look.raise)
-                .hover(|s| s.bg(look.raise_2))
-                .ring(look.focus)
-                .child("Try again")
-                .on_click(move |_, _, cx| {
-                    entity.update(cx, |this, cx| {
-                        this.unfolded_views.asks_again();
-                        cx.notify();
-                    });
-                }),
+            ui::button(
+                SharedString::from(format!("retry-{card_key}")),
+                "Try again",
+                ui::Weight::Plain,
+                cx,
+            )
+            .compact()
+            .on_click(move |_, _, cx| {
+                entity.update(cx, |this, cx| {
+                    this.unfolded_views.asks_again();
+                    cx.notify();
+                });
+            }),
         )
         .into_any_element()
 }

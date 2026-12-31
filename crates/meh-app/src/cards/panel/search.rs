@@ -2,11 +2,9 @@ use super::PanelView;
 use crate::{
     Confirm, Dismiss, Down, Up,
     cards::CardEvent,
-    theme::look,
-    ui::{self, Ring as _, mono},
-    ui_inspector::{self, Named as _},
+    ui::{self},
+    ui_inspector,
 };
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     component::input::{InputEvent, InputState},
     *,
@@ -342,37 +340,13 @@ impl PanelView {
         is_last: bool,
         cx: &mut Context<Self>,
     ) -> Div {
-        let look = look(cx);
-        let slash = (at > 0).then(|| mono("/").px(px(3.)).text_color(look.faint));
-        let name = mono(label).truncate();
         let open = step.open.clone().filter(|_| !is_last);
-        let its = match open {
-            None => name.text_color(look.text).into_any_element(),
-            Some(open) => name
-                .id(("step", at))
-                .role(Role::Button)
-                .named(step.label.clone())
-                .relative()
-                .tab_index(0)
-                .rounded(ui::corner::SMALL)
-                .cursor_pointer()
-                .text_color(look.quiet)
-                .hover(|style| style.text_color(look.text))
-                .ring(look.focus)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.show_tool(open.clone(), window, cx);
-                }))
-                .into_any_element(),
-        };
-        div()
-            .flex()
-            .items_center()
-            .map(|step| match is_last {
-                true => step.min_w_0(),
-                false => step.flex_none(),
-            })
-            .children(slash)
-            .child(its)
+        let open = open.map(|open| -> ui::rows::Open {
+            Box::new(cx.listener(move |this, _, window, cx| {
+                this.show_tool(open.clone(), window, cx);
+            }))
+        });
+        ui::path_step(at, label, step.label.clone(), is_last, open, cx)
     }
 }
 

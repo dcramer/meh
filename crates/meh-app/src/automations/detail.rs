@@ -4,8 +4,7 @@ use crate::{
     cards::CardEvent,
     panel::layout,
     theme::look,
-    ui::{self, Ring as _, Weight},
-    ui_inspector::Named as _,
+    ui::{self, Weight},
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
@@ -627,12 +626,7 @@ impl AutomationDetailView {
         div()
             .id(("auto-run-row", idx))
             .when(thread_id.is_some(), |row| {
-                row.role(Role::Button)
-                    .named(format!("Open run: {status_label} {when}"))
-                    .tab_index(0)
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(look.raise_2))
-                    .ring(look.focus)
+                ui::pressable_row(row, format!("Open run: {status_label} {when}"), &look)
             })
             .flex()
             .flex_col()

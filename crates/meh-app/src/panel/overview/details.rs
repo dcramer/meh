@@ -3,8 +3,7 @@ use crate::{
     chart_marks, icon_tiles,
     shell::{At, Shell},
     theme::look,
-    ui::{self, Ring as _, mono, rows::chevron},
-    ui_inspector::Named as _,
+    ui::{self, mono, rows::chevron},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -87,10 +86,7 @@ impl Shell {
         };
         let head = div()
             .id("details")
-            .role(Role::Button)
-            .named("Details")
             .aria_expanded(is_open)
-            .tab_index(0)
             .flex()
             .flex_none()
             .items_center()
@@ -98,9 +94,7 @@ impl Shell {
             .px(px(11.))
             .py(px(9.))
             .rounded(ui::corner::CARD)
-            .cursor_pointer()
-            .hover(|style| style.bg(look.raise_2))
-            .ring(look.focus)
+            .map(|row| ui::pressable_row(row, "Details", &look))
             .child(words)
             .child(div().flex_1())
             .children(strip)
@@ -328,15 +322,11 @@ fn render_place(
     };
     fact(what, cx)
         .id(what)
-        .role(Role::Link)
-        .named(format!("{what}: {name}"))
-        .tab_index(0)
         .mx(px(-8.))
         .px(px(7.))
         .rounded(ui::corner::CONTROL)
-        .cursor_pointer()
-        .hover(|style| style.bg(look.raise_2))
-        .ring(look.focus)
+        .map(|row| ui::pressable_row(row, format!("{what}: {name}"), &look))
+        .role(Role::Link)
         .child(div().flex_1().min_w_0().truncate().child(name))
         .child(chevron(cx).flex_none())
         .on_click(cx.listener(move |shell, _, window, cx| shell.go(at, window, cx)))
@@ -394,18 +384,15 @@ fn render_below(at: usize, it: &OneBelow, cx: &mut Context<Shell>) -> AnyElement
         .h(px(28.))
         .px(px(7.))
         .rounded(ui::corner::CONTROL)
-        .ring(look.focus)
+        .border_1()
+        .border_color(transparent_black())
         .text_size(ui::text::CONTROL)
         .child(div().flex_1().min_w_0().truncate().child(it.title.clone()))
         .child(ui::row_note(formatting::tokens(it.tokens), &look));
     let Some(thread) = it.thread else {
         return row.text_color(look.quiet).into_any_element();
     };
-    row.role(Role::Button)
-        .named(it.title.clone())
-        .tab_index(0)
-        .cursor_pointer()
-        .hover(|style| style.bg(look.raise_2))
+    ui::pressable_row(row, it.title.clone(), &look)
         .on_click(cx.listener(move |shell, _, window, cx| {
             shell.go(At::Thread(thread), window, cx);
         }))

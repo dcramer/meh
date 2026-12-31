@@ -3,7 +3,7 @@ use crate::{
     settings::page::{centred, page_header},
     theme::{look, mix},
     ui::{
-        self, Holes, Lit as _, Ring as _, busy, heading,
+        self, Compact as _, Holes, Lit as _, Ring as _, busy, heading,
         segments::{segment, segments},
     },
     ui_inspector::{self, Named as _},
@@ -654,20 +654,10 @@ impl ActivityView {
             .map(|(at, row)| self.render_part(at, row, has_percent, name_width, cx))
             .collect();
 
-        let look = look(cx);
         let toggle = shown.toggle_label.map(|label| {
             let should_focus = shown.can_search;
-            div()
-                .id("activity-search-toggle")
-                .role(Role::Button)
-                .named(label.clone())
-                .tab_index(0)
-                .text_size(ui::text::NOTE)
-                .text_color(look.quiet)
-                .cursor_pointer()
-                .hover(|style| style.text_color(look.text))
-                .ring(look.focus)
-                .child(label)
+            ui::button("activity-search-toggle", label, ui::Weight::Subtle, cx)
+                .compact_hangs_left()
                 .on_click(cx.listener(move |view, _, _, cx| {
                     let next = !view.expanded;
                     if !next {

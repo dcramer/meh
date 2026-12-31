@@ -183,6 +183,10 @@ pub trait Compact: Styled + Sized {
             .text_size(text::NOTE)
     }
 
+    fn compact_hangs_left(self) -> Self {
+        self.compact().ml(px(-COMPACT_SIDES - BUTTON_EDGE))
+    }
+
     fn compact_hangs_right(self) -> Self {
         self.compact().mr(px(-COMPACT_SIDES - BUTTON_EDGE))
     }

@@ -19,7 +19,11 @@ pub fn list_row(id: impl Into<ElementId>) -> Stateful<Div> {
         .line_height(px(20.))
 }
 
-pub fn pressable_row(row: Stateful<Div>, name: String, look: &AppTheme) -> Stateful<Div> {
+pub fn pressable_row(
+    row: Stateful<Div>,
+    name: impl Into<SharedString>,
+    look: &AppTheme,
+) -> Stateful<Div> {
     row.role(Role::Button)
         .named(name)
         .tab_index(0)
@@ -28,7 +32,11 @@ pub fn pressable_row(row: Stateful<Div>, name: String, look: &AppTheme) -> State
         .ring(look.focus)
 }
 
-pub fn list_row_button(id: impl Into<ElementId>, name: String, cx: &App) -> Stateful<Div> {
+pub fn list_row_button(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    cx: &App,
+) -> Stateful<Div> {
     pressable_row(list_row(id), name, &look(cx))
 }
 
