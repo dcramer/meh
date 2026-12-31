@@ -6,7 +6,7 @@ import { GalleryView } from "./gallery.ts";
 import { Glimpses } from "./thumbnail-strip.ts";
 import { CardView, type ItemView, LineView, PlanView, type ViewContext, drawMark, drawParts } from "./item-view.ts";
 import { PermissionView } from "./permission-view.ts";
-import { type Ask, type Item, type ItemOf, type Stretch, type Turn, answersOf, isAsk, isDoingSomething, isMade, isPending, picturesIn, runningNow, textsOf } from "./items.ts";
+import { type Ask, type Item, type ItemOf, type Stretch, type Turn, answersOf, hasNotes, isAsk, keyAfter, isDoingSomething, isMade, isPending, picturesIn, runningNow, textsOf } from "./items.ts";
 import type { ConversationView } from "./proto.ts";
 import { presentation } from "./summary.ts";
 import { linked } from "./links.ts";
@@ -15,7 +15,7 @@ import { MessageView, messageReplyTo, replyOpening } from "./message-view.ts";
 import { arrive } from "./motion.ts";
 import { drawMade } from "./artifact-chip.ts";
 import { prIcon } from "./pr-view.ts";
-import { StepsView, close, isOpened, openTo, shownSteps } from "./step-view.ts";
+import { StepsView, close, isOpened, openTo } from "./step-view.ts";
 import { ResultsView } from "./results-view.ts";
 import { ScreenView } from "./screen-view.ts";
 import { DismissedView } from "./dismissed-view.ts";
@@ -71,12 +71,17 @@ export class TurnView {
     return this.#items.get(key)?.view.el;
   }
 
+  find(key: string): HTMLElement {
+    const over = presentation(this.turn, this.#context.view).stretches.find(({ work }) => [...work].some((item) => item.key === key));
+    return this.view(key) ?? (over && this.#folds.get(`work ${over.key}`)?.el) ?? this.el;
+  }
+
   reveal({ item, step }: Spot): HTMLElement {
     if (!item) return this.el;
     const { opened } = this.#context;
     const work = presentation(this.turn, this.#context.view).stretches.find((stretch) => stretch.work.has(item));
     if (work) opened.add(`work ${work.key}`);
-    if (step && item.is === "steps") openTo(step, shownSteps(item), opened);
+    if (step && item.is === "steps") openTo(step, item, opened);
     this.#draw(false);
     const view = this.#items.get(item.key)?.view;
     if (step) view?.update(item);
@@ -137,10 +142,26 @@ export class TurnView {
     const willDetach = view === "summary" && opened.has(key) && !!fold.settled;
     const anchor = willDetach ? this.#stableAnchor(fold) : fold.el;
     keep(anchor, () => {
-      if (opened.delete(key)) close([...fold.work].flatMap((item) => (item.is === "steps" ? shownSteps(item) : [])), opened);
-      else opened.add(key);
+      if (!opened.delete(key)) opened.add(key);
+      else for (const item of fold.work) if (item.is === "steps") close(item, opened);
       this.#draw(false);
     });
+  }
+
+  #keepOpen(key: string, { work, settled }: Stretch) {
+    if (!settled) return;
+    const { opened } = this.#context;
+    for (const item of work) {
+      if (item.is !== "said") continue;
+      const isRead = this.#isRead(item);
+      if (opened.delete(`work ${keyAfter(this.turn, item)}`) || isRead) opened.add(key);
+      if (isRead) this.view(item.key)!.classList.add("past");
+    }
+  }
+
+  #isRead(item: Item): boolean {
+    const node = this.#items.get(item.key)?.view.el;
+    return !!node?.isConnected && !node.classList.contains("past") && (this.#context.reading(node) || inUse(node));
   }
 
   #stableAnchor(fold: Fold): Element {
@@ -156,10 +177,7 @@ export class TurnView {
   }
 
   #stays(item: Item): boolean {
-    const { opened, reading } = this.#context;
-    if (item.is === "steps" && isOpened(shownSteps(item), opened)) return true;
-    const node = this.#items.get(item.key)?.view.el;
-    return !!node?.isConnected && !node.classList.contains("past") && (reading(node) || inUse(node));
+    return (item.is === "steps" && isOpened(item, this.#context.opened)) || this.#isRead(item);
   }
 
   #draw(news: boolean) {
@@ -186,7 +204,9 @@ export class TurnView {
     let hasLastFold = false;
     for (const [i, stretch] of all.entries()) {
       const key = `work ${stretch.key}`;
+      this.#keepOpen(key, stretch);
       const open = opened.has(key);
+      const isAmongNotes = open && hasNotes(stretch);
       let begun = false;
       let isAnswerGiven = false;
       const add = (node: HTMLElement) => {
@@ -216,7 +236,7 @@ export class TurnView {
         if (item.is === "away" && isAway) continue;
         isAway ||= item.is === "away";
         if (isOver && item === lastWord(turn, all)) for (const made of this.#drawMade(news)) trail(made);
-        const node = this.#item(item, news);
+        const node = this.#item(item, news, isAmongNotes);
         node.classList.toggle("past", isWork && open && !stays);
         node.classList.toggle("inside", isWork && (this.#context.view === "summary" || !isAnswerGiven));
         isAnswerGiven ||= item === stretch.answer;
@@ -317,7 +337,7 @@ export class TurnView {
     return [this.#made!];
   }
 
-  #item(item: Item, news: boolean): HTMLElement {
+  #item(item: Item, news: boolean, isAmongNotes = false): HTMLElement {
     const drawn = this.#items.get(item.key);
     if (drawn && (!isAsk(item) || drawn.view instanceof AskView === (item.state === "open"))) {
       if (drawn.rev !== item.rev) drawn.view.update(item);
@@ -325,7 +345,7 @@ export class TurnView {
       return drawn.view.el;
     }
     drawn?.view.el.remove();
-    const view = this.#create(item);
+    const view = this.#create(item, isAmongNotes);
     if (isBoxed(item)) view.el.classList.add("boxed");
     this.#items.set(item.key, { view, rev: item.rev });
     if (view.placed) this.#fresh.push(view);
@@ -333,7 +353,7 @@ export class TurnView {
     return view.el;
   }
 
-  #create(item: Item): ItemView {
+  #create(item: Item, isAmongNotes: boolean): ItemView {
     const context = this.#context;
     switch (item.is) {
       case "message":
@@ -343,7 +363,7 @@ export class TurnView {
       case "away":
         return new AwayView(item, context);
       case "steps":
-        return new StepsView(item, context);
+        return new StepsView(item, context, isAmongNotes);
       case "widgets":
         return new WidgetShelfView(item, context);
       case "gallery":

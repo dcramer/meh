@@ -13,6 +13,7 @@ const host = hostForTests();
 const button = (words: string) => `[...document.querySelectorAll("button")].find((b) => (b.textContent || b.title).endsWith(${JSON.stringify(words)}))`;
 
 const unfold = `document.querySelectorAll(".turn:last-child .fold .act:enabled").forEach((button) => button.click());`;
+const openGroups = `document.querySelectorAll(".group > .step-line[aria-expanded=false]").forEach((line) => line.click());`;
 const goingOn = `[...document.querySelectorAll(".steps > .now > .step-line")].at(-1)`;
 
 test("while it works you see quietly what it said, what it does now and how much it did, and the steps are a click away", async () => {
@@ -38,10 +39,11 @@ test("while it works you see quietly what it said, what it does now and how much
   await tell(finished);
   assert.equal(await now(), undefined);
   assert.deepEqual([await shown("It counts per IP."), await size()], [true, "15px"]);
-  assert.match(await clock(), /^Worked for 2m \d\ds$/);
+  assert.match(await clock(), /^Worked for 3m \d\ds$/);
   assert.equal(await tab.run("return document.querySelector('.made').innerText.replace(/\\s+/g, ' ')"), "login.ts +24 −2 Open changes");
   const top = await tab.run<number>("window.line = document.querySelector('.fold .act'); return line.getBoundingClientRect().top");
   await tab.run(`line.click(); ${frame}`);
+  await tab.run(`${openGroups} ${frame}`);
   assert.equal(await tab.run("return document.querySelector('.log').textContent.includes('Edited login.ts +24 −2')"), true);
   assert.deepEqual(await tab.run("return [line.isConnected, line.getAttribute('aria-expanded')]"), [true, "true"]);
   assert.ok(Math.abs((await tab.run<number>("return line.getBoundingClientRect().top")) - top) < 1);
@@ -239,7 +241,7 @@ test("everything you read starts on one edge or behind a mark that does, and wha
 
 test("a step's line stays one line when it's opened", async () => {
   const { tab } = await host.open("finished", { width: 560 });
-  await tab.run(`${unfold} ${frame}`);
+  await tab.run(`${unfold} ${openGroups} ${frame}`);
   const row = `[...document.querySelectorAll(".steps .step-line")].find((b) => b.textContent.startsWith("Ran"))`;
   const height = `return Math.round(${row}.getBoundingClientRect().height * 100) / 100`;
   const before = await tab.run<number>(height);
@@ -2442,7 +2444,7 @@ test("expanding long command output keeps the last line in view and focuses the 
       step.result = [{ type: "text", text: Array.from({ length: 60 }, (_, i) => `line ${i + 1}`).join("\n") }];
     },
   });
-  await tab.run(`document.querySelector('.fold > button').click(); ${atRest}`);
+  await tab.run(`document.querySelector('.fold > button').click(); ${openGroups} ${atRest}`);
   await tab.run(`[...document.querySelectorAll('.step-line')].find((b) => b.textContent.includes('cargo test')).click(); ${atRest}`);
   await tab.run(`document.querySelector('.output .link').click(); ${atRest}`);
   const expanded = await tab.run<{ focusedPre: boolean; atBottom: boolean }>(`
@@ -2762,7 +2764,7 @@ test("a quiet line is close to what is above it, and everything else is evenly a
     const all = [...document.querySelectorAll(".log .entry:not(.stamped)")];
     return all.slice(1).map((entry, i) => is(all[i]) + " " + is(entry) + " " + Math.round(shown(entry).top - shown(all[i]).bottom));`);
   const { tab: alone } = await host.open("onItsOwn");
-  assert.deepEqual([...new Set(await gaps(alone))].sort(), ["agent agent 24", "agent fold 6", "agent made 10", "fold agent 24", "made fold 10", "you agent 24"]);
+  assert.deepEqual([...new Set(await gaps(alone))].sort(), ["agent agent 24", "agent fold 6", "agent made 10", "fold agent 24", "made fold 10", "you fold 24"]);
   for (const [scene, last] of [["cutOff", "fold other 6"], ["paused", "agent other 6"]] as const) {
     const { tab } = await host.open(scene);
     assert.equal((await gaps(tab)).at(-1), last);
@@ -3573,7 +3575,7 @@ test("edited files outside the worktree open as files instead of empty git chang
 
 test("a single-file edit opens changes directly while multi-file and failed edits expand", async () => {
   const { tab } = await host.open("finished");
-  await tab.run(`${unfold} ${frame}`);
+  await tab.run(`${unfold} ${openGroups} ${frame}`);
   const edit = `[...document.querySelectorAll(".steps .step-line")].find((b) => b.textContent.startsWith("Edited"))`;
   assert.equal(await tab.run(`return ${edit}.getAttribute("aria-expanded")`), null);
   assert.equal(await tab.run(`return ${edit}.title`), "src/auth/refresh.rs");

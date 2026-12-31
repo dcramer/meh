@@ -111,11 +111,10 @@ for new turns and live files. Its Brief and last cached memory snapshot remain r
 ## Summary and transcript view
 
 A Space's main thread defaults to **Summary** view so a long-running coordinator conversation stays easy to scan. In Summary
-view, each turn collapses pre-final narration, tool bursts, plans, `Memory updated` notices, and unpinned subthread results
-behind a single expandable `Worked for …` fold, while keeping your messages, final replies (including the preceding message
-when the final line is a brief closing), explicit `user_reply` messages and `user_notify` notes, cards and artifacts, questions,
-and errors visible. Subthreads
-inside a Space and regular threads stay in **Transcript** view so you still see their step-by-step work.
+view, a finished turn leaves out its short progress notes, tool bursts, plans, `Memory updated` notices, and unpinned subthread
+results. Your messages, everything the agent says after you write mid-turn, final replies (including the preceding message when
+the final line is a brief closing), longer messages, `user_notify` notes, cards and artifacts, questions, and errors stay
+visible. Subthreads inside a Space and regular threads stay in **Transcript** view so you still see their step-by-step work.
 
 You can switch between **Summary** and **Transcript** at any time; the choice applies to Space main threads across that app and
 stays set across restarts. On desktop, use the Summary/Transcript switch in the Space header, the Space's `...` menu, or `⌘⇧O`

@@ -589,11 +589,11 @@ test("searching a pre-turn from-thread message in summary mode reveals it instea
 test("collapsing a revealed settled summary fold anchors cleanly without jumping scroll", async () => {
   const filler = many(8, NOW).events;
   const start = filler.length + 1;
-  const tallWork = Array.from({ length: 12 }, (_, i) => `Detailed step note paragraph ${i + 1} with enough lines to make the expanded fold taller than the viewport.`).join("\n\n");
+  const notes = Array.from({ length: 12 }, (_, i): EventKind => ({ kind: "agent_message", id: `m-work-${i}`, content: [{ type: "text", text: `Detailed step note ${i + 1} with enough lines to make the expanded fold taller than the viewport.` }] }));
   const targetTurn = makeEvents(start, [
     { kind: "user_message", id: "u-anchor", content: [{ type: "text", text: "Anchor prompt above fold" }], device: "d1", queued: false },
     { kind: "turn_started" },
-    { kind: "agent_message", id: "m-work", content: [{ type: "text", text: tallWork }] },
+    ...notes,
     { kind: "step", id: "s-work", action: "read", subject: "notes.md", status: "done" },
     { kind: "agent_message", id: "m-answer", content: [{ type: "text", text: LONG_ANALYSIS }] },
     { kind: "turn_finished", outcome: "finished", usage: { input: 0, output: 0, cache_read: 0, cache_write: 0 } },

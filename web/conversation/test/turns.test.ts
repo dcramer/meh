@@ -71,8 +71,8 @@ test("a turn is your message, its work and its answer", () => {
   assert.equal(all.length, 2);
   assert.deepEqual(is(all[0]!.items), ["message", "said", "steps", "said"]);
   assert.equal(all[0]!.answer?.key, "n");
-  assert.deepEqual(shown(all[0]!).map((item) => item.key), ["a", "m", "n"]);
-  assert.deepEqual(is(work(all[0]!)), ["steps"]);
+  assert.deepEqual(shown(all[0]!).map((item) => item.key), ["a", "n"]);
+  assert.deepEqual(is(work(all[0]!)), ["said", "steps"]);
 });
 
 test("while a turn is going, what it said, made and told you shows in the order it came", () => {
@@ -84,12 +84,12 @@ test("while a turn is going, what it said, made and told you shows in the order 
 
 const clusters = (turn: Turn) => stretches(turn).map(({ items, work, settled }) => [is([...work]), items.filter((item) => !work.has(item)).map(({ key }) => key), settled]);
 
-test("each thing it says ends the work before it, and what it's writing isn't said yet", () => {
+test("each thing it says ends the work before it until the turn ends, and what it's writing isn't said yet", () => {
   const going: EventKind[] = [you("a"), started, said("m"), step("1", "read", "a"), said("n"), step("2", "read", "b")];
   const before = [[[], ["m"], true], [["steps"], ["n"], true]];
   assert.deepEqual(clusters(turnsOf(...going).last!), [...before, [["steps"], [], false]]);
   assert.deepEqual(clusters(turnsOf(...going, you("b")).last!), [...before, [["steps"], ["b"], true], [[], [], false]]);
-  assert.deepEqual(clusters(turnsOf(...going, said("o"), finished).last!), [...before, [["steps"], ["o"], true]]);
+  assert.deepEqual(clusters(turnsOf(...going, said("o"), finished).last!), [[["said", "steps", "said", "steps"], ["o"], true]]);
   const writing = turnsOf(...going);
   writing.hear({ live: "text", message: "o", append: "It" }, MINUTE);
   assert.deepEqual(clusters(writing.last!), [...before, [["steps", "said"], [], false]]);
@@ -248,7 +248,7 @@ test("a batch of messages ends one stretch when taken and leaves the clock runni
   assert.deepEqual(all.slice(0, -1).map(({ settled, workedMs }) => [settled, workedMs / MINUTE]), [[true, 1], [true, 2], [true, 2], [true, 0]]);
   assert.equal(worked(all.at(-1)!, turn, 8 * MINUTE), "Working for 2m 00s");
   const done = turnsOf(...before, delivered("b", "c"), said("once"), finished).last!;
-  assert.deepEqual(shown(done).map(({ key }) => key), ["a", "old", "new", "b", "c", "once"]);
+  assert.deepEqual(shown(done).map(({ key }) => key), ["a", "new", "b", "c", "once"]);
 });
 
 test("answers survive background updates, a pause and more messages, even in the finished outline", () => {
@@ -638,10 +638,10 @@ test("images an agent shows are one gallery, and what its steps return is with t
   const show: EventKind = { kind: "shown", content: [image], by: "show" };
   const turn = turnsOf(you("a"), started, seen("1"), step("2", "read", "a"), show, seen("3"), said("m"), seen("4"), show, said("n"), finished).last!;
   const refs = (list: Item[]) => list.flatMap((item) => (item.is === "gallery" ? [item.pictures.map(({ ref }) => ref)] : []));
-  assert.deepEqual(is(shown(turn)), ["message", "said", "said", "card", "gallery", "card", "card"]);
+  assert.deepEqual(is(shown(turn)), ["message", "said", "card", "gallery", "card", "card"]);
   assert.deepEqual(refs(shown(turn)), [[{ seq: 5, index: 0 }, { seq: 9, index: 0 }]]);
-  assert.deepEqual(is(work(turn)), ["steps", "steps"]);
-  assert.deepEqual(seenIn(turn), [[{ seq: 3, index: 1 }, { seq: 6, index: 1 }], [{ seq: 8, index: 1 }]]);
+  assert.deepEqual(is(work(turn)), ["steps", "said", "steps"]);
+  assert.deepEqual(seenIn(turn), [[{ seq: 3, index: 1 }, { seq: 6, index: 1 }, { seq: 8, index: 1 }]]);
 });
 
 test("an image points at the event that has its content now", () => {
@@ -1116,7 +1116,7 @@ test("a screen has one place in a turn, with the latest picture, and is live onl
 
 test("a closed screen whose picture came after the answer is still above it", () => {
   const turn = turnsOf(you("a"), started, said("m", "Looking."), step("1", "read", "a"), said("n"), used("page", "To-dos", "one"), finished).last!;
-  assert.deepEqual(stretches(turn).map(({ items }) => is(items)), [["said"], ["steps", "screen", "said"]]);
+  assert.deepEqual(stretches(turn).map(({ items }) => is(items)), [["said", "steps", "screen", "said"]]);
 });
 
 test("a screen is with the work once it's closed", () => {
@@ -1498,12 +1498,7 @@ test("agent work arriving without turn_started still folds under Worked for", ()
 
   const laterStarted = turnsOf(...events, started, step("s4", "read", "a.rs"), said("m4", "Fixed."), finished).all[1]!;
   assert.deepEqual(is(lead(laterStarted)), []);
-  assert.deepEqual(clusters(laterStarted), [
-    [["note", "steps"], ["m1"], true],
-    [["steps"], ["m2"], true],
-    [["subthreads", "contact", "steps"], ["m3"], true],
-    [["steps"], ["m4"], true],
-  ]);
+  assert.deepEqual(clusters(laterStarted), [[["note", "steps", "said", "steps", "said", "subthreads", "contact", "steps", "said", "steps"], ["m4"], true]]);
 
   const withNext = turnsOf(...events, you("b"), started, said("m5", "On it."), finished);
   assert.equal(withNext.all.length, 3);

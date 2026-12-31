@@ -481,6 +481,9 @@ tbody tr:last-child td { border-bottom: 0; }
 .steps .said { display: flex; align-items: baseline; white-space: pre; overflow: hidden; }
 .steps .said > :is(code, .told) { flex-shrink: 1000000; overflow: hidden; text-overflow: ellipsis; min-width: 4ch; }
 .step-line .said > :is(code, .told):not(.typed) { color: var(--text); }
+.group .step-line .said > :is(code, .told) { color: inherit; }
+.group > .step-line > .is-opens { opacity: 0.7; }
+.did.inside:has(.group) + .agent.inside { margin-top: 10px; }
 .step-line .said > :is(.added, .removed) { margin-left: 6px; }
 .step-line .said > .end { white-space: normal; margin-left: 8px; }
 .glimpses { flex: 0 1000000 auto; min-width: 0; display: flex; align-items: center; gap: 4px; height: 22px; margin: -1px 0; overflow: hidden; }

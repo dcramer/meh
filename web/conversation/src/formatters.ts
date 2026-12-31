@@ -169,6 +169,11 @@ export function stepCells(step: SomeStep): { verb: string; what: Part[]; end: st
   return { verb: initial(VERBS[step.action][isRunning(step) ? 0 : 1]), what: objects(step), end: endOf(step) };
 }
 
+export function stepGroup(steps: PlacedStep[]): { what: Part[]; end: string } {
+  const failed = steps.filter(({ status }) => status === "failed").length;
+  return { what: [failed ? `${count(steps.length, "step")}, ${failed} failed` : count(steps.length, "step")], end: "" };
+}
+
 export function stepParts(step: PlacedStep): { what: Part[]; end: string } {
   if (!step.its.length) return { what: named(step), end: endOf(step) };
   return { what: step.subject ? ["Helper: ", { said: short(step.subject) }] : ["Helper"], end: endOf(step) || endOfHelper(step) };

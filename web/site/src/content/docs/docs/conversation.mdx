@@ -7,8 +7,8 @@ plate: scroll
 import Shot from "../../../drawings/Shot.astro";
 
 A conversation puts what the agent says and asks first, while folding edits, commands, and file searches into expandable rows.
-A [Space's](/docs/spaces/#summary-and-transcript-view) main thread goes further by defaulting to a **Summary** view that folds
-intermediate narration and work behind one row per turn, switchable back to **Transcript** at any time. Every message is
+When a turn ends, its short progress notes fold into the same row. A [Space's](/docs/spaces/#summary-and-transcript-view) main
+thread goes further by defaulting to a **Summary** view that leaves out the row too, switchable back to **Transcript** at any time. Every message is
 written to the [worker's](/docs/worker/) log before clients show it as sent, and a thread runs one turn at a time so two clients
 can't start competing turns.
 
