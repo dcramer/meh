@@ -111,7 +111,7 @@ fun Shell(gateway: Gateway) {
         gateway.panel?.let {
             if (trail.thread != it.str("thread")) trail.open(it.str("thread"))
             trail.atThreads = false
-            trail.closePanel()
+            if (trail.isAtAList) trail.expanded = false else trail.closePanel()
             trail.opens(it)
             gateway.panel = null
         }

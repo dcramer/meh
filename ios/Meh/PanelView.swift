@@ -57,6 +57,22 @@ struct OpenPanel: Equatable, Sendable {
         }
     }
 
+    func isAtAList(of thread: String) -> Bool {
+        guard thread == self.thread, looking == nil else { return false }
+        return switch others.last {
+        case .all, .subthreads, .artifacts, nil: true
+        case .screen, .thing, .artifact, .look: false
+        }
+    }
+
+    func opening(_ next: OpenPanel) -> OpenPanel {
+        guard isAtAList(of: next.thread) else { return next }
+        var its = self
+        its.others += next.others
+        its.looking = next.looking
+        return its
+    }
+
     mutating func back() {
         if !path.isEmpty { path.removeLast() }
     }

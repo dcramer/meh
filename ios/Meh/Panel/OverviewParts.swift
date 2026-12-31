@@ -325,6 +325,7 @@ struct ArchivedToggle: View {
             Text(isOn ? "Hide archived" : "Show archived (\(count))")
                 .font(.label)
                 .foregroundStyle(look.quiet)
+                .padding(.bottom, OverviewLayout.underHeading)
                 .holdsText(alignment: .bottom)
                 .contentShape(Rectangle())
         }

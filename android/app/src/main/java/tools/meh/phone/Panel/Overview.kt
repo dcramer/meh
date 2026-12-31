@@ -138,13 +138,13 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
     }
 }
 
-private fun OverviewSections.artifacts(all: List<JSONObject>, trail: Trail, most: Int) {
+private fun OverviewSections.artifacts(all: List<JSONObject>, trail: Trail, most: Int = Int.MAX_VALUE) {
     if (all.isEmpty()) return
     val archived = all.count { it.bool("archived") }
     val showsArchived = trail.panel?.showsArchived == true
     val listed = if (showsArchived) all else all.filter { !it.bool("archived") }
     val heading: @Composable (Modifier) -> Unit = { modifier ->
-        if (archived == 0) OverviewHeading("Artifacts", listed.size, modifier)
+        if (archived == 0) OverviewHeading("Artifacts", listed.size, modifier.padding(bottom = OverviewLayout.underHeading))
         else ArtifactsHeading(listed.size, archived, showsArchived, modifier, trail::togglesArchived)
     }
     section("artifacts", heading, if (archived == 0) 0.dp else OverviewLayout.top) {
@@ -171,7 +171,7 @@ fun AllArtifactsPage(gateway: Gateway, thread: String, trail: Trail, header: Aro
     if (artifacts.isNotEmpty()) SideEffect { gateway.panelReady = true }
     Column(Modifier.fillMaxSize()) {
         PanelHeader(header, "Artifacts")
-        OverviewList(trail.allAt, "", false) { artifacts(artifacts, trail, Int.MAX_VALUE) }
+        OverviewList(trail.allAt, "", false) { artifacts(artifacts, trail) }
     }
 }
 

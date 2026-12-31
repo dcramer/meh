@@ -195,6 +195,8 @@ class Trail(initial: Place, drawer: Boolean) {
         page = from
     }
 
+    val isAtAList get() = panel != null && panel?.one == null
+
     fun lists() = shows(listing())
 
     private fun listing() = PanelAt(showsArchived = panel?.showsArchived == true)

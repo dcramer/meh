@@ -30,7 +30,6 @@ struct OverviewPage: View {
             }
         }
         .background(look.ink)
-        .onChange(of: open.thread) { _, _ in open.showsArchived = false }
     }
 
     private func subthreads(_ all: SubthreadsSection) -> some View {
@@ -116,14 +115,9 @@ private struct ArtifactsSection: View {
     @Binding var open: OpenPanel
 
     var body: some View {
-        let archived = all.filter { $0.archived == true }.count
         let listed = open.showsArchived ? all : all.filter { $0.archived != true }
         VStack(alignment: .leading, spacing: OverviewLayout.underHeading) {
-            if archived > 0 {
-                ArtifactsHeading(count: listed.count, archived: archived, showsArchived: $open.showsArchived)
-            } else {
-                OverviewHeading(title: "Artifacts", count: listed.count)
-            }
+            ArtifactsTitle(all: all, listed: listed, showsArchived: $open.showsArchived)
             if !listed.isEmpty {
                 OverviewCard {
                     ForEach(listed.prefix(most)) { artifact in
@@ -138,17 +132,24 @@ private struct ArtifactsSection: View {
     }
 }
 
-private struct ArtifactsHeading: View {
-    let count: Int
-    let archived: Int
+private struct ArtifactsTitle: View {
+    let all: [Overview.ListedArtifact]
+    let listed: [Overview.ListedArtifact]
     @Binding var showsArchived: Bool
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            OverviewHeading(title: "Artifacts", count: count > 0 ? count : nil)
-            ArchivedToggle(count: archived, isOn: $showsArchived)
+        let archived = all.filter { $0.archived == true }.count
+        if archived == 0 {
+            OverviewHeading(title: "Artifacts", count: listed.count)
+        } else {
+            HStack(alignment: .bottom, spacing: 8) {
+                OverviewHeading(title: "Artifacts", count: listed.isEmpty ? nil : listed.count)
+                    .padding(.bottom, OverviewLayout.underHeading)
+                ArchivedToggle(count: archived, isOn: $showsArchived)
+            }
+            .padding(.top, -OverviewLayout.top)
+            .padding(.bottom, -OverviewLayout.underHeading)
         }
-        .padding(.top, -OverviewLayout.top)
     }
 }
 
@@ -194,15 +195,12 @@ struct AllArtifactsPage: View {
 
     var body: some View {
         let all = gateway.looks.overview(of: open.thread)?.artifacts ?? []
-        let archived = all.filter { $0.archived == true }.count
         let listed = open.showsArchived ? all : all.filter { $0.archived != true }
         VStack(spacing: 0) {
             PanelHeader(title: "Artifacts", back: back) { buttons }
             OverviewScroll(says: nil, isLoading: false) {
-                if archived > 0 {
-                    ArtifactsHeading(count: listed.count, archived: archived, showsArchived: $open.showsArchived)
-                        .padding(.bottom, OverviewLayout.underHeading)
-                }
+                ArtifactsTitle(all: all, listed: listed, showsArchived: $open.showsArchived)
+                    .padding(.bottom, OverviewLayout.underHeading)
                 ForEach(listed) { artifact in
                     ArtifactRow(artifact: artifact) { open.path.append(.artifact(id: artifact.id, name: artifact.name)) }
                         .inOverviewCard(isFirst: artifact.id == listed.first?.id, isLast: artifact.id == listed.last?.id)
@@ -413,7 +411,7 @@ private struct NewThreadRow: View {
         } else {
             Menu {
                 ForEach(projects) { project in
-                    Button(project.name) { open(project.id) }.named("Project: \(project.name)")
+                    Button(project.name) { open(project.id) }
                 }
             } label: {
                 OverviewRowLabel(icon: "plus", name: label)

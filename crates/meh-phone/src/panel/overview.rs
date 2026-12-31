@@ -339,13 +339,9 @@ impl Overview {
         let new = listed.whats_new.as_ref();
         let new = new.map_or(&[][..], UnseenItems::things).iter();
         let mut new = new.filter(|its| !is_only_for_a_computer(its));
-        let all_artifacts =
+        let artifacts =
             meh_client::artifact_store::thread_artifacts_filtered(index, on.thread, true);
-        let archived_artifacts_count = all_artifacts
-            .iter()
-            .filter(|s| s.archived_at_ms.is_some())
-            .count();
-        let artifacts: Vec<Value> = all_artifacts
+        let artifacts: Vec<Value> = artifacts
             .into_iter()
             .map(|summary| {
                 json!({
@@ -397,7 +393,6 @@ impl Overview {
             "space": space_details,
             "subthreads": subthreads,
             "artifacts": artifacts,
-            "archived_artifacts_count": archived_artifacts_count,
             "from": from(index, listed),
             "live": rows(&made.live, listed, can_reach_screens),
             "things": rows(&made.things, listed, can_reach_screens),

@@ -68,7 +68,7 @@ class OverviewSections(private val list: LazyListScope) {
     fun gapAbove() = if (hasAny) OverviewLayout.betweenSections else OverviewLayout.top
 
     fun section(id: String, title: String, count: Int? = null, rows: OverviewRows.() -> Unit) =
-        section(id, { OverviewHeading(title, count, it) }, rows = rows)
+        section(id, { OverviewHeading(title, count, it.padding(bottom = OverviewLayout.underHeading)) }, rows = rows)
 
     fun section(
         id: String,
@@ -79,7 +79,7 @@ class OverviewSections(private val list: LazyListScope) {
         val gap = gapAbove() - roomInHeading
         val all = OverviewRows().apply(rows).all
         if (heading != null) list.item("section:$id") {
-            heading(Modifier.padding(top = gap, bottom = OverviewLayout.underHeading))
+            heading(Modifier.padding(top = gap))
         }
         all.forEachIndexed { at, (key, content) ->
             list.item(key) {
@@ -143,13 +143,16 @@ fun OverviewHeading(title: String, count: Int?, modifier: Modifier = Modifier) {
 @Composable
 fun ArtifactsHeading(count: Int, archived: Int, showsArchived: Boolean, modifier: Modifier = Modifier, toggle: () -> Unit) {
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
-        OverviewHeading("Artifacts", count.takeIf { it > 0 }, Modifier.weight(1f))
+        OverviewHeading(
+            "Artifacts", count.takeIf { it > 0 }, Modifier.weight(1f).padding(bottom = OverviewLayout.underHeading)
+        )
         Box(
             Modifier.heightIn(min = Size.row).press(action = toggle),
             contentAlignment = Alignment.BottomEnd
         ) {
             Text(
                 if (showsArchived) "Hide archived" else "Show archived ($archived)",
+                Modifier.padding(bottom = OverviewLayout.underHeading),
                 style = Type.label, color = LocalLook.current.quiet
             )
         }

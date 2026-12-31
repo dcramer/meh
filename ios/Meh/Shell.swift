@@ -211,7 +211,12 @@ struct Shell: View {
             if trail.place.thread != incoming.thread {
                 go(to: .thread(incoming.thread))
             }
-            if trail.panel == nil { trail.open(incoming) } else { withoutMoving { trail.open(incoming) } }
+            let next = trail.panel?.opening(incoming) ?? incoming
+            if trail.panel?.isAtAList(of: incoming.thread) != false {
+                trail.open(next)
+            } else {
+                withoutMoving { trail.open(next) }
+            }
         }
         .onChange(of: gateway.html.openPrompt) { _, incoming in
             guard incoming != nil else { return }
