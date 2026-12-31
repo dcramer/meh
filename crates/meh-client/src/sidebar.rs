@@ -583,11 +583,15 @@ pub const RING_STEP_MS: u64 = 850;
 pub const RING_MIN_ROUND_MS: u64 = 4600;
 const RING_PEAK_AT: f32 = 0.42;
 
+pub fn ring_round_ms(count: usize) -> u64 {
+    (count as u64 * RING_STEP_MS).max(RING_MIN_ROUND_MS)
+}
+
 pub fn ring_turn(elapsed_ms: u64, index: usize, count: usize) -> (f32, f32) {
     if count == 0 {
         return (RING_REST_SCALE, RING_REST_OPACITY);
     }
-    let round = (count as u64 * RING_STEP_MS).max(RING_MIN_ROUND_MS);
+    let round = ring_round_ms(count);
     let offset = (index as u64 * RING_STEP_MS) % round;
     let phase = (elapsed_ms + round - offset) % round;
     if phase >= RING_TURN_MS {
@@ -603,20 +607,6 @@ pub fn ring_turn(elapsed_ms: u64, index: usize, count: usize) -> (f32, f32) {
     let scale = RING_REST_SCALE + (RING_PEAK_SCALE - RING_REST_SCALE) * eased;
     let opacity = RING_REST_OPACITY + (1.0 - RING_REST_OPACITY) * eased;
     (scale, opacity)
-}
-
-pub fn ring_next_ms(elapsed_ms: u64, index: usize, count: usize) -> Option<u64> {
-    if count == 0 {
-        return None;
-    }
-    let round = (count as u64 * RING_STEP_MS).max(RING_MIN_ROUND_MS);
-    let offset = (index as u64 * RING_STEP_MS) % round;
-    let phase = (elapsed_ms + round - offset) % round;
-    if phase < RING_TURN_MS {
-        Some(33)
-    } else {
-        Some((round - phase).max(1))
-    }
 }
 
 pub(crate) fn says(status: &Status) -> &'static str {
@@ -1773,12 +1763,6 @@ pub(crate) mod tests {
         assert!((op_next - 1.0).abs() < 1e-3);
         let (scale_rest, op_rest) = ring_turn(RING_TURN_MS + 100, 0, 3);
         assert_eq!((scale_rest, op_rest), (RING_REST_SCALE, RING_REST_OPACITY));
-        assert_eq!(ring_next_ms(0, 0, 0), None);
-        assert_eq!(ring_next_ms(100, 0, 1), Some(33));
-        assert_eq!(
-            ring_next_ms(RING_TURN_MS + 100, 0, 1),
-            Some(RING_MIN_ROUND_MS - RING_TURN_MS - 100)
-        );
     }
 
     #[test]

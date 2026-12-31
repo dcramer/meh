@@ -19,10 +19,7 @@ pub use meh_client::formatting::sentence;
 use meh_client::{
     empty_states::{Moment, say},
     harness::agent_icon,
-    sidebar::{
-        RING_DIAMETER, RING_REST_OPACITY, RING_REST_SCALE, RING_SIZE, RING_STROKE, ring_next_ms,
-        ring_turn,
-    },
+    sidebar::{RING_DIAMETER, RING_REST_OPACITY, RING_REST_SCALE, RING_SIZE, RING_STROKE},
     theme::Colours,
 };
 use meh_proto::{pr::display::Tone, profile::Harness, thread::State};
@@ -31,7 +28,7 @@ use std::{
     collections::{BTreeSet, HashMap},
     rc::Rc,
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 #[derive(Clone, Default)]
@@ -210,51 +207,6 @@ pub fn pr(name: &'static str, tone: Tone, look: &AppTheme) -> Svg {
     icon(name).text_color(look.tone(tone))
 }
 
-#[derive(Default)]
-struct RingSchedule {
-    planned: HashMap<WindowId, Instant>,
-    last: HashMap<WindowId, Instant>,
-}
-
-impl Global for RingSchedule {}
-
-fn schedule_ring_frame(delay_ms: u64, window: &mut Window, cx: &mut App) {
-    let pace = motion::pace(cx);
-    let scaled = (delay_ms as f32 * pace).round().max(1.) as u64;
-    let min_gap = Duration::from_millis((33. * pace).round().max(33.) as u64);
-    let now = Instant::now();
-    let id = window.window_handle().window_id();
-    let earliest = cx
-        .try_global::<RingSchedule>()
-        .and_then(|schedule| schedule.last.get(&id).copied())
-        .map_or(now, |last| last + min_gap);
-    let target = (now + Duration::from_millis(scaled)).max(earliest);
-    if cx
-        .try_global::<RingSchedule>()
-        .and_then(|schedule| schedule.planned.get(&id))
-        .is_some_and(|&planned| planned > now && planned <= target)
-    {
-        return;
-    }
-    cx.default_global::<RingSchedule>()
-        .planned
-        .insert(id, target);
-    let delay = target.saturating_duration_since(now);
-    window
-        .spawn(cx, async move |cx| {
-            cx.background_executor().timer(delay).await;
-            let _ = cx.update(|window, cx| {
-                let schedule = cx.default_global::<RingSchedule>();
-                if schedule.planned.get(&id) == Some(&target) {
-                    schedule.planned.remove(&id);
-                    schedule.last.insert(id, Instant::now());
-                    window.refresh();
-                }
-            });
-        })
-        .detach();
-}
-
 pub enum RingWave {
     Group(ElementId, RingGroup),
     Turn(usize, usize),
@@ -359,36 +311,48 @@ fn ring_mark_sized(
         stroke,
         box_size,
     } = spec;
-    let reduces = cx.reduce_motion();
+    let is_still = is_dashed || !is_working || cx.reduce_motion();
+    if is_still {
+        return still_ring(is_dashed, colour, diameter, stroke, box_size);
+    }
+    let place = move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+        let turn = match &wave {
+            Some(RingWave::Group(id, group)) => {
+                group.spots.visible_ring(id, &group.items, group.container)
+            }
+            Some(RingWave::Turn(index, count)) => Some((*index, *count)),
+            None => Some((0, 1)),
+        };
+        let mut ring = match turn {
+            Some((index, count)) if count > 0 => {
+                let ring = circle_svg(diameter, stroke, box_size).text_color(colour);
+                motion::take_turns(ring, index, count, cx)
+            }
+            _ => still_ring(false, colour, diameter, stroke, box_size),
+        };
+        ring.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
+        ring
+    };
+    canvas(place, |_, mut ring, window, cx| ring.paint(window, cx))
+        .flex_none()
+        .size(px(box_size))
+        .into_any_element()
+}
+
+fn still_ring(
+    is_dashed: bool,
+    colour: Rgba,
+    diameter: f32,
+    stroke: f32,
+    box_size: f32,
+) -> AnyElement {
+    let (scale, opacity) = match is_dashed {
+        true => (1., 0.7),
+        false => (RING_REST_SCALE, RING_REST_OPACITY),
+    };
     canvas(
         |_, _, _| (),
-        move |bounds, (), window, cx| {
-            let (moves, index, count) = if is_dashed || !is_working || reduces {
-                (false, 0, 0)
-            } else {
-                match &wave {
-                    Some(RingWave::Group(id, group)) => {
-                        match group.spots.visible_ring(id, &group.items, group.container) {
-                            Some((index, count)) => (true, index, count),
-                            None => (false, 0, 0),
-                        }
-                    }
-                    Some(RingWave::Turn(index, count)) => (true, *index, *count),
-                    None => (true, 0, 1),
-                }
-            };
-            let elapsed = if moves {
-                motion::ring_elapsed_ms(cx)
-            } else {
-                0
-            };
-            let (scale, opacity) = if is_dashed {
-                (1.0_f32, 0.7_f32)
-            } else if moves {
-                ring_turn(elapsed, index, count)
-            } else {
-                (RING_REST_SCALE, RING_REST_OPACITY)
-            };
+        move |bounds, (), window, _| {
             let radius = px((diameter / 2.) * scale);
             let center = bounds.center();
             let top = center - point(px(0.), radius);
@@ -410,12 +374,6 @@ fn ring_mark_sized(
             if let Ok(path) = path.build() {
                 window.paint_path(path, colour.opacity(opacity));
             }
-            if moves
-                && !bounds.is_empty()
-                && let Some(delay_ms) = ring_next_ms(elapsed, index, count)
-            {
-                schedule_ring_frame(delay_ms, window, cx);
-            }
         },
     )
     .flex_none()
@@ -423,64 +381,41 @@ fn ring_mark_sized(
     .into_any_element()
 }
 
+fn line_svg(shape: &str, stroke: f32, size: f32) -> Svg {
+    let drawing = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {size} {size}" fill="none" stroke="black" stroke-width="{stroke}" stroke-linecap="round">{shape}</svg>"#
+    );
+    svg().data(drawing.as_bytes()).size(px(size)).flex_none()
+}
+
+fn circle_svg(diameter: f32, stroke: f32, size: f32) -> Svg {
+    let (middle, radius) = (size / 2., diameter / 2.);
+    let circle = format!(r#"<circle cx="{middle}" cy="{middle}" r="{radius}"/>"#);
+    line_svg(&circle, stroke, size)
+}
+
 fn corner_spinner(is_live: bool, colour: Rgba, cx: &App) -> AnyElement {
-    let reduces = cx.reduce_motion();
-    canvas(
-        |_, _, _| (),
-        move |bounds, (), window, cx| {
-            let moves = is_live && !reduces;
-            let r = 3.25_f32;
-            let radius = px(r);
-            let center = bounds.center();
-            let top = center - point(px(0.), radius);
-            let bottom = center + point(px(0.), radius);
-            let radii = point(radius, radius);
-            let stroke = 1.5_f32;
-            let mut track =
-                PathBuilder::stroke(px(stroke)).with_style(PathStyle::Stroke(StrokeOptions {
-                    line_width: stroke,
-                    line_cap: LineCap::Butt,
-                    line_join: LineJoin::Round,
-                    ..Default::default()
-                }));
-            track.move_to(top);
-            track.arc_to(radii, px(0.), false, true, bottom);
-            track.arc_to(radii, px(0.), false, true, top);
-            if !moves {
-                if let Ok(path) = track.build() {
-                    window.paint_path(path, colour.opacity(0.65));
-                }
-                return;
-            }
-            let elapsed = motion::ring_elapsed_ms(cx);
-            if let Ok(path) = track.build() {
-                window.paint_path(path, colour.opacity(0.24));
-            }
-            let start = ((elapsed % 1050) as f32 / 1050.0) * std::f32::consts::TAU
-                - std::f32::consts::FRAC_PI_2;
-            let end = start + 1.85;
-            let p0 = center + point(px(r * start.cos()), px(r * start.sin()));
-            let p1 = center + point(px(r * end.cos()), px(r * end.sin()));
-            let mut arc =
-                PathBuilder::stroke(px(stroke)).with_style(PathStyle::Stroke(StrokeOptions {
-                    line_width: stroke,
-                    line_cap: LineCap::Round,
-                    line_join: LineJoin::Round,
-                    ..Default::default()
-                }));
-            arc.move_to(p0);
-            arc.arc_to(radii, px(0.), false, true, p1);
-            if let Ok(path) = arc.build() {
-                window.paint_path(path, colour);
-            }
-            if !bounds.is_empty() {
-                schedule_ring_frame(33, window, cx);
-            }
-        },
-    )
-    .flex_none()
-    .size(px(9.))
-    .into_any_element()
+    const SIZE: f32 = 9.;
+    const RADIUS: f32 = 3.25;
+    const STROKE: f32 = 1.5;
+    const ARC: f32 = 1.85;
+    const TURN: Duration = Duration::from_millis(1050);
+    let track = circle_svg(RADIUS * 2., STROKE, SIZE);
+    if !is_live || cx.reduce_motion() {
+        return track.text_color(colour.opacity(0.65)).into_any_element();
+    }
+    let middle = SIZE / 2.;
+    let (x, y) = (middle + RADIUS * ARC.sin(), middle - RADIUS * ARC.cos());
+    let top = middle - RADIUS;
+    let arc = format!(r#"<path d="M{middle} {top}A{RADIUS} {RADIUS} 0 0 1 {x} {y}"/>"#);
+    let arc = line_svg(&arc, STROKE, SIZE).text_color(colour);
+    div()
+        .relative()
+        .flex_none()
+        .size(px(SIZE))
+        .child(track.absolute().text_color(colour.opacity(0.24)))
+        .child(motion::turn_in(arc.absolute(), motion::paced(TURN, cx)))
+        .into_any_element()
 }
 
 pub struct CornerBadge<'a> {

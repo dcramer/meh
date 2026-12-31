@@ -1,10 +1,10 @@
 use gpui_kit::{base::motion::Easing, prelude::FluentBuilder as _, *};
+use meh_client::sidebar::{ring_round_ms, ring_turn};
 use std::{
     cell::RefCell,
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
-    sync::OnceLock,
     time::{Duration, Instant},
 };
 
@@ -22,7 +22,7 @@ const IN_TURN: usize = 6;
 pub const RISE: f32 = 6.;
 const CURVE: [f32; 4] = [0.2, 0.8, 0.2, 1.];
 const STIFF: f32 = 1200.;
-static RING_EPOCH: OnceLock<Instant> = OnceLock::new();
+const RING_PIECE_MS: u64 = 300;
 
 pub struct Pace(pub f32);
 impl Global for Pace {}
@@ -130,13 +130,51 @@ pub fn ripple(dot: AnyElement, colour: Rgba, id: impl Into<ElementId>, cx: &App)
 }
 
 pub fn turn(icon: Svg) -> Svg {
-    let turning = TimedTransformation::rotation(TURN, Transformation::default());
+    turn_in(icon, TURN)
+}
+
+pub fn turn_in(icon: Svg, length: Duration) -> Svg {
+    let turning = TimedTransformation::rotation(length, Transformation::default());
     icon.with_timed_transformation(turning.with_max_fps(FRAMES_A_SECOND))
 }
 
-pub fn ring_elapsed_ms(cx: &App) -> u64 {
-    let epoch = *RING_EPOCH.get_or_init(Instant::now);
-    (epoch.elapsed().as_secs_f64() * 1000. / f64::from(pace(cx).max(0.01))) as u64
+pub fn take_turns(ring: Svg, index: usize, count: usize, cx: &App) -> AnyElement {
+    let round = ring_round_ms(count);
+    let pieces = ring_pieces(round);
+    let piece_length = paced(Duration::from_millis(round), cx) / pieces as u32;
+    let steps = Animation::new(piece_length * pieces as u32)
+        .repeat_synced()
+        .with_steps(pieces);
+    ring.with_animation("ring", steps, move |ring, at| {
+        let piece = (at * pieces as f32).round() as usize;
+        let [from, to] = ring_piece(piece, pieces, index, count)
+            .map(|(scale, opacity)| Transformation::scale(size(scale, scale)).with_alpha(opacity));
+        let there_and_back = TimedTransformation::new(piece_length * 2)
+            .from(from)
+            .to(to)
+            .alternate()
+            .with_max_fps(FRAMES_A_SECOND);
+        ring.with_timed_transformation(there_and_back)
+    })
+    .into_any_element()
+}
+
+fn ring_pieces(round_ms: u64) -> usize {
+    let pairs = round_ms / RING_PIECE_MS / 2;
+    pairs.max(1) as usize * 2
+}
+
+fn ring_piece(piece: usize, pieces: usize, index: usize, count: usize) -> [(f32, f32); 2] {
+    let round = ring_round_ms(count);
+    let pose = |piece: usize| {
+        let elapsed = round * (piece % pieces) as u64 / pieces as u64;
+        ring_turn(elapsed, index, count)
+    };
+    let is_way_back = piece % 2 == 1;
+    match is_way_back {
+        false => [pose(piece), pose(piece + 1)],
+        true => [pose(piece + 1), pose(piece)],
+    }
 }
 
 #[derive(Clone, Default)]
@@ -211,6 +249,36 @@ mod tests {
         assert_eq!(says("rise"), format!("{RISE}px"));
         let curve = CURVE.map(|value| value.to_string()).join(", ");
         assert_eq!(says("curve"), format!("cubic-bezier({curve})"));
+    }
+
+    #[test]
+    fn a_ring_in_pieces_stays_close_to_its_turn_also_when_a_frame_is_late() {
+        for (index, count) in [(0, 1), (0, 3), (2, 3), (6, 7), (11, 12), (39, 40)] {
+            let round = ring_round_ms(count);
+            let pieces = ring_pieces(round);
+            assert_eq!(pieces % 2, 0);
+            let length = round as f32 / pieces as f32;
+            let at = |piece: usize, ms: f32| {
+                let along = 1. - ((ms / length).rem_euclid(2.) - 1.).abs();
+                let [from, to] = ring_piece(piece, pieces, index, count);
+                let between = |from: f32, to: f32| from + (to - from) * along;
+                (between(from.0, to.0), between(from.1, to.1))
+            };
+            for piece in 0..pieces {
+                for part in 0..13 {
+                    let ms = (piece as f32 + part as f32 / 10.) * length;
+                    let (scale, opacity) = at(piece, ms);
+                    let turn = ring_turn(ms as u64 % round, index, count);
+                    let is_late = part > 10;
+                    let allowed = if is_late { 0.3 } else { 0.06 };
+                    assert!((scale - turn.0).abs() < allowed, "{scale} {ms} {turn:?}");
+                    assert!(
+                        (opacity - turn.1).abs() < allowed,
+                        "{opacity} {ms} {turn:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
