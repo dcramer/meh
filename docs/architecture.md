@@ -24,6 +24,29 @@ Ask in this order:
 - **It never reads meaning out of a sentence,** only a field, an `ErrorCode` or an `ErrorReason`.
 - **A change shows before it's confirmed,** through `ClientState`: [motion.md](motion.md#what-you-change-shows-right-away).
 
+## What the gateway keeps
+
+The gateway coordinates, so it keeps what's needed to list, find, place and allow things while a device is off. What's in them
+stays on the device. Everything in its database is one of these, for threads, Spaces, artifacts and whatever comes next alike:
+
+| | For example | Who changes it |
+| --- | --- | --- |
+| **What's shared** | Settings, members, keys, a Space and its brief, automations | Only the gateway |
+| **Where something is** | Which device has a thread, a Space or an artifact | Only the gateway |
+| **What a device last said** | A thread's or an artifact's summary: its title or name, whether it's archived, what it belongs to. `WorkerInfo` | Only that device. The gateway replaces its copy with each report, and never edits it |
+| **What isn't done yet** | A start, a message, a change or a deletion that a device hasn't confirmed | The gateway, which drops it once it's done |
+| **What happened** | The audit log, notifications, usage, answered permissions | Nobody. It's added to, and old entries go |
+| **What another service said** | Pull requests, models, a connector's tools | That service. The gateway asks once for everyone |
+
+- **Never contents:** conversations, command output, a thread's files, an artifact's files and state. The gateway passes them on.
+  Only what waits for a device is held, such as a message with its pictures, and `MEMORY.md` of a Space, as last seen.
+- **Each fact has one that decides it.** To rename or archive a thread, the gateway asks its device, and the list changes when the
+  device reports it. If the device is off, the change is something that isn't done yet, shown over the copy.
+- **The gateway writes down what it wants before it asks for it,** so a restart can finish it or clean up.
+- **Something new works as threads do.** If it can't, say why here.
+
+A new table or stored value names its kind in `store/stored_kinds.rs`, or its test fails.
+
 ## Clients and devices
 
 The gateway passes on what someone does to a thread, what they look at live, such as a terminal, and setting up a device.

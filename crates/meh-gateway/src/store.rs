@@ -6,6 +6,8 @@ mod migrate_changes;
 pub(crate) mod migrate_secrets_file;
 #[cfg(test)]
 mod rows;
+#[cfg(test)]
+mod stored_kinds;
 mod thread_owned_artifacts;
 
 pub use super::base::StoreError;
