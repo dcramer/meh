@@ -1372,14 +1372,62 @@ fn create_space_error_keeps_form_open_and_regenerates_id_when_not_arrived() {
 }
 
 #[test]
-fn space_form_commands_are_refused_while_locked() {
+fn blank_and_comment_only_markdown_files_render_empty_file_state() {
     let mut its = visit();
+    its.files_are(|path| match path {
+        "whitespace.md" => Ok(file(b"   \n\t\n  ")),
+        "comment.md" => Ok(file(b"<!-- internal note only -->\n")),
+        "real.md" => Ok(file(b"# Heading\n")),
+        _ => Err(ClientError::Refused {
+            code: ErrorCode::Refused,
+            message: "there's no such file".into(),
+        }),
+    });
+    for path in ["whitespace.md", "comment.md"] {
+        let said = its.looks("Research", FILES, Some(path));
+        assert_eq!(said["view"]["view"], "nothing", "{path}: {said}");
+        assert!(
+            said["view"].to_string().contains("There's nothing in it"),
+            "{path}: {said}"
+        );
+    }
+    let real = its.looks("Research", FILES, Some("real.md"));
+    assert_eq!(real["view"]["view"], "markdown");
+}
+
+#[test]
+fn read_only_device_hides_space_model_picker() {
+    let mut its = visit();
+    let research = its.opens("Research");
+    assert_eq!(
+        its.view()["threads"][research.to_string()]["space"]["picks_its_model"],
+        true
+    );
+
+    let own = its.bench.actor.own().unwrap();
+    let mut restricted = (*its.bench.actor.board.index).clone();
+    let device = restricted.state.devices.get_mut(&own).unwrap();
+    device.kind = meh_link::pairing::DeviceKind::Phone;
+    device.may = Some(["read".to_owned()].into());
+    its.told(restricted);
+
+    assert_eq!(
+        its.view()["threads"][research.to_string()]["space"]["picks_its_model"],
+        false
+    );
+}
+
+#[test]
+fn space_form_commands_are_refused_while_locked_except_close() {
+    let mut its = visit();
+    its.ask(json!({"ask": "open_space_form"}));
+    assert!(!its.last_space_form().is_null());
+
     its.ask(json!({"ask": "choose_lock", "on": true}));
     its.ask(json!({"ask": "lock"}));
     for ask in [
         json!({"id": 1, "ask": "open_space_form"}),
         json!({"id": 2, "ask": "update_space_form", "name": "Home"}),
-        json!({"id": 3, "ask": "close_space_form"}),
         json!({"id": 4, "ask": "create_space"}),
     ] {
         its.heard.clear();
@@ -1391,6 +1439,134 @@ fn space_form_commands_are_refused_while_locked() {
             .expect("refusal reply");
         assert_eq!(reply["error"], "meh is locked");
     }
+
+    its.heard.clear();
+    its.ask(json!({"id": 3, "ask": "close_space_form"}));
+    assert!(
+        its.heard
+            .iter()
+            .all(|said| !(said["heard"] == "reply" && !said["error"].is_null())),
+        "close_space_form must not be refused while locked: {:?}",
+        its.heard
+    );
+    assert_eq!(its.last_space_form(), Value::Null);
+    assert!(Ask::CloseSpaceForm.works_without_a_gateway());
+    assert!(Ask::CloseSpaceForm.works_while_shut_out());
+}
+
+#[test]
+fn space_form_surfaces_offline_device_errors_for_none_sole_and_multi_devices() {
+    let mut its = visit();
+    let mut offline_all = (*its.bench.actor.board.index).clone();
+    offline_all.states = None;
+    for worker in offline_all.workers.values_mut() {
+        worker.online = false;
+    }
+    its.told(offline_all);
+    its.heard.clear();
+    its.ask(json!({"ask": "open_space_form"}));
+    let form = its.last_space_form();
+    assert_eq!(form["device"], Value::Null);
+    assert_eq!(form["can_pick_device"], false);
+    assert_eq!(form["can_submit"], false);
+    assert_eq!(form["error"], meh_client::spaces::NO_DEVICE);
+    assert!(
+        !form["runs_directly_on"]
+            .as_str()
+            .unwrap()
+            .contains("runs directly on ")
+    );
+
+    let mut its = visit();
+    let mut single = (*its.bench.actor.board.index).clone();
+    single.states = None;
+    let sole_id = *single
+        .workers
+        .iter()
+        .find(|(_, info)| info.online && info.spaces.is_supported)
+        .expect("an online space-capable worker")
+        .0;
+    for (&id, info) in single.workers.iter_mut() {
+        info.online = id == sole_id;
+    }
+    let sole_name = single.state.device_name(sole_id);
+    its.told(single.clone());
+    its.heard.clear();
+    its.ask(json!({"ask": "open_space_form"}));
+    let open = its.last_space_form();
+    assert_eq!(open["device"], json!(sole_id));
+    assert_eq!(open["error"], Value::Null);
+
+    single.workers.get_mut(&sole_id).unwrap().online = false;
+    its.told(single);
+    let offline = its.last_space_form();
+    assert_eq!(offline["can_pick_device"], false);
+    assert_eq!(offline["can_submit"], false);
+    let err = offline["error"].as_str().expect("offline device error");
+    assert!(
+        err.to_lowercase().contains(&sole_name.to_lowercase()),
+        "{err}"
+    );
+    assert!(!err.contains("Pick another device"), "{err}");
+    assert!(!err.contains("Give it a name"), "{err}");
+    assert!(
+        !offline["runs_directly_on"]
+            .as_str()
+            .unwrap()
+            .contains(&sole_name),
+        "{}",
+        offline["runs_directly_on"]
+    );
+
+    let mut its = visit();
+    let mut multi = (*its.bench.actor.board.index).clone();
+    multi.states = None;
+    let online_ids: Vec<DeviceId> = multi
+        .workers
+        .iter()
+        .filter(|(_, info)| info.online && info.spaces.is_supported)
+        .map(|(&id, _)| id)
+        .collect();
+    if online_ids.len() < 2 {
+        let other = DeviceId::made_at(42_001);
+        let template = multi.workers[&online_ids[0]].clone();
+        multi.state.devices.insert(
+            other,
+            meh_link::shared::Device::new(
+                "backup-mac".into(),
+                meh_link::pairing::DeviceKind::Computer,
+                meh_link::keys::DeviceKey::generate().public(),
+            ),
+        );
+        multi.workers.insert(
+            other,
+            meh_link::api::WorkerInfo {
+                online: true,
+                ..template
+            },
+        );
+    }
+    its.told(multi.clone());
+    its.heard.clear();
+    its.ask(json!({"ask": "open_space_form"}));
+    let picked: DeviceId = serde_json::from_value(its.last_space_form()["device"].clone()).unwrap();
+    multi.workers.get_mut(&picked).unwrap().online = false;
+    its.told(multi);
+    let switched = its.last_space_form();
+    assert_eq!(switched["can_pick_device"], true);
+    assert_eq!(switched["can_submit"], false);
+    let err = switched["error"]
+        .as_str()
+        .expect("pick another device error");
+    assert!(err.contains("Pick another device"), "{err}");
+    assert!(
+        switched["runs_directly_on"]
+            .as_str()
+            .unwrap()
+            .contains("Pick an online device"),
+        "{}",
+        switched["runs_directly_on"]
+    );
 }
 
 #[test]

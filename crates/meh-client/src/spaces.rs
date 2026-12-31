@@ -424,17 +424,24 @@ impl NewSpace {
     }
 
     pub fn why_not(&self, index: &Index) -> Option<String> {
-        if self.name.trim().is_empty() {
-            return Some("Give it a name first.".to_owned());
-        }
         let Some(device) = self.device else {
             return Some(NO_DEVICE.to_owned());
         };
-        if !owners(index).iter().any(|its| its.device == device) {
+        let available = owners(index);
+        if !available.iter().any(|its| its.device == device) {
             let name = index.state.device_name(device);
-            return Some(format!(
-                "{name} can't have a space now. Pick another device."
-            ));
+            return Some(if available.is_empty() {
+                if !index.device(device).is_online() {
+                    format!("{name} is offline. Bring a device online to create a space.")
+                } else {
+                    format!("{name} can't have a space now.")
+                }
+            } else {
+                format!("{name} can't have a space now. Pick another device.")
+            });
+        }
+        if self.name.trim().is_empty() {
+            return Some("Give it a name first.".to_owned());
         }
         if self.brief.len() > MAX_BRIEF_BYTES {
             return Some(BRIEF_TOO_LONG.to_owned());
@@ -805,6 +812,16 @@ mod tests {
         let why = new.why_not(&bench.index).unwrap();
         assert_eq!(why, "atlas can't have a space now. Pick another device.");
         assert_eq!(owners(&bench.index)[0].device, other);
+
+        bench.index.workers.get_mut(&other).unwrap().online = false;
+        new.name.clear();
+        let why = new.why_not(&bench.index).unwrap();
+        assert!(why.contains("atlas"), "{why}");
+        assert!(!why.contains("Pick another device"), "{why}");
+        assert!(!why.contains("Give it a name"), "{why}");
+
+        new.device = None;
+        assert_eq!(new.why_not(&bench.index).as_deref(), Some(NO_DEVICE));
     }
 
     #[test]

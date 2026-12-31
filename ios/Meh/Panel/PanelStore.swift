@@ -307,7 +307,7 @@ final class Looks {
             }
             if words == nil {
                 guard let shown = overview(of: thread) else { return false }
-                return shown.space != nil || shown.subthreads != nil || !shown.things.isEmpty || shown.says != nil
+                return shown.space != nil || shown.subthreads != nil || !(shown.artifacts ?? []).isEmpty || !shown.things.isEmpty || shown.says != nil
             }
             return things(of: thread).map { !$0.rows.isEmpty || $0.says != nil } ?? false
         case .look(let asked):

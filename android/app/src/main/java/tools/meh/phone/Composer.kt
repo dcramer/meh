@@ -24,6 +24,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,6 +56,7 @@ fun Composer(
     val isOff = !canSend || !gateway.canSend(draft)
     val hasSomething = !gateway.isEmpty(draft)
     val keyboard = LocalFocusManager.current
+    val softwareKeyboard = LocalSoftwareKeyboardController.current
     val focus = remember { FocusRequester() }
     var opensKeyboard by remember { mutableStateOf(gateway.shotTypes != null) }
     var isOverX by remember { mutableStateOf(false) }
@@ -140,6 +142,7 @@ fun Composer(
                         if (opensKeyboard) LaunchedEffect(Unit) {
                             withFrameNanos {}
                             focus.requestFocus()
+                            softwareKeyboard?.show()
                             opensKeyboard = false
                         }
                     } else {

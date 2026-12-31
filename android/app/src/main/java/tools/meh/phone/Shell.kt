@@ -20,10 +20,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 val LocalCovered = staticCompositionLocalOf { false }
 val LocalUnderThreads = staticCompositionLocalOf { false }
@@ -48,7 +50,19 @@ fun Shell(gateway: Gateway) {
     val acts = remember { Acts(gateway) }
     val card = remember { ThreadCard() }
     var showsPages by rememberSaveable { mutableStateOf(false) }
+    var spaceSheetPresenting by remember { mutableStateOf(false) }
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
     val focus = LocalFocusManager.current
+    if (gateway.spaceForm != null && !spaceSheetPresenting) {
+        SideEffect { spaceSheetPresenting = true }
+    }
+    LaunchedEffect(gateway.spaceForm == null, spaceSheetPresenting, windowFocused) {
+        if (gateway.spaceForm == null && spaceSheetPresenting) {
+            if (!windowFocused) delay(150)
+            withFrameNanos {}
+            spaceSheetPresenting = false
+        }
+    }
     LaunchedEffect(gateway.state, trail.place) {
         if (trail.place == Place.Empty) {
             val first = Place.first(gateway)
@@ -186,7 +200,7 @@ fun Shell(gateway: Gateway) {
             val talkSize = if (phone) TalkSize.onItsOwn else TalkSize.besideOthers
             val three = maxWidth >= 1080.dp
             val hasPagesSheet = showsPages && gateway.hasPages
-            val hasSpaceSheet = gateway.spaceForm != null
+            val hasSpaceSheet = gateway.spaceForm != null || spaceSheetPresenting
             val hasPermissionSheet = gateway.permissionSheet != null
             val isAway = phone && (trail.atThreads || trail.panel != null) || !phone && trail.expanded
             val covered = isAway || card.showsAll || gateway.showsUsage != null || hasPagesSheet || hasSpaceSheet || hasPermissionSheet
@@ -235,8 +249,8 @@ fun Shell(gateway: Gateway) {
                         focus.clearFocus()
                         showsPages = true
                     }
-                    if (phone) Drawer(gateway, choosing, card, acts, trail, kept, hasPagesSheet, openPages)
-                    else Columns(gateway, choosing, card, acts, trail, kept, three, hasPagesSheet, openPages)
+                    if (phone) Drawer(gateway, choosing, card, acts, trail, kept, hasPagesSheet, hasSpaceSheet, openPages)
+                    else Columns(gateway, choosing, card, acts, trail, kept, three, hasPagesSheet, hasSpaceSheet, openPages)
                     if (!hasModalPanel && !hasCoveringSheet) {
                         val toastTop = Size.bar.grown + 8.dp
                         val toastMax = (screenHeight - toastTop - 80.dp).coerceAtLeast(80.dp)
@@ -287,6 +301,7 @@ private fun Drawer(
     trail: Trail,
     kept: SaveableStateHolder,
     showsPages: Boolean,
+    hasSpaceSheet: Boolean,
     showPages: () -> Unit
 ) {
     val look = LocalLook.current
@@ -330,7 +345,7 @@ private fun Drawer(
         }
         if (trail.panel != null) {
             Sheet(trail::closePanel, large = true, handle = false, hasPages = true) {
-                Box(Modifier.fillMaxWidth().fillMaxHeight(0.94f)) { SidePanel(gateway, card, trail, false, showsPages) }
+                Box(Modifier.fillMaxWidth().fillMaxHeight(0.94f)) { SidePanel(gateway, card, trail, false, showsPages, hasSpaceSheet) }
             }
         }
     }
@@ -346,6 +361,7 @@ private fun Columns(
     kept: SaveableStateHolder,
     three: Boolean,
     showsPages: Boolean,
+    hasSpaceSheet: Boolean,
     showPages: () -> Unit
 ) {
     val look = LocalLook.current
@@ -376,17 +392,24 @@ private fun Columns(
                     }
                 })
             }
-            if (trail.panel != null) Box(pane) { SidePanel(gateway, card, trail, true, showsPages) }
+            if (trail.panel != null) Box(pane) { SidePanel(gateway, card, trail, true, showsPages, hasSpaceSheet) }
         }
     }
 }
 
 @Composable
-private fun SidePanel(gateway: Gateway, card: ThreadCard, trail: Trail, wide: Boolean, showsPages: Boolean) {
+private fun SidePanel(
+    gateway: Gateway,
+    card: ThreadCard,
+    trail: Trail,
+    wide: Boolean,
+    showsPages: Boolean,
+    hasSpaceSheet: Boolean
+) {
     val thread = trail.thread ?: return
     val expand: (() -> Unit)? = if (wide) ({ trail.expanded = !trail.expanded }) else null
     val showMessage = { if (wide) trail.expanded = false else trail.closePanel() }
-    val covered = !wide && trail.atThreads || card.showsAll || gateway.showsUsage != null || showsPages || gateway.spaceForm != null || gateway.permissionSheet != null
+    val covered = !wide && trail.atThreads || card.showsAll || gateway.showsUsage != null || showsPages || hasSpaceSheet || gateway.permissionSheet != null
     CompositionLocalProvider(LocalCovered provides covered) {
         PanelPane(gateway, thread, trail, expand, isModal = !wide, showMessage)
     }

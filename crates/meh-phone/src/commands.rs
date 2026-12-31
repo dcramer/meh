@@ -610,6 +610,7 @@ impl Ask {
                 | Self::Detach { .. }
                 | Self::ClearReply { .. }
                 | Self::ClearArtifactOrigin { .. }
+                | Self::CloseSpaceForm
         )
     }
 
@@ -644,6 +645,7 @@ impl Ask {
                 | Self::Detach { .. }
                 | Self::ClearReply { .. }
                 | Self::ClearArtifactOrigin { .. }
+                | Self::CloseSpaceForm
         )
     }
 
@@ -680,6 +682,7 @@ impl Ask {
             | Self::List(_)
             | Self::ListAway
             | Self::CloseThing
+            | Self::CloseSpaceForm
             | Self::ClosePermissionSheet
             | Self::StopSaving { .. }
             | Self::Unwatch { .. } => WhileLocked::Works,
@@ -796,7 +799,6 @@ impl Ask {
             | Self::SendAgentSignInCode { .. }
             | Self::OpenSpaceForm { .. }
             | Self::UpdateSpaceForm(_)
-            | Self::CloseSpaceForm
             | Self::TogglePermissionSkill { .. }
             | Self::ApprovePermissionSheet
             | Self::DeclinePermissionSheet

@@ -157,17 +157,27 @@ struct SpaceFormSheet: View {
         VStack(alignment: .leading, spacing: 6) {
             fieldLabel("Device")
             Menu {
-                ForEach(form.devices) { device in
-                    Button {
-                        gateway.updateSpaceForm(device: device.id)
-                    } label: {
-                        if device.id == form.device {
-                            Label(device.name, systemImage: "checkmark")
-                        } else {
-                            Text(device.name)
+                Picker(
+                    "",
+                    selection: Binding(
+                        get: { form.device ?? "" },
+                        set: { next in
+                            if !next.isEmpty, next != form.device {
+                                gateway.updateSpaceForm(device: next)
+                            }
                         }
+                    )
+                ) {
+                    ForEach(form.devices) { device in
+                        Label {
+                            Text(device.name)
+                        } icon: {
+                            Drawings.shared.inMenu(device.icon)
+                        }
+                        .tag(device.id)
                     }
                 }
+                .pickerStyle(.inline)
             } label: {
                 HStack(spacing: 8) {
                     if let icon = form.deviceIcon {

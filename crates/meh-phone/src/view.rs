@@ -250,7 +250,13 @@ fn thread_aloud(row: &sidebar::Row) -> String {
 
 const EMPTY_SPACE_PROMPT: &str = "What should we work on?";
 
-fn space(board: &ClientState, thread: ThreadId, last: &Last, now: u64) -> Option<Value> {
+fn space(
+    board: &ClientState,
+    thread: ThreadId,
+    last: &Last,
+    now: u64,
+    can_operate: bool,
+) -> Option<Value> {
     let index = &*board.index;
     let (id, its) = shown_space(index, thread)?;
     let owner = index.device(its.owner_device_id);
@@ -268,7 +274,7 @@ fn space(board: &ClientState, thread: ThreadId, last: &Last, now: u64) -> Option
         "online": owner.is_online(),
         "unavailable": spaces::why_unavailable(index, its),
         "has_begun": spaces::can_archive(index, its),
-        "picks_its_model": start.is_some(),
+        "picks_its_model": can_operate && start.is_some(),
         "notice": notice,
         "view": view,
     }))
@@ -528,7 +534,7 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
                     "project_name": project_name(index, listed.target),
                     "project_icon": meh_client::icon_within(index, *id),
                     "project_tile": icons.tile(listed.target),
-                    "space": space(board, *id, last, now),
+                    "space": space(board, *id, last, now, can_operate),
                     "worker": listed.worker,
                     "worker_name": compose::name(index, listed.worker),
                     "worker_icon": icon(index, listed.worker),

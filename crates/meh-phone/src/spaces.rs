@@ -278,9 +278,17 @@ fn render(index: &Index, form: &OpenForm, can_operate: bool) -> Value {
         let same_group = form.new.group == promoting.group;
         spaces::promote_note(title, same_group, can_adopt)
     });
+    let device_available = device.is_some_and(|id| owners.iter().any(|owner| owner.device == id));
     let runs_directly_on = match device {
-        Some(id) => spaces::runs_directly_on(index, id),
-        None => spaces::NO_DEVICE.to_owned(),
+        Some(id) if device_available => spaces::runs_directly_on(index, id),
+        _ if !owners.is_empty() => {
+            "Pick an online device for this Space. Threads it starts use each project's usual habitat."
+                .to_owned()
+        }
+        _ => {
+            "Spaces run directly on an online device. Threads they start use each project's usual habitat."
+                .to_owned()
+        }
     };
     let why_not = if !can_operate {
         Some("Creating spaces isn't allowed for this device.".to_owned())
@@ -288,7 +296,7 @@ fn render(index: &Index, form: &OpenForm, can_operate: bool) -> Value {
         form.new.why_not(index).map(|why| sentence(&why))
     };
     let can_submit = !form.submitting && why_not.is_none();
-    let validation_error = if !can_operate || (!form.new.name.trim().is_empty() && device.is_some())
+    let validation_error = if !can_operate || !device_available || !form.new.name.trim().is_empty()
     {
         why_not.clone()
     } else {

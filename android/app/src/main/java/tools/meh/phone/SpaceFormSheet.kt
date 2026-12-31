@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -58,8 +59,8 @@ fun SpaceFormSheet(gateway: Gateway, form: JSONObject) {
 
     var name by remember(sessionId) { mutableStateOf(form.str("name")) }
     var brief by remember(sessionId) { mutableStateOf(form.str("brief")) }
-    var deviceMenu by remember { mutableStateOf(false) }
-    var groupMenu by remember { mutableStateOf(false) }
+    var deviceMenu by remember(sessionId) { mutableStateOf(false) }
+    var groupMenu by remember(sessionId) { mutableStateOf(false) }
     val nameFocus = remember { FocusRequester() }
     val briefFocus = remember { FocusRequester() }
 
@@ -76,10 +77,14 @@ fun SpaceFormSheet(gateway: Gateway, form: JSONObject) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
-                Modifier.width(80.dp).height(Size.row).press { gateway.closeSpaceForm() },
+                Modifier
+                    .widthIn(min = 80.dp)
+                    .heightIn(min = Size.row)
+                    .press { gateway.closeSpaceForm() }
+                    .padding(horizontal = 16.dp),
                 Alignment.Center
             ) {
-                Text("Cancel", style = Type.control, color = look.text)
+                Text("Cancel", style = Type.control, color = look.text, maxLines = 1)
             }
             Text(
                 title,
@@ -128,6 +133,7 @@ fun SpaceFormSheet(gateway: Gateway, form: JSONObject) {
                         textStyle = Type.control.copy(color = look.text),
                         cursorBrush = SolidColor(look.text),
                         keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Sentences,
                             imeAction = if (showBrief) ImeAction.Next else ImeAction.Done
                         ),
                         keyboardActions = KeyboardActions(
@@ -308,6 +314,9 @@ fun SpaceFormSheet(gateway: Gateway, form: JSONObject) {
                             maxLines = 8,
                             textStyle = Type.control.copy(color = look.text),
                             cursorBrush = SolidColor(look.text),
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Sentences
+                            ),
                             decorationBox = { field ->
                                 Box {
                                     if (brief.isEmpty()) {

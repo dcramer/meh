@@ -49,18 +49,29 @@ struct OverviewPage: View {
                 if let allArtifacts = shown?.artifacts, !allArtifacts.isEmpty {
                     let archivedCount = shown?.archivedArtifactsCount ?? allArtifacts.filter { $0.archived == true }.count
                     let artifacts = showArchivedArtifacts ? allArtifacts : allArtifacts.filter { $0.archived != true }
-                    HStack {
-                        heading("Artifacts")
-                        Spacer(minLength: 8)
-                        if archivedCount > 0 {
-                            Button(showArchivedArtifacts ? "Hide archived" : "Show archived (\(archivedCount))") {
-                                showArchivedArtifacts.toggle()
-                            }
+                    HStack(alignment: .center, spacing: 8) {
+                        Text("Artifacts")
                             .font(.besideTitle)
                             .foregroundStyle(look.quiet)
-                            .padding(.trailing, 14)
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer(minLength: 8)
+                        if archivedCount > 0 {
+                            Button {
+                                showArchivedArtifacts.toggle()
+                            } label: {
+                                Text(showArchivedArtifacts ? "Hide archived" : "Show archived (\(archivedCount))")
+                                    .font(.besideTitle)
+                                    .foregroundStyle(look.quiet)
+                                    .padding(.horizontal, 4)
+                                    .holdsText(Size.row)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(Press())
                         }
                     }
+                    .padding(.horizontal, aroundARow)
+                    .padding(.top, archivedCount > 0 ? 6 : 18)
+                    .padding(.bottom, archivedCount > 0 ? 0 : 4)
                     if !artifacts.isEmpty {
                         VStack(spacing: 8) {
                             ForEach(artifacts) { item in
@@ -142,6 +153,7 @@ struct OverviewPage: View {
             }
         }
         .background(look.ink)
+        .onChange(of: open.thread) { _, _ in showArchivedArtifacts = false }
     }
 
     private func heading(_ title: String) -> some View {

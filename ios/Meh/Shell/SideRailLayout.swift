@@ -77,7 +77,9 @@ struct BesideButtons<Main: View, Panel: View>: View {
             isLooking = false
             showPages()
         case .go(let place): go(place)
-        case .newSpace: gateway.openSpaceForm()
+        case .newSpace:
+            isLooking = false
+            gateway.openSpaceForm()
         }
     }
 }

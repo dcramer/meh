@@ -64,21 +64,23 @@ fun ThreadScreen(gateway: Gateway, card: ThreadCard, thread: String, trail: Trai
                 if (info != null && !info.isNull("usage_says")) {
                     UsageLine(info.str("usage_says"), column) { gateway.showsUsage = info.str("profile") }
                 }
-                if (info != null && space?.bool("picks_its_model") == true) {
-                    StartsWith(gateway, card, thread, info, space, column)
-                }
                 if (unavailable.isNotEmpty()) {
                     UnavailableBar(unavailable, column)
                 } else if (!gateway.canOperate) {
                     UnavailableBar("This ${deviceKind()} can only read threads.", column, icon = null)
-                } else if (info?.bool("expired") == true) {
-                    Box(Modifier.padding(horizontal = column.margin, vertical = column.besideGround)) {
-                        PlainButton("Continue in a new thread") {
-                            gateway.keepDrafts()
-                            gateway.ask("continue", "thread" to thread)
-                        }
+                } else {
+                    if (info != null && space?.bool("picks_its_model") == true) {
+                        StartsWith(gateway, card, thread, info, space, column)
                     }
-                } else key(thread) { ThreadComposer(gateway, thread, column) }
+                    if (info?.bool("expired") == true) {
+                        Box(Modifier.padding(horizontal = column.margin, vertical = column.besideGround)) {
+                            PlainButton("Continue in a new thread") {
+                                gateway.keepDrafts()
+                                gateway.ask("continue", "thread" to thread)
+                            }
+                        }
+                    } else key(thread) { ThreadComposer(gateway, thread, column) }
+                }
             }
         }
         OpenAllChoices(
@@ -265,7 +267,7 @@ private fun BesideTitleLine(
                 val online = if (!space.isNull("online")) space.bool("online") else info.bool("online")
                 val deviceState = space.str("device_state").ifEmpty { info.str("worker_state") }
                 val label = if (online) deviceName else "$deviceName, ${deviceState.lowercase()}"
-                BesideTitle(deviceIcon, label)
+                BesideTitle(deviceIcon, label.takeIf { namesDevice }, spokenName = label)
             } else if (opensParent) Within(within) else BesideProject(
                 info.obj("project_tile"),
                 info.str("project_icon"),
@@ -301,7 +303,7 @@ private fun BesideTitleLine(
         if (space == null && (gateway.state.optInt("workers") > 1 || !info.bool("online"))) {
             val name = info.str("worker_name")
             val device = if (info.bool("online")) name else "$name, ${info.str("worker_state").lowercase()}"
-            BesideTitle(info.str("worker_icon"), device.takeIf { namesDevice && !isElsewhere })
+            BesideTitle(info.str("worker_icon"), device.takeIf { namesDevice && !isElsewhere }, spokenName = device)
         }
         if (pr != null) PullRequestNumber(pr)
     }

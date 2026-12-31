@@ -478,8 +478,12 @@ fn draw_files(path: &str, files: &SpaceFiles, note: Option<String>) -> Shows<Loo
         Ok("") => View::nothing(EMPTY_FILE),
         Ok(text) if text.len() as u64 <= LARGEST_WORDS && !text.contains('\0') => {
             if markdown::is_markdown_path(&path) {
-                View::Markdown {
-                    text: text.to_owned(),
+                if markdown::parse(text).is_empty() {
+                    View::nothing(EMPTY_FILE)
+                } else {
+                    View::Markdown {
+                        text: text.to_owned(),
+                    }
                 }
             } else {
                 View::Code {

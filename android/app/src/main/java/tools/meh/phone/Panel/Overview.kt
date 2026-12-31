@@ -11,6 +11,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
@@ -114,17 +115,36 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
             if (allArtifacts.isNotEmpty()) {
                 item("artifacts") {
                     Row(
-                        Modifier.fillMaxWidth().padding(end = 12.dp),
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = 10.dp,
+                                top = if (archivedArtifactsCount > 0) 6.dp else 18.dp,
+                                end = 10.dp,
+                                bottom = if (archivedArtifactsCount > 0) 0.dp else 4.dp
+                            ),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(Modifier.weight(1f)) { SectionHeading("Artifacts") }
+                        Text(
+                            "Artifacts",
+                            Modifier.weight(1f).semantics { heading() },
+                            style = Type.besideTitle,
+                            color = look.quiet
+                        )
                         if (archivedArtifactsCount > 0) {
-                            Text(
-                                if (showArchivedArtifacts) "Hide archived" else "Show archived ($archivedArtifactsCount)",
-                                Modifier.press { showArchivedArtifacts = !showArchivedArtifacts }.padding(horizontal = 6.dp, vertical = 4.dp),
-                                style = Type.note,
-                                color = look.quiet
-                            )
+                            Box(
+                                Modifier
+                                    .heightIn(min = Size.row)
+                                    .press { showArchivedArtifacts = !showArchivedArtifacts }
+                                    .padding(horizontal = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    if (showArchivedArtifacts) "Hide archived" else "Show archived ($archivedArtifactsCount)",
+                                    style = Type.besideTitle,
+                                    color = look.quiet
+                                )
+                            }
                         }
                     }
                 }
@@ -142,8 +162,9 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
                         Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 4.dp)
+                            .alpha(if (isArchived) 0.65f else 1f)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(look.raise.copy(alpha = if (isArchived) 0.65f else 1f))
+                            .background(look.raise)
                             .press {
                                 trail.opens(json("artifact" to item.str("id"), "name" to item.str("name")))
                             }
@@ -163,14 +184,14 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 item.str("name"),
-                                style = Type.control,
+                                style = Type.sans(Size.control, FontWeight.Medium),
                                 color = look.text,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 subtitle,
-                                style = Type.note,
+                                style = Type.besideTitle,
                                 color = if (hasErrors) look.failed else look.quiet,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -185,7 +206,10 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
                 items(subRows, { "sub:" + it.str("thread") }) { row ->
                     val id = row.str("thread")
                     val turnIndex = workingSubs.indexOf(id).coerceAtLeast(0)
-                    SubthreadPanelRow(row, turnIndex, subTurnCount) { trail.opensFromPanel(id) }
+                    SubthreadPanelRow(row, turnIndex, subTurnCount) {
+                        focus.clearFocus()
+                        trail.opensFromPanel(id)
+                    }
                 }
                 if (allSubs.isNotEmpty()) item("all-subthreads") {
                     ListRow("list", allSubs, isQuiet = true, hasChevron = true, press = trail::listsSubthreads)
@@ -198,7 +222,6 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
             if (all.isNotEmpty()) item("all") {
                 ListRow("list", all, isNew = listed?.bool("all_has_news") == true, isQuiet = true, hasChevron = true, press = trail::listsAll)
             }
-            if (says.isNotEmpty()) item("says") { Says(says) }
             if (space != null) {
                 item("space") { SectionHeading("About this Space") }
                 items(space.rows("facts"), { "fact:" + it.str("name") }) { SpaceFactRow(it.str("name"), it.str("says")) }
@@ -209,6 +232,7 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
                     )
                 }
             }
+            if (says.isNotEmpty()) item("says") { Says(says) }
             if (listed?.bool("is_loading") == true) item("loading") { PanelLoading(Modifier.fillMaxWidth().height(48.dp)) }
         }
     }

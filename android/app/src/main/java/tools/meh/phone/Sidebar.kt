@@ -429,7 +429,7 @@ fun Sidebar(
                             }
                         }
                     }
-                    if (threadSections.isEmpty() && pages.isEmpty()) item(key = "empty") {
+                    if (threadSections.isEmpty() && pages.isEmpty() && pinnedArtifacts.isEmpty()) item(key = "empty") {
                         val line = when {
                             gateway.state.bool("synced") -> "No threads yet."
                             gateway.standing == "connecting" -> "Loading threads…"
