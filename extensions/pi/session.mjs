@@ -4,13 +4,59 @@ import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { Refused, SESSION_GONE, later } from './rpc.mjs';
 import { eachLine, writeLine } from './ndjson.mjs';
-import { contextOf, environmentFor, fileOf, providerIdOf, sessionsIn, settingsFor } from './settings.mjs';
+import { environmentFor, fileOf, providerIdOf, sessionsIn, settingsFor } from './settings.mjs';
 import { stepOf } from './steps.mjs';
 import { ThoughtLine } from './thinking_summary.mjs';
 
 const ITS_PROJECTS = '.agents/skills';
 const ITS_OWN_EFFORT = 'medium';
 const CAN = { steer: true, steers_at_once: false, names_threads: false, says_when_blocked: false, runs_in_the_background: false };
+
+const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
+
+export const normalizeUsage = (raw, { trustUnmarkedPositiveCost = false } = {}) => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const read = (value, optional = false) => {
+    if (value === undefined) return 0;
+    if (value === null) return optional ? 0 : null;
+    return isCount(value) ? value : null;
+  };
+  const input = read(raw.input);
+  const output = read(raw.output);
+  const cacheRead = read(raw.cacheRead, true);
+  const cacheWrite = read(raw.cacheWrite, true);
+  if (input === null || output === null || cacheRead === null || cacheWrite === null) return null;
+  const sum = input + output + cacheRead + cacheWrite;
+  if (!Number.isSafeInteger(sum)) return null;
+
+  let cost_micros;
+  const cost = raw.cost;
+  if (cost && typeof cost === 'object' && !Array.isArray(cost)) {
+    const { total, totalFromProvider } = cost;
+    const validTotal = typeof total === 'number' && Number.isFinite(total) && total >= 0 && total < 1e9;
+    if (totalFromProvider === true) {
+      if (validTotal) cost_micros = Math.round(total * 1e6);
+    } else if (totalFromProvider === undefined) {
+      if (trustUnmarkedPositiveCost && validTotal && total > 0) cost_micros = Math.round(total * 1e6);
+    }
+  }
+
+  const totalTokens = isCount(raw.totalTokens) && raw.totalTokens > 0 ? raw.totalTokens : null;
+  const tokens = totalTokens ?? sum;
+  const reportable = sum > 0 || (cost_micros !== undefined && cost_micros > 0);
+  return {
+    usage: reportable
+      ? {
+          input,
+          output,
+          cache_read: cacheRead,
+          cache_write: cacheWrite,
+          ...(cost_micros !== undefined ? { cost_micros } : {}),
+        }
+      : null,
+    tokens,
+  };
+};
 
 const inWords = (error) => {
   const text = /^\d{3}: (\{.*\})$/s.exec(error ?? '')?.[1];
@@ -36,7 +82,9 @@ export class Session {
   #stopping = false;
   #last = null;
   #began = 0;
+  #compactionBegan = 0;
   #args = new Map();
+  #toolBegan = new Map();
   #replies = 0;
   #choice = {};
   #provider = 'meh';
@@ -53,7 +101,11 @@ export class Session {
     if (session && !fileOf(keepsIn, session)) throw new Refused(SESSION_GONE, 'Pi has no such session');
     const id = session ?? randomUUID();
     this.#provider = providerIdOf(provider);
-    this.#windows = new Map((provider?.models ?? []).map((model) => [model.id, contextOf(model)]));
+    this.#windows = new Map(
+      (provider?.models ?? [])
+        .filter((model) => Number.isSafeInteger(model.context) && model.context > 0)
+        .map((model) => [model.id, model.context]),
+    );
     this.#settings = settingsFor(id, asked, { registerInExtension: true });
     const own = ['mcp', 'tool-search'].flatMap((name) => ['-e', `builtin:${name}`]);
     const its = join(folder, ITS_PROJECTS);
@@ -175,6 +227,7 @@ export class Session {
     if (this.#inTurn) return;
     this.#inTurn = true;
     this.#last = null;
+    this.#toolBegan.clear();
     this.#say('turn_began');
   }
 
@@ -222,14 +275,18 @@ export class Session {
       },
       agent_settled: () => this.#minds(this.#settles(it)),
       message_start: () => {
-        if (it.message.role !== 'assistant') return;
+        if (it.message?.role !== 'assistant') return;
         this.#thought.clear();
         this.#began = Date.now();
         this.#replies += 1;
       },
       message_update: () => this.#writes(it.assistantMessageEvent),
-      message_end: () => it.message.role === 'assistant' && this.#wrote(it.message),
+      message_end: () => {
+        if (it.message?.role === 'assistant') this.#wrote(it.message);
+        else if (it.message?.role === 'toolResult') this.#toolWrote(it.message);
+      },
       tool_execution_start: () => {
+        this.#toolBegan.set(it.toolCallId, Date.now());
         this.#args.set(it.toolCallId, it.args);
         this.#say('step', stepOf(it, 'running'));
       },
@@ -239,7 +296,10 @@ export class Session {
         this.#say('step', stepOf({ ...it, args }, 'done'));
       },
       auto_retry_start: () => this.#say('retries', { why: inWords(it.errorMessage) }),
-      compaction_end: () => it.result && this.#say('compacted'),
+      compaction_start: () => {
+        this.#compactionBegan = Date.now();
+      },
+      compaction_end: () => this.#compacted(it),
     };
     does[it.type]?.();
   }
@@ -283,25 +343,60 @@ export class Session {
 
   #wrote(message) {
     this.#last = message;
-    message.content.forEach((part, at) => {
+    (message.content ?? []).forEach((part, at) => {
       if (part.type === 'text' && part.text) this.#say('wrote', { reply: `${this.#replies}.${at}`, text: part.text });
     });
-    const { input, output, cacheRead, cacheWrite, cost } = message.usage;
-    if (input + output + cacheRead + cacheWrite === 0) return;
-    const billed = cost?.totalFromProvider === true || cost?.total > 0;
-    const cost_micros =
-      billed && Number.isFinite(cost.total) && cost.total >= 0 && cost.total < 1e9
-        ? Math.round(cost.total * 1e6)
-        : undefined;
-    const usage = {
-      input,
-      output,
-      cache_read: cacheRead,
-      cache_write: cacheWrite,
-      ...(cost_micros !== undefined ? { cost_micros } : {}),
-    };
-    this.#say('used', { model: message.model, usage, began_ms: this.#began, ended_ms: Date.now() });
-    const tokens = input + output + cacheRead + cacheWrite;
-    this.#say('context_used', { tokens, window: this.#windows.get(this.#choice.model), model: this.#choice.model });
+    const normalized = normalizeUsage(message.usage, { trustUnmarkedPositiveCost: message.api === 'pi-messages' });
+    if (!normalized) return;
+    const model = message.model || this.#choice.model;
+    const stopReason = message.stopReason;
+    const cut_off = stopReason === 'aborted' || stopReason === 'error' || stopReason === 'length';
+    if (normalized.usage) {
+      this.#say('used', {
+        model,
+        usage: normalized.usage,
+        began_ms: this.#began,
+        ended_ms: Date.now(),
+        ...(cut_off ? { cut_off: true } : {}),
+      });
+    }
+    if (stopReason === 'aborted' || stopReason === 'error') return;
+    if (normalized.tokens <= 0) return;
+    const window = this.#windows.get(model);
+    this.#say('context_used', {
+      tokens: normalized.tokens,
+      ...(Number.isSafeInteger(window) && window > 0 ? { window } : {}),
+      model,
+    });
+  }
+
+  #toolWrote(message) {
+    const normalized = normalizeUsage(message.usage, { trustUnmarkedPositiveCost: false });
+    if (!normalized?.usage) {
+      this.#toolBegan.delete(message.toolCallId);
+      return;
+    }
+    const ended_ms = isCount(message.timestamp) ? message.timestamp : Date.now();
+    const duration = isCount(message.durationMs) ? message.durationMs : null;
+    const started = this.#toolBegan.get(message.toolCallId);
+    this.#toolBegan.delete(message.toolCallId);
+    let began_ms = ended_ms;
+    if (duration !== null) {
+      began_ms = Math.max(0, ended_ms - duration);
+    } else if (isCount(started) && started <= ended_ms) {
+      began_ms = started;
+    }
+    if (began_ms > ended_ms) began_ms = ended_ms;
+    this.#say('used', { usage: normalized.usage, began_ms, ended_ms });
+  }
+
+  #compacted(it) {
+    const ended_ms = Date.now();
+    const began_ms = this.#compactionBegan > 0 && this.#compactionBegan <= ended_ms ? this.#compactionBegan : ended_ms;
+    this.#compactionBegan = 0;
+    if (!it.result) return;
+    const normalized = normalizeUsage(it.result.usage, { trustUnmarkedPositiveCost: false });
+    if (normalized?.usage) this.#say('used', { usage: normalized.usage, began_ms, ended_ms });
+    this.#say('compacted');
   }
 }

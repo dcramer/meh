@@ -862,6 +862,156 @@ async fn radius_models_are_read_as_pi_would_read_them() {
 }
 
 #[tokio::test]
+async fn context_and_output_limits_pick_the_first_positive_value() {
+    let office = Office::new().await;
+    let one = |id: &str, also: Value| {
+        let mut its = json!({
+            "id": id, "name": id, "type": "language",
+            "supported_parameters": ["max_tokens", "tools"],
+        });
+        let also = also.as_object().unwrap().clone();
+        its.as_object_mut().unwrap().extend(also);
+        its
+    };
+    let read = reads(
+        &office,
+        "vercel",
+        json!([
+            one(
+                "acme/top",
+                json!({
+                    "top_provider": {"context_length": 200_000, "max_completion_tokens": 32_000},
+                    "context_length": 100_000, "context_window": 50_000,
+                    "max_output_tokens": 64_000, "limit": {"context": 25_000, "output": 16_000},
+                })
+            ),
+            one(
+                "acme/zero-top",
+                json!({
+                    "top_provider": {"context_length": 0, "max_completion_tokens": 0},
+                    "context_length": 100_000, "context_window": 50_000,
+                    "max_output_tokens": 64_000, "limit": {"context": 25_000, "output": 16_000},
+                })
+            ),
+            one(
+                "acme/top-level",
+                json!({
+                    "context_length": 100_000, "context_window": 50_000,
+                    "max_output_tokens": 64_000, "limit": {"context": 25_000, "output": 16_000},
+                })
+            ),
+            one(
+                "acme/context-window",
+                json!({
+                    "context_length": 0, "context_window": 50_000,
+                    "max_output_tokens": 0, "limit": {"output": 16_000},
+                })
+            ),
+            one(
+                "acme/limit",
+                json!({
+                    "limit": {"context": 12_345, "output": 678},
+                })
+            ),
+            one(
+                "acme/zero-all",
+                json!({
+                    "top_provider": {"context_length": 0, "max_completion_tokens": 0},
+                    "context_length": 0, "context_window": 0,
+                    "max_output_tokens": 0, "limit": {"context": 0, "output": 0},
+                })
+            ),
+        ]),
+    );
+    let said: Vec<_> = read
+        .iter()
+        .map(|its| (&*its.id, its.context, its.longest_answer))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("acme/top", Some(200_000), Some(32_000)),
+            ("acme/zero-top", Some(100_000), Some(64_000)),
+            ("acme/top-level", Some(100_000), Some(64_000)),
+            ("acme/context-window", Some(50_000), Some(16_000)),
+            ("acme/limit", Some(12_345), Some(678)),
+            ("acme/zero-all", None, None),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn radius_keeps_models_with_zero_context_and_odd_pricing() {
+    let office = Office::new().await;
+    let (provider, name) = provider_of(&office.settings(), "pi").unwrap();
+    assert_eq!(name, "Radius");
+    let one = |id: &str, cost: Option<Value>, context_window: Option<u64>| {
+        let mut its = json!({"id": id, "name": id, "reasoning": true});
+        if let Some(cost) = cost {
+            its["cost"] = cost;
+        }
+        if let Some(context_window) = context_window {
+            its["contextWindow"] = json!(context_window);
+        }
+        its
+    };
+    let models = json!([
+        one(
+            "numeric",
+            Some(json!({"input": 0.15, "output": 40})),
+            Some(1_000_000)
+        ),
+        one(
+            "strings",
+            Some(json!({"input": "0.5", "output": "2.5"})),
+            Some(500_000)
+        ),
+        one(
+            "zero-context",
+            Some(json!({"input": 0.15, "output": 40})),
+            Some(0)
+        ),
+        one("partial", Some(json!({"input": 0.5})), Some(500_000)),
+        one(
+            "malformed",
+            Some(json!({"input": "oops", "output": null})),
+            Some(500_000)
+        ),
+        one(
+            "negative",
+            Some(json!({"input": -1, "output": 2})),
+            Some(500_000)
+        ),
+        one("not-object", Some(json!("bad")), Some(500_000)),
+        one("missing", None, Some(500_000)),
+    ]);
+    let read = super::catalog::read(&provider, &json!({"models": models}), 0);
+    let said: Vec<_> = read
+        .iter()
+        .map(|its| (&*its.id, its.context, its.price))
+        .collect();
+    let rd = |input, output| {
+        Some(Price {
+            micros_in: input,
+            micros_out: output,
+        })
+    };
+    assert_eq!(
+        said,
+        [
+            ("numeric", Some(1_000_000), rd(150_000, 40_000_000)),
+            ("strings", Some(500_000), rd(500_000, 2_500_000)),
+            ("zero-context", None, rd(150_000, 40_000_000)),
+            ("partial", Some(500_000), None),
+            ("malformed", Some(500_000), None),
+            ("negative", Some(500_000), None),
+            ("not-object", Some(500_000), None),
+            ("missing", Some(500_000), None),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn a_list_that_came_for_a_replaced_key_isnt_the_new_ones() {
     let office = Office::new().await;
     let id = ProfileId::made_at(1);

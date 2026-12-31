@@ -7,12 +7,14 @@ const NO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 const DEFAULT_CONTEXT = 128_000;
 const DEFAULT_MAX_TOKENS = 16_384;
 const APIS = { messages: 'anthropic-messages', responses: 'openai-responses', chat_completions: 'openai-completions', pi_messages: 'pi-messages' };
+const OPENROUTER_APIS = ['messages', 'chat_completions', 'responses', 'pi_messages'];
 export const EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 export const DIRECT_MCP_SERVERS = ['meh', 'meh_spaces', 'meh_automations'];
 
 export const providerIdOf = (provider) => provider?.id || 'meh';
 
-export const apiOf = (model, provider) => Object.keys(APIS).find((api) => model.apis.includes(api) && provider.apis[api]);
+export const apiOf = (model, provider) =>
+  (provider.id === 'openrouter' ? OPENROUTER_APIS : Object.keys(APIS)).find((api) => model.apis.includes(api) && provider.apis[api]);
 
 const MAKER = 'anthropic';
 const makerOf = (model) => model.maker ?? model.id.split('/')[0];
@@ -23,17 +25,17 @@ const whatPiWouldGuess = (model, api) => {
   return {};
 };
 
-export const contextOf = (model) => (model.context > 0 ? model.context : DEFAULT_CONTEXT);
+export const contextOf = (model) => (Number.isSafeInteger(model.context) && model.context > 0 ? model.context : DEFAULT_CONTEXT);
 
 const asPiWants = (model, api, address) => ({
   id: model.id,
   name: model.name,
   api: APIS[api],
   baseUrl: address,
-  reasoning: model.efforts.length > 0,
+  reasoning: Boolean(model.always_thinks || model.efforts?.length > 0),
   thinkingLevelMap: {
     ...(model.always_thinks ? { off: null } : {}),
-    ...Object.fromEntries(EFFORTS.map((effort) => [effort, model.efforts.includes(effort) ? effort : null])),
+    ...Object.fromEntries(EFFORTS.map((effort) => [effort, model.efforts?.includes(effort) ? effort : null])),
   },
   input: model.sees_images ? ['text', 'image'] : ['text'],
   cost: NO_COST,

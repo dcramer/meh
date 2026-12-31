@@ -32,15 +32,9 @@ struct Said {
     #[serde(default)]
     max_tokens: Option<u64>,
     #[serde(default)]
-    cost: Option<Cost>,
+    cost: Option<Value>,
     #[serde(default)]
     data_policy: Option<DataPolicy>,
-}
-
-#[derive(Deserialize)]
-struct Cost {
-    input: f64,
-    output: f64,
 }
 
 #[derive(Deserialize)]
@@ -57,6 +51,21 @@ pub(super) fn read(provider: &Provider, all: &[Value]) -> Vec<ListedModel> {
     let all = all.iter().filter_map(|its| Said::deserialize(its).ok());
     let all = all.filter(Said::is_for_a_conversation);
     each_once(all.map(Said::for_an_agent))
+}
+
+fn rate(value: &Value) -> Option<f64> {
+    let rate = value
+        .as_f64()
+        .or_else(|| value.as_str()?.trim().parse().ok())?;
+    rate.is_finite().then_some(rate)
+}
+
+fn price(cost: &Value) -> Option<Price> {
+    let cost = cost.as_object()?;
+    Some(Price {
+        micros_in: micros(rate(cost.get("input")?)?)?,
+        micros_out: micros(rate(cost.get("output")?)?)?,
+    })
 }
 
 impl Said {
@@ -93,13 +102,8 @@ impl Said {
             name: words(&self.name.replace(TRAINS, ""), LONGEST_NAME),
             made_by: self.lab.as_ref().map(|lab| words(lab, LONGEST_NAME)),
             apis: [Api::PiMessages].into(),
-            price: self.cost.as_ref().and_then(|its| {
-                Some(Price {
-                    micros_in: micros(its.input)?,
-                    micros_out: micros(its.output)?,
-                })
-            }),
-            context: self.context_window,
+            price: self.cost.as_ref().and_then(price),
+            context: self.context_window.filter(|&tokens| tokens > 0),
             longest_answer: self.max_tokens.filter(|tokens| *tokens > 0),
             sees_images: self.input.iter().any(|its| is_a_picture(its)),
             trains: policy.is_some_and(|its| its.used_for_training) || says_it_trains,

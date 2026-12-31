@@ -1,15 +1,18 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { IS_STUCK_MS, until } from '../../../scripts/until.mjs';
 import { eachLine, writeLine } from '../ndjson.mjs';
+import { normalizeUsage } from '../session.mjs';
+import { withBuiltinCompat } from '../pi_plugin.mjs';
 
 const program = [join(import.meta.dirname, '../../../agents/commands/pi')].find((path) => existsSync(path));
 let folder;
+let fakePi;
 let service;
 let address;
 let asked = [];
@@ -167,6 +170,145 @@ before(async () => {
   skill('work/project/.agents/skills', 'of-the-repository');
   skill('.agents/skills', 'of-the-person');
   skill('.pi/agent/skills', 'of-the-person-in-pi');
+  fakePi = join(folder, 'fake-pi.mjs');
+  writeFileSync(
+    fakePi,
+    `#!/usr/bin/env node
+import { createInterface } from 'node:readline';
+
+const out = (it) => process.stdout.write(JSON.stringify(it) + '\\n');
+const reply = (id, data = {}) => out({ type: 'response', id, success: true, data });
+const tell = (what) => out({ type: 'extension_ui_request', message: 'meh:' + JSON.stringify(what) });
+const assistant = (extra = {}) => ({
+  type: 'message_end',
+  message: Object.assign({
+    role: 'assistant',
+    content: [{ type: 'text', text: 'ok' }],
+    model: 'acme/one',
+    api: 'chat_completions',
+    stopReason: 'stop',
+    usage: {
+      input: 10, output: 5, cacheRead: 2, cacheWrite: 1, totalTokens: 18,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.000123, totalFromProvider: true },
+    },
+  }, extra),
+});
+const noUsage = (extra = {}) => assistant(Object.assign({ usage: undefined }, extra));
+const resultUsage = (input, output, cacheRead, cacheWrite, totalTokens, total, extra = {}) => ({
+  input, output, cacheRead, cacheWrite, totalTokens,
+  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total, totalFromProvider: true },
+  ...extra,
+});
+const toolResult = (id, extra = {}) => ({
+  type: 'message_end',
+  message: Object.assign({
+    role: 'toolResult', toolCallId: id, toolName: 'bash', content: [], isError: false,
+  }, extra),
+});
+const events = (text) => {
+  switch (text) {
+    case 'compact-usage':
+      return [
+        { type: 'compaction_start' },
+        { type: 'compaction_end', result: { summary: 's', usage: resultUsage(60, 10, 4, 0, 74, 0.02) } },
+      ];
+    case 'compact-split-aggregate':
+      return [
+        { type: 'compaction_start' },
+        { type: 'compaction_end', result: { summary: 's', usage: resultUsage(70, 12, 4, 0, 86, 0.03) } },
+      ];
+    case 'compact-no-usage':
+      return [
+        { type: 'compaction_start' },
+        { type: 'compaction_end', result: { summary: 's' } },
+      ];
+    case 'compact-failed':
+      return [
+        { type: 'compaction_start' },
+        { type: 'compaction_end', aborted: false, errorMessage: 'Compaction failed' },
+      ];
+    case 'compact-reset':
+      return [
+        { type: 'compaction_start' },
+        { type: 'compaction_end', aborted: false },
+        { type: 'compaction_start' },
+        { type: 'compaction_end', result: { summary: 's', usage: resultUsage(2, 1, 0, 0, 3, 0.000001) } },
+      ];
+    case 'tool-result-usage': {
+      const now = Date.now();
+      return [
+        { type: 'tool_execution_start', toolCallId: 't1', toolName: 'bash', args: { command: 'x' } },
+        assistant({ stopReason: 'error', usage: resultUsage(10, 2, 1, 0, 13, 0.001) }),
+        toolResult('t1', { timestamp: now, durationMs: 50, usage: resultUsage(5, 3, 1, 1, 10, 0.002) }),
+        { type: 'tool_execution_end', toolCallId: 't1', toolName: 'bash', result: { usage: resultUsage(999, 999, 0, 0, 1998, 9) }, isError: false },
+      ];
+    }
+    case 'tool-result-plain': {
+      const now = Date.now();
+      return [
+        { type: 'tool_execution_start', toolCallId: 't2', toolName: 'bash', args: { command: 'x' } },
+        toolResult('t2', { timestamp: now, durationMs: 5 }),
+        { type: 'tool_execution_end', toolCallId: 't2', toolName: 'bash', result: { usage: resultUsage(999, 1, 0, 0, 1000, 1) }, isError: false },
+      ];
+    }
+    case 'malformed':
+      return [
+        noUsage(),
+        assistant({ usage: null }),
+        assistant({ usage: { input: 10, output: 5, totalTokens: 15 } }),
+        assistant({ usage: { totalTokens: 42 } }),
+        assistant({ usage: { input: -1, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 5 } }),
+        assistant({ usage: { input: '5', output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 5 } }),
+        assistant({ usage: { input: 1.5, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 5 } }),
+        assistant({ usage: { input: 9007199254740992, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 1 } }),
+        assistant({ usage: { input: null, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 5 } }),
+        assistant({ usage: resultUsage(1, 2, 3, 4, 10, 0.000003) }),
+      ];
+    case 'zero-token-cost':
+      return [assistant({ usage: resultUsage(0, 0, 0, 0, 0, 0.005) })];
+    case 'unmarked-pi':
+      return [assistant({ api: 'pi-messages', usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.01 } } })];
+    case 'unmarked-other':
+      return [assistant({ api: 'chat_completions', usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.01 } } })];
+    case 'unmarked-false':
+      return [assistant({ api: 'pi-messages', usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.01, totalFromProvider: false } } })];
+    case 'unmarked-zero':
+      return [assistant({ api: 'pi-messages', usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } })];
+    case 'model-fallback':
+      return [assistant({ model: undefined })];
+    case 'learn':
+      return [assistant({ usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2 } })];
+    default:
+      if (text.startsWith('stop:')) {
+        const reason = text.slice(5);
+        return [assistant({ model: 'acme/two', stopReason: reason, usage: resultUsage(10, 5, 2, 1, 30, 0.000123) })];
+      }
+      return [];
+  }
+};
+
+const lines = createInterface({ input: process.stdin });
+lines.on('line', (line) => {
+  const it = JSON.parse(line);
+  if (it.type === 'get_state') return reply(it.id, { isStreaming: false });
+  if (it.type === 'prompt') {
+    const text = String(it.message ?? '');
+    if (!text.startsWith('/meh-say ')) return reply(it.id);
+    const said = JSON.parse(text.slice('/meh-say '.length));
+    reply(it.id);
+    tell({ took: said.message });
+    setTimeout(() => {
+      for (const event of events(said.text)) out(event);
+      tell({ saved: said.message });
+      out({ type: 'agent_settled', aborted: false });
+    }, 5);
+    return;
+  }
+  if (it.id !== undefined) reply(it.id);
+});
+`
+  );
+  chmodSync(fakePi, 0o755);
   service = createServer(answers);
   await new Promise((done) => service.listen(0, '127.0.0.1', done));
   address = `http://127.0.0.1:${service.address().port}/v1`;
@@ -459,4 +601,272 @@ test('non-positive limits fall back to defaults and MEH_PROVIDER is hidden from 
   assert.equal(step.result[0].text.trim(), 'unset');
   assert.equal(asked.at(-1).said.max_tokens, 16_384);
   await adapter.close();
+});
+
+const fakeStarts = (more = {}) => begins({ program: fakePi, ...more });
+
+const since = (adapter, at) => adapter.said.slice(at);
+
+const hasNull = (value) => {
+  if (value === null) return true;
+  if (typeof value !== 'object') return false;
+  return Object.values(value).some(hasNull);
+};
+
+test('compaction reports summary usage once and never context', async () => {
+  const { adapter } = await fakeStarts();
+  try {
+    for (const [scenario, expected] of [
+      ['compact-usage', { input: 60, output: 10, cache_read: 4, cache_write: 0, cost_micros: 20_000 }],
+      ['compact-split-aggregate', { input: 70, output: 12, cache_read: 4, cache_write: 0, cost_micros: 30_000 }],
+    ]) {
+      const at = adapter.said.length;
+      assert.deepEqual(await turn(adapter, `m-${scenario}`, scenario), { how: 'finished' });
+      const messages = since(adapter, at);
+      const used = messages.filter(({ method }) => method === 'used');
+      const compacted = messages.filter(({ method }) => method === 'compacted');
+      assert.equal(used.length, 1, scenario);
+      assert.equal(compacted.length, 1, scenario);
+      assert.equal(messages.filter(({ method }) => method === 'context_used').length, 0, scenario);
+      assert.ok(messages.indexOf(used[0]) < messages.indexOf(compacted[0]), scenario);
+      assert.equal('model' in used[0].params, false, scenario);
+      assert.equal('cut_off' in used[0].params, false, scenario);
+      assert.deepEqual(used[0].params.usage, expected, scenario);
+      assert.ok(used[0].params.began_ms <= used[0].params.ended_ms, scenario);
+    }
+
+    let at = adapter.said.length;
+    assert.deepEqual(await turn(adapter, 'm-no-usage', 'compact-no-usage'), { how: 'finished' });
+    let messages = since(adapter, at);
+    assert.equal(messages.filter(({ method }) => method === 'used').length, 0);
+    assert.equal(messages.filter(({ method }) => method === 'compacted').length, 1);
+
+    at = adapter.said.length;
+    assert.deepEqual(await turn(adapter, 'm-failed', 'compact-failed'), { how: 'finished' });
+    messages = since(adapter, at);
+    assert.equal(messages.filter(({ method }) => method === 'compacted' || method === 'used').length, 0);
+
+    at = adapter.said.length;
+    assert.deepEqual(await turn(adapter, 'm-reset', 'compact-reset'), { how: 'finished' });
+    messages = since(adapter, at);
+    assert.equal(messages.filter(({ method }) => method === 'used').length, 1);
+    assert.equal(messages.filter(({ method }) => method === 'compacted').length, 1);
+  } finally {
+    await adapter.close();
+  }
+});
+
+test('nested tool usage is reported once with tool timing and preserves the last assistant message', async () => {
+  const { adapter } = await fakeStarts();
+  try {
+    let at = adapter.said.length;
+    const ended = await turn(adapter, 'm-tool', 'tool-result-usage');
+    assert.equal(ended.how, 'failed');
+    const messages = since(adapter, at);
+    const used = messages.filter(({ method }) => method === 'used');
+    assert.equal(used.length, 2, 'tool_execution_end.result.usage is not counted too');
+    assert.equal(used[0].params.model, 'acme/one');
+    assert.equal(used[0].params.cut_off, true);
+    assert.deepEqual(used[1].params.usage, { input: 5, output: 3, cache_read: 1, cache_write: 1, cost_micros: 2000 });
+    assert.equal('model' in used[1].params, false);
+    assert.equal(used[1].params.ended_ms - used[1].params.began_ms, 50);
+    assert.equal(messages.filter(({ method }) => method === 'context_used').length, 0);
+
+    at = adapter.said.length;
+    assert.deepEqual(await turn(adapter, 'm-plain', 'tool-result-plain'), { how: 'finished' });
+    const plain = since(adapter, at);
+    assert.equal(plain.filter(({ method }) => method === 'used').length, 0);
+    assert.equal(plain.filter(({ method }) => method === 'context_used').length, 0);
+  } finally {
+    await adapter.close();
+  }
+});
+
+test('malformed usage never crashes or emits null counters and leaves the session usable', async () => {
+  const { adapter } = await fakeStarts();
+  try {
+    let at = adapter.said.length;
+    assert.deepEqual(await turn(adapter, 'm-malformed', 'malformed'), { how: 'finished' });
+    let messages = since(adapter, at);
+    const used = messages.filter(({ method }) => method === 'used');
+    const context = messages.filter(({ method }) => method === 'context_used');
+    assert.equal(used.length, 2);
+    assert.deepEqual(
+      used.map(({ params }) => params.usage),
+      [
+        { input: 10, output: 5, cache_read: 0, cache_write: 0 },
+        { input: 1, output: 2, cache_read: 3, cache_write: 4, cost_micros: 3 },
+      ],
+    );
+    assert.deepEqual(context.map(({ params }) => params.tokens), [15, 42, 10]);
+    assert.equal(messages.some(({ params }) => hasNull(params)), false);
+
+    at = adapter.said.length;
+    assert.deepEqual(await turn(adapter, 'm-learn', 'learn'), { how: 'finished' });
+    messages = since(adapter, at);
+    assert.deepEqual(messages.find(({ method }) => method === 'used').params.usage, { input: 1, output: 1, cache_read: 0, cache_write: 0 });
+    assert.equal(messages.find(({ method }) => method === 'context_used').params.tokens, 2);
+  } finally {
+    await adapter.close();
+  }
+});
+
+test('assistant context, cut_off, and model precedence follow the stop reason', async () => {
+  const base = { name: 'One', apis: ['chat_completions'], efforts: [], longest_answer: 64_000, sees_images: false };
+  const provider = {
+    id: 'acme',
+    name: 'Acme',
+    word: 'a-word',
+    apis: { chat_completions: address },
+    models: [
+      { ...base, id: 'acme/one', context: 200_000 },
+      { ...base, id: 'acme/two', context: 100_000 },
+    ],
+  };
+  const { adapter } = await fakeStarts({ choice, provider });
+  try {
+    for (const [reason, cutOff, hasContext] of [
+      ['stop', false, true],
+      ['toolUse', false, true],
+      ['length', true, true],
+      ['aborted', true, false],
+      ['error', true, false],
+    ]) {
+      const at = adapter.said.length;
+      const ended = await turn(adapter, `m-${reason}`, `stop:${reason}`);
+      assert.equal(ended.how, reason === 'error' ? 'failed' : 'finished');
+      const messages = since(adapter, at);
+      const used = messages.filter(({ method }) => method === 'used');
+      assert.equal(used.length, 1, reason);
+      assert.equal(used[0].params.model, 'acme/two', reason);
+      assert.equal(used[0].params.cut_off === true, cutOff, reason);
+      if (!cutOff) assert.equal('cut_off' in used[0].params, false, reason);
+      const context = messages.filter(({ method }) => method === 'context_used');
+      assert.equal(context.length, hasContext ? 1 : 0, reason);
+      if (hasContext) {
+        assert.deepEqual(context[0].params, { tokens: 30, window: 100_000, model: 'acme/two' }, reason);
+      }
+    }
+
+    const at = adapter.said.length;
+    assert.deepEqual(await turn(adapter, 'm-fallback', 'model-fallback'), { how: 'finished' });
+    const messages = since(adapter, at);
+    assert.equal(messages.find(({ method }) => method === 'used').params.model, 'acme/one');
+    assert.deepEqual(messages.find(({ method }) => method === 'context_used').params, { tokens: 18, window: 200_000, model: 'acme/one' });
+  } finally {
+    await adapter.close();
+  }
+});
+
+test('cost provenance and zero-token billed responses are handled without guesses', async () => {
+  const base = { input: 10, output: 5, cacheRead: 2, cacheWrite: 1, totalTokens: 18 };
+  assert.equal(normalizeUsage(null), null);
+  assert.equal(normalizeUsage(base, {})?.usage.cost_micros, undefined);
+  assert.equal(normalizeUsage({ ...base, cost: { total: 0.5, totalFromProvider: true } }, {})?.usage.cost_micros, 500_000);
+  assert.equal(normalizeUsage({ ...base, cost: { total: 0.5, totalFromProvider: false } }, { trustUnmarkedPositiveCost: true })?.usage.cost_micros, undefined);
+  assert.equal(normalizeUsage({ ...base, cost: { total: 0.5 } }, { trustUnmarkedPositiveCost: false })?.usage.cost_micros, undefined);
+  assert.equal(normalizeUsage({ ...base, cost: { total: 0.5 } }, { trustUnmarkedPositiveCost: true })?.usage.cost_micros, 500_000);
+  assert.equal(normalizeUsage({ ...base, cost: { total: 0, totalFromProvider: true } }, {})?.usage.cost_micros, 0);
+  assert.equal(normalizeUsage({ ...base, cost: { total: 0 } }, { trustUnmarkedPositiveCost: true })?.usage.cost_micros, undefined);
+  assert.equal(normalizeUsage({ ...base, cost: { total: -1, totalFromProvider: true } }, {})?.usage.cost_micros, undefined);
+  assert.equal(normalizeUsage({ ...base, cost: { total: Number.NaN, totalFromProvider: true } }, {})?.usage.cost_micros, undefined);
+  assert.equal(normalizeUsage({ ...base, cost: { total: 1e9, totalFromProvider: true } }, {})?.usage.cost_micros, undefined);
+  assert.deepEqual(
+    normalizeUsage({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { total: 0.005, totalFromProvider: true } }, {}),
+    { usage: { input: 0, output: 0, cache_read: 0, cache_write: 0, cost_micros: 5000 }, tokens: 0 },
+  );
+  assert.equal(normalizeUsage({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: { total: 0, totalFromProvider: true } }, {}).usage, null);
+
+  const { adapter } = await fakeStarts();
+  try {
+    let at = adapter.said.length;
+    assert.deepEqual(await turn(adapter, 'm-zero', 'zero-token-cost'), { how: 'finished' });
+    let messages = since(adapter, at);
+    assert.deepEqual(messages.find(({ method }) => method === 'used').params.usage, { input: 0, output: 0, cache_read: 0, cache_write: 0, cost_micros: 5000 });
+    assert.equal(messages.filter(({ method }) => method === 'context_used').length, 0);
+
+    for (const [scenario, expected] of [
+      ['unmarked-pi', 10_000],
+      ['unmarked-other', undefined],
+      ['unmarked-false', undefined],
+      ['unmarked-zero', undefined],
+    ]) {
+      at = adapter.said.length;
+      assert.deepEqual(await turn(adapter, `m-${scenario}`, scenario), { how: 'finished' });
+      messages = since(adapter, at);
+      const usage = messages.find(({ method }) => method === 'used').params.usage;
+      assert.equal(usage.cost_micros, expected, scenario);
+    }
+  } finally {
+    await adapter.close();
+  }
+});
+
+test('OpenCode Go keeps built-in compatibility while catalog fields stay ours', async () => {
+  const builtin = {
+    provider: 'opencode-go',
+    id: 'deepseek-v4.1-flash',
+    api: 'openai-completions',
+    compat: {
+      supportsStore: false,
+      supportsStrictMode: true,
+      maxTokensField: 'max_tokens',
+      requiresReasoningContentOnAssistantMessages: true,
+      thinkingFormat: 'deepseek',
+    },
+  };
+  const ours = { supportsStore: false, maxTokensField: 'max_tokens' };
+  const model = {
+    id: 'deepseek-v4.1-flash',
+    name: 'DeepSeek V4.1 Flash',
+    api: 'openai-completions',
+    baseUrl: 'https://meh.example/v1',
+    reasoning: true,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    contextWindow: 100_000,
+    maxTokens: 64_000,
+    compat: ours,
+  };
+  const config = { name: 'OpenCode Go', apiKey: '$MEH_WORD', authHeader: true, models: [model] };
+  const merged = withBuiltinCompat('opencode-go', config, (provider, id) => (provider === 'opencode-go' && id === 'deepseek-v4.1-flash' ? builtin : undefined));
+  assert.deepEqual(merged.models[0].compat, { ...builtin.compat, ...ours });
+  assert.equal(merged.models[0].baseUrl, model.baseUrl);
+  assert.deepEqual(merged.models[0].cost, model.cost);
+  assert.equal(merged.models[0].contextWindow, 100_000);
+  assert.equal(merged.name, config.name);
+  assert.equal(merged.apiKey, config.apiKey);
+  assert.equal(merged.authHeader, true);
+  assert.deepEqual(withBuiltinCompat('opencode-go', config, () => undefined), config);
+  const otherApi = { ...config, models: [{ ...model, api: 'openai-responses' }] };
+  assert.deepEqual(withBuiltinCompat('opencode-go', otherApi, () => builtin), otherApi);
+});
+
+test('OpenCode Go built-in compatibility reaches Pi requests', { skip: !program }, async () => {
+  const model = {
+    id: 'deepseek-v4.1-flash',
+    name: 'DeepSeek V4.1 Flash',
+    apis: ['chat_completions'],
+    efforts: ['high'],
+    context: 200_000,
+    longest_answer: 64_000,
+    sees_images: false,
+  };
+  const provider = {
+    id: 'opencode-go',
+    name: 'OpenCode Go',
+    word: 'a-word',
+    apis: { chat_completions: address },
+    models: [model],
+  };
+  const { adapter } = await begins({ choice: { model: model.id, effort: 'high' }, provider });
+  try {
+    const ended = adapter.says('turn_ended');
+    await adapter.asks('say', { ...say('m1', 'hello'), choice: { model: model.id, effort: 'high' } });
+    assert.deepEqual(await ended, { how: 'finished' });
+    const sent = asked.at(-1).said;
+    assert.deepEqual(sent.thinking, { type: 'enabled' });
+    assert.equal(sent.reasoning_effort, 'high');
+  } finally {
+    await adapter.close();
+  }
 });

@@ -57,6 +57,8 @@ struct Said {
     #[serde(default)]
     context_window: Option<u64>,
     #[serde(default)]
+    max_output_tokens: Option<u64>,
+    #[serde(default)]
     max_tokens: Option<u64>,
     #[serde(default)]
     top_provider: Option<Serves>,
@@ -125,6 +127,7 @@ struct Limit {
 #[derive(Deserialize)]
 struct Serves {
     max_completion_tokens: Option<u64>,
+    context_length: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -179,6 +182,10 @@ impl Pricing {
             micros_out: per_million(&self.completion)?,
         })
     }
+}
+
+fn first_positive(values: impl IntoIterator<Item = Option<u64>>) -> Option<u64> {
+    values.into_iter().flatten().find(|&value| value > 0)
 }
 
 fn is_a_picture(kind: &str) -> bool {
@@ -309,15 +316,22 @@ impl Said {
             always_thinks,
             apis,
             price: self.pricing.and_then(|its| its.read()),
-            longest_answer: self
-                .max_tokens
-                .or(self.top_provider.and_then(|its| its.max_completion_tokens))
-                .or(self.limit.as_ref().and_then(|its| its.output))
-                .filter(|tokens| *tokens > 0),
-            context: self
-                .context_length
-                .or(self.context_window)
-                .or(self.limit.and_then(|its| its.context)),
+            longest_answer: first_positive([
+                self.top_provider
+                    .as_ref()
+                    .and_then(|its| its.max_completion_tokens),
+                self.max_output_tokens,
+                self.max_tokens,
+                self.limit.as_ref().and_then(|its| its.output),
+            ]),
+            context: first_positive([
+                self.top_provider
+                    .as_ref()
+                    .and_then(|its| its.context_length),
+                self.context_length,
+                self.context_window,
+                self.limit.as_ref().and_then(|its| its.context),
+            ]),
             sees_images: reads.is_some_and(|all| all.iter().any(|its| is_a_picture(its))),
             came_ms,
             trains: self.terms.is_some_and(|its| its.training),

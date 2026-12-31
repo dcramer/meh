@@ -1,10 +1,64 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
-export default function (pi) {
+const fromModule = (module) => (typeof module?.getBuiltinModel === 'function' ? module.getBuiltinModel : undefined);
+const builtinModelOf = async () => {
+  try {
+    const found = fromModule(await import('@earendil-works/pi-ai/providers/all'));
+    if (found) return found;
+  } catch {}
+  const entry = process.argv[1];
+  if (!entry) return undefined;
+  let at = dirname(resolve(entry));
+  for (let depth = 0; depth < 12; depth += 1) {
+    for (const candidate of [
+      join(at, 'node_modules', '@earendil-works', 'pi-ai', 'dist', 'providers', 'all.js'),
+      join(at, '@earendil-works', 'pi-ai', 'dist', 'providers', 'all.js'),
+    ]) {
+      if (!existsSync(candidate)) continue;
+      try {
+        const found = fromModule(await import(pathToFileURL(candidate).href));
+        if (found) return found;
+      } catch {}
+    }
+    const up = dirname(at);
+    if (up === at) break;
+    at = up;
+  }
+  return undefined;
+};
+
+export const withBuiltinCompat = (providerId, config, getBuiltinModel) => {
+  if (!getBuiltinModel || !Array.isArray(config?.models)) return config;
+  const models = config.models.map((model) => {
+    let builtin;
+    try {
+      builtin = getBuiltinModel(providerId, model.id);
+    } catch {
+      builtin = undefined;
+    }
+    if (
+      !builtin?.compat ||
+      typeof builtin.compat !== 'object' ||
+      builtin.provider !== providerId ||
+      builtin.id !== model.id ||
+      builtin.api !== model.api
+    ) {
+      return model;
+    }
+    const ours = model.compat && typeof model.compat === 'object' ? model.compat : {};
+    return { ...model, compat: { ...builtin.compat, ...ours } };
+  });
+  return { ...config, models };
+};
+
+export default async function (pi) {
   if (process.env.MEH_PROVIDER) {
     const { id, config } = JSON.parse(readFileSync(process.env.MEH_PROVIDER, 'utf8'));
     delete process.env.MEH_PROVIDER;
-    pi.registerProvider(id, config);
+    const getBuiltinModel = await builtinModelOf();
+    pi.registerProvider(id, withBuiltinCompat(id, config, getBuiltinModel));
   }
   let waiting = null;
   let is_handed_on = false;
