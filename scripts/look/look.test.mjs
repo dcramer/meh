@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 import { hosts } from './connectors.mjs';
 import * as github from './github.mjs';
 import { sites } from './icons.mjs';
-import { carrying, furtherOn, underMoreBelow, pick, removeAll } from './look.mjs';
+import { carrying, furtherOn, pick, removeAll } from './look.mjs';
 import * as skills from './skills.mjs';
 
 const run = promisify(execFile);
@@ -54,17 +54,6 @@ test('it scrolls to what is called just that, and not past what can be seen', ()
   assert.equal(furtherOn([spot('service-19'), spot('service-17'), first], 'service-1'), first);
   assert.equal(furtherOn([spot('service-19'), spot('service-10', [])], 'service-1'), undefined);
   assert.equal(furtherOn([spot('service-11', []), spot('service-10', [])], 'service-1'), undefined);
-});
-
-test('it scrolls on when "More below" is over what it wants to click', () => {
-  const hint = { name: 'More below', at: [260, 537, 480, 20] };
-  const under = { name: 'API key', at: [260, 515, 480, 60] };
-  const above = { name: 'Grok', at: [260, 472, 480, 60] };
-  const all = [above, under, hint];
-  assert.equal(underMoreBelow(all, 'API key').name, 'API key');
-  assert.equal(underMoreBelow(all, 'Grok'), undefined);
-  assert.equal(underMoreBelow(all, 'More below'), undefined);
-  assert.equal(underMoreBelow([above, under], 'API key'), undefined);
 });
 
 test('a tab of the side panel tells two of the same name apart', () => {
