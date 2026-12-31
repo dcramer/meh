@@ -464,6 +464,53 @@ async fn it_says_when_to_look_again_so_nothing_polls() {
 }
 
 #[tokio::test]
+async fn it_draws_once_when_it_turns_slow_and_not_for_each_look() {
+    let mut bench = Bench::on(&LocalStore::memory());
+    bench.now = now_ms();
+    let shown = bench.store.shows(guide());
+    bench.next();
+    assert!(!bench.next().shows_more, "it isn't slow yet");
+    bench.now += SAYS_LOADING_AFTER_MS + 1_000;
+    assert!(bench.next().shows_more);
+    assert!(!bench.next().shows_more, "it said so already");
+    drop(shown);
+}
+
+#[tokio::test]
+async fn whats_shown_draws_again_only_for_another_version() {
+    let mut bench = Bench::on(&LocalStore::memory());
+    bench.store.is_back();
+    let shown = bench.store.shows(file("a.rs"));
+    bench.will_say(found("one"));
+    bench.goes_on().await;
+    drop(shown.now());
+    bench.now += AT_MOST_EVERY_MS;
+    assert!(!bench.next().shows_more, "it's still right");
+    bench.changes("another title");
+    bench.now += AT_MOST_EVERY_MS;
+    assert!(bench.next().shows_more);
+    assert_eq!(here(shown.now()), ("one".into(), Fresh::Coming));
+}
+
+#[tokio::test]
+async fn bringing_whats_there_or_asked_for_wakes_nothing() {
+    let mut bench = Bench::on(&LocalStore::memory());
+    bench.store.is_back();
+    bench.store.brings(&file("a.rs"));
+    assert!(matches!(bench.told.try_recv(), Ok(Told::Asks)));
+    bench.will_say(found("a"));
+    let next = bench.next();
+    bench.store.brings(&file("a.rs"));
+    assert!(bench.told.try_recv().is_err(), "it's asked for");
+    for asked in next.asks {
+        asked.await;
+    }
+    bench.hears();
+    bench.store.brings(&file("a.rs"));
+    assert!(bench.told.try_recv().is_err(), "it's there");
+}
+
+#[tokio::test]
 async fn whats_brought_ahead_waits_for_whats_on_the_screen() {
     let mut bench = Bench::on(&LocalStore::memory());
     bench.store.is_back();

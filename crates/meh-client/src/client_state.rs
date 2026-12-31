@@ -256,7 +256,10 @@ pub enum Changed {
 
 impl Happened {
     pub fn changes_nothing_shown(&self) -> bool {
-        matches!(self.0, What::Known(Told::Asks))
+        matches!(
+            self.0,
+            What::Known(Told::Asks) | What::LooksAgain | What::KeepsIndex
+        )
     }
 }
 
@@ -1691,7 +1694,7 @@ impl ClientState {
                 vec![]
             }
             What::LooksAgain => {
-                (self.looks_again_ms, self.has_changed) = (None, true);
+                self.looks_again_ms = None;
                 self.asks_for_whats_shown();
                 vec![]
             }

@@ -287,6 +287,7 @@ struct Entry {
     came_ms: Option<u64>,
     told_ms: Option<u64>,
     looked_ms: u64,
+    was_told_slow: bool,
     looks: usize,
     is_ahead: bool,
     used: u64,
@@ -536,6 +537,7 @@ impl Entry {
             came_ms: None,
             told_ms: None,
             looked_ms: 0,
+            was_told_slow: false,
             looks: 0,
             is_ahead: false,
             used: 0,
@@ -625,10 +627,16 @@ impl Entry {
         is_empty.then_some(self.looked_ms + SAYS_LOADING_AFTER_MS)
     }
 
+    fn turns_slow(&mut self, now_ms: u64) -> bool {
+        let is_slow = self.says_loading_at().is_some_and(|at| at <= now_ms);
+        is_slow && !std::mem::replace(&mut self.was_told_slow, true)
+    }
+
     fn forgets(&mut self) {
         (self.answered, self.wanted, self.failed) = (None, None, None);
         (self.asking, self.force_reload) = (None, false);
-        (self.tries, self.came_ms, self.looked_ms) = (0, None, now_ms());
+        (self.tries, self.came_ms) = (0, None);
+        (self.looked_ms, self.was_told_slow) = (now_ms(), false);
     }
 
     fn turns_old(&mut self) {
@@ -739,9 +747,12 @@ impl Queries {
     pub fn brings<K: Query>(&self, its: &K) {
         let mut all = self.all();
         let (entry, _) = all.entry(its);
+        let was_brought = entry.is_ahead && (entry.is_drawn || entry.asking.is_some());
         entry.is_ahead = entry.answered.is_none();
         entry.is_drawn |= entry.is_ahead;
-        all.wakes();
+        if entry.is_ahead && !was_brought {
+            all.wakes();
+        }
     }
 
     pub(crate) fn shows_now<K: Query>(&self, its: &K, answer: K::Answer, was: Who, index: &Index) {
@@ -820,6 +831,7 @@ impl Queries {
             let may_be_old = answered.is_some_and(|its| !its.version.is_exact);
             entry.is_stale |= may_be_old && !was_just_told;
             (entry.looked_ms, entry.held) = (now, entry.used);
+            entry.was_told_slow = false;
             entry.look = Look::default();
             (entry.failed, entry.tries, entry.came_ms) = (None, 0, None);
         }
@@ -882,6 +894,9 @@ impl Queries {
         let mut shows_more = self.follows(index);
         let mut all = self.all();
         all.is_asked = false;
+        for entry in all.entries.values_mut() {
+            shows_more |= entry.turns_slow(now_ms);
+        }
         let shown = all.entries.values().filter_map(Entry::says_loading_at);
         let mut again_ms = shown.filter(|at| *at > now_ms).min();
         let mut asks = vec![];
@@ -913,7 +928,8 @@ impl Queries {
                     continue;
                 }
                 let version = entry.asks.version(index);
-                shows_more |= entry.looks > 0 && entry.wanted.is_none();
+                let wanted = entry.wanted.as_ref().map(|(wanted, _)| wanted);
+                shows_more |= entry.looks > 0 && wanted != Some(&version);
                 entry.wanted = Some((version.clone(), now_ms));
                 let is_right = entry.is_right(&version, connection);
                 let answered = entry.answered.as_mut().filter(|its| its.is_whole);
