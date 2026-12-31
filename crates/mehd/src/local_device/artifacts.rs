@@ -27,7 +27,7 @@ use meh_proto::{
         ArtifactDiagnostic, ArtifactSummary, INDEX_HTML, MAX_BUNDLE_BYTES, MAX_FILES_PER_VERSION,
         StateMutation, StateMutationOutcome, validate_rel_path,
     },
-    id::{ArtifactId, ThreadId},
+    id::{ArtifactId, MessageId, ThreadId},
     thread::ThreadTarget,
 };
 use std::{
@@ -275,9 +275,11 @@ impl LocalDevice {
 
     pub(crate) async fn create_artifact_from_agent(
         &self,
-        req: CreateArtifactRequest,
+        mut req: CreateArtifactRequest,
     ) -> Result<CreateArtifactReply, String> {
-        self.ask(worker_rpc::CreateArtifact {
+        req.idempotency_key
+            .get_or_insert_with(|| MessageId::made_at(now_ms()).to_string());
+        self.ask_with_retry(worker_rpc::CreateArtifact {
             request: Box::new(req),
         })
         .await

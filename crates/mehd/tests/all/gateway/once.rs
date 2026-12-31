@@ -1,5 +1,7 @@
 use super::*;
-use meh_link::api::{GatewayRequest, Report, gateway_rpc::GatewayEnvelope};
+use meh_link::api::{
+    GatewayRequest, Report, gateway_rpc::GatewayEnvelope, worker_commands::WorkerCommand,
+};
 use tokio::sync::oneshot;
 
 const TASK: &str = "Train it";
@@ -27,6 +29,13 @@ fn is_about_a_thread(order: &GatewayEnvelope) -> bool {
     )
 }
 
+fn creates_an_artifact(order: &GatewayEnvelope) -> bool {
+    matches!(
+        &order.what,
+        GatewayRequest::Worker(its) if matches!(its.command, WorkerCommand::CreateArtifact(_))
+    )
+}
+
 async fn stays_linked(
     gateway: Gateway,
     local_device: LocalDevice,
@@ -41,7 +50,7 @@ async fn stays_linked(
     loop {
         tokio::select! {
             Some(order) = orders.recv() => {
-                if loses_answers && is_about_a_thread(&order) {
+                if loses_answers && (is_about_a_thread(&order) || creates_an_artifact(&order)) {
                     lost.push(order.id);
                 }
                 session.handle_request(order).await;
@@ -202,6 +211,58 @@ async fn an_agents_message_is_heard_once_whoever_restarts_before_its_answer() {
             serde_json::from_str(&soon(sending).await.unwrap().unwrap()).unwrap();
         assert_eq!(answer["sent"], true, "{restarts:?}: {answer}");
         assert_eq!(messages(&there, child), 2, "{restarts:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_artifact_is_made_once_and_listed_if_the_gateway_stops_before_it_knows() {
+    for restarts in [Restarts::Gateway, Restarts::Sender] {
+        let mut office = Office::new().await;
+        let there = office.remote.local_device.clone();
+        let gateway = office.remote.net.gateway.clone();
+        office.links(gateway.clone(), false).await;
+        let start = office.remote.new_thread("Build a board");
+        let thread = office.remote.app.ask(start).await.unwrap().thread;
+        settled(there.worker()).await;
+        office.links(gateway, true).await;
+
+        let uses = |tool: &'static str, arguments: Value| {
+            let there = there.clone();
+            tokio::spawn(async move {
+                let tools = Tools::new();
+                tools.connect(there);
+                let answer = mehd::runner::HostCall::ask_server(
+                    &tools,
+                    thread,
+                    mehd::runner::CallContext::default(),
+                    meh_link::servers::ARTIFACTS.to_owned(),
+                    "tools/call".to_owned(),
+                    json!({"name": tool, "arguments": arguments}),
+                );
+                let answer = answer.await.unwrap();
+                assert_eq!(answer["isError"], false, "{answer}");
+                let text = answer["content"][0]["text"].as_str().unwrap();
+                serde_json::from_str::<Value>(text).unwrap()
+            })
+        };
+        let on_disk = async || {
+            let folder = there.home().thread_artifacts().join(thread.to_string());
+            let made = std::fs::read_dir(folder).into_iter().flatten().flatten();
+            let names = made.map(|its| its.file_name().into_string().unwrap());
+            names.collect::<Vec<_>>()
+        };
+        let board = json!({"name": "Board", "html": "<h1>Board</h1>"});
+        let creating = uses("artifact_create", board);
+        meh_testing::until(on_disk, |all| all.len() == 1).await;
+        assert!(!creating.is_finished(), "{restarts:?}");
+        office.restarts(restarts).await;
+        let made = soon(creating).await.unwrap();
+        assert_eq!(on_disk().await, [made["id"].as_str().unwrap()]);
+        let listed = soon(uses("artifact_list", json!({}))).await.unwrap();
+        assert!(
+            listed.to_string().contains(made["id"].as_str().unwrap()),
+            "{restarts:?}: {listed}"
+        );
     }
 }
 
