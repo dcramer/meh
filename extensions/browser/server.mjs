@@ -15,6 +15,17 @@ const CLOSES_WITHIN_MS = 2_000;
 const FRAMES_ANSWER_WITHIN_MS = 300;
 const POINTS_WITHIN_MS = 1500;
 const MOVES_EVERY_MS = 30;
+const BLOCK_CHECKED_WITHIN_MS = 300;
+const ACCESS_NOTES = {
+  challenge: `### Access
+- Blocked by: the site's bot protection
+- Kind: challenge, which can pass by itself
+- Next: wait up to 15 seconds once. If it's still here, don't retry. Use another source, or ask the person to try it in the browser's live screen.`,
+  refusal: `### Access
+- Blocked by: the site's bot protection
+- Kind: refused
+- Next: don't retry. Use another source, or ask the person for what you need.`,
+};
 const TOLD_WITHIN_MS = 300;
 const DRAGS_WITHIN_MS = 10_000;
 const LONGEST_NAME = 40;
@@ -992,15 +1003,53 @@ const closeChrome = async () => {
 
 const calls = new Map();
 let current;
+const PAGE_URL = /^- Page URL: (.+)$/m;
 const wasUsed = ({ content = [] } = {}) => {
   const said = content.map(({ text = "" }) => text).join("\n");
-  const at = said.match(/^- Page URL: (.+)$/m)?.[1];
+  const at = said.match(PAGE_URL)?.[1];
   const open = [...pages.values()].filter(({ url }) => url !== BLANK);
   current = open.findLast(({ url }) => url === at) ?? open.find((page) => page === current) ?? open.at(-1);
   if (!current) return;
   current.used = (current.used ?? 0) + 1;
   tell();
 };
+const inBlockedPage = () => {
+  const LONGEST_TEXT = 3000;
+  const REFUSALS = [
+    /you have been blocked[^]*security (service|solution)/i,
+    /blocked by network security/i,
+    /access denied[^]*reference\s*#\s*\d+\.[0-9a-f]+\.\d+\.[0-9a-f]+/i,
+  ];
+  const CHALLENGE_TEXT = /(verify|confirm)(ing)? (that )?you('re| are) (a )?(human|not a (ro)?bot)|checking your browser|performing security verification|pardon our interruption/i;
+  const CHALLENGE_PAGE = `:is(script, iframe):is([src*="captcha-delivery.com/"], [src*="captcha.px-cdn.net/"], [src*="captcha.px-cloud.net/"]), iframe[src*="/_Incapsula_Resource"]`;
+  const AWS_CHALLENGE = `:is(script, iframe)[src*=".awswaf.com/"]`;
+  const status = performance.getEntriesByType("navigation")[0]?.responseStatus;
+  if ([202, 405].includes(status)) return document.querySelector(AWS_CHALLENGE) ? "challenge" : undefined;
+  if (![403, 429, 503].includes(status)) return;
+  const text = document.body?.innerText ?? "";
+  if (text.length > LONGEST_TEXT) return;
+  if (REFUSALS.some((refusal) => refusal.test(text))) return "refusal";
+  if (CHALLENGE_TEXT.test(text) || document.querySelector(CHALLENGE_PAGE)) return "challenge";
+};
+
+const blockIn = async (link, { session }) => {
+  const how = { expression: `(${inBlockedPage})()`, returnByValue: true };
+  const { result } = await link.ask("Runtime.evaluate", how, session);
+  return result.value;
+};
+
+const noteBlock = async (result) => {
+  const link = chrome?.link;
+  if (!link || !Array.isArray(result?.content)) return false;
+  const url = result.content.map(({ text = "" }) => text).join("\n").match(PAGE_URL)?.[1];
+  const shown = [...pages.values()].filter((page) => page.url === url);
+  const blocks = await within(BLOCK_CHECKED_WITHIN_MS, Promise.all(shown.map((page) => blockIn(link, page))));
+  const [block] = new Set(blocks).size === 1 ? blocks : [];
+  const note = Object.hasOwn(ACCESS_NOTES, block ?? "") ? ACCESS_NOTES[block] : undefined;
+  if (note) result.content.push({ type: "text", text: note });
+  return Boolean(note);
+};
+
 const eachLine = (from, hear) => {
   let parts = [];
   from.setEncoding("utf8").on("data", (more) => {
@@ -1013,16 +1062,21 @@ const eachLine = (from, hear) => {
   });
 };
 eachLine(tools.stdout, async (line) => {
-  const { id, method, result } = JSON.parse(line);
+  const message = JSON.parse(line);
+  const { id, method, result } = message;
+  let answer = line;
   const tool = method ? undefined : calls.get(id);
   if (tool) {
     const closes = tool.arguments?.action === "close";
     calls.delete(id);
     lastUsed = lastCalled = Date.now();
     if (tool.name === "browser_close") await closeChrome();
-    else if (!closes) wasUsed(result);
+    else if (!closes) {
+      wasUsed(result);
+      if (await noteBlock(result)) answer = JSON.stringify(message);
+    }
   }
-  process.stdout.write(`${line}\n`);
+  process.stdout.write(`${answer}\n`);
 });
 
 const end = async () => {

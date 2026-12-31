@@ -44,6 +44,32 @@ other.src = location.href.replace("127.0.0.1", "localhost").replace("points", "o
 (${isBuiltFromFiles})();
 host.attachShadow({ mode: "open" }).innerHTML = "<button>In the shadows</button>";
 </script>`;
+const HELD_BACK = {
+  challenge: {
+    "/challenge": [403, "<title>Just a moment...</title><p>Performing security verification"],
+    "/captcha-script": [403, `<title>x</title><script src="https://ct.captcha-delivery.com/c.js"></script>`],
+    "/captcha-frame": [405, `<title>x</title><iframe src="https://a.b.captcha.awswaf.com/x"></iframe>`],
+    "/incident-frame": [403, `<title>x</title><iframe src="/_Incapsula_Resource?x=1"></iframe>`],
+    "/unknown-vendor": [429, "<title>x</title><p>Please verify that you are not a robot"],
+  },
+  refused: {
+    "/block": [403, "<title>x</title><p>Sorry, you have been blocked<p>This website is using a security service to protect itself"],
+    "/edge-block": [403, "<title>x</title><h1>Access Denied</h1><p>Reference #18.2d351ab8.1557333295.a4e16ab"],
+  },
+  none: {
+    "/forbidden": [403, "<title>Forbidden</title><p>Access denied. Ask an administrator."],
+    "/busy": [503, "<title>Busy</title><p>We'll be back soon."],
+    "/edge-outage": [503, "<title>x</title><h1>Service Unavailable</h1><p>Reference #15.2d351ab8.1557333295.a4e16ab"],
+    "/own-widget": [403, `<title>x</title><p>Not for you<script src="https://www.google.com/recaptcha/api.js"></script>`],
+    "/own-limit": [429, `<title>x</title><p>Too many tries<iframe src="https://newassets.hcaptcha.com/x"></iframe>`],
+    "/own-turnstile": [503, `<title>x</title><p>Maintenance<script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script>`],
+    "/own-sdk": [403, `<title>x</title><p>No<script src="https://a.edge.sdk.awswaf.com/challenge.js"></script><script src="/_Incapsula_Resource?x=1"></script>`],
+    "/blocked-by-person": [403, "<title>x</title><p>You have been blocked by its owner"],
+    "/sign-in": [200, "<title>Sign in</title><p>Verify you are human"],
+    "/article": [403, `<title>About bots</title><p>Verify you are human ${"and more words ".repeat(300)}`],
+  },
+};
+const HELD_BACK_PAGES = Object.assign({}, ...Object.values(HELD_BACK));
 const OTHER = `<!doctype html><body style="margin: 0"><button>Elsewhere</button>`;
 
 const from = (endpoint) => {
@@ -105,6 +131,19 @@ const pretendTools = (endpoint) => {
     shut: ({ id }) => ask(`close/${id}`),
     list: () => ask("list"),
     use: ({ url }) => `### Page\n- Page URL: ${url}`,
+    navigate: async ({ id, url }) => {
+      await sends(id, "Page.navigate", { url });
+      return "went";
+    },
+    link: async ({ id, url }) => {
+      const expression = `document.body.innerHTML = '<a target="_blank" href="${url}">x</a>'; document.querySelector("a").click()`;
+      await sends(id, "Runtime.evaluate", { expression, userGesture: true });
+      return "clicked";
+    },
+    rename: async ({ id, url }) => {
+      await sends(id, "Runtime.evaluate", { expression: `history.replaceState(null, "", "${url}")` });
+      return "renamed";
+    },
     browser_tabs: ({ url }) => `### Page\n- Page URL: ${url}`,
     browser_close: () => "closed",
     registry: () => process.env.npm_config_registry,
@@ -149,6 +188,8 @@ const tests = ({ name, path }) => {
       `import { readFileSync } from "node:fs"; const realNow = Date.now; Date.now = () => realNow() + Number(readFileSync(process.env.MEH_TEST_CLOCK_FILE, "utf8") || 0);\n`,
     );
     site = createSite(({ url }, answer) => {
+      const [status, held] = HELD_BACK_PAGES[url] ?? [];
+      if (held) return answer.writeHead(status, { "content-type": "text/html" }).end(held);
       const page = { "/points": POINTS, "/other": OTHER }[url] ?? PAGE;
       answer.setHeader("content-type", "text/html").end(page);
     });
@@ -200,7 +241,7 @@ const tests = ({ name, path }) => {
     const answered = new Promise((done) => answers.set(last, done));
     server.stdin.write(`${JSON.stringify({ id: last, method: "tools/call", params: { name, arguments: its } })}\n`);
     const { content } = await answered;
-    return content[0].text;
+    return content.map(({ text }) => text).join("\n");
   };
   const until = (what, is) => comes(what, { is });
   const onScreen = () => said.findLast((it) => it.open)?.open ?? [];
@@ -505,6 +546,38 @@ const tests = ({ name, path }) => {
     await call("use", { url });
     await lists(() => used(first) >= before[0] + 2);
     assert.deepEqual([used(first), used(second)], [before[0] + 2, before[1]]);
+  });
+
+  test("a tool says when bot protection holds a page back, whoever makes it, and stops once it doesn't", async () => {
+    const id = await open("before");
+    const visit = async (path) => {
+      const url = `http://127.0.0.1:${site.address().port}/${path}`;
+      await call("navigate", { id, url });
+      await lists((all) => all.find((page) => page.id === id)?.about.endsWith(`/${path}`));
+      return call("use", { url });
+    };
+    for (const [kind, held] of Object.entries(HELD_BACK))
+      for (const path of Object.keys(held)) {
+        const [, found = "none"] = (await visit(path.slice(1))).match(/bot protection\n- Kind: (\w+)/) ?? [];
+        assert.equal(found, kind, path);
+      }
+    assert.match(await visit("challenge"), /bot protection/);
+    assert.doesNotMatch(await visit("after"), /bot protection/);
+  });
+
+  test("a tab that a link opened says it too, and tabs on one address never get each other's", async () => {
+    const from = await open("from");
+    const url = `http://127.0.0.1:${site.address().port}/challenge`;
+    const held = () => onScreen().filter(({ about }) => about.endsWith("/challenge"));
+    await call("link", { id: from, url });
+    await until(held, (tabs) => tabs.length === 1 && tabs[0].title === "Just a moment...");
+    assert.match(await call("use", { url }), /Kind: challenge/);
+    const other = await open("other-tab");
+    await call("rename", { id: other, url });
+    await until(held, (tabs) => tabs.length === 2);
+    assert.doesNotMatch(await call("use", { url }), /bot protection/);
+    for (const { id } of held()) await call("shut", { id });
+    await until(held, (tabs) => tabs.length === 0);
   });
 
   test("what a page says comes whole, whichever way its lines end", async () => {
