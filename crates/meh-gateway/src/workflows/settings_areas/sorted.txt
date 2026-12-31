@@ -215,6 +215,7 @@ A thread's own
   ReadTurn
   RemoveMessage
   RenameThread
+  ReorderThread
   ReplyArtifactEval
   ReportArtifactDiagnostic
   RestoreThread
