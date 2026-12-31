@@ -463,6 +463,8 @@ pub fn owner_device_id(index: &Index, summary: &ArtifactSummary) -> Option<Devic
     index.threads.get(&root).map(|listed| listed.worker)
 }
 
+const REMOVED_DEVICE: &str = "The device it was on";
+
 pub fn owner_offline_device(
     index: &Index,
     summary: &ArtifactSummary,
@@ -472,6 +474,9 @@ pub fn owner_offline_device(
         return None;
     }
     let device = owner_device_id(index, summary)?;
+    if !index.state.devices.contains_key(&device) {
+        return Some(REMOVED_DEVICE.to_owned());
+    }
     (index.device(device).is == meh_link::api::devices::DeviceIs::Offline)
         .then(|| index.state.device_name(device))
 }
@@ -491,8 +496,9 @@ pub fn extract_offline_device_name(
 ) -> String {
     if let Some(summary) = summary
         && let Some(dev) = owner_device_id(index, summary)
+        && let Some(device) = index.state.devices.get(&dev)
     {
-        return index.state.device_name(dev);
+        return device.name.clone();
     }
     if let Some(name) = error_message.strip_suffix(" is offline")
         && !name.trim().is_empty()
@@ -1622,6 +1628,16 @@ mod tests {
         let entry = store.entry(gateway, artifact).unwrap();
         assert_eq!(entry.confirmed_rev, 2);
         assert_eq!(entry.pending[0].base_state_rev, 1);
+    }
+
+    #[test]
+    fn an_artifact_stays_offline_once_its_device_was_removed() {
+        let artifact = ArtifactSummary {
+            owner_device: Some(DeviceId::made_at(7)),
+            ..sample_summary(ArtifactId::made_at(10), 0, 1)
+        };
+        let offline = owner_offline_device(&Index::default(), &artifact, true);
+        assert_eq!(offline.as_deref(), Some(REMOVED_DEVICE));
     }
 
     #[test]

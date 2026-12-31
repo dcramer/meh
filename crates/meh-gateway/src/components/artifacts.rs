@@ -290,10 +290,12 @@ pub fn routes() -> Routes {
         .live::<InspectArtifact, _, _, _>(inspect_http)
 }
 
+const REMOVED_DEVICE: &str = "The device it was on";
+
 pub fn takes_artifacts(view: &View, device: DeviceId) -> Result<()> {
     let index = view.index();
     if !index.state.devices.contains_key(&device) {
-        return Err(RpcError::new(RpcErrorKind::Gone, "artifact owner device was removed").into());
+        return Err(GatewayError::Offline(REMOVED_DEVICE.into()));
     }
     let name = index.state.device_name(device);
     let is_supported = index

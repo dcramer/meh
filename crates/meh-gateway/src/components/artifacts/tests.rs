@@ -2731,3 +2731,13 @@ async fn an_agent_may_manage_an_artifact_only_if_it_still_may_once_its_turn_come
         None
     );
 }
+
+#[tokio::test]
+async fn an_artifact_whose_device_was_removed_is_offline_and_not_deleted() {
+    let bench = Bench::new();
+    let removed = meh_proto::id::DeviceId::made_at(99);
+    let refused = bench
+        .gateway
+        .with(|core| takes_artifacts(&core.view(), removed));
+    assert!(matches!(refused, Err(GatewayError::Offline(_))));
+}
