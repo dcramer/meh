@@ -2512,6 +2512,7 @@ mod tests {
                 drop(say);
             };
             soon(async { tokio::join!(finish, flush) }).await;
+            assert!(bench.engine.is_empty());
             for (seq, output) in [
                 (1, DurableOutput::Event(message)),
                 (2, DurableOutput::Ended { error }),
@@ -2530,9 +2531,6 @@ mod tests {
                     })
                 );
             }
-            assert!(!bench.engine.is_empty(), "kept until it's acknowledged");
-            bench.engine.ack("run", 2);
-            assert!(bench.engine.is_empty());
             assert!(matches!(
                 soon(pushed.recv()).await,
                 Some(RunnerPush::UsingPaths { .. })
