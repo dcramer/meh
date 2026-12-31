@@ -1182,6 +1182,16 @@ impl AppState {
         async { ended.await.unwrap_or(Ended::Refused) }
     }
 
+    pub fn reorder_thread(
+        &mut self,
+        thread: ThreadId,
+        before: Option<ThreadId>,
+        cx: &mut Context<Self>,
+    ) {
+        self.board.reorder_thread(thread, before);
+        cx.notify();
+    }
+
     pub fn read_notifications(
         &mut self,
         ids: Vec<String>,

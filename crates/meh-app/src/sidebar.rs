@@ -1,9 +1,11 @@
 mod pages;
+#[cfg(all(test, target_os = "linux"))]
+mod reorder_tests;
 pub(crate) mod sky;
 
 use crate::{
     app_state::Status,
-    icon_tiles,
+    icon_tiles, keys,
     overlays::{Kind, Line, Overlay, then},
     pane_resize::ResizeEdge,
     shell::{At, Shell},
@@ -16,7 +18,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     compose, extensions, formatting, questions,
-    sidebar::{self, Group, Marks, Page, Row, Section},
+    sidebar::{self, Direction, Group, Marks, Page, Row, Section},
     skills, spaces,
 };
 use meh_link::api::threads::{
@@ -37,6 +39,7 @@ const ROW_INSET: Pixels = px(8.);
 const FOCUS_BORDER: Pixels = px(1.);
 const TITLE: Pixels = px(20.);
 const MORE: Pixels = px(22.);
+const PAST_EDGE: Pixels = px(12.);
 const NEW_MENU: &str = "new-menu";
 
 pub(crate) fn icon_center() -> f32 {
@@ -77,6 +80,10 @@ fn compute_space_artifact_highlight(
         return SidebarArtifactHighlight::Split;
     }
     SidebarArtifactHighlight::None
+}
+
+fn row_id(thread: ThreadId) -> SharedString {
+    format!("thread-{thread}").into()
 }
 
 fn stays_full_screen_on_thread_artifact(
@@ -234,9 +241,6 @@ impl Shell {
         let mut list = div()
             .id("threads")
             .role(Role::Navigation)
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scrollbar()
             .px(ROW_INSET)
             .pb(px(12.));
         let pages = self.render_pages_of_extensions(window, cx);
@@ -272,7 +276,7 @@ impl Shell {
             .flex()
             .flex_col()
             .child(self.spots.record("threads".into()))
-            .child(list);
+            .child(ui::vertical_scroll("threads-area", &self.sidebar_scroll, list).flex_1());
         let top_actions = can_operate
             .then(|| self.render_new_action(new, can_create_a_space || automations_on, cx));
         let frame = frame
@@ -797,7 +801,7 @@ impl Shell {
             says => format!(", {says}"),
         };
         let is_for_you = row.state.is_for_you();
-        let id = SharedString::from(format!("thread-{key}"));
+        let id = row_id(thread);
         let own = id.clone();
         let is_live = !self.is_disconnected(cx);
         let has_menu = self.has_menu_of(thread);
@@ -991,6 +995,9 @@ impl Shell {
                 let at = shell.spots.menu(id.clone());
                 shell.show_thread_menu(thread, at, window, cx);
                 shell.menu_is_of(thread);
+            } else if let Some(direction) = keys::move_direction(pressed) {
+                cx.stop_propagation();
+                shell.move_row(thread, direction, cx);
             }
         }))
         .on_click(cx.listener(move |shell, _, window, cx| {
@@ -1255,6 +1262,52 @@ impl Shell {
         self.tell(PinThread { thread, pinned }, cx);
     }
 
+    pub(crate) fn move_lines(&self, thread: ThreadId, cx: &App) -> Vec<Line> {
+        let hub = self.hub.read(cx);
+        let lines = [
+            ("Move up", "arrow-up", Direction::Up),
+            ("Move down", "arrow-down", Direction::Down),
+        ];
+        let lines = lines.map(|(name, icon, direction)| {
+            let line = Line {
+                icon: Some(icon),
+                ..Line::new(name, move |shell, _, cx| {
+                    shell.move_row(thread, direction, cx)
+                })
+            };
+            let line = line.by_key(keys::menu_key_to_move(direction));
+            match hub.move_by_one(&self.showing, thread, direction) {
+                Some(_) => line,
+                None => line.disabled(),
+            }
+        });
+        let can_move = lines.iter().any(|line| !line.off);
+        lines.into_iter().filter(|_| can_move).collect()
+    }
+
+    fn move_row(&mut self, thread: ThreadId, direction: Direction, cx: &mut Context<Self>) {
+        let hub = self.hub.read(cx);
+        let Some(moved) = hub.move_by_one(&self.showing, thread, direction) else {
+            return;
+        };
+        self.scroll_to_neighbor(thread, direction, cx);
+        let hub = self.hub.clone();
+        hub.update(cx, |hub, cx| hub.reorder_thread(thread, moved.before, cx));
+    }
+
+    fn scroll_to_neighbor(&mut self, thread: ThreadId, direction: Direction, cx: &App) {
+        let sections = self.listed(cx);
+        let Some(neighbor) = sidebar::next(&sections, Some(thread), direction) else {
+            return;
+        };
+        let (row, list) = (self.spots.of(row_id(neighbor)), self.spots.of("threads"));
+        let above = (list.top() - row.top() + PAST_EDGE).max(px(0.));
+        let below = (row.bottom() - list.bottom() + PAST_EDGE).max(px(0.));
+        let mut offset = self.sidebar_scroll.offset();
+        offset.y += above - below;
+        self.sidebar_scroll.set_offset(offset);
+    }
+
     pub fn show_thread_menu(
         &mut self,
         thread: ThreadId,
@@ -1365,6 +1418,7 @@ impl Shell {
             })
             .by_key('p')
         }];
+        primary.extend(self.move_lines(thread, cx));
         if let Some(marks) = marks {
             primary.push(marks);
         }
