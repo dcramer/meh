@@ -283,7 +283,6 @@ async fn an_older_app_gets_only_default_pages_in_views_while_api_19_gets_all() {
                 knows_extensions: 18,
                 knows_spaces: false,
                 knows_artifacts: false,
-                knows_global_artifacts: false,
                 knows_automations: false,
                 knows_client_scopes: false,
             },
@@ -317,7 +316,6 @@ async fn an_older_app_gets_only_default_pages_in_views_while_api_19_gets_all() {
                 knows_extensions: 18,
                 knows_spaces: false,
                 knows_artifacts: false,
-                knows_global_artifacts: false,
                 knows_automations: false,
                 knows_client_scopes: false,
             },
@@ -542,13 +540,12 @@ async fn an_older_app_without_artifacts_capability_sees_none() {
         bench.gateway.clone(),
         bench.gateway.id(),
     );
-    let created = crate::components::artifacts::create_for_worker(
+    let created = crate::workflows::artifacts::create(
         &bench.gateway,
         bench.gateway.id(),
         &CreateArtifactRequest {
             thread,
             kind: ArtifactKind::Widget,
-            legacy_scope: None,
             name: "Board".into(),
             icon: None,
             files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>Hi</h1>".to_vec()))]),
@@ -905,13 +902,12 @@ async fn thread_owned_artifacts_remain_visible_to_older_apps_with_wire_scope_com
             bench.gateway.clone(),
             bench.gateway.id(),
         );
-    let created = crate::components::artifacts::create_for_worker(
+    let created = crate::workflows::artifacts::create(
         &bench.gateway,
         bench.gateway.id(),
         &CreateArtifactRequest {
             thread,
             kind: ArtifactKind::Widget,
-            legacy_scope: None,
             name: "Shared Board".into(),
             icon: None,
             files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>Hi</h1>".to_vec()))]),
@@ -930,7 +926,6 @@ async fn thread_owned_artifacts_remain_visible_to_older_apps_with_wire_scope_com
         caller(),
         GetIndex {
             knows_artifacts: true,
-            knows_global_artifacts: false,
             ..GetIndex::OURS
         },
     )
@@ -938,38 +933,12 @@ async fn thread_owned_artifacts_remain_visible_to_older_apps_with_wire_scope_com
     .unwrap();
     assert!(old_index.artifacts.contains_key(&id));
     let wire = serde_json::to_value(&old_index.artifacts[&id]).unwrap();
-    assert_eq!(wire["scope"]["kind"], "thread");
-    assert_eq!(wire["scope"]["id"], thread.to_string());
     assert_eq!(wire["owner"], thread.to_string());
 
     let new_index = get_index(bench.gateway.clone(), caller(), GetIndex::OURS)
         .await
         .unwrap();
     assert!(new_index.artifacts.contains_key(&id));
-
-    let worker = bench.gateway.id();
-    let index = bench.gateway.index();
-    let info = index.workers[&worker].clone();
-    assert!(info.artifacts.ids.contains(&id) && info.artifacts.summaries.contains_key(&id));
-    let is_hidden = |info: &WorkerInfo| {
-        let its = &info.artifacts;
-        its.is_supported && its.ids.is_empty() && its.summaries.is_empty()
-    };
-    assert!(is_hidden(&new_index.workers[&worker]));
-    let index = Box::new(index);
-    match as_asked(&bench.gateway, News::All { index }, FollowNews::OURS) {
-        News::All { index } => assert!(is_hidden(&index.workers[&worker])),
-        other => panic!("{other:?}"),
-    }
-    let info = Box::new(info);
-    match as_asked(
-        &bench.gateway,
-        News::Worker { worker, info },
-        FollowNews::OURS,
-    ) {
-        News::Worker { info, .. } => assert!(is_hidden(&info)),
-        other => panic!("{other:?}"),
-    }
 }
 
 #[tokio::test]

@@ -6,8 +6,8 @@ use crate::{
 };
 use meh_link::{
     api::{
-        Artifacts, Index, News, WorkerInfo,
-        artifacts::{ArtifactEvent, owner_target, root_of, space_for_owner},
+        Artifacts, Index, News,
+        artifacts::{ArtifactEvent, ArtifactReport, owner_target, root_of, space_for_owner},
     },
     placement,
     rpc::{RpcError, RpcErrorKind},
@@ -238,7 +238,7 @@ pub fn all(db: &Connection) -> Stored<Artifacts> {
     while let Some(row) = rows.next()? {
         let read = || -> Stored<(ArtifactId, ArtifactSummary)> {
             let artifact_id: ArtifactId = id(&text(row, 0)?)?;
-            let kind: ArtifactKind = parse(&format!("\"{}\"", text(row, 1)?))?;
+            let kind = ArtifactKind::from_name(&text(row, 1)?);
             let owner: ThreadId = id(&text(row, 2)?)?;
             let owner_device: DeviceId = id(&text(row, 3)?)?;
             let ownership_generation = row.get::<_, i64>(4)?.cast_unsigned();
@@ -315,7 +315,7 @@ pub fn load_summary_with_device(
         .map_err(StoreError::from)?
         .ok_or_else(|| gone(NOT_FOUND))?;
     let artifact_id: ArtifactId = id(&row.0)?;
-    let kind: ArtifactKind = parse(&format!("\"{}\"", row.1))?;
+    let kind = ArtifactKind::from_name(&row.1);
     let owner: ThreadId = id(&row.2)?;
     let owner_device: DeviceId = id(&row.3)?;
     let summary = ArtifactSummary {
@@ -411,37 +411,8 @@ pub fn load_diagnostics(
     Ok(items)
 }
 
-fn is_deletion_queued(db: &Connection, artifact: ArtifactId) -> Result<bool> {
-    let exists: bool = db
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM artifact_deletions WHERE artifact_id = ?1)",
-            [artifact.to_string()],
-            |row| row.get(0),
-        )
-        .map_err(StoreError::from)?;
-    Ok(exists)
-}
-
-fn is_stale_update(current: &ArtifactSummary, incoming: &ArtifactSummary) -> bool {
-    if incoming.ownership_generation < current.ownership_generation {
-        return true;
-    }
-    if incoming.ownership_generation > current.ownership_generation {
-        return false;
-    }
-    if incoming.latest_version < current.latest_version {
-        return true;
-    }
-    if incoming.latest_version > current.latest_version {
-        return false;
-    }
-    if incoming.state_rev < current.state_rev {
-        return true;
-    }
-    if incoming.state_rev > current.state_rev {
-        return false;
-    }
-    incoming.updated_at_ms < current.updated_at_ms
+fn is_owner_there(index: &Index, owner: ThreadId) -> bool {
+    index.threads.contains_key(&owner) || space_for_owner(index, owner).is_some()
 }
 
 pub fn with_indexed_owner(current: &ArtifactSummary, reported: ArtifactSummary) -> ArtifactSummary {
@@ -455,66 +426,124 @@ pub fn with_indexed_owner(current: &ArtifactSummary, reported: ArtifactSummary) 
     }
 }
 
-pub fn insert_new_index(
+fn with_owner_that_exists(
     step: &mut Step,
-    summary: &ArtifactSummary,
+    current: &ArtifactSummary,
+    reported: ArtifactSummary,
+) -> ArtifactSummary {
+    let (artifact, its_owner) = (reported.id, reported.owner);
+    let mut taken = with_indexed_owner(current, reported);
+    if !is_owner_there(step.index(), taken.owner) {
+        taken.owner = current.owner;
+    }
+    let is_outdated = taken.owner != its_owner;
+    step.change(move |state: &mut State| state.owner_is_outdated(artifact, is_outdated));
+    taken
+}
+
+pub fn list_created(
+    step: &mut Step,
+    summary: ArtifactSummary,
     owner_device: DeviceId,
-    created_by: Option<ThreadId>,
-    last_editor_thread: Option<ThreadId>,
 ) -> Result<Option<ArtifactSummary>> {
-    if is_deletion_queued(step.tx(), summary.id)? {
+    if !is_owner_there(step.index(), summary.owner) {
         return Ok(None);
     }
-    let owner_alive = step.index().threads.contains_key(&summary.owner)
-        || space_for_owner(step.index(), summary.owner)
-            .and_then(|sid| step.index().spaces.get(&sid))
-            .is_some_and(|s| !s.deleting);
-    if !owner_alive {
+    finish_deletion(step, summary.id)?;
+    write_index_row(step, summary, owner_device).map(Some)
+}
+
+pub fn take_report(
+    step: &mut Step,
+    worker: DeviceId,
+    report: ArtifactReport,
+) -> Result<Option<ArtifactSummary>> {
+    let ArtifactReport { summary, state } = report;
+    let artifact = summary.id;
+    let Ok((current, owner_device)) = load_summary_with_device(step.tx(), artifact) else {
         return Ok(None);
-    }
-    let summary = match load_summary_with_device(step.tx(), summary.id) {
-        Ok((current, existing_device))
-            if existing_device != owner_device || is_stale_update(&current, summary) =>
-        {
-            return Ok(Some(current));
-        }
-        Ok((current, _)) => with_indexed_owner(&current, summary.clone()),
-        Err(_) => summary.clone(),
     };
-    let saved = write_index_row(step, summary, owner_device, created_by, last_editor_thread)?;
+    if owner_device != worker {
+        return Ok(None);
+    }
+    if summary.updated_at_ms < current.updated_at_ms {
+        return Ok(Some(with_indexed_owner(&current, summary)));
+    }
+    let taken = with_owner_that_exists(step, &current, summary);
+    let saved = write_index_row(step, taken, worker)?;
+    let has_new_state = (saved.state_rev, saved.state_schema_version)
+        != (current.state_rev, current.state_schema_version);
+    let besides_state = ArtifactSummary {
+        state_rev: saved.state_rev,
+        state_schema_version: saved.state_schema_version,
+        updated_at_ms: saved.updated_at_ms,
+        ..current
+    };
+    let mut events = vec![];
+    if besides_state != saved {
+        events.push(ArtifactEvent::VersionUpdated {
+            summary: saved.clone(),
+        });
+    }
+    let at_ms = saved.updated_at_ms;
+    match (has_new_state, state) {
+        (true, None) => {
+            step.change(move |st: &mut State| st.publish_resnapshot(artifact));
+            return Ok(Some(saved));
+        }
+        (true, Some(state)) => events.push(ArtifactEvent::StateUpdated {
+            state_rev: saved.state_rev,
+            state_schema_version: saved.state_schema_version,
+            state,
+        }),
+        (false, _) => {}
+    }
+    if !events.is_empty() {
+        step.change(move |st: &mut State| st.publish_reported(artifact, at_ms, events));
+    }
     Ok(Some(saved))
 }
 
-pub fn update_existing_index(
+pub fn take_all_reported(
     step: &mut Step,
-    summary: &ArtifactSummary,
-    owner_device: DeviceId,
-    last_editor_thread: Option<ThreadId>,
-) -> Result<Option<ArtifactSummary>> {
-    if is_deletion_queued(step.tx(), summary.id)? {
-        return Ok(None);
+    worker: DeviceId,
+    reported: Vec<ArtifactSummary>,
+) -> Result<()> {
+    for summary in reported {
+        let Ok((current, owner_device)) = load_summary_with_device(step.tx(), summary.id) else {
+            continue;
+        };
+        if owner_device == worker || took_the_place_of(step, worker, owner_device)? {
+            take_as_reported(step, worker, &current, summary)?;
+        } else {
+            step.change(move |state: &mut State| {
+                state.listed_elsewhere.insert((worker, summary.id), summary);
+            });
+        }
     }
-    let Ok((current, existing_device)) = load_summary_with_device(step.tx(), summary.id) else {
-        return Ok(None);
-    };
-    if existing_device != owner_device || is_stale_update(&current, summary) {
-        return Ok(None);
+    Ok(())
+}
+
+fn take_as_reported(
+    step: &mut Step,
+    worker: DeviceId,
+    current: &ArtifactSummary,
+    summary: ArtifactSummary,
+) -> Result<()> {
+    let artifact = summary.id;
+    let taken = with_owner_that_exists(step, current, summary);
+    let saved = write_index_row(step, taken, worker)?;
+    if saved != *current {
+        step.change(move |state: &mut State| state.publish_resnapshot(artifact));
     }
-    let summary = with_indexed_owner(&current, summary.clone());
-    let saved = write_index_row(step, summary, owner_device, None, last_editor_thread)?;
-    Ok(Some(saved))
+    Ok(())
 }
 
 fn write_index_row(
     step: &mut Step,
     summary: ArtifactSummary,
     owner_device: DeviceId,
-    created_by: Option<ThreadId>,
-    last_editor_thread: Option<ThreadId>,
 ) -> Result<ArtifactSummary> {
-    let kind_str = match summary.kind {
-        ArtifactKind::Widget => "widget",
-    };
     let has_errors = has_diagnostics_for_version(step.tx(), summary.id, summary.latest_version)?;
     let normalized = ArtifactSummary {
         owner_device: Some(owner_device),
@@ -525,10 +554,11 @@ fn write_index_row(
         .execute(
             "INSERT INTO artifacts (
                  id, kind, owner_thread_id, owner_device_id, ownership_generation, name, icon,
-                 latest_version, state_schema_version, state_rev, created_by,
-                 created_at_ms, updated_at_ms, archived_at_ms, sandbox_tainted, last_editor_thread
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+                 latest_version, state_schema_version, state_rev,
+                 created_at_ms, updated_at_ms, archived_at_ms, sandbox_tainted
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
              ON CONFLICT (id) DO UPDATE SET
+                 kind = excluded.kind,
                  owner_thread_id = excluded.owner_thread_id,
                  owner_device_id = excluded.owner_device_id,
                  ownership_generation = excluded.ownership_generation,
@@ -539,11 +569,10 @@ fn write_index_row(
                  state_rev = excluded.state_rev,
                  updated_at_ms = excluded.updated_at_ms,
                  archived_at_ms = excluded.archived_at_ms,
-                 sandbox_tainted = MAX(artifacts.sandbox_tainted, excluded.sandbox_tainted),
-                 last_editor_thread = COALESCE(excluded.last_editor_thread, artifacts.last_editor_thread)",
+                 sandbox_tainted = MAX(artifacts.sandbox_tainted, excluded.sandbox_tainted)",
             params![
                 normalized.id.to_string(),
-                kind_str,
+                normalized.kind.as_str(),
                 normalized.owner.to_string(),
                 owner_device.to_string(),
                 normalized.ownership_generation.cast_signed(),
@@ -552,17 +581,17 @@ fn write_index_row(
                 normalized.latest_version.cast_signed(),
                 i64::from(normalized.state_schema_version),
                 normalized.state_rev.cast_signed(),
-                created_by.map(|t| t.to_string()),
                 normalized.created_at_ms.cast_signed(),
                 normalized.updated_at_ms.cast_signed(),
                 normalized.archived_at_ms.map(u64::cast_signed),
                 i64::from(normalized.is_sandboxed),
-                last_editor_thread.map(|t| t.to_string()),
             ],
         )
         .map_err(StoreError::from)?;
     let saved = load_summary(step.tx(), normalized.id)?;
-    publish_summary(step, &saved);
+    if step.index().artifacts.get(&saved.id) != Some(&saved) {
+        publish_summary(step, &saved);
+    }
     Ok(saved)
 }
 
@@ -676,6 +705,10 @@ pub fn forget_devices(step: &mut Step, gone: &[DeviceId]) -> Result<()> {
             let _ = delete(step, aid)?;
         }
         forget_deletions(step, *device)?;
+        let device = *device;
+        step.change(move |state: &mut State| {
+            state.listed_elsewhere.retain(|(its, _), _| *its != device);
+        });
     }
     Ok(())
 }
@@ -687,105 +720,21 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
             params![old.to_string(), new.to_string()],
         )
         .map_err(StoreError::from)?;
-
-    let new_has = step
-        .index()
-        .workers
-        .get(&new)
-        .filter(|info| info.artifacts.is_supported)
-        .map(|info| info.artifacts.ids.clone())
-        .unwrap_or_default();
-
-    let mut query = step
-        .tx()
-        .prepare("SELECT id, owner_device_id FROM artifacts WHERE owner_device_id = ?1")
-        .map_err(StoreError::from)?;
-    let ids: Vec<ArtifactId> = query
-        .query_map([old.to_string()], |row| row.get::<_, String>(0))
-        .map_err(StoreError::from)?
-        .filter_map(|r| r.ok().and_then(|s| s.parse().ok()))
-        .collect();
-    drop(query);
-
-    for artifact in ids {
-        if !new_has.contains(&artifact) {
-            continue;
-        }
-        step.tx()
-            .execute(
-                "UPDATE artifacts SET owner_device_id = ?2 WHERE id = ?1",
-                params![artifact.to_string(), new.to_string()],
-            )
-            .map_err(StoreError::from)?;
-        let updated = load_summary(step.tx(), artifact)?;
-        publish_summary(step, &updated);
-        step.change(move |st: &mut State| {
-            st.publish_resnapshot(artifact);
-        });
-    }
-    Ok(())
-}
-
-pub fn heard(step: &mut Step, worker: DeviceId, info: &WorkerInfo) -> Result<()> {
-    if !info.artifacts.is_supported || info.is_getting_ready {
-        return Ok(());
-    }
-    if info.artifacts.ids.is_empty() && info.artifacts.summaries.is_empty() {
-        return Ok(());
-    }
-    let mut query = step
-        .tx()
-        .prepare("SELECT id, owner_device_id FROM artifacts")
-        .map_err(StoreError::from)?;
-    let rows: Vec<(ArtifactId, DeviceId)> = query
-        .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .map_err(StoreError::from)?
-        .filter_map(|r| {
-            let (aid, dev) = r.ok()?;
-            Some((aid.parse().ok()?, dev.parse().ok()?))
-        })
-        .collect();
-    drop(query);
-
-    for (artifact, current_owner) in rows {
-        let mut effective_owner = current_owner;
-        if current_owner != worker
-            && info.artifacts.ids.contains(&artifact)
-            && took_the_place_of(step, worker, current_owner)?
+    let elsewhere = &step.mine::<State>().listed_elsewhere;
+    let its = elsewhere.iter().filter(|((device, _), _)| *device == new);
+    let its: Vec<ArtifactSummary> = its.map(|(_, summary)| summary.clone()).collect();
+    for summary in its {
+        if let Ok((current, owner_device)) = load_summary_with_device(step.tx(), summary.id)
+            && owner_device == old
         {
-            step.tx()
-                .execute(
-                    "UPDATE artifacts SET owner_device_id = ?2 WHERE id = ?1",
-                    params![artifact.to_string(), worker.to_string()],
-                )
-                .map_err(StoreError::from)?;
-            let updated = load_summary(step.tx(), artifact)?;
-            publish_summary(step, &updated);
-            step.change(move |st: &mut State| {
-                st.publish_resnapshot(artifact);
-            });
-            effective_owner = worker;
-        }
-        if effective_owner == worker
-            && let Some(reported) = info.artifacts.summaries.get(&artifact)
-            && let Ok((existing, _)) = load_summary_with_device(step.tx(), artifact)
-        {
-            let advanced = reported.ownership_generation > existing.ownership_generation
-                || (reported.ownership_generation == existing.ownership_generation
-                    && (reported.latest_version > existing.latest_version
-                        || (reported.latest_version == existing.latest_version
-                            && (reported.state_rev > existing.state_rev
-                                || (reported.state_rev == existing.state_rev
-                                    && reported.updated_at_ms > existing.updated_at_ms)))));
-            if advanced && update_existing_index(step, reported, worker, None)?.is_some() {
-                step.change(move |st: &mut State| {
-                    st.publish_resnapshot(artifact);
-                });
-            }
+            take_as_reported(step, new, &current, summary)?;
         }
     }
+    step.change(move |state: &mut State| {
+        state
+            .listed_elsewhere
+            .retain(|(device, _), _| *device != new);
+    });
     Ok(())
 }
 
@@ -965,24 +914,6 @@ pub fn load_affected_in_tx(
     Ok(out)
 }
 
-pub fn owners_to_correct(index: &Index, device: DeviceId) -> Vec<(ArtifactId, ThreadId, u64)> {
-    let Some(info) = index.workers.get(&device) else {
-        return Vec::new();
-    };
-    let reported = info.artifacts.summaries.iter();
-    reported
-        .filter_map(|(artifact, reported)| {
-            let indexed = index.artifacts.get(artifact)?;
-            let generation = indexed.ownership_generation;
-            let is_outdated = indexed.owner_device == Some(device)
-                && reported.ownership_generation == generation
-                && reported.owner != indexed.owner
-                && owner_device_for_thread(index, indexed.owner) == Some(device);
-            is_outdated.then_some((*artifact, indexed.owner, generation))
-        })
-        .collect()
-}
-
 pub fn rehome_for_thread(
     step: &mut Step,
     from_thread: ThreadId,
@@ -1002,7 +933,6 @@ pub fn rehome_for_thread(
         .filter_map(|res| res.ok().and_then(|s| s.parse().ok()))
         .collect();
     drop(query);
-    let now = step.now_ms();
     let target_sandboxed = step
         .index()
         .threads
@@ -1015,26 +945,23 @@ pub fn rehome_for_thread(
             .execute(
                 "UPDATE artifacts
                  SET owner_thread_id = ?2,
-                     sandbox_tainted = sandbox_tainted | ?3,
-                     updated_at_ms = ?4
+                     sandbox_tainted = sandbox_tainted | ?3
                  WHERE id = ?1",
                 params![
                     aid.to_string(),
                     to_root.to_string(),
                     i64::from(target_sandboxed),
-                    now.cast_signed(),
                 ],
             )
             .map_err(StoreError::from)?;
         let updated = ArtifactSummary {
             owner: to_root,
             is_sandboxed: summary.is_sandboxed || target_sandboxed,
-            updated_at_ms: now,
             ..summary
         };
         publish_summary(step, &updated);
         step.change(move |state: &mut State| {
-            state.invalidate_inspect(aid, "artifact moved");
+            state.owner_is_outdated(aid, true);
             state.publish_local_event(
                 aid,
                 ArtifactEvent::VersionUpdated {

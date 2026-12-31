@@ -14,7 +14,7 @@ use meh_link::{
     rpc::RpcError,
 };
 use meh_proto::{
-    artifact::{ArtifactSummary, LegacyArtifactScope},
+    artifact::ArtifactSummary,
     id::{ArtifactId, DeviceId, SpaceId, ThreadId},
     thread::ThreadTarget,
 };
@@ -37,8 +37,6 @@ const NOT_ITS_FOLDER: &str = "only the thread that owns the artifact can use fro
 const ARTIFACT_NOT_FOUND: &str = "artifact not found";
 const SANDBOXED_UNTAINTED_ARTIFACT: &str =
     "a sandboxed thread cannot access or modify an untainted artifact";
-const LEGACY_SCOPE_REMOVED: &str =
-    "project and global artifact scopes have been removed; artifacts are owned by threads";
 const MOVE_HUMAN_ONLY: &str = "moving artifacts between threads is only available from the app";
 const UNATTENDED_NO_FANOUT: &str =
     "an unattended automation run cannot start, send to, or adopt other threads";
@@ -375,27 +373,6 @@ impl Rights<'_> {
     fn may_create_artifact(&self, request: &CreateArtifactRequest) -> Result<()> {
         self.may_speak_for_artifact_thread(request.thread)?;
         let owner = root_of(self.index, request.thread);
-        if let Some(legacy) = request.legacy_scope {
-            match legacy {
-                LegacyArtifactScope::Project(_) | LegacyArtifactScope::Global => {
-                    return Err(GatewayError::Worker(LEGACY_SCOPE_REMOVED.into()));
-                }
-                LegacyArtifactScope::Space(space) => {
-                    let matches_space = self
-                        .index
-                        .spaces
-                        .get(&space)
-                        .is_some_and(|s| !s.deleting && s.thread_id == owner);
-                    only_if(matches_space, ARTIFACT_OUT_OF_SCOPE)?;
-                }
-                LegacyArtifactScope::Thread(target_thread) => {
-                    only_if(
-                        same_artifact_family(self.index, target_thread, request.thread),
-                        ARTIFACT_OUT_OF_SCOPE,
-                    )?;
-                }
-            }
-        }
         self.may_access_owner_thread(request.thread, owner)
     }
 
@@ -422,12 +399,6 @@ impl Rights<'_> {
         request: &WorkerListArtifactsRequest,
     ) -> Result<BTreeSet<ArtifactId>> {
         self.may_speak_for_artifact_thread(request.thread)?;
-        if matches!(
-            request.legacy_scope,
-            Some(LegacyArtifactScope::Project(_) | LegacyArtifactScope::Global)
-        ) {
-            return Ok(BTreeSet::new());
-        }
         Ok(self.accessible_artifact_ids(request.thread))
     }
 
@@ -435,9 +406,6 @@ impl Rights<'_> {
         self.may_access_existing_artifact(request.thread, request.artifact)?;
         match request.action {
             ManageArtifactAction::Move { .. } => Err(GatewayError::Worker(MOVE_HUMAN_ONLY.into())),
-            ManageArtifactAction::LegacyPromote { .. } => {
-                Err(GatewayError::Worker(LEGACY_SCOPE_REMOVED.into()))
-            }
             _ => Ok(()),
         }
     }

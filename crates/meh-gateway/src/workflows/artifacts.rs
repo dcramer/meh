@@ -1,27 +1,30 @@
 pub mod snapshot;
 
 use crate::{
-    Core, Gateway, GatewayError, Keep, Result, View, While,
+    Core, Gateway, GatewayError, Keep, Result, Step, View, While,
     base::work::{Did, Next},
     components::{artifacts, threads},
     now_ms,
     shared::{
         access::{Caller, RequestedBy},
-        api::{Reached, Routes},
+        api::{Routes, asks},
     },
     workflows::threads::sending,
 };
 use meh_link::{
     api::{
+        Index,
         artifacts::{
-            ArtifactEvent, DeleteArtifact, ReportArtifactDiagnostic, SendArtifactMessage,
-            WorkerArtifactChange, WorkerArtifactEvent,
+            ArtifactLocation, CreateArtifactReply, CreateArtifactRequest, DeleteArtifact,
+            ReportArtifactDiagnostic, SendArtifactMessage, root_of, space_for_owner,
         },
         background_jobs::JobKind,
         gateway_rpc,
-        worker_commands::DeleteArtifact as WorkerDeleteArtifactCmd,
+        worker_commands::{
+            CreateArtifact as WorkerCreateArtifactCmd, DeleteArtifact as WorkerDeleteArtifactCmd,
+        },
     },
-    rpc::RpcError,
+    rpc::{RpcError, RpcErrorKind},
 };
 use meh_proto::{
     artifact::{ArtifactMessageOrigin, MAX_ARTIFACT_MESSAGE_BYTES},
@@ -61,152 +64,155 @@ pub fn reconcile_device(view: &mut View, owner: DeviceId) {
     threads::schedule_device_job_after_hello(view, JobKind::ArtifactDeletions, owner, reconcile);
 }
 
-fn is_deleted(core: &mut Core, owner: DeviceId, artifact: ArtifactId) -> Result<()> {
-    core.save(
-        While::ItMoves,
-        Keep::ForSure,
-        |step| match artifacts::deletions_on(step.tx(), owner)?.contains(&artifact) {
-            true => artifacts::finish_deletion(step, artifact),
-            false => Ok(()),
-        },
-    )
+async fn delete_there(gateway: &Gateway, owner: DeviceId, artifact: ArtifactId) -> Result<()> {
+    let lock = gateway.with(|core| {
+        core.view()
+            .mine_mut::<artifacts::State>()
+            .artifact_lock(artifact)
+    });
+    let _alone = lock.lock().await;
+    let due = gateway.with(|core| core.view().read(|db| artifacts::deletions_on(db, owner)))?;
+    if !due.contains(&artifact) {
+        return Ok(());
+    }
+    let command = WorkerDeleteArtifactCmd { artifact };
+    asks(gateway, RequestedBy(None), owner, command, DELETES_WITHIN).await?;
+    gateway.with(|core| {
+        core.save(While::ItMoves, Keep::ForSure, |step| {
+            artifacts::finish_deletion(step, artifact)
+        })
+    })
 }
 
 async fn reconcile(gateway: Gateway, owner: DeviceId) -> Did {
+    let takes = |core: &mut Core| artifacts::takes_artifacts(&core.view(), owner).is_ok();
     let due = gateway.with(|core| core.view().read(|db| artifacts::deletions_on(db, owner)))?;
     let mut last_error = None;
     for artifact in due {
-        let lock = gateway.with(|core| {
-            core.view()
-                .mine_mut::<artifacts::State>()
-                .artifact_lock(artifact)
-        });
-        let _alone = lock.lock().await;
-        let is_due =
-            gateway.with(|core| core.view().read(|db| artifacts::deletions_on(db, owner)))?;
-        if !is_due.contains(&artifact) {
-            continue;
-        }
-        let supported = gateway.with(|core| {
-            core.view()
-                .index()
-                .workers
-                .get(&owner)
-                .is_some_and(|w| w.artifacts.is_supported)
-        });
-        if !supported {
+        if !gateway.with(takes) {
             return Ok(Next::Never);
         }
-        let command = WorkerDeleteArtifactCmd { artifact }.into();
-        let what = gateway_rpc::Worker { command }.into();
-        match gateway.reaches(None, owner, what, DELETES_WITHIN).await {
-            Reached::Not | Reached::Lost => return Ok(Next::Never),
-            Reached::Answered(Ok(_)) => gateway.with(|core| is_deleted(core, owner, artifact))?,
-            Reached::Answered(Err(error)) => last_error = Some(error),
-        }
+        let deleted = delete_there(&gateway, owner, artifact).await;
+        last_error = deleted.err().or(last_error);
     }
-    let outdated = gateway.with(|core| artifacts::owners_to_correct(core.view().index(), owner));
+    let outdated = gateway.with(|core| artifacts::owners_to_correct(&mut core.view(), owner));
     for (artifact, thread, generation) in outdated {
-        if !gateway.with(|core| core.view().has_said_hello(owner)) {
+        if !gateway.with(takes) {
             return Ok(Next::Never);
         }
         let by = RequestedBy(None);
         let moved = artifacts::move_with_archived(&gateway, by, artifact, thread, generation);
         last_error = moved.await.err().or(last_error);
     }
+    if !gateway.with(takes) {
+        return Ok(Next::Never);
+    }
     last_error.map_or(Ok(Next::Never), |error: GatewayError| Err(error.into()))
 }
 
-pub fn handle_worker_event(
+pub fn take_reports(
     core: &mut Core,
     worker: DeviceId,
-    event: WorkerArtifactEvent,
+    take: impl FnOnce(&mut Step) -> Result<()>,
 ) -> Result<()> {
-    let artifact = event.artifact;
-    core.save(While::ItMoves, Keep::ForSure, |step| {
-        let Ok((current, owner_device)) = artifacts::load_summary_with_device(step.tx(), artifact)
-        else {
-            return Ok(());
+    core.save(While::ItMoves, Keep::ForSure, take)?;
+    let mut view = core.view();
+    if !artifacts::owners_to_correct(&mut view, worker).is_empty() {
+        reconcile_device(&mut view, worker);
+    }
+    Ok(())
+}
+
+pub async fn create(
+    gateway: &Gateway,
+    caller_worker: DeviceId,
+    req: &CreateArtifactRequest,
+    authorize: impl Fn(&Index) -> Result<()>,
+) -> Result<CreateArtifactReply> {
+    let _by = gateway.admits_worker(caller_worker)?;
+    let artifact = ArtifactId::made_at(now_ms());
+    let lock = gateway.with(|core| {
+        core.view()
+            .mine_mut::<artifacts::State>()
+            .artifact_lock(artifact)
+    });
+    let alone = lock.lock().await;
+    let (owner_device, location, is_sandboxed) = gateway.with(|core| -> Result<_> {
+        let view = core.view();
+        let index = view.index();
+        authorize(index)?;
+        let owner = root_of(index, req.thread);
+        let space = space_for_owner(index, owner);
+        let owner_device = artifacts::owner_device_for_thread(index, owner).ok_or_else(|| {
+            GatewayError::from(RpcError::from("artifact owner thread does not exist"))
+        })?;
+        artifacts::takes_artifacts(&view, owner_device)?;
+        let is_sandboxed = index
+            .threads
+            .get(&req.thread)
+            .is_some_and(|t| t.summary.is_sandboxed)
+            || index
+                .threads
+                .get(&owner)
+                .is_some_and(|t| t.summary.is_sandboxed);
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            artifacts::queue_deletion(step, artifact, owner_device)
+        })?;
+        Ok((
+            owner_device,
+            ArtifactLocation { owner, space },
+            is_sandboxed,
+        ))
+    })?;
+
+    let order = || {
+        let create = WorkerCreateArtifactCmd {
+            artifact,
+            location,
+            is_sandboxed,
+            request: Box::new(req.clone()),
         };
-        if owner_device != worker || event.ownership_generation < current.ownership_generation {
-            return Ok(());
+        asks(
+            gateway,
+            caller_worker,
+            owner_device,
+            create,
+            artifacts::ANSWERS_WITHIN,
+        )
+    };
+    let created = async {
+        let mut created = order().await?;
+        let found = created.summary.id;
+        let is_listed = gateway.with(|core| core.view().index().artifacts.contains_key(&found));
+        if found != artifact && !is_listed {
+            gateway.with(|core| {
+                core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                    artifacts::queue_deletion(step, found, owner_device)
+                })
+            })?;
+            delete_there(gateway, owner_device, found).await?;
+            created = order().await?;
         }
-        match event.change {
-            WorkerArtifactChange::Deleted => {
-                let _ = artifacts::delete(step, artifact);
-                let _ = artifacts::finish_deletion(step, artifact);
-            }
-            WorkerArtifactChange::Created { summary }
-            | WorkerArtifactChange::MetadataUpdated { summary } => {
-                let Some(saved) = artifacts::update_existing_index(step, &summary, worker, None)?
-                else {
-                    return Ok(());
-                };
-                let own_gen = saved.ownership_generation;
-                step.change(move |st: &mut artifacts::State| {
-                    st.publish_sequenced(
-                        artifact,
-                        worker,
-                        own_gen,
-                        event.worker_generation,
-                        event.seq,
-                        vec![ArtifactEvent::VersionUpdated { summary: saved }],
-                    );
-                });
-            }
-            WorkerArtifactChange::VersionUpdated { summary, state } => {
-                let Some(saved) = artifacts::update_existing_index(step, &summary, worker, None)?
-                else {
-                    return Ok(());
-                };
-                let own_gen = saved.ownership_generation;
-                let mut out = vec![ArtifactEvent::VersionUpdated {
-                    summary: saved.clone(),
-                }];
-                if let Some(state_val) = state {
-                    out.push(ArtifactEvent::StateUpdated {
-                        state_rev: saved.state_rev,
-                        state_schema_version: saved.state_schema_version,
-                        state: state_val,
-                    });
+        let saved = gateway.with(|core| {
+            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                match created.summary.id == artifact {
+                    true => artifacts::list_created(step, created.summary.clone(), owner_device),
+                    false => artifacts::load_summary(step.tx(), created.summary.id).map(Some),
                 }
-                step.change(move |st: &mut artifacts::State| {
-                    st.publish_sequenced(
-                        artifact,
-                        worker,
-                        own_gen,
-                        event.worker_generation,
-                        event.seq,
-                        out,
-                    );
-                });
-            }
-            WorkerArtifactChange::StateUpdated { summary, state } => {
-                let Some(saved) = artifacts::update_existing_index(step, &summary, worker, None)?
-                else {
-                    return Ok(());
-                };
-                let own_gen = saved.ownership_generation;
-                let state_rev = saved.state_rev;
-                let state_schema_version = saved.state_schema_version;
-                step.change(move |st: &mut artifacts::State| {
-                    st.publish_sequenced(
-                        artifact,
-                        worker,
-                        own_gen,
-                        event.worker_generation,
-                        event.seq,
-                        vec![ArtifactEvent::StateUpdated {
-                            state_rev,
-                            state_schema_version,
-                            state,
-                        }],
-                    );
-                });
-            }
-        }
-        Ok(())
-    })
+            })
+        })?;
+        let summary = saved.ok_or_else(|| -> GatewayError {
+            RpcError::new(RpcErrorKind::Gone, "artifact owner thread was deleted").into()
+        })?;
+        Ok(CreateArtifactReply { summary, ..created })
+    }
+    .await;
+    drop(alone);
+    let is_new = matches!(&created, Ok(its) if its.summary.id == artifact);
+    if !is_new {
+        gateway.with(|core| reconcile_device(&mut core.view(), owner_device));
+    }
+    created
 }
 
 async fn report_diagnostic_http(

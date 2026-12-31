@@ -41,7 +41,8 @@ stays on the device. Everything in its database is one of these, for threads, Sp
 - **Never contents:** conversations, command output, a thread's files, an artifact's files and state. The gateway passes them on.
   Only what waits for a device is held, such as a message with its pictures, and `MEMORY.md` of a Space, as last seen.
 - **Each fact has one that decides it.** To rename or archive a thread, the gateway asks its device, and the list changes when the
-  device reports it. If the device is off, the change is something that isn't done yet, shown over the copy.
+  device reports it. If the device is off, the change is something that isn't done yet, shown over the copy. So is an artifact's
+  new owner once its thread is deleted: the gateway decides it, and asks the device to follow.
 - **The gateway writes down what it wants before it asks for it,** so a restart can finish it or clean up.
 - **Something new works as threads do.** If it can't, say why here.
 

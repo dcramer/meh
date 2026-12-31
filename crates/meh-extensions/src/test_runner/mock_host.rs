@@ -101,7 +101,6 @@ pub struct MockArtifact {
     pub version: Option<u64>,
     pub state_rev: Option<u64>,
     pub updated_at_ms: Option<u64>,
-    pub scope: Option<String>,
     pub archived: bool,
     pub is_sandboxed: bool,
     pub hosts: Option<Vec<String>>,
@@ -123,7 +122,6 @@ impl MockArtifact {
             version: self.version.unwrap_or(1),
             state_rev: self.state_rev.unwrap_or(0),
             updated_at_ms: self.updated_at_ms.unwrap_or(1000),
-            scope: self.scope.clone().unwrap_or_else(|| "global".to_owned()),
             archived: self.archived,
             is_sandboxed: self.is_sandboxed,
             hosts: self

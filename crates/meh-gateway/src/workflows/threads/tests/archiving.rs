@@ -880,7 +880,9 @@ async fn an_expired_thread_stays_so_whatever_an_older_copy_says() {
 
 #[tokio::test]
 async fn delete_thread_with_artifacts_moves_family_and_refuses_plain_or_stale_delete() {
-    use crate::components::artifacts::{create_for_worker, manage_for_worker};
+    use crate::{
+        components::artifacts::manage_for_worker, workflows::artifacts::create as create_artifact,
+    };
     use meh_link::{
         api::{
             artifacts::{
@@ -908,13 +910,12 @@ async fn delete_thread_with_artifacts_moves_family_and_refuses_plain_or_stale_de
     );
     home.near.link = art_worker.link;
 
-    let parent_art = create_for_worker(
+    let parent_art = create_artifact(
         &home.gateway,
         home.near.id,
         &CreateArtifactRequest {
             thread: top,
             kind: ArtifactKind::Widget,
-            legacy_scope: None,
             name: "Parent Art".into(),
             icon: None,
             files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>x</h1>".to_vec()))]),
@@ -927,13 +928,12 @@ async fn delete_thread_with_artifacts_moves_family_and_refuses_plain_or_stale_de
     .unwrap()
     .summary
     .id;
-    let child_art = create_for_worker(
+    let child_art = create_artifact(
         &home.gateway,
         home.near.id,
         &CreateArtifactRequest {
             thread: child(),
             kind: ArtifactKind::Widget,
-            legacy_scope: None,
             name: "Child Archived Art".into(),
             icon: None,
             files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>x</h1>".to_vec()))]),
@@ -1087,7 +1087,7 @@ async fn ordinary_bulk_delete_still_deletes_eligible_child_when_parent_blocked()
 
 #[tokio::test]
 async fn adopt_keeps_owner_detach_keeps_owner_and_non_root_delete_rehomes_to_root() {
-    use crate::components::artifacts::create_for_worker;
+    use crate::workflows::artifacts::create as create_artifact;
     use meh_link::{
         api::artifacts::{CreateArtifactRequest, same_artifact_family},
         pairing::Bytes,
@@ -1106,13 +1106,12 @@ async fn adopt_keeps_owner_detach_keeps_owner_and_non_root_delete_rehomes_to_roo
     );
     home.near.link = art_worker.link;
 
-    let art = create_for_worker(
+    let art = create_artifact(
         &home.gateway,
         home.near.id,
         &CreateArtifactRequest {
             thread: thread_a,
             kind: ArtifactKind::Widget,
-            legacy_scope: None,
             name: "Adopted Board".into(),
             icon: None,
             files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>A</h1>".to_vec()))]),
@@ -1147,7 +1146,10 @@ async fn adopt_keeps_owner_detach_keeps_owner_and_non_root_delete_rehomes_to_roo
 
 #[tokio::test]
 async fn an_artifact_stays_with_the_thread_above_once_its_adopted_owner_is_deleted() {
-    use crate::components::artifacts::{create_for_worker, edit_for_worker, read_for_worker};
+    use crate::{
+        components::artifacts::{edit_for_worker, read_for_worker},
+        workflows::artifacts::create as create_artifact,
+    };
     use meh_link::{
         api::{
             artifacts::{CreateArtifactRequest, EditArtifactRequest, WorkerReadArtifactRequest},
@@ -1174,14 +1176,13 @@ async fn an_artifact_stays_with_the_thread_above_once_its_adopted_owner_is_delet
     let create = CreateArtifactRequest {
         thread: child(),
         kind: ArtifactKind::Widget,
-        legacy_scope: None,
         name: "Board".into(),
         icon: None,
         files: files("<h1>v1</h1>"),
         initial_state: None,
         idempotency_key: None,
     };
-    let created = create_for_worker(&home.gateway, near, &create, |_| Ok(())).await;
+    let created = create_artifact(&home.gateway, near, &create, |_| Ok(())).await;
     let artifact = created.unwrap().summary.id;
     assert_eq!(home.gateway.index().artifacts[&artifact].owner, child());
 
@@ -1229,7 +1230,7 @@ async fn an_artifact_stays_with_the_thread_above_once_its_adopted_owner_is_delet
     home.near.link = art_worker.link;
     home.works();
     let on_device = meh_testing::until(
-        async || art_worker.info().artifacts.summaries[&artifact].clone(),
+        async || art_worker.summaries()[0].clone(),
         |its| its.owner == top,
     )
     .await;

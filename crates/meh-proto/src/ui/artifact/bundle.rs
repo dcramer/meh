@@ -48,54 +48,20 @@ pub fn bundle_csp(origin: &str, token: &str) -> String {
 pub fn sample_check_fixtures(
     artifact_id: &str,
     artifact_name: &str,
-    scope_kind: &str,
-    scope_id: &str,
+    owner: ThreadId,
     version: u64,
 ) -> Value {
     let now_ms: u64 = 1_767_000_000_000;
     let device_id = DeviceId::made_at(1);
     let profile_id = ProfileId::made_at(2);
-    let default_project = ProjectId::made_at(3);
-    let default_space = SpaceId::made_at(4);
-    let default_thread = ThreadId::made_at(5);
+    let project_id = ProjectId::made_at(3);
+    let space_id = SpaceId::made_at(4);
     let second_thread = ThreadId::made_at(6);
     let automation_id = AutomationId::made_at(7);
     let parsed_artifact_id = artifact_id
         .parse::<ArtifactId>()
         .unwrap_or_else(|_| ArtifactId::made_at(8));
-
-    let (scope, thread_id, space_id, project_id) = match scope_kind {
-        "project" => {
-            let pid = scope_id.parse::<ProjectId>().unwrap_or(default_project);
-            (
-                ArtifactScopeView::Project { id: pid },
-                None,
-                None,
-                Some(pid),
-            )
-        }
-        "space" => {
-            let sid = scope_id.parse::<SpaceId>().unwrap_or(default_space);
-            (
-                ArtifactScopeView::Space { id: sid },
-                Some(default_thread),
-                Some(sid),
-                Some(default_project),
-            )
-        }
-        _ => {
-            let tid = scope_id.parse::<ThreadId>().unwrap_or(default_thread);
-            (
-                ArtifactScopeView::Thread { id: tid },
-                Some(tid),
-                None,
-                Some(default_project),
-            )
-        }
-    };
-    let effective_project = project_id.unwrap_or(default_project);
-    let effective_space = space_id.unwrap_or(default_space);
-    let effective_thread = thread_id.unwrap_or(default_thread);
+    let scope = ArtifactScopeView::thread(owner);
 
     let context = ArtifactContextView {
         artifact: ArtifactIdentityView {
@@ -106,9 +72,9 @@ pub fn sample_check_fixtures(
             scope,
             has_errors: false,
         },
-        thread_id,
-        space_id,
-        project_id,
+        thread_id: Some(owner),
+        space_id: None,
+        project_id: Some(project_id),
     };
     let devices = vec![ArtifactDeviceView {
         id: device_id,
@@ -148,7 +114,7 @@ pub fn sample_check_fixtures(
         }],
     }];
     let projects = vec![ArtifactProjectView {
-        id: effective_project,
+        id: project_id,
         name: "sample-project".to_owned(),
         group: None,
         remote: Some("https://github.com/example/sample-project".to_owned()),
@@ -157,22 +123,22 @@ pub fn sample_check_fixtures(
         devices: vec![device_id],
     }];
     let spaces = vec![ArtifactSpaceView {
-        id: effective_space,
+        id: space_id,
         name: "Sample Space".to_owned(),
         group: None,
-        thread_id: effective_thread,
+        thread_id: owner,
         owner_device_id: device_id,
-        linked_projects: vec![effective_project],
+        linked_projects: vec![project_id],
         has_begun: true,
         unavailable: false,
     }];
     let threads = vec![
         ArtifactThreadView {
-            id: effective_thread,
+            id: owner,
             title: "Sample active thread".to_owned(),
             state: ArtifactThreadState::Working,
-            project: Some(effective_project),
-            space: space_id,
+            project: Some(project_id),
+            space: None,
             device: device_id,
             profile: profile_id,
             model: "sample-model".to_owned(),
@@ -193,8 +159,8 @@ pub fn sample_check_fixtures(
             id: second_thread,
             title: "Sample finished thread".to_owned(),
             state: ArtifactThreadState::Quiet,
-            project: Some(effective_project),
-            space: space_id,
+            project: Some(project_id),
+            space: None,
             device: device_id,
             profile: profile_id,
             model: "sample-model".to_owned(),
@@ -235,9 +201,7 @@ pub fn sample_check_fixtures(
         id: automation_id,
         name: "Sample scheduled check".to_owned(),
         enabled: true,
-        owner: ArtifactOwnerView::Project {
-            id: effective_project,
-        },
+        owner: ArtifactOwnerView::Project { id: project_id },
         last_status: Some(ArtifactAutomationStatus::Reported),
         last_started_at_ms: Some(now_ms - 3_600_000),
         next_run_ms: Some(now_ms + 3_600_000),
@@ -317,7 +281,7 @@ pub fn render_artifact_index(raw_html: &str, options: &ArtifactDocumentOptions) 
          <style>@layer meh {{ :root {{ color-scheme: {theme_str}; {css_vars} }} \
          html, body {{ background: var(--meh-background, transparent); color: var(--meh-text, inherit); \
          font-family: -apple-system, BlinkMacSystemFont, \"Geist\", system-ui, sans-serif; }} }}</style>\
-         <script>{ARTIFACT_PRELOAD_BEFORE}{boot_json}{ARTIFACT_PRELOAD_AFTER}</script>"
+         <script>{ARTIFACT_PRELOAD_BEFORE}{boot_json};\n{STATE_OPS_JS}{ARTIFACT_PRELOAD_AFTER}</script>"
     );
 
     let lower = raw_html.to_ascii_lowercase();
@@ -355,6 +319,8 @@ fn escape_script_json(raw: &str) -> String {
         .replace('\u{2028}', "\\u2028")
         .replace('\u{2029}', "\\u2029")
 }
+
+pub const STATE_OPS_JS: &str = include_str!("state_ops.js");
 
 const ARTIFACT_PRELOAD_BEFORE: &str = r#"(function(){
 for (const k of ["RTCPeerConnection","webkitRTCPeerConnection","mozRTCPeerConnection","RTCDataChannel","WebTransport"]) {
@@ -403,8 +369,6 @@ let curConflict = Boolean(boot.hasConflict);
 const stateWatchers = new Set();
 const contextWatchers = new Set();
 
-const cloneObj = (v) => JSON.parse(JSON.stringify(v));
-const isSafeKey = (k) => k !== "__proto__" && k !== "constructor" && k !== "prototype";
 const hasActivation = () => isCheckMode || navigator.userActivation?.isActive === true;
 
 const notifyState = () => {
@@ -440,65 +404,6 @@ const callHost = (method, makeReq, needsActivation) => new Promise((resolve, rej
   pendingCalls.set(id, { resolve, reject });
   parent.postMessage({ request: raw }, "*");
 });
-
-const applyLocalOps = (obj, ops) => {
-  let rootObj = cloneObj(obj);
-  for (const op of ops) {
-    if (!op || typeof op !== "object") continue;
-    if (op.op === "replace_root" && op.value && typeof op.value === "object" && !Array.isArray(op.value)) {
-      rootObj = cloneObj(op.value);
-      continue;
-    }
-    const path = Array.isArray(op.path) ? op.path : [];
-    if (path.some((k) => typeof k !== "string" || !isSafeKey(k))) continue;
-    if (op.op === "merge" && path.length === 0 && op.value && typeof op.value === "object") {
-      for (const [k, v] of Object.entries(op.value)) { if (isSafeKey(k)) rootObj[k] = cloneObj(v); }
-      continue;
-    }
-    if (path.length === 0) continue;
-    let cur = rootObj;
-    for (let i = 0; i < path.length - 1; i++) {
-      const seg = path[i];
-      if (!cur[seg] || typeof cur[seg] !== "object" || Array.isArray(cur[seg])) cur[seg] = {};
-      cur = cur[seg];
-    }
-    const leaf = path[path.length - 1];
-    if (op.op === "set") cur[leaf] = cloneObj(op.value);
-    else if (op.op === "delete") delete cur[leaf];
-    else if (op.op === "merge" && op.value && typeof op.value === "object") {
-      const base = (cur[leaf] && typeof cur[leaf] === "object" && !Array.isArray(cur[leaf])) ? cur[leaf] : {};
-      for (const [k, v] of Object.entries(op.value)) { if (isSafeKey(k)) base[k] = cloneObj(v); }
-      cur[leaf] = base;
-    }
-  }
-  return rootObj;
-};
-
-const diffToOps = (before, after, prefix) => {
-  const ops = [];
-  const keys = new Set([...Object.keys(before || {}), ...Object.keys(after || {})]);
-  for (const k of keys) {
-    if (!isSafeKey(k)) continue;
-    const p = prefix.concat([k]);
-    const hasA = Object.prototype.hasOwnProperty.call(before, k);
-    const hasB = Object.prototype.hasOwnProperty.call(after, k);
-    if (!hasB) {
-      ops.push({ op: "delete", path: p });
-    } else if (!hasA) {
-      ops.push({ op: "set", path: p, value: after[k] });
-    } else {
-      const va = before[k];
-      const vb = after[k];
-      if (JSON.stringify(va) === JSON.stringify(vb)) continue;
-      if (va && vb && typeof va === "object" && typeof vb === "object" && !Array.isArray(va) && !Array.isArray(vb)) {
-        ops.push(...diffToOps(va, vb, p));
-      } else {
-        ops.push({ op: "set", path: p, value: vb });
-      }
-    }
-  }
-  return ops;
-};
 
 port.onmessage = ({ data }) => {
   let ev;
@@ -691,35 +596,27 @@ const meh = {
       try { fn(cloneObj(curState), { rev: curRev, schemaVersion: curSchema, pending: curPending, hasConflict: curConflict }); } catch (_) {}
       return () => stateWatchers.delete(fn);
     },
-    mutate(ops) {
-      if (!Array.isArray(ops) || ops.length === 0) return Promise.resolve();
-      const prevState = cloneObj(curState);
-      const prevPending = curPending;
-      if (isCheckMode) {
-        curState = applyLocalOps(curState, ops);
-        curRev += 1;
-        notifyState();
-        return Promise.resolve(cloneObj(curState));
-      }
-      const req = callHost("state.mutate", (id) => ({ type: "state_mutate", id, ops }), false);
-      curState = applyLocalOps(curState, ops);
-      curPending += 1;
+    async mutate(ops) {
+      const next = applyLocalOps(curState, ops);
+      if (ops.length === 0) return next;
+      const before = { state: curState, pending: curPending };
+      curState = next;
+      curPending += isCheckMode ? 0 : 1;
+      curRev += isCheckMode ? 1 : 0;
+      const saved = isCheckMode ? null : callHost("state.mutate", (id) => ({ type: "state_mutate", id, ops }), false);
       notifyState();
-      return req.catch((err) => {
-        curState = prevState;
-        curPending = prevPending;
+      try {
+        await saved;
+      } catch (err) {
+        curState = before.state;
+        curPending = before.pending;
         notifyState();
         throw err;
-      });
+      }
+      return cloneObj(curState);
     },
-    change(fn) {
-      if (typeof fn !== "function") return Promise.reject(new Error("change requires a function"));
-      const before = cloneObj(curState);
-      const draft = cloneObj(curState);
-      fn(draft);
-      const ops = diffToOps(before, draft, []);
-      if (ops.length === 0) return Promise.resolve();
-      return meh.state.mutate(ops);
+    async change(fn) {
+      return meh.state.mutate(changeToOps(curState, fn));
     },
   },
   view: {
@@ -846,7 +743,7 @@ Object.defineProperty(window, "meh", { value: Object.freeze(meh), configurable: 
 
 #[cfg(test)]
 mod tests {
-    use super::{ARTIFACT_PRELOAD_AFTER, ARTIFACT_PRELOAD_BEFORE};
+    use super::{ARTIFACT_PRELOAD_AFTER, ARTIFACT_PRELOAD_BEFORE, STATE_OPS_JS};
     use std::process::Command;
 
     #[test]
@@ -885,7 +782,8 @@ globalThis.parent = {{
     }}
   }},
 }};
-{ARTIFACT_PRELOAD_BEFORE}{boot}{ARTIFACT_PRELOAD_AFTER}
+{ARTIFACT_PRELOAD_BEFORE}{boot};
+{STATE_OPS_JS}{ARTIFACT_PRELOAD_AFTER}
 (async () => {{
   await window.meh.send("Sync from my latest save", {{ label: "Sync from latest save" }});
   await window.meh.send({{ save: 42 }}, {{ label: "Sync from latest save" }});

@@ -128,9 +128,17 @@ pub fn take(gateway: &Gateway, core: &mut Core, worker: DeviceId, report: Report
             agents::has_output(&view, worker, &terminal, &chunk);
             threads::has_output(&view, worker, &terminal, chunk);
         }
-        Report::ArtifactEvent { event } => {
-            let handled = super::artifacts::handle_worker_event(core, worker, *event);
-            log_error("couldn't apply an artifact update from a device", handled);
+        Report::Artifacts { artifacts: all } => {
+            let taken = super::artifacts::take_reports(core, worker, |step| {
+                artifacts::take_all_reported(step, worker, all)
+            });
+            log_error("couldn't take in a device's artifacts", taken);
+        }
+        Report::Artifact { changed } => {
+            let taken = super::artifacts::take_reports(core, worker, |step| {
+                artifacts::take_report(step, worker, *changed).map(drop)
+            });
+            log_error("couldn't take in what changed in an artifact", taken);
         }
         _ => {}
     }
@@ -205,7 +213,6 @@ fn take_in(
     agents::heard(step, worker, &info)?;
     threads::device_is(step, worker, &info)?;
     spaces::heard(step, worker, &info)?;
-    artifacts::heard(step, worker, &info)?;
     devices::worker_is(step, worker, info)
 }
 

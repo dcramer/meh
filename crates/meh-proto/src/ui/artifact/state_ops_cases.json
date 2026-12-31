@@ -1,0 +1,70 @@
+{
+  "before": { "count": 1, "list": ["a"], "nested": { "keep": true, "gone": 1 } },
+  "cases": [
+    {
+      "name": "set makes the objects above it",
+      "ops": [{ "op": "set", "path": ["new", "deep"], "value": null }],
+      "after": { "count": 1, "list": ["a"], "nested": { "keep": true, "gone": 1 }, "new": { "deep": null } }
+    },
+    {
+      "name": "set replaces a list whole",
+      "ops": [{ "op": "set", "path": ["list"], "value": ["b", "c"] }],
+      "after": { "count": 1, "list": ["b", "c"], "nested": { "keep": true, "gone": 1 } }
+    },
+    {
+      "name": "delete takes one key out",
+      "ops": [{ "op": "delete", "path": ["nested", "gone"] }],
+      "after": { "count": 1, "list": ["a"], "nested": { "keep": true } }
+    },
+    {
+      "name": "delete of what isn't there changes nothing",
+      "ops": [{ "op": "delete", "path": ["missing", "key"] }],
+      "after": { "count": 1, "list": ["a"], "nested": { "keep": true, "gone": 1 } }
+    },
+    {
+      "name": "merge only goes one level deep",
+      "ops": [{ "op": "merge", "path": [], "value": { "count": 2, "nested": { "only": 1 } } }],
+      "after": { "count": 2, "list": ["a"], "nested": { "only": 1 } }
+    },
+    {
+      "name": "merge makes what it merges into",
+      "ops": [{ "op": "merge", "path": ["filters"], "value": { "open": true } }],
+      "after": { "count": 1, "list": ["a"], "nested": { "keep": true, "gone": 1 }, "filters": { "open": true } }
+    },
+    {
+      "name": "replace_root replaces everything",
+      "ops": [{ "op": "replace_root", "value": { "fresh": 1 } }],
+      "after": { "fresh": 1 }
+    },
+    {
+      "name": "set without a path replaces everything",
+      "ops": [{ "op": "set", "path": [], "value": { "fresh": 1 } }],
+      "after": { "fresh": 1 }
+    },
+    {
+      "name": "each operation sees what the one before it did",
+      "ops": [
+        { "op": "set", "path": ["count"], "value": 5 },
+        { "op": "replace_root", "value": { "a": {} } },
+        { "op": "set", "path": ["a", "b"], "value": 1 }
+      ],
+      "after": { "a": { "b": 1 } }
+    },
+    {
+      "name": "no operation is applied if a later one is refused",
+      "ops": [
+        { "op": "set", "path": ["count"], "value": 5 },
+        { "op": "set", "path": ["count", "below"], "value": 1 }
+      ],
+      "after": null
+    },
+    { "name": "a list has no keys", "ops": [{ "op": "set", "path": ["list", "0"], "value": 1 }], "after": null },
+    { "name": "merge needs an object there", "ops": [{ "op": "merge", "path": ["count"], "value": {} }], "after": null },
+    { "name": "merge needs an object to merge", "ops": [{ "op": "merge", "path": [], "value": [1] }], "after": null },
+    { "name": "the state can't be a list", "ops": [{ "op": "set", "path": [], "value": [1] }], "after": null },
+    { "name": "the state can't be replaced by a list", "ops": [{ "op": "replace_root", "value": [1] }], "after": null },
+    { "name": "the state can't be deleted", "ops": [{ "op": "delete", "path": [] }], "after": null },
+    { "name": "an unknown operation is refused", "ops": [{ "op": "increment", "path": ["count"] }], "after": null },
+    { "name": "a path is a list of keys", "ops": [{ "op": "set", "path": "count", "value": 1 }], "after": null }
+  ]
+}

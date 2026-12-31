@@ -1,5 +1,5 @@
 use crate::{BundleTarget, VIRTUAL_ORIGIN, escape_script_json};
-use meh_proto::artifact::ArtifactSummary;
+use meh_proto::{artifact::ArtifactSummary, ui::artifact::STATE_OPS_JS};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -50,7 +50,7 @@ pub(crate) fn render_head_snippet(
              font-family: -apple-system, BlinkMacSystemFont, \"Geist\", system-ui, sans-serif; }}\
          }}</style>\
          {import_map_tag}\
-         <script>{SHIM_BEFORE}{boot_json}{SHIM_AFTER}</script>"
+         <script>{SHIM_BEFORE}{boot_json};\n{STATE_OPS_JS}{SHIM_AFTER}</script>"
     )
 }
 
@@ -66,8 +66,6 @@ const encoder = new TextEncoder();
 const MAX_VIEW_STATE_BYTES = 32768;
 const MAX_DOWNLOAD_BYTES = 4 * 1024 * 1024;
 const MAX_COPY_BYTES = 256 * 1024;
-const cloneObj = (v) => JSON.parse(JSON.stringify(v));
-const isSafeKey = (k) => k !== "__proto__" && k !== "constructor" && k !== "prototype";
 const hasParentBridge = boot.platform === "public" && window.parent && window.parent !== window;
 
 const mediaLight = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)");
@@ -206,60 +204,6 @@ window.fetch = function(input, init) {
   return Promise.reject(new TypeError("Network access is disabled in standalone artifacts"));
 };
 
-const applyLocalOps = (obj, ops) => {
-  let rootObj = cloneObj(obj);
-  for (const op of ops) {
-    if (!op || typeof op !== "object") continue;
-    if (op.op === "replace_root" && op.value && typeof op.value === "object" && !Array.isArray(op.value)) {
-      rootObj = cloneObj(op.value);
-      continue;
-    }
-    const path = Array.isArray(op.path) ? op.path : [];
-    if (path.some((k) => typeof k !== "string" || !isSafeKey(k))) continue;
-    if (op.op === "merge" && path.length === 0 && op.value && typeof op.value === "object") {
-      for (const [k, v] of Object.entries(op.value)) { if (isSafeKey(k)) rootObj[k] = cloneObj(v); }
-      continue;
-    }
-    if (path.length === 0) continue;
-    let cur = rootObj;
-    for (let i = 0; i < path.length - 1; i++) {
-      const seg = path[i];
-      if (!cur[seg] || typeof cur[seg] !== "object" || Array.isArray(cur[seg])) cur[seg] = {};
-      cur = cur[seg];
-    }
-    const leaf = path[path.length - 1];
-    if (op.op === "set") cur[leaf] = cloneObj(op.value);
-    else if (op.op === "delete") delete cur[leaf];
-    else if (op.op === "merge" && op.value && typeof op.value === "object") {
-      const base = (cur[leaf] && typeof cur[leaf] === "object" && !Array.isArray(cur[leaf])) ? cur[leaf] : {};
-      for (const [k, v] of Object.entries(op.value)) { if (isSafeKey(k)) base[k] = cloneObj(v); }
-      cur[leaf] = base;
-    }
-  }
-  return rootObj;
-};
-
-const diffToOps = (before, after, prefix) => {
-  const ops = [];
-  const keys = new Set([...Object.keys(before || {}), ...Object.keys(after || {})]);
-  for (const k of keys) {
-    if (!isSafeKey(k)) continue;
-    const p = prefix.concat([k]);
-    const hasA = Object.prototype.hasOwnProperty.call(before, k);
-    const hasB = Object.prototype.hasOwnProperty.call(after, k);
-    if (!hasB) ops.push({ op: "delete", path: p });
-    else if (!hasA) ops.push({ op: "set", path: p, value: after[k] });
-    else {
-      const va = before[k], vb = after[k];
-      if (JSON.stringify(va) === JSON.stringify(vb)) continue;
-      if (va && vb && typeof va === "object" && typeof vb === "object" && !Array.isArray(va) && !Array.isArray(vb)) {
-        ops.push(...diffToOps(va, vb, p));
-      } else ops.push({ op: "set", path: p, value: vb });
-    }
-  }
-  return ops;
-};
-
 const validOpenUrl = (raw) => {
   const u = String(raw || "").trim();
   if (!u || u.length > 2048) return null;
@@ -293,20 +237,16 @@ const meh = {
       try { fn(cloneObj(curState), { rev: curRev, schemaVersion: curSchema, pending: 0, hasConflict: false }); } catch (_) {}
       return () => stateWatchers.delete(fn);
     },
-    mutate(ops) {
-      if (!Array.isArray(ops) || ops.length === 0) return Promise.resolve(cloneObj(curState));
-      curState = applyLocalOps(curState, ops);
+    async mutate(ops) {
+      const next = applyLocalOps(curState, ops);
+      if (ops.length === 0) return next;
+      curState = next;
       curRev += 1;
       notifyState();
-      return Promise.resolve(cloneObj(curState));
+      return cloneObj(curState);
     },
-    change(fn) {
-      if (typeof fn !== "function") return Promise.reject(new Error("change requires a function"));
-      const before = cloneObj(curState);
-      const draft = cloneObj(curState);
-      fn(draft);
-      const ops = diffToOps(before, draft, []);
-      return ops.length ? meh.state.mutate(ops) : Promise.resolve(cloneObj(curState));
+    async change(fn) {
+      return meh.state.mutate(changeToOps(curState, fn));
     },
   },
   view: {

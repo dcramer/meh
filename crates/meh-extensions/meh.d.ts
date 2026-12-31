@@ -131,7 +131,6 @@ declare module "meh" {
     readonly version: number;
     readonly state_rev: number;
     readonly updated_at_ms: number;
-    readonly scope: "thread" | "space" | "project" | "global";
     readonly archived: boolean;
     readonly is_sandboxed: boolean;
     readonly hosts: readonly string[];

@@ -378,7 +378,6 @@ fn query_artifacts(
             Some(ArtifactScopeFilter::Current) => {
                 same_artifact_family(index, summary.owner, current_anchor)
             }
-            Some(ArtifactScopeFilter::Thread) => true,
             Some(ArtifactScopeFilter::Space) => {
                 let root = root_of(index, summary.owner);
                 space_for_owner(index, root).is_some()
@@ -387,7 +386,6 @@ fn query_artifacts(
                 let root = root_of(index, summary.owner);
                 matches!(owner_target(index, root), Some(ThreadTarget::Project(_)))
             }
-            Some(ArtifactScopeFilter::Global) => false,
         })
         .map(|summary| {
             let row = ArtifactSummaryView {

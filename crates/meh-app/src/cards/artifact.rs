@@ -15,8 +15,9 @@ use meh_client::{
     artifact_host::{ArtifactAction, ArtifactRequestRef, ArtifactViewInput},
     artifact_queries::{context_from_index, query_topic_default, run_query},
     artifact_store::{
-        ApplyEventResult, extract_offline_device_name, format_diagnostics_prompt,
-        offline_cached_label, offline_unavailable_label, owner_offline_device,
+        ApplyEventResult, NEEDS_A_NEWER_APP, extract_offline_device_name,
+        format_diagnostics_prompt, offline_cached_label, offline_unavailable_label,
+        owner_offline_device,
     },
     formatting,
     link::{ArtifactInspectState, new_artifact_frame_id},
@@ -34,7 +35,9 @@ use meh_link::api::{
     views::{GetArtifactGlances, Inside},
 };
 use meh_proto::{
-    artifact::{ArtifactDiagnostic, ArtifactSummary, ArtifactVersion, StateMutationOutcome},
+    artifact::{
+        ArtifactDiagnostic, ArtifactKind, ArtifactSummary, ArtifactVersion, StateMutationOutcome,
+    },
     id::{ArtifactId, DeviceId, ThreadId},
     ui::Tone,
 };
@@ -1116,6 +1119,10 @@ impl ArtifactCardView {
                     return;
                 }
                 match reply {
+                    Ok(reply) if reply.summary.kind == ArtifactKind::Unknown => {
+                        this.offline_device = None;
+                        this.error = Some(NEEDS_A_NEWER_APP.to_owned());
+                    }
                     Ok(reply) => {
                         this.deleted = false;
                         this.offline_device = None;

@@ -12,11 +12,10 @@ use meh_daemon_common::{
 };
 use meh_link::{
     api::artifacts::{
-        ArtifactBlobSelection, ArtifactLocation, CreateArtifactReply, CreateArtifactRequest,
-        EditArtifactReply, EditArtifactRequest, ListArtifactVersionsReply, ManageArtifactAction,
-        MoveArtifactTarget, WorkerArtifactChange, WorkerArtifactCreated, WorkerArtifactData,
-        WorkerArtifactEdited, WorkerArtifactEvent, WorkerArtifactManaged,
-        WorkerArtifactStateMutated,
+        ArtifactBlobSelection, ArtifactLocation, ArtifactReport, CreateArtifactReply,
+        CreateArtifactRequest, EditArtifactReply, EditArtifactRequest, ListArtifactVersionsReply,
+        ManageArtifactAction, MoveArtifactTarget, WorkerArtifactData, WorkerArtifactEdited,
+        WorkerArtifactManaged, WorkerArtifactStateMutated,
     },
     pairing::Bytes,
     rpc::{RpcError, RpcErrorKind},
@@ -24,10 +23,10 @@ use meh_link::{
 use meh_proto::{
     artifact::{
         ArtifactFileMeta, ArtifactKind, ArtifactManifest, ArtifactSummary, ArtifactVersion,
-        INDEX_HTML, LegacyArtifactScope, MAX_BUNDLE_BYTES, MAX_FILES_PER_VERSION,
-        MAX_RECEIPTS_PER_ARTIFACT, RETAINED_CHECKPOINTS, RETAINED_VERSIONS, StateMutation,
-        StateMutationOutcome, apply_file_edits, apply_state_ops, guess_mime, normalize_icon,
-        normalize_name, validate_rel_path, validate_state_json,
+        INDEX_HTML, MAX_BUNDLE_BYTES, MAX_FILES_PER_VERSION, MAX_RECEIPTS_PER_ARTIFACT,
+        RETAINED_CHECKPOINTS, RETAINED_VERSIONS, StateMutation, StateMutationOutcome,
+        apply_file_edits, apply_state_ops, guess_mime, normalize_icon, normalize_name,
+        validate_rel_path, validate_state_json,
     },
     id::{ArtifactId, DeviceId, SpaceId, ThreadId},
 };
@@ -119,7 +118,6 @@ struct AppliedReceipt {
 
 struct Inner {
     db: Connection,
-    last_seq: u64,
 }
 
 #[derive(Clone)]
@@ -129,7 +127,6 @@ pub struct WorkerArtifactStore {
     blobs: BlobStore,
     home: Home,
     own_device: DeviceId,
-    generation: u64,
 }
 
 fn bad(msg: impl Into<String>) -> RpcError {
@@ -173,38 +170,13 @@ impl WorkerArtifactStore {
         migrate(&mut db, Some(&db_path), &STEPS)
             .map_err(|e| format!("couldn't migrate artifact db: {e}"))?;
 
-        let generation = {
-            let tx = db
-                .transaction_with_behavior(TransactionBehavior::Immediate)
-                .map_err(|e| format!("couldn't start meta tx: {e}"))?;
-            let prev: Option<i64> = tx
-                .query_row(
-                    "SELECT value FROM artifact_store_meta WHERE key = 'worker_generation'",
-                    [],
-                    |row| row.get(0),
-                )
-                .optional()
-                .map_err(|e| format!("couldn't read worker_generation: {e}"))?;
-            let next = prev.map_or(1u64, |v| v.cast_unsigned().saturating_add(1).max(1));
-            tx.execute(
-                "INSERT INTO artifact_store_meta (key, value) VALUES ('worker_generation', ?1)
-                 ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-                [next.cast_signed()],
-            )
-            .map_err(|e| format!("couldn't update worker_generation: {e}"))?;
-            tx.commit()
-                .map_err(|e| format!("couldn't commit worker_generation: {e}"))?;
-            next
-        };
-
         let blobs = BlobStore::new(home.worker_artifacts_blobs());
         let store = Self {
-            inner: Arc::new(BlockingMutex::new(Inner { db, last_seq: 0 })),
+            inner: Arc::new(BlockingMutex::new(Inner { db })),
             folders: Arc::new(BlockingMutex::new(())),
             blobs,
             home,
             own_device,
-            generation,
         };
         store.finish_folders();
         Ok(store)
@@ -233,7 +205,7 @@ impl WorkerArtifactStore {
         &self,
         artifact: ArtifactId,
         now_ms: u64,
-    ) -> Result<Option<WorkerArtifactEvent>, RpcError> {
+    ) -> Result<Option<ArtifactReport>, RpcError> {
         let latest = {
             let guard = self.inner.lock();
             let (summary, _) = load_summary_row(&guard.db, self.own_device, artifact)?;
@@ -269,55 +241,25 @@ impl WorkerArtifactStore {
             })
     }
 
-    pub fn generation(&self) -> u64 {
-        self.generation
-    }
-
     pub fn is_broken(&self) -> bool {
         self.inner.is_poisoned()
     }
 
-    pub fn artifact_ids(&self) -> BTreeSet<ArtifactId> {
+    pub fn summaries(&self) -> Result<Vec<ArtifactSummary>, RpcError> {
         let guard = self.inner.lock();
-        let mut stmt = match guard.db.prepare("SELECT id FROM artifacts") {
-            Ok(stmt) => stmt,
-            Err(_) => return BTreeSet::new(),
+        let mut query = guard
+            .db
+            .prepare("SELECT id FROM artifacts")
+            .map_err(sql_err)?;
+        let ids = query
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(sql_err)?;
+        let ids = ids.filter_map(|id| id.ok()?.parse().ok());
+        let read = |id: ArtifactId| {
+            let read = load_summary_row(&guard.db, self.own_device, id);
+            read.inspect_err(|err| tracing::error!(%id, %err, "couldn't read an artifact"))
         };
-        let rows = match stmt.query_map([], |row| row.get::<_, String>(0)) {
-            Ok(rows) => rows,
-            Err(err) => {
-                tracing::warn!(%err, "failed to query worker artifact ids");
-                return BTreeSet::new();
-            }
-        };
-        rows.filter_map(|r| r.ok().and_then(|s| s.parse().ok()))
-            .collect()
-    }
-
-    pub fn artifact_summaries(&self) -> BTreeMap<ArtifactId, ArtifactSummary> {
-        let guard = self.inner.lock();
-        let ids: Vec<ArtifactId> = match guard.db.prepare("SELECT id FROM artifacts") {
-            Ok(mut stmt) => match stmt.query_map([], |row| row.get::<_, String>(0)) {
-                Ok(rows) => rows
-                    .filter_map(|r| r.ok().and_then(|s| s.parse().ok()))
-                    .collect(),
-                Err(err) => {
-                    tracing::warn!(%err, "failed to list worker artifact summaries");
-                    return BTreeMap::new();
-                }
-            },
-            Err(err) => {
-                tracing::warn!(%err, "failed to prepare worker artifact summaries query");
-                return BTreeMap::new();
-            }
-        };
-        let mut out = BTreeMap::new();
-        for id in ids {
-            if let Ok((summary, _)) = load_summary_row(&guard.db, self.own_device, id) {
-                out.insert(id, summary);
-            }
-        }
-        out
+        Ok(ids.filter_map(|id| Some(read(id).ok()?.0)).collect())
     }
 
     pub fn editable_dir_for(&self, artifact: ArtifactId, thread: ThreadId) -> Option<PathBuf> {
@@ -342,19 +284,12 @@ impl WorkerArtifactStore {
 
     pub fn create(
         &self,
+        artifact_id: ArtifactId,
         location: ArtifactLocation,
         is_sandboxed: bool,
         req: &CreateArtifactRequest,
         now_ms: u64,
-    ) -> Result<(WorkerArtifactCreated, Option<WorkerArtifactEvent>), RpcError> {
-        if matches!(
-            req.legacy_scope,
-            Some(LegacyArtifactScope::Project(_) | LegacyArtifactScope::Global)
-        ) {
-            return Err(bad(
-                "project and global artifact scopes have been removed; artifacts are owned by threads",
-            ));
-        }
+    ) -> Result<CreateArtifactReply, RpcError> {
         let name = normalize_name(&req.name).map_err(bad)?;
         let icon = normalize_icon(req.icon.as_deref()).map_err(bad)?;
         let _folders = self.folders.lock();
@@ -392,27 +327,14 @@ impl WorkerArtifactStore {
                 let artifact_id: ArtifactId = existing_id.parse().map_err(|_| bad("bad id"))?;
                 let (summary, _space) = load_summary_row(&tx, self.own_device, artifact_id)?;
                 let version = load_version_row(&tx, artifact_id, summary.latest_version)?;
-                let seq = inner.last_seq;
-                drop(tx);
-                return Ok((
-                    WorkerArtifactCreated {
-                        reply: CreateArtifactReply {
-                            summary,
-                            files: version.files,
-                            created: false,
-                        },
-                        worker_generation: self.generation,
-                        seq,
-                    },
-                    None,
-                ));
+                return Ok(CreateArtifactReply {
+                    summary,
+                    files: version.files,
+                    created: false,
+                });
             }
         }
 
-        let artifact_id = ArtifactId::made_at(now_ms);
-        let kind_str = match req.kind {
-            ArtifactKind::Widget => "widget",
-        };
         let space_str = location.space.map(|s| s.to_string());
         tx.execute(
             "INSERT INTO artifacts (
@@ -422,7 +344,7 @@ impl WorkerArtifactStore {
              ) VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, 1, 1, 0, ?7, ?8, ?9, ?9, NULL, ?10, ?7)",
             params![
                 artifact_id.to_string(),
-                kind_str,
+                req.kind.as_str(),
                 location.owner.to_string(),
                 space_str,
                 name,
@@ -458,8 +380,6 @@ impl WorkerArtifactStore {
         .map_err(sql_err)?;
 
         tx.commit().map_err(sql_err)?;
-        inner.last_seq = inner.last_seq.saturating_add(1);
-        let seq = inner.last_seq;
         drop(guard);
 
         let target = editable::EditableTarget {
@@ -486,27 +406,11 @@ impl WorkerArtifactStore {
             updated_at_ms: now_ms,
             archived_at_ms: None,
         };
-        let event = WorkerArtifactEvent {
-            artifact: artifact_id,
-            worker_generation: self.generation,
-            seq,
-            ownership_generation: summary.ownership_generation,
-            change: WorkerArtifactChange::Created {
-                summary: summary.clone(),
-            },
-        };
-        Ok((
-            WorkerArtifactCreated {
-                reply: CreateArtifactReply {
-                    summary,
-                    files: manifest,
-                    created: true,
-                },
-                worker_generation: self.generation,
-                seq,
-            },
-            Some(event),
-        ))
+        Ok(CreateArtifactReply {
+            summary,
+            files: manifest,
+            created: true,
+        })
     }
 
     pub fn edit(
@@ -514,7 +418,7 @@ impl WorkerArtifactStore {
         caller_sandboxed: bool,
         req: &EditArtifactRequest,
         now_ms: u64,
-    ) -> Result<(WorkerArtifactEdited, Option<WorkerArtifactEvent>), RpcError> {
+    ) -> Result<(WorkerArtifactEdited, Option<ArtifactReport>), RpcError> {
         let _folders = self.folders.lock();
         self.edit_alone(caller_sandboxed, req, now_ms)
     }
@@ -524,7 +428,7 @@ impl WorkerArtifactStore {
         caller_sandboxed: bool,
         req: &EditArtifactRequest,
         now_ms: u64,
-    ) -> Result<(WorkerArtifactEdited, Option<WorkerArtifactEvent>), RpcError> {
+    ) -> Result<(WorkerArtifactEdited, Option<ArtifactReport>), RpcError> {
         let _gc = self.blobs.hold_gc();
         let mut guard = self.inner.lock();
         let inner = &mut *guard;
@@ -534,6 +438,7 @@ impl WorkerArtifactStore {
             .map_err(sql_err)?;
 
         let (summary, space) = load_summary_row(&tx, self.own_device, req.artifact)?;
+        let now_ms = changed_at(&summary, now_ms);
         if caller_sandboxed && !summary.is_sandboxed {
             return Err(bad("sandboxed thread cannot edit an untainted artifact"));
         }
@@ -671,7 +576,6 @@ impl WorkerArtifactStore {
 
         if req.from_folder && next_manifest == prev_files && !state_changed && !req.save_checkpoint
         {
-            let seq = inner.last_seq;
             drop(tx);
             return Ok((
                 WorkerArtifactEdited {
@@ -680,8 +584,6 @@ impl WorkerArtifactStore {
                         files: prev_files,
                     },
                     state: None,
-                    worker_generation: self.generation,
-                    seq,
                 },
                 None,
             ));
@@ -774,8 +676,6 @@ impl WorkerArtifactStore {
 
         prune_old_versions(&tx, req.artifact)?;
         tx.commit().map_err(sql_err)?;
-        inner.last_seq = inner.last_seq.saturating_add(1);
-        let seq = inner.last_seq;
         drop(guard);
 
         let _ = self.write_folder(editable_target, &next_manifest, next_version);
@@ -790,15 +690,9 @@ impl WorkerArtifactStore {
             ..summary
         };
         let state_out = state_changed.then_some(state);
-        let event = WorkerArtifactEvent {
-            artifact: req.artifact,
-            worker_generation: self.generation,
-            seq,
-            ownership_generation: updated.ownership_generation,
-            change: WorkerArtifactChange::VersionUpdated {
-                summary: updated.clone(),
-                state: state_out.clone(),
-            },
+        let report = ArtifactReport {
+            summary: updated.clone(),
+            state: state_out.clone(),
         };
         Ok((
             WorkerArtifactEdited {
@@ -807,10 +701,8 @@ impl WorkerArtifactStore {
                     files: next_manifest,
                 },
                 state: state_out,
-                worker_generation: self.generation,
-                seq,
             },
-            Some(event),
+            Some(report),
         ))
     }
 
@@ -835,7 +727,6 @@ impl WorkerArtifactStore {
         } else {
             None
         };
-        let seq = guard.last_seq;
         drop(guard);
 
         let checkpoint_state = if include_checkpoint && is_historical {
@@ -893,8 +784,6 @@ impl WorkerArtifactStore {
             state,
             checkpoint_state,
             blobs,
-            worker_generation: self.generation,
-            seq,
         })
     }
 
@@ -943,7 +832,7 @@ impl WorkerArtifactStore {
         caller_thread: Option<ThreadId>,
         caller_sandboxed: bool,
         now_ms: u64,
-    ) -> Result<(WorkerArtifactStateMutated, Option<WorkerArtifactEvent>), RpcError> {
+    ) -> Result<(WorkerArtifactStateMutated, Option<ArtifactReport>), RpcError> {
         if mutation.operation_id.trim().is_empty() {
             return Err(bad("operation_id cannot be empty"));
         }
@@ -955,6 +844,7 @@ impl WorkerArtifactStore {
             .map_err(sql_err)?;
 
         let (summary, _space) = load_summary_row(&tx, self.own_device, artifact)?;
+        let now_ms = changed_at(&summary, now_ms);
         if caller_sandboxed && !summary.is_sandboxed {
             return Err(bad("sandboxed thread cannot mutate an untainted artifact"));
         }
@@ -974,7 +864,6 @@ impl WorkerArtifactStore {
         if let Some(raw) = existing_receipt {
             let _: AppliedReceipt = parse_json(&raw)?;
             let (current_rev, current_schema, current_state) = load_state_row(&tx, artifact)?;
-            let seq = inner.last_seq;
             drop(tx);
             return Ok((
                 WorkerArtifactStateMutated {
@@ -984,8 +873,6 @@ impl WorkerArtifactStore {
                         state: current_state,
                     },
                     summary,
-                    worker_generation: self.generation,
-                    seq,
                 },
                 None,
             ));
@@ -1014,7 +901,6 @@ impl WorkerArtifactStore {
         };
 
         if let Some(reason) = conflict_reason {
-            let seq = inner.last_seq;
             drop(tx);
             return Ok((
                 WorkerArtifactStateMutated {
@@ -1026,8 +912,6 @@ impl WorkerArtifactStore {
                         reason,
                     },
                     summary,
-                    worker_generation: self.generation,
-                    seq,
                 },
                 None,
             ));
@@ -1068,8 +952,6 @@ impl WorkerArtifactStore {
         )?;
 
         tx.commit().map_err(sql_err)?;
-        inner.last_seq = inner.last_seq.saturating_add(1);
-        let seq = inner.last_seq;
 
         let updated = ArtifactSummary {
             state_rev: next_rev,
@@ -1077,15 +959,9 @@ impl WorkerArtifactStore {
             updated_at_ms: now_ms,
             ..summary
         };
-        let event = WorkerArtifactEvent {
-            artifact,
-            worker_generation: self.generation,
-            seq,
-            ownership_generation: updated.ownership_generation,
-            change: WorkerArtifactChange::StateUpdated {
-                summary: updated.clone(),
-                state: state.clone(),
-            },
+        let report = ArtifactReport {
+            summary: updated.clone(),
+            state: Some(state.clone()),
         };
         Ok((
             WorkerArtifactStateMutated {
@@ -1095,10 +971,8 @@ impl WorkerArtifactStore {
                     state,
                 },
                 summary: updated,
-                worker_generation: self.generation,
-                seq,
             },
-            Some(event),
+            Some(report),
         ))
     }
 
@@ -1110,7 +984,7 @@ impl WorkerArtifactStore {
         actor_sandboxed: bool,
         move_target: Option<MoveArtifactTarget>,
         now_ms: u64,
-    ) -> Result<(WorkerArtifactManaged, Option<WorkerArtifactEvent>), RpcError> {
+    ) -> Result<(WorkerArtifactManaged, Option<ArtifactReport>), RpcError> {
         let _folders = self.folders.lock();
         let _gc = self.blobs.hold_gc();
         let mut guard = self.inner.lock();
@@ -1121,15 +995,13 @@ impl WorkerArtifactStore {
             .map_err(sql_err)?;
 
         let (summary, old_space) = load_summary_row(&tx, self.own_device, artifact)?;
+        let now_ms = changed_at(&summary, now_ms);
         let sandbox_tainted = actor_thread.is_some() && actor_sandboxed;
         if sandbox_tainted && !summary.is_sandboxed {
             return Err(bad("sandboxed thread cannot modify an untainted artifact"));
         }
 
         match action {
-            ManageArtifactAction::LegacyPromote { .. } => Err(bad(
-                "artifact promote has been replaced by move; project and global scopes are no longer supported",
-            )),
             ManageArtifactAction::Move {
                 thread,
                 expected_generation,
@@ -1157,14 +1029,11 @@ impl WorkerArtifactStore {
                     return Err(bad("mismatched move target owner"));
                 }
                 if *thread == summary.owner && target.space == old_space {
-                    let seq = inner.last_seq;
                     drop(tx);
                     return Ok((
                         WorkerArtifactManaged {
                             summary,
                             restored_state: None,
-                            worker_generation: self.generation,
-                            seq,
                         },
                         None,
                     ));
@@ -1203,8 +1072,6 @@ impl WorkerArtifactStore {
                     let _ = editable::move_editable_dir(&self.home, new_target, old_target);
                     return Err(sql_err(err));
                 }
-                inner.last_seq = inner.last_seq.saturating_add(1);
-                let seq = inner.last_seq;
                 drop(guard);
 
                 if !has_its_folder {
@@ -1219,23 +1086,16 @@ impl WorkerArtifactStore {
                     updated_at_ms: now_ms,
                     ..summary
                 };
-                let event = WorkerArtifactEvent {
-                    artifact,
-                    worker_generation: self.generation,
-                    seq,
-                    ownership_generation: updated.ownership_generation,
-                    change: WorkerArtifactChange::MetadataUpdated {
-                        summary: updated.clone(),
-                    },
+                let report = ArtifactReport {
+                    summary: updated.clone(),
+                    state: None,
                 };
                 Ok((
                     WorkerArtifactManaged {
                         summary: updated,
                         restored_state: None,
-                        worker_generation: self.generation,
-                        seq,
                     },
-                    Some(event),
+                    Some(report),
                 ))
             }
             ManageArtifactAction::Archive => {
@@ -1250,30 +1110,21 @@ impl WorkerArtifactStore {
                 )
                 .map_err(sql_err)?;
                 tx.commit().map_err(sql_err)?;
-                inner.last_seq = inner.last_seq.saturating_add(1);
-                let seq = inner.last_seq;
                 let updated = ArtifactSummary {
                     archived_at_ms: Some(archived_at_ms),
                     updated_at_ms: now_ms,
                     ..summary
                 };
-                let event = WorkerArtifactEvent {
-                    artifact,
-                    worker_generation: self.generation,
-                    seq,
-                    ownership_generation: updated.ownership_generation,
-                    change: WorkerArtifactChange::MetadataUpdated {
-                        summary: updated.clone(),
-                    },
+                let report = ArtifactReport {
+                    summary: updated.clone(),
+                    state: None,
                 };
                 Ok((
                     WorkerArtifactManaged {
                         summary: updated,
                         restored_state: None,
-                        worker_generation: self.generation,
-                        seq,
                     },
-                    Some(event),
+                    Some(report),
                 ))
             }
             ManageArtifactAction::RestoreArchived => {
@@ -1283,30 +1134,21 @@ impl WorkerArtifactStore {
                 )
                 .map_err(sql_err)?;
                 tx.commit().map_err(sql_err)?;
-                inner.last_seq = inner.last_seq.saturating_add(1);
-                let seq = inner.last_seq;
                 let updated = ArtifactSummary {
                     archived_at_ms: None,
                     updated_at_ms: now_ms,
                     ..summary
                 };
-                let event = WorkerArtifactEvent {
-                    artifact,
-                    worker_generation: self.generation,
-                    seq,
-                    ownership_generation: updated.ownership_generation,
-                    change: WorkerArtifactChange::MetadataUpdated {
-                        summary: updated.clone(),
-                    },
+                let report = ArtifactReport {
+                    summary: updated.clone(),
+                    state: None,
                 };
                 Ok((
                     WorkerArtifactManaged {
                         summary: updated,
                         restored_state: None,
-                        worker_generation: self.generation,
-                        seq,
                     },
-                    Some(event),
+                    Some(report),
                 ))
             }
             ManageArtifactAction::Rename { name, icon } => {
@@ -1330,8 +1172,6 @@ impl WorkerArtifactStore {
                 )
                 .map_err(sql_err)?;
                 tx.commit().map_err(sql_err)?;
-                inner.last_seq = inner.last_seq.saturating_add(1);
-                let seq = inner.last_seq;
                 let updated = ArtifactSummary {
                     name: clean,
                     icon: next_icon,
@@ -1339,23 +1179,16 @@ impl WorkerArtifactStore {
                     updated_at_ms: now_ms,
                     ..summary
                 };
-                let event = WorkerArtifactEvent {
-                    artifact,
-                    worker_generation: self.generation,
-                    seq,
-                    ownership_generation: updated.ownership_generation,
-                    change: WorkerArtifactChange::MetadataUpdated {
-                        summary: updated.clone(),
-                    },
+                let report = ArtifactReport {
+                    summary: updated.clone(),
+                    state: None,
                 };
                 Ok((
                     WorkerArtifactManaged {
                         summary: updated,
                         restored_state: None,
-                        worker_generation: self.generation,
-                        seq,
                     },
-                    Some(event),
+                    Some(report),
                 ))
             }
             ManageArtifactAction::RestoreVersion {
@@ -1372,11 +1205,9 @@ impl WorkerArtifactStore {
                         "archived artifact must be restored before changing version",
                     ));
                 }
-                if let Some(expected) = expected_version
-                    && *expected != summary.latest_version
-                {
+                if *expected_version != summary.latest_version {
                     return Err(bad(format!(
-                        "version conflict: expected v{expected}, current is v{}",
+                        "version conflict: expected v{expected_version}, current is v{}",
                         summary.latest_version
                     )));
                 }
@@ -1397,7 +1228,7 @@ impl WorkerArtifactStore {
                 let expected_state_rev = match action {
                     ManageArtifactAction::RestoreCheckpoint {
                         expected_state_rev, ..
-                    } => *expected_state_rev,
+                    } => Some(*expected_state_rev),
                     _ => None,
                 };
                 let (mut state_rev, mut state_schema_version) = load_state_meta(&tx, artifact)?;
@@ -1505,8 +1336,6 @@ impl WorkerArtifactStore {
                 .map_err(sql_err)?;
                 prune_old_versions(&tx, artifact)?;
                 tx.commit().map_err(sql_err)?;
-                inner.last_seq = inner.last_seq.saturating_add(1);
-                let seq = inner.last_seq;
                 drop(guard);
 
                 let editable_target = editable::EditableTarget {
@@ -1525,30 +1354,22 @@ impl WorkerArtifactStore {
                     updated_at_ms: now_ms,
                     ..summary
                 };
-                let event = WorkerArtifactEvent {
-                    artifact,
-                    worker_generation: self.generation,
-                    seq,
-                    ownership_generation: updated.ownership_generation,
-                    change: WorkerArtifactChange::VersionUpdated {
-                        summary: updated.clone(),
-                        state: restored_state.clone(),
-                    },
+                let report = ArtifactReport {
+                    summary: updated.clone(),
+                    state: restored_state.clone(),
                 };
                 Ok((
                     WorkerArtifactManaged {
                         summary: updated,
                         restored_state,
-                        worker_generation: self.generation,
-                        seq,
                     },
-                    Some(event),
+                    Some(report),
                 ))
             }
         }
     }
 
-    pub fn delete(&self, artifact: ArtifactId) -> Result<Option<WorkerArtifactEvent>, RpcError> {
+    pub fn delete(&self, artifact: ArtifactId) -> Result<(), RpcError> {
         let _folders = self.folders.lock();
         let mut guard = self.inner.lock();
         let inner = &mut *guard;
@@ -1558,7 +1379,7 @@ impl WorkerArtifactStore {
             .map_err(sql_err)?;
         let (summary, space) = match load_summary_row(&tx, self.own_device, artifact) {
             Ok(existing) => existing,
-            Err(error) if error.kind == RpcErrorKind::Gone => return Ok(None),
+            Err(error) if error.kind == RpcErrorKind::Gone => return Ok(()),
             Err(error) => return Err(error),
         };
         let folder = editable::EditableTarget {
@@ -1577,25 +1398,10 @@ impl WorkerArtifactStore {
         ] {
             tx.execute(sql, [&key]).map_err(sql_err)?;
         }
-        tx.commit().map_err(sql_err)?;
-        inner.last_seq = inner.last_seq.saturating_add(1);
-        let seq = inner.last_seq;
-        drop(guard);
-
-        Ok(Some(WorkerArtifactEvent {
-            artifact,
-            worker_generation: self.generation,
-            seq,
-            ownership_generation: summary.ownership_generation,
-            change: WorkerArtifactChange::Deleted,
-        }))
+        tx.commit().map_err(sql_err)
     }
 
-    pub fn sync_editable_for_owner(
-        &self,
-        owner: ThreadId,
-        now_ms: u64,
-    ) -> Vec<WorkerArtifactEvent> {
+    pub fn sync_editable_for_owner(&self, owner: ThreadId, now_ms: u64) -> Vec<ArtifactReport> {
         let _folders = self.folders.lock();
         let candidates: Vec<ArtifactId> = {
             let guard = self.inner.lock();
@@ -1628,7 +1434,7 @@ impl WorkerArtifactStore {
         &self,
         artifact: ArtifactId,
         now_ms: u64,
-    ) -> Result<Option<WorkerArtifactEvent>, RpcError> {
+    ) -> Result<Option<ArtifactReport>, RpcError> {
         let _folders = self.folders.lock();
         self.save_folder_alone(artifact, now_ms)
     }
@@ -1637,7 +1443,7 @@ impl WorkerArtifactStore {
         &self,
         artifact: ArtifactId,
         now_ms: u64,
-    ) -> Result<Option<WorkerArtifactEvent>, RpcError> {
+    ) -> Result<Option<ArtifactReport>, RpcError> {
         let (summary, space, latest, written) = {
             let guard = self.inner.lock();
             let (summary, space) = load_summary_row(&guard.db, self.own_device, artifact)?;
@@ -1692,7 +1498,7 @@ impl WorkerArtifactStore {
             save_checkpoint: false,
         };
         self.edit_alone(false, &req, now_ms)
-            .map(|(_, event)| event)
+            .map(|(_, report)| report)
             .map_err(|why| bad(format!("its folder can't be saved: {why}")))
     }
 
@@ -1722,6 +1528,10 @@ fn manifests_match_bytes(manifest: &ArtifactManifest, files: &BTreeMap<String, V
         && files
             .iter()
             .all(|(path, bytes)| has_file(manifest, path, bytes))
+}
+
+fn changed_at(summary: &ArtifactSummary, now_ms: u64) -> u64 {
+    now_ms.max(summary.updated_at_ms + 1)
 }
 
 fn load_summary_row(
@@ -1759,7 +1569,7 @@ fn load_summary_row(
         .map_err(sql_err)?
         .ok_or_else(|| gone(NOT_FOUND))?;
     let id: ArtifactId = row.0.parse().map_err(|_| bad("bad artifact id"))?;
-    let kind: ArtifactKind = parse_json(&format!("\"{}\"", row.1))?;
+    let kind = ArtifactKind::from_name(&row.1);
     let owner: ThreadId = row.2.parse().map_err(|_| bad("bad owner thread id"))?;
     let space: Option<SpaceId> = row
         .3
@@ -1876,6 +1686,9 @@ fn validate_and_store_files(
     kind: ArtifactKind,
     raw_files: &BTreeMap<String, Bytes>,
 ) -> Result<ArtifactManifest, RpcError> {
+    if kind == ArtifactKind::Unknown {
+        return Err(bad("this kind of artifact needs a newer mehd"));
+    }
     if raw_files.is_empty() {
         return Err(bad("artifact must contain at least one file"));
     }

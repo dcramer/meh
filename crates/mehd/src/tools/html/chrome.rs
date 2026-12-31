@@ -7,6 +7,7 @@ use meh_daemon_common::{formatting::error_string, temp_dir::TempDir};
 use meh_proto::{
     content::frame::{Hosts, policy},
     extension::{RequiredProgram, ours_in},
+    id::ThreadId,
     ui::{
         artifact::{
             ArtifactDocumentOptions, bundle_csp, prepare_bundle_assets, sample_check_fixtures,
@@ -91,8 +92,7 @@ pub struct Page {
 pub struct ArtifactBundlePage {
     pub artifact_id: String,
     pub artifact_name: String,
-    pub scope_kind: String,
-    pub scope_id: String,
+    pub owner: ThreadId,
     pub version: u64,
     pub files: BTreeMap<String, Vec<u8>>,
     pub state: Value,
@@ -431,8 +431,7 @@ impl Chrome {
             check_fixtures: Some(sample_check_fixtures(
                 &bundle.artifact_id,
                 &bundle.artifact_name,
-                &bundle.scope_kind,
-                &bundle.scope_id,
+                bundle.owner,
                 bundle.version,
             )),
         };
@@ -952,7 +951,12 @@ mod tests {
             pending: 0,
             has_conflict: false,
             view_state: None,
-            check_fixtures: Some(sample_check_fixtures("01ART", "Demo", "thread", "01THR", 1)),
+            check_fixtures: Some(sample_check_fixtures(
+                "01ART",
+                "Demo",
+                ThreadId::made_at(2),
+                1,
+            )),
         };
         let (index, _) = prepare_bundle_assets(&files, &opts).unwrap();
         let html = String::from_utf8(index).unwrap();
@@ -979,8 +983,7 @@ mod tests {
         let bundle = ArtifactBundlePage {
             artifact_id: "01ART".to_owned(),
             artifact_name: "Demo".to_owned(),
-            scope_kind: "thread".to_owned(),
-            scope_id: "01THR".to_owned(),
+            owner: ThreadId::made_at(2),
             version: 1,
             files,
             state: json!({}),
@@ -999,8 +1002,7 @@ mod tests {
         let fixtures = sample_check_fixtures(
             &meh_proto::id::ArtifactId::made_at(1).to_string(),
             "Demo",
-            "thread",
-            &meh_proto::id::ThreadId::made_at(2).to_string(),
+            ThreadId::made_at(2),
             1,
         );
         let _: meh_proto::ui::artifact::ArtifactContextView =

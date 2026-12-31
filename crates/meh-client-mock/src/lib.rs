@@ -870,12 +870,6 @@ impl Mock {
                             summary.updated_at_ms = at_ms;
                         }
                     }
-                    ManageArtifactAction::LegacyPromote { .. } => {
-                        return Err(ClientError::Refused {
-                            code: ErrorCode::Unreadable,
-                            message: "artifact promote has been replaced by move".to_owned(),
-                        });
-                    }
                     ManageArtifactAction::RestoreVersion { .. }
                     | ManageArtifactAction::RestoreCheckpoint { .. } => {
                         summary.updated_at_ms = at_ms;

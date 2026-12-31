@@ -117,8 +117,6 @@ pub struct ThreadsThere {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub knows_artifact_diagnostics: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub knows_global_artifacts: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub runs_unattended: bool,
 }
 

@@ -2,8 +2,8 @@ use super::{
     CloneFolders, Diagnosis, FoundAccount, FoundRepository, FoundServer, Hidden, Moved,
     TerminalAction, TerminalChunk, Unstarted,
     artifacts::{
-        ArtifactBlobSelection, ArtifactLocation, CreateArtifactRequest, EditArtifactRequest,
-        ListArtifactVersionsReply, ManageArtifactAction, MoveArtifactTarget, WorkerArtifactCreated,
+        ArtifactBlobSelection, ArtifactLocation, CreateArtifactReply, CreateArtifactRequest,
+        EditArtifactRequest, ListArtifactVersionsReply, ManageArtifactAction, MoveArtifactTarget,
         WorkerArtifactData, WorkerArtifactEdited, WorkerArtifactManaged,
         WorkerArtifactStateMutated,
     },
@@ -111,11 +111,12 @@ requests! {
         } => ();
         RemoveSpaceFile { space: SpaceId, path: String } => ();
         CreateArtifact {
+            artifact: ArtifactId,
             location: ArtifactLocation,
             #[serde(default)]
             is_sandboxed: bool,
             request: Box<CreateArtifactRequest>,
-        } => WorkerArtifactCreated;
+        } => CreateArtifactReply;
         EditArtifact {
             #[serde(default)]
             caller_sandboxed: bool,

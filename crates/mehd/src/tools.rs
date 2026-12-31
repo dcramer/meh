@@ -1527,8 +1527,7 @@ impl meh_artifacts::ArtifactHost for ArtifactToolHost {
                 html::check_artifact_bundle(html::ArtifactBundleCheck {
                     artifact_id: manifest_reply.summary.id.to_string(),
                     artifact_name: manifest_reply.summary.name.clone(),
-                    scope_kind: "thread".to_owned(),
-                    scope_id: manifest_reply.summary.owner.to_string(),
+                    owner: manifest_reply.summary.owner,
                     version: manifest_reply.version.version,
                     files,
                     state,

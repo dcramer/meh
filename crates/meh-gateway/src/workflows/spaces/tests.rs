@@ -1876,7 +1876,7 @@ async fn a_phone_with_operate_scope_and_no_admin_can_create_a_space() {
 async fn delete_space_with_artifacts_guards_expected_before_detaching_and_forgetting_device_preserves_space_artifacts()
  {
     use super::delete_space_with_artifacts;
-    use crate::components::artifacts::create_for_worker;
+    use crate::workflows::artifacts::create as create_artifact;
     use meh_link::{
         api::{
             artifacts::{ArtifactDisposition, CreateArtifactRequest},
@@ -1916,13 +1916,12 @@ async fn delete_space_with_artifacts_guards_expected_before_detaching_and_forget
     );
     office.near.link = art_worker.link;
 
-    let space_art = create_for_worker(
+    let space_art = create_artifact(
         &office.gateway,
         office.near.id,
         &CreateArtifactRequest {
             thread: space_thread,
             kind: ArtifactKind::Widget,
-            legacy_scope: None,
             name: "Launch Dashboard".into(),
             icon: None,
             files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>Launch</h1>".to_vec()))]),

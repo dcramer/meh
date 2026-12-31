@@ -183,6 +183,7 @@ impl LocalDevice {
             there: last.there,
             parts: reports.len(),
         });
+        reports.extend(self.all_artifacts().map_err(error_string)?);
         Ok(reports)
     }
 

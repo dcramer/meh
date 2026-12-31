@@ -96,7 +96,12 @@ impl LocalDevice {
             }
             WorkerCommand::CreateArtifact(create) => {
                 answer(create, |its| {
-                    self.worker_create_artifact(its.location, its.is_sandboxed, *its.request)
+                    self.worker_create_artifact(
+                        its.artifact,
+                        its.location,
+                        its.is_sandboxed,
+                        *its.request,
+                    )
                 })
                 .await
             }

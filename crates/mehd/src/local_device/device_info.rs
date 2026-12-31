@@ -12,8 +12,7 @@ use meh_link::{
     habitat::{SandboxAvailability, WorkerHabitats},
     hardware::Hardware,
 };
-use meh_proto::id::ArtifactId;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 pub(super) struct DeviceInfo(WorkerInfo);
 
@@ -23,9 +22,6 @@ impl DeviceInfo {
         hardware: Hardware,
         clones_to: String,
         checked: BTreeMap<String, ExtensionThere>,
-        artifact_generation: u64,
-        artifact_ids: BTreeSet<ArtifactId>,
-        artifact_summaries: BTreeMap<ArtifactId, meh_proto::artifact::ArtifactSummary>,
     ) -> Self {
         Self(WorkerInfo {
             is_getting_ready: true,
@@ -76,7 +72,6 @@ impl DeviceInfo {
                 knows_artifact_messages: true,
                 knows_artifact_starts: true,
                 knows_artifact_diagnostics: true,
-                knows_global_artifacts: true,
                 runs_unattended: true,
                 ..ThreadsThere::default()
             },
@@ -84,12 +79,7 @@ impl DeviceInfo {
                 is_supported: true,
                 folders: space_folder::existing(&home.spaces()).unwrap_or_default(),
             },
-            artifacts: ArtifactsThere {
-                is_supported: true,
-                generation: artifact_generation,
-                ids: artifact_ids,
-                summaries: artifact_summaries,
-            },
+            artifacts: ArtifactsThere { is_supported: true },
             ..WorkerInfo::default()
         })
     }

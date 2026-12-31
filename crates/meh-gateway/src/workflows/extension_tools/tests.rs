@@ -167,13 +167,12 @@ async fn create_artifact(
     name: &str,
     initial_state: Option<Value>,
 ) -> ArtifactId {
-    artifacts::create_for_worker(
+    crate::workflows::artifacts::create(
         &acme.gateway,
         acme.gateway.id(),
         &CreateArtifactRequest {
             thread,
             kind: ArtifactKind::Widget,
-            legacy_scope: None,
             name: name.into(),
             icon: None,
             files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>Hello</h1>".to_vec()))]),

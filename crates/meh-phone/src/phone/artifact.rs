@@ -1,6 +1,10 @@
 use super::{Actor, Done};
 use crate::drafts;
-use meh_client::{artifact_host::ArtifactAction, artifact_store::ApplyEventResult, drafts::Of};
+use meh_client::{
+    artifact_host::ArtifactAction,
+    artifact_store::{ApplyEventResult, NEEDS_A_NEWER_APP},
+    drafts::Of,
+};
 use meh_link::{
     api::{
         ErrorCode,
@@ -15,7 +19,7 @@ use meh_link::{
     client::ClientError,
 };
 use meh_proto::{
-    artifact::{ArtifactMessageOrigin, ArtifactSummary, StateMutationOutcome},
+    artifact::{ArtifactKind, ArtifactMessageOrigin, ArtifactSummary, StateMutationOutcome},
     id::{ArtifactId, DeviceId, ThreadId},
 };
 use serde_json::{Value, json};
@@ -638,6 +642,10 @@ impl Actor {
         }
         self.artifact.set_loading(false);
         match reply {
+            Ok(reply) if reply.summary.kind == ArtifactKind::Unknown => {
+                self.artifact.set_offline_device(None);
+                self.artifact.set_error(Some(NEEDS_A_NEWER_APP.to_owned()));
+            }
             Ok(reply) => {
                 self.artifact.set_deleted(false);
                 self.artifact.set_offline_device(None);
@@ -1317,25 +1325,28 @@ impl Actor {
                 ManageArtifactAction::RestoreArchived,
                 ArtifactManageAfter::Reload,
             )),
-            "restore_version" => version.map(|v| {
+            "restore_version" => version.zip(expected_version).map(|(version, expected)| {
                 (
                     ManageArtifactAction::RestoreVersion {
-                        version: v,
-                        expected_version,
+                        version,
+                        expected_version: expected,
                     },
                     ArtifactManageAfter::Reload,
                 )
             }),
-            "restore_checkpoint" => version.map(|v| {
-                (
-                    ManageArtifactAction::RestoreCheckpoint {
-                        version: v,
-                        expected_version,
-                        expected_state_rev,
-                    },
-                    ArtifactManageAfter::Reload,
-                )
-            }),
+            "restore_checkpoint" => {
+                let guards = version.zip(expected_version).zip(expected_state_rev);
+                guards.map(|((version, expected_version), expected_state_rev)| {
+                    (
+                        ManageArtifactAction::RestoreCheckpoint {
+                            version,
+                            expected_version,
+                            expected_state_rev,
+                        },
+                        ArtifactManageAfter::Reload,
+                    )
+                })
+            }
             "move" => target_thread.and_then(|target| {
                 let summary = self.board.index.artifacts.get(&artifact)?;
                 let expected = expected_generation.unwrap_or(summary.ownership_generation);

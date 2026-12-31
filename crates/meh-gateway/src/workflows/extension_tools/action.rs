@@ -966,7 +966,6 @@ impl GuardedAction for ExtensionToolAction {
             version: snap.version.version,
             state_rev: snap.summary.state_rev,
             updated_at_ms: snap.summary.updated_at_ms,
-            scope: "thread".to_owned(),
             archived: snap.summary.archived_at_ms.is_some(),
             is_sandboxed: snap.summary.is_sandboxed,
             hosts: hosts.clone(),

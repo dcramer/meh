@@ -12,8 +12,8 @@ use crate::{
 use meh_proto::{
     artifact::{
         ArtifactDiagnostic, ArtifactKind, ArtifactManifest, ArtifactSummary, ArtifactVersion,
-        FileEdit, LegacyArtifactScope, MAX_ARTIFACT_MESSAGE_BYTES, MAX_BUNDLE_BYTES,
-        MAX_STATE_BYTES, StateMutation, StateMutationOutcome, StateOp,
+        FileEdit, MAX_ARTIFACT_MESSAGE_BYTES, MAX_BUNDLE_BYTES, MAX_STATE_BYTES, StateMutation,
+        StateMutationOutcome, StateOp,
     },
     id::{ArtifactId, MessageId, SpaceId, ThreadId},
     thread::ThreadTarget,
@@ -33,56 +33,19 @@ pub const MAX_ARTIFACT_UPLOAD_BODY: usize = MAX_BUNDLE_BYTES / 3 * 4 + MAX_STATE
 pub struct ListArtifacts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<ThreadId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scope_kind: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scope_id: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub include_archived: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub query: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<usize>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub knows_global_artifacts: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ListArtifactsFilter {
-    Owner(ThreadId),
-    LegacySpace(SpaceId),
-    LegacyEmpty,
 }
 
 impl ListArtifacts {
     pub fn for_owner(owner: ThreadId) -> Self {
         Self {
             owner: Some(owner),
-            scope_kind: Some("thread".to_owned()),
-            scope_id: Some(owner.to_string()),
-            knows_global_artifacts: true,
             ..Self::default()
-        }
-    }
-
-    pub fn resolved_filter(&self) -> Result<Option<ListArtifactsFilter>, String> {
-        if let Some(owner) = self.owner {
-            return Ok(Some(ListArtifactsFilter::Owner(owner)));
-        }
-        match (self.scope_kind.as_deref(), self.scope_id.as_deref()) {
-            (None, None) => Ok(None),
-            (Some("global"), None | Some("")) => Ok(Some(ListArtifactsFilter::LegacyEmpty)),
-            (Some("global"), Some(_)) => Err("global scope does not take a scope_id".to_owned()),
-            (Some(kind), Some(id)) => match LegacyArtifactScope::from_parts(kind, id)? {
-                LegacyArtifactScope::Thread(thread) => Ok(Some(ListArtifactsFilter::Owner(thread))),
-                LegacyArtifactScope::Space(space) => {
-                    Ok(Some(ListArtifactsFilter::LegacySpace(space)))
-                }
-                LegacyArtifactScope::Project(_) | LegacyArtifactScope::Global => {
-                    Ok(Some(ListArtifactsFilter::LegacyEmpty))
-                }
-            },
-            _ => Err("scope_kind and scope_id must both be provided".to_owned()),
         }
     }
 }
@@ -171,8 +134,6 @@ pub enum ArtifactEvent {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FollowArtifact {
     pub artifact: ArtifactId,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub knows_global_artifacts: bool,
 }
 
 endpoint!(FollowArtifact: GET "/v2/artifacts/{artifact}/events" (artifact), Read => Live<ArtifactEvent>);
@@ -192,23 +153,16 @@ pub enum ManageArtifactAction {
         #[serde(default)]
         expected_generation: u64,
     },
-    #[serde(rename = "promote")]
-    LegacyPromote {
-        target: LegacyArtifactScope,
-    },
     Archive,
     RestoreArchived,
     RestoreVersion {
         version: u64,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        expected_version: Option<u64>,
+        expected_version: u64,
     },
     RestoreCheckpoint {
         version: u64,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        expected_version: Option<u64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        expected_state_rev: Option<u64>,
+        expected_version: u64,
+        expected_state_rev: u64,
     },
     Rename {
         name: String,
@@ -404,8 +358,6 @@ endpoint!(SendArtifactMessage: POST "/v2/artifacts/{artifact}/messages" (artifac
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CreateArtifactRequest {
     pub thread: ThreadId,
-    #[serde(default, rename = "scope", skip_serializing_if = "Option::is_none")]
-    pub legacy_scope: Option<LegacyArtifactScope>,
     pub kind: ArtifactKind,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -429,27 +381,11 @@ pub struct CreateArtifactReply {
     pub created: bool,
 }
 
-fn is_zero_u64(v: &u64) -> bool {
-    *v == 0
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ArtifactsThere {
-    #[serde(
-        rename = "device_artifacts",
-        skip_serializing_if = "std::ops::Not::not"
-    )]
+    #[serde(rename = "hosts_artifacts", skip_serializing_if = "std::ops::Not::not")]
     pub is_supported: bool,
-    #[serde(rename = "artifact_generation", skip_serializing_if = "is_zero_u64")]
-    pub generation: u64,
-    #[serde(rename = "artifact_ids", skip_serializing_if = "BTreeSet::is_empty")]
-    pub ids: BTreeSet<ArtifactId>,
-    #[serde(
-        rename = "artifact_summaries",
-        skip_serializing_if = "BTreeMap::is_empty"
-    )]
-    pub summaries: BTreeMap<ArtifactId, ArtifactSummary>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -485,20 +421,11 @@ pub enum ArtifactBlobSelection {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WorkerArtifactCreated {
-    pub reply: CreateArtifactReply,
-    pub worker_generation: u64,
-    pub seq: u64,
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WorkerArtifactEdited {
     pub reply: EditArtifactReply,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<Value>,
-    pub worker_generation: u64,
-    pub seq: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -511,16 +438,12 @@ pub struct WorkerArtifactData {
     pub checkpoint_state: Option<Value>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub blobs: BTreeMap<String, Bytes>,
-    pub worker_generation: u64,
-    pub seq: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WorkerArtifactStateMutated {
     pub outcome: StateMutationOutcome,
     pub summary: ArtifactSummary,
-    pub worker_generation: u64,
-    pub seq: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -528,39 +451,13 @@ pub struct WorkerArtifactManaged {
     pub summary: ArtifactSummary,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restored_state: Option<Value>,
-    pub worker_generation: u64,
-    pub seq: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct WorkerArtifactEvent {
-    pub artifact: ArtifactId,
-    pub worker_generation: u64,
-    pub seq: u64,
-    pub ownership_generation: u64,
-    #[serde(flatten)]
-    pub change: WorkerArtifactChange,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "change", rename_all = "snake_case")]
-pub enum WorkerArtifactChange {
-    Created {
-        summary: ArtifactSummary,
-    },
-    VersionUpdated {
-        summary: ArtifactSummary,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        state: Option<Value>,
-    },
-    StateUpdated {
-        summary: ArtifactSummary,
-        state: Value,
-    },
-    MetadataUpdated {
-        summary: ArtifactSummary,
-    },
-    Deleted,
+pub struct ArtifactReport {
+    pub summary: ArtifactSummary,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -635,8 +532,6 @@ pub struct WorkerMutateArtifactStateRequest {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkerListArtifactsRequest {
     pub thread: ThreadId,
-    #[serde(default, rename = "scope", skip_serializing_if = "Option::is_none")]
-    pub legacy_scope: Option<LegacyArtifactScope>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub query: Option<String>,
     #[serde(default)]
@@ -816,10 +711,44 @@ mod tests {
         assert!(written.body.is_none());
         let query = written.path.split_once('?').unwrap().1;
         let decoded: ListArtifacts = endpoint::read(&[], query, &[]).unwrap();
-        assert_eq!(
-            decoded.resolved_filter().unwrap(),
-            Some(ListArtifactsFilter::Owner(thread))
-        );
+        assert_eq!(decoded, req);
+    }
+
+    #[test]
+    fn an_artifact_this_version_cant_read_is_left_out_and_the_others_arrive() {
+        let [known, newer, unreadable] = [1, 2, 3].map(ArtifactId::made_at);
+        let artifact = |id: ArtifactId, kind: &str| {
+            serde_json::json!({
+                "id": id, "kind": kind, "owner": ThreadId::made_at(1),
+                "name": "Board", "latest_version": 1, "state_schema_version": 1, "state_rev": 0,
+                "created_at_ms": 1, "updated_at_ms": 1, "from_a_newer_version": [1],
+            })
+        };
+        let mut broken = artifact(unreadable, "widget");
+        broken["owner"] = serde_json::json!({"team": 1});
+        let report = serde_json::json!({
+            "report": "artifacts",
+            "artifacts": [artifact(known, "widget"), broken, artifact(newer, "hologram")],
+        });
+        let report: crate::api::Report = serde_json::from_value(report).unwrap();
+        let crate::api::Report::Artifacts { artifacts } = report else {
+            panic!("{report:?}");
+        };
+        let read: Vec<_> = artifacts.iter().map(|its| (its.id, its.kind)).collect();
+        let expected = [
+            (known, ArtifactKind::Widget),
+            (newer, ArtifactKind::Unknown),
+        ];
+        assert_eq!(read, expected);
+    }
+
+    #[test]
+    fn a_device_with_the_unreleased_messages_needs_an_update_first() {
+        let before = serde_json::json!({
+            "device_artifacts": true, "generation": 3, "ids": [ArtifactId::made_at(1)],
+        });
+        let there: ArtifactsThere = serde_json::from_value(before).unwrap();
+        assert!(!there.is_supported);
     }
 
     #[test]

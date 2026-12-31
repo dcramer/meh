@@ -53,10 +53,8 @@ impl From<ThreadState> for ArtifactThreadState {
 pub enum ArtifactScopeFilter {
     All,
     Current,
-    Thread,
     Space,
     Project,
-    Global,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,9 +62,6 @@ pub enum ArtifactScopeFilter {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ArtifactScopeView {
     Thread { id: ThreadId },
-    Space { id: SpaceId },
-    Project { id: ProjectId },
-    Global,
 }
 
 impl ArtifactScopeView {

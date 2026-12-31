@@ -380,7 +380,8 @@ impl Retarget for Report {
             | Self::Models { .. }
             | Self::Alert {}
             | Self::Terminal { .. }
-            | Self::ArtifactEvent { .. } => {}
+            | Self::Artifacts { .. }
+            | Self::Artifact { .. } => {}
         }
     }
 }

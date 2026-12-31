@@ -72,7 +72,7 @@ impl AgentGateway {
         req: &meh_link::api::artifacts::CreateArtifactRequest,
         authorize: impl Fn(&Index) -> Result<()>,
     ) -> Result<meh_link::api::artifacts::CreateArtifactReply> {
-        artifacts::create_for_worker(&self.gateway, self.device, req, authorize).await
+        crate::workflows::artifacts::create(&self.gateway, self.device, req, authorize).await
     }
 
     pub async fn edit_artifact(

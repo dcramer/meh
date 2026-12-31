@@ -1,14 +1,16 @@
 use super::*;
 use crate::{
+    Core,
     components::spaces::tests::{keep_space, owned_by},
     test_harness::{Bench, Worker, artifact_worker::ArtifactWorkerHandle, summary},
+    workflows::artifacts,
 };
 use meh_link::{
     api::{
-        Listed,
+        Listed, Report,
         artifacts::{
-            CreateArtifactRequest, EditArtifactRequest, ListArtifacts, ListArtifactsFilter,
-            ManageArtifactAction, WorkerManageArtifactRequest, WorkerReadArtifactRequest,
+            CreateArtifactRequest, EditArtifactRequest, ManageArtifactAction,
+            WorkerManageArtifactRequest, WorkerReadArtifactRequest,
         },
     },
     pairing::Bytes,
@@ -16,7 +18,7 @@ use meh_link::{
 };
 use meh_proto::{
     artifact::{
-        ArtifactKind, FileEdit, INDEX_HTML, LegacyArtifactScope, MAX_DIAGNOSTIC_MESSAGE_BYTES,
+        ArtifactKind, FileEdit, INDEX_HTML, MAX_DIAGNOSTIC_MESSAGE_BYTES,
         MAX_DIAGNOSTICS_PER_ARTIFACT, MAX_ICON_BYTES, RETAINED_CHECKPOINTS, RETAINED_VERSIONS,
         StateMutation, StateMutationOutcome, StateOp,
     },
@@ -50,7 +52,6 @@ fn create_req(thread: ThreadId, name: &str, idem: Option<&str>) -> CreateArtifac
     CreateArtifactRequest {
         thread,
         kind: ArtifactKind::Widget,
-        legacy_scope: None,
         name: name.into(),
         icon: Some("chart-bar".into()),
         files: BTreeMap::from([
@@ -85,10 +86,10 @@ async fn create_deduplicates_per_thread_and_edit_enforces_version_and_state_rev(
     seed_thread(&bench, thread_b, project);
 
     let req_a = create_req(thread_a, "Triage Board", Some("dashboard"));
-    let first = create_for_worker(&bench.gateway, dev, &req_a, allow)
+    let first = artifacts::create(&bench.gateway, dev, &req_a, allow)
         .await
         .unwrap();
-    let retry_a = create_for_worker(&bench.gateway, dev, &req_a, allow)
+    let retry_a = artifacts::create(&bench.gateway, dev, &req_a, allow)
         .await
         .unwrap();
     assert_eq!(first.summary.id, retry_a.summary.id);
@@ -96,7 +97,7 @@ async fn create_deduplicates_per_thread_and_edit_enforces_version_and_state_rev(
     assert_eq!(first.summary.owner_device, Some(dev));
 
     let req_b = create_req(thread_b, "Other Board", Some("dashboard"));
-    let other_thread = create_for_worker(&bench.gateway, dev, &req_b, allow)
+    let other_thread = artifacts::create(&bench.gateway, dev, &req_b, allow)
         .await
         .unwrap();
     assert_ne!(first.summary.id, other_thread.summary.id);
@@ -106,24 +107,14 @@ async fn create_deduplicates_per_thread_and_edit_enforces_version_and_state_rev(
         ..create_req(thread_a, "BadIcon", None)
     };
     assert!(
-        create_for_worker(&bench.gateway, dev, &bad_icon, allow)
-            .await
-            .is_err()
-    );
-
-    let legacy_project_scope = CreateArtifactRequest {
-        legacy_scope: Some(LegacyArtifactScope::Project(project)),
-        ..create_req(thread_a, "LegacyProject", None)
-    };
-    assert!(
-        create_for_worker(&bench.gateway, dev, &legacy_project_scope, allow)
+        artifacts::create(&bench.gateway, dev, &bad_icon, allow)
             .await
             .is_err()
     );
 
     let missing_owner = create_req(ThreadId::made_at(999), "Orphan", None);
     assert!(
-        create_for_worker(&bench.gateway, dev, &missing_owner, allow)
+        artifacts::create(&bench.gateway, dev, &missing_owner, allow)
             .await
             .is_err()
     );
@@ -300,7 +291,7 @@ async fn state_mutation_retries_return_coherent_current_rev_after_intervening_wr
         })
         .unwrap();
     seed_thread(&bench, thread, project);
-    let created = create_for_worker(
+    let created = artifacts::create(
         &bench.gateway,
         dev,
         &create_req(thread, "Counter", None),
@@ -457,7 +448,7 @@ async fn manage_move_rename_archive_restore_and_lifecycle_cleanup_work() {
     });
     seed_thread(&bench, thread, project);
 
-    let thread_art = create_for_worker(
+    let thread_art = artifacts::create(
         &bench.gateway,
         gw_dev,
         &create_req(thread, "Ephemeral", Some("same-key")),
@@ -465,7 +456,7 @@ async fn manage_move_rename_archive_restore_and_lifecycle_cleanup_work() {
     )
     .await
     .unwrap();
-    let moved_art = create_for_worker(
+    let moved_art = artifacts::create(
         &bench.gateway,
         gw_dev,
         &create_req(thread, "Keeper", Some("same-key-2")),
@@ -473,7 +464,7 @@ async fn manage_move_rename_archive_restore_and_lifecycle_cleanup_work() {
     )
     .await
     .unwrap();
-    let space_art = create_for_worker(
+    let space_art = artifacts::create(
         &bench.gateway,
         gw_dev,
         &create_req(space_thread, "Space Widget", None),
@@ -651,8 +642,8 @@ async fn manage_move_rename_archive_restore_and_lifecycle_cleanup_work() {
                 artifact: moved.id,
                 action: ManageArtifactAction::RestoreCheckpoint {
                     version: 1,
-                    expected_version: Some(99),
-                    expected_state_rev: None,
+                    expected_version: 99,
+                    expected_state_rev: 1,
                 },
             },
             allow,
@@ -669,8 +660,8 @@ async fn manage_move_rename_archive_restore_and_lifecycle_cleanup_work() {
             artifact: moved.id,
             action: ManageArtifactAction::RestoreCheckpoint {
                 version: 1,
-                expected_version: Some(2),
-                expected_state_rev: None,
+                expected_version: 2,
+                expected_state_rev: 1,
             },
         },
         allow,
@@ -738,7 +729,7 @@ async fn diagnostics_delta_read_checkpoint_pruning_and_thin_gateway_transfer_wor
         .unwrap();
     seed_thread(&bench, thread, project);
 
-    let created = create_for_worker(
+    let created = artifacts::create(
         &bench.gateway,
         gw_dev,
         &create_req(thread, "Diag", None),
@@ -862,12 +853,6 @@ async fn diagnostics_delta_read_checkpoint_pruning_and_thin_gateway_transfer_wor
         .unwrap();
     assert!(!has_transfer_table);
     assert!(!moved_dir.join("artifacts").exists());
-
-    let scoped_query = ListArtifacts::for_owner(thread);
-    assert_eq!(
-        scoped_query.resolved_filter().unwrap(),
-        Some(ListArtifactsFilter::Owner(thread))
-    );
 }
 
 #[tokio::test]
@@ -908,7 +893,7 @@ async fn sandbox_taint_persists_across_edits_and_diagnostic_forwarding_dedups_an
         .unwrap();
     });
 
-    let created = create_for_worker(
+    let created = artifacts::create(
         &bench.gateway,
         gw_dev,
         &create_req(clean_thread, "Board", None),
@@ -1130,13 +1115,12 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
     });
 
     let allow = |_: &Index| Ok(());
-    let clean_art = create_for_worker(
+    let clean_art = artifacts::create(
         &bench.gateway,
         gw_dev,
         &CreateArtifactRequest {
             thread: clean_thread,
             kind: ArtifactKind::Widget,
-            legacy_scope: None,
             name: "Clean Widget".into(),
             icon: None,
             files: BTreeMap::from([("index.html".into(), Bytes(b"<h1>Clean</h1>".to_vec()))]),
@@ -1149,13 +1133,12 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
     .unwrap()
     .summary
     .id;
-    let tainted_art = create_for_worker(
+    let tainted_art = artifacts::create(
         &bench.gateway,
         gw_dev,
         &CreateArtifactRequest {
             thread: sandbox_thread,
             kind: ArtifactKind::Widget,
-            legacy_scope: None,
             name: "Tainted Widget".into(),
             icon: None,
             files: BTreeMap::from([("index.html".into(), Bytes(b"<h1>Sand</h1>".to_vec()))]),
@@ -1439,13 +1422,12 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
             .unregister(clean_art, "frame_a", conn_gen);
     });
 
-    let thread_art = create_for_worker(
+    let thread_art = artifacts::create(
         &bench.gateway,
         gw_dev,
         &CreateArtifactRequest {
             thread: clean_thread,
             kind: ArtifactKind::Widget,
-            legacy_scope: None,
             name: "Pinned Thread Widget".into(),
             icon: None,
             files: BTreeMap::from([("index.html".into(), Bytes(b"<h1>Pin</h1>".to_vec()))]),
@@ -1500,13 +1482,12 @@ async fn eval_screenshot_validation_rejects_missing_corrupt_and_oversized_pngs()
         .unwrap();
     seed_thread(&bench, thread, project);
     let allow = |_: &Index| Ok(());
-    let created = create_for_worker(
+    let created = artifacts::create(
         &bench.gateway,
         gw_dev,
         &CreateArtifactRequest {
             thread,
             kind: ArtifactKind::Widget,
-            legacy_scope: None,
             name: "Shot Check".into(),
             icon: None,
             files: BTreeMap::from([("index.html".into(), Bytes(b"<h1>Shot</h1>".to_vec()))]),
@@ -1519,13 +1500,12 @@ async fn eval_screenshot_validation_rejects_missing_corrupt_and_oversized_pngs()
     .unwrap();
     assert!(created.created);
     assert!(!created.summary.is_sandboxed);
-    let replay = create_for_worker(
+    let replay = artifacts::create(
         &bench.gateway,
         gw_dev,
         &CreateArtifactRequest {
             thread,
             kind: ArtifactKind::Widget,
-            legacy_scope: None,
             name: "Shot Check".into(),
             icon: None,
             files: BTreeMap::from([("index.html".into(), Bytes(b"<h1>Shot</h1>".to_vec()))]),
@@ -1660,7 +1640,7 @@ async fn slice2a_safe_restore_versions_global_pin_and_cleanup() {
 
     let mut req = create_req(thread, "Planner", None);
     req.initial_state = Some(json!({"step": 1}));
-    let created = create_for_worker(&bench.gateway, gw_dev, &req, allow)
+    let created = artifacts::create(&bench.gateway, gw_dev, &req, allow)
         .await
         .unwrap();
     let id = created.summary.id;
@@ -1697,8 +1677,8 @@ async fn slice2a_safe_restore_versions_global_pin_and_cleanup() {
                 artifact: id,
                 action: ManageArtifactAction::RestoreCheckpoint {
                     version: 1,
-                    expected_version: Some(1),
-                    expected_state_rev: Some(99),
+                    expected_version: 1,
+                    expected_state_rev: 99,
                 },
             },
         )
@@ -1713,8 +1693,8 @@ async fn slice2a_safe_restore_versions_global_pin_and_cleanup() {
             artifact: id,
             action: ManageArtifactAction::RestoreCheckpoint {
                 version: 1,
-                expected_version: Some(1),
-                expected_state_rev: Some(1),
+                expected_version: 1,
+                expected_state_rev: 1,
             },
         },
     )
@@ -1790,7 +1770,7 @@ async fn slice2a_safe_restore_versions_global_pin_and_cleanup() {
                 artifact: id,
                 action: ManageArtifactAction::RestoreVersion {
                     version: 1,
-                    expected_version: Some(4),
+                    expected_version: 4,
                 },
             },
         )
@@ -1811,21 +1791,6 @@ async fn slice2a_safe_restore_versions_global_pin_and_cleanup() {
     assert_eq!(
         bench.gateway.index().state.artifacts_pinned.get(&id),
         Some(&true)
-    );
-
-    assert!(
-        manage_http(
-            bench.gateway.clone(),
-            caller(),
-            ManageArtifact {
-                artifact: id,
-                action: ManageArtifactAction::LegacyPromote {
-                    target: LegacyArtifactScope::Global,
-                },
-            },
-        )
-        .await
-        .is_err()
     );
 
     let moved = manage_http(
@@ -1891,7 +1856,7 @@ async fn slice2a_safe_restore_versions_global_pin_and_cleanup() {
 }
 
 #[tokio::test]
-async fn sandboxed_artifact_move_keeps_sticky_taint_and_rejects_legacy_promote() {
+async fn sandboxed_artifact_move_keeps_sticky_taint() {
     use crate::test_harness::Laptop;
     use meh_link::api::Scope;
 
@@ -1929,7 +1894,7 @@ async fn sandboxed_artifact_move_keeps_sticky_taint_and_rejects_legacy_promote()
         .unwrap();
     });
 
-    let created = create_for_worker(
+    let created = artifacts::create(
         &bench.gateway,
         gw_dev,
         &create_req(thread, "Tainted", None),
@@ -1938,21 +1903,6 @@ async fn sandboxed_artifact_move_keeps_sticky_taint_and_rejects_legacy_promote()
     .await
     .unwrap();
     assert!(created.summary.is_sandboxed);
-
-    assert!(
-        manage_http(
-            bench.gateway.clone(),
-            caller(),
-            ManageArtifact {
-                artifact: created.summary.id,
-                action: ManageArtifactAction::LegacyPromote {
-                    target: LegacyArtifactScope::Global,
-                },
-            },
-        )
-        .await
-        .is_err()
-    );
 
     let moved = manage_http(
         bench.gateway.clone(),
@@ -2010,7 +1960,7 @@ async fn client_rename_validates_authorizes_broadcasts_and_allows_archived() {
     seed_thread(&bench, thread, project);
     let mut req = create_req(thread, "Status Board", None);
     req.icon = Some("chart-bar".into());
-    let created = create_for_worker(&bench.gateway, gw_dev, &req, allow)
+    let created = artifacts::create(&bench.gateway, gw_dev, &req, allow)
         .await
         .unwrap();
     let id = created.summary.id;
@@ -2066,7 +2016,7 @@ async fn client_rename_validates_authorizes_broadcasts_and_allows_archived() {
         "Renamed Board"
     );
     match rx.try_recv().unwrap() {
-        ChannelSignal::Sequenced { events, .. } => {
+        ArtifactSignal::Reported { events, .. } => {
             assert!(matches!(
                 events.first(),
                 Some(ArtifactEvent::VersionUpdated { summary })
@@ -2074,7 +2024,7 @@ async fn client_rename_validates_authorizes_broadcasts_and_allows_archived() {
                         && summary.icon.as_deref() == Some("chart-bar")
             ));
         }
-        other => panic!("expected Sequenced VersionUpdated event on rename, got {other:?}"),
+        other => panic!("expected a reported VersionUpdated event on rename, got {other:?}"),
     }
 
     let archived = manage_http(
@@ -2163,7 +2113,7 @@ async fn phase2_cross_device_move_is_explicitly_rejected() {
         .unwrap();
     });
 
-    let created = create_for_worker(
+    let created = artifacts::create(
         &bench.gateway,
         worker_a.id,
         &create_req(thread_a, "Device A Board", None),
@@ -2237,7 +2187,7 @@ async fn phase2_offline_delete_queues_artifact_deletions_and_drains_on_reconnect
         .unwrap();
     });
 
-    let created = create_for_worker(
+    let created = artifacts::create(
         &bench.gateway,
         worker.id,
         &create_req(thread, "Offline Delete Me", None),
@@ -2293,7 +2243,7 @@ async fn phase2_offline_delete_queues_artifact_deletions_and_drains_on_reconnect
 }
 
 #[tokio::test]
-async fn phase2_follow_artifact_seq_gap_resnapshots_and_stale_owner_is_rejected() {
+async fn a_follower_gets_each_change_once_and_nothing_that_came_late() {
     use crate::test_harness::Laptop;
     use meh_link::api::Scope;
 
@@ -2335,7 +2285,7 @@ async fn phase2_follow_artifact_seq_gap_resnapshots_and_stale_owner_is_rejected(
         .unwrap();
     });
 
-    let created = create_for_worker(
+    let created = artifacts::create(
         &bench.gateway,
         worker.id,
         &create_req(thread_a, "Streamed", None),
@@ -2349,10 +2299,7 @@ async fn phase2_follow_artifact_seq_gap_resnapshots_and_stale_owner_is_rejected(
     let goes = follow_http(
         bench.gateway.clone(),
         caller(),
-        FollowArtifact {
-            artifact: id,
-            knows_global_artifacts: true,
-        },
+        FollowArtifact { artifact: id },
         listener,
     )
     .await
@@ -2389,22 +2336,28 @@ async fn phase2_follow_artifact_seq_gap_resnapshots_and_stale_owner_is_rejected(
         "expected StateUpdated, got {ev:?}"
     );
 
-    worker.bump_seq_for_gap(5);
-    worker.emit_state_event_directly(
-        &bench.gateway,
-        id,
-        json!({"count": 77, "items": ["a"]}),
-        0,
-        None,
+    let late = worker.change_state_there(id, json!({"count": 77, "items": ["a"]}));
+    let mut newer = worker.change_state_there(id, json!({"count": 78, "items": ["a"]}));
+    newer.summary.name = "Renamed".into();
+    worker.change_there(id, |its| its.name = "Renamed".into());
+    worker.report(&bench.gateway, newer.clone());
+    let mut next = async || -> ArtifactEvent {
+        serde_json::from_str(&meh_testing::soon(rx.recv()).await.unwrap()).unwrap()
+    };
+    let renamed = next().await;
+    assert!(
+        matches!(&renamed, ArtifactEvent::VersionUpdated { summary } if summary.name == "Renamed"),
+        "got {renamed:?}"
     );
-    let resnap: ArtifactEvent =
-        serde_json::from_str(&meh_testing::soon(rx.recv()).await.unwrap()).unwrap();
-    match resnap {
-        ArtifactEvent::Snapshot { state, .. } => {
-            assert_eq!(state["count"], json!(77));
-        }
-        other => panic!("expected Snapshot after seq gap, got {other:?}"),
-    }
+    let changed = next().await;
+    assert!(
+        matches!(&changed, ArtifactEvent::StateUpdated { state_rev: 3, state, .. }
+            if state["count"] == json!(78)),
+        "got {changed:?}"
+    );
+    worker.report(&bench.gateway, late);
+    worker.report(&bench.gateway, newer);
+    assert_eq!(bench.gateway.index().artifacts[&id].state_rev, 3);
 
     let moved = manage_http(
         bench.gateway.clone(),
@@ -2420,18 +2373,20 @@ async fn phase2_follow_artifact_seq_gap_resnapshots_and_stale_owner_is_rejected(
     .await
     .unwrap();
     assert_eq!(moved.ownership_generation, 1);
-    let moved_ev: ArtifactEvent =
-        serde_json::from_str(&meh_testing::soon(rx.recv()).await.unwrap()).unwrap();
-    assert!(matches!(
-        moved_ev,
-        ArtifactEvent::VersionUpdated { .. } | ArtifactEvent::Snapshot { .. }
-    ));
-
-    worker.emit_state_event_directly(&bench.gateway, id, json!({"count": 999}), 0, Some(999));
-    meh_testing::comes_to_rest().await;
+    let after_the_late_ones = next().await;
     assert!(
-        rx.try_recv().is_err(),
-        "stale ownership_generation event must be rejected"
+        matches!(&after_the_late_ones, ArtifactEvent::VersionUpdated { summary }
+            if summary.owner == thread_b),
+        "got {after_the_late_ones:?}"
+    );
+
+    let mut without_its_state = worker.change_state_there(id, json!({"count": 79}));
+    without_its_state.state = None;
+    worker.report(&bench.gateway, without_its_state);
+    let read_again = next().await;
+    assert!(
+        matches!(&read_again, ArtifactEvent::Snapshot { state, .. } if state["count"] == json!(79)),
+        "got {read_again:?}"
     );
 
     follow_task.abort();
@@ -2470,7 +2425,7 @@ async fn phase2_replacement_worker_takeover_guard_requires_artifact_presence() {
         .unwrap();
     });
 
-    let created = create_for_worker(
+    let created = artifacts::create(
         &bench.gateway,
         old_worker.id,
         &create_req(thread, "Guarded", None),
@@ -2495,13 +2450,122 @@ async fn phase2_replacement_worker_takeover_guard_requires_artifact_presence() {
         Some(old_worker.id),
         "replacement worker without artifact data must not overwrite owner_device_id"
     );
+
+    let mut its = created.summary.clone();
+    its.name = "Restored there".into();
+    let reports = vec![Report::Artifacts {
+        artifacts: vec![its],
+    }];
+    bench
+        .gateway
+        .report(new_worker.id, new_worker.link, reports)
+        .unwrap();
+    let listed = bench.gateway.index().artifacts[&id].clone();
+    assert_eq!(listed.owner_device, Some(old_worker.id));
+    bench.gateway.with(|core| {
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            replace_device(step, old_worker.id, new_worker.id)
+        })
+        .unwrap();
+    });
+    let listed = bench.gateway.index().artifacts[&id].clone();
+    assert_eq!(listed.owner_device, Some(new_worker.id));
+    assert_eq!(listed.name, "Restored there");
+}
+
+async fn with_an_unanswered_create(
+    bench: &Bench,
+    request: &CreateArtifactRequest,
+) -> (ArtifactWorkerHandle, ArtifactId) {
+    let project = ProjectId::made_at(1);
+    bench
+        .edits(|state| {
+            state.projects.insert(project, Project::default());
+        })
+        .unwrap();
+    seed_thread(bench, request.thread, project);
+    let device = bench.gateway.id();
+    let mut worker = ArtifactWorkerHandle::spawn_for_device(bench.gateway.clone(), device);
+    worker.loses_the_next_creates_answer();
+    let (gateway, asked) = (bench.gateway.clone(), request.clone());
+    let creates =
+        tokio::spawn(async move { artifacts::create(&gateway, device, &asked, allow).await });
+    meh_testing::until(async || worker.summaries().len(), |made| *made == 1).await;
+    let made = worker.summaries()[0].id;
+    worker.disconnect(&bench.gateway);
+    assert!(creates.await.unwrap().is_err());
+    assert!(bench.gateway.index().artifacts.is_empty());
+    (worker, made)
+}
+
+fn deleted_later(bench: &Bench, device: DeviceId) -> BTreeSet<ArtifactId> {
+    let due = |core: &mut Core| core.view().read(|db| deletions_on(db, device));
+    bench.gateway.with(due).unwrap()
 }
 
 #[tokio::test]
-async fn phase2_review_guards_stale_events_deleted_resurrection_and_offline_reconcile() {
+async fn a_create_that_was_interrupted_leaves_nothing_on_the_device() {
     let bench = Bench::new();
-    let worker = ArtifactWorkerHandle::spawn_for_device(bench.gateway.clone(), bench.gateway.id());
-    let gw_dev = bench.gateway.id();
+    let request = create_req(ThreadId::made_at(1), "Board", Some("call:1"));
+    let (mut worker, made) = with_an_unanswered_create(&bench, &request).await;
+    assert_eq!(deleted_later(&bench, worker.id), BTreeSet::from([made]));
+
+    worker.reconnect_and_report(&bench.gateway);
+    let works = tokio::spawn(bench.gateway.clone().works());
+    meh_testing::until(async || worker.has_artifact(made), |is_there| !is_there).await;
+    let due = async || deleted_later(&bench, worker.id);
+    meh_testing::until(due, |due| due.is_empty()).await;
+    works.abort();
+    assert!(bench.gateway.index().artifacts.is_empty());
+}
+
+#[tokio::test]
+async fn asking_again_after_an_interrupted_create_makes_one_artifact() {
+    let bench = Bench::new();
+    let request = create_req(ThreadId::made_at(1), "Board", Some("call:1"));
+    let (mut worker, made) = with_an_unanswered_create(&bench, &request).await;
+
+    worker.reconnect_and_report(&bench.gateway);
+    let created = artifacts::create(&bench.gateway, worker.id, &request, allow).await;
+    let created = created.unwrap();
+    assert!(created.created);
+    assert_ne!(created.summary.id, made);
+    let on_device: Vec<_> = worker.summaries().iter().map(|its| its.id).collect();
+    assert_eq!(on_device, [created.summary.id]);
+    let listed: Vec<_> = bench.gateway.index().artifacts.keys().copied().collect();
+    assert_eq!(listed, on_device);
+
+    let again = artifacts::create(&bench.gateway, worker.id, &request, allow).await;
+    let again = again.unwrap();
+    assert!(!again.created);
+    assert_eq!(again.summary.id, created.summary.id);
+    assert!(!deleted_later(&bench, worker.id).contains(&created.summary.id));
+}
+
+#[tokio::test]
+async fn an_artifact_of_an_unknown_kind_is_listed_and_can_be_deleted() {
+    let bench = Bench::new();
+    let request = create_req(ThreadId::made_at(1), "Board", None);
+    let (mut worker, _) = with_an_unanswered_create(&bench, &request).await;
+    worker.reconnect_and_report(&bench.gateway);
+    let created = artifacts::create(&bench.gateway, worker.id, &request, allow).await;
+    let id = created.unwrap().summary.id;
+    worker.change_there(id, |its| its.kind = ArtifactKind::Unknown);
+    worker.reconnect_and_report(&bench.gateway);
+    let kind = bench.gateway.index().artifacts[&id].kind;
+    assert_eq!(kind, ArtifactKind::Unknown);
+
+    let deletes =
+        |core: &mut Core| core.save(While::ItsTheGateway, Keep::ForSure, |step| delete(step, id));
+    bench.gateway.with(deletes).unwrap();
+    assert!(deleted_later(&bench, worker.id).contains(&id));
+}
+
+#[tokio::test]
+async fn the_index_follows_what_the_device_says_and_never_brings_back_a_deleted_artifact() {
+    let bench = Bench::new();
+    let mut worker =
+        ArtifactWorkerHandle::spawn_for_device(bench.gateway.clone(), bench.gateway.id());
     let project = ProjectId::made_at(1);
     let thread = ThreadId::made_at(60);
     bench
@@ -2510,128 +2574,41 @@ async fn phase2_review_guards_stale_events_deleted_resurrection_and_offline_reco
         })
         .unwrap();
     seed_thread(&bench, thread, project);
+    let request = create_req(thread, "Guard Test", None);
+    let created = artifacts::create(&bench.gateway, worker.id, &request, allow).await;
+    let created = created.unwrap().summary;
+    let id = created.id;
 
-    let created = create_for_worker(
-        &bench.gateway,
-        gw_dev,
-        &create_req(thread, "Guard Test", None),
-        allow,
-    )
-    .await
-    .unwrap();
-    let id = created.summary.id;
-
-    let edited = edit_for_worker(
-        &bench.gateway,
-        gw_dev,
-        &EditArtifactRequest {
-            thread,
-            artifact: id,
-            expected_version: 1,
-            expected_state_rev: None,
-            file: None,
-            edits: vec![],
-            put_files: BTreeMap::from([("index.html".into(), Bytes(b"<h1>v2</h1>".to_vec()))]),
-            delete_files: vec![],
-            replace_files: false,
-            from_folder: false,
-            note: Some("v2".into()),
-            next_state_schema_version: None,
-            state_ops: vec![],
-            save_checkpoint: false,
+    let newer = worker.change_state_there(id, json!({"count": 1}));
+    let older = ArtifactReport {
+        summary: ArtifactSummary {
+            name: "Old name".into(),
+            ..created
         },
-        allow,
-    )
-    .await
-    .unwrap();
-    assert_eq!(edited.summary.latest_version, 2);
-
-    let stale = ArtifactSummary {
-        latest_version: 1,
-        updated_at_ms: edited.summary.updated_at_ms.saturating_sub(1),
-        ..edited.summary.clone()
+        state: None,
     };
-    let applied = bench
-        .gateway
-        .with(|core| {
-            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-                update_existing_index(step, &stale, gw_dev, None)
-            })
-        })
-        .unwrap();
-    assert!(applied.is_none());
-    assert_eq!(bench.gateway.index().artifacts[&id].latest_version, 2);
+    worker.report(&bench.gateway, newer.clone());
+    worker.report(&bench.gateway, older);
+    let listed = bench.gateway.index().artifacts[&id].clone();
+    assert_eq!((listed.state_rev, &*listed.name), (1, "Guard Test"));
 
-    let mut offline_newer = edited.summary.clone();
-    offline_newer.latest_version = 3;
-    offline_newer.state_rev = 4;
-    offline_newer.updated_at_ms = edited.summary.updated_at_ms + 500;
-    let mut info = worker.info();
-    info.artifacts.summaries.insert(id, offline_newer.clone());
-    bench
-        .gateway
-        .with(|core| {
-            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-                heard(step, gw_dev, &info)
-            })
-        })
-        .unwrap();
-    assert_eq!(bench.gateway.index().artifacts[&id].latest_version, 3);
-    assert_eq!(bench.gateway.index().artifacts[&id].state_rev, 4);
+    worker.change_there(id, |its| {
+        its.name = "From a backup".into();
+        its.state_rev = 0;
+        its.updated_at_ms = 5;
+    });
+    worker.reconnect_and_report(&bench.gateway);
+    let listed = bench.gateway.index().artifacts[&id].clone();
+    assert_eq!(listed.name, "From a backup");
+    assert_eq!((listed.state_rev, listed.updated_at_ms), (0, 5));
 
     bench
         .gateway
-        .with(|core| {
-            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-                let _ = delete(step, id)?;
-                Ok(())
-            })
-        })
+        .with(|core| core.save(While::ItsTheGateway, Keep::ForSure, |step| delete(step, id)))
         .unwrap();
+    worker.report(&bench.gateway, newer);
+    worker.reconnect_and_report(&bench.gateway);
     assert!(!bench.gateway.index().artifacts.contains_key(&id));
-
-    let resurrected = bench
-        .gateway
-        .with(|core| {
-            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-                update_existing_index(step, &offline_newer, gw_dev, None)
-            })
-        })
-        .unwrap();
-    assert!(resurrected.is_none());
-    assert!(!bench.gateway.index().artifacts.contains_key(&id));
-
-    let mut state = State::load();
-    let mut rx = state.subscribe(id);
-    state.publish_sequenced(
-        id,
-        gw_dev,
-        0,
-        5,
-        1,
-        vec![ArtifactEvent::StateUpdated {
-            state_rev: 1,
-            state_schema_version: 1,
-            state: json!({"v": 1}),
-        }],
-    );
-    assert!(rx.try_recv().is_ok());
-    state.publish_sequenced(
-        id,
-        gw_dev,
-        0,
-        4,
-        99,
-        vec![ArtifactEvent::StateUpdated {
-            state_rev: 99,
-            state_schema_version: 1,
-            state: json!({"v": 99}),
-        }],
-    );
-    assert!(
-        rx.try_recv().is_err(),
-        "regressed worker_generation must be rejected"
-    );
 }
 
 #[tokio::test]
@@ -2663,7 +2640,7 @@ async fn phase2_forget_devices_removes_orphaned_non_space_artifacts() {
         .unwrap();
     });
 
-    let created = create_for_worker(
+    let created = artifacts::create(
         &bench.gateway,
         worker.id,
         &create_req(thread, "Orphan", None),
@@ -2699,7 +2676,7 @@ async fn an_agent_may_manage_an_artifact_only_if_it_still_may_once_its_turn_come
         .unwrap();
     seed_thread(&bench, thread, project);
     let create = create_req(thread, "Board", None);
-    let created = create_for_worker(&bench.gateway, device, &create, allow).await;
+    let created = artifacts::create(&bench.gateway, device, &create, allow).await;
     let artifact = created.unwrap().summary.id;
 
     let another_change = bench

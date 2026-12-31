@@ -37,12 +37,12 @@ pub fn definition(meta: Option<Map<String, Value>>) -> Value {
             "expected_version": {
                 "type": "integer",
                 "minimum": 1,
-                "description": "Optional current latest_version guard for restore_version / restore_checkpoint",
+                "description": "The latest_version you last read (required for restore_version and restore_checkpoint; refused if there's a newer one)",
             },
             "expected_state_rev": {
                 "type": "integer",
                 "minimum": 0,
-                "description": "Optional current state_rev guard for restore_checkpoint",
+                "description": "The state_rev you last read (required for restore_checkpoint; refused if the state changed since)",
             },
             "name": {
                 "type": "string",
@@ -95,6 +95,11 @@ pub(crate) async fn execute(
     let input: ManageInput =
         serde_json::from_value(arguments).map_err(|e| format!("invalid arguments: {e}"))?;
     let artifact = parse_artifact_id(&input.id)?;
+    let expected_version = || {
+        input
+            .expected_version
+            .ok_or_else(|| format!("{} requires expected_version", input.action))
+    };
     let action = match input.action.as_str() {
         "archive" => ManageArtifactAction::Archive,
         "restore_archived" => ManageArtifactAction::RestoreArchived,
@@ -104,7 +109,7 @@ pub(crate) async fn execute(
                 .ok_or_else(|| "restore_version requires version".to_owned())?;
             ManageArtifactAction::RestoreVersion {
                 version,
-                expected_version: input.expected_version,
+                expected_version: expected_version()?,
             }
         }
         "restore_checkpoint" => {
@@ -113,8 +118,10 @@ pub(crate) async fn execute(
                 .ok_or_else(|| "restore_checkpoint requires version".to_owned())?;
             ManageArtifactAction::RestoreCheckpoint {
                 version,
-                expected_version: input.expected_version,
-                expected_state_rev: input.expected_state_rev,
+                expected_version: expected_version()?,
+                expected_state_rev: input
+                    .expected_state_rev
+                    .ok_or_else(|| "restore_checkpoint requires expected_state_rev".to_owned())?,
             }
         }
         "rename" => {

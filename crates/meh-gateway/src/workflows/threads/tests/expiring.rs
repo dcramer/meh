@@ -441,7 +441,7 @@ async fn a_space_never_expires_and_is_never_deleted_by_itself() {
 
 #[tokio::test]
 async fn artifact_owning_expired_thread_is_protected_from_auto_purge() {
-    use crate::components::artifacts::create_for_worker;
+    use crate::workflows::artifacts::create as create_artifact;
     use meh_link::{api::artifacts::CreateArtifactRequest, pairing::Bytes};
     use meh_proto::artifact::{ArtifactKind, INDEX_HTML};
     use std::collections::BTreeMap;
@@ -454,13 +454,12 @@ async fn artifact_owning_expired_thread_is_protected_from_auto_purge() {
         clock.home.gateway.clone(),
         clock.home.near.id,
     );
-    let art = create_for_worker(
+    let art = create_artifact(
         &clock.home.gateway,
         clock.home.near.id,
         &CreateArtifactRequest {
             thread: protected,
             kind: ArtifactKind::Widget,
-            legacy_scope: None,
             name: "Protected Widget".into(),
             icon: None,
             files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>Keep</h1>".to_vec()))]),

@@ -350,7 +350,6 @@ impl Given {
                     version: summary.latest_version,
                     state_rev: summary.state_rev,
                     updated_at_ms: summary.updated_at_ms,
-                    scope: "thread".to_owned(),
                     archived: summary.archived_at_ms.is_some(),
                     is_sandboxed: summary.is_sandboxed,
                     hosts,

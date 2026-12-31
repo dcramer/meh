@@ -475,7 +475,6 @@ pub struct Artifact {
     pub version: u64,
     pub state_rev: u64,
     pub updated_at_ms: u64,
-    pub scope: String,
     pub archived: bool,
     pub is_sandboxed: bool,
     pub hosts: Vec<String>,

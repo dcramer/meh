@@ -9,7 +9,6 @@ use std::{fs, os::unix::fs::PermissionsExt as _};
 fn sample_create_req(thread: ThreadId, html: &str) -> CreateArtifactRequest {
     CreateArtifactRequest {
         thread,
-        legacy_scope: None,
         kind: ArtifactKind::Widget,
         name: "Dashboard".to_owned(),
         icon: Some("layout-dashboard".to_owned()),
@@ -20,7 +19,7 @@ fn sample_create_req(thread: ThreadId, html: &str) -> CreateArtifactRequest {
 }
 
 #[test]
-fn worker_store_uses_non_gateway_paths_and_persists_generation_and_editable_bundle() {
+fn an_artifact_and_its_folder_are_still_there_after_a_restart() {
     let dir = TestDir::new();
     let home = Home(dir.as_path().to_path_buf());
     let dev = DeviceId::made_at(1);
@@ -28,12 +27,12 @@ fn worker_store_uses_non_gateway_paths_and_persists_generation_and_editable_bund
     let space = SpaceId::made_at(20);
 
     let store = WorkerArtifactStore::open(home.clone(), dev).unwrap();
-    assert_eq!(store.generation(), 1);
     assert!(home.worker_artifacts_db().exists());
     assert!(!home.0.join("artifacts").exists());
 
-    let (created, ev) = store
+    let created = store
         .create(
+            ArtifactId::made_at(5),
             ArtifactLocation {
                 owner,
                 space: Some(space),
@@ -43,12 +42,9 @@ fn worker_store_uses_non_gateway_paths_and_persists_generation_and_editable_bund
             1000,
         )
         .unwrap();
-    assert!(created.reply.created);
-    assert_eq!(created.worker_generation, 1);
-    assert_eq!(created.seq, 1);
-    assert!(ev.is_some());
+    assert!(created.created);
 
-    let aid = created.reply.summary.id;
+    let aid = created.summary.id;
     let editable_path = home.space_artifact_dir(space, aid);
     assert_eq!(
         store.editable_dir_for(aid, owner),
@@ -63,8 +59,13 @@ fn worker_store_uses_non_gateway_paths_and_persists_generation_and_editable_bund
 
     drop(store);
     let reopened = WorkerArtifactStore::open(home.clone(), dev).unwrap();
-    assert_eq!(reopened.generation(), 2);
-    assert!(reopened.artifact_ids().contains(&aid));
+    assert!(
+        reopened
+            .summaries()
+            .unwrap()
+            .iter()
+            .any(|its| its.id == aid)
+    );
 }
 
 #[test]
@@ -75,15 +76,16 @@ fn worker_store_atomic_cas_state_receipts_and_from_folder_sync() {
     let owner = ThreadId::made_at(11);
 
     let store = WorkerArtifactStore::open(home.clone(), dev).unwrap();
-    let (created, _) = store
+    let created = store
         .create(
+            ArtifactId::made_at(5),
             ArtifactLocation { owner, space: None },
             false,
             &sample_create_req(owner, "<h1>v1</h1>"),
             1000,
         )
         .unwrap();
-    let aid = created.reply.summary.id;
+    let aid = created.summary.id;
     let editable_path = home.thread_artifact_dir(owner, aid);
     assert!(editable_path.join("index.html").exists());
 
@@ -203,8 +205,9 @@ fn worker_store_same_device_move_relocates_editable_dir_and_delete_cleans_up() {
     let thread_b = ThreadId::made_at(41);
 
     let store = WorkerArtifactStore::open(home.clone(), dev).unwrap();
-    let (created, _) = store
+    let created = store
         .create(
+            ArtifactId::made_at(5),
             ArtifactLocation {
                 owner: thread_a,
                 space: None,
@@ -214,7 +217,7 @@ fn worker_store_same_device_move_relocates_editable_dir_and_delete_cleans_up() {
             1000,
         )
         .unwrap();
-    let aid = created.reply.summary.id;
+    let aid = created.summary.id;
     let old_dir = home.thread_artifact_dir(thread_a, aid);
     let new_dir = home.space_artifact_dir(space_b, aid);
     assert!(old_dir.join("index.html").exists());
@@ -277,10 +280,10 @@ fn worker_store_same_device_move_relocates_editable_dir_and_delete_cleans_up() {
         "<h1>moved!</h1>"
     );
 
-    assert!(store.delete(aid).unwrap().is_some());
+    store.delete(aid).unwrap();
     assert!(!new_dir.exists());
-    assert!(!store.artifact_ids().contains(&aid));
-    assert!(store.delete(aid).unwrap().is_none());
+    assert!(!store.summaries().unwrap().iter().any(|its| its.id == aid));
+    store.delete(aid).unwrap();
 
     let own = home.0.join("mehd");
     fs::write(&own, "the old one").unwrap();
@@ -297,8 +300,9 @@ fn read_editable_bundle_rejects_oversized_file_upfront() {
     let dev = DeviceId::made_at(1);
     let thread = ThreadId::made_at(30);
     let store = WorkerArtifactStore::open(home.clone(), dev).unwrap();
-    let (created, _) = store
+    let created = store
         .create(
+            ArtifactId::made_at(5),
             ArtifactLocation {
                 owner: thread,
                 space: None,
@@ -308,7 +312,7 @@ fn read_editable_bundle_rejects_oversized_file_upfront() {
             1000,
         )
         .unwrap();
-    let aid = created.reply.summary.id;
+    let aid = created.summary.id;
     let folder = home.thread_artifact_dir(thread, aid);
     let huge = fs::File::create(folder.join("huge.bin")).unwrap();
     huge.set_len((meh_proto::artifact::MAX_BUNDLE_BYTES + 1) as u64)
@@ -344,8 +348,10 @@ impl Kept {
         let store = WorkerArtifactStore::open(home, DeviceId::made_at(4)).unwrap();
         let location = ArtifactLocation { owner, space: None };
         let create = sample_create_req(owner, "<h1>v1</h1>");
-        let (created, _) = store.create(location, false, &create, 1000).unwrap();
-        let artifact = created.reply.summary.id;
+        let created = store
+            .create(ArtifactId::made_at(5), location, false, &create, 1000)
+            .unwrap();
+        let artifact = created.summary.id;
         Self {
             dir,
             store,
@@ -375,15 +381,15 @@ impl Kept {
     }
 
     fn version(&self) -> u64 {
-        self.store.artifact_summaries()[&self.artifact].latest_version
+        self.store.summaries().unwrap()[0].latest_version
     }
 
-    fn saves(&self) -> Result<Option<WorkerArtifactEvent>, RpcError> {
+    fn saves(&self) -> Result<Option<ArtifactReport>, RpcError> {
         self.store.save_folder(self.artifact, 1500)
     }
 
     fn moves_to(&self, to: ThreadId) -> Result<WorkerArtifactManaged, RpcError> {
-        let summary = &self.store.artifact_summaries()[&self.artifact];
+        let summary = &self.store.summaries().unwrap()[0];
         let action = ManageArtifactAction::Move {
             thread: to,
             expected_generation: summary.ownership_generation,
@@ -576,10 +582,83 @@ fn an_artifact_is_only_deleted_together_with_its_folder() {
     fs::rename(&folder, &aside).unwrap();
     std::os::unix::fs::symlink(&aside, &folder).unwrap();
     assert!(kept.store.delete(kept.artifact).is_err());
-    assert!(kept.store.artifact_ids().contains(&kept.artifact));
+    assert!(
+        kept.store
+            .summaries()
+            .unwrap()
+            .iter()
+            .any(|its| its.id == kept.artifact)
+    );
 
     fs::remove_file(&folder).unwrap();
     fs::rename(&aside, &folder).unwrap();
-    assert!(kept.store.delete(kept.artifact).unwrap().is_some());
+    kept.store.delete(kept.artifact).unwrap();
     assert!(!folder.exists());
+}
+
+#[test]
+fn asking_again_with_the_same_key_gives_the_artifact_that_is_there() {
+    let kept = Kept::new();
+    let location = ArtifactLocation {
+        owner: kept.owner,
+        space: None,
+    };
+    let create = |id: ArtifactId, request: &CreateArtifactRequest| {
+        kept.store.create(id, location, false, request, 2000)
+    };
+    let mut request = sample_create_req(kept.owner, "<h1>v1</h1>");
+    request.idempotency_key = Some("call:1".into());
+    let ids = [6, 7, 8].map(ArtifactId::made_at);
+    let first = create(ids[0], &request).unwrap();
+    let again = create(ids[1], &request).unwrap();
+    assert!(first.created && !again.created);
+    assert_eq!(first.summary.id, ids[0]);
+    assert_eq!(again.summary.id, first.summary.id);
+
+    request.kind = ArtifactKind::Unknown;
+    request.idempotency_key = None;
+    assert!(create(ids[2], &request).is_err());
+    assert_eq!(kept.store.summaries().unwrap().len(), 2);
+}
+
+#[test]
+fn each_change_has_a_later_time_also_if_the_clock_goes_back() {
+    let kept = Kept::new();
+    let rename = |name: &str, now_ms| {
+        let action = ManageArtifactAction::Rename {
+            name: name.into(),
+            icon: None,
+        };
+        let done = kept
+            .store
+            .manage(kept.artifact, &action, None, false, None, now_ms);
+        done.unwrap().0.summary.updated_at_ms
+    };
+    assert_eq!(rename("One", 5000), 5000);
+    assert_eq!(rename("Two", 5000), 5001);
+    assert_eq!(rename("Three", 10), 5002);
+}
+
+#[test]
+fn an_artifact_that_cant_be_read_doesnt_hide_the_others() {
+    let kept = Kept::new();
+    kept.by_hand(
+        "INSERT INTO artifacts (id, kind, owner_thread_id, ownership_generation, name,
+             latest_version, state_schema_version, state_rev, created_at_ms, updated_at_ms)
+         VALUES ('broken', 'widget', 'nobody', 0, 'Broken', 1, 1, 0, 1, 1);
+         INSERT INTO artifacts SELECT '00000000000000000000000009', 'hologram', owner_thread_id,
+             space_id, ownership_generation, name, icon, latest_version, state_schema_version,
+             state_rev, created_by, idempotency_key, created_at_ms, updated_at_ms, archived_at_ms,
+             sandbox_tainted, last_editor_thread, folder_version
+         FROM artifacts WHERE name = 'Dashboard';",
+    );
+    let mut kinds: Vec<_> = kept
+        .store
+        .summaries()
+        .unwrap()
+        .iter()
+        .map(|its| its.kind)
+        .collect();
+    kinds.sort_by_key(|kind| kind.as_str());
+    assert_eq!(kinds, [ArtifactKind::Unknown, ArtifactKind::Widget]);
 }

@@ -8,10 +8,10 @@ pub use store::CROSS_DEVICE_MOVE_UNSUPPORTED;
 pub use store::{
     EXTENSION_NOTES_TABLE, LEGACY_SANDBOX_AND_EDITOR, LEGACY_TABLES, RENAME_TO_ARTIFACTS,
     affected_for_delete, all, delete, delete_affected_in_tx, delete_for_thread, deletions_on,
-    finish_deletion, fit, forget_devices, heard, load_extension_note, load_routing_meta,
-    load_summary, load_summary_with_device, owners_to_correct, rehome_for_thread, replace_device,
-    report_diagnostic, save_extension_note, update_existing_index, validate_move_target_for_delete,
-    with_indexed_owner,
+    finish_deletion, fit, forget_devices, list_created, load_extension_note, load_routing_meta,
+    load_summary, owner_device_for_thread, queue_deletion, rehome_for_thread, replace_device,
+    report_diagnostic, save_extension_note, take_all_reported, take_report,
+    validate_move_target_for_delete, with_indexed_owner,
 };
 
 use crate::{
@@ -28,20 +28,19 @@ use meh_link::{
     api::{
         Index,
         artifacts::{
-            ArtifactBlobSelection, ArtifactEvent, ArtifactInspectEvent, ArtifactLocation,
-            ClaimArtifactEval, ClaimArtifactEvalReply, CreateArtifactReply, CreateArtifactRequest,
-            DEFAULT_EVAL_TIMEOUT_MS, EditArtifactReply, EditArtifactRequest, EvalArtifactOutcome,
-            FollowArtifact, InspectArtifact, ListArtifactVersions, ListArtifactVersionsReply,
-            ListArtifacts, ListArtifactsFilter, ListArtifactsReply, MAX_EVAL_SCRIPT_BYTES,
-            MAX_EVAL_TIMEOUT_MS, ManageArtifact, ManageArtifactAction, MoveArtifactTarget,
-            MutateArtifactState, PinArtifact, ReadArtifact, ReadArtifactReply, ReplyArtifactEval,
-            UpdateArtifactFrame, WorkerArtifactData, WorkerEvalArtifactRequest,
+            ArtifactBlobSelection, ArtifactEvent, ArtifactInspectEvent, ArtifactReport,
+            ClaimArtifactEval, ClaimArtifactEvalReply, DEFAULT_EVAL_TIMEOUT_MS, EditArtifactReply,
+            EditArtifactRequest, EvalArtifactOutcome, FollowArtifact, InspectArtifact,
+            ListArtifactVersions, ListArtifactVersionsReply, ListArtifacts, ListArtifactsReply,
+            MAX_EVAL_SCRIPT_BYTES, MAX_EVAL_TIMEOUT_MS, ManageArtifact, ManageArtifactAction,
+            MoveArtifactTarget, MutateArtifactState, PinArtifact, ReadArtifact, ReadArtifactReply,
+            ReplyArtifactEval, UpdateArtifactFrame, WorkerArtifactData, WorkerEvalArtifactRequest,
             WorkerListArtifactsRequest, WorkerManageArtifactRequest,
             WorkerMutateArtifactStateRequest, WorkerReadArtifactReply, WorkerReadArtifactRequest,
-            root_of, same_artifact_family, space_for_owner,
+            same_artifact_family, space_for_owner,
         },
         worker_commands::{
-            CreateArtifact as WorkerCreateArtifactCmd, EditArtifact as WorkerEditArtifactCmd,
+            EditArtifact as WorkerEditArtifactCmd,
             ListArtifactVersions as WorkerListArtifactVersionsCmd,
             ManageArtifact as WorkerManageArtifactCmd,
             MutateArtifactState as WorkerMutateArtifactStateCmd,
@@ -51,10 +50,10 @@ use meh_link::{
     rpc::{RpcError, RpcErrorKind},
 };
 use meh_proto::{
-    artifact::{ArtifactSummary, LegacyArtifactScope, StateMutationOutcome, validate_rel_path},
+    artifact::{ArtifactSummary, StateMutationOutcome, validate_rel_path},
     id::{ArtifactId, DeviceId, ThreadId},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -66,45 +65,22 @@ const EVENT_CHANNEL_CAPACITY: usize = 64;
 const DEFAULT_LIST_LIMIT: usize = 100;
 const DIAGNOSTIC_DEDUP_WINDOW_MS: u64 = 60_000;
 const MAX_DIAGNOSTIC_FORWARDS_PER_MIN: usize = 5;
-const ANSWERS_WITHIN: Duration = Duration::from_secs(2 * 60);
+pub const ANSWERS_WITHIN: Duration = Duration::from_secs(2 * 60);
 
 #[derive(Clone, Debug)]
-enum ChannelSignal {
-    Sequenced {
-        owner_device: DeviceId,
-        ownership_generation: u64,
-        worker_generation: u64,
-        seq: u64,
+enum ArtifactSignal {
+    Reported {
+        at_ms: u64,
         events: Vec<ArtifactEvent>,
     },
-    Local {
-        event: Box<ArtifactEvent>,
-    },
+    Local(Box<ArtifactEvent>),
     Resnapshot,
 }
 
-struct ArtifactStream {
-    tx: broadcast::Sender<ChannelSignal>,
-    last_owner_device: Option<DeviceId>,
-    last_ownership_generation: u64,
-    last_worker_generation: u64,
-    last_seq: u64,
-}
-
-impl ArtifactStream {
-    fn new() -> Self {
-        Self {
-            tx: broadcast::channel(EVENT_CHANNEL_CAPACITY).0,
-            last_owner_device: None,
-            last_ownership_generation: 0,
-            last_worker_generation: 0,
-            last_seq: 0,
-        }
-    }
-}
-
 pub struct State {
-    streams: BTreeMap<ArtifactId, ArtifactStream>,
+    streams: BTreeMap<ArtifactId, broadcast::Sender<ArtifactSignal>>,
+    outdated_owners: BTreeSet<ArtifactId>,
+    listed_elsewhere: BTreeMap<(DeviceId, ArtifactId), ArtifactSummary>,
     diagnostic_seen: BTreeMap<(ArtifactId, u64, String), u64>,
     diagnostic_window: BTreeMap<ArtifactId, Vec<u64>>,
     inspect: inspect::InspectRegistry,
@@ -116,6 +92,8 @@ impl State {
     pub fn load() -> Self {
         Self {
             streams: BTreeMap::new(),
+            outdated_owners: BTreeSet::new(),
+            listed_elsewhere: BTreeMap::new(),
             diagnostic_seen: BTreeMap::new(),
             diagnostic_window: BTreeMap::new(),
             inspect: inspect::InspectRegistry::default(),
@@ -156,30 +134,37 @@ impl State {
         true
     }
 
-    fn subscribe(&mut self, artifact: ArtifactId) -> broadcast::Receiver<ChannelSignal> {
+    fn subscribe(&mut self, artifact: ArtifactId) -> broadcast::Receiver<ArtifactSignal> {
         self.streams
             .entry(artifact)
-            .or_insert_with(ArtifactStream::new)
-            .tx
+            .or_insert_with(|| broadcast::channel(EVENT_CHANNEL_CAPACITY).0)
             .subscribe()
     }
 
+    pub(super) fn owner_is_outdated(&mut self, artifact: ArtifactId, is_outdated: bool) {
+        match is_outdated {
+            true => self.outdated_owners.insert(artifact),
+            false => self.outdated_owners.remove(&artifact),
+        };
+    }
+
+    fn send(&mut self, artifact: ArtifactId, signal: ArtifactSignal) {
+        if let Some(stream) = self.streams.get(&artifact)
+            && stream.send(signal).is_err()
+        {
+            self.streams.remove(&artifact);
+        }
+    }
+
     pub(super) fn publish_local_event(&mut self, artifact: ArtifactId, event: ArtifactEvent) {
-        if matches!(
-            event,
-            ArtifactEvent::VersionUpdated { .. } | ArtifactEvent::Deleted
-        ) {
+        let is_deleted = matches!(event, ArtifactEvent::Deleted);
+        if is_deleted || matches!(event, ArtifactEvent::VersionUpdated { .. }) {
             self.inspect
                 .invalidate_artifact(artifact, "artifact changed");
         }
-        if let Some(stream) = self.streams.get(&artifact) {
-            let deleted = matches!(event, ArtifactEvent::Deleted);
-            let _ = stream.tx.send(ChannelSignal::Local {
-                event: Box::new(event),
-            });
-            if deleted || stream.tx.receiver_count() == 0 {
-                self.streams.remove(&artifact);
-            }
+        self.send(artifact, ArtifactSignal::Local(Box::new(event)));
+        if is_deleted {
+            self.streams.remove(&artifact);
         }
     }
 
@@ -187,89 +172,31 @@ impl State {
         self.locks.get(artifact)
     }
 
-    pub fn publish_sequenced(
+    pub(super) fn publish_reported(
         &mut self,
         artifact: ArtifactId,
-        owner_device: DeviceId,
-        ownership_generation: u64,
-        worker_generation: u64,
-        seq: u64,
+        at_ms: u64,
         events: Vec<ArtifactEvent>,
     ) {
-        let invalidates = events.iter().any(|e| {
-            matches!(
-                e,
-                ArtifactEvent::VersionUpdated { .. } | ArtifactEvent::Deleted
-            )
-        });
-        if invalidates {
+        if events
+            .iter()
+            .any(|event| matches!(event, ArtifactEvent::VersionUpdated { .. }))
+        {
             self.inspect
                 .invalidate_artifact(artifact, "artifact changed");
         }
-        let stream = self
-            .streams
-            .entry(artifact)
-            .or_insert_with(ArtifactStream::new);
-
-        if ownership_generation < stream.last_ownership_generation {
-            return;
-        }
-        if ownership_generation == stream.last_ownership_generation
-            && stream.last_owner_device == Some(owner_device)
-        {
-            if worker_generation < stream.last_worker_generation {
-                return;
-            }
-            if worker_generation == stream.last_worker_generation && seq <= stream.last_seq {
-                return;
-            }
-        }
-
-        let gap = stream.last_worker_generation != 0
-            && (ownership_generation > stream.last_ownership_generation
-                || stream.last_owner_device != Some(owner_device)
-                || worker_generation != stream.last_worker_generation
-                || seq > stream.last_seq.saturating_add(1));
-
-        stream.last_owner_device = Some(owner_device);
-        stream.last_ownership_generation = ownership_generation;
-        stream.last_worker_generation = worker_generation;
-        stream.last_seq = seq;
-
-        if stream.tx.receiver_count() == 0 {
-            return;
-        }
-        if gap {
-            let _ = stream.tx.send(ChannelSignal::Resnapshot);
-        } else if !events.is_empty() {
-            let deleted = events.iter().any(|e| matches!(e, ArtifactEvent::Deleted));
-            let _ = stream.tx.send(ChannelSignal::Sequenced {
-                owner_device,
-                ownership_generation,
-                worker_generation,
-                seq,
-                events,
-            });
-            if deleted {
-                self.streams.remove(&artifact);
-            }
-        }
+        self.send(artifact, ArtifactSignal::Reported { at_ms, events });
     }
 
     pub(super) fn publish_resnapshot(&mut self, artifact: ArtifactId) {
-        if let Some(stream) = self.streams.get(&artifact)
-            && stream.tx.receiver_count() > 0
-        {
-            let _ = stream.tx.send(ChannelSignal::Resnapshot);
-        }
-    }
-
-    pub(super) fn invalidate_inspect(&mut self, artifact: ArtifactId, reason: &str) {
-        self.inspect.invalidate_artifact(artifact, reason);
+        self.inspect
+            .invalidate_artifact(artifact, "artifact changed");
+        self.send(artifact, ArtifactSignal::Resnapshot);
     }
 
     pub(super) fn cleanup_deleted(&mut self, artifact: ArtifactId) {
         self.inspect.remove_artifact(artifact, "artifact deleted");
+        self.outdated_owners.remove(&artifact);
         self.diagnostic_window.remove(&artifact);
         self.diagnostic_seen.retain(|(id, _, _), _| *id != artifact);
     }
@@ -313,6 +240,36 @@ pub fn takes_artifacts(view: &View, device: DeviceId) -> Result<()> {
     }
 }
 
+pub fn owners_to_correct(view: &mut View, device: DeviceId) -> Vec<(ArtifactId, ThreadId, u64)> {
+    let outdated = view.mine_mut::<State>().outdated_owners.clone();
+    let index = view.index();
+    let its_own = |artifact: ArtifactId| {
+        let summary = index.artifacts.get(&artifact)?;
+        let is_here = summary.owner_device == Some(device)
+            && store::owner_device_for_thread(index, summary.owner) == Some(device);
+        is_here.then_some((artifact, summary.owner, summary.ownership_generation))
+    };
+    outdated.into_iter().filter_map(its_own).collect()
+}
+
+fn save_answer(
+    gateway: &Gateway,
+    worker: DeviceId,
+    summary: ArtifactSummary,
+    state: Option<Value>,
+) -> Result<Option<ArtifactSummary>> {
+    let report = ArtifactReport { summary, state };
+    gateway.with(|core| {
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            store::take_report(step, worker, report)
+        })
+    })
+}
+
+fn was_deleted() -> GatewayError {
+    RpcError::new(RpcErrorKind::Gone, "artifact was deleted").into()
+}
+
 pub async fn fetch_worker_artifact(
     gateway: &Gateway,
     caller: impl Into<RequestedBy>,
@@ -334,26 +291,13 @@ async fn list_http(
     _: Caller,
     asked: ListArtifacts,
 ) -> Result<ListArtifactsReply> {
-    let filter = asked.resolved_filter().map_err(RpcError::from)?;
-    if matches!(filter, Some(ListArtifactsFilter::LegacyEmpty)) {
-        return Ok(ListArtifactsReply {
-            artifacts: Vec::new(),
-        });
-    }
     let artifacts = gateway.with(|core| {
         let view = core.view();
         let index = view.index();
-        let items = index.artifacts.values().filter(|item| match filter {
-            None => true,
-            Some(ListArtifactsFilter::Owner(thread)) => {
-                same_artifact_family(index, item.owner, thread)
-            }
-            Some(ListArtifactsFilter::LegacySpace(space)) => index
-                .spaces
-                .get(&space)
-                .filter(|s| !s.deleting)
-                .is_some_and(|s| same_artifact_family(index, item.owner, s.thread_id)),
-            Some(ListArtifactsFilter::LegacyEmpty) => false,
+        let items = index.artifacts.values().filter(|item| {
+            asked
+                .owner
+                .is_none_or(|owner| same_artifact_family(index, item.owner, owner))
         });
         filter_summaries(
             items,
@@ -464,40 +408,8 @@ async fn mutate_state_http(
     )
     .await?;
 
-    if let StateMutationOutcome::Applied {
-        state_rev,
-        state_schema_version,
-        ref state,
-    } = mutated.outcome
-    {
-        let summary = mutated.summary;
-        let state_clone = state.clone();
-        let worker_gen = mutated.worker_generation;
-        let seq = mutated.seq;
-        gateway.with(|core| {
-            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-                let Some(saved) = store::update_existing_index(step, &summary, owner_device, None)?
-                else {
-                    return Ok(());
-                };
-                let own_gen = saved.ownership_generation;
-                step.change(move |st: &mut State| {
-                    st.publish_sequenced(
-                        asked.artifact,
-                        owner_device,
-                        own_gen,
-                        worker_gen,
-                        seq,
-                        vec![ArtifactEvent::StateUpdated {
-                            state_rev,
-                            state_schema_version,
-                            state: state_clone,
-                        }],
-                    );
-                });
-                Ok(())
-            })
-        })?;
+    if let StateMutationOutcome::Applied { state, .. } = &mutated.outcome {
+        save_answer(&gateway, owner_device, mutated.summary, Some(state.clone()))?;
     }
     Ok(mutated.outcome)
 }
@@ -545,7 +457,7 @@ async fn manage_inner(
     let lock = gateway.with(|core| core.view().mine_mut::<State>().locks.get(artifact));
     let _alone = lock.lock().await;
 
-    let (owner_device, actor_sandboxed, move_target, is_move) = gateway.with(|core| -> Result<_> {
+    let (owner_device, actor_sandboxed, move_target) = gateway.with(|core| -> Result<_> {
         let view = core.view();
         authorize(view.index())?;
         let (summary, owner_device) =
@@ -566,17 +478,7 @@ async fn manage_inner(
             ));
         }
         let mut move_target = None;
-        let mut is_move = false;
-        match &action {
-            ManageArtifactAction::LegacyPromote { .. } => {
-                return Err(store::bad(
-                    "artifact promote has been replaced by move; project and global scopes are no longer supported",
-                ));
-            }
-            ManageArtifactAction::Move {
-                thread,
-                expected_generation,
-            } => {
+        if let ManageArtifactAction::Move { thread, expected_generation } = &action {
                 if actor_thread.is_some() {
                     return Err(store::bad(
                         "moving artifacts between threads is only available from the app",
@@ -615,14 +517,12 @@ async fn manage_inner(
                     target_sandboxed,
                     allow_archived: allow_archived_move,
                 });
-                is_move = true;
-            }
-            _ => {}
         }
         takes_artifacts(&view, owner_device)?;
-        Ok((owner_device, actor_sandboxed, move_target, is_move))
+        Ok((owner_device, actor_sandboxed, move_target))
     })?;
 
+    let new_owner = move_target.map(|target| target.owner);
     let managed = asks(
         gateway,
         caller,
@@ -638,38 +538,17 @@ async fn manage_inner(
     )
     .await?;
 
-    let summary = managed.summary;
-    let restored_state = managed.restored_state;
-    let worker_gen = managed.worker_generation;
-    let seq = managed.seq;
-
-    gateway.with(|core| {
-        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            let Some(saved) =
-                store::update_existing_index(step, &summary, owner_device, actor_thread)?
-            else {
-                return Err(RpcError::new(RpcErrorKind::Gone, "artifact was deleted").into());
-            };
-            let own_gen = saved.ownership_generation;
-            let mut events = vec![ArtifactEvent::VersionUpdated {
-                summary: saved.clone(),
-            }];
-            if let Some(state) = restored_state {
-                events.push(ArtifactEvent::StateUpdated {
-                    state_rev: saved.state_rev,
-                    state_schema_version: saved.state_schema_version,
-                    state,
-                });
-            }
-            step.change(move |st: &mut State| {
-                if is_move {
-                    st.invalidate_inspect(artifact, "artifact moved");
-                }
-                st.publish_sequenced(artifact, owner_device, own_gen, worker_gen, seq, events);
-            });
-            Ok(saved)
-        })
-    })
+    let saved = save_answer(
+        gateway,
+        owner_device,
+        managed.summary,
+        managed.restored_state,
+    )?
+    .ok_or_else(was_deleted)?;
+    if new_owner.is_some_and(|owner| owner != saved.owner) {
+        return Err(store::bad("target thread does not exist"));
+    }
+    Ok(saved)
 }
 
 async fn pin_http(gateway: Gateway, caller: Caller, asked: PinArtifact) -> Result<()> {
@@ -687,23 +566,11 @@ async fn pin_http(gateway: Gateway, caller: Caller, asked: PinArtifact) -> Resul
     })
 }
 
-#[derive(Clone, Copy, Debug)]
-struct SnapshotCursor {
-    owner_device: DeviceId,
-    ownership_generation: u64,
-    worker_generation: u64,
-    seq: u64,
-}
-
 async fn subscribe_and_fetch_snapshot(
     gateway: &Gateway,
     caller: &Caller,
     artifact: ArtifactId,
-) -> Result<(
-    broadcast::Receiver<ChannelSignal>,
-    SnapshotCursor,
-    ArtifactEvent,
-)> {
+) -> Result<(broadcast::Receiver<ArtifactSignal>, u64, ArtifactEvent)> {
     let (rx, owner_device) = gateway.with(|core| -> Result<_> {
         let mut view = core.view();
         let (_, owner_device) =
@@ -740,18 +607,13 @@ async fn subscribe_and_fetch_snapshot(
     })?;
     let mut summary = store::with_indexed_owner(&indexed, data.summary);
     summary.has_errors = !diagnostics.is_empty();
-    let cursor = SnapshotCursor {
-        owner_device,
-        ownership_generation: summary.ownership_generation,
-        worker_generation: data.worker_generation,
-        seq: data.seq,
-    };
+    let as_of_ms = summary.updated_at_ms;
     let snapshot = ArtifactEvent::Snapshot {
         summary,
         state: data.state.unwrap_or_else(|| json!({})),
         diagnostics,
     };
-    Ok((rx, cursor, snapshot))
+    Ok((rx, as_of_ms, snapshot))
 }
 
 async fn follow_http(
@@ -760,7 +622,7 @@ async fn follow_http(
     asked: FollowArtifact,
     listener: Listener<ArtifactEvent>,
 ) -> Result<Goes> {
-    let (mut rx, mut cursor, snapshot) =
+    let (mut rx, mut as_of_ms, snapshot) =
         subscribe_and_fetch_snapshot(&gateway, &caller, asked.artifact).await?;
     Ok(Box::pin(async move {
         if !listener.hears(&snapshot).await {
@@ -772,84 +634,28 @@ async fn follow_http(
                 () = listener.leaves() => return,
                 signal = rx.recv() => signal,
             };
-            match received {
-                Ok(ChannelSignal::Local { event }) => {
-                    let deleted = matches!(*event, ArtifactEvent::Deleted);
-                    if !listener.hears(&*event).await || deleted {
+            let events = match received {
+                Ok(ArtifactSignal::Local(event)) => vec![*event],
+                Ok(ArtifactSignal::Reported { at_ms, events }) if at_ms > as_of_ms => {
+                    as_of_ms = at_ms;
+                    events
+                }
+                Ok(ArtifactSignal::Reported { .. }) => continue,
+                Ok(ArtifactSignal::Resnapshot) | Err(broadcast::error::RecvError::Lagged(_)) => {
+                    let again = subscribe_and_fetch_snapshot(&gateway, &caller, asked.artifact);
+                    let Ok((next_rx, next_as_of_ms, snapshot)) = again.await else {
                         return;
-                    }
-                }
-                Ok(ChannelSignal::Sequenced {
-                    owner_device,
-                    ownership_generation,
-                    worker_generation,
-                    seq,
-                    events,
-                }) => {
-                    if ownership_generation < cursor.ownership_generation {
-                        continue;
-                    }
-                    if ownership_generation == cursor.ownership_generation
-                        && owner_device != cursor.owner_device
-                    {
-                        match subscribe_and_fetch_snapshot(&gateway, &caller, asked.artifact).await
-                        {
-                            Ok((next_rx, next_cursor, snap)) => {
-                                rx = next_rx;
-                                cursor = next_cursor;
-                                if !listener.hears(&snap).await {
-                                    return;
-                                }
-                            }
-                            Err(_) => return,
-                        }
-                        continue;
-                    }
-                    if ownership_generation == cursor.ownership_generation
-                        && owner_device == cursor.owner_device
-                        && (worker_generation < cursor.worker_generation
-                            || (worker_generation == cursor.worker_generation && seq <= cursor.seq))
-                    {
-                        continue;
-                    }
-                    let contiguous = ownership_generation == cursor.ownership_generation
-                        && worker_generation == cursor.worker_generation
-                        && seq == cursor.seq.saturating_add(1);
-                    if !contiguous {
-                        match subscribe_and_fetch_snapshot(&gateway, &caller, asked.artifact).await
-                        {
-                            Ok((next_rx, next_cursor, snap)) => {
-                                rx = next_rx;
-                                cursor = next_cursor;
-                                if !listener.hears(&snap).await {
-                                    return;
-                                }
-                            }
-                            Err(_) => return,
-                        }
-                        continue;
-                    }
-                    cursor.seq = seq;
-                    for event in events {
-                        let deleted = matches!(event, ArtifactEvent::Deleted);
-                        if !listener.hears(&event).await || deleted {
-                            return;
-                        }
-                    }
-                }
-                Ok(ChannelSignal::Resnapshot) | Err(broadcast::error::RecvError::Lagged(_)) => {
-                    match subscribe_and_fetch_snapshot(&gateway, &caller, asked.artifact).await {
-                        Ok((next_rx, next_cursor, snap)) => {
-                            rx = next_rx;
-                            cursor = next_cursor;
-                            if !listener.hears(&snap).await {
-                                return;
-                            }
-                        }
-                        Err(_) => return,
-                    }
+                    };
+                    (rx, as_of_ms) = (next_rx, next_as_of_ms);
+                    vec![snapshot]
                 }
                 Err(broadcast::error::RecvError::Closed) => return,
+            };
+            for event in events {
+                let is_deleted = matches!(event, ArtifactEvent::Deleted);
+                if !listener.hears(&event).await || is_deleted {
+                    return;
+                }
             }
         }
     }))
@@ -1082,103 +888,6 @@ pub async fn eval_for_worker(
     }
 }
 
-pub async fn create_for_worker(
-    gateway: &Gateway,
-    caller_worker: DeviceId,
-    req: &CreateArtifactRequest,
-    authorize: impl Fn(&Index) -> Result<()>,
-) -> Result<CreateArtifactReply> {
-    if matches!(
-        req.legacy_scope,
-        Some(LegacyArtifactScope::Project(_) | LegacyArtifactScope::Global)
-    ) {
-        return Err(store::bad(
-            "project and global artifact scopes have been removed; artifacts are owned by threads",
-        ));
-    }
-    let _by = gateway.admits_worker(caller_worker)?;
-    let (owner_device, location, is_sandboxed) = gateway.with(|core| -> Result<_> {
-        let view = core.view();
-        let index = view.index();
-        authorize(index)?;
-        let owner = root_of(index, req.thread);
-        let space = space_for_owner(index, owner);
-        let owner_device = store::owner_device_for_thread(index, owner)
-            .ok_or_else(|| store::bad("artifact owner thread does not exist"))?;
-        takes_artifacts(&view, owner_device)?;
-        let is_sandboxed = index
-            .threads
-            .get(&req.thread)
-            .is_some_and(|t| t.summary.is_sandboxed)
-            || index
-                .threads
-                .get(&owner)
-                .is_some_and(|t| t.summary.is_sandboxed);
-        Ok((
-            owner_device,
-            ArtifactLocation { owner, space },
-            is_sandboxed,
-        ))
-    })?;
-
-    let created = asks(
-        gateway,
-        caller_worker,
-        owner_device,
-        WorkerCreateArtifactCmd {
-            location,
-            is_sandboxed,
-            request: Box::new(req.clone()),
-        },
-        ANSWERS_WITHIN,
-    )
-    .await?;
-
-    let summary = created.reply.summary.clone();
-    let artifact_id = summary.id;
-    let worker_gen = created.worker_generation;
-    let seq = created.seq;
-    let saved = gateway.with(|core| {
-        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            let Some(saved) = store::insert_new_index(
-                step,
-                &summary,
-                owner_device,
-                Some(req.thread),
-                Some(req.thread),
-            )?
-            else {
-                let _ = store::queue_deletion(step, artifact_id, owner_device)?;
-                return Ok(None);
-            };
-            let own_gen = saved.ownership_generation;
-            let event_summary = saved.clone();
-            step.change(move |st: &mut State| {
-                st.publish_sequenced(
-                    saved.id,
-                    owner_device,
-                    own_gen,
-                    worker_gen,
-                    seq,
-                    vec![ArtifactEvent::VersionUpdated {
-                        summary: event_summary,
-                    }],
-                );
-            });
-            Ok(Some(saved))
-        })
-    })?;
-    let Some(saved) = saved else {
-        return Err(RpcError::new(RpcErrorKind::Gone, "artifact owner thread was deleted").into());
-    };
-
-    Ok(CreateArtifactReply {
-        summary: saved,
-        files: created.reply.files,
-        created: created.reply.created,
-    })
-}
-
 pub async fn edit_for_worker(
     gateway: &Gateway,
     caller_worker: DeviceId,
@@ -1215,38 +924,9 @@ pub async fn edit_for_worker(
     )
     .await?;
 
-    let artifact = req.artifact;
-    let summary = edited.reply.summary.clone();
-    let state_out = edited.state;
-    let worker_gen = edited.worker_generation;
-    let seq = edited.seq;
-    let saved = gateway.with(|core| {
-        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            let Some(saved) =
-                store::update_existing_index(step, &summary, owner_device, Some(req.thread))?
-            else {
-                return Err(RpcError::new(RpcErrorKind::Gone, "artifact was deleted").into());
-            };
-            let own_gen = saved.ownership_generation;
-            let mut events = vec![ArtifactEvent::VersionUpdated {
-                summary: saved.clone(),
-            }];
-            if let Some(state_val) = state_out {
-                events.push(ArtifactEvent::StateUpdated {
-                    state_rev: saved.state_rev,
-                    state_schema_version: saved.state_schema_version,
-                    state: state_val,
-                });
-            }
-            step.change(move |st: &mut State| {
-                st.publish_sequenced(artifact, owner_device, own_gen, worker_gen, seq, events);
-            });
-            Ok(saved)
-        })
-    })?;
-
+    let saved = save_answer(gateway, owner_device, edited.reply.summary, edited.state)?;
     Ok(EditArtifactReply {
-        summary: saved,
+        summary: saved.ok_or_else(was_deleted)?,
         files: edited.reply.files,
     })
 }
@@ -1359,45 +1039,8 @@ pub async fn mutate_state_for_worker(
     )
     .await?;
 
-    if let StateMutationOutcome::Applied {
-        state_rev,
-        state_schema_version,
-        ref state,
-    } = mutated.outcome
-    {
-        let artifact = req.artifact;
-        let summary = mutated.summary;
-        let state_clone = state.clone();
-        let worker_gen = mutated.worker_generation;
-        let seq = mutated.seq;
-        gateway.with(|core| {
-            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-                let Some(saved) = store::update_existing_index(step, &summary, owner_device, None)?
-                else {
-                    return Ok(());
-                };
-                let own_gen = saved.ownership_generation;
-                let tainted = caller_sandboxed;
-                step.change(move |st: &mut State| {
-                    if tainted {
-                        st.invalidate_inspect(artifact, "sandbox taint changed");
-                    }
-                    st.publish_sequenced(
-                        artifact,
-                        owner_device,
-                        own_gen,
-                        worker_gen,
-                        seq,
-                        vec![ArtifactEvent::StateUpdated {
-                            state_rev,
-                            state_schema_version,
-                            state: state_clone,
-                        }],
-                    );
-                });
-                Ok(())
-            })
-        })?;
+    if let StateMutationOutcome::Applied { state, .. } = &mutated.outcome {
+        save_answer(gateway, owner_device, mutated.summary, Some(state.clone()))?;
     }
     Ok(mutated.outcome)
 }

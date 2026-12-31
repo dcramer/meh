@@ -1,7 +1,6 @@
 use super::super::{AgentGateway, answers};
 use crate::{
     components::{
-        artifacts,
         github::{self, tests::Desk},
         spaces::tests::{keep_space, owned_by},
     },
@@ -477,7 +476,6 @@ fn next(
             request: Box::new(CreateArtifactRequest {
                 thread: parent(),
                 kind: ArtifactKind::Widget,
-                legacy_scope: None,
                 name: "Widget".into(),
                 icon: None,
                 files: BTreeMap::from([(
@@ -542,7 +540,6 @@ fn next(
         Some(WorkerRequest::MutateArtifactState(_)) => worker_rpc::ListArtifacts {
             request: WorkerListArtifactsRequest {
                 thread: parent(),
-                legacy_scope: None,
                 include_archived: false,
                 query: None,
                 limit: None,
@@ -787,7 +784,6 @@ async fn changes_no_setting_or_key(is_the_gateway: bool) {
     info.spaces.is_supported = true;
     info.spaces.folders.insert(space());
     info.artifacts.is_supported = true;
-    info.artifacts.generation = 1;
     let has = |parent, pr| {
         let mut its = github::tests::with(pr, None);
         its.parent = parent;
@@ -907,13 +903,12 @@ async fn changes_no_setting_or_key(is_the_gateway: bool) {
     };
     gateway.with(|core| github::note_click(&mut core.view(), by, &click));
 
-    let seeded_artifact = artifacts::create_for_worker(
+    let seeded_artifact = crate::workflows::artifacts::create(
         &gateway,
         by,
         &CreateArtifactRequest {
             thread: parent(),
             kind: ArtifactKind::Widget,
-            legacy_scope: None,
             name: "Seeded".into(),
             icon: None,
             files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>Seed</h1>".to_vec()))]),

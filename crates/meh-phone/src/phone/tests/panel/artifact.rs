@@ -384,3 +384,28 @@ fn artifact_snapshot_exposes_move_targets_and_parent_thread() {
         "deleting Space must not expose Open <Space> parent_thread"
     );
 }
+
+#[test]
+fn an_artifact_of_a_kind_this_app_doesnt_know_asks_for_an_update() {
+    let mut its = shown();
+    let thread = its.thread;
+    let art = ArtifactId::made_at(78);
+    add_artifact(&mut its.bench, art, "Hologram", thread);
+    let actor = &mut its.bench.actor;
+    actor.open_artifact(Some(thread), art);
+    let mut summary = actor.board.index.artifacts[&art].clone();
+    summary.kind = ArtifactKind::Unknown;
+    let reply = json!({
+        "summary": summary,
+        "version": {
+            "version": 1, "files": {}, "state_schema_version": 1, "created_at_ms": 1,
+        },
+        "state": {},
+    });
+    let reply = serde_json::from_value(reply).unwrap();
+    let generation = actor.artifact.generation();
+    actor.finish_artifact_read(generation, DeviceId::made_at(1), art, Ok(reply));
+    let shown = actor.artifact.snapshot_json(&actor.board);
+    assert_eq!(shown["error"], "Update meh to see this.", "{shown}");
+    assert_eq!(actor.artifact.loaded_version(), None);
+}

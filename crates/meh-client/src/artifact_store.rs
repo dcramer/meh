@@ -485,6 +485,8 @@ pub fn offline_cached_label(device_name: &str) -> String {
     format!("{device_name} is offline · cached snapshot")
 }
 
+pub const NEEDS_A_NEWER_APP: &str = "Update meh to see this.";
+
 pub fn offline_unavailable_label(device_name: &str) -> String {
     format!("{device_name} is offline")
 }

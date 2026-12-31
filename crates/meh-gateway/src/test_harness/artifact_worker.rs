@@ -3,11 +3,11 @@ use meh_link::{
     api::{
         GatewayEnvelope, GatewayRequest, Report, WorkerInfo,
         artifacts::{
-            ArtifactBlobSelection, ArtifactLocation, ArtifactsThere, CreateArtifactReply,
-            CreateArtifactRequest, EditArtifactReply, EditArtifactRequest,
+            ArtifactBlobSelection, ArtifactLocation, ArtifactReport, ArtifactsThere,
+            CreateArtifactReply, CreateArtifactRequest, EditArtifactReply, EditArtifactRequest,
             ListArtifactVersionsReply, ManageArtifactAction, MoveArtifactTarget,
-            WorkerArtifactChange, WorkerArtifactCreated, WorkerArtifactData, WorkerArtifactEdited,
-            WorkerArtifactEvent, WorkerArtifactManaged, WorkerArtifactStateMutated,
+            WorkerArtifactData, WorkerArtifactEdited, WorkerArtifactManaged,
+            WorkerArtifactStateMutated,
         },
         gateway_rpc,
         worker_commands::WorkerCommand,
@@ -46,22 +46,20 @@ struct StoredArtifact {
 
 struct StoreInner {
     own_device: DeviceId,
-    generation: u64,
-    seq: u64,
     now: u64,
     artifacts: BTreeMap<ArtifactId, StoredArtifact>,
     blobs: BTreeMap<String, Vec<u8>>,
+    loses_an_answer: bool,
 }
 
 impl StoreInner {
     fn new(own_device: DeviceId) -> Self {
         Self {
             own_device,
-            generation: 1,
-            seq: 0,
             now: 1_700_000_000_000,
             artifacts: BTreeMap::new(),
             blobs: BTreeMap::new(),
+            loses_an_answer: false,
         }
     }
 
@@ -78,16 +76,13 @@ impl StoreInner {
         hash
     }
 
-    fn ids(&self) -> BTreeSet<ArtifactId> {
-        self.artifacts.keys().copied().collect()
-    }
-
     fn create(
         &mut self,
+        id: ArtifactId,
         location: ArtifactLocation,
         is_sandboxed: bool,
         req: &CreateArtifactRequest,
-    ) -> Result<(WorkerArtifactCreated, Option<WorkerArtifactEvent>), RpcError> {
+    ) -> Result<(CreateArtifactReply, Option<ArtifactReport>), RpcError> {
         let name = normalize_name(&req.name).map_err(RpcError::from)?;
         let icon = normalize_icon(req.icon.as_deref()).map_err(RpcError::from)?;
         if let Some(idem) = req.idempotency_key.as_deref().filter(|s| !s.is_empty())
@@ -102,14 +97,10 @@ impl StoreInner {
                 .get(&existing.summary.latest_version)
                 .unwrap();
             return Ok((
-                WorkerArtifactCreated {
-                    reply: CreateArtifactReply {
-                        summary: existing.summary.clone(),
-                        files: ver.files.clone(),
-                        created: false,
-                    },
-                    worker_generation: self.generation,
-                    seq: self.seq,
+                CreateArtifactReply {
+                    summary: existing.summary.clone(),
+                    files: ver.files.clone(),
+                    created: false,
                 },
                 None,
             ));
@@ -123,7 +114,6 @@ impl StoreInner {
         let state_bytes = validate_state_json(&initial_state).map_err(RpcError::from)?;
         let checkpoint_hash = self.put_blob(&state_bytes);
         let now = self.tick();
-        let id = ArtifactId::made_at(now);
         let summary = ArtifactSummary {
             id,
             kind: req.kind,
@@ -161,25 +151,15 @@ impl StoreInner {
                 receipts: Vec::new(),
             },
         );
-        self.seq += 1;
-        let event = WorkerArtifactEvent {
-            artifact: id,
-            worker_generation: self.generation,
-            seq: self.seq,
-            ownership_generation: 0,
-            change: WorkerArtifactChange::Created {
-                summary: summary.clone(),
-            },
+        let event = ArtifactReport {
+            summary: summary.clone(),
+            state: None,
         };
         Ok((
-            WorkerArtifactCreated {
-                reply: CreateArtifactReply {
-                    summary,
-                    files: manifest,
-                    created: true,
-                },
-                worker_generation: self.generation,
-                seq: self.seq,
+            CreateArtifactReply {
+                summary,
+                files: manifest,
+                created: true,
             },
             Some(event),
         ))
@@ -189,7 +169,7 @@ impl StoreInner {
         &mut self,
         caller_sandboxed: bool,
         req: &EditArtifactRequest,
-    ) -> Result<(WorkerArtifactEdited, Option<WorkerArtifactEvent>), RpcError> {
+    ) -> Result<(WorkerArtifactEdited, Option<ArtifactReport>), RpcError> {
         let now = self.tick();
         let entry = self
             .artifacts
@@ -375,16 +355,9 @@ impl StoreInner {
         slot.versions = versions;
         slot.state = state;
 
-        self.seq += 1;
-        let event = WorkerArtifactEvent {
-            artifact: req.artifact,
-            worker_generation: self.generation,
-            seq: self.seq,
-            ownership_generation: updated.ownership_generation,
-            change: WorkerArtifactChange::VersionUpdated {
-                summary: updated.clone(),
-                state: state_out.clone(),
-            },
+        let event = ArtifactReport {
+            summary: updated.clone(),
+            state: state_out.clone(),
         };
         Ok((
             WorkerArtifactEdited {
@@ -393,8 +366,6 @@ impl StoreInner {
                     files: next_manifest,
                 },
                 state: state_out,
-                worker_generation: self.generation,
-                seq: self.seq,
             },
             Some(event),
         ))
@@ -463,8 +434,6 @@ impl StoreInner {
             state,
             checkpoint_state,
             blobs,
-            worker_generation: self.generation,
-            seq: self.seq,
         })
     }
 
@@ -483,7 +452,7 @@ impl StoreInner {
         mutation: &StateMutation,
         caller_thread: Option<ThreadId>,
         caller_sandboxed: bool,
-    ) -> Result<(WorkerArtifactStateMutated, Option<WorkerArtifactEvent>), RpcError> {
+    ) -> Result<(WorkerArtifactStateMutated, Option<ArtifactReport>), RpcError> {
         if mutation.operation_id.trim().is_empty() {
             return Err(RpcError::from("operation_id cannot be empty"));
         }
@@ -513,8 +482,6 @@ impl StoreInner {
                         state: entry.state.clone(),
                     },
                     summary: entry.summary.clone(),
-                    worker_generation: self.generation,
-                    seq: self.seq,
                 },
                 None,
             ));
@@ -541,8 +508,6 @@ impl StoreInner {
                         reason,
                     },
                     summary: entry.summary.clone(),
-                    worker_generation: self.generation,
-                    seq: self.seq,
                 },
                 None,
             ));
@@ -564,16 +529,9 @@ impl StoreInner {
         }
         let summary = entry.summary.clone();
         let state = entry.state.clone();
-        self.seq += 1;
-        let event = WorkerArtifactEvent {
-            artifact,
-            worker_generation: self.generation,
-            seq: self.seq,
-            ownership_generation: summary.ownership_generation,
-            change: WorkerArtifactChange::StateUpdated {
-                summary: summary.clone(),
-                state: state.clone(),
-            },
+        let event = ArtifactReport {
+            summary: summary.clone(),
+            state: Some(state.clone()),
         };
         Ok((
             WorkerArtifactStateMutated {
@@ -583,8 +541,6 @@ impl StoreInner {
                     state,
                 },
                 summary,
-                worker_generation: self.generation,
-                seq: self.seq,
             },
             Some(event),
         ))
@@ -597,7 +553,7 @@ impl StoreInner {
         actor_thread: Option<ThreadId>,
         actor_sandboxed: bool,
         move_target: Option<MoveArtifactTarget>,
-    ) -> Result<(WorkerArtifactManaged, Option<WorkerArtifactEvent>), RpcError> {
+    ) -> Result<(WorkerArtifactManaged, Option<ArtifactReport>), RpcError> {
         let now = self.tick();
         let entry = self
             .artifacts
@@ -611,9 +567,6 @@ impl StoreInner {
             ));
         }
         match action {
-            ManageArtifactAction::LegacyPromote { .. } => {
-                Err(RpcError::from("promote is no longer supported"))
-            }
             ManageArtifactAction::Move {
                 thread,
                 expected_generation,
@@ -638,22 +591,14 @@ impl StoreInner {
                     slot.idempotency_key = None;
                 }
                 let updated = slot.summary.clone();
-                self.seq += 1;
-                let ev = WorkerArtifactEvent {
-                    artifact,
-                    worker_generation: self.generation,
-                    seq: self.seq,
-                    ownership_generation: updated.ownership_generation,
-                    change: WorkerArtifactChange::MetadataUpdated {
-                        summary: updated.clone(),
-                    },
+                let ev = ArtifactReport {
+                    summary: updated.clone(),
+                    state: None,
                 };
                 Ok((
                     WorkerArtifactManaged {
                         summary: updated,
                         restored_state: None,
-                        worker_generation: self.generation,
-                        seq: self.seq,
                     },
                     Some(ev),
                 ))
@@ -663,22 +608,14 @@ impl StoreInner {
                 slot.summary.archived_at_ms = Some(slot.summary.archived_at_ms.unwrap_or(now));
                 slot.summary.updated_at_ms = now;
                 let updated = slot.summary.clone();
-                self.seq += 1;
-                let ev = WorkerArtifactEvent {
-                    artifact,
-                    worker_generation: self.generation,
-                    seq: self.seq,
-                    ownership_generation: updated.ownership_generation,
-                    change: WorkerArtifactChange::MetadataUpdated {
-                        summary: updated.clone(),
-                    },
+                let ev = ArtifactReport {
+                    summary: updated.clone(),
+                    state: None,
                 };
                 Ok((
                     WorkerArtifactManaged {
                         summary: updated,
                         restored_state: None,
-                        worker_generation: self.generation,
-                        seq: self.seq,
                     },
                     Some(ev),
                 ))
@@ -688,22 +625,14 @@ impl StoreInner {
                 slot.summary.archived_at_ms = None;
                 slot.summary.updated_at_ms = now;
                 let updated = slot.summary.clone();
-                self.seq += 1;
-                let ev = WorkerArtifactEvent {
-                    artifact,
-                    worker_generation: self.generation,
-                    seq: self.seq,
-                    ownership_generation: updated.ownership_generation,
-                    change: WorkerArtifactChange::MetadataUpdated {
-                        summary: updated.clone(),
-                    },
+                let ev = ArtifactReport {
+                    summary: updated.clone(),
+                    state: None,
                 };
                 Ok((
                     WorkerArtifactManaged {
                         summary: updated,
                         restored_state: None,
-                        worker_generation: self.generation,
-                        seq: self.seq,
                     },
                     Some(ev),
                 ))
@@ -720,22 +649,14 @@ impl StoreInner {
                 slot.summary.is_sandboxed |= taint;
                 slot.summary.updated_at_ms = now;
                 let updated = slot.summary.clone();
-                self.seq += 1;
-                let ev = WorkerArtifactEvent {
-                    artifact,
-                    worker_generation: self.generation,
-                    seq: self.seq,
-                    ownership_generation: updated.ownership_generation,
-                    change: WorkerArtifactChange::MetadataUpdated {
-                        summary: updated.clone(),
-                    },
+                let ev = ArtifactReport {
+                    summary: updated.clone(),
+                    state: None,
                 };
                 Ok((
                     WorkerArtifactManaged {
                         summary: updated,
                         restored_state: None,
-                        worker_generation: self.generation,
-                        seq: self.seq,
                     },
                     Some(ev),
                 ))
@@ -754,9 +675,7 @@ impl StoreInner {
                         "archived artifact must be restored before changing version",
                     ));
                 }
-                if let Some(exp) = expected_version
-                    && *exp != entry.summary.latest_version
-                {
+                if *expected_version != entry.summary.latest_version {
                     return Err(RpcError::from("version conflict"));
                 }
                 let target_ver = entry.versions.get(version).cloned().ok_or_else(|| {
@@ -766,7 +685,7 @@ impl StoreInner {
                 let expected_rev = match action {
                     ManageArtifactAction::RestoreCheckpoint {
                         expected_state_rev, ..
-                    } => *expected_state_rev,
+                    } => Some(*expected_state_rev),
                     _ => None,
                 };
                 if let Some(exp_rev) = expected_rev
@@ -854,23 +773,14 @@ impl StoreInner {
                 slot.summary.is_sandboxed |= taint;
                 slot.summary.updated_at_ms = now;
                 let updated = slot.summary.clone();
-                self.seq += 1;
-                let ev = WorkerArtifactEvent {
-                    artifact,
-                    worker_generation: self.generation,
-                    seq: self.seq,
-                    ownership_generation: updated.ownership_generation,
-                    change: WorkerArtifactChange::VersionUpdated {
-                        summary: updated.clone(),
-                        state: restored_state.clone(),
-                    },
+                let ev = ArtifactReport {
+                    summary: updated.clone(),
+                    state: restored_state.clone(),
                 };
                 Ok((
                     WorkerArtifactManaged {
                         summary: updated,
                         restored_state,
-                        worker_generation: self.generation,
-                        seq: self.seq,
                     },
                     Some(ev),
                 ))
@@ -878,16 +788,8 @@ impl StoreInner {
         }
     }
 
-    fn delete(&mut self, artifact: ArtifactId) -> Option<WorkerArtifactEvent> {
-        let removed = self.artifacts.remove(&artifact)?;
-        self.seq += 1;
-        Some(WorkerArtifactEvent {
-            artifact,
-            worker_generation: self.generation,
-            seq: self.seq,
-            ownership_generation: removed.summary.ownership_generation,
-            change: WorkerArtifactChange::Deleted,
-        })
+    fn delete(&mut self, artifact: ArtifactId) {
+        self.artifacts.remove(&artifact);
     }
 
     fn store_files(
@@ -980,28 +882,29 @@ impl ArtifactWorkerHandle {
         Self::spawn_with_store(gateway, worker, store)
     }
 
-    fn hello_report(gateway: &Gateway, id: DeviceId, info: WorkerInfo) -> Report {
+    fn first_reports(&self, gateway: &Gateway) -> Vec<Report> {
         let index = gateway.index();
         let threads = index
             .threads
             .iter()
-            .filter(|(_, listed)| listed.worker == id)
+            .filter(|(_, listed)| listed.worker == self.id)
             .map(|(tid, listed)| (*tid, (listed.target, listed.summary.clone())))
             .collect();
-        Report::Hello {
-            info,
+        let hello = Report::Hello {
+            info: Self::info(),
             threads,
             projects: Default::default(),
             profiles: Default::default(),
             there: Default::default(),
             parts: Default::default(),
-        }
+        };
+        let artifacts = self.summaries();
+        vec![hello, Report::Artifacts { artifacts }]
     }
 
     pub fn spawn_and_report(gateway: Gateway, worker: Worker) -> Self {
         let handle = Self::spawn(gateway.clone(), worker);
-        let report = Self::hello_report(&gateway, handle.id, handle.info());
-        let _ = gateway.report(handle.id, handle.link, vec![report]);
+        let _ = gateway.report(handle.id, handle.link, handle.first_reports(&gateway));
         handle
     }
 
@@ -1018,8 +921,7 @@ impl ArtifactWorkerHandle {
 
     pub fn reconnect_and_report(&mut self, gateway: &Gateway) {
         self.reconnect(gateway);
-        let report = Self::hello_report(gateway, self.id, self.info());
-        let _ = gateway.report(self.id, self.link, vec![report]);
+        let _ = gateway.report(self.id, self.link, self.first_reports(gateway));
     }
 
     fn spawn_loop(
@@ -1049,12 +951,13 @@ impl ArtifactWorkerHandle {
                                     let _ = gateway.report(
                                         id,
                                         link,
-                                        vec![Report::ArtifactEvent {
-                                            event: Box::new(ev),
+                                        vec![Report::Artifact {
+                                            changed: Box::new(ev),
                                         }],
                                     );
                                 }
                             }
+                            Handled::AnswerWasLost => {}
                             Handled::NotArtifact(cmd) => {
                                 let _ = tx
                                     .send(GatewayEnvelope {
@@ -1098,74 +1001,52 @@ impl ArtifactWorkerHandle {
         }
     }
 
-    pub fn info(&self) -> WorkerInfo {
-        let inner = self.store.lock().unwrap();
-        let summaries = inner
-            .artifacts
-            .iter()
-            .map(|(id, entry)| (*id, entry.summary.clone()))
-            .collect();
+    pub fn info() -> WorkerInfo {
         WorkerInfo {
             online: true,
-            artifacts: ArtifactsThere {
-                is_supported: true,
-                generation: inner.generation,
-                ids: inner.ids(),
-                summaries,
-            },
+            artifacts: ArtifactsThere { is_supported: true },
             ..WorkerInfo::default()
         }
+    }
+
+    pub fn summaries(&self) -> Vec<ArtifactSummary> {
+        let inner = self.store.lock().unwrap();
+        inner
+            .artifacts
+            .values()
+            .map(|a| a.summary.clone())
+            .collect()
     }
 
     pub fn has_artifact(&self, artifact: ArtifactId) -> bool {
         self.store.lock().unwrap().artifacts.contains_key(&artifact)
     }
 
-    pub fn bump_seq_for_gap(&self, delta: u64) {
-        self.store.lock().unwrap().seq += delta;
+    pub fn loses_the_next_creates_answer(&self) {
+        self.store.lock().unwrap().loses_an_answer = true;
     }
 
-    pub fn emit_state_event_directly(
-        &self,
-        gateway: &Gateway,
-        artifact: ArtifactId,
-        new_state: Value,
-        ownership_generation: u64,
-        seq_override: Option<u64>,
-    ) {
+    pub fn change_there(&self, artifact: ArtifactId, change: impl FnOnce(&mut ArtifactSummary)) {
         let mut inner = self.store.lock().unwrap();
-        let seq = match seq_override {
-            Some(s) => {
-                inner.seq = s;
-                s
-            }
-            None => {
-                inner.seq += 1;
-                inner.seq
-            }
-        };
+        change(&mut inner.artifacts.get_mut(&artifact).unwrap().summary);
+    }
+
+    pub fn change_state_there(&self, artifact: ArtifactId, state: Value) -> ArtifactReport {
+        let mut inner = self.store.lock().unwrap();
+        let now = inner.tick();
         let entry = inner.artifacts.get_mut(&artifact).unwrap();
-        entry.state = new_state.clone();
+        entry.state = state.clone();
         entry.summary.state_rev += 1;
-        let summary = entry.summary.clone();
-        let generation = inner.generation;
-        drop(inner);
-        let _ = gateway.report(
-            self.id,
-            self.link,
-            vec![Report::ArtifactEvent {
-                event: Box::new(WorkerArtifactEvent {
-                    artifact,
-                    worker_generation: generation,
-                    seq,
-                    ownership_generation,
-                    change: WorkerArtifactChange::StateUpdated {
-                        summary,
-                        state: new_state,
-                    },
-                }),
-            }],
-        );
+        entry.summary.updated_at_ms = now;
+        ArtifactReport {
+            summary: entry.summary.clone(),
+            state: Some(state),
+        }
+    }
+
+    pub fn report(&self, gateway: &Gateway, changed: ArtifactReport) {
+        let changed = Box::new(changed);
+        let _ = gateway.report(self.id, self.link, vec![Report::Artifact { changed }]);
     }
 
     pub fn reconnect(&mut self, gateway: &Gateway) {
@@ -1185,7 +1066,8 @@ impl ArtifactWorkerHandle {
 }
 
 enum Handled {
-    Replied(Result<Value, RpcError>, Option<WorkerArtifactEvent>),
+    Replied(Result<Value, RpcError>, Option<ArtifactReport>),
+    AnswerWasLost,
     NotArtifact(WorkerCommand),
 }
 
@@ -1193,7 +1075,8 @@ fn handle_command(store: &Arc<Mutex<StoreInner>>, command: WorkerCommand) -> Han
     let mut inner = store.lock().unwrap();
     match command {
         WorkerCommand::CreateArtifact(cmd) => {
-            match inner.create(cmd.location, cmd.is_sandboxed, &cmd.request) {
+            match inner.create(cmd.artifact, cmd.location, cmd.is_sandboxed, &cmd.request) {
+                Ok(_) if std::mem::take(&mut inner.loses_an_answer) => Handled::AnswerWasLost,
                 Ok((reply, ev)) => Handled::Replied(Ok(json!(reply)), ev),
                 Err(err) => Handled::Replied(Err(err), None),
             }
@@ -1237,8 +1120,8 @@ fn handle_command(store: &Arc<Mutex<StoreInner>>, command: WorkerCommand) -> Han
             Err(err) => Handled::Replied(Err(err), None),
         },
         WorkerCommand::DeleteArtifact(cmd) => {
-            let ev = inner.delete(cmd.artifact);
-            Handled::Replied(Ok(Value::Null), ev)
+            inner.delete(cmd.artifact);
+            Handled::Replied(Ok(Value::Null), None)
         }
         other => Handled::NotArtifact(other),
     }

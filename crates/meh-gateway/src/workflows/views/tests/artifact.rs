@@ -134,13 +134,12 @@ async fn seed_artifact(acme: &Acme) -> ArtifactId {
         })
         .unwrap();
     });
-    let reply = artifacts::create_for_worker(
+    let reply = crate::workflows::artifacts::create(
         &acme.gateway,
         device,
         &CreateArtifactRequest {
             thread,
             kind: ArtifactKind::Widget,
-            legacy_scope: None,
             name: "Demo".into(),
             icon: None,
             files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>Hello</h1>".to_vec()))]),

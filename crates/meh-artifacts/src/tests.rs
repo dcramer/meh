@@ -29,7 +29,6 @@ struct MockHost {
     last_edit: Mutex<Option<EditArtifactRequest>>,
     last_manage: Mutex<Option<WorkerManageArtifactRequest>>,
     last_state: Mutex<Option<WorkerMutateArtifactStateRequest>>,
-    last_list: Mutex<Option<WorkerListArtifactsRequest>>,
     last_check: Mutex<Option<CheckArtifactRequest>>,
     last_eval: Mutex<Option<WorkerEvalArtifactRequest>>,
     last_open: Mutex<Option<ArtifactId>>,
@@ -49,7 +48,6 @@ impl MockHost {
             last_edit: Mutex::new(None),
             last_manage: Mutex::new(None),
             last_state: Mutex::new(None),
-            last_list: Mutex::new(None),
             last_check: Mutex::new(None),
             last_eval: Mutex::new(None),
             last_open: Mutex::new(None),
@@ -227,9 +225,8 @@ impl ArtifactHost for MockHost {
 
     fn list_artifacts<'a>(
         &'a self,
-        req: WorkerListArtifactsRequest,
+        _: WorkerListArtifactsRequest,
     ) -> Work<'a, Result<ListArtifactsReply, String>> {
-        *self.last_list.lock().unwrap() = Some(req);
         let summary = self.sample_summary(ArtifactId::made_at(10), self.thread);
         Box::pin(async move {
             Ok(ListArtifactsReply {
@@ -487,15 +484,6 @@ async fn create_edit_read_state_list_manage_and_check_round_trip() {
     .await
     .unwrap();
     assert_eq!(listed["isError"], false);
-    assert_eq!(
-        host.last_list
-            .lock()
-            .unwrap()
-            .as_ref()
-            .unwrap()
-            .legacy_scope,
-        None
-    );
 
     let renamed = handle_request(
         &host,
@@ -756,8 +744,8 @@ async fn open_artifact_and_global_scope_round_trip() {
         host.last_manage.lock().unwrap().as_ref().unwrap().action,
         ManageArtifactAction::RestoreCheckpoint {
             version: 1,
-            expected_version: Some(2),
-            expected_state_rev: Some(7),
+            expected_version: 2,
+            expected_state_rev: 7,
         }
     );
 }

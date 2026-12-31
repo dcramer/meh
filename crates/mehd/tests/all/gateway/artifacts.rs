@@ -214,7 +214,8 @@ async fn meh_artifacts_mcp_server_creates_edits_reads_mutates_and_manages_end_to
             "id": id,
             "action": "restore_checkpoint",
             "version": 2,
-            "expected_version": 2
+            "expected_version": 2,
+            "expected_state_rev": 2
         }),
     )
     .await;

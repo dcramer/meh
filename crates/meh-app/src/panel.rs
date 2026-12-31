@@ -1903,13 +1903,13 @@ impl Shell {
         };
         let restore_code = meh_link::api::artifacts::ManageArtifactAction::RestoreVersion {
             version: target_ver,
-            expected_version: Some(latest_version),
+            expected_version: latest_version,
         };
         let restore_checkpoint =
             meh_link::api::artifacts::ManageArtifactAction::RestoreCheckpoint {
                 version: target_ver,
-                expected_version: Some(latest_version),
-                expected_state_rev: Some(current_state_rev),
+                expected_version: latest_version,
+                expected_state_rev: current_state_rev,
             };
         if schema_differs {
             self.confirm(

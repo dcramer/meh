@@ -249,7 +249,7 @@ fn a_chat_is_only_reached_by_a_device_that_has_it() {
 }
 
 #[test]
-fn artifact_authorization_enforces_thread_space_project_and_promotion_boundaries() {
+fn artifact_authorization_enforces_thread_space_and_project_boundaries() {
     use meh_link::api::{
         SpaceSummary,
         artifacts::{
@@ -258,7 +258,7 @@ fn artifact_authorization_enforces_thread_space_project_and_promotion_boundaries
         },
     };
     use meh_proto::{
-        artifact::{ArtifactKind, ArtifactSummary, INDEX_HTML, LegacyArtifactScope},
+        artifact::{ArtifactKind, ArtifactSummary, INDEX_HTML},
         id::ArtifactId,
     };
     use std::collections::{BTreeMap, BTreeSet};
@@ -348,12 +348,11 @@ fn artifact_authorization_enforces_thread_space_project_and_promotion_boundaries
     let art_space = put_artifact(&mut index, 13, t_space);
 
     let may = |dev, what: WorkerRequest| authorization::may_ask(&index, dev, &what).is_ok();
-    let create = |thread, legacy_scope| -> WorkerRequest {
+    let create = |thread| -> WorkerRequest {
         worker_rpc::CreateArtifact {
             request: Box::new(CreateArtifactRequest {
                 thread,
                 kind: ArtifactKind::Widget,
-                legacy_scope,
                 name: "X".into(),
                 icon: None,
                 files: BTreeMap::from([(
@@ -392,31 +391,12 @@ fn artifact_authorization_enforces_thread_space_project_and_promotion_boundaries
         }
         .into()
     };
-    let legacy_promote = |thread, artifact, target| -> WorkerRequest {
-        worker_rpc::ManageArtifact {
-            request: WorkerManageArtifactRequest {
-                thread,
-                artifact,
-                action: ManageArtifactAction::LegacyPromote { target },
-            },
-        }
-        .into()
-    };
+    assert!(may(dev_a, create(t_proj)));
+    assert!(!may(dev_b, create(t_proj)));
 
-    assert!(may(dev_a, create(t_proj, None)));
-    assert!(!may(
-        dev_a,
-        create(t_proj, Some(LegacyArtifactScope::Project(proj_a)))
-    ));
-    assert!(!may(
-        dev_a,
-        create(t_proj, Some(LegacyArtifactScope::Global))
-    ));
-    assert!(!may(dev_b, create(t_proj, None)));
-
-    assert!(may(dev_a, create(t_space, None)));
-    assert!(may(dev_b, create(t_space_sub, None)));
-    assert!(!may(dev_b, create(t_space, None)));
+    assert!(may(dev_a, create(t_space)));
+    assert!(may(dev_b, create(t_space_sub)));
+    assert!(!may(dev_b, create(t_space)));
 
     assert!(may(dev_a, read(t_proj, art_proj_thread)));
     assert!(!may(dev_a, read(t_proj, art_other_thread)));
@@ -430,18 +410,6 @@ fn artifact_authorization_enforces_thread_space_project_and_promotion_boundaries
         !may(dev_a, move_art(t_proj, art_proj_thread, t_space)),
         "Move is human-only in v1"
     );
-    assert!(!may(
-        dev_a,
-        legacy_promote(
-            t_proj,
-            art_proj_thread,
-            LegacyArtifactScope::Project(proj_a)
-        )
-    ));
-    assert!(!may(
-        dev_a,
-        legacy_promote(t_space, art_space, LegacyArtifactScope::Global)
-    ));
 }
 
 #[test]
@@ -755,22 +723,17 @@ fn space_access_allows_space_root_and_descendants_across_devices_and_rejects_unr
 }
 
 #[test]
-fn thread_owned_artifact_sandbox_automation_and_legacy_scope_rules() {
+fn thread_owned_artifact_sandbox_and_automation_rules() {
     use meh_link::api::{
-        artifacts::{
-            CreateArtifactRequest, ManageArtifactAction, WorkerListArtifactsRequest,
-            WorkerManageArtifactRequest, WorkerMutateArtifactStateRequest,
-            WorkerReadArtifactRequest,
-        },
+        artifacts::{WorkerMutateArtifactStateRequest, WorkerReadArtifactRequest},
         automations::ListedAutomation,
         devices::WorkerInfo,
         worker_rpc,
     };
     use meh_proto::{
-        artifact::{ArtifactKind, ArtifactSummary, INDEX_HTML, LegacyArtifactScope, StateMutation},
+        artifact::{ArtifactKind, ArtifactSummary, StateMutation},
         id::{ArtifactId, AutomationId, AutomationRunId},
     };
-    use std::collections::BTreeMap;
 
     let mut index = Index::default();
     let profile = ProfileId::made_at(1);
@@ -892,37 +855,6 @@ fn thread_owned_artifact_sandbox_automation_and_legacy_scope_rules() {
         }
         .into()
     };
-    let create_legacy_global = |thread| -> WorkerRequest {
-        worker_rpc::CreateArtifact {
-            request: Box::new(CreateArtifactRequest {
-                thread,
-                legacy_scope: Some(LegacyArtifactScope::Global),
-                kind: ArtifactKind::Widget,
-                name: "G".into(),
-                icon: None,
-                files: BTreeMap::from([(
-                    INDEX_HTML.into(),
-                    meh_link::pairing::Bytes(b"x".to_vec()),
-                )]),
-                initial_state: None,
-                idempotency_key: None,
-            }),
-        }
-        .into()
-    };
-    let legacy_promote = |thread, artifact| -> WorkerRequest {
-        worker_rpc::ManageArtifact {
-            request: WorkerManageArtifactRequest {
-                thread,
-                artifact,
-                action: ManageArtifactAction::LegacyPromote {
-                    target: LegacyArtifactScope::Global,
-                },
-            },
-        }
-        .into()
-    };
-
     assert!(
         authorization::may_ask(&index, worker, &read_art(sandboxed_child, tainted_art)).is_ok()
     );
@@ -937,26 +869,6 @@ fn thread_owned_artifact_sandbox_automation_and_legacy_scope_rules() {
     assert!(authorization::may_ask(&index, worker, &read_art(auto_run_2, auto_art)).is_ok());
     assert!(authorization::may_ask(&index, worker, &mutate_art(auto_run_2, auto_art)).is_ok());
     assert!(authorization::may_ask(&index, worker, &read_art(other_auto_run, auto_art)).is_err());
-
-    assert!(authorization::may_ask(&index, worker, &create_legacy_global(root_thread)).is_err());
-    assert!(
-        authorization::may_list_artifacts(
-            &index,
-            worker,
-            &WorkerListArtifactsRequest {
-                thread: root_thread,
-                legacy_scope: Some(LegacyArtifactScope::Global),
-                query: None,
-                include_archived: false,
-                limit: None,
-            },
-        )
-        .unwrap()
-        .is_empty()
-    );
-    assert!(
-        authorization::may_ask(&index, worker, &legacy_promote(root_thread, clean_art)).is_err()
-    );
 
     let deleting_space = SpaceId::made_at(70);
     let deleting_space_thread = ThreadId::made_at(71);

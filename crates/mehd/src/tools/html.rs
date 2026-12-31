@@ -134,8 +134,7 @@ pub async fn check(
 pub struct ArtifactBundleCheck {
     pub artifact_id: String,
     pub artifact_name: String,
-    pub scope_kind: String,
-    pub scope_id: String,
+    pub owner: ThreadId,
     pub version: u64,
     pub files: std::collections::BTreeMap<String, Vec<u8>>,
     pub state: Value,
@@ -153,8 +152,7 @@ pub async fn check_artifact_bundle(
     let page = chrome::ArtifactBundlePage {
         artifact_id: check.artifact_id,
         artifact_name: check.artifact_name,
-        scope_kind: check.scope_kind,
-        scope_id: check.scope_id,
+        owner: check.owner,
         version: check.version,
         files: check.files,
         state: check.state,

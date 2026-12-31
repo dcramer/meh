@@ -1535,8 +1535,13 @@ pub enum Report {
         terminal: String,
         chunk: TerminalChunk,
     },
-    ArtifactEvent {
-        event: Box<artifacts::WorkerArtifactEvent>,
+    Artifacts {
+        #[serde(deserialize_with = "meh_proto::compat_serde::those_known")]
+        artifacts: Vec<ArtifactSummary>,
+    },
+    Artifact {
+        #[serde(flatten)]
+        changed: Box<artifacts::ArtifactReport>,
     },
     Ask {
         ask: u64,

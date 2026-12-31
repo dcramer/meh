@@ -141,9 +141,6 @@ pub(crate) async fn execute(
         .or_else(|| host.call_id().map(str::to_owned));
     let req = CreateArtifactRequest {
         thread: host.thread(),
-        legacy_scope: Some(meh_proto::artifact::LegacyArtifactScope::Thread(
-            host.thread(),
-        )),
         kind: ArtifactKind::Widget,
         name,
         icon: input

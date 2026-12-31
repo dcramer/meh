@@ -65,7 +65,6 @@ pub(crate) async fn execute(
         serde_json::from_value(arguments).map_err(|e| format!("invalid arguments: {e}"))?;
     let req = WorkerListArtifactsRequest {
         thread: host.thread(),
-        legacy_scope: None,
         query: input
             .query
             .map(|q| q.trim().to_owned())

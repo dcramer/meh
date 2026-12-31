@@ -1494,7 +1494,7 @@ fn dismiss_findings_clears_skipped_drift_runs_by_id_and_by_automation() {
 
 #[tokio::test]
 async fn prune_old_runs_exempts_artifact_owning_run_without_promoting() {
-    use crate::components::artifacts::create_for_worker;
+    use crate::workflows::artifacts::create as create_artifact;
     use meh_link::{api::artifacts::CreateArtifactRequest, pairing::Bytes};
     use meh_proto::artifact::{ArtifactKind, INDEX_HTML};
     use std::collections::BTreeMap;
@@ -1585,13 +1585,12 @@ async fn prune_old_runs_exempts_artifact_owning_run_without_promoting() {
     );
     let (art_run_id, art_thread) = run_threads[0];
     let (plain_run_id, plain_thread) = run_threads[1];
-    let art = create_for_worker(
+    let art = create_artifact(
         gw,
         worker,
         &CreateArtifactRequest {
             thread: art_thread,
             kind: ArtifactKind::Widget,
-            legacy_scope: None,
             name: "Daily Metric".into(),
             icon: None,
             files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>Metric</h1>".to_vec()))]),
