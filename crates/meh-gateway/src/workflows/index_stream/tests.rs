@@ -900,10 +900,11 @@ async fn thread_owned_artifacts_remain_visible_to_older_apps_with_wire_scope_com
         .unwrap();
     });
 
-    let _art_worker = crate::test_harness::artifact_worker::ArtifactWorkerHandle::spawn_for_device(
-        bench.gateway.clone(),
-        bench.gateway.id(),
-    );
+    let mut art_worker =
+        crate::test_harness::artifact_worker::ArtifactWorkerHandle::spawn_for_device(
+            bench.gateway.clone(),
+            bench.gateway.id(),
+        );
     let created = crate::components::artifacts::create_for_worker(
         &bench.gateway,
         bench.gateway.id(),
@@ -922,6 +923,7 @@ async fn thread_owned_artifacts_remain_visible_to_older_apps_with_wire_scope_com
     .await
     .unwrap();
     let id = created.summary.id;
+    art_worker.reconnect_and_report(&bench.gateway);
 
     let old_index = get_index(
         bench.gateway.clone(),
@@ -944,6 +946,30 @@ async fn thread_owned_artifacts_remain_visible_to_older_apps_with_wire_scope_com
         .await
         .unwrap();
     assert!(new_index.artifacts.contains_key(&id));
+
+    let worker = bench.gateway.id();
+    let index = bench.gateway.index();
+    let info = index.workers[&worker].clone();
+    assert!(info.artifacts.ids.contains(&id) && info.artifacts.summaries.contains_key(&id));
+    let is_hidden = |info: &WorkerInfo| {
+        let its = &info.artifacts;
+        its.is_supported && its.ids.is_empty() && its.summaries.is_empty()
+    };
+    assert!(is_hidden(&new_index.workers[&worker]));
+    let index = Box::new(index);
+    match as_asked(&bench.gateway, News::All { index }, FollowNews::OURS) {
+        News::All { index } => assert!(is_hidden(&index.workers[&worker])),
+        other => panic!("{other:?}"),
+    }
+    let info = Box::new(info);
+    match as_asked(
+        &bench.gateway,
+        News::Worker { worker, info },
+        FollowNews::OURS,
+    ) {
+        News::Worker { info, .. } => assert!(is_hidden(&info)),
+        other => panic!("{other:?}"),
+    }
 }
 
 #[tokio::test]

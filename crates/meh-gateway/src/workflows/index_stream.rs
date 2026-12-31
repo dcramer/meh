@@ -15,7 +15,7 @@ use crate::{
 pub(crate) use hidden_spaces::HiddenSpaces;
 use meh_link::{
     api::{
-        DerivedStates, Index, News, Scope,
+        DerivedStates, Index, News, Scope, WorkerInfo,
         devices::{DeviceState, FollowNews, GetIndex},
         views::Place,
     },
@@ -95,6 +95,7 @@ pub async fn get_index(gateway: Gateway, caller: Caller, asked: GetIndex) -> Res
         if !asked.knows_artifacts {
             index.artifacts.clear();
         }
+        index.workers.values_mut().for_each(hide_artifact_inventory);
         if !asked.knows_automations {
             index.automations.clear();
             index.automation_findings.clear();
@@ -229,6 +230,11 @@ fn as_asked(gateway: &Gateway, news: News, asked: FollowNews) -> News {
     news
 }
 
+fn hide_artifact_inventory(info: &mut WorkerInfo) {
+    info.artifacts.ids.clear();
+    info.artifacts.summaries.clear();
+}
+
 fn with_extensions_as_known(gateway: &Gateway, mut news: News, asked: FollowNews) -> News {
     let (state, views) = match &mut news {
         News::All { index } => {
@@ -238,6 +244,7 @@ fn with_extensions_as_known(gateway: &Gateway, mut news: News, asked: FollowNews
             if !asked.knows_artifacts {
                 index.artifacts.clear();
             }
+            index.workers.values_mut().for_each(hide_artifact_inventory);
             if !asked.knows_automations {
                 index.automations.clear();
                 index.automation_findings.clear();
@@ -245,6 +252,10 @@ fn with_extensions_as_known(gateway: &Gateway, mut news: News, asked: FollowNews
             (&mut index.state, &mut index.views)
         }
         News::State { state, views, .. } => (&mut **state, views),
+        News::Worker { info, .. } => {
+            hide_artifact_inventory(info);
+            return news;
+        }
         _ => return news,
     };
     gateway.with(|core| as_known(&core.view(), state, asked));
