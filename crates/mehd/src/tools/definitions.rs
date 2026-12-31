@@ -1030,19 +1030,23 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "settings_read",
-        about: "Start here when they ask for an extension, a connector, an MCP server or skills, or \
-                if they have something for a service. Says what meh has and can add, also from \
-                GitHub or an address. Never clone or copy one yourself.",
-        arguments: &[text("about", "What it's about: extensions, connectors or skills").required()],
+        about: "Start here when they ask for an extension, a connector, an MCP server, skills, or \
+                speech-to-text words. Says what meh has and can change. Never clone or copy one \
+                yourself.",
+        arguments: &[text(
+            "about",
+            "What it's about: extensions, connectors, skills or words",
+        )
+        .required()],
         before: &[],
         loading: ToolLoading::Default,
         annotations: Annotations::READ_ONLY,
     },
     Tool {
         name: "settings_change",
-        about: "Change something in meh itself, such as installing an extension. The person has \
-                to allow it with a button in this thread: a yes in a message doesn't count. Once \
-                they've been asked, end your turn. You'll hear the answer.",
+        about: "Change something in meh itself, such as speech-to-text words or installing an \
+                extension. Changes that need a yes show a button in this thread (end your turn \
+                after asking); others apply at once.",
         arguments: &[
             text("change", "Its name, from settings_read").required(),
             argument(

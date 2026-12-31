@@ -1,4 +1,4 @@
-use super::permissions::change_called;
+use super::permissions::{change_called, vocabulary};
 use crate::{
     GatewayError, Result, View,
     components::{connectors, extensions, skills},
@@ -10,34 +10,56 @@ use serde_json::{Map, Value, json};
 
 struct Area {
     name: &'static str,
+    allows_spaces: bool,
     has_name: fn(&str) -> bool,
+    may_access: fn(&View, ThreadId) -> Result<()>,
     changes: &'static [&'static str],
     lists: fn(&View, AskedBy) -> Vec<Value>,
+    extra: Option<fn() -> (&'static str, Value)>,
 }
 
 const AREAS: &[Area] = &[
     Area {
         name: "extensions",
+        allows_spaces: false,
         has_name: |_| false,
+        may_access: |_, _| Ok(()),
         changes: &["extension_install"],
         lists: extensions::listed_for_agents,
+        extra: None,
     },
     Area {
         name: "connectors",
+        allows_spaces: false,
         has_name: connectors::names_a_known_one,
+        may_access: |_, _| Ok(()),
         changes: &["connector_add"],
         lists: connectors::listed_for_agents,
+        extra: None,
     },
     Area {
         name: "skills",
+        allows_spaces: false,
         has_name: |_| false,
+        may_access: |_, _| Ok(()),
         changes: &["skills_add"],
         lists: skills::listed_for_agents,
+        extra: None,
+    },
+    Area {
+        name: "words",
+        allows_spaces: true,
+        has_name: vocabulary::names_vocabulary,
+        may_access: vocabulary::may_access,
+        changes: &["words_set"],
+        lists: vocabulary::listed_for_agents,
+        extra: Some(|| ("limits", vocabulary::limits())),
     },
 ];
 
 const CALL_AGAIN: &str = "Call settings_read again with about set to exactly one of these areas";
 const THE_REST: &str = "Everything else in meh is the person's to change, under Settings";
+const SPACE_DELETING: &str = "that space is being deleted";
 
 impl Area {
     fn changes(&self) -> Vec<Value> {
@@ -53,7 +75,12 @@ impl Area {
     }
 
     fn describe(&self, view: &View, by: AskedBy) -> Value {
-        json!({self.name: (self.lists)(view, by), "changes": self.changes()})
+        let mut out = json!({self.name: (self.lists)(view, by), "changes": self.changes()});
+        if let Some(extra) = self.extra {
+            let (key, value) = extra();
+            out[key] = value;
+        }
+        out
     }
 
     fn is_named_in(&self, about: &str) -> bool {
@@ -67,11 +94,14 @@ impl Area {
     }
 }
 
-fn overview() -> Value {
-    let areas = AREAS.iter().map(|its| {
-        let changes = its.changes();
-        json!({"about": its.name, "changes": changes})
-    });
+fn overview(view: &View, thread: ThreadId, is_space: bool) -> Value {
+    let areas = AREAS
+        .iter()
+        .filter(|its| (!is_space || its.allows_spaces) && (its.may_access)(view, thread).is_ok())
+        .map(|its| {
+            let changes = its.changes();
+            json!({"about": its.name, "changes": changes})
+        });
     let areas: Vec<_> = areas.collect();
     json!({"areas": areas, "next": CALL_AGAIN, "rest": THE_REST})
 }
@@ -79,8 +109,15 @@ fn overview() -> Value {
 pub fn read(view: &View, thread: ThreadId, about: &str) -> Result<String> {
     let listed = view.index().threads.get(&thread);
     let target = listed.ok_or(GatewayError::NoThread)?.target;
-    if target.space().is_some() {
-        return Err(refused(NOT_IN_A_PROJECT));
+    let is_space = target.space().is_some();
+    if let Some(space_id) = target.space()
+        && view
+            .index()
+            .spaces
+            .get(&space_id)
+            .is_some_and(|its| its.deleting)
+    {
+        return Err(refused(SPACE_DELETING));
     }
     let named: Vec<_> = AREAS.iter().filter(|its| its.is_named_in(about)).collect();
     let has_name = || AREAS.iter().find(|its| (its.has_name)(about));
@@ -89,9 +126,15 @@ pub fn read(view: &View, thread: ThreadId, about: &str) -> Result<String> {
         [] => has_name(),
         _ => None,
     };
+    if is_space && area.is_some_and(|its| !its.allows_spaces) {
+        return Err(refused(NOT_IN_A_PROJECT));
+    }
     let its = match area {
-        Some(area) => area.describe(view, AskedBy { thread, target }),
-        None => overview(),
+        Some(area) => {
+            (area.may_access)(view, thread)?;
+            area.describe(view, AskedBy { thread, target })
+        }
+        None => overview(view, thread, is_space),
     };
     Ok(its.to_string())
 }

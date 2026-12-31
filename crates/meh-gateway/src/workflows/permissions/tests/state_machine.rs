@@ -81,7 +81,7 @@ async fn whats_wrong_with_a_change_is_said_for_every_change_there_is() {
         let all: serde_json::Map<_, _> =
             all.map(|(name, _)| ((*name).into(), json!("a"))).collect();
         assert!(!change.about.is_empty());
-        assert!(action_called(change.name).is_some());
+        assert!(change.is_direct() || action_called(change.name).is_some());
         for (name, _) in change.values {
             let mut without = all.clone();
             without.remove(*name);

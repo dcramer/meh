@@ -285,4 +285,22 @@ async fn the_tools_for_settings_ask_once_for_each_call() {
     assert_eq!(both.office.gateway.index().permissions.len(), 1);
     let (failed, _) = calls(None, false, "settings_change", rename).await;
     assert!(!failed, "an agent without call IDs can ask too");
+
+    let (failed, words_read) = calls(None, false, "settings_read", json!({"about": "words"})).await;
+    assert!(!failed && words_read.contains("words_set"), "{words_read}");
+    let words_change = json!({
+        "change": "words_set",
+        "with": {"add": [{"word": "Cramer", "heard_as": ["Kramer"]}]},
+    });
+    let (failed, said) = calls(Some("call-words"), false, "settings_change", words_change).await;
+    assert!(!failed && said.contains("added 1 word"), "{said}");
+    assert_eq!(both.office.gateway.index().permissions.len(), 1);
+    assert!(
+        both.office
+            .gateway
+            .index()
+            .state
+            .words
+            .contains_key("Cramer")
+    );
 }
