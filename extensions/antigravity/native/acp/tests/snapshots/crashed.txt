@@ -6,5 +6,8 @@ Live(Text { message: #1, append: "Line 1. " })
 Live(Text { message: #1, append: "Line 2. " })
 Live(Text { message: #1, append: "Line 3. " })
 Live(Text { message: #1, append: "Line 4. " })
+Event(AgentMessage { id: #1, content: [Text { text: "Line 0. Line 1. Line 2. Line 3. Line 4. " }] })
+Event(Responded(Response { began_ms: 1798677000135, ended_ms: 1798677000459, first_chunk_ms: None, model: None, usage: None, helper: None, cut_off: true }))
+CutOff("Antigravity stopped unexpectedly")
 
 session/prompt h-1: Ok(())

@@ -10,7 +10,7 @@ use agent_client_protocol_schema::v2::{
 };
 use meh_acp::protocol as acp;
 use meh_acp_client::{FromAgent, Message};
-use meh_acp_extensions::{InferredReceipt, MetaExtension};
+use meh_acp_extensions::{AnswerSettled, InferredReceipt, MetaExtension, UpdateExtension};
 use meh_harness::{
     Capabilities, NotSent,
     elicitation::{FormRequest, accept_result, cancel_result, decline_result, parse_form_request},
@@ -37,6 +37,11 @@ struct Question {
     tool_call: Option<String>,
 }
 
+struct Answered {
+    question: i64,
+    tool_call: Option<String>,
+}
+
 pub struct Turns {
     peer: Peer,
     session: String,
@@ -51,7 +56,7 @@ pub struct Turns {
     prompts: Vec<Prompt>,
     deferred: Vec<(i64, String)>,
     questions: VecDeque<Question>,
-    answered: Vec<Option<String>>,
+    answered: Vec<Answered>,
     last_question: i64,
     asked_ms: u64,
     takes_no_more: bool,
@@ -280,7 +285,10 @@ impl Turns {
         };
         let sent = self.peer.respond(question.request, to_v1_answer(result));
         sent.map_err(|_| not_running())?;
-        self.answered.push(question.tool_call);
+        self.answered.push(Answered {
+            question: question.id,
+            tool_call: question.tool_call,
+        });
         if self.questions.is_empty()
             && self.has_started_itself
             && let Some(turns) = &mut self.self_started
@@ -329,20 +337,25 @@ impl Turns {
         self.has_waiting_steer() && self.read_point.is_mid_sentence()
     }
 
-    fn settles_answers(&mut self, update: &Value) -> bool {
+    fn settles_answers(&mut self, update: &Value) -> Vec<Answered> {
         if self.answered.is_empty() || self.was_stopped {
-            return false;
+            return vec![];
         }
         let is_over = update["sessionUpdate"] == "tool_call_update"
             && matches!(update["status"].as_str(), Some("completed" | "failed"));
         let its = update["toolCallId"].as_str().filter(|_| is_over);
-        let had = self.answered.len();
-        if its.is_some() {
-            self.answered.retain(|call| call.as_deref() != its);
-        } else if acp::is_activity(update) {
-            self.answered.retain(Option::is_some);
+        if its.is_none() && !acp::is_activity(update) {
+            return vec![];
         }
-        self.answered.len() < had
+        let is_settled = |answered: &mut Answered| answered.tool_call.as_deref() == its;
+        self.answered.extract_if(.., is_settled).collect()
+    }
+
+    fn tell_settled(&self, answers: Vec<Answered>, was_taken: bool) {
+        for answered in answers {
+            let request = RequestId::Number(answered.question);
+            self.tell(AnswerSettled { request, was_taken }.to_update());
+        }
     }
 
     fn reads(&mut self, update: &Value) -> Vec<(i64, String)> {
@@ -368,13 +381,6 @@ impl Turns {
             self.read_point.cleared();
         }
         read
-    }
-
-    fn confirm_answers(&self) {
-        self.tell_running();
-        if !self.questions.is_empty() {
-            self.tell_state(StateUpdate::RequiresAction(RequiresActionStateUpdate::new()));
-        }
     }
 
     pub fn handle(&mut self, message: Incoming) {
@@ -406,13 +412,15 @@ impl Turns {
                 self.works_by_itself(update);
             }
         }
-        let has_settled = self.settles_answers(update);
+        let settled = self.settles_answers(update);
+        let has_settled = !settled.is_empty();
         let read = self.reads(update);
         if has_settled || !read.is_empty() {
             self.updates.finish_message();
             self.tell_updates();
-            if has_settled && self.answered.is_empty() {
-                self.confirm_answers();
+            self.tell_settled(settled, true);
+            if has_settled && self.answered.is_empty() && self.questions.is_empty() {
+                self.tell_running();
             }
             self.tell_read(read);
         } else if kind == "usage_update" && self.is_mid_sentence() {
@@ -456,7 +464,7 @@ impl Turns {
     fn finish(
         &mut self,
         was_stopped: bool,
-        confirms_answers: bool,
+        ended_cleanly: bool,
         read: Vec<(i64, String)>,
         unread: Vec<(i64, String)>,
     ) {
@@ -465,10 +473,8 @@ impl Turns {
         }
         let reason = self.updates.finish(was_stopped, now_ms());
         self.tell_updates();
-        let had_answers = !std::mem::take(&mut self.answered).is_empty();
-        if had_answers && confirms_answers {
-            self.tell_running();
-        }
+        let answered = std::mem::take(&mut self.answered);
+        self.tell_settled(answered, ended_cleanly);
         self.tell_read(read);
         let waits_for_you = waits_for_you(&reason);
         let (unread, unread_after_pause) = match waits_for_you {
@@ -498,9 +504,6 @@ impl Turns {
         let answers_a_steer = self.prompts.iter().any(|prompt| prompt.is_read);
         if prompt.is_first && result.is_ok() && !was_cancelled && !answers_a_steer {
             self.read_point.prompt_ended();
-        }
-        if prompt.is_first && !has_ended_cleanly {
-            self.answered.clear();
         }
         let (mut read, mut unread) = (vec![], vec![]);
         if !prompt.is_read {
@@ -539,6 +542,10 @@ impl Turns {
                     turns.goes_on();
                 }
                 self.waits_for_end();
+            }
+            if prompt.is_first && !has_ended_cleanly {
+                let answered = std::mem::take(&mut self.answered);
+                self.tell_settled(answered, false);
             }
             self.tell_read(read);
             self.tell_unread(unread);
@@ -610,7 +617,8 @@ impl Turns {
 
     pub fn closes(&mut self) {
         self.questions.clear();
-        self.answered.clear();
+        let answered = std::mem::take(&mut self.answered);
+        self.tell_settled(answered, false);
         if self.in_turn() {
             self.prompts.clear();
             self.stops_running_itself();

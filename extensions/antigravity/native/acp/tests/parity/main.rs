@@ -14,8 +14,8 @@ use std::{
     thread,
 };
 use synthetic::{
-    a_choice_of_numbers, a_first_prompt_that_fails_while_a_steer_runs, odd_conversations,
-    synthetic, two_questions_of_which_it_takes_one,
+    a_choice_of_numbers, a_steer_it_cant_give_back_while_it_switches_models,
+    a_stop_while_it_switches_models, odd_conversations, synthetic,
 };
 
 fn lines(outputs: &[Output]) -> Vec<String> {
@@ -164,22 +164,39 @@ fn set_known_differences_aside(outputs: &mut Vec<Output>) {
     });
 }
 
-fn set_answers_aside(outputs: &mut Vec<Output>) {
-    let is_answer = |handover: &String| !handover.starts_with("h-");
-    outputs.retain(|output| match output {
-        Output::Heard { handover, .. } | Output::Dropped(handover) => !is_answer(handover),
-        _ => true,
-    });
+fn is_stopped(case: &Case) -> bool {
+    let mut steps = case.steps.iter();
+    steps.any(|step| step["meh"]["method"] == "session/cancel")
+}
+
+fn drop_answers_last(outputs: &mut Vec<Output>) {
+    let is_dropped_answer =
+        |output: &mut Output| matches!(output, Output::Dropped(its) if !its.starts_with("h-"));
+    let mut dropped: Vec<_> = outputs.extract_if(.., is_dropped_answer).collect();
+    dropped.sort_by_key(|output| format!("{output:?}"));
+    outputs.append(&mut dropped);
+}
+
+fn settle_before_the_pause(outputs: &mut [Output]) {
     let is_pause = |output: &Output| {
         matches!(
             output,
             Output::Event(EventKind::Paused { .. }) | Output::SignedOut
         )
     };
+    let is_settled = |output: &Output| match output {
+        Output::Heard { .. } => true,
+        Output::Dropped(its) => !its.starts_with("h-"),
+        _ => false,
+    };
     for at in 1..outputs.len() {
-        if matches!(outputs[at], Output::Heard { .. }) && is_pause(&outputs[at - 1]) {
+        if is_settled(&outputs[at]) && is_pause(&outputs[at - 1]) {
             outputs.swap(at - 1, at);
         }
+    }
+    let is_heard = |output: &Output| matches!(output, Output::Heard { .. });
+    for heard in outputs.chunk_by_mut(|one, next| is_heard(one) && is_heard(next)) {
+        heard.sort_by_key(|output| format!("{output:?}"));
     }
 }
 
@@ -187,8 +204,11 @@ fn differences(cases: &[Case], without: &'static str) -> BTreeMap<String, Vec<St
     let compare = |case: &Case| {
         let mut played = [By::Today, By::Acp { without }].map(|by| plays(case, by));
         for its in &mut played {
+            if is_stopped(case) {
+                drop_answers_last(&mut its.outputs);
+            }
             if case.is_odd {
-                set_answers_aside(&mut its.outputs);
+                settle_before_the_pause(&mut its.outputs);
             }
             set_known_differences_aside(&mut its.outputs);
         }
@@ -237,7 +257,8 @@ fn the_bridge_makes_the_same_of_odd_conversations() {
     assert!(some.is_empty(), "{many} differ\n{}", say(&some));
 }
 
-const EXTENSIONS: [&str; 4] = [
+const EXTENSIONS: [&str; 5] = [
+    "_tools.meh/answer_settled",
     "tools.meh/inferredReceipt",
     "tools.meh/mcpTool",
     "_tools.meh/response_timing",
@@ -269,27 +290,15 @@ fn both(case: &Case) -> [Played; 2] {
 }
 
 #[test]
-fn known_difference_answers_are_heard_together() {
-    let [before, after] = both(&two_questions_of_which_it_takes_one()).map(|played| {
-        let heard = at(
-            &played,
-            |it| matches!(it, Output::Heard { handover, .. } if !handover.starts_with("h-")),
-        );
-        heard[1] - heard[0]
-    });
-    assert!(before > 1 && after == 1, "{before} {after}");
-}
-
-#[test]
-fn known_difference_an_answer_is_dropped_only_as_the_turn_ends() {
-    let case = a_first_prompt_that_fails_while_a_steer_runs();
+fn known_difference_an_answer_it_never_took_comes_back_at_the_stop() {
     let is_dropped = |it: &Output| matches!(it, Output::Dropped(_));
     let is_text = |it: &Output| matches!(it, Output::Live(Live::Text { .. }));
-    let is_before_the_text = both(&case).map(|played| {
-        let texts = at(&played, is_text);
-        at(&played, is_dropped)[0] < *texts.last().unwrap()
-    });
-    assert_eq!(is_before_the_text, [true, false]);
+    let is_before_the_text =
+        both(&named("a stop after it took one of two answers")).map(|played| {
+            let last = *at(&played, is_text).last().unwrap();
+            at(&played, is_dropped)[0] < last
+        });
+    assert_eq!(is_before_the_text, [false, true]);
 }
 
 #[test]
@@ -339,6 +348,30 @@ fn known_difference_a_choice_of_numbers_has_no_buttons() {
         asked.unwrap()
     });
     assert_eq!(choices, [2, 0]);
+}
+
+fn prompts(played: &Played) -> usize {
+    let sent = played.sent.iter();
+    sent.filter(|it| it["method"] == "session/prompt").count()
+}
+
+#[test]
+fn known_difference_a_stop_while_it_switches_models_holds_the_message() {
+    let both = both(&a_stop_while_it_switches_models());
+    assert_eq!(both.each_ref().map(prompts), [1, 0]);
+    let results = both.map(|played| played.results);
+    let refused = r#"session/cancel : Err("nothing is running")"#;
+    assert_eq!(results[0], ["session/prompt h-2: Ok(())", refused]);
+    let stopped = "session/prompt h-2: Err(Stopped)";
+    assert_eq!(results[1], [stopped, "session/cancel : Ok(())"]);
+}
+
+#[test]
+fn a_steer_it_cant_give_back_still_goes() {
+    let case = a_steer_it_cant_give_back_while_it_switches_models();
+    let played = plays(&case, By::Acp { without: "" });
+    assert_eq!(prompts(&played), 2, "{:?}", played.results);
+    assert!(played.read.iter().any(|(_, its)| its == "h-3"));
 }
 
 #[test]

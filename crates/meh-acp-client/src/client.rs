@@ -16,9 +16,9 @@ use agent_client_protocol_schema::{
 };
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use meh_acp_extensions::{
-    InferredReceipt, LeftRunning, McpTool, MetaExtension, ModelCost, ResponseBlocked,
-    ResponseTiming, SessionReplaced, UNSETTLED_SCHEDULE, UpdateExtension, WakeUpTime,
-    WorkflowProgress,
+    AnswerSettled, InferredReceipt, LeftRunning, McpTool, MetaExtension, ModelCost,
+    ResponseBlocked, ResponseTiming, SessionReplaced, UNSETTLED_SCHEDULE, UpdateExtension,
+    WakeUpTime, WorkflowProgress,
 };
 use meh_harness::{
     GivenBack, NotSent, Output,
@@ -256,6 +256,12 @@ impl Client {
         })
     }
 
+    pub fn stays(&mut self, id: i64) {
+        if let Some(Waiting::Prompt { withdrawn, .. }) = self.waiting.get_mut(&id) {
+            *withdrawn = None;
+        }
+    }
+
     pub fn is_withdrawn(&self, id: i64) -> bool {
         let waiting = self.waiting.get(&id);
         matches!(
@@ -302,7 +308,7 @@ impl Client {
     }
 
     pub fn reply_was_not_delivered(&mut self, request: &RequestId) -> Vec<Output> {
-        self.questions.was_not_delivered(request)
+        self.questions.settled(request, false)
     }
 
     pub fn is_closed(&self) -> bool {
@@ -449,6 +455,8 @@ impl Client {
             SessionUpdate::Other(other) => {
                 if let Some(ResponseBlocked(blocked)) = ResponseBlocked::from_update(&other) {
                     vec![Output::Event(EventKind::blocked(blocked))]
+                } else if let Some(its) = AnswerSettled::from_update(&other) {
+                    self.questions.settled(&its.request, its.was_taken)
                 } else if let Some(its) = SessionReplaced::from_update(&other) {
                     self.total = UsageTotals::default();
                     vec![Output::Session(its.session)]

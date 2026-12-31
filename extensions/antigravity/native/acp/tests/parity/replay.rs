@@ -17,7 +17,7 @@ use std::{collections::HashMap, fs, path::Path, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, WriteHalf, duplex, split},
     sync::mpsc,
-    task::JoinHandle,
+    task::{AbortHandle, JoinHandle},
     time::advance,
 };
 
@@ -115,6 +115,7 @@ fn keeps(message: &mut Message, name: &str) -> bool {
 struct Agy {
     to_agent: Option<WriteHalf<DuplexStream>>,
     from_agent: mpsc::UnboundedReceiver<Value>,
+    reads: AbortHandle,
     waiting: Vec<(String, Value)>,
 }
 
@@ -123,7 +124,7 @@ impl Agy {
         let (theirs, ours) = duplex(1 << 20);
         let (reader, writer) = split(theirs);
         let (heard, from_agent) = mpsc::unbounded_channel();
-        tokio::spawn(async move {
+        let reads = tokio::spawn(async move {
             let mut lines = BufReader::new(reader).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 let _ = heard.send(serde_json::from_str(&line).unwrap());
@@ -132,9 +133,15 @@ impl Agy {
         let agy = Self {
             to_agent: Some(writer),
             from_agent,
+            reads: reads.abort_handle(),
             waiting: vec![],
         };
         (agy, ours)
+    }
+
+    fn ends(&mut self) {
+        self.to_agent = None;
+        self.reads.abort();
     }
 
     async fn write(&mut self, message: &Value) {
@@ -350,14 +357,22 @@ impl Player<'_> {
             self.calls("dismiss".to_owned(), move |agent| {
                 agent.dismiss(question, "dismissed")
             });
+        } else if let Some(handover) = line["gives_back"].as_str() {
+            let handover = handover.to_owned();
+            self.calls("give back".to_owned(), move |agent| {
+                Box::pin(async move { agent.give_back(&handover).await.map(drop) })
+            });
         } else if line["agy_ended"] == true
             && let Some(agy) = &mut self.agy
         {
-            agy.to_agent = None;
+            agy.ends();
         }
         self.settles().await;
-        let can_rest = self.agent.as_ref().is_some_and(|agent| agent.can_rest());
-        self.played.rests.push(can_rest);
+        let has_ended = self.agy.as_ref().is_some_and(|agy| agy.to_agent.is_none());
+        if !has_ended {
+            let can_rest = self.agent.as_ref().is_some_and(|agent| agent.can_rest());
+            self.played.rests.push(can_rest);
+        }
     }
 }
 

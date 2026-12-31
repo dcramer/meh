@@ -170,7 +170,7 @@ fn refusal(code: i64) -> Value {
     json!({"error": {"code": code, "message": "no such session"}})
 }
 
-pub fn two_questions_of_which_it_takes_one() -> Case {
+fn two_questions_of_which_it_takes_one() -> Case {
     case(
         "two questions of which it takes one",
         [
@@ -205,7 +205,7 @@ pub fn a_choice_of_numbers() -> Case {
     )
 }
 
-pub fn a_first_prompt_that_fails_while_a_steer_runs() -> Case {
+fn a_first_prompt_that_fails_while_a_steer_runs() -> Case {
     case(
         "a first prompt that fails while a steer runs",
         [
@@ -221,8 +221,81 @@ pub fn a_first_prompt_that_fails_while_a_steer_runs() -> Case {
     )
 }
 
+fn while_it_switches_models(step: Value) -> Vec<Value> {
+    let config = |model: &str| {
+        json!({"configOptions": [{"id": "model", "currentValue": model, "options":
+            [{"value": "flash"}, {"value": "pro"}]}]})
+    };
+    let mut opened = config("flash");
+    opened["sessionId"] = json!("s");
+    let mut chooses = prompt(2);
+    chooses["choice"] = json!("pro");
+    vec![
+        json!({"meh": {"id": 1, "method": "session/new", "params": {}}}),
+        json!({"agy": {"id": 1, "result": opened}}),
+        chooses,
+        step,
+        json!({"agy": {"id": 0, "result": config("pro")},
+            "replies_to": "session/set_config_option"}),
+    ]
+}
+
+pub fn a_stop_while_it_switches_models() -> Case {
+    at_a_pace(
+        "a stop while it switches models",
+        while_it_switches_models(cancel()),
+    )
+}
+
+pub fn a_steer_it_cant_give_back_while_it_switches_models() -> Case {
+    let mut steps = while_it_switches_models(steer(3));
+    steps.insert(4, json!({"gives_back": "h-3"}));
+    steps.extend([uses(), writes(None, "Hi."), over(2), over(3)]);
+    at_a_pace("a steer it cant give back while it switches models", steps)
+}
+
 pub fn synthetic() -> Vec<Case> {
+    let two_answers = || {
+        vec![
+            prompt(2),
+            writes(None, "Hm."),
+            asks(90, Some("a"), port()),
+            asks(91, Some("b"), port()),
+            answers("7433"),
+            answers("8080"),
+            ran("a"),
+        ]
+    };
+    let ends_with = |more: Vec<Value>| two_answers().into_iter().chain(more);
     let mut cases = vec![
+        two_questions_of_which_it_takes_one(),
+        a_first_prompt_that_fails_while_a_steer_runs(),
+        case(
+            "a stop after it took one of two answers",
+            ends_with(vec![cancel(), writes(None, "Bye."), ends(2, "cancelled")]),
+        ),
+        case(
+            "it dies after it took one of two answers",
+            ends_with(vec![dies()]),
+        ),
+        case(
+            "a turn ends before it took the second answer",
+            ends_with(vec![over(2)]),
+        ),
+        case(
+            "a question after an answer it has yet to take",
+            [
+                prompt(2),
+                writes(None, "Hm."),
+                asks(90, Some("a"), port()),
+                answers("7433"),
+                asks(91, Some("b"), port()),
+                ran("a"),
+                answers("8080"),
+                ran("b"),
+                over(2),
+            ],
+        ),
         case("permission", {
             let asks = [
                 permission(90, &["allow_always", "allow_once"]),
@@ -815,9 +888,7 @@ fn odd_conversation(seed: u64) -> Case {
         step["after_ms"] = json!([1, 10, 500, 3_000].choose(&mut dice).unwrap());
         steps.push(step);
     }
-    if dice.random_bool(0.2) {
-        steps.push(dies());
-    }
+    steps.push(dies());
     Case {
         is_odd: true,
         ..case(&format!("seed {seed}"), steps)

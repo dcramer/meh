@@ -137,11 +137,12 @@ impl Questions {
         Ok(out)
     }
 
-    pub fn was_not_delivered(&mut self, request: &RequestId) -> Vec<Output> {
+    pub fn settled(&mut self, request: &RequestId, was_taken: bool) -> Vec<Output> {
         let is_it = |submitted: &mut Submitted| submitted.request == *request;
         let lost = self.submitted.extract_if(.., is_it);
         let handovers = lost.flat_map(|submitted| submitted.handovers);
-        handovers.map(Output::Dropped).collect()
+        let settle = if was_taken { heard } else { Output::Dropped };
+        handovers.map(settle).collect()
     }
 
     pub fn went_on(&mut self) -> Vec<Output> {

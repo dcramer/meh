@@ -241,7 +241,7 @@ impl<C: Connection + 'static> LiveAgent for AcpAgent<C> {
                 let mut client = self.client.lock().unwrap();
                 (client.withdraws(handover), client.is_closed())
             };
-            let Some((id, given)) = withdrawn else {
+            let Some((id, mut given)) = withdrawn else {
                 return match is_closed {
                     true => Err(STOPPED.to_owned()),
                     false => Ok(GivenBack::Read),
@@ -249,7 +249,10 @@ impl<C: Connection + 'static> LiveAgent for AcpAgent<C> {
             };
             let cancel = CancelRequestNotification::new(RequestId::Number(id));
             let delivered = self.connection.deliver(ToAgent::Cancel(cancel)).await;
-            delivered.map_err(|error| error.to_string())?;
+            if let Err(error) = delivered {
+                self.client.lock().unwrap().stays(id);
+                return given.try_recv().map_err(|_| error.to_string());
+            }
             given.await.map_err(|_| STOPPED.to_owned())
         })
     }

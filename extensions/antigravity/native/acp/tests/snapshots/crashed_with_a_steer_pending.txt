@@ -3,6 +3,8 @@ Event(ContextUsed(ContextUsed { tokens: 0, window: Some(1048576), model: None })
 Event(ContextUsed(ContextUsed { tokens: 110, window: Some(1048576), model: None }))
 Heard { handover: "h-1", is_saved: true }
 Event(Step(Step { id: "61e8af83-b9ee-421f-9887-1d92fddfce46", kind: Run, subject: "sleep 5", status: Running, files: [], result: [], helper: None, tool: Some("run_command"), brief: None, about: None, mcp: None }))
+Event(Responded(Response { began_ms: 1798677000152, ended_ms: 1798677000229, first_chunk_ms: None, model: None, usage: None, helper: None, cut_off: false }))
+CutOff("Antigravity stopped unexpectedly")
 
 session/prompt h-1: Ok(())
 session/prompt h-2: Ok(())

@@ -1,6 +1,6 @@
 use agent_client_protocol_schema::v2::{
     BackgroundWork, ClientRequest, ExtRequest, Meta, OtherBackgroundWork, OtherSessionUpdate,
-    SessionUpdate,
+    RequestId, SessionUpdate,
 };
 use meh_proto::event::{Blocked, workflow::Workflow};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -133,6 +133,16 @@ pub struct SessionReplaced {
 
 impl UpdateExtension for SessionReplaced {
     const NAME: &str = "_tools.meh/session_replaced";
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnswerSettled {
+    pub request: RequestId,
+    pub was_taken: bool,
+}
+
+impl UpdateExtension for AnswerSettled {
+    const NAME: &str = "_tools.meh/answer_settled";
 }
 
 pub const UNSETTLED_SCHEDULE: &str = "_tools.meh/unsettled_schedule";
