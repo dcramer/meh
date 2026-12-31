@@ -1,4 +1,4 @@
-import { assert, render, test } from "meh/test";
+import { assert, cache, render, test } from "meh/test";
 
 const FUTURE = Date.now() + 20 * 24 * 60 * 60 * 1000;
 
@@ -365,4 +365,55 @@ test("unpublish tool deletes remote link and clears saved record", async () => {
   });
   assert.equal(ran.effects.http?.[0]?.method, "DELETE");
   assert.match((ran.result as { text: string }).text, /Unpublished "Board"/);
+});
+
+const NEW_LINK = {
+  "POST https://mehusercontent.com/api/publish": {
+    status: 201,
+    json: {
+      token: "abc123def456ghi789jkl01",
+      manage_token: "v1.secret-manage-token",
+      url: "https://mehusercontent.com/s/abc123def456ghi789jkl01",
+      expires_at_ms: FUTURE,
+    },
+  },
+};
+const LOCK = "publishing/01K6D0000000000000000000A1";
+
+test("a second publish is refused while one is running, and works after it failed", async () => {
+  const running = await cache.open();
+  const artifact = { id: "01K6D0000000000000000000A1", files: { "index.html": "hi" }, responses: NEW_LINK };
+  await running.set(LOCK, "another-click");
+
+  const view = await render.artifact({ artifact, cache: running });
+  await assert.rejects(view.click("Publish publicly"), /already being published/);
+  const publish = { tool: "publish", args: {}, artifact, idempotency_key: "key-1", cache: running };
+  await assert.rejects(render.tool(publish), /already being published/);
+  await assert.rejects(render.tool({ tool: "unpublish", artifact, cache: running }), /already being published/);
+
+  await running.clear();
+  const down = { ...artifact, responses: { "POST https://mehusercontent.com/api/publish": { status: 503 } } };
+  await assert.rejects(render.tool({ ...publish, artifact: down }), /503/);
+  assert.equal((await render.tool(publish)).effects.http?.length, 1);
+});
+
+test("a publish that began before the link was saved is refused after it", async () => {
+  const shared = await cache.open();
+  const artifact = { id: "01K6D0000000000000000000A1", files: { "index.html": "hi" }, responses: NEW_LINK };
+  const first = await render.tool({ tool: "publish", args: {}, artifact, idempotency_key: "key-1", cache: shared });
+  const stale = { tool: "publish", args: {}, artifact, idempotency_key: "key-2", cache: shared };
+  await assert.rejects(render.tool(stale), /already being published/);
+
+  const published = { ...artifact, saved: first.saved, responses: { "DELETE https://mehusercontent.com/api/publish/abc123def456ghi789jkl01": { json: {} } } };
+  await render.tool({ tool: "unpublish", artifact: published, cache: shared });
+  await assert.rejects(render.tool({ tool: "unpublish", artifact: published, cache: shared }), /already being published/);
+  assert.equal((await render.tool(stale)).effects.http?.length, 1);
+});
+
+test("a publish goes on when it runs again after a restart", async () => {
+  const shared = await cache.open();
+  await shared.set(LOCK, "key-1");
+  const artifact = { id: "01K6D0000000000000000000A1", files: { "index.html": "hi" }, responses: NEW_LINK };
+  const ran = await render.tool({ tool: "publish", args: {}, artifact, idempotency_key: "key-1", cache: shared });
+  assert.equal(ran.effects.http?.length, 1);
 });

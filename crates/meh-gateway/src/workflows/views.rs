@@ -1,4 +1,4 @@
-mod actions;
+pub(crate) mod actions;
 mod artifact_host;
 mod context;
 mod host;

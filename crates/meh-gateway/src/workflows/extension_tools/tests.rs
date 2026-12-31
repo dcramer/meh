@@ -7,9 +7,12 @@ use crate::{
         save_tool_receipt_done, save_tool_receipt_started,
     },
     test_harness::{acme::Acme, summary},
-    workflows::permissions::{
-        approve_permission, decline_permission, get_permission, message_arrives,
-        message_is_delivered,
+    workflows::{
+        permissions::{
+            approve_permission, decline_permission, get_permission, message_arrives,
+            message_is_delivered,
+        },
+        views::{actions::click_in_artifact, render::look_at_artifact},
     },
 };
 use meh_daemon_common::mcp_servers::extension_tools_for;
@@ -19,6 +22,7 @@ use meh_link::{
         artifacts::{CreateArtifactRequest, EditArtifactRequest},
         automations::ListedAutomation,
         permissions::{ApprovePermission, DeclinePermission, GetPermission, PermissionState},
+        views::{ClickInArtifact, Did, LookAtArtifact},
     },
     pairing::Bytes,
     shared::{Project, SpaceRef},
@@ -27,8 +31,8 @@ use meh_proto::{
     artifact::{ArtifactKind, INDEX_HTML, StateMutation, StateOp},
     extension::{API, Package},
     id::{
-        ArtifactId, AutomationId, AutomationRunId, MessageId, PermissionId, ProfileId, ProjectId,
-        SpaceId, ThreadId,
+        ArtifactId, AutomationId, AutomationRunId, ClickId, MessageId, PermissionId, ProfileId,
+        ProjectId, SpaceId, ThreadId,
     },
     thread::ThreadTarget,
 };
@@ -1561,4 +1565,89 @@ async fn offline_owner_allows_status_and_unpublish_blocks_publish_and_pin_checks
         ),
         "moving an artifact must invalidate a pending publish approval via ownership_generation pin"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_one_publish_of_an_artifact_runs_at_a_time() {
+    let (acme, _bench) = Acme::opens().await;
+    let _worker = crate::test_harness::artifact_worker::ArtifactWorkerHandle::spawn_for_device(
+        acme.gateway.clone(),
+        acme.gateway.id(),
+    );
+    acme.keeps(tool_publisher_package());
+    let thread = ThreadId::made_at(20);
+    let target = ThreadTarget::Space(seed_space_and_thread(&acme, thread));
+    let artifact = create_artifact(&acme, thread, "Metrics", None).await;
+    let asks = json!({"artifact_id": artifact, "include_state": false});
+    let asked = call_ext_tool(&acme, thread, target, "c1", "publish", asks).await;
+    let ConnectorReply::Permission(answer) = asked.unwrap() else {
+        panic!("expected Permission reply");
+    };
+    let permission = answer.permission.unwrap();
+    let reply = json!({
+        "token": "tok_one1234567890123456",
+        "manage_token": "v1.manage",
+        "url": "https://acme.dev/s/tok_one1234567890123456",
+        "expires_at_ms": now_ms() + 24 * 60 * 60 * 1000,
+    });
+    acme.says("https://acme.dev/api/publish", 201, None, &reply);
+    let looks = LookAtArtifact {
+        artifact,
+        extension: acme.id.as_str().to_owned(),
+        at: None,
+    };
+    let clicks = async |number: u64, does: &str| {
+        let looked = look_at_artifact(acme.gateway.clone(), acme.caller(), looks.clone());
+        let click = ClickInArtifact {
+            artifact,
+            extension: looks.extension.clone(),
+            click: ClickId::made_at(number),
+            from: looked.await.unwrap().from,
+            action: json!({"does": does}),
+            at: None,
+            user_activation: true,
+        };
+        let clicked = click_in_artifact(acme.gateway.clone(), acme.caller(), click);
+        meh_testing::soon(clicked).await.unwrap().did
+    };
+
+    acme.holds_its_answers();
+    let first = clicks(1, "publish");
+    let meanwhile = async {
+        acme.is_asked_for("https://acme.dev/api/publish").await;
+        let second = clicks(2, "publish").await;
+        assert!(
+            matches!(&second, Did::Refused { why } if why.contains("already being published")),
+            "{second:?}"
+        );
+        approve_and_wait(&acme, permission).await;
+        acme.answers_again();
+    };
+    let (first, ()) = tokio::join!(first, meanwhile);
+    assert!(matches!(first, Did::Done { .. }), "{first:?}");
+    assert_eq!(acme.asked().len(), 1);
+
+    acme.holds_its_answers();
+    let replaces = clicks(3, "publish");
+    let meanwhile = async {
+        acme.is_asked_for("https://acme.dev/api/publish").await;
+        let asks = json!({"artifact_id": artifact});
+        let removed = call_ext_tool(&acme, thread, target, "c2", "unpublish", asks).await;
+        let ConnectorReply::Mcp(removed) = removed.unwrap() else {
+            panic!("unpublish needs no permission");
+        };
+        assert_eq!(removed["isError"], true, "{removed}");
+        assert!(
+            removed.to_string().contains("already being published"),
+            "{removed}"
+        );
+        let asks = json!({"artifact_id": artifact});
+        let status = call_ext_tool(&acme, thread, target, "c3", "status", asks).await;
+        let ConnectorReply::Mcp(status) = status.unwrap() else {
+            panic!("status needs no permission");
+        };
+        assert_ne!(status["isError"], true, "{status}");
+        acme.answers_again();
+    };
+    let (_, ()) = tokio::join!(replaces, meanwhile);
 }
