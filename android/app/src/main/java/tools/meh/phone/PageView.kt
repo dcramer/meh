@@ -357,6 +357,7 @@ private class PageClient(val gateway: Gateway, val of: String, val crashed: () -
             404 -> "Not Found"
             else -> "OK"
         }
-        return WebResourceResponse(mime, if (mime.startsWith("text/")) "utf-8" else null, status, reason, headers, body)
+        val type = mime.substringBefore(';').trim()
+        return WebResourceResponse(type, if (type.startsWith("text/")) "utf-8" else null, status, reason, headers, body)
     }
 }
