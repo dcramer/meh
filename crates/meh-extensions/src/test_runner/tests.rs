@@ -424,7 +424,7 @@ fn an_endless_loop_ends_at_its_time_also_in_the_interpreter_of_a_mac() {
 #[test]
 fn a_test_that_never_ends_or_eats_memory_is_stopped_and_the_rest_still_run() {
     let test = "test(\"endless\", () => { for (;;); });
-test(\"too much\", () => { const all = []; for (;;) all.push(new Array(9999).fill(1)); });
+test(\"too much\", () => { const all = []; for (;;) all.push(new ArrayBuffer(1 << 20)); });
 test(\"the panel\", async () => { await render.panel({ thread: { title: \"loops\" } }); });
 test(\"fine\", () => {});";
     let it = a_panel(
