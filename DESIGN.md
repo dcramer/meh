@@ -4,9 +4,9 @@ name: meh
 description: An app you glance at. Grey and calm until something needs you.
 omitted:
   - section: spacing
-    reason: There's no scale. ui has the sizes of each part
-  - section: components
-    reason: They're code, in crates/meh-app/src/ui, ios/Meh/UiPrimitives.swift and android/app/src/main/java/tools/meh/phone/UiPrimitives.kt
+    reason: There's no scale. Each part has its own, in the code
+  - section: rounded
+    reason: Corners have names, in crates/meh-client/src/corners.rs
 colors:
   primary: "#161719"
   on-primary: "#eceae6"
@@ -49,31 +49,21 @@ typography:
     letterSpacing: -0.03em
   title:
     fontFamily: Geist
-    fontSize: 22px
     fontWeight: 600
   body:
     fontFamily: Geist
-    fontSize: 15px
     fontWeight: 400
     lineHeight: 1.6
   control:
     fontFamily: Geist
-    fontSize: 14px
     fontWeight: 400
   note:
     fontFamily: Geist
-    fontSize: 12px
     fontWeight: 400
   code:
     fontFamily: Geist Mono
-    fontSize: 14px
     fontWeight: 400
     lineHeight: 1.6
-rounded:
-  control: 6px
-  card: 8px
-  popup: 10px
-  frame: 12px
 motion:
   quick:
     duration: 120ms
@@ -112,7 +102,7 @@ the same screen size.
 | | Desktop | iOS and Android |
 | --- | --- | --- |
 | Colours | [`meh-client`](crates/meh-client/src/theme.rs) | The same, which `mise types` writes |
-| Type, marks, buttons | [`ui`](crates/meh-app/src/ui) | [`Typography.swift`](ios/Meh/Typography.swift), [`UiPrimitives.swift`](ios/Meh/UiPrimitives.swift), [`Typography.kt`](android/app/src/main/java/tools/meh/phone/Typography.kt), [`UiPrimitives.kt`](android/app/src/main/java/tools/meh/phone/UiPrimitives.kt) |
+| Type and parts | [`ui`](crates/meh-app/src/ui) | [`Typography.swift`](ios/Meh/Typography.swift), [`UiPrimitives.swift`](ios/Meh/UiPrimitives.swift), [`Typography.kt`](android/app/src/main/java/tools/meh/phone/Typography.kt), [`UiPrimitives.kt`](android/app/src/main/java/tools/meh/phone/UiPrimitives.kt) |
 | Sizes, corners | [`sizes.rs`](crates/meh-client/src/sizes.rs) and [`corners.rs`](crates/meh-client/src/corners.rs) | The same, with their own values, which `mise types` writes |
 | Icons | Lucide, and [`logos`](crates/meh-app/logos) | The same Lucide pack, and meh's drawings in [`Icons`](ios/Meh/Assets.xcassets/Icons). An extension brings its own as `icon.svg` |
 
@@ -136,9 +126,10 @@ the same screen size.
 ## Typography
 
 - **Besley** is for the name, a greeting and the site's headings. **Geist** is for people, **Geist Mono** for machines.
-- 22 for a page's title, 18 for a heading in a conversation, 15 for what you read and what an agent asks, 14 for
-  controls, 12 for what's beside them. On a phone or tablet, 17 for the title on top, 16 for threads and 13 for what's
-  beside either.
+- **Pick a size by what the words are,** from [`sizes.rs`](crates/meh-client/src/sizes.rs). `title` is for the title of a page.
+  `body` is for what you read, and what an agent asks. `control` is for what you click, type in or choose from. `label` is for
+  tabs and other small names. `note` is for a time, a count or a line under a name. `fine` is only for numbers in a chart and
+  code in a narrow space. Phones add `bar_title`, `thread_title` and `greeting`.
 - **In the sidebar, bold means something's there for you.** What's open has a ground, not weight.
 
 ## Layout
@@ -166,14 +157,53 @@ the same screen size.
 
 ## Shapes
 
-The bigger the thing, the rounder: a button 6, a card 8, a popup 10, a page in a conversation 12. The mobile apps are rounder:
-10, 14, 20, and 26 for a page beside another. What's at the bottom is a circle or a pill.
+Corners have names, in [`corners.rs`](crates/meh-client/src/corners.rs), from least to most round. `small` is for a tick box or a
+tiny picture, `control` for what you click or type in, `card` for a box in a pane or a conversation, `popup` for a dialog, a toast
+and a group of rows in settings, and `frame` for a menu and a whole pane. Phones are rounder under the same names, and the buttons
+at the bottom of their screen are circles or pills.
 
 **What you said is one bubble,** sent or not. `Bubble` in [`corners.rs`](crates/meh-client/src/corners.rs) has its corner and the
 room around its words together, since a rounder corner needs more room.
 
-A small action everyone knows is an icon, with its name in a tooltip: open, copy, save, zoom, close. Anything else says what it
-does in words.
+## Components
+
+A screen puts shared parts together. It never sets a text size, a corner or a hover of its own. If a part almost fits, give it a
+variant, so the next screen has it too. A new part is only for a kind of thing there isn't yet. Lint refuses what's drawn by
+hand, and says which part to use.
+
+### Buttons
+
+**One main button in a view,** for what most people came to do. The others are plain, on a grey ground. If they matter less, or
+many stand in a row, they're quiet, and only get a ground when you point at them. In the dialog that asks if you want to delete
+something for good, the button is filled red. In the menu that opens that dialog, only the words are red.
+
+**Regular is the usual size.** Compact is for a bar or a card that's already full of other things. On a phone everything you tap
+has room for a finger, so there's no compact there. Its main button is round, at the bottom, where a thumb reaches it.
+
+**An icon alone is for an action everyone knows:** open, copy, save, zoom, close. On the desktop its name is in a tooltip. A phone
+has none, so if you'd need the tooltip, use words.
+
+### Choosing
+
+**A switch turns something on at once.** A tick box waits for a button, or picks several things from a list.
+
+**Two to four short choices are segments,** all in view. More, or longer ones, are a menu that shows what's chosen. There are two
+exceptions. In a dialog that asks how to go on, the choices are lines with a circle, one below the other. If each choice has a
+number or a picture to show, it's a tile.
+
+### Rows and tabs
+
+**A list of things is rows,** and the whole row opens it. Everything else you can do with a thing is behind "More" at its end. One
+action people need often can stand beside that, and shows when you point at the row. On a phone, all of it is behind a long
+press.
+
+**A chosen row keeps its ground.** In a list you steer with the arrow keys, there's also a lit row, which only says where you are.
+A tab is for something that stays open beside others, not for a choice.
+
+### Over the page
+
+**A dialog is only for what can't go on without an answer.** A menu opens where you clicked. A toast says what happened. On a
+phone, a dialog and a longer menu come up from the bottom as a sheet.
 
 ## Motion
 

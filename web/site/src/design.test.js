@@ -18,10 +18,7 @@ test("the design's colours are the app's", () => {
   }
 });
 
-test("the iPhone app's type is the design's", () => {
-  const swift = read("ios/Meh/Sizes.swift");
-  const size = (name) => Number(swift.match(new RegExp(`static let ${name}: CGFloat = (\\d+)`))[1]);
-  for (const name of ["title", "body", "control", "note"]) assert.equal(`${size(name)}px`, design.typography[name].fontSize, name);
+test("the iPhone app has the fonts of the desktop app", () => {
   const fonts = [...read("crates/meh-app/src/theme.rs").matchAll(/fonts\/([\w-]+\.ttf)/g)].map(([, file]) => file);
   const bundled = [...read("ios/project.yml").matchAll(/fonts\/([\w-]+\.ttf)/g)].map(([, file]) => file);
   const named = read("ios/project.yml").split("UIAppFonts:")[1].match(/- ([\w-]+\.ttf)/g).map((line) => line.slice(2));
