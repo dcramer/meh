@@ -69,15 +69,20 @@ const IDS: [&str; 3] = ["gen_ai.conversation.id", "meh.thread", "session.id"];
 
 static NAMES: RwLock<Vec<String>> = RwLock::new(vec![]);
 
-pub fn set_redacted_names(names: impl IntoIterator<Item = String>) {
+pub fn normalize_redacted_names(names: impl IntoIterator<Item = String>) -> Vec<String> {
     let mut all: Vec<_> = names
         .into_iter()
-        .chain(own_names())
         .map(|name| name.trim().to_owned())
         .filter(|name| name.chars().count() > 2)
         .collect();
-    all.sort_by_key(|name| std::cmp::Reverse(name.len()));
+    all.sort();
     all.dedup();
+    all
+}
+
+pub fn set_redacted_names(names: impl IntoIterator<Item = String>) {
+    let mut all = normalize_redacted_names(names.into_iter().chain(own_names()));
+    all.sort_by_key(|name| std::cmp::Reverse(name.len()));
     if let Ok(mut held) = NAMES.write() {
         *held = all;
     }

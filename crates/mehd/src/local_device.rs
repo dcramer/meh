@@ -118,6 +118,7 @@ struct Inner {
     updates: Updater,
     lent_keys: LentKeys,
     held: Mutex<Held>,
+    telemetry_sync: Mutex<()>,
     measured: watch::Sender<load::Measured>,
     measures_from: Mutex<Option<Instant>>,
     github_is_off: watch::Sender<bool>,
@@ -187,6 +188,19 @@ impl LocalDevice {
         catalog: Arc<dyn Catalog>,
         runtime: Arc<dyn Runtime>,
     ) -> Result<Self, WorkerError> {
+        let updates = Updater::new(&home);
+        Self::with_updates(own, home, user, worker, catalog, runtime, updates)
+    }
+
+    pub(crate) fn with_updates(
+        own: DeviceId,
+        home: Home,
+        user: PathBuf,
+        worker: Worker,
+        catalog: Arc<dyn Catalog>,
+        runtime: Arc<dyn Runtime>,
+        updates: Updater,
+    ) -> Result<Self, WorkerError> {
         for folder in [
             home.worktrees(),
             home.chats(),
@@ -223,7 +237,7 @@ impl LocalDevice {
         let session_places = worker.setting(SESSION_PLACES)?;
         let held = Mutex::new(Held {
             folders: Folders::new(),
-            settings: Settings::load(&worker)?,
+            settings: Settings::load(&worker, &home.0)?,
             device_info: DeviceInfo::initial(
                 &home,
                 hardware,
@@ -246,7 +260,6 @@ impl LocalDevice {
             session_places,
         });
         let reporting = Reporting::new(&*runtime);
-        let updates = Updater::new(&home);
         let skills = skills::Skills::new(&home, worker.setting(skills::KNOWN)?);
         let trials = ExtensionTrials::new(worker.setting(extension_trials::AGREED)?);
         let spaces = spaces::SpacesHere::load(&worker)?;
@@ -263,6 +276,7 @@ impl LocalDevice {
             updates,
             lent_keys: LentKeys::default(),
             held,
+            telemetry_sync: Mutex::default(),
             measured: watch::Sender::default(),
             measures_from: Mutex::default(),
             github_is_off: watch::Sender::default(),

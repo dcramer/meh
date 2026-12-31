@@ -131,7 +131,7 @@ impl Device {
         tools.connect(local_device.clone());
         runners.attach_all(false).await.unwrap();
         runners
-            .begin_all(BTreeMap::new(), mehd::runner::TokenBundle::default())
+            .begin_all(BTreeMap::new(), mehd::runner::TokenBundle::default(), None)
             .await;
         let (session, reports) = local_device.open(None).await;
         Self {

@@ -536,7 +536,7 @@ async fn restarted_mehd_reattaches_to_running_sandbox() {
     let next = runners(&again);
     let mut attached = next.attach_all(false).await.unwrap();
     let mut found = attached.scripts.remove(&its.thread).unwrap();
-    next.begin_all(BTreeMap::new(), mehd::runner::TokenBundle::default())
+    next.begin_all(BTreeMap::new(), mehd::runner::TokenBundle::default(), None)
         .await;
     let mut go = fs::File::create(its.work.join("go")).unwrap();
     go.write_all(b"go").unwrap();
@@ -577,7 +577,7 @@ async fn updated_mehd_reuses_existing_sandbox_runner_until_idle() {
     let again = its.again(Internet::nowhere());
     let next = Runners::started_by(again.clone(), again.socket_dir(), Arc::new(Nobody), newer);
     next.attach_all(false).await.unwrap();
-    next.begin_all(BTreeMap::new(), mehd::runner::TokenBundle::default())
+    next.begin_all(BTreeMap::new(), mehd::runner::TokenBundle::default(), None)
         .await;
     let its = Sandboxed {
         runners: next,

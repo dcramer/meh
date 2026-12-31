@@ -27,9 +27,16 @@ fn load(home: &Path) -> Saved {
     saved.unwrap_or_default()
 }
 
-pub fn resume(home: &Path) {
+pub fn setting(home: &Path) -> meh_telemetry::Setting {
     let saved = load(home);
-    saved.setting.apply(saved.install);
+    meh_telemetry::Setting {
+        share: saved.setting.is_on(),
+        install: saved.install,
+    }
+}
+
+pub fn resume(home: &Path) {
+    meh_telemetry::follow(&setting(home));
 }
 
 pub fn forget(home: &Path) -> io::Result<()> {

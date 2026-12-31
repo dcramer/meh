@@ -244,7 +244,7 @@ impl Sandboxed {
         let limits = Limits::default();
         let worker = Worker::start_with_attached(store, agents, runtime, limits, attached);
         multi_runtime
-            .begin_all(acked, mehd::runner::TokenBundle::default())
+            .begin_all(acked, mehd::runner::TokenBundle::default(), None)
             .await;
         Running {
             multi_runtime,

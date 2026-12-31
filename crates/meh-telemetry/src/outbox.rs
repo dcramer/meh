@@ -3,13 +3,14 @@ use sentry::{Envelope, Transport, types::Dsn};
 use serde_json::{Value, json};
 use std::{
     sync::{
-        Arc, OnceLock, RwLock,
+        Arc, Mutex, OnceLock, PoisonError, RwLock,
         mpsc::{self, Receiver as Receives},
     },
     time::{Duration, Instant, SystemTime},
 };
 
 static OUTBOX: OnceLock<Arc<Outbox>> = OnceLock::new();
+static CONFIG: Mutex<()> = Mutex::new(());
 
 pub(crate) const NOWHERE: &str = "https://meh@localhost/0";
 
@@ -26,16 +27,26 @@ struct To {
 }
 
 pub fn follow(setting: &Setting) {
+    let _guard = CONFIG.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(outbox) = OUTBOX.get() {
         outbox.follow(setting);
     }
 }
 
 pub fn follow_ours(ours: Ours) {
+    let _guard = CONFIG.lock().unwrap_or_else(PoisonError::into_inner);
     ours.follow();
     if let Some(outbox) = OUTBOX.get() {
         let setting = outbox.setting.read().map(|setting| setting.clone());
         outbox.follow(&setting.unwrap_or_default());
+    }
+}
+
+pub fn follow_with_ours(setting: &Setting, ours: Ours) {
+    let _guard = CONFIG.lock().unwrap_or_else(PoisonError::into_inner);
+    ours.follow();
+    if let Some(outbox) = OUTBOX.get() {
+        outbox.follow(setting);
     }
 }
 

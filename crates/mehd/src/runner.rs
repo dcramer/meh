@@ -364,6 +364,7 @@ pub trait Runtime: Send + Sync {
         BTreeSet::new()
     }
     fn set_tokens(&self, _tokens: TokenBundle) {}
+    fn set_telemetry(&self, _telemetry: TelemetryConfig) {}
 
     fn start_local_server(&self, _spec: LocalServerSpec) -> Reply<'_, StartedLocalServer, Refusal> {
         Box::pin(async { Err("local servers aren't supported".into()) })

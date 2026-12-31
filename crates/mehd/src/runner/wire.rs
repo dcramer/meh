@@ -440,6 +440,93 @@ fn is_zero(value: &u64) -> bool {
     *value == 0
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TelemetryEndpoint {
+    #[default]
+    BuiltIn,
+    Nowhere,
+    At {
+        dsn: String,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+impl TelemetryEndpoint {
+    pub fn is_built_in(&self) -> bool {
+        matches!(self, Self::BuiltIn)
+    }
+}
+
+impl From<meh_telemetry::Ours> for TelemetryEndpoint {
+    fn from(ours: meh_telemetry::Ours) -> Self {
+        match ours {
+            meh_telemetry::Ours::BuiltIn => Self::BuiltIn,
+            meh_telemetry::Ours::Nowhere => Self::Nowhere,
+            meh_telemetry::Ours::At(dsn) => Self::At { dsn },
+        }
+    }
+}
+
+impl From<TelemetryEndpoint> for meh_telemetry::Ours {
+    fn from(endpoint: TelemetryEndpoint) -> Self {
+        match endpoint {
+            TelemetryEndpoint::BuiltIn => Self::BuiltIn,
+            TelemetryEndpoint::Nowhere | TelemetryEndpoint::Unknown => Self::Nowhere,
+            TelemetryEndpoint::At { dsn } => Self::At(dsn),
+        }
+    }
+}
+
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TelemetryConfig {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub share: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub install: Option<meh_telemetry::Uuid>,
+    #[serde(skip_serializing_if = "TelemetryEndpoint::is_built_in")]
+    pub endpoint: TelemetryEndpoint,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub redacted_names: Option<Vec<String>>,
+}
+
+impl std::fmt::Debug for TelemetryConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TelemetryConfig")
+            .field("share", &self.share)
+            .field("install", &self.install)
+            .field("endpoint", &self.endpoint)
+            .field(
+                "redacted_names_count",
+                &self.redacted_names.as_ref().map(Vec::len),
+            )
+            .finish()
+    }
+}
+
+impl TelemetryConfig {
+    pub fn apply(&self) {
+        let setting = meh_telemetry::Setting {
+            share: self.share,
+            install: self.install,
+        };
+        let ours = self.endpoint.clone().into();
+        if self.share {
+            if let Some(names) = &self.redacted_names {
+                meh_telemetry::set_redacted_names(names.iter().cloned());
+            }
+            meh_telemetry::follow_with_ours(&setting, ours);
+        } else {
+            meh_telemetry::follow_with_ours(&setting, ours);
+            if let Some(names) = &self.redacted_names {
+                meh_telemetry::set_redacted_names(names.iter().cloned());
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum RunnerRequest {
@@ -455,6 +542,8 @@ pub enum RunnerRequest {
         generation: u64,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         synced: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        telemetry: Option<TelemetryConfig>,
     },
     SetTokens {
         #[serde(default)]
@@ -466,6 +555,7 @@ pub enum RunnerRequest {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         synced: bool,
     },
+    SetTelemetry(TelemetryConfig),
     PrepareDetach,
     StartSession {
         spec: Box<StartSession>,
@@ -976,7 +1066,39 @@ mod tests {
                 expiries_ms: BTreeMap::new(),
                 generation: 0,
                 synced: false,
+                telemetry: None,
             },
+        );
+        assert_wire_json(
+            r#"{"op":"begin","tokens":{},"acked":{},"telemetry":{"share":true,"install":"00000000-0000-0000-0000-000000000007","endpoint":{"kind":"at","dsn":"https://k@example.com/7"},"redacted_names":["api-server","gpu-01"]}}"#,
+            &RunnerRequest::Begin {
+                tokens: BTreeMap::new(),
+                acked: BTreeMap::new(),
+                expiries_ms: BTreeMap::new(),
+                generation: 0,
+                synced: false,
+                telemetry: Some(TelemetryConfig {
+                    share: true,
+                    install: Some(meh_telemetry::Uuid::from_u128(7)),
+                    endpoint: TelemetryEndpoint::At {
+                        dsn: "https://k@example.com/7".to_owned(),
+                    },
+                    redacted_names: Some(vec!["api-server".to_owned(), "gpu-01".to_owned()]),
+                }),
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"set_telemetry"}"#,
+            &RunnerRequest::SetTelemetry(TelemetryConfig::default()),
+        );
+        assert_wire_json(
+            r#"{"op":"set_telemetry","share":true,"endpoint":{"kind":"nowhere"}}"#,
+            &RunnerRequest::SetTelemetry(TelemetryConfig {
+                share: true,
+                install: None,
+                endpoint: TelemetryEndpoint::Nowhere,
+                redacted_names: None,
+            }),
         );
         assert_wire_json(
             r#"{"op":"set_tokens","tokens":{"chatgpt-1":"tok-2"}}"#,
@@ -1988,5 +2110,84 @@ mod tests {
                 finished: None,
             },
         );
+    }
+
+    #[test]
+    fn telemetry_wire_is_cross_version_compatible_and_redacts_debug() {
+        #[derive(Debug, PartialEq, Deserialize)]
+        #[serde(tag = "op", rename_all = "snake_case")]
+        enum OlderRunnerRequest {
+            Begin {
+                #[serde(default)]
+                tokens: BTreeMap<String, String>,
+                #[serde(default)]
+                acked: BTreeMap<RunId, u64>,
+                #[serde(default)]
+                expiries_ms: BTreeMap<String, u64>,
+                #[serde(default)]
+                generation: u64,
+                #[serde(default)]
+                synced: bool,
+            },
+        }
+
+        let config = TelemetryConfig {
+            share: true,
+            install: Some(meh_telemetry::Uuid::from_u128(42)),
+            endpoint: TelemetryEndpoint::At {
+                dsn: "https://k@example.com/1".to_owned(),
+            },
+            redacted_names: Some(vec!["SecretProject".to_owned(), "WorkLaptop".to_owned()]),
+        };
+
+        let newer_begin = RunnerRequest::Begin {
+            tokens: BTreeMap::from([("k".to_owned(), "v".to_owned())]),
+            acked: BTreeMap::from([("run-1".to_owned(), 3)]),
+            expiries_ms: BTreeMap::new(),
+            generation: 2,
+            synced: true,
+            telemetry: Some(config.clone()),
+        };
+        let encoded = serde_json::to_value(&newer_begin).unwrap();
+        let decoded_by_older: OlderRunnerRequest = serde_json::from_value(encoded).unwrap();
+        assert_eq!(
+            decoded_by_older,
+            OlderRunnerRequest::Begin {
+                tokens: BTreeMap::from([("k".to_owned(), "v".to_owned())]),
+                acked: BTreeMap::from([("run-1".to_owned(), 3)]),
+                expiries_ms: BTreeMap::new(),
+                generation: 2,
+                synced: true,
+            }
+        );
+
+        let older_begin: RunnerRequest =
+            serde_json::from_str(r#"{"op":"begin","tokens":{},"acked":{}}"#).unwrap();
+        assert!(matches!(
+            older_begin,
+            RunnerRequest::Begin {
+                telemetry: None,
+                ..
+            }
+        ));
+
+        let future_set: RunnerRequest = serde_json::from_str(
+            r#"{"op":"set_telemetry","share":true,"endpoint":{"kind":"future_relay","url":"https://relay.example.com"},"future_flag":123}"#,
+        )
+        .unwrap();
+        let RunnerRequest::SetTelemetry(parsed) = future_set else {
+            panic!("expected SetTelemetry");
+        };
+        assert!(parsed.share);
+        assert_eq!(parsed.endpoint, TelemetryEndpoint::Unknown);
+        assert_eq!(
+            meh_telemetry::Ours::from(parsed.endpoint),
+            meh_telemetry::Ours::Nowhere
+        );
+
+        let debug = format!("{config:?}");
+        assert!(!debug.contains("SecretProject"), "{debug}");
+        assert!(!debug.contains("WorkLaptop"), "{debug}");
+        assert!(debug.contains("redacted_names_count: Some(2)"), "{debug}");
     }
 }

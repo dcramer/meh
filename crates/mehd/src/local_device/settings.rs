@@ -1,6 +1,7 @@
 use super::{Held, LocalDevice};
 use crate::{
     log_error, repository,
+    runner::TelemetryConfig,
     worker::{Worker, WorkerError},
 };
 use meh_link::{
@@ -12,7 +13,10 @@ use meh_proto::{
     id::{ChatId, ProfileId, ProjectId},
     thread::ThreadTarget,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 const KNOWN_PROJECTS: &str = "projects";
 pub(super) const KNOWN_PROFILES: &str = "profiles";
@@ -20,18 +24,20 @@ pub(super) const KNOWN_PROFILES: &str = "profiles";
 pub(super) struct Settings {
     state: State,
     has_been_heard: bool,
+    saved_diagnostics: meh_telemetry::Setting,
     projects: BTreeMap<ProjectId, KnownProject>,
     profiles: PreserveUnknown<BTreeMap<ProfileId, Profile>>,
     listed_profiles: BTreeSet<ProfileId>,
 }
 
 impl Settings {
-    pub(super) fn load(worker: &Worker) -> Result<Self, WorkerError> {
+    pub(super) fn load(worker: &Worker, home: &Path) -> Result<Self, WorkerError> {
         let mut projects: BTreeMap<ProjectId, KnownProject> = worker.setting(KNOWN_PROJECTS)?;
         projects.retain(|_, its| !its.is_for_chats);
         Ok(Self {
             state: State::default(),
             has_been_heard: false,
+            saved_diagnostics: meh_link::reporting::setting(home),
             projects,
             profiles: worker.setting(KNOWN_PROFILES)?,
             listed_profiles: BTreeSet::new(),
@@ -80,6 +86,40 @@ impl LocalDevice {
         held.settings
             .has_been_heard
             .then(|| held.settings.state.clone())
+    }
+
+    pub fn telemetry_config(&self) -> TelemetryConfig {
+        let (setting, redacted_names) = {
+            let held = self.0.held.lock().unwrap();
+            if held.settings.has_been_heard {
+                (
+                    held.settings.state.telemetry_setting(),
+                    Some(held.settings.state.redacted_names()),
+                )
+            } else {
+                (held.settings.saved_diagnostics.clone(), None)
+            }
+        };
+        let endpoint = self
+            .0
+            .updates
+            .notice()
+            .borrow()
+            .as_ref()
+            .map(|notice| notice.reports.clone())
+            .unwrap_or_default()
+            .into();
+        TelemetryConfig {
+            share: setting.share,
+            install: setting.install,
+            endpoint,
+            redacted_names,
+        }
+    }
+
+    pub(crate) fn sync_telemetry(&self) {
+        let _guard = self.0.telemetry_sync.lock().unwrap();
+        self.0.runtime.set_telemetry(self.telemetry_config());
     }
 
     pub(crate) fn set_state(&self, state: State) {
@@ -155,6 +195,7 @@ impl LocalDevice {
             .filter_map(|(id, project)| Some((*id, project.remote.clone()?)))
             .collect();
         drop(held);
+        self.sync_telemetry();
         log_error(
             "couldn't say where threads went",
             self.show_moved(&moved.unwrap_or_default()),
@@ -308,5 +349,140 @@ mod tests {
         let saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved["share"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn local_device_pushes_diagnostics_redacted_names_and_notice_to_runtime() {
+        use crate::runner::{TelemetryConfig, TelemetryEndpoint};
+        use meh_link::shared::{Diagnostics, Project};
+        use meh_proto::id::DeviceId;
+
+        let folder = meh_testing::TestDir::new();
+        let home_dir = folder.join("home");
+        std::fs::create_dir_all(&home_dir).unwrap();
+        let install = meh_telemetry::Uuid::from_u128(123);
+        std::fs::write(
+            home_dir.join("diagnostics.json"),
+            serde_json::json!({"share": true, "install": install}).to_string(),
+        )
+        .unwrap();
+
+        let runtime = std::sync::Arc::new(test_worker::StubRuntime::default());
+        let device =
+            test_worker::local_device_with_runtime(&folder, runtime.clone(), runtime.clone());
+
+        assert_eq!(
+            device.telemetry_config(),
+            TelemetryConfig {
+                share: true,
+                install: Some(install),
+                endpoint: TelemetryEndpoint::BuiltIn,
+                redacted_names: None,
+            }
+        );
+
+        let mut state = State {
+            diagnostics: Diagnostics { share: Some(true) },
+            install: Some(install),
+            ..State::default()
+        };
+        state.projects.insert(
+            ProjectId::made_at(1),
+            Project {
+                name: "  SecretRepo  ".to_owned(),
+                ..Project::default()
+            },
+        );
+        state.projects.insert(
+            ProjectId::made_at(2),
+            Project {
+                name: "ab".to_owned(),
+                ..Project::default()
+            },
+        );
+        state.devices.insert(
+            DeviceId::made_at(1),
+            meh_link::shared::Device::new(
+                "WorkBox".to_owned(),
+                meh_link::pairing::DeviceKind::Computer,
+                meh_link::keys::DeviceKey::generate().public(),
+            ),
+        );
+        device.set_state(state.clone());
+
+        let updates = runtime.telemetry_updates();
+        assert_eq!(
+            updates.last(),
+            Some(&TelemetryConfig {
+                share: true,
+                install: Some(install),
+                endpoint: TelemetryEndpoint::BuiltIn,
+                redacted_names: Some(vec!["SecretRepo".to_owned(), "WorkBox".to_owned()]),
+            })
+        );
+
+        state.diagnostics = Diagnostics { share: Some(false) };
+        device.set_state(state);
+        let updates = runtime.telemetry_updates();
+        assert_eq!(updates.last().map(|cfg| cfg.share), Some(false));
+    }
+
+    #[test]
+    fn local_device_forwards_signed_notice_report_endpoints() {
+        use crate::runner::TelemetryEndpoint;
+        use meh_daemon_common::{home::Home, update::Updater};
+        use meh_link::{release::ReleaseKeys, shared::Diagnostics};
+        use meh_proto::id::DeviceId;
+
+        let folder = meh_testing::TestDir::new();
+        let (home_dir, user_dir) = (folder.join("home"), folder.join("user"));
+        std::fs::create_dir_all(&home_dir).unwrap();
+        std::fs::create_dir_all(&user_dir).unwrap();
+        let signer = meh_testing::Signer::new();
+        let keys = ReleaseKeys::of_releases(Box::leak(signer.public().into_boxed_str()));
+        let home = Home(home_dir);
+        let updates = Updater::checked_with(keys, &home);
+        let runtime = std::sync::Arc::new(test_worker::StubRuntime::default());
+        let device = LocalDevice::with_updates(
+            DeviceId::made_at(1),
+            home,
+            user_dir,
+            test_worker::worker(),
+            runtime.clone(),
+            runtime.clone(),
+            updates,
+        )
+        .unwrap();
+
+        let state = State {
+            diagnostics: Diagnostics { share: Some(true) },
+            install: Some(meh_telemetry::Uuid::from_u128(9)),
+            ..State::default()
+        };
+        device.set_state(state);
+        assert_eq!(
+            runtime.telemetry_updates().last().map(|c| &c.endpoint),
+            Some(&TelemetryEndpoint::BuiltIn)
+        );
+
+        let redirected = signer.seals(
+            "meh notice 20\nversion 0.4.2\nbuild 7\nreports https://k@notice.example.com/1\n",
+        );
+        device.updates().take_notice(&redirected).unwrap();
+        device.sync_telemetry();
+        assert_eq!(
+            runtime.telemetry_updates().last().map(|c| &c.endpoint),
+            Some(&TelemetryEndpoint::At {
+                dsn: "https://k@notice.example.com/1".to_owned(),
+            })
+        );
+
+        let silenced = signer.seals("meh notice 30\nversion 0.4.2\nbuild 7\nreports none\n");
+        device.updates().take_notice(&silenced).unwrap();
+        device.sync_telemetry();
+        assert_eq!(
+            runtime.telemetry_updates().last().map(|c| &c.endpoint),
+            Some(&TelemetryEndpoint::Nowhere)
+        );
     }
 }

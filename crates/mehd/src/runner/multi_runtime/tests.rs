@@ -312,7 +312,7 @@ async fn sandbox_never_receives_host_tokens() {
         "a-real-token".to_owned(),
     )]));
     it.multi_runtime
-        .begin_all(BTreeMap::new(), tokens.clone())
+        .begin_all(BTreeMap::new(), tokens.clone(), None)
         .await;
     let more = crate::runner::TokenBundle::from_map(BTreeMap::from([(
         "work".to_owned(),
@@ -328,13 +328,137 @@ async fn sandbox_never_receives_host_tokens() {
 }
 
 #[tokio::test]
+async fn sandbox_never_receives_host_telemetry() {
+    let it = Setting::new().await;
+    let initial = crate::runner::TelemetryConfig {
+        share: true,
+        install: Some(meh_telemetry::Uuid::from_u128(11)),
+        endpoint: crate::runner::TelemetryEndpoint::At {
+            dsn: "https://k@example.com/1".to_owned(),
+        },
+        redacted_names: Some(vec!["PrivateProject".to_owned()]),
+    };
+    it.multi_runtime
+        .begin_all(
+            BTreeMap::new(),
+            crate::runner::TokenBundle::default(),
+            Some(initial.clone()),
+        )
+        .await;
+    let updated = crate::runner::TelemetryConfig {
+        share: false,
+        install: Some(meh_telemetry::Uuid::from_u128(11)),
+        endpoint: crate::runner::TelemetryEndpoint::Nowhere,
+        redacted_names: Some(vec!["OtherPrivateProject".to_owned()]),
+    };
+    it.multi_runtime.runtime().set_telemetry(updated);
+    meh_testing::until(async || it.host.was_asked("set_telemetry"), |asked| *asked).await;
+    it.multi_runtime.prepare_detach().await;
+
+    let host_asked = it.host.asked.lock().unwrap();
+    let host_begin = host_asked.iter().find(|msg| msg["op"] == "begin").unwrap();
+    assert_eq!(host_begin["telemetry"]["share"], json!(true));
+    let host_set = host_asked
+        .iter()
+        .find(|msg| msg["op"] == "set_telemetry")
+        .unwrap();
+    assert_eq!(host_set["endpoint"]["kind"], json!("nowhere"));
+
+    let sandbox_asked = it.liar.asked.lock().unwrap();
+    let sandbox_json = serde_json::to_string(&*sandbox_asked).unwrap();
+    assert!(sandbox_json.contains("begin"), "{sandbox_json}");
+    assert!(!sandbox_json.contains("telemetry"), "{sandbox_json}");
+    assert!(!sandbox_json.contains("PrivateProject"), "{sandbox_json}");
+    assert!(
+        !sandbox_json.contains("OtherPrivateProject"),
+        "{sandbox_json}"
+    );
+}
+
+#[tokio::test]
+async fn older_host_runner_returning_unsupported_for_set_telemetry_stays_connected() {
+    let dir = meh_testing::TestDir::new();
+    let run_dir = dir.join("run");
+    std::fs::create_dir_all(&run_dir).unwrap();
+    let listener = UnixListener::bind(runner_socket(&run_dir, "old1")).unwrap();
+    let asked = Asked::default();
+    let hears = asked.clone();
+    let _server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let on_request = move |_, body: Value| {
+            hears.lock().unwrap().push(body.clone());
+            let reply = match body["op"].as_str() {
+                Some("attach") => RunnerReply::Inventory(Box::new(Inventory {
+                    protocol_version: PROTOCOL_VERSION,
+                    runner_id: "old1".to_owned(),
+                    version: Version::new(0, 1, 0),
+                    started_at_ms: 1,
+                    pid: 0,
+                    using_paths: vec![],
+                    sessions: vec![],
+                    scripts: vec![],
+                    servers: vec![],
+                    screens: vec![],
+                    terminals: vec![],
+                    succeeded_terminals: vec![],
+                    pending_calls: vec![],
+                })),
+                Some("set_telemetry") => RunnerReply::Unsupported {
+                    message: "unknown variant `set_telemetry`".to_owned(),
+                },
+                _ => RunnerReply::Ok,
+            };
+            let reply = serde_json::to_value(reply).unwrap();
+            Box::pin(async move { reply }) as std::pin::Pin<Box<_>>
+        };
+        Connection::spawn(stream, Arc::new(on_request), Arc::new(|_| {}))
+    });
+
+    let runners = Runners::with_version(
+        Home(dir.to_path_buf()),
+        PathBuf::from("mehd"),
+        Arc::new(Heard::default()),
+        Version::new(0, 2, 0),
+    );
+    runners.attach_all(false).await.unwrap();
+    runners
+        .begin_all(
+            BTreeMap::new(),
+            crate::runner::TokenBundle::default(),
+            Some(crate::runner::TelemetryConfig {
+                share: true,
+                ..Default::default()
+            }),
+        )
+        .await;
+    runners
+        .runtime()
+        .set_telemetry(crate::runner::TelemetryConfig {
+            share: false,
+            ..Default::default()
+        });
+    meh_testing::until(
+        async || {
+            asked
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|m| m["op"] == "set_telemetry")
+        },
+        |seen| *seen,
+    )
+    .await;
+    assert!(runners.is_running());
+}
+
+#[tokio::test]
 async fn sandbox_receives_only_acked_seqs_for_its_own_thread() {
     let it = Setting::new().await;
     let saved = [(it.its, "its", 3), (it.other, "not-its", 7)];
     let saved = saved.map(|(thread, run, seq)| (thread, (run.to_owned(), seq)));
     let saved = BTreeMap::from(saved);
     it.multi_runtime
-        .begin_all(saved, crate::runner::TokenBundle::default())
+        .begin_all(saved, crate::runner::TokenBundle::default(), None)
         .await;
     let asked = it.liar.asked.lock().unwrap();
     let begins = asked.iter().find(|asked| asked["op"] == "begin").unwrap();

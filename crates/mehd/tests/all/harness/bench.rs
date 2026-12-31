@@ -299,7 +299,7 @@ impl Bench {
         let worker =
             Worker::start_attached(store, agents.clone(), runners.runtime(), attached).unwrap();
         runners
-            .begin_all(store_acked, mehd::runner::TokenBundle::default())
+            .begin_all(store_acked, mehd::runner::TokenBundle::default(), None)
             .await;
         (agents, worker, runners)
     }
