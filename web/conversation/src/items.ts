@@ -34,7 +34,7 @@ export type Item = { key: string; at: number; rev: number; workedMs: number } & 
   | { is: "waited"; text: string; isTimer: boolean }
   | { is: "yourTurn"; text: string }
   | { is: "contact"; did: "told" | "began" | "adopted" | "read" | "stopped" | "started"; thread: Id; title: string; message: string; files: FileLink[]; project?: string }
-  | { is: "away"; seq: number; last: number }
+  | { is: "away"; seq: number; last: number; calls: number }
   | { is: "stopped"; canResume: boolean }
   | { is: "failed"; error: string }
 );

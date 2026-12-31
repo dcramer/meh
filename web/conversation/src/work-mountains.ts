@@ -2,10 +2,16 @@ import { el, make } from "./dom.ts";
 import { stepParts, textOf } from "./formatters.ts";
 import { type ItemOf, type PlacedStep, type Stretch, withItsOwn } from "./items.ts";
 
+type Group = ItemOf<"steps" | "away">;
 type Interval = { calls: number; last?: PlacedStep };
 
-export function activity(groups: ItemOf<"steps">[], fromMs: number) {
-  const steps = groups.flatMap(({ steps }) => withItsOwn(steps));
+export function activity(groups: Group[], fromMs: number) {
+  const steps = groups.flatMap((group) => group.is === "steps" ? withItsOwn(group.steps) : []);
+  const skipped = groups.reduce((sum, group) => sum + (group.is === "away" ? group.calls : 0), 0);
+  if (skipped) {
+    const count = skipped + steps.length;
+    return { bins: [{ calls: count }] as Interval[], span: 0, count };
+  }
   const end = steps.reduce((end, step) => Math.max(end, step.workedMs - fromMs), 0);
   let span = 10_000;
   while (end >= span * 10) span *= 2;
@@ -57,7 +63,7 @@ export class WorkMountains {
   #tip = el("span", { class: "peak-info", hidden: true });
   readonly el = el("div", { class: "mountains", hidden: true, label: "Inspect activity" }, this.#tip);
   #data: ReturnType<typeof activity> = { bins: [], span: 0, count: 0 };
-  #groups: { item: ItemOf<"steps">; rev: number }[] = [];
+  #groups: { item: Group; rev: number }[] = [];
   #from = 0;
   #index = 0;
 
@@ -100,7 +106,7 @@ export class WorkMountains {
 
   show(stretch: Stretch, news: boolean) {
     this.el.classList.toggle("mini", stretch.settled);
-    const groups = [...stretch.work].filter((item) => item.is === "steps");
+    const groups = [...stretch.work].filter((item) => item.is === "steps" || item.is === "away");
     if (stretch.fromMs === this.#from && groups.length === this.#groups.length &&
         groups.every((item, i) => item === this.#groups[i]?.item && item.rev === this.#groups[i]?.rev)) return;
     this.#from = stretch.fromMs;
@@ -127,7 +133,8 @@ export class WorkMountains {
       this.el.style.setProperty("--peaks", String(bins.length));
       this.el.setAttribute("aria-valuemax", String(bins.length));
     }
-    this.#inspect(this.#index, !this.#tip.hidden);
+    const selection = before.span ? this.#index : Math.max(0, bins.length - 1);
+    this.#inspect(selection, !this.#tip.hidden);
   }
 
   #inspect(index: number, show = true) {
@@ -137,7 +144,8 @@ export class WorkMountains {
     if (!bin) return;
     const start = time(i * span);
     const end = time(i === bins.length - 1 && bin.last ? Math.max(0, bin.last.workedMs - this.#from) : (i + 1) * span);
-    const when = `${start === end ? start : start + "–" + end} · ${bin.calls} tool call${bin.calls === 1 ? "" : "s"}`;
+    const calls = `${bin.calls} tool call${bin.calls === 1 ? "" : "s"}`;
+    const when = span ? `${start === end ? start : start + "–" + end} · ${calls}` : calls;
     const what = bin.last ? textOf(stepParts(bin.last).what) : "";
     this.#index = i;
     this.el.setAttribute("aria-valuenow", String(i + 1));

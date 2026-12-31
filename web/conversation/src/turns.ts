@@ -611,7 +611,7 @@ export class Turns {
     this.#startClock(turn, at);
     this.#endStepGroups(turn);
     for (const file of files ?? []) change(turn, file, 1);
-    if (steps) this.#push(turn, { key: `away ${seq}`, is: "away", seq, last }, at);
+    if (steps) this.#push(turn, { key: `away ${seq}`, is: "away", seq, last, calls: steps }, at);
     this.#skippedRanges.push({ first: seq, last, turn, after: this.#latest(turn) ?? null, at });
     const placed: [number, Widget][] = [];
     for (const [atSeq, widget] of this.#widgets) {

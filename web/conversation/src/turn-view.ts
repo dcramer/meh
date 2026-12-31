@@ -426,6 +426,8 @@ class Fold {
     this.#context = context;
     this.#button = el("button", { class: "act", onclick: toggle }, this.#said, icon("opens"));
     this.#button.addEventListener("pointerenter", near);
+    this.#mountains.el.addEventListener("pointerenter", near);
+    this.#mountains.el.addEventListener("focus", near);
     this.#glimpses = new Glimpses(context);
     this.el = el("div", { class: "entry fold" }, this.#button, this.#mountains.el, this.#glimpses.el, this.#status);
   }

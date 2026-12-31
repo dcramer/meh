@@ -295,3 +295,19 @@ test("older turns are requested only when scrolling near the top, restoring a pl
   assert.ok(afterH > beforeH + 500, "mobile older while jumping applies immediately without waiting for whenStill");
   assert.deepEqual(mobileTab.errors, []);
 });
+
+test("a miniature shows the total until inspection brings the actual times", async () => {
+  const { tab } = await open();
+  const ridge = `${fold(-2)}.parentElement.querySelector(".mountains")`;
+  const label = () => tab.run<string>(`return ${ridge}.getAttribute("aria-valuetext")`);
+  assert.equal(await tab.run(`return ${ridge}.checkVisibility()`), true);
+  assert.match(await label(), /^\d+ tool calls?$/);
+  assert.deepEqual(await asked(tab), []);
+  await tab.run(`${ridge}.dispatchEvent(new FocusEvent("focus")); ${frame}`);
+  const [seq] = await asked(tab);
+  assert.ok(seq);
+  await brings(tab, seq, first + 1, second);
+  assert.match(await label(), /^\d+:\d\d/);
+  assert.equal(await tab.run(`return ${fold(-2)}.getAttribute("aria-expanded")`), "false");
+  assert.equal(await tab.run(`return ${ridge}.getAnimations({subtree: true}).length`), 0);
+});
