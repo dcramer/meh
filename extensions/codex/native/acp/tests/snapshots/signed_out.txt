@@ -1,0 +1,8 @@
+Event(TurnStarted)
+Heard { handover: "h-1", is_saved: false }
+Live(Trouble { text: "OpenAI answered with an error (401). Trying again." })
+Event(Responded(Response { began_ms: 1798677000171, ended_ms: 1798677000398, first_chunk_ms: None, model: None, usage: None, helper: None, cut_off: true }))
+SignedOut
+Event(TurnFinished { end: Interrupted, usage: UsageTotals { all: Usage { input: 0, output: 0, cache_read: 0, cache_write: 0, cost_micros: None }, by_model: {} }, nothing_for_you: false, goes_on: false })
+
+turn/start h-1: Ok(())

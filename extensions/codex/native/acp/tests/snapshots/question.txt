@@ -1,0 +1,19 @@
+Event(TurnStarted)
+Heard { handover: "h-1", is_saved: false }
+Event(Asked { id: #1, question: "Which port?", choices: ["7433 (Recommended)", "8080"], pick: Some(0), blocks: true, offer: None })
+Event(Asked { id: #2, question: "Which name?", choices: ["meh", "other"], pick: None, blocks: true, offer: None })
+Heard { handover: "#1", is_saved: true }
+Heard { handover: "#2", is_saved: true }
+Event(Responded(Response { began_ms: 1798677000167, ended_ms: 1798677000385, first_chunk_ms: None, model: None, usage: Some(Usage { input: 60, output: 7, cache_read: 40, cache_write: 0, cost_micros: None }), helper: None, cut_off: false }))
+Event(ContextUsed(ContextUsed { tokens: 107, window: Some(258400), model: None }))
+Quota([])
+Live(Text { message: #3, append: "Thanks." })
+Event(AgentMessage { id: #3, content: [Text { text: "Thanks." }] })
+Event(Responded(Response { began_ms: 1798677000385, ended_ms: 1798677000390, first_chunk_ms: None, model: None, usage: Some(Usage { input: 60, output: 7, cache_read: 40, cache_write: 0, cost_micros: None }), helper: None, cut_off: false }))
+Event(ContextUsed(ContextUsed { tokens: 107, window: Some(258400), model: None }))
+Quota([])
+Event(TurnFinished { end: Finished, usage: UsageTotals { all: Usage { input: 120, output: 14, cache_read: 80, cache_write: 0, cost_micros: None }, by_model: {} }, nothing_for_you: false, goes_on: false })
+
+turn/start h-1: Ok(())
+answer 8080: Ok(())
+answer Something else: Ok(())

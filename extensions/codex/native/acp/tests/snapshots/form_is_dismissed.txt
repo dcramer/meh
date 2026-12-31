@@ -1,0 +1,18 @@
+Event(TurnStarted)
+Heard { handover: "h-1", is_saved: false }
+Event(Step(Step { id: "call_1_0", kind: Other, subject: "linear.asks", status: Running, files: [], result: [], helper: None, tool: Some("linear.asks"), brief: None, about: None, mcp: Some(StepMcp { source: Server { name: "linear" }, tool: "asks", input: Some(Object {}) }) }))
+FormQuestion(Asked { id: #1, question: "Note", choices: ["Skip"], pick: None, blocks: true, offer: None })
+Heard { handover: "#1", is_saved: true }
+Event(Step(Step { id: "call_1_0", kind: Other, subject: "linear.asks", status: Done, files: [], result: [Text { text: "{\"action\":\"decline\"}" }], helper: None, tool: Some("linear.asks"), brief: None, about: None, mcp: Some(StepMcp { source: Server { name: "linear" }, tool: "asks", input: Some(Object {}) }) }))
+Event(Responded(Response { began_ms: 1798677000220, ended_ms: 1798677000251, first_chunk_ms: None, model: None, usage: Some(Usage { input: 60, output: 7, cache_read: 40, cache_write: 0, cost_micros: None }), helper: None, cut_off: false }))
+Event(ContextUsed(ContextUsed { tokens: 107, window: Some(258400), model: None }))
+Quota([])
+Live(Text { message: #2, append: "Never mind." })
+Event(AgentMessage { id: #2, content: [Text { text: "Never mind." }] })
+Event(Responded(Response { began_ms: 1798677000357, ended_ms: 1798677000361, first_chunk_ms: None, model: None, usage: Some(Usage { input: 60, output: 7, cache_read: 40, cache_write: 0, cost_micros: None }), helper: None, cut_off: false }))
+Event(ContextUsed(ContextUsed { tokens: 107, window: Some(258400), model: None }))
+Quota([])
+Event(TurnFinished { end: Finished, usage: UsageTotals { all: Usage { input: 120, output: 14, cache_read: 80, cache_write: 0, cost_micros: None }, by_model: {} }, nothing_for_you: false, goes_on: false })
+
+turn/start h-1: Ok(())
+dismiss: Ok(())

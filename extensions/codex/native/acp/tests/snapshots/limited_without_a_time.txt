@@ -1,0 +1,7 @@
+Event(TurnStarted)
+Heard { handover: "h-1", is_saved: false }
+Quota([])
+Event(Responded(Response { began_ms: 1798677000178, ended_ms: 1798677000188, first_chunk_ms: None, model: None, usage: None, helper: None, cut_off: true }))
+Event(TurnFinished { end: Failed { error: "You’ve hit your usage limit. Try again later." }, usage: UsageTotals { all: Usage { input: 0, output: 0, cache_read: 0, cache_write: 0, cost_micros: None }, by_model: {} }, nothing_for_you: false, goes_on: false })
+
+turn/start h-1: Ok(())

@@ -25,7 +25,7 @@ use std::{
 pub use stub_bin::write_stub_script;
 pub use stub_bin::{run_command, sleep_script};
 pub use temp_dir::{Scoped, TestDir};
-pub use timeline::{Timeline, comes_to_rest, lives_through, quickly};
+pub use timeline::{Timeline, comes_to_rest, comes_to_rest_while_paused, lives_through, quickly};
 use tokio::time::{Instant, advance, pause, resume, sleep, timeout};
 
 const IS_STUCK: Duration = Duration::from_secs(60);

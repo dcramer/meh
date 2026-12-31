@@ -1,0 +1,10 @@
+Event(TurnStarted)
+Heard { handover: "h-1", is_saved: false }
+Live(Text { message: #1, append: "I " })
+Live(Text { message: #1, append: "write " })
+Quota([])
+Event(Responded(Response { began_ms: 1798677000158, ended_ms: 1798677000775, first_chunk_ms: None, model: None, usage: None, helper: None, cut_off: true }))
+Event(TurnFinished { end: Interrupted, usage: UsageTotals { all: Usage { input: 0, output: 0, cache_read: 0, cache_write: 0, cost_micros: None }, by_model: {} }, nothing_for_you: false, goes_on: false })
+
+turn/start h-1: Ok(())
+turn/interrupt : Ok(())

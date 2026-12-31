@@ -1,0 +1,10 @@
+Event(TurnStarted)
+Heard { handover: "h-1", is_saved: false }
+Live(Text { message: #1, append: "Hm." })
+Event(AgentMessage { id: #1, content: [Text { text: "Hm." }] })
+Quota([])
+Event(Responded(Response { began_ms: 1798677000162, ended_ms: 1798677000174, first_chunk_ms: None, model: None, usage: None, helper: None, cut_off: true }))
+Event(Blocked(Blocked { category: Some("cyber"), model: None, went_on_with: None }))
+Event(TurnFinished { end: Failed { error: "This was flagged" }, usage: UsageTotals { all: Usage { input: 0, output: 0, cache_read: 0, cache_write: 0, cost_micros: None }, by_model: {} }, nothing_for_you: false, goes_on: false })
+
+turn/start h-1: Ok(())

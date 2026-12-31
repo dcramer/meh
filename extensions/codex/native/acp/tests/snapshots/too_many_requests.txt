@@ -1,0 +1,6 @@
+Event(TurnStarted)
+Heard { handover: "h-1", is_saved: false }
+Event(Responded(Response { began_ms: 1798677000185, ended_ms: 1798677000194, first_chunk_ms: None, model: None, usage: None, helper: None, cut_off: true }))
+Event(TurnFinished { end: Failed { error: "exceeded retry limit, last status: 429 Too Many Requests. Try again later. If this keeps happening, check your provider's rate limits." }, usage: UsageTotals { all: Usage { input: 0, output: 0, cache_read: 0, cache_write: 0, cost_micros: None }, by_model: {} }, nothing_for_you: false, goes_on: false })
+
+turn/start h-1: Ok(())

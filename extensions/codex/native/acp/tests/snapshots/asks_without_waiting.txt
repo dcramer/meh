@@ -1,0 +1,14 @@
+Event(TurnStarted)
+Heard { handover: "h-1", is_saved: false }
+Event(Asked { id: #1, question: "Which port?\n\n- 7433\n- 8080\n\nAnything else?", choices: [], pick: None, blocks: false, offer: None })
+Event(Responded(Response { began_ms: 1798677000164, ended_ms: 1798677000179, first_chunk_ms: None, model: None, usage: Some(Usage { input: 60, output: 7, cache_read: 40, cache_write: 0, cost_micros: None }), helper: None, cut_off: false }))
+Event(ContextUsed(ContextUsed { tokens: 107, window: Some(258400), model: None }))
+Quota([])
+Live(Text { message: #2, append: "I go on with 7433." })
+Event(AgentMessage { id: #2, content: [Text { text: "I go on with 7433." }] })
+Event(Responded(Response { began_ms: 1798677000179, ended_ms: 1798677000185, first_chunk_ms: None, model: None, usage: Some(Usage { input: 60, output: 7, cache_read: 40, cache_write: 0, cost_micros: None }), helper: None, cut_off: false }))
+Event(ContextUsed(ContextUsed { tokens: 107, window: Some(258400), model: None }))
+Quota([])
+Event(TurnFinished { end: Finished, usage: UsageTotals { all: Usage { input: 120, output: 14, cache_read: 80, cache_write: 0, cost_micros: None }, by_model: {} }, nothing_for_you: false, goes_on: false })
+
+turn/start h-1: Ok(())

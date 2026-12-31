@@ -6267,6 +6267,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "meh-codex-acp"
+version = "0.0.0"
+dependencies = [
+ "agent-client-protocol-schema",
+ "base64 0.23.1",
+ "jiff 1.1.1",
+ "meh-acp-client",
+ "meh-acp-extensions",
+ "meh-codex",
+ "meh-harness",
+ "meh-proto",
+ "meh-testing",
+ "rand 0.10.5",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "meh-daemon-common"
 version = "0.0.0"
 dependencies = [

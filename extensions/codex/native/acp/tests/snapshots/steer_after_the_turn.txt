@@ -1,0 +1,11 @@
+Event(TurnStarted)
+Heard { handover: "h-1", is_saved: false }
+Live(Text { message: #1, append: "Built." })
+Event(AgentMessage { id: #1, content: [Text { text: "Built." }] })
+Event(Responded(Response { began_ms: 1798677000244, ended_ms: 1798677000262, first_chunk_ms: None, model: None, usage: Some(Usage { input: 60, output: 7, cache_read: 40, cache_write: 0, cost_micros: None }), helper: None, cut_off: false }))
+Event(ContextUsed(ContextUsed { tokens: 107, window: Some(258400), model: None }))
+Quota([])
+Event(TurnFinished { end: Finished, usage: UsageTotals { all: Usage { input: 60, output: 7, cache_read: 40, cache_write: 0, cost_micros: None }, by_model: {} }, nothing_for_you: false, goes_on: false })
+
+turn/start h-1: Ok(())
+turn/steer h-2: Err(Refused("nothing is running"))

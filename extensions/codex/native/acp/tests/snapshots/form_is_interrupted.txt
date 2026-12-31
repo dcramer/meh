@@ -1,0 +1,12 @@
+Event(TurnStarted)
+Heard { handover: "h-1", is_saved: false }
+Event(Step(Step { id: "call_1_0", kind: Other, subject: "linear.asks", status: Running, files: [], result: [], helper: None, tool: Some("linear.asks"), brief: None, about: None, mcp: Some(StepMcp { source: Server { name: "linear" }, tool: "asks", input: Some(Object {}) }) }))
+FormQuestion(Asked { id: #1, question: "Note", choices: ["Skip"], pick: None, blocks: true, offer: None })
+Event(QuestionWithdrawn { id: #1, question: "", dismissed: false })
+Event(Responded(Response { began_ms: 1798677000219, ended_ms: 1798677000252, first_chunk_ms: None, model: None, usage: Some(Usage { input: 60, output: 7, cache_read: 40, cache_write: 0, cost_micros: None }), helper: None, cut_off: false }))
+Event(ContextUsed(ContextUsed { tokens: 107, window: Some(258400), model: None }))
+Quota([])
+Event(TurnFinished { end: Interrupted, usage: UsageTotals { all: Usage { input: 60, output: 7, cache_read: 40, cache_write: 0, cost_micros: None }, by_model: {} }, nothing_for_you: false, goes_on: false })
+
+turn/start h-1: Ok(())
+turn/interrupt : Ok(())

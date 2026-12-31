@@ -29,6 +29,10 @@ pub async fn comes_to_rest() {
     a_step_passes_once_nothing_blocks().await;
 }
 
+pub async fn comes_to_rest_while_paused() {
+    sleep(FOR_OTHER_THREADS).await;
+}
+
 pub async fn lives_through(time: Duration) {
     let over = Instant::now() + time;
     while Instant::now() < over {

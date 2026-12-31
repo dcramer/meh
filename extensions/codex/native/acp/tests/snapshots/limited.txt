@@ -1,0 +1,8 @@
+Event(TurnStarted)
+Heard { handover: "h-1", is_saved: false }
+Quota([Reading { limit: "codex", name: None, window: "5-hour", used_percent: 100.0, resets_at_ms: Some(1799118976000), as_of_ms: 1798677000189 }, Reading { limit: "codex", name: None, window: "week", used_percent: 20.0, resets_at_ms: Some(1799118985000), as_of_ms: 1798677000189 }])
+Event(Responded(Response { began_ms: 1798677000181, ended_ms: 1798677000191, first_chunk_ms: None, model: None, usage: None, helper: None, cut_off: true }))
+Event(Paused { window: "5-hour", until_ms: 1799118976000, auto_resume: true, tries_again: false, cut_off: None })
+Event(TurnFinished { end: Interrupted, usage: UsageTotals { all: Usage { input: 0, output: 0, cache_read: 0, cache_write: 0, cost_micros: None }, by_model: {} }, nothing_for_you: false, goes_on: false })
+
+turn/start h-1: Ok(())

@@ -87,6 +87,7 @@ meh-antigravity = { path = "extensions/antigravity/native" }
 meh-claude = { path = "extensions/claude/native" }
 meh-claude-acp = { path = "extensions/claude/native/acp" }
 meh-codex = { path = "extensions/codex/native" }
+meh-codex-acp = { path = "extensions/codex/native/acp" }
 meh-harness = { path = "crates/meh-harness" }
 meh-extensions = { path = "crates/meh-extensions" }
 meh-gateway = { path = "crates/meh-gateway" }
