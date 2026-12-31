@@ -3721,6 +3721,66 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn thread_read_gives_the_rest_of_a_long_message_with_text_offset() {
+        let folder = meh_testing::TestDir::new();
+        let local_device = crate::test_worker::local_device(&folder);
+        local_device.worker().hold_turns();
+        let project = ProjectId::made_at(1);
+        let thread = ThreadId::made_at(10);
+        let repo = folder.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let long = format!("Opening {} Closing.", "word ".repeat(4_000));
+        let mut new = folder_thread(thread, project, "Long", &repo);
+        new.content = vec![Block::text(&long)];
+        local_device.worker().create(new).await.unwrap();
+        let events = local_device.worker().after(thread, 0, 100).unwrap();
+        let seq = events
+            .iter()
+            .find_map(|event| match &event.kind {
+                EventKind::UserMessage { .. } => Some(event.seq),
+                _ => None,
+            })
+            .expect("the first message");
+        let tools = Tools::new();
+        tools.connect(local_device);
+        let mut offset = None;
+        let mut rebuilt = String::new();
+        let mut chunks = 0;
+        loop {
+            let mut arguments = json!({"thread": thread, "at": seq, "limit": 1});
+            if let Some(offset) = offset {
+                arguments["text_offset"] = json!(offset);
+            }
+            let reply = tools.run(thread, "thread_read", arguments).await.unwrap();
+            let view: Value = serde_json::from_str(&reply).unwrap();
+            let message = view["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|message| message["seq"] == seq)
+                .expect(&reply);
+            assert_eq!(
+                message["text_offset"].as_u64(),
+                offset.filter(|&offset| offset > 0),
+                "{reply}"
+            );
+            let text = message["text"].as_str().unwrap();
+            if message["truncated"] == true {
+                rebuilt.push_str(text.strip_suffix('…').unwrap());
+                offset = message["next_text_offset"].as_u64();
+                assert!(offset.is_some(), "{reply}");
+            } else {
+                rebuilt.push_str(text);
+                break;
+            }
+            chunks += 1;
+            assert!(chunks < 20);
+        }
+        assert!(chunks > 1, "{chunks}");
+        assert_eq!(rebuilt, long);
+    }
+
+    #[tokio::test]
     async fn thread_send_and_thread_read_resolve_titles_and_case_insensitive_full_ids() {
         let folder = meh_testing::TestDir::new();
         let local_device = crate::test_worker::local_device(&folder);

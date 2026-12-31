@@ -106,6 +106,17 @@ impl Kind {
             Self::PersonMessage | Self::OtherThreadMessage | Self::AgentAnswer
         )
     }
+
+    fn is_other_thread(self) -> bool {
+        matches!(
+            self,
+            Self::OtherThreadMessage | Self::OtherThreadAnswer | Self::OtherThreadSaid
+        )
+    }
+
+    fn is_agent(self) -> bool {
+        matches!(self, Self::AgentAnswer | Self::AgentSaid)
+    }
 }
 
 struct Entry {
@@ -116,6 +127,8 @@ struct Entry {
     what: String,
     reply_to: Option<ReplyTo>,
     times: usize,
+    final_answer: bool,
+    turn: u64,
 }
 
 impl Entry {
@@ -129,7 +142,10 @@ impl Entry {
             Kind::Done => limits.longest_done,
             _ => limits.longest_said,
         };
-        let what = cut(&self.what, longest);
+        let what = match self.kind {
+            Kind::Done => cut(&self.what, longest),
+            _ => cut_message(&self.what, longest, self.seq, self.kind.is_read_message()),
+        };
         let mut text = match what.as_str() {
             "" => format!("{}{reply}", self.who),
             what => format!("{}{reply}: {what}", self.who),
@@ -146,6 +162,7 @@ struct Record {
     entries: Vec<Entry>,
     plan: Option<String>,
     started_by: Option<ThreadId>,
+    turn: u64,
 }
 
 impl Record {
@@ -168,6 +185,8 @@ impl Record {
             what: words(content),
             reply_to: None,
             times: 1,
+            final_answer: false,
+            turn: self.turn,
         });
         let last = self.entries.len() - 1;
         &mut self.entries[last]
@@ -197,7 +216,23 @@ impl Record {
             what,
             reply_to: None,
             times: 1,
+            final_answer: false,
+            turn: self.turn,
         });
+    }
+
+    fn end_turn(&mut self, finished: bool) {
+        let turn = self.turn;
+        if finished
+            && let Some(answer) = self
+                .entries
+                .iter_mut()
+                .rev()
+                .find(|entry| entry.kind == Kind::AgentAnswer && entry.turn == turn)
+        {
+            answer.final_answer = true;
+        }
+        self.turn += 1;
     }
 }
 
@@ -260,6 +295,29 @@ fn fit(
     true
 }
 
+#[derive(Clone, Copy)]
+enum Group {
+    Person,
+    OtherThread,
+    FinalAnswer,
+    AgentRest,
+}
+
+impl Group {
+    fn has(self, entry: &Entry) -> bool {
+        match self {
+            Self::Person => entry.kind.is_person(),
+            Self::OtherThread => entry.kind.is_other_thread(),
+            Self::FinalAnswer => entry.kind == Kind::AgentAnswer && entry.final_answer,
+            Self::AgentRest => entry.kind.is_agent() && !entry.final_answer,
+        }
+    }
+
+    fn stops_at_first_miss(self) -> bool {
+        !matches!(self, Self::Person)
+    }
+}
+
 fn choose(entries: &[Entry], limits: Limits) -> Chosen {
     let mut selected = vec![false; entries.len()];
     let lengths: Vec<usize> = entries
@@ -306,32 +364,28 @@ fn choose(entries: &[Entry], limits: Limits) -> Chosen {
         .saturating_sub(said_used)
         .saturating_sub(MARKER_ALLOWANCE);
 
-    for at in (0..entries.len()).rev() {
-        if selected[at] || !entries[at].kind.is_person() {
-            continue;
-        }
-        fit(
-            entries,
-            &costs,
-            &mut selected,
-            at,
-            costs[at],
-            &mut said_room,
-        );
-    }
-    for at in (0..entries.len()).rev() {
-        if selected[at] || entries[at].kind.is_person() || entries[at].kind == Kind::Done {
-            continue;
-        }
-        if !fit(
-            entries,
-            &costs,
-            &mut selected,
-            at,
-            costs[at],
-            &mut said_room,
-        ) {
-            break;
+    let groups = [
+        Group::Person,
+        Group::OtherThread,
+        Group::FinalAnswer,
+        Group::AgentRest,
+    ];
+    for group in groups {
+        for at in (0..entries.len()).rev() {
+            if selected[at] || !group.has(&entries[at]) {
+                continue;
+            }
+            if !fit(
+                entries,
+                &costs,
+                &mut selected,
+                at,
+                costs[at],
+                &mut said_room,
+            ) && group.stops_at_first_miss()
+            {
+                break;
+            }
         }
     }
     let mut done_room = limits.most_done.saturating_sub(MARKER_ALLOWANCE);
@@ -356,6 +410,38 @@ fn cut(text: &str, most: usize) -> String {
         Some((end, _)) => format!("{}… (cut short)", &text[..end]),
         None => text.to_owned(),
     }
+}
+
+fn cut_note(missing: usize, seq: Option<u64>) -> String {
+    match seq {
+        Some(seq) => {
+            format!(" … ({missing} characters left out; message {seq}, see thread_read) … ")
+        }
+        None => format!(" … ({missing} characters left out) … "),
+    }
+}
+
+fn cut_message(text: &str, most: usize, seq: u64, is_read: bool) -> String {
+    let total = text.chars().count();
+    if total <= most {
+        return text.to_owned();
+    }
+    let seq = is_read.then_some(seq);
+    let longest_note = cut_note(total, seq);
+    let keep = most.saturating_sub(longest_note.chars().count());
+    let head = keep / 2;
+    let tail = keep - head;
+    let missing = total - keep;
+    let note = cut_note(missing, seq);
+    let head_end = text
+        .char_indices()
+        .nth(head)
+        .map_or(text.len(), |(at, _)| at);
+    let tail_start = text
+        .char_indices()
+        .nth(total - tail)
+        .map_or(text.len(), |(at, _)| at);
+    format!("{}{}{}", &text[..head_end], note, &text[tail_start..])
 }
 
 fn words(content: &[Block]) -> String {
@@ -566,6 +652,7 @@ fn write_briefing(opening: &str, briefing: &Briefing<'_>) -> String {
     let mut body = vec![];
     let mut omitted = vec![];
     let mut has_message_gap = false;
+    let mut has_cut_message = false;
     for (at, entry) in record.entries.iter().enumerate() {
         if chosen.selected.get(at).copied().unwrap_or(false) {
             if !omitted.is_empty() {
@@ -573,6 +660,9 @@ fn write_briefing(opening: &str, briefing: &Briefing<'_>) -> String {
                 has_message_gap |= gap.has_messages;
                 body.push(gap.text);
                 omitted.clear();
+            }
+            if entry.kind.is_read_message() && entry.what.chars().count() > limits.longest_said {
+                has_cut_message = true;
             }
             body.push(entry.text(limits));
         } else {
@@ -595,11 +685,27 @@ fn write_briefing(opening: &str, briefing: &Briefing<'_>) -> String {
     {
         header.push(state);
     }
-    if has_message_gap {
-        header.push(format!(
-            "Where parts are left out, call thread_read with thread \"{thread}\" and at the \
-             marker's seq (limit {READ_MOST}) to see the messages there."
-        ));
+    if has_message_gap || has_cut_message {
+        let look_up_cut = "For a cut message, call it with at set to the message's seq; when it \
+                            returns next_text_offset, call again with the same at and text_offset \
+                            set to next_text_offset, until it is no longer truncated.";
+        let text = match (has_message_gap, has_cut_message) {
+            (true, false) => format!(
+                "Where parts are left out, call thread_read with thread \"{thread}\" and at the \
+                 marker's seq (limit {READ_MOST}) to see the messages there."
+            ),
+            (false, true) => format!(
+                "For a cut message, call thread_read with thread \"{thread}\" and at set to the \
+                 message's seq; when it returns next_text_offset, call again with the same at and \
+                 text_offset set to next_text_offset, until it is no longer truncated."
+            ),
+            (true, true) => format!(
+                "Where parts are left out, call thread_read with thread \"{thread}\" and at the \
+                 marker's seq (limit {READ_MOST}) to see the messages there. {look_up_cut}"
+            ),
+            (false, false) => unreachable!(),
+        };
+        header.push(text);
     }
     header.push(
         "If the files disagree with this record, the files are right. Look there before you go \
@@ -965,11 +1071,14 @@ impl Actor {
                 };
                 record.done(seq, how, &note);
             }
-            EventKind::TurnFinished { end, .. } => match end {
-                TurnEnd::Finished => {}
-                TurnEnd::Interrupted => record.done(seq, "You were stopped here", ""),
-                TurnEnd::Failed { error } => record.done(seq, "You failed here", &error),
-            },
+            EventKind::TurnFinished { end, .. } => {
+                record.end_turn(matches!(&end, TurnEnd::Finished));
+                match end {
+                    TurnEnd::Finished => {}
+                    TurnEnd::Interrupted => record.done(seq, "You were stopped here", ""),
+                    TurnEnd::Failed { error } => record.done(seq, "You failed here", &error),
+                }
+            }
             EventKind::Plan { items } => {
                 let items = items.iter().map(|item| {
                     let status = match item.status {
@@ -1165,26 +1274,26 @@ mod tests {
     }
 
     #[test]
-    fn enormous_messages_in_the_always_part_are_cut_short_and_fit() {
+    fn enormous_messages_in_the_always_part_keep_both_ends_and_fit() {
         let mut record = Record::default();
         let huge = "x".repeat(60_000);
         record.said(
             1,
             Kind::PersonMessage,
             "The person",
-            &[Block::text(format!("first {huge}"))],
+            &[Block::text(format!("first {huge} first-tail"))],
         );
         record.said(
             2,
             Kind::AgentAnswer,
             "You",
-            &[Block::text(format!("middle {huge}"))],
+            &[Block::text(format!("middle {huge} middle-tail"))],
         );
         record.said(
             3,
             Kind::PersonMessage,
             "The person",
-            &[Block::text(format!("last {huge}"))],
+            &[Block::text(format!("last {huge} last-tail"))],
         );
         let limits = Limits::default();
         let chosen = choose(&record.entries, limits);
@@ -1199,15 +1308,394 @@ mod tests {
             &Tail::default(),
             limits,
         );
-        assert_eq!(text.matches("… (cut short)").count(), 3);
+        assert_eq!(text.matches("characters left out").count(), 3);
         assert!(text.contains("The person: first "));
         assert!(text.contains("You: middle "));
         assert!(text.contains("The person: last "));
+        for tail in ["first-tail", "middle-tail", "last-tail"] {
+            assert!(text.contains(tail), "{tail}: {text}");
+        }
+        for seq in 1..=3 {
+            assert!(
+                text.contains(&format!("message {seq}, see thread_read")),
+                "{seq}: {text}"
+            );
+        }
+        assert!(text.contains("text_offset"), "{text}");
         assert!(text.len() <= MOST_SAID + 2_000, "{}", text.len());
-        assert_eq!(
-            text.matches('x').count(),
-            LONGEST_SAID * 3 - "first ".len() - "middle ".len() - "last ".len()
+        assert!(text.matches('x').count() < LONGEST_SAID * 3);
+        assert!(text.matches('x').count() > LONGEST_SAID * 2);
+    }
+
+    #[test]
+    fn a_rule_at_the_end_of_a_very_long_first_message_survives() {
+        let mut record = Record::default();
+        let long = format!(
+            "Follow these rules: {} Never delete the database.",
+            "elided ".repeat(4_000)
         );
+        record.said(1, Kind::PersonMessage, "The person", &[Block::text(&long)]);
+        let limits = Limits::default();
+        let chosen = choose(&record.entries, limits);
+        assert_eq!(chosen.selected, [true]);
+        let text = render(
+            "Opening.",
+            ThreadId::made_at(4),
+            &record,
+            &chosen,
+            None,
+            Place::Worktree,
+            &Tail::default(),
+            limits,
+        );
+        assert!(text.contains("The person: Follow these rules: "), "{text}");
+        assert!(text.contains("Never delete the database."), "{text}");
+        assert!(text.contains("characters left out"), "{text}");
+        assert!(text.contains("message 1, see thread_read"), "{text}");
+        assert!(text.len() <= MOST_SAID + 2_000, "{}", text.len());
+    }
+
+    #[test]
+    fn cut_message_keeps_both_ends_reports_missing_and_handles_unicode() {
+        let original = format!("BEGIN-{}🚀{}🎯-END", "a".repeat(200), "b".repeat(200),);
+        let most = 120;
+        let cut = cut_message(&original, most, 42, true);
+        assert!(cut.chars().count() <= most, "{cut}");
+        let (head, rest) = cut.split_once(" … (").expect(&cut);
+        let (note, tail) = rest.split_once(") … ").expect(&cut);
+        assert!(head.starts_with("BEGIN-"), "{cut}");
+        assert!(tail.ends_with("-END"), "{cut}");
+        assert!(original.starts_with(head) && original.ends_with(tail));
+        let missing: usize = note.split_whitespace().next().unwrap().parse().unwrap();
+        let kept = head.chars().count() + tail.chars().count();
+        assert_eq!(missing, original.chars().count() - kept);
+        assert!(
+            note.contains("characters left out; message 42, see thread_read"),
+            "{note}"
+        );
+        assert!(
+            head.chars().count().abs_diff(tail.chars().count()) <= 1,
+            "{cut}"
+        );
+    }
+
+    #[test]
+    fn steps_keep_the_beginning_and_are_cut_short() {
+        let mut record = Record::default();
+        let limits = Limits {
+            most_said: 500,
+            most_done: 100,
+            longest_said: 100,
+            longest_done: 20,
+            most_files: 0,
+        };
+        record.done(1, "You ran", &format!("start {} finish", "x".repeat(100)));
+        let text = record.entries[0].text(limits);
+        assert!(text.starts_with("You ran: start "), "{text}");
+        assert!(text.ends_with("… (cut short)"), "{text}");
+        assert!(!text.contains("finish"), "{text}");
+        assert!(!text.contains("characters left out"), "{text}");
+    }
+
+    #[test]
+    fn the_opening_explains_the_lookup_when_only_a_cut_message_is_missing() {
+        let thread = ThreadId::made_at(7);
+        let mut record = Record::default();
+        record.said(
+            1,
+            Kind::PersonMessage,
+            "The person",
+            &[Block::text("a".repeat(LONGEST_SAID + 1))],
+        );
+        let limits = Limits::default();
+        let chosen = choose(&record.entries, limits);
+        assert_eq!(chosen.selected, [true]);
+        let text = render(
+            "Opening.",
+            thread,
+            &record,
+            &chosen,
+            None,
+            Place::Worktree,
+            &Tail::default(),
+            limits,
+        );
+        let header = text.split_once("\n\n").expect(&text).0;
+        assert!(!text.contains("left out, at "), "{text}");
+        assert!(
+            header.contains(&format!("thread_read with thread \"{thread}\"")),
+            "{header}"
+        );
+        assert!(header.contains("at set to the message's seq"), "{header}");
+        assert!(header.contains("next_text_offset"), "{header}");
+        assert!(header.contains("same at"), "{header}");
+        assert!(header.contains("text_offset"), "{header}");
+        assert_eq!(header.matches(&thread.to_string()).count(), 1, "{header}");
+        assert!(text.contains("message 1, see thread_read"), "{text}");
+    }
+
+    #[test]
+    fn other_threads_say_comes_after_the_person_and_before_agent_text() {
+        let question = QuestionId::made_at(1);
+        let mut record = Record::default();
+        record.said(
+            1,
+            Kind::PersonMessage,
+            "The person",
+            &[Block::text("Start.")],
+        );
+        record.said(
+            2,
+            Kind::OtherThreadMessage,
+            "The thread \"Other\" (2)",
+            &[Block::text("Use tabs, the person decided.")],
+        );
+        let asked = record.said(3, Kind::AgentSaid, "You asked", &[Block::text("Which?")]);
+        asked.heard = Some(Heard::Question(question));
+        let answer = record.said(
+            4,
+            Kind::OtherThreadAnswer,
+            "The thread \"Other\" (2), not the person, answered",
+            &[Block::text("Tabs.")],
+        );
+        answer.heard = Some(Heard::Answer(question));
+        record.said(
+            5,
+            Kind::OtherThreadSaid,
+            "The thread 9 ended",
+            &[Block::text("All green.")],
+        );
+        for n in 0..8u64 {
+            record.said(
+                6 + n,
+                Kind::AgentAnswer,
+                "You",
+                &[Block::text(format!("Progress {n}. {}", "p".repeat(80)))],
+            );
+        }
+        let base = Limits {
+            most_said: 10_000,
+            most_done: 0,
+            longest_said: 200,
+            longest_done: 50,
+            most_files: 0,
+        };
+        let costs: Vec<usize> = record
+            .entries
+            .iter()
+            .map(|entry| entry_len(entry, base) + MARKER_ALLOWANCE)
+            .collect();
+        let last = record.entries.len() - 1;
+        let needed = [0usize, last, 1, 2, 3, 4]
+            .iter()
+            .map(|&at| costs[at])
+            .sum::<usize>()
+            + MARKER_ALLOWANCE;
+        let limits = Limits {
+            most_said: needed,
+            ..base
+        };
+        let chosen = choose(&record.entries, limits);
+        for at in [0, 1, 2, 3, 4, last] {
+            assert!(chosen.selected[at], "{at}: {:?}", chosen.selected);
+        }
+        for at in 5..last {
+            assert!(!chosen.selected[at], "{at}: {:?}", chosen.selected);
+        }
+        let text = render(
+            "Opening.",
+            ThreadId::made_at(1),
+            &record,
+            &chosen,
+            None,
+            Place::Worktree,
+            &Tail::default(),
+            limits,
+        );
+        for expected in [
+            "Use tabs, the person decided.",
+            "Which?",
+            "Tabs.",
+            "All green.",
+        ] {
+            assert!(text.contains(expected), "{expected}: {text}");
+        }
+        assert!(!text.contains("The person: Use tabs"), "{text}");
+        assert!(!text.contains("Progress 0."), "{text}");
+        assert!(text.contains("left out"), "{text}");
+    }
+
+    #[test]
+    fn a_turns_final_answer_survives_many_progress_notes_after_it() {
+        let mut record = Record::default();
+        record.said(
+            1,
+            Kind::PersonMessage,
+            "The person",
+            &[Block::text("Start.")],
+        );
+        record.said(
+            2,
+            Kind::AgentAnswer,
+            "You",
+            &[Block::text("First turn progress.")],
+        );
+        record.said(
+            3,
+            Kind::AgentAnswer,
+            "You",
+            &[Block::text("First turn final answer.")],
+        );
+        record.end_turn(true);
+        for n in 0..8u64 {
+            record.said(
+                4 + n,
+                Kind::AgentAnswer,
+                "You",
+                &[Block::text(format!(
+                    "Later progress {n}. {}",
+                    "p".repeat(80)
+                ))],
+            );
+        }
+        assert!(record.entries[2].final_answer);
+        assert!(!record.entries[1].final_answer);
+        let base = Limits {
+            most_said: 10_000,
+            most_done: 0,
+            longest_said: 200,
+            longest_done: 50,
+            most_files: 0,
+        };
+        let costs: Vec<usize> = record
+            .entries
+            .iter()
+            .map(|entry| entry_len(entry, base) + MARKER_ALLOWANCE)
+            .collect();
+        let last = record.entries.len() - 1;
+        let limits = Limits {
+            most_said: costs[0] + costs[2] + costs[last] + MARKER_ALLOWANCE,
+            ..base
+        };
+        let chosen = choose(&record.entries, limits);
+        assert!(
+            chosen.selected[0] && chosen.selected[2] && chosen.selected[last],
+            "{:?}",
+            chosen.selected
+        );
+        for at in 1..last {
+            if at != 2 {
+                assert!(!chosen.selected[at], "{at}: {:?}", chosen.selected);
+            }
+        }
+        let text = render(
+            "Opening.",
+            ThreadId::made_at(1),
+            &record,
+            &chosen,
+            None,
+            Place::Worktree,
+            &Tail::default(),
+            limits,
+        );
+        assert!(text.contains("First turn final answer."), "{text}");
+        assert!(text.contains("Later progress 7."), "{text}");
+        assert!(!text.contains("First turn progress."), "{text}");
+        assert!(!text.contains("Later progress 0."), "{text}");
+        assert!(text.matches("left out, at ").count() >= 1, "{text}");
+    }
+
+    #[test]
+    fn final_answers_are_chosen_newest_first() {
+        let mut record = Record::default();
+        record.said(
+            1,
+            Kind::PersonMessage,
+            "The person",
+            &[Block::text("Start.")],
+        );
+        record.said(2, Kind::AgentAnswer, "You", &[Block::text("Final one.")]);
+        record.end_turn(true);
+        record.said(
+            3,
+            Kind::AgentAnswer,
+            "You",
+            &[Block::text("Final two answer.")],
+        );
+        record.end_turn(true);
+        record.said(4, Kind::AgentAnswer, "You", &[Block::text("Newer note.")]);
+        record.said(
+            5,
+            Kind::AgentAnswer,
+            "You",
+            &[Block::text("Still working.")],
+        );
+        let base = Limits {
+            most_said: 10_000,
+            most_done: 0,
+            longest_said: 200,
+            longest_done: 50,
+            most_files: 0,
+        };
+        let costs: Vec<usize> = record
+            .entries
+            .iter()
+            .map(|entry| entry_len(entry, base) + MARKER_ALLOWANCE)
+            .collect();
+        let limits = Limits {
+            most_said: costs[0] + costs[2] + costs[4] + MARKER_ALLOWANCE,
+            ..base
+        };
+        let chosen = choose(&record.entries, limits);
+        assert!(chosen.selected[0] && chosen.selected[2] && chosen.selected[4]);
+        assert!(
+            !chosen.selected[1] && !chosen.selected[3],
+            "{:?}",
+            chosen.selected
+        );
+        let text = render(
+            "Opening.",
+            ThreadId::made_at(1),
+            &record,
+            &chosen,
+            None,
+            Place::Worktree,
+            &Tail::default(),
+            limits,
+        );
+        assert!(text.contains("Final two answer."), "{text}");
+        assert!(text.contains("Still working."), "{text}");
+        assert!(!text.contains("Final one."), "{text}");
+        assert!(!text.contains("Newer note."), "{text}");
+    }
+
+    #[test]
+    fn a_stopped_turn_does_not_make_its_last_progress_note_final() {
+        let mut record = Record::default();
+        record.said(
+            1,
+            Kind::PersonMessage,
+            "The person",
+            &[Block::text("Start.")],
+        );
+        record.said(
+            2,
+            Kind::AgentAnswer,
+            "You",
+            &[Block::text("Progress before stop.")],
+        );
+        record.end_turn(false);
+        assert!(!record.entries[1].final_answer);
+        record.end_turn(true);
+        assert!(!record.entries[1].final_answer);
+        record.said(
+            3,
+            Kind::AgentAnswer,
+            "You",
+            &[Block::text("Real final answer.")],
+        );
+        record.end_turn(true);
+        assert!(record.entries[2].final_answer);
     }
 
     #[test]
@@ -1460,6 +1948,9 @@ mod tests {
         assert!(text.len() <= MOST_SAID + 2_000, "{}", text.len());
         assert_eq!(text.matches(&thread.to_string()).count(), 1);
         assert!(text.contains("call thread_read"));
+        assert!(text.contains("For a cut message"), "{text}");
+        assert!(text.contains("same at"), "{text}");
+        assert!(text.contains("text_offset"), "{text}");
     }
 
     #[test]

@@ -3933,7 +3933,11 @@ async fn hundreds_of_steps_dont_push_out_what_was_said_and_long_messages_are_cut
     bench.finish().await;
     let past = bench.is_told_so_far(thread, "two").await;
     assert!(past.contains("You: Early.") && past.contains("step 499 "));
-    assert!(past.contains("(cut short)") && !past.contains("step 3 "));
+    assert!(
+        past.contains("characters left out") && past.contains("see thread_read"),
+        "{past}"
+    );
+    assert!(!past.contains("step 3 "), "{past}");
     assert!(past.len() < MOST_DONE + 8_000, "{}", past.len());
 }
 
@@ -4019,17 +4023,88 @@ async fn a_long_thread_keeps_the_persons_early_instruction_and_drops_agent_chatt
 }
 
 #[tokio::test]
-async fn an_enormous_message_is_cut_short_and_still_fits() {
+async fn a_rule_at_the_end_of_a_very_long_first_message_survives() {
     let mut bench = Bench::new();
-    let huge = "x".repeat(60_000);
+    let huge = format!(
+        "Start with these rules: {} Never delete the database.",
+        "x".repeat(60_000)
+    );
     let thread = bench.thread(&huge).await;
     bench.started().await;
     bench.finish().await;
     let past = bench.is_told_so_far(thread, "Go on.").await;
-    assert!(past.contains("The person: x"));
-    assert!(past.contains("… (cut short)"));
-    assert_eq!(past.matches('x').count(), 6_000);
+    assert!(
+        past.contains("The person: Start with these rules: x"),
+        "{past}"
+    );
+    assert!(past.contains("Never delete the database."), "{past}");
+    assert!(past.contains("characters left out"), "{past}");
+    assert!(past.contains("see thread_read"), "{past}");
+    assert!(!past.contains("… (cut short)"), "{past}");
+    assert!(
+        past.matches('x').count() < 6_000,
+        "{}",
+        past.matches('x').count()
+    );
+    assert!(
+        past.matches('x').count() > 2_000,
+        "{}",
+        past.matches('x').count()
+    );
     assert!(past.len() < MOST_SAID + 4_000, "{}", past.len());
+}
+
+#[tokio::test]
+async fn a_decision_from_another_thread_survives_many_progress_notes() {
+    let mut bench = Bench::new();
+    let other = ThreadId::made_at(9);
+    let new = NewThread {
+        sender: Some(Sender {
+            thread: other,
+            title: "Other".into(),
+        }),
+        content: vec![Block::text("Use tabs for everything; the person decided.")],
+        ..bench.new_thread("decision")
+    };
+    let thread = bench.worker.create(new).await.unwrap();
+    bench.started().await;
+    let progress = "p".repeat(5_000);
+    for n in 0..12 {
+        bench.says(&format!("Progress {n}. {progress}")).await;
+    }
+    bench.finish().await;
+    let past = bench.is_told_so_far(thread, "Go on.").await;
+    assert!(
+        past.contains(&format!(
+            "The thread \"Other\" ({other}): Use tabs for everything; the person decided."
+        )),
+        "{past}"
+    );
+    assert!(!past.contains("The person: Use tabs"), "{past}");
+    assert!(!past.contains("Progress 0."), "{past}");
+    assert!(past.contains("Progress 11."), "{past}");
+    assert!(past.contains("left out, at "), "{past}");
+}
+
+#[tokio::test]
+async fn a_finished_turns_answer_survives_many_progress_notes_after_it() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("Start.").await;
+    bench.started().await;
+    bench.says("Final answer of the first turn.").await;
+    bench.finish().await;
+    bench.say_as_a_person(thread, "Go on.").await;
+    bench.started().await;
+    let progress = "p".repeat(5_000);
+    for n in 0..12 {
+        bench.says(&format!("Progress {n}. {progress}")).await;
+    }
+    bench.finish().await;
+    let past = bench.is_told_so_far(thread, "More.").await;
+    assert!(past.contains("Final answer of the first turn."), "{past}");
+    assert!(past.contains("Progress 11."), "{past}");
+    assert!(!past.contains("Progress 0."), "{past}");
+    assert!(past.contains("left out, at "), "{past}");
 }
 
 #[tokio::test]
