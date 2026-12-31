@@ -638,5 +638,17 @@ mod tests {
             assert_eq!(applied.is_ok(), after.is_some(), "{name}: {applied:?}");
             assert_eq!(state, after.unwrap_or(cases.before.clone()), "{name}");
         }
+
+        let page = crate::ui::artifact::STATE_OPS_JS;
+        for (name, limit) in [
+            ("MAX_STATE_DEPTH", MAX_STATE_DEPTH),
+            ("MAX_STATE_BYTES", MAX_STATE_BYTES),
+            (
+                "MAX_OPS",
+                crate::ui::artifact::MAX_ARTIFACT_OPS_PER_MUTATION,
+            ),
+        ] {
+            assert!(page.contains(&format!("const {name} = {limit};")), "{name}");
+        }
     }
 }

@@ -130,6 +130,17 @@ pub async fn create(
     authorize: impl Fn(&Index) -> Result<()>,
 ) -> Result<CreateArtifactReply> {
     let _by = gateway.admits_worker(caller_worker)?;
+    let same_key = req.idempotency_key.as_deref().map(|key| {
+        gateway.with(|core| {
+            let mut view = core.view();
+            view.mine_mut::<artifacts::State>()
+                .create_lock(req.thread, key)
+        })
+    });
+    let _one_at_a_time = match &same_key {
+        Some(lock) => Some(lock.lock().await),
+        None => None,
+    };
     let artifact = ArtifactId::made_at(now_ms());
     let lock = gateway.with(|core| {
         core.view()

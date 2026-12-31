@@ -59,13 +59,7 @@ fn an_artifact_and_its_folder_are_still_there_after_a_restart() {
 
     drop(store);
     let reopened = WorkerArtifactStore::open(home.clone(), dev).unwrap();
-    assert!(
-        reopened
-            .summaries()
-            .unwrap()
-            .iter()
-            .any(|its| its.id == aid)
-    );
+    assert!(reopened.ids().unwrap().contains(&aid));
 }
 
 #[test]
@@ -282,7 +276,7 @@ fn worker_store_same_device_move_relocates_editable_dir_and_delete_cleans_up() {
 
     store.delete(aid).unwrap();
     assert!(!new_dir.exists());
-    assert!(!store.summaries().unwrap().iter().any(|its| its.id == aid));
+    assert!(!store.ids().unwrap().contains(&aid));
     store.delete(aid).unwrap();
 
     let own = home.0.join("mehd");
@@ -381,7 +375,7 @@ impl Kept {
     }
 
     fn version(&self) -> u64 {
-        self.store.summaries().unwrap()[0].latest_version
+        self.store.summaries(&[self.artifact].into())[0].latest_version
     }
 
     fn saves(&self) -> Result<Option<ArtifactReport>, RpcError> {
@@ -389,7 +383,7 @@ impl Kept {
     }
 
     fn moves_to(&self, to: ThreadId) -> Result<WorkerArtifactManaged, RpcError> {
-        let summary = &self.store.summaries().unwrap()[0];
+        let summary = &self.store.summaries(&[self.artifact].into())[0];
         let action = ManageArtifactAction::Move {
             thread: to,
             expected_generation: summary.ownership_generation,
@@ -584,8 +578,7 @@ fn an_artifact_is_only_deleted_together_with_its_folder() {
     assert!(kept.store.delete(kept.artifact).is_err());
     assert!(
         kept.store
-            .summaries()
-            .unwrap()
+            .summaries(&kept.store.ids().unwrap())
             .iter()
             .any(|its| its.id == kept.artifact)
     );
@@ -618,7 +611,7 @@ fn asking_again_with_the_same_key_gives_the_artifact_that_is_there() {
     request.kind = ArtifactKind::Unknown;
     request.idempotency_key = None;
     assert!(create(ids[2], &request).is_err());
-    assert_eq!(kept.store.summaries().unwrap().len(), 2);
+    assert_eq!(kept.store.ids().unwrap().len(), 2);
 }
 
 #[test]
@@ -654,11 +647,30 @@ fn an_artifact_that_cant_be_read_doesnt_hide_the_others() {
     );
     let mut kinds: Vec<_> = kept
         .store
-        .summaries()
-        .unwrap()
+        .summaries(&kept.store.ids().unwrap())
         .iter()
         .map(|its| its.kind)
         .collect();
     kinds.sort_by_key(|kind| kind.as_str());
     assert_eq!(kinds, [ArtifactKind::Unknown, ArtifactKind::Widget]);
+
+    kept.by_hand("UPDATE artifacts SET kind = 'hologram'");
+    let edit = EditArtifactRequest {
+        thread: kept.owner,
+        artifact: kept.artifact,
+        expected_version: 1,
+        expected_state_rev: None,
+        file: None,
+        edits: Vec::new(),
+        put_files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"x".to_vec()))]),
+        delete_files: Vec::new(),
+        replace_files: false,
+        from_folder: false,
+        note: None,
+        next_state_schema_version: None,
+        state_ops: Vec::new(),
+        save_checkpoint: false,
+    };
+    let refused = kept.store.edit(false, &edit, 1500).unwrap_err().to_string();
+    assert!(refused.contains("newer mehd"), "{refused}");
 }

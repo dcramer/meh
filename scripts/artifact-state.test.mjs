@@ -15,8 +15,20 @@ test('an artifact page applies state operations as the device does', () => {
     else assert.throws(() => applyLocalOps(state, ops), Error, name);
     assert.deepEqual(state, before, `${name}: what it was given stays as it was`);
   }
-  assert.throws(() => applyLocalOps(before, [{ op: 'set', path: ['__proto__', 'x'], value: 1 }]));
   assert.throws(() => applyLocalOps(before, { op: 'delete', path: ['count'] }));
+  assert.equal({}.prototype, undefined);
+});
+
+test('an artifact page refuses what is too much for the device', () => {
+  const set = (value) => [{ op: 'set', path: ['x'], value }];
+  const nested = (levels) => (levels === 0 ? 1 : [nested(levels - 1)]);
+  assert.ok(applyLocalOps({}, set(nested(30))));
+  assert.throws(() => applyLocalOps({}, set(nested(31))), /32 levels/);
+  assert.ok(applyLocalOps({}, set('é'.repeat(524_284))));
+  assert.throws(() => applyLocalOps({}, set('é'.repeat(524_285))), /1 MiB/);
+  const many = (count) => Array.from({ length: count }, (_, at) => ({ op: 'set', path: [`${at}`], value: at }));
+  assert.ok(applyLocalOps({}, many(64)));
+  assert.throws(() => applyLocalOps({}, many(65)), /64 operations/);
 });
 
 test('a changed draft becomes the operations that give the same state', () => {

@@ -2454,6 +2454,7 @@ async fn phase2_replacement_worker_takeover_guard_requires_artifact_presence() {
     let mut its = created.summary.clone();
     its.name = "Restored there".into();
     let reports = vec![Report::Artifacts {
+        ids: Some([its.id].into()),
         artifacts: vec![its],
     }];
     bench
@@ -2540,6 +2541,69 @@ async fn asking_again_after_an_interrupted_create_makes_one_artifact() {
     assert!(!again.created);
     assert_eq!(again.summary.id, created.summary.id);
     assert!(!deleted_later(&bench, worker.id).contains(&created.summary.id));
+}
+
+#[tokio::test]
+async fn two_creates_with_the_same_key_at_once_make_one_artifact() {
+    let bench = Bench::new();
+    let request = create_req(ThreadId::made_at(1), "Board", Some("call:1"));
+    let (mut worker, _) = with_an_unanswered_create(&bench, &request).await;
+    worker.reconnect_and_report(&bench.gateway);
+    let create = || artifacts::create(&bench.gateway, worker.id, &request, allow);
+    let (first, second, third) = tokio::join!(create(), create(), create());
+    let made = [first, second, third].map(|its| its.unwrap());
+    assert_eq!(made.each_ref().map(|its| its.created), [true, false, false]);
+    let id = made[0].summary.id;
+    assert!(made.iter().all(|its| its.summary.id == id));
+    assert!(!deleted_later(&bench, worker.id).contains(&id));
+    assert!(worker.has_artifact(id));
+}
+
+#[tokio::test]
+async fn an_artifact_its_device_no_longer_has_is_no_longer_listed() {
+    let bench = Bench::new();
+    let (thread, other) = (ThreadId::made_at(1), ThreadId::made_at(2));
+    let request = create_req(thread, "Board", None);
+    let (mut worker, _) = with_an_unanswered_create(&bench, &request).await;
+    worker.reconnect_and_report(&bench.gateway);
+    let elsewhere = ArtifactWorkerHandle::spawn_and_report(
+        bench.gateway.clone(),
+        Worker::joins(&bench.gateway, 80),
+    );
+    bench.gateway.with(|core| {
+        let its = Listed::new(
+            elsewhere.id,
+            ProjectId::made_at(1),
+            summary(ProfileId::made_at(1)),
+        );
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            step.show(meh_link::api::News::Thread {
+                thread: other,
+                listed: Box::new(its),
+            });
+            Ok(())
+        })
+        .unwrap();
+    });
+    let mut made = vec![];
+    for thread in [thread, thread, other] {
+        let request = create_req(thread, "Board", None);
+        let created = artifacts::create(&bench.gateway, worker.id, &request, allow).await;
+        made.push(created.unwrap().summary.id);
+    }
+
+    worker.loses(made[0]);
+    let known = Report::Artifacts {
+        artifacts: vec![],
+        ids: None,
+    };
+    let part = bench.gateway.report(worker.id, worker.link, vec![known]);
+    part.unwrap();
+    assert_eq!(bench.gateway.index().artifacts.len(), 3);
+    worker.reconnect_and_report(&bench.gateway);
+    let listed: BTreeSet<_> = bench.gateway.index().artifacts.keys().copied().collect();
+    assert_eq!(listed, BTreeSet::from([made[1], made[2]]));
+    assert!(!deleted_later(&bench, worker.id).contains(&made[0]));
 }
 
 #[tokio::test]

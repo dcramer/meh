@@ -128,9 +128,16 @@ pub fn take(gateway: &Gateway, core: &mut Core, worker: DeviceId, report: Report
             agents::has_output(&view, worker, &terminal, &chunk);
             threads::has_output(&view, worker, &terminal, chunk);
         }
-        Report::Artifacts { artifacts: all } => {
+        Report::Artifacts {
+            artifacts: all,
+            ids,
+        } => {
             let taken = super::artifacts::take_reports(core, worker, |step| {
-                artifacts::take_all_reported(step, worker, all)
+                artifacts::take_all_reported(step, worker, all)?;
+                match ids {
+                    Some(ids) => artifacts::unlist_missing(step, worker, &ids),
+                    None => Ok(()),
+                }
             });
             log_error("couldn't take in a device's artifacts", taken);
         }

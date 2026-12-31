@@ -10,7 +10,7 @@ pub use store::{
     affected_for_delete, all, delete, delete_affected_in_tx, delete_for_thread, deletions_on,
     finish_deletion, fit, forget_devices, list_created, load_extension_note, load_routing_meta,
     load_summary, owner_device_for_thread, queue_deletion, rehome_for_thread, replace_device,
-    report_diagnostic, save_extension_note, take_all_reported, take_report,
+    report_diagnostic, save_extension_note, take_all_reported, take_report, unlist_missing,
     validate_move_target_for_delete, with_indexed_owner,
 };
 
@@ -86,6 +86,7 @@ pub struct State {
     inspect: inspect::InspectRegistry,
     notes_rev: watch::Sender<u64>,
     locks: KeyedLock<ArtifactId>,
+    creates: KeyedLock<(ThreadId, String)>,
 }
 
 impl State {
@@ -99,6 +100,7 @@ impl State {
             inspect: inspect::InspectRegistry::default(),
             notes_rev: watch::channel(0).0,
             locks: KeyedLock::default(),
+            creates: KeyedLock::default(),
         }
     }
 
@@ -170,6 +172,10 @@ impl State {
 
     pub fn artifact_lock(&mut self, artifact: ArtifactId) -> Arc<Mutex<()>> {
         self.locks.get(artifact)
+    }
+
+    pub fn create_lock(&mut self, thread: ThreadId, key: &str) -> Arc<Mutex<()>> {
+        self.creates.get((thread, key.to_owned()))
     }
 
     pub(super) fn publish_reported(

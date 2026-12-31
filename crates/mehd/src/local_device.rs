@@ -147,6 +147,7 @@ struct Inner {
     starting_below: Mutex<KeyedLock<ThreadId>>,
     spaces: spaces::SpacesHere,
     artifacts: WorkerArtifactStore,
+    artifact_orders: tokio::sync::Mutex<()>,
 }
 
 pub const SESSION_PLACES: &str = "session_places";
@@ -277,6 +278,7 @@ impl LocalDevice {
             repos: Repos::default(),
             making: tokio::sync::Mutex::default(),
             forgetting: tokio::sync::Mutex::default(),
+            artifact_orders: tokio::sync::Mutex::default(),
             bringing_memory: Mutex::default(),
             gateway_client: Mutex::default(),
             skills,

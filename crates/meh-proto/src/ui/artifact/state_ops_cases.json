@@ -42,6 +42,15 @@
       "after": { "fresh": 1 }
     },
     {
+      "name": "any text can be a key",
+      "ops": [
+        { "op": "set", "path": ["constructor"], "value": 1 },
+        { "op": "merge", "path": ["__proto__"], "value": { "prototype": 2 } },
+        { "op": "delete", "path": ["nested", "toString"] }
+      ],
+      "after": { "count": 1, "list": ["a"], "nested": { "keep": true, "gone": 1 }, "constructor": 1, "__proto__": { "prototype": 2 } }
+    },
+    {
       "name": "each operation sees what the one before it did",
       "ops": [
         { "op": "set", "path": ["count"], "value": 5 },

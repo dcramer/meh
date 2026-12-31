@@ -731,7 +731,11 @@ mod tests {
             "artifacts": [artifact(known, "widget"), broken, artifact(newer, "hologram")],
         });
         let report: crate::api::Report = serde_json::from_value(report).unwrap();
-        let crate::api::Report::Artifacts { artifacts } = report else {
+        let crate::api::Report::Artifacts {
+            artifacts,
+            ids: None,
+        } = report
+        else {
             panic!("{report:?}");
         };
         let read: Vec<_> = artifacts.iter().map(|its| (its.id, its.kind)).collect();

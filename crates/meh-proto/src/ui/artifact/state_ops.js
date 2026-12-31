@@ -1,6 +1,8 @@
 const MAX_STATE_DEPTH = 32;
+const MAX_STATE_BYTES = 1048576;
+const MAX_OPS = 64;
 const cloneObj = (v) => JSON.parse(JSON.stringify(v));
-const isSafeKey = (k) => k !== "__proto__" && k !== "constructor" && k !== "prototype";
+const put = (obj, k, value) => Object.defineProperty(obj, k, { value, writable: true, enumerable: true, configurable: true });
 const isPlainObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const hasOwn = (v, k) => Object.prototype.hasOwnProperty.call(v, k);
 
@@ -9,7 +11,7 @@ const objectAt = (from, keys, creates) => {
   for (const key of keys) {
     if (!hasOwn(cur, key)) {
       if (!creates) return null;
-      cur[key] = {};
+      put(cur, key, {});
     }
     if (!isPlainObj(cur[key])) {
       if (!creates) return null;
@@ -30,7 +32,7 @@ const applyOp = (state, op) => {
     throw new Error("meh.state: unknown operation " + String(kind));
   }
   const path = op.path;
-  if (!Array.isArray(path) || path.length > MAX_STATE_DEPTH || !path.every((k) => typeof k === "string" && isSafeKey(k))) {
+  if (!Array.isArray(path) || path.length > MAX_STATE_DEPTH || !path.every((k) => typeof k === "string")) {
     throw new Error("meh.state: path has to be a list of up to " + MAX_STATE_DEPTH + " keys");
   }
   const leaf = path[path.length - 1];
@@ -40,7 +42,7 @@ const applyOp = (state, op) => {
       if (!isPlainObj(op.value)) throw new Error("meh.state: the whole state has to be an object");
       return cloneObj(op.value);
     }
-    objectAt(state, path.slice(0, -1), true)[leaf] = cloneObj(op.value);
+    put(objectAt(state, path.slice(0, -1), true), leaf, cloneObj(op.value));
   } else if (kind === "delete") {
     if (path.length === 0) throw new Error("meh.state: the whole state can't be deleted");
     const parent = objectAt(state, path.slice(0, -1), false);
@@ -48,23 +50,34 @@ const applyOp = (state, op) => {
   } else {
     if (!isPlainObj(op.value)) throw new Error("meh.state: merge needs an object");
     const target = objectAt(state, path, true);
-    for (const [k, v] of Object.entries(cloneObj(op.value))) {
-      if (!isSafeKey(k)) throw new Error("meh.state: " + k + " can't be a key");
-      target[k] = v;
-    }
+    for (const [k, v] of Object.entries(cloneObj(op.value))) put(target, k, v);
   }
   return state;
 };
 
+const depthOf = (state) => {
+  let deepest = 0;
+  const left = [[state, 1]];
+  while (left.length) {
+    const [value, depth] = left.pop();
+    deepest = Math.max(deepest, depth);
+    if (value !== null && typeof value === "object") for (const its of Object.values(value)) left.push([its, depth + 1]);
+  }
+  return deepest;
+};
+
 const applyLocalOps = (state, ops) => {
   if (!Array.isArray(ops)) throw new Error("meh.state.mutate needs a list of operations");
-  return ops.reduce(applyOp, cloneObj(state));
+  if (ops.length > MAX_OPS) throw new Error("meh.state: up to " + MAX_OPS + " operations at once");
+  const next = ops.reduce(applyOp, cloneObj(state));
+  if (depthOf(next) > MAX_STATE_DEPTH) throw new Error("meh.state: the state can be up to " + MAX_STATE_DEPTH + " levels deep");
+  if (new TextEncoder().encode(JSON.stringify(next)).length > MAX_STATE_BYTES) throw new Error("meh.state: the state can be up to 1 MiB");
+  return next;
 };
 
 const diffToOps = (before, after, prefix) => {
   const ops = [];
   for (const k of new Set([...Object.keys(before), ...Object.keys(after)])) {
-    if (!isSafeKey(k)) continue;
     const path = prefix.concat([k]);
     if (!hasOwn(after, k)) ops.push({ op: "delete", path });
     else if (!hasOwn(before, k)) ops.push({ op: "set", path, value: after[k] });

@@ -105,6 +105,7 @@ ALTER TABLE artifacts ADD COLUMN folder_version INTEGER NOT NULL DEFAULT 0;
 UPDATE artifacts SET folder_version = latest_version;
 ";
 
+const NEEDS_A_NEWER_MEHD: &str = "this kind of artifact needs a newer mehd";
 const UNSAVED_FOLDER: &str =
     "its folder has changes that only an agent's edit with from_folder saves";
 
@@ -245,7 +246,7 @@ impl WorkerArtifactStore {
         self.inner.is_poisoned()
     }
 
-    pub fn summaries(&self) -> Result<Vec<ArtifactSummary>, RpcError> {
+    pub fn ids(&self) -> Result<BTreeSet<ArtifactId>, RpcError> {
         let guard = self.inner.lock();
         let mut query = guard
             .db
@@ -254,12 +255,17 @@ impl WorkerArtifactStore {
         let ids = query
             .query_map([], |row| row.get::<_, String>(0))
             .map_err(sql_err)?;
-        let ids = ids.filter_map(|id| id.ok()?.parse().ok());
-        let read = |id: ArtifactId| {
-            let read = load_summary_row(&guard.db, self.own_device, id);
+        let ids: Vec<String> = ids.collect::<Result<_, _>>().map_err(sql_err)?;
+        Ok(ids.iter().filter_map(|id| id.parse().ok()).collect())
+    }
+
+    pub fn summaries(&self, ids: &BTreeSet<ArtifactId>) -> Vec<ArtifactSummary> {
+        let guard = self.inner.lock();
+        let read = |id: &ArtifactId| {
+            let read = load_summary_row(&guard.db, self.own_device, *id);
             read.inspect_err(|err| tracing::error!(%id, %err, "couldn't read an artifact"))
         };
-        Ok(ids.filter_map(|id| Some(read(id).ok()?.0)).collect())
+        ids.iter().filter_map(|id| Some(read(id).ok()?.0)).collect()
     }
 
     pub fn editable_dir_for(&self, artifact: ArtifactId, thread: ThreadId) -> Option<PathBuf> {
@@ -441,6 +447,9 @@ impl WorkerArtifactStore {
         let now_ms = changed_at(&summary, now_ms);
         if caller_sandboxed && !summary.is_sandboxed {
             return Err(bad("sandboxed thread cannot edit an untainted artifact"));
+        }
+        if summary.kind == ArtifactKind::Unknown {
+            return Err(bad(NEEDS_A_NEWER_MEHD));
         }
         if summary.archived_at_ms.is_some() {
             return Err(bad("archived artifact must be restored before editing"));
@@ -1687,7 +1696,7 @@ fn validate_and_store_files(
     raw_files: &BTreeMap<String, Bytes>,
 ) -> Result<ArtifactManifest, RpcError> {
     if kind == ArtifactKind::Unknown {
-        return Err(bad("this kind of artifact needs a newer mehd"));
+        return Err(bad(NEEDS_A_NEWER_MEHD));
     }
     if raw_files.is_empty() {
         return Err(bad("artifact must contain at least one file"));

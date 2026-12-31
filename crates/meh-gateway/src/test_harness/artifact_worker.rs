@@ -899,7 +899,8 @@ impl ArtifactWorkerHandle {
             parts: Default::default(),
         };
         let artifacts = self.summaries();
-        vec![hello, Report::Artifacts { artifacts }]
+        let ids = Some(artifacts.iter().map(|its| its.id).collect());
+        vec![hello, Report::Artifacts { artifacts, ids }]
     }
 
     pub fn spawn_and_report(gateway: Gateway, worker: Worker) -> Self {
@@ -1029,6 +1030,10 @@ impl ArtifactWorkerHandle {
     pub fn change_there(&self, artifact: ArtifactId, change: impl FnOnce(&mut ArtifactSummary)) {
         let mut inner = self.store.lock().unwrap();
         change(&mut inner.artifacts.get_mut(&artifact).unwrap().summary);
+    }
+
+    pub fn loses(&self, artifact: ArtifactId) {
+        self.store.lock().unwrap().delete(artifact);
     }
 
     pub fn change_state_there(&self, artifact: ArtifactId, state: Value) -> ArtifactReport {

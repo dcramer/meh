@@ -524,6 +524,17 @@ pub fn take_all_reported(
     Ok(())
 }
 
+pub fn unlist_missing(step: &mut Step, worker: DeviceId, ids: &BTreeSet<ArtifactId>) -> Result<()> {
+    let listed = step.index().artifacts.values();
+    let missing = listed.filter(|its| its.owner_device == Some(worker) && !ids.contains(&its.id));
+    let missing: Vec<ArtifactId> = missing.map(|its| its.id).collect();
+    for artifact in missing {
+        delete(step, artifact)?;
+        finish_deletion(step, artifact)?;
+    }
+    Ok(())
+}
+
 fn take_as_reported(
     step: &mut Step,
     worker: DeviceId,

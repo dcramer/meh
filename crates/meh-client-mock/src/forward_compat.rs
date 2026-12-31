@@ -263,7 +263,8 @@ fn index_with_everything() -> Index {
         json!({"to": meh_proto::id::DeviceId::made_at(1), "name": "X", "since_ms": 1});
     let artifact = meh_proto::id::ArtifactId::made_at(1).to_string();
     all["artifacts"] = json!({&artifact: {
-        "id": &artifact, "kind": "widget", "scope": {"kind": "thread", "id": ThreadId::made_at(1)},
+        "id": &artifact, "kind": "widget", "owner": ThreadId::made_at(1),
+        "owner_device": worker, "ownership_generation": 1, "is_sandboxed": true,
         "name": "X", "icon": "box", "latest_version": 1, "state_schema_version": 1,
         "state_rev": 1, "has_errors": true, "created_at_ms": 1, "updated_at_ms": 1,
         "archived_at_ms": 2,

@@ -1,8 +1,15 @@
 use super::*;
 use crate::{local_device::tests::with_a_thread, test_worker};
-use meh_link::api::{GatewayEnvelope, ThreadCommand, gateway_rpc};
-use meh_proto::event::{ContextUsed, Event, Response};
+use meh_link::{
+    api::{GatewayEnvelope, ThreadCommand, gateway_rpc},
+    pairing::Bytes,
+};
+use meh_proto::{
+    event::{ContextUsed, Event, Response},
+    id::ArtifactId,
+};
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 #[tokio::test]
 async fn a_devices_answer_comes_after_what_it_changed() {
@@ -241,4 +248,71 @@ async fn a_context_figure_reaches_the_gateway_even_with_nothing_after_it() {
     let context = reports(EventKind::ContextUsed(ContextUsed::default()));
     assert!(matches!(&context[..], [Report::Thread { .. }]));
     assert!(reports(EventKind::Responded(Response::default())).is_empty());
+}
+
+#[tokio::test]
+async fn a_create_from_a_link_that_dropped_is_done_before_its_artifact_is_deleted() {
+    use meh_link::api::{
+        artifacts::{ArtifactLocation, CreateArtifactRequest},
+        worker_commands::{CreateArtifact, DeleteArtifact, WorkerCommand},
+    };
+    use meh_proto::artifact::{ArtifactKind, INDEX_HTML};
+
+    let folder = meh_testing::TestDir::new();
+    let local_device = test_worker::local_device(&folder);
+    let thread = with_a_thread(&local_device, &folder).await;
+    let order = |id, command: WorkerCommand| GatewayEnvelope {
+        id,
+        device: None,
+        traceparent: None,
+        what: gateway_rpc::Worker { command }.into(),
+    };
+    let all_it_has = |report| match report {
+        Report::Artifacts { artifacts, ids } => ids.map(|ids| (artifacts.len(), ids)),
+        _ => None,
+    };
+    let (old, mut unheard) = local_device.open(None).await;
+    let (new, mut reports) = local_device.open(None).await;
+    let first = loop {
+        if let Some(first) = all_it_has(meh_testing::soon(reports.recv()).await.unwrap()) {
+            break first;
+        }
+    };
+    assert_eq!(first, (0, BTreeSet::new()));
+    let artifact = ArtifactId::made_at(1);
+    let request = CreateArtifactRequest {
+        thread,
+        kind: ArtifactKind::Widget,
+        name: "Board".into(),
+        icon: None,
+        files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>Hi</h1>".to_vec()))]),
+        initial_state: None,
+        idempotency_key: None,
+    };
+    let create = CreateArtifact {
+        artifact,
+        location: ArtifactLocation {
+            owner: thread,
+            space: None,
+        },
+        is_sandboxed: false,
+        request: Box::new(request),
+    };
+    let still_busy = local_device.0.artifact_orders.lock().await;
+    old.handle_request(order(1, create.into())).await;
+    meh_testing::comes_to_rest().await;
+    assert!(local_device.0.artifacts.ids().unwrap().is_empty());
+    let delete = DeleteArtifact { artifact };
+    new.handle_request(order(2, delete.into())).await;
+    meh_testing::comes_to_rest().await;
+    drop(still_busy);
+    for (reports, id) in [(&mut unheard, 1), (&mut reports, 2)] {
+        loop {
+            match meh_testing::soon(reports.recv()).await.unwrap() {
+                Report::Answer { order, result } if order == id => break drop(result.unwrap()),
+                _ => {}
+            }
+        }
+    }
+    assert!(local_device.0.artifacts.ids().unwrap().is_empty());
 }

@@ -48,12 +48,20 @@ impl LocalDevice {
     }
 
     pub(super) fn all_artifacts(&self) -> Result<Vec<Report>, RpcError> {
-        let all = self.0.artifacts.summaries()?;
-        let parts = all.chunks(ARTIFACTS_AT_ONCE);
-        let report = |part: &[ArtifactSummary]| Report::Artifacts {
-            artifacts: part.to_vec(),
-        };
-        Ok(parts.map(report).collect())
+        let ids = self.0.artifacts.ids()?;
+        let mut all = self.0.artifacts.summaries(&ids).into_iter().peekable();
+        let mut reports = vec![];
+        while all.peek().is_some() {
+            reports.push(Report::Artifacts {
+                artifacts: all.by_ref().take(ARTIFACTS_AT_ONCE).collect(),
+                ids: None,
+            });
+        }
+        reports.push(Report::Artifacts {
+            artifacts: vec![],
+            ids: Some(ids),
+        });
+        Ok(reports)
     }
 
     pub(crate) fn editable_artifact_path_for(
@@ -75,6 +83,7 @@ impl LocalDevice {
         is_sandboxed: bool,
         request: CreateArtifactRequest,
     ) -> Result<CreateArtifactReply, RpcError> {
+        let _in_order = self.0.artifact_orders.lock().await;
         let store = self.0.artifacts.clone();
         meh_telemetry::blocking(move || {
             store.create(artifact, location, is_sandboxed, &request, now_ms())
@@ -216,6 +225,7 @@ impl LocalDevice {
         &self,
         artifact: ArtifactId,
     ) -> Result<(), RpcError> {
+        let _in_order = self.0.artifact_orders.lock().await;
         let store = self.0.artifacts.clone();
         meh_telemetry::blocking(move || store.delete(artifact))
             .await

@@ -1538,6 +1538,8 @@ pub enum Report {
     Artifacts {
         #[serde(deserialize_with = "meh_proto::compat_serde::those_known")]
         artifacts: Vec<ArtifactSummary>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ids: Option<BTreeSet<ArtifactId>>,
     },
     Artifact {
         #[serde(flatten)]
