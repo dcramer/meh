@@ -1,4 +1,4 @@
-use crate::{panel::overview::BESIDE_A_ROW, ui};
+use crate::ui;
 use gpui_kit::*;
 
 pub(crate) const AROUND: f32 = 16.;
@@ -199,7 +199,10 @@ pub(crate) fn message_with_top(top_pad: Pixels, content: impl IntoElement) -> An
 }
 
 pub(crate) fn aligned_note(content: impl IntoElement) -> AnyElement {
-    div().px(px(BESIDE_A_ROW)).child(content).into_any_element()
+    div()
+        .px(px(ui::LIST_ROW_SIDES))
+        .child(content)
+        .into_any_element()
 }
 
 #[cfg(test)]

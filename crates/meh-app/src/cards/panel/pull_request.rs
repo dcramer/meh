@@ -2,8 +2,7 @@ use super::{PanelView, PanelViewHost};
 use crate::{
     cards::{CardEvent, RenderCardCtx},
     panel::{
-        AROUND, layout,
-        overview::{self, BESIDE_A_ROW, arrow, clickable},
+        AROUND, layout, overview,
         prompts::{self, Typed},
         view,
     },
@@ -39,16 +38,10 @@ fn mark(stands: Standing, look: &AppTheme) -> Div {
     place.w(px(MARK)).child(icon)
 }
 
-fn row(id: impl Into<SharedString>) -> Stateful<Div> {
-    div()
-        .id(id.into())
-        .flex()
+fn folding_row(key: &str) -> Stateful<Div> {
+    ui::list_row(SharedString::from(key.to_owned()))
         .items_center()
-        .gap(px(10.))
         .min_h(px(32.))
-        .px(px(8.))
-        .rounded(ui::corner::CONTROL)
-        .text_size(ui::text::CONTROL)
 }
 
 fn is_long(body: &str) -> bool {
@@ -150,7 +143,7 @@ impl PanelView {
             found += rows.len();
             let key = format!("pull-requests-{at}");
             let is_open = is_finding || self.is_unfolded(&key, !group.is_folded);
-            let head = row(key.clone())
+            let head = folding_row(&key)
                 .child(
                     div()
                         .flex_1()
@@ -160,10 +153,10 @@ impl PanelView {
                 )
                 .text_size(ui::text::NOTE)
                 .text_color(look.quiet)
-                .children((!is_finding).then(|| arrow(is_open, &look)));
+                .children((!is_finding).then(|| ui::fold_chevron(is_open, &look)));
             let head = match is_finding {
                 true => head,
-                false => clickable(head, group.name.clone(), &look)
+                false => ui::pressable_row(head, group.name.clone(), &look)
                     .aria_expanded(is_open)
                     .on_click(self.unfolds(key, cx)),
             };
@@ -188,13 +181,13 @@ impl PanelView {
             "tool",
             &self.scroll,
             div()
-                .px(px(AROUND - BESIDE_A_ROW))
+                .px(px(AROUND - ui::LIST_ROW_SIDES))
                 .pt(top_pad)
                 .pb(px(20.))
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .children(field.map(|field| div().px(px(BESIDE_A_ROW)).child(field)))
+                .children(field.map(|field| div().px(px(ui::LIST_ROW_SIDES)).child(field)))
                 .children(parts)
                 .when(found == 0, |list| {
                     list.child(layout::aligned_note(ui::quiet("Nothing matches.", cx)))
@@ -266,10 +259,7 @@ impl PanelView {
             .flex()
             .items_center()
             .gap(px(8.))
-            .child(overview::added_and_removed(
-                (size.added, size.removed),
-                &look,
-            ))
+            .child(ui::added_and_removed((size.added, size.removed), &look))
             .child(formatting::count(size.files, "file"));
         if what_opens(&self.hub.read(cx).index, "change").is_none() {
             return words;
@@ -365,7 +355,7 @@ impl PanelView {
             .truncate()
             .text_color(look.quiet)
             .child(gate.says.clone());
-        let head = row(key.clone())
+        let head = folding_row(&key)
             .child(mark(gate.stands, &look))
             .child(
                 div()
@@ -375,9 +365,9 @@ impl PanelView {
                     .child(gate.name.clone()),
             )
             .child(says)
-            .children(folds.then(|| arrow(is_open, &look)));
+            .children(folds.then(|| ui::fold_chevron(is_open, &look)));
         let head = match folds {
-            true => clickable(head, format!("{}, {}", gate.name, gate.says), &look)
+            true => ui::pressable_row(head, format!("{}, {}", gate.name, gate.says), &look)
                 .aria_expanded(is_open)
                 .on_click(self.unfolds(key, cx)),
             false => head,
@@ -388,7 +378,7 @@ impl PanelView {
 
     fn render_checks(&self, gate: &Gate, cx: &mut Context<Self>) -> Div {
         let look = look(cx);
-        let inside = div().flex().flex_col().pl(px(MARK + 10.)).pb(px(4.));
+        let inside = div().flex().flex_col().pl(px(MARK + 12.)).pb(px(4.));
         let each = |rows: &[CheckRow], of: &str, cx: &mut Context<Self>| -> Vec<_> {
             let rows = rows.iter().enumerate();
             rows.map(|(at, check)| self.render_check(check, format!("{of}-{at}"), cx))
@@ -407,12 +397,12 @@ impl PanelView {
                 true => Standing::Passed,
                 false => Standing::Nothing,
             };
-            let head = row(key.clone())
+            let head = folding_row(&key)
                 .min_h(px(28.))
                 .child(mark(stands, &look))
                 .child(words.child(gate.rest_says.clone()))
-                .child(arrow(is_open, &look));
-            let head = clickable(head, gate.rest_says.clone(), &look)
+                .child(ui::fold_chevron(is_open, &look));
+            let head = ui::pressable_row(head, gate.rest_says.clone(), &look)
                 .aria_expanded(is_open)
                 .on_click(self.unfolds(key, cx));
             let rows = is_open.then(|| each(&gate.rest, "rest", cx));
@@ -427,7 +417,8 @@ impl PanelView {
             .took_ms
             .filter(|ms| *ms >= 1000)
             .map(formatting::spent);
-        let row = row(id)
+        let row = ui::list_row(SharedString::from(id))
+            .items_center()
             .min_h(px(28.))
             .child(mark(check.stands, &look))
             .child(
@@ -447,7 +438,7 @@ impl PanelView {
         let Some(url) = check.url.clone() else {
             return row;
         };
-        clickable(row, check.name.clone(), &look)
+        ui::pressable_row(row, check.name.clone(), &look)
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(CardEvent::OpenLink(url.clone()))))
     }
 

@@ -4,7 +4,7 @@ use crate::{
     panel::{
         AROUND, image_format,
         layout::{self, CardHost},
-        overview, reply_menu,
+        reply_menu,
     },
     theme::{MONO, look},
     ui,
@@ -213,11 +213,11 @@ impl FilesView {
         let above = file_parent(&self.path)?.to_owned();
         let look = look(cx);
         Some(
-            overview::line("space-files-up", "Back".to_owned(), cx)
+            ui::list_row_button("space-files-up", "Back".to_owned(), cx)
                 .items_center()
                 .h(px(32.))
                 .child(ui::icon("arrow-left").text_color(look.quiet))
-                .child(overview::quietly(self.path.clone(), &look))
+                .child(ui::row_detail(self.path.clone(), &look))
                 .on_click(cx.listener(move |view, _, _, cx| view.goes_to(above.clone(), cx)))
                 .into_any_element(),
         )
@@ -227,7 +227,7 @@ impl FilesView {
         let look = look(cx);
         let path = file_within(&self.path, &entry.name);
         let (icon, about) = entry_icon_and_size(entry);
-        overview::line(
+        ui::list_row_button(
             SharedString::from(format!("space-file-{path}")),
             entry.name.clone(),
             cx,
@@ -235,9 +235,9 @@ impl FilesView {
         .items_center()
         .h(px(32.))
         .child(ui::icon(icon).text_color(look.quiet))
-        .child(overview::name(entry.name.clone()))
-        .child(overview::quietly(about, &look))
-        .child(overview::note(
+        .child(ui::row_name(entry.name.clone()))
+        .child(ui::row_detail(about, &look))
+        .child(ui::row_note(
             formatting::ago(entry.changed_ms, meh_client::now_ms()),
             &look,
         ))
@@ -494,7 +494,7 @@ impl FilesView {
                     let file = self.render_file(&bytes.0, content_hash, window, cx);
                     lines.push(
                         div()
-                            .px(px(overview::BESIDE_A_ROW))
+                            .px(px(ui::LIST_ROW_SIDES))
                             .pt(px(layout::ITEM_GAP))
                             .pb(px(8.))
                             .child(file)
@@ -510,7 +510,7 @@ impl FilesView {
         let rows = div()
             .flex()
             .flex_col()
-            .px(px(AROUND - overview::BESIDE_A_ROW))
+            .px(px(AROUND - ui::LIST_ROW_SIDES))
             .pt(host.top_inset())
             .pb(px(AROUND))
             .text_size(ui::text::CONTROL)

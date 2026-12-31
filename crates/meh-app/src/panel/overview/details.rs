@@ -1,4 +1,4 @@
-use super::{super::charts::bars, note, tasks::Up};
+use super::{super::charts::bars, tasks::Up};
 use crate::{
     chart_marks, icon_tiles,
     shell::{At, Shell},
@@ -397,7 +397,7 @@ fn render_below(at: usize, it: &OneBelow, cx: &mut Context<Shell>) -> AnyElement
         .ring(look.focus)
         .text_size(ui::text::CONTROL)
         .child(div().flex_1().min_w_0().truncate().child(it.title.clone()))
-        .child(note(formatting::tokens(it.tokens), &look));
+        .child(ui::row_note(formatting::tokens(it.tokens), &look));
     let Some(thread) = it.thread else {
         return row.text_color(look.quiet).into_any_element();
     };

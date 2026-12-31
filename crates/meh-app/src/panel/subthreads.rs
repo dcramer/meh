@@ -1,7 +1,7 @@
 use super::{
     AROUND,
     layout::{CardFrame, CardHost},
-    overview::{BESIDE_A_ROW, line, note, section, section_action, section_header},
+    overview::{section, section_action, section_header},
 };
 use crate::{
     shell::Shell,
@@ -151,8 +151,11 @@ impl Shell {
                         .items_center()
                         .pt(if group_idx == 0 { px(4.) } else { px(10.) })
                         .pb(px(2.))
-                        .px(px(BESIDE_A_ROW))
-                        .child(note(group.name.to_owned(), &look).font_weight(FontWeight::MEDIUM))
+                        .px(px(ui::LIST_ROW_SIDES))
+                        .child(
+                            ui::row_note(group.name.to_owned(), &look)
+                                .font_weight(FontWeight::MEDIUM),
+                        )
                         .into_any_element(),
                 );
             }
@@ -283,13 +286,15 @@ impl Shell {
                         .pb(px(3.))
                         .px(px(AROUND))
                         .child(ui::label(*name, cx))
-                        .child(note(count.to_string(), &look).font_features(ui::even_digits()))
+                        .child(
+                            ui::row_note(count.to_string(), &look).font_features(ui::even_digits()),
+                        )
                         .into_any_element(),
                     Entry::Row(row) => {
                         let id = SharedString::from(format!("all-subthread-{}", row.thread));
                         div()
                             .w_full()
-                            .px(px(AROUND - BESIDE_A_ROW))
+                            .px(px(AROUND - ui::LIST_ROW_SIDES))
                             .child(shell.render_subthread_row(
                                 id,
                                 row,
@@ -392,7 +397,7 @@ impl Shell {
                         .map(|pr| ui::pr(pr.icon, pr.tone, &look).size(px(12.))),
                 )
                 .when(!row.age.is_empty(), |it| {
-                    it.child(note(row.age.clone(), &look).font_features(ui::even_digits()))
+                    it.child(ui::row_note(row.age.clone(), &look).font_features(ui::even_digits()))
                 })
         });
         let label = match row.says {
@@ -420,7 +425,7 @@ impl Shell {
         }));
         let spot = (rings.is_some() && row.state == State::Working && connected)
             .then(|| self.spots.record(id.clone()));
-        line(id, label, cx)
+        ui::list_row_button(id, label, cx)
             .group(group)
             .relative()
             .gap(px(10.))

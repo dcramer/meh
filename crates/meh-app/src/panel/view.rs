@@ -1,7 +1,6 @@
 use super::{
     charts, code,
     host::{ClickFn, ShellViewHost, ViewHost},
-    overview::{added_and_removed, clickable},
     project_pages::WIDEST_TEXT,
     prompts::{self, Typed},
     select,
@@ -1225,7 +1224,10 @@ fn render_view_row<H: ViewHost>(host: &H, row: &Row, key: String, cx: &App) -> A
                     .child(row.detail.clone()),
             )
         })
-        .children(row.counts.map(|counts| added_and_removed(counts, &look)))
+        .children(
+            row.counts
+                .map(|counts| ui::added_and_removed(counts, &look)),
+        )
         .children(trend)
         .children(says);
     let buttons = buttons_of_row(host, row, &key, cx);
@@ -1251,7 +1253,7 @@ fn render_view_row<H: ViewHost>(host: &H, row: &Row, key: String, cx: &App) -> A
         .children(body)
         .children(buttons);
     match to {
-        Some(to) => clickable(line, name, &look)
+        Some(to) => ui::pressable_row(line, name, &look)
             .mx(px(-8.))
             .px(px(7.))
             .on_click(follow(host, to))

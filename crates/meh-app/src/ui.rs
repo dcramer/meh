@@ -6,6 +6,7 @@ mod field;
 mod focus;
 mod icon;
 mod icon_button;
+mod list_row;
 mod mark;
 mod markdown;
 mod meter;
@@ -32,6 +33,10 @@ pub use focus::{Lit, Ring};
 pub use icon::{AGENT, agent, dot, has_icon, icon, known_icon, pr, stop_mark, unread_color};
 pub use icon_button::{
     CLOSE_TAB, close_button, close_tab_button, icon_button, icon_button_with, icon_toggle, more,
+};
+pub use list_row::{
+    LIST_ROW_SIDES, added_and_removed, fold_chevron, list_row, list_row_button, pressable_row,
+    row_detail, row_name, row_note,
 };
 pub use mark::{
     CornerBadge, MARK, RingGroup, icon_with_dot, live_mark, mark, mark_in_group, mark_in_turn,

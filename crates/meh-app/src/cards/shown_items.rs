@@ -227,13 +227,13 @@ impl ThingsView {
                         .items_center()
                         .gap(px(12.))
                         .children((*is_new).then(|| ui::dot(look.news).size(px(7.))))
-                        .child(overview::note(when, &look));
-                    let item = overview::line(("any-thing", at), tab.name.clone(), cx)
+                        .child(ui::row_note(when, &look));
+                    let item = ui::list_row_button(("any-thing", at), tab.name.clone(), cx)
                         .items_center()
                         .h(px(32.))
                         .child(ui::icon(&tab.icon).text_color(look.quiet))
-                        .child(overview::name(tab.name.clone()))
-                        .child(overview::quietly(row.about.clone(), &look))
+                        .child(ui::row_name(tab.name.clone()))
+                        .child(ui::row_detail(row.about.clone(), &look))
                         .child(meta)
                         .on_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
                             cx.emit(CardEvent::OpenTab {
@@ -254,7 +254,7 @@ impl ThingsView {
             .map(|words| div().flex_none().px(px(AROUND)).py(px(8.)).child(words));
         let list = uniform_list("all-things", count, rows)
             .size_full()
-            .px(px(AROUND - overview::BESIDE_A_ROW))
+            .px(px(AROUND - ui::LIST_ROW_SIDES))
             .track_scroll(&self.scroll);
         CardFrame::new(ctx.host()).control(field).finish(
             div()

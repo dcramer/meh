@@ -13,7 +13,7 @@ use crate::{
     overlays::{Kind, Line},
     shell::{At, Shell},
     tab_drag::DragFrom,
-    theme::{AppTheme, MONO, button_ground, button_pointed_at, look},
+    theme::{button_ground, button_pointed_at, look},
     ui::{self, Compact as _, Ring as _, Weight},
     ui_inspector::Named as _,
 };
@@ -34,9 +34,7 @@ use meh_proto::{
     ui::{Glance, Tab as Plugin},
 };
 use serde_json::Value;
-use std::fmt::Display;
 
-pub(crate) const BESIDE_A_ROW: f32 = 8.;
 const ALL_PANELS: &str = "all-panels";
 const PREVIEW_MAX_HEIGHT: f32 = 94.;
 const PREVIEW_FADE_HEIGHT: f32 = 28.;
@@ -480,7 +478,7 @@ impl Shell {
                     .child(name),
             )
             .when(has_draft, |head| {
-                head.child(note("Draft".to_owned(), &look))
+                head.child(ui::row_note("Draft".to_owned(), &look))
             })
             .child(div().flex_1())
             .children(edit);
@@ -675,7 +673,7 @@ impl Shell {
         let rows: Vec<AnyElement> = if items.is_empty() {
             vec![
                 div()
-                    .px(px(BESIDE_A_ROW))
+                    .px(px(ui::LIST_ROW_SIDES))
                     .py(px(4.))
                     .text_size(ui::text::NOTE)
                     .text_color(look.faint)
@@ -1175,7 +1173,7 @@ impl Shell {
             .map(|says| self.render_all(says, all_has_news, window, cx));
         if all.items.is_empty() && self.side_trouble(cx).is_none() {
             let why = self.newest_things().why_not();
-            let why = why.map(|why| ui::quiet(why, cx).px(px(BESIDE_A_ROW)));
+            let why = why.map(|why| ui::quiet(why, cx).px(px(ui::LIST_ROW_SIDES)));
             rows.extend(why.map(IntoElement::into_any_element));
         }
         let total = (!all.items.is_empty()).then_some(all.items.len());
@@ -1271,14 +1269,14 @@ impl Shell {
             .items_center()
             .gap(px(12.))
             .when(is_new, |meta| meta.child(ui::dot(look.news).size(px(7.))))
-            .child(note(when, &look));
+            .child(ui::row_note(when, &look));
         let drag = self.make_dragged_tab(tab.clone(), DragFrom::Overview, None, None, window, cx);
-        line(id, tab.name.clone(), cx)
+        ui::list_row_button(id, tab.name.clone(), cx)
             .items_center()
             .h(px(32.))
             .child(ui::icon(&tab.icon).text_color(look.quiet))
-            .child(name(tab.name.clone()))
-            .child(quietly(more, &look))
+            .child(ui::row_name(tab.name.clone()))
+            .child(ui::row_detail(more, &look))
             .child(meta)
             .children(trailing)
             .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
@@ -1353,8 +1351,8 @@ impl Shell {
             .when(!failed && is_new, |meta| {
                 meta.child(ui::dot(look.news).size(px(7.)))
             })
-            .child(note(says, &look))
-            .children(counts.map(|counts| added_and_removed(counts, &look)));
+            .child(ui::row_note(says, &look))
+            .children(counts.map(|counts| ui::added_and_removed(counts, &look)));
         let drag = self.make_dragged_tab(
             self.plugin_tab(plugin),
             DragFrom::Overview,
@@ -1363,12 +1361,12 @@ impl Shell {
             window,
             cx,
         );
-        line(row_id, plugin.name.clone(), cx)
+        ui::list_row_button(row_id, plugin.name.clone(), cx)
             .items_center()
             .min_h(px(32.))
             .child(ui::icon(icon_or_puzzle(&plugin.icon)).text_color(look.quiet))
-            .child(name(plugin.name.clone()))
-            .child(quietly(more, &look))
+            .child(ui::row_name(plugin.name.clone()))
+            .child(ui::row_detail(more, &look))
             .child(meta)
             .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
                 shell.open_tool_where(
@@ -1472,72 +1470,11 @@ pub(super) fn section(head: impl IntoElement, rows: Vec<AnyElement>) -> Div {
 }
 
 fn list(rows: Vec<AnyElement>) -> Div {
-    div().flex().flex_col().mx(px(-BESIDE_A_ROW)).children(rows)
-}
-
-pub(crate) fn name(name: String) -> Div {
-    div()
-        .flex_none()
-        .max_w(relative(0.6))
-        .truncate()
-        .font_weight(FontWeight::MEDIUM)
-        .child(name)
-}
-
-pub(crate) fn quietly(words: String, look: &AppTheme) -> Div {
-    let words = div().truncate().text_color(look.quiet).child(words);
-    div().flex_1().min_w_0().child(words)
-}
-
-pub(crate) fn note(words: String, look: &AppTheme) -> Div {
-    div()
-        .flex_none()
-        .text_size(ui::text::NOTE)
-        .text_color(look.faint)
-        .child(words)
-}
-
-pub fn added_and_removed((added, removed): (impl Display, impl Display), look: &AppTheme) -> Div {
     div()
         .flex()
-        .flex_none()
-        .gap(px(6.))
-        .font_family(MONO)
-        .text_size(ui::text::NOTE)
-        .child(div().text_color(look.added).child(format!("+{added}")))
-        .child(div().text_color(look.removed).child(format!("−{removed}")))
-}
-
-fn row(id: impl Into<ElementId>) -> Stateful<Div> {
-    div()
-        .id(id.into())
-        .flex()
-        .gap(px(12.))
-        .px(px(BESIDE_A_ROW))
-        .rounded(ui::corner::CONTROL)
-        .text_size(ui::text::CONTROL)
-        .line_height(px(20.))
-}
-
-pub(crate) fn clickable(row: Stateful<Div>, name: String, look: &AppTheme) -> Stateful<Div> {
-    row.role(Role::Button)
-        .named(name)
-        .tab_index(0)
-        .cursor_pointer()
-        .hover(|style| style.bg(look.raise_2))
-        .ring(look.focus)
-}
-
-pub(crate) fn arrow(is_open: bool, look: &AppTheme) -> Svg {
-    let name = match is_open {
-        true => "chevron-down",
-        false => "chevron-right",
-    };
-    ui::icon(name).size(px(12.)).text_color(look.faint)
-}
-
-pub(crate) fn line(id: impl Into<ElementId>, name: String, cx: &App) -> Stateful<Div> {
-    clickable(row(id), name, &look(cx))
+        .flex_col()
+        .mx(px(-ui::LIST_ROW_SIDES))
+        .children(rows)
 }
 
 fn sync_preview(

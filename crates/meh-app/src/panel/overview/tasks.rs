@@ -1,7 +1,4 @@
-use super::{
-    BESIDE_A_ROW, OpenRow, added_and_removed, arrow, has_new_key, line, name, note, quietly, row,
-    section, section_header,
-};
+use super::{OpenRow, has_new_key, section, section_header};
 use crate::{
     overlays::then,
     shell::Shell,
@@ -152,7 +149,7 @@ impl Shell {
             "Running",
             Some(up.len()),
             self.memory().map(|memory| {
-                note(memory, &look)
+                ui::row_note(memory, &look)
                     .line_height(px(16.))
                     .font_features(ui::even_digits())
                     .into_any_element()
@@ -243,7 +240,7 @@ impl Shell {
             .items_center()
             .justify_center()
             .child(ui::mark(State::Working, false, &look, cx));
-        let arrow = task.is_some().then(|| arrow(is_open, &look));
+        let arrow = task.is_some().then(|| ui::fold_chevron(is_open, &look));
         let title = div()
             .flex()
             .items_center()
@@ -258,7 +255,7 @@ impl Shell {
             .children(progress);
         let id = ("up", at);
         let base = match task {
-            Some(task) => line(id, up.name.clone(), cx)
+            Some(task) => ui::list_row_button(id, up.name.clone(), cx)
                 .aria_expanded(is_open)
                 .on_click(cx.listener(move |shell, _, _, cx| {
                     if !shell.side.prints.remove(&task) {
@@ -266,14 +263,14 @@ impl Shell {
                     }
                     cx.notify();
                 })),
-            None => row(id),
+            None => ui::list_row(id),
         };
         let row = base
             .items_start()
             .py(px(6.))
             .child(mark)
             .child(words)
-            .child(note(since, &look))
+            .child(ui::row_note(since, &look))
             .child(self.render_stop_running(at, up, cx).my(px(-2.)));
         div().child(row).children(output).into_any_element()
     }
@@ -297,7 +294,9 @@ impl Shell {
         let changed = changed.map(|plugin| {
             let id = plugin.id.clone();
             let glance = plugin.glance.clone().unwrap_or_default();
-            let counts = glance.counts.map(|counts| added_and_removed(counts, &look));
+            let counts = glance
+                .counts
+                .map(|counts| ui::added_and_removed(counts, &look));
             let drag = self.make_dragged_tab(
                 self.plugin_tab(plugin),
                 DragFrom::Overview,
@@ -306,12 +305,12 @@ impl Shell {
                 window,
                 cx,
             );
-            line("changes", plugin.name.clone(), cx)
+            ui::list_row_button("changes", plugin.name.clone(), cx)
                 .items_center()
                 .h(px(36.))
                 .child(ui::icon(icon_or_puzzle(&plugin.icon)).text_color(look.quiet))
-                .child(name(plugin.name.clone()))
-                .child(quietly(glance.more, &look))
+                .child(ui::row_name(plugin.name.clone()))
+                .child(ui::row_detail(glance.more, &look))
                 .children(counts)
                 .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
                     shell.open_tool_where(
@@ -334,7 +333,7 @@ impl Shell {
         let between = (prs.is_some() && changed.is_some()).then(|| {
             div()
                 .h(px(1.))
-                .mx(px(BESIDE_A_ROW))
+                .mx(px(ui::LIST_ROW_SIDES))
                 .my(px(6.))
                 .bg(look.line)
         });
@@ -450,11 +449,11 @@ impl Shell {
         let mut rows: Vec<_> = rows.collect();
         rows.extend(more.map(|more| {
             let drag = self.drag_for_all_pull_requests(window, cx);
-            line("more-pull-requests", more.clone(), cx)
+            ui::list_row_button("more-pull-requests", more.clone(), cx)
                 .items_center()
                 .h(px(32.))
                 .child(div().flex_none().size(px(16.)))
-                .child(quietly(more, &look))
+                .child(ui::row_detail(more, &look))
                 .child(
                     ui::icon("chevron-right")
                         .size(px(12.))
@@ -505,7 +504,7 @@ impl Shell {
         let next = next.map(|next| div().flex().pt(px(8.)).child(self.render_next(next, cx)));
         let drag = self.drag_for_pull_request(pr, true, has_several, window, cx);
         let url = pr.url.clone();
-        line("pull-request", format!("{}, {}", pr.title, pr.says), cx)
+        ui::list_row_button("pull-request", format!("{}, {}", pr.title, pr.says), cx)
             .items_start()
             .py(px(7.))
             .child(
@@ -594,7 +593,7 @@ pub(crate) fn render_pull_request_row(
 ) -> Stateful<Div> {
     let look = look(cx);
     let id = |of: &str| SharedString::from(format!("{of}-{}", pr.url));
-    line(id("pull-request"), format!("{}, {}", pr.title, pr.says), cx)
+    ui::list_row_button(id("pull-request"), format!("{}, {}", pr.title, pr.says), cx)
         .items_center()
         .h(px(32.))
         .child(
@@ -613,7 +612,7 @@ pub(crate) fn render_pull_request_row(
                 .child(pr.title.clone()),
         )
         .child(
-            note(format!("#{}", pr.number), &look)
+            ui::row_note(format!("#{}", pr.number), &look)
                 .text_color(look.quiet)
                 .font_features(ui::even_digits()),
         )
