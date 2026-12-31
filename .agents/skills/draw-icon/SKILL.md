@@ -16,8 +16,8 @@ node .agents/skills/draw-icon/engrave.mjs plain.svg big.svg --large   # 32 px an
 
 - **An idea, such as a file or a lighthouse:** draw it.
 - **Your own product's logo:** give its shapes `class="mark"`. The outline stays exactly as it is, and light is cut into it.
-- **Someone else's logo:** leave it as its maker made it, in one colour. Most makers don't allow changes, and people have to
-  recognise it.
+- **Someone else's logo,** such as a device's system, an agent or a service: leave it as its maker made it, in one colour. Many
+  brand rules forbid changes, and people have to recognise it.
 
 First look for the idea in the set. Extensions name an icon in `plugin.json` and never need a drawing of their own for a panel, a
 page or a button. Only `icon.svg` is theirs.
