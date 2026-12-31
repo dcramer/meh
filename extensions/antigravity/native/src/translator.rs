@@ -26,7 +26,7 @@ pub fn translator(folder: impl Into<PathBuf>) -> Translator {
     )
 }
 
-fn resets_in(error: &str) -> Option<u64> {
+pub fn resets_in(error: &str) -> Option<u64> {
     let (_, after) = error.split_once("Resets in ")?;
     let word = after
         .split_whitespace()

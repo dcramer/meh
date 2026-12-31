@@ -1,7 +1,7 @@
 mod limits;
-mod param_allowlist;
-mod session;
-mod translator;
+pub mod param_allowlist;
+pub mod session;
+pub mod translator;
 
 use meh_harness::{
     Accounts as AccountsTrait, AdditionalAccountKind, Asks, Inspected, KeyCheck, Known, LiveEnv,
@@ -21,7 +21,10 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-use tokio::sync::mpsc;
+use tokio::{
+    process::{ChildStdin, ChildStdout},
+    sync::mpsc,
+};
 use translator::SIGN_IN_NEEDED;
 
 pub const AGENT: Native = Native {
@@ -272,6 +275,50 @@ impl ProbesTrait for Probes {
 
 pub struct Live;
 
+pub struct Started {
+    pub process: Process,
+    pub stdout: ChildStdout,
+    pub stdin: ChildStdin,
+    pub options: Options,
+}
+
+pub fn start_process(
+    env: &LiveEnv,
+    spec: StartSession,
+    environment: Environment,
+) -> Result<Started, String> {
+    let hooked = session::install_hooks(&spec.sign_in.folder(&Accounts));
+    hooked.map_err(|e| format!("couldn't add meh's hooks to Antigravity: {e}"))?;
+    let meh = Meh {
+        program: &env.program,
+        environment,
+        servers: spec.servers,
+    };
+    let mut process = session::spawn(
+        &spec.program.path,
+        &spec.sign_in,
+        &spec.folder,
+        Some(&meh),
+        spec.path.as_deref(),
+    )
+    .map_err(|e| format!("couldn't start Antigravity: {e}"))?;
+    let (stdout, stdin) = pipes(&mut process)?;
+    let options = Options {
+        folder: spec.folder,
+        resume: spec.resume,
+        choice: spec.choice,
+        servers: meh.mcp_servers(),
+        skills: spec.skills,
+        sign_in: spec.sign_in,
+    };
+    Ok(Started {
+        process: Process::new(process),
+        stdout,
+        stdin,
+        options,
+    })
+}
+
 impl LiveHarness for Live {
     fn start<'a>(
         &'a self,
@@ -280,36 +327,17 @@ impl LiveHarness for Live {
         environment: Environment,
     ) -> Reply<'a, LiveStart> {
         Box::pin(async move {
-            let hooked = session::install_hooks(&spec.sign_in.folder(&Accounts));
-            hooked.map_err(|e| format!("couldn't add meh's hooks to Antigravity: {e}"))?;
-            let meh = Meh {
-                program: &env.program,
-                environment,
-                servers: spec.servers,
-            };
-            let mut process = session::spawn(
-                &spec.program.path,
-                &spec.sign_in,
-                &spec.folder,
-                Some(&meh),
-                spec.path.as_deref(),
-            )
-            .map_err(|e| format!("couldn't start Antigravity: {e}"))?;
-            let (stdout, stdin) = pipes(&mut process)?;
-            let process = Process::new(process);
-            let options = Options {
-                folder: spec.folder,
-                resume: spec.resume,
-                choice: spec.choice,
-                servers: meh.mcp_servers(),
-                skills: spec.skills,
-                sign_in: spec.sign_in,
-            };
+            let Started {
+                process,
+                stdout,
+                stdin,
+                options,
+            } = start_process(env, spec, environment)?;
             match Session::start(stdout, stdin, options).await {
                 Ok((session, outputs)) => Ok(LiveStart::Started {
                     agent: Box::new(Antigravity {
                         session,
-                        process,
+                        process: Some(process),
                         helpers: env.program.clone(),
                     }),
                     outputs,

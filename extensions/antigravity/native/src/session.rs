@@ -1,4 +1,4 @@
-mod steer_read_point;
+pub mod steer_read_point;
 
 use super::{
     param_allowlist,
@@ -151,14 +151,18 @@ pub fn spawn(
     Ok(child)
 }
 
-pub async fn initialize(peer: &Peer, sign_in: &SignInSpec) -> Result<AgentCapabilities> {
-    let way_in = match sign_in {
+pub fn auth_method(sign_in: &SignInSpec) -> Option<&'static str> {
+    match sign_in {
         SignInSpec {
             api_key: Some(_), ..
         } => Some("gemini-api-key"),
         SignInSpec { cloud: Some(_), .. } => Some("agent-platform"),
         _ => None,
-    };
+    }
+}
+
+pub async fn initialize(peer: &Peer, sign_in: &SignInSpec) -> Result<AgentCapabilities> {
+    let way_in = auth_method(sign_in);
     let capabilities = ClientCapabilities {
         elicitation_form: true,
         meta: None,
@@ -659,6 +663,26 @@ fn heard(handover: String) -> Output {
     }
 }
 
+pub fn spell_skills(
+    content: &[Block],
+    folder: &Path,
+    own_names: &BTreeMap<String, String>,
+) -> Vec<Block> {
+    if !may_name_one(content) {
+        return content.to_vec();
+    }
+    let own = |name: &str| own_names.get(name).cloned();
+    let spell = |name: &str| format!("/{}", own(name).unwrap_or_else(|| name.to_owned()));
+    let given = own_names.keys().cloned();
+    let now = in_a_project(folder, [BY_ITSELF]).into_iter();
+    let named = |name| Skill {
+        name,
+        ..Skill::default()
+    };
+    let all: Vec<_> = given.chain(now.map(|its| its.name)).map(named).collect();
+    spelled_in(content, &all, spell)
+}
+
 pub struct Session {
     peer: Peer,
     id: String,
@@ -731,19 +755,7 @@ impl Session {
     }
 
     fn input(&self, content: &[Block]) -> Value {
-        let own = |name: &str| self.own_names.get(name).cloned();
-        let spell = |name: &str| format!("/{}", own(name).unwrap_or_else(|| name.to_owned()));
-        if !may_name_one(content) {
-            return input(content).into();
-        }
-        let given = self.own_names.keys().cloned();
-        let now = in_a_project(&self.folder, [BY_ITSELF]).into_iter();
-        let named = |name| Skill {
-            name,
-            ..Skill::default()
-        };
-        let all: Vec<_> = given.chain(now.map(|its| its.name)).map(named).collect();
-        input(&spelled_in(content, &all, spell)).into()
+        input(&spell_skills(content, &self.folder, &self.own_names)).into()
     }
 
     async fn send(&self, handover: &str, content: &[Block], choice: &ModelChoice) -> Result<()> {
@@ -1291,16 +1303,14 @@ impl Pump {
 
 pub struct Antigravity {
     pub session: Session,
-    pub process: Process,
+    pub process: Option<Process>,
     pub helpers: PathBuf,
 }
 
-impl Antigravity {
-    fn left_something_running(&self) -> bool {
-        let is_helper = |words: &[String]| matches!(words, [program, mcp, ..] if Path::new(program) == self.helpers && mcp == "mcp");
-        let id = self.process.id();
-        id.is_some_and(|id| runs_something_besides(id, is_helper))
-    }
+pub fn left_something_running(process: &Process, helpers: &Path) -> bool {
+    let is_helper = |words: &[String]| matches!(words, [program, mcp, ..] if Path::new(program) == helpers && mcp == "mcp");
+    let id = process.id();
+    id.is_some_and(|id| runs_something_besides(id, is_helper))
 }
 
 impl LiveAgent for Antigravity {
@@ -1340,14 +1350,20 @@ impl LiveAgent for Antigravity {
 
     fn close(&self) -> Reply<'_, ()> {
         Box::pin(async {
-            self.process.end().await;
+            if let Some(process) = &self.process {
+                process.end().await;
+            }
             Ok(())
         })
     }
 
     fn can_rest(&self) -> bool {
         let is_done = self.session.state.lock().unwrap().is_done();
-        is_done && !self.left_something_running()
+        is_done
+            && !self
+                .process
+                .as_ref()
+                .is_some_and(|process| left_something_running(process, &self.helpers))
     }
 
     fn stop_task<'a>(&'a self, _: &'a str) -> Reply<'a, ()> {
@@ -2360,7 +2376,7 @@ mod tests {
         let pid = child.id().unwrap().to_string();
         let antigravity = Antigravity {
             session,
-            process: Process::new(child),
+            process: Some(Process::new(child)),
             helpers: "mehd".into(),
         };
         assert!(!antigravity.can_rest(), "it hasn't had a turn yet");

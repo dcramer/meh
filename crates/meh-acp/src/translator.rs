@@ -1,4 +1,4 @@
-mod response_timing;
+pub mod response_timing;
 
 use crate::protocol::SIGN_IN_NEEDED;
 use meh_harness::{
@@ -215,49 +215,13 @@ impl Translator {
 
     pub fn reply(&mut self, reply: Result<Value, RpcError>) {
         let end = reply.map(|reply| {
-            self.count(&reply);
+            self.used.add(&read_usage(&reply));
             self.was_blocked |= reply["stopReason"] == "refusal";
             ended(&self.config.agent_name, reply["stopReason"].as_str())
         });
         if matches!(self.end, Ok(TurnEnd::Finished | TurnEnd::Interrupted)) {
             self.end = end;
         }
-    }
-
-    fn count(&mut self, reply: &Value) {
-        let count = |key: &str| reply["usage"][key].as_u64().unwrap_or(0);
-        let (input, output) = (count("inputTokens"), count("outputTokens"));
-        let cached = count("cachedReadTokens");
-        let cache_write = count("cachedWriteTokens").max(count("cacheWriteTokens"));
-        let thought = count("thoughtTokens");
-        let out_all = output.saturating_add(thought);
-        let total = count("totalTokens");
-        let beside_the_cache = Usage {
-            input,
-            output: out_all,
-            cache_read: cached,
-            cache_write,
-            ..Usage::default()
-        };
-        let uncached_input = if total >= beside_the_cache.total() {
-            input
-        } else if cache_write > 0
-            && input >= cache_write
-            && total == input.saturating_add(out_all).saturating_add(cached)
-        {
-            input.saturating_sub(cache_write)
-        } else if cached > 0
-            && input >= cached
-            && total == input.saturating_add(out_all).saturating_add(cache_write)
-        {
-            input.saturating_sub(cached)
-        } else {
-            input.saturating_sub(cached).saturating_sub(cache_write)
-        };
-        self.used.add(&Usage {
-            input: uncached_input,
-            ..beside_the_cache
-        });
     }
 
     pub fn finish(&mut self, was_stopped: bool, now_ms: u64) -> Vec<Output> {
@@ -487,6 +451,42 @@ impl Translator {
 
     fn relative(&self, path: &str) -> String {
         within(&self.folder, path)
+    }
+}
+
+pub fn read_usage(reply: &Value) -> Usage {
+    let count = |key: &str| reply["usage"][key].as_u64().unwrap_or(0);
+    let (input, output) = (count("inputTokens"), count("outputTokens"));
+    let cached = count("cachedReadTokens");
+    let cache_write = count("cachedWriteTokens").max(count("cacheWriteTokens"));
+    let thought = count("thoughtTokens");
+    let out_all = output.saturating_add(thought);
+    let total = count("totalTokens");
+    let beside_the_cache = Usage {
+        input,
+        output: out_all,
+        cache_read: cached,
+        cache_write,
+        ..Usage::default()
+    };
+    let uncached_input = if total >= beside_the_cache.total() {
+        input
+    } else if cache_write > 0
+        && input >= cache_write
+        && total == input.saturating_add(out_all).saturating_add(cached)
+    {
+        input.saturating_sub(cache_write)
+    } else if cached > 0
+        && input >= cached
+        && total == input.saturating_add(out_all).saturating_add(cache_write)
+    {
+        input.saturating_sub(cached)
+    } else {
+        input.saturating_sub(cached).saturating_sub(cache_write)
+    };
+    Usage {
+        input: uncached_input,
+        ..beside_the_cache
     }
 }
 

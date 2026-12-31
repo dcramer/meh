@@ -684,7 +684,9 @@ pub async fn run_session_until(
                     let session = session.clone();
                     let host_peer = host_peer.clone();
                     in_flight.spawn(async move {
-                        match session_who(&*adapter, &session).await {
+                        match session_who(&*adapter, &session.ctx, &session.caps, &session.acp_peer)
+                            .await
+                        {
                             Ok(who) => {
                                 let _ = host_peer.respond(
                                     id,
@@ -1619,14 +1621,16 @@ async fn query_auth_status(peer: &Peer) -> Option<bool> {
     }
 }
 
-async fn session_who(
+pub async fn session_who(
     adapter: &dyn AcpAdapter,
-    session: &RunningSession,
+    ctx: &AccountContext,
+    caps: &AgentCapabilities,
+    peer: &Peer,
 ) -> Result<Option<wire::Who>, BridgeError> {
     if !adapter.verifies_who_on_session_open() {
-        return adapter.who(&session.ctx).await;
+        return adapter.who(ctx).await;
     }
-    match &session.ctx.pays {
+    match &ctx.pays {
         Some(wire::Pays::Local { way, .. }) => {
             return Ok(crate::declarative::local_who(
                 way.as_deref(),
@@ -1636,18 +1640,18 @@ async fn session_who(
         Some(wire::Pays::SignedIn { .. }) => {}
         None => return Ok(None),
     }
-    if auth_status_supported(&session.caps)
-        && let Some(authenticated) = query_auth_status(&session.acp_peer).await
+    if auth_status_supported(caps)
+        && let Some(authenticated) = query_auth_status(peer).await
     {
         return Ok(authenticated.then(|| wire::Who::SignedIn(wire::SignedIn::default())));
     }
     let watched = adapter.watched_files();
     if !watched.is_empty() {
-        let folder = match &session.ctx.pays {
+        let folder = match &ctx.pays {
             Some(wire::Pays::SignedIn {
                 folder: Some(folder),
             }) => folder,
-            _ => &session.ctx.keeps_in,
+            _ => &ctx.keeps_in,
         };
         let present = watched.iter().any(|file| folder.join(file).is_file());
         return Ok(present.then(|| wire::Who::SignedIn(wire::SignedIn::default())));
@@ -1655,7 +1659,7 @@ async fn session_who(
     Ok(Some(wire::Who::SignedIn(wire::SignedIn::default())))
 }
 
-pub(crate) async fn probe_who_via_acp(
+pub async fn probe_who_via_acp(
     adapter: &dyn AcpAdapter,
     ctx: &AccountContext,
 ) -> Result<Option<wire::Who>, BridgeError> {
@@ -1750,7 +1754,7 @@ pub(crate) async fn probe_who_via_acp(
     result
 }
 
-fn map_start_rpc_error(name: &str, error: RpcError) -> BridgeError {
+pub fn map_start_rpc_error(name: &str, error: RpcError) -> BridgeError {
     match error {
         RpcError::Refused(SIGN_IN_NEEDED, msg, _) => BridgeError::not_signed_in(msg),
         RpcError::Refused(NOT_FOUND, msg, _) => BridgeError::session_gone(msg),
@@ -1769,7 +1773,7 @@ fn emit_outputs(host_peer: &Peer, outputs: Vec<Output>, names_threads: bool) {
     }
 }
 
-fn send_said(host_peer: &Peer, said: &wire::Said) {
+pub fn send_said(host_peer: &Peer, said: &wire::Said) {
     let mut value = serde_json::to_value(said).expect("Said serializes");
     let Some(method) = value["method"].as_str().map(str::to_owned) else {
         return;
@@ -1781,7 +1785,7 @@ fn send_said(host_peer: &Peer, said: &wire::Said) {
     let _ = host_peer.notify(&method, params);
 }
 
-fn output_to_said(output: Output, names_threads: bool) -> Option<wire::Said> {
+pub fn output_to_said(output: Output, names_threads: bool) -> Option<wire::Said> {
     match output {
         Output::Live(Live::Text { message, append }) => Some(wire::Said::Writes {
             reply: message.to_string(),
@@ -1883,6 +1887,8 @@ fn output_to_said(output: Output, names_threads: bool) -> Option<wire::Said> {
     }
 }
 
+#[cfg(test)]
+mod model_tests;
 #[cfg(test)]
 mod spec_tests;
 #[cfg(test)]
