@@ -420,9 +420,9 @@ private fun TaskBox(checked: Boolean, size: Dp = 15.dp, modifier: Modifier = Mod
         if (checked) {
             drawRoundRect(color = look.quiet, cornerRadius = radius)
             val tick = Path().apply {
-                moveTo(size.width * 0.24f, size.height * 0.52f)
-                lineTo(size.width * 0.43f, size.height * 0.71f)
-                lineTo(size.width * 0.77f, size.height * 0.31f)
+                moveTo(this@Canvas.size.width * 0.24f, this@Canvas.size.height * 0.52f)
+                lineTo(this@Canvas.size.width * 0.43f, this@Canvas.size.height * 0.71f)
+                lineTo(this@Canvas.size.width * 0.77f, this@Canvas.size.height * 0.31f)
             }
             drawPath(
                 path = tick,
