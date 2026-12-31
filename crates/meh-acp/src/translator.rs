@@ -75,6 +75,23 @@ struct Said {
     text: String,
 }
 
+#[derive(Clone, Copy, Default)]
+struct UsageLayout {
+    thought_in_output: Option<bool>,
+    cache_read_in_input: Option<bool>,
+    cache_write_in_input: Option<bool>,
+}
+
+#[derive(Clone, Copy)]
+struct RawUsage {
+    input: u64,
+    output: u64,
+    cached: u64,
+    cache_write: u64,
+    thought: u64,
+    total: u64,
+}
+
 pub struct Translator {
     folder: PathBuf,
     config: TranslatorConfig,
@@ -83,6 +100,7 @@ pub struct Translator {
     calls: HashMap<String, Map<String, Value>>,
     elicited_calls: HashSet<String>,
     used: Usage,
+    usage_layout: UsageLayout,
     response_timing: ResponseTiming,
     end: Result<TurnEnd, RpcError>,
     was_blocked: bool,
@@ -98,6 +116,7 @@ impl Translator {
             calls: HashMap::new(),
             elicited_calls: HashSet::new(),
             used: Usage::default(),
+            usage_layout: UsageLayout::default(),
             response_timing: ResponseTiming::default(),
             end: Ok(TurnEnd::Finished),
             was_blocked: false,
@@ -226,74 +245,207 @@ impl Translator {
 
     fn count(&mut self, reply: &Value) {
         let count = |key: &str| reply["usage"][key].as_u64().unwrap_or(0);
-        let (input, output) = (count("inputTokens"), count("outputTokens"));
-        let cached = count("cachedReadTokens");
-        let cache_write = count("cachedWriteTokens").max(count("cacheWriteTokens"));
-        let thought = count("thoughtTokens");
-        let total = count("totalTokens");
-
-        let sum = |parts: &[u64]| parts.iter().try_fold(0u64, |acc, &n| acc.checked_add(n));
-        let cache_total = cached.checked_add(cache_write);
-
-        let match_for = |out: u64| -> Option<u64> {
-            if total == 0 {
-                return None;
-            }
-            if sum(&[input, out, cached, cache_write]) == Some(total) {
-                Some(input)
-            } else if cache_write > 0
-                && input >= cache_write
-                && sum(&[input, out, cached]) == Some(total)
-            {
-                Some(input - cache_write)
-            } else if cached > 0
-                && input >= cached
-                && sum(&[input, out, cache_write]) == Some(total)
-            {
-                Some(input - cached)
-            } else if let Some(both) = cache_total
-                && both > 0
-                && input >= both
-                && sum(&[input, out]) == Some(total)
-            {
-                Some(input - both)
-            } else {
-                None
-            }
+        let raw = RawUsage {
+            input: count("inputTokens"),
+            output: count("outputTokens"),
+            cached: count("cachedReadTokens"),
+            cache_write: count("cachedWriteTokens").max(count("cacheWriteTokens")),
+            thought: count("thoughtTokens"),
+            total: count("totalTokens"),
         };
 
-        let out_inclusive = (output >= thought).then_some(output);
-        let out_exclusive = (thought > 0).then(|| output.checked_add(thought)).flatten();
+        if raw.thought > 0 && raw.output < raw.thought {
+            self.usage_layout.thought_in_output = Some(false);
+        }
 
-        let (uncached_input, resolved_output) = out_inclusive
-            .and_then(|out| Some((match_for(out)?, out)))
-            .or_else(|| out_exclusive.and_then(|out| Some((match_for(out)?, out))))
-            .unwrap_or_else(|| {
-                let out = out_inclusive.unwrap_or_else(|| output.saturating_add(thought));
-                let uncached = if total
-                    >= input
-                        .saturating_add(out)
-                        .saturating_add(cached)
-                        .saturating_add(cache_write)
-                {
-                    input
-                } else if let Some(both) = cache_total
-                    && input >= both
-                {
-                    input - both
-                } else {
-                    input
-                };
-                (uncached, out)
-            });
+        let (uncached_input, resolved_output) = if raw.total > 0 {
+            self.resolve_usage_with_total(raw)
+        } else {
+            self.resolve_usage_without_total(raw)
+        };
 
         self.used.add(&Usage {
             input: uncached_input,
             output: resolved_output,
-            cache_read: cached,
-            cache_write,
+            cache_read: raw.cached,
+            cache_write: raw.cache_write,
             ..Usage::default()
         });
+    }
+
+    fn resolve_usage_with_total(&mut self, raw: RawUsage) -> (u64, u64) {
+        #[derive(Clone, Copy)]
+        struct Candidate {
+            thought_in_output: bool,
+            cache_read_in_input: bool,
+            cache_write_in_input: bool,
+            uncached_input: u64,
+            resolved_output: u64,
+            predicted: u128,
+        }
+
+        let mut thought_opts = [None, None];
+        let mut thought_len = 0;
+        if raw.thought == 0 || raw.output >= raw.thought {
+            thought_opts[thought_len] = Some((true, raw.output));
+            thought_len += 1;
+        }
+        if raw.thought > 0 {
+            thought_opts[thought_len] = Some((false, raw.output.saturating_add(raw.thought)));
+            thought_len += 1;
+        }
+
+        let read_opts: &[bool] = if raw.cached > 0 {
+            &[false, true]
+        } else {
+            &[false]
+        };
+        let write_opts: &[bool] = if raw.cache_write > 0 {
+            &[false, true]
+        } else {
+            &[false]
+        };
+
+        let mut candidates = Vec::with_capacity(8);
+        for &(thought_in_output, resolved_output) in thought_opts[..thought_len].iter().flatten() {
+            let out_u128 = if thought_in_output {
+                u128::from(raw.output)
+            } else {
+                u128::from(raw.output) + u128::from(raw.thought)
+            };
+            for &cache_read_in_input in read_opts {
+                for &cache_write_in_input in write_opts {
+                    let sub_read = if cache_read_in_input { raw.cached } else { 0 };
+                    let sub_write = if cache_write_in_input {
+                        raw.cache_write
+                    } else {
+                        0
+                    };
+                    let Some(subtracted) = sub_read.checked_add(sub_write) else {
+                        continue;
+                    };
+                    let Some(uncached_input) = raw.input.checked_sub(subtracted) else {
+                        continue;
+                    };
+                    let predicted = u128::from(uncached_input)
+                        + out_u128
+                        + u128::from(raw.cached)
+                        + u128::from(raw.cache_write);
+                    candidates.push(Candidate {
+                        thought_in_output,
+                        cache_read_in_input,
+                        cache_write_in_input,
+                        uncached_input,
+                        resolved_output,
+                        predicted,
+                    });
+                }
+            }
+        }
+
+        let total_u128 = u128::from(raw.total);
+        let layout = self.usage_layout;
+        let mismatches = |candidate: &Candidate| -> u8 {
+            let m_thought = u8::from(
+                raw.thought > 0
+                    && layout
+                        .thought_in_output
+                        .is_some_and(|known| known != candidate.thought_in_output),
+            );
+            let m_read = u8::from(
+                raw.cached > 0
+                    && layout
+                        .cache_read_in_input
+                        .is_some_and(|known| known != candidate.cache_read_in_input),
+            );
+            let m_write = u8::from(
+                raw.cache_write > 0
+                    && layout
+                        .cache_write_in_input
+                        .is_some_and(|known| known != candidate.cache_write_in_input),
+            );
+            m_thought + m_read + m_write
+        };
+
+        let best = *candidates
+            .iter()
+            .min_by_key(|candidate| {
+                let diff = candidate.predicted.abs_diff(total_u128);
+                let overshoots = candidate.predicted > total_u128;
+                let subtracted_count = u8::from(candidate.cache_read_in_input)
+                    + u8::from(candidate.cache_write_in_input);
+                (
+                    diff,
+                    overshoots,
+                    mismatches(candidate),
+                    !candidate.thought_in_output,
+                    subtracted_count,
+                )
+            })
+            .expect("at least one usage candidate is always valid");
+
+        let mut exact = candidates
+            .iter()
+            .filter(|candidate| candidate.predicted == total_u128);
+        if let Some(first) = exact.next() {
+            let rest: Vec<_> = exact.collect();
+            if raw.thought > 0
+                && rest
+                    .iter()
+                    .all(|candidate| candidate.thought_in_output == first.thought_in_output)
+            {
+                self.usage_layout.thought_in_output = Some(first.thought_in_output);
+            }
+            if raw.cached > 0
+                && rest
+                    .iter()
+                    .all(|candidate| candidate.cache_read_in_input == first.cache_read_in_input)
+            {
+                self.usage_layout.cache_read_in_input = Some(first.cache_read_in_input);
+            }
+            if raw.cache_write > 0
+                && rest
+                    .iter()
+                    .all(|candidate| candidate.cache_write_in_input == first.cache_write_in_input)
+            {
+                self.usage_layout.cache_write_in_input = Some(first.cache_write_in_input);
+            }
+        }
+
+        (best.uncached_input, best.resolved_output)
+    }
+
+    fn resolve_usage_without_total(&self, raw: RawUsage) -> (u64, u64) {
+        let thought_in_output = if raw.thought == 0 {
+            true
+        } else if raw.output < raw.thought {
+            false
+        } else {
+            self.usage_layout.thought_in_output.unwrap_or(true)
+        };
+        let resolved_output = if thought_in_output {
+            raw.output
+        } else {
+            raw.output.saturating_add(raw.thought)
+        };
+
+        let sub_read = if raw.cached > 0 && self.usage_layout.cache_read_in_input.unwrap_or(true) {
+            raw.cached
+        } else {
+            0
+        };
+        let sub_write =
+            if raw.cache_write > 0 && self.usage_layout.cache_write_in_input.unwrap_or(true) {
+                raw.cache_write
+            } else {
+                0
+            };
+        let uncached_input = sub_read
+            .checked_add(sub_write)
+            .and_then(|subtracted| raw.input.checked_sub(subtracted))
+            .unwrap_or(raw.input);
+
+        (uncached_input, resolved_output)
     }
 
     pub fn finish(&mut self, was_stopped: bool, now_ms: u64) -> Vec<Output> {
@@ -957,6 +1109,104 @@ mod tests {
             })),
             (40, 55, 60, 0)
         );
+    }
+
+    #[test]
+    fn usage_picks_closest_candidate_when_total_differs_slightly_and_remembers_session_layout() {
+        let take_usage = |agent: &mut Translator| match events(agent.finish(false, NOW)).last() {
+            Some(EventKind::TurnFinished { end, usage, .. }) => {
+                assert_eq!(*end, TurnEnd::Finished);
+                (
+                    usage.all.input,
+                    usage.all.output,
+                    usage.all.cache_read,
+                    usage.all.cache_write,
+                )
+            }
+            other => panic!("{other:?}"),
+        };
+        let used = |usage: Value| {
+            let mut agent = translator();
+            agent.reply(Ok(json!({"stopReason": "end_turn", "usage": usage})));
+            take_usage(&mut agent)
+        };
+
+        assert_eq!(
+            used(json!({
+                "inputTokens": 100,
+                "outputTokens": 20,
+                "cachedReadTokens": 60,
+                "cachedWriteTokens": 5,
+                "totalTokens": 181
+            })),
+            (95, 20, 60, 5)
+        );
+        assert_eq!(
+            used(json!({
+                "inputTokens": 100,
+                "outputTokens": 20,
+                "cachedReadTokens": 60,
+                "thoughtTokens": 5,
+                "totalTokens": 179
+            })),
+            (100, 20, 60, 0)
+        );
+        assert_eq!(
+            used(json!({
+                "inputTokens": 100,
+                "outputTokens": 20,
+                "cachedReadTokens": 60,
+                "thoughtTokens": 5,
+                "totalTokens": 186
+            })),
+            (100, 25, 60, 0)
+        );
+
+        let mut antigravity = translator();
+        antigravity.reply(Ok(json!({
+            "stopReason": "end_turn",
+            "usage": {
+                "inputTokens": 2297,
+                "outputTokens": 11,
+                "cachedReadTokens": 15901,
+                "thoughtTokens": 9,
+                "totalTokens": 18209
+            }
+        })));
+        assert_eq!(take_usage(&mut antigravity), (2297, 11, 15901, 0));
+        antigravity.reply(Ok(json!({
+            "stopReason": "end_turn",
+            "usage": {
+                "inputTokens": 20000,
+                "outputTokens": 100,
+                "cachedReadTokens": 15000,
+                "thoughtTokens": 80
+            }
+        })));
+        assert_eq!(take_usage(&mut antigravity), (20000, 100, 15000, 0));
+
+        let mut steered = translator();
+        steered.reply(Ok(json!({
+            "stopReason": "end_turn",
+            "usage": {
+                "inputTokens": 100,
+                "outputTokens": 5,
+                "thoughtTokens": 50,
+                "cachedReadTokens": 60,
+                "totalTokens": 155
+            }
+        })));
+        steered.reply(Ok(json!({
+            "stopReason": "end_turn",
+            "usage": {
+                "inputTokens": 100,
+                "outputTokens": 50,
+                "thoughtTokens": 40,
+                "cachedReadTokens": 40,
+                "totalTokens": 190
+            }
+        })));
+        assert_eq!(take_usage(&mut steered), (40 + 60, 55 + 90, 60 + 40, 0));
     }
 
     #[test]
