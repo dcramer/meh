@@ -10,8 +10,8 @@ nothing, and leave the meh that runs on this computer alone.
 
 Whoever reads a patch first tends to agree with it. So before you open it or its description:
 
-1. Read the issue, and the code on `origin/main` that it's about. If there's no issue, take one sentence on what goes wrong from
-   whoever sent you.
+1. Read the issue, and the code on `origin/main` that it's about. Leave its comments by the patch's author for later: they often
+   describe the patch. If there's no issue, take one sentence on what goes wrong from whoever sent you.
 2. Find the cause, and show it with lines, a trace or a test. If there's no bug, stop and say so.
 3. Read what `AGENTS.md` lists for this area.
 4. **Find where we solved the same problem before,** in another app, extension or script. A patch by someone new most often misses
@@ -40,11 +40,14 @@ Each needs proof: a file and line, or what you ran and what it printed.
 
 | Question | How to find out |
 | --- | --- |
-| **Does it fix the cause?** | Undo only the fix and keep its test: does the test fail, and for the right reason? Then try what the test leaves out. For a race, could the test pass without the race? If nothing here can test it, say how someone could see it instead |
+| **Does it fix the cause?** | Undo only the fix and keep its test: does the test fail, and for the right reason? Then try what the test leaves out. For a race, could the test pass without the race? If nothing here can test it, say how someone could see it instead. For an agreed feature: does it do all that was agreed, and what fails if you break its main rule? |
 | **Does it belong there?** | Ask the questions under "Who decides" in `docs/architecture.md`. Is there a helper, a component or a rule it should have used? Does it follow the conventions in `AGENTS.md`, names too? Can an interface it adds stay forever? |
 | **What did it miss?** | Each caller. The same mistake elsewhere: gateway, worker, desktop, Swift, Kotlin, the page. What happens if it's interrupted, fails, runs twice or restarts, with an older app or `mehd`, and with what `main` got since |
 | **Is it more than it needs?** | Go through it part by part: what breaks without this? If nothing does, it goes. Say how many lines would do |
 | **Is what it says true?** | Check each claim in the description and the commit message, and what it says wasn't tried |
+
+`mise test name` and `cargo nextest` only run Rust. An extension's or adapter's own tests run with
+`mise x -- node --test extensions/pi/test/`.
 
 **Signs of slop,** each a finding only if you can say what to do instead:
 
