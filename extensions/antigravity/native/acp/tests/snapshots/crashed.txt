@@ -1,0 +1,10 @@
+Event(TurnStarted)
+Event(ContextUsed(ContextUsed { tokens: 0, window: Some(1048576), model: None }))
+Heard { handover: "h-1", is_saved: true }
+Live(Text { message: #1, append: "Line 0. " })
+Live(Text { message: #1, append: "Line 1. " })
+Live(Text { message: #1, append: "Line 2. " })
+Live(Text { message: #1, append: "Line 3. " })
+Live(Text { message: #1, append: "Line 4. " })
+
+session/prompt h-1: Ok(())

@@ -1,0 +1,22 @@
+Event(TurnStarted)
+Event(ContextUsed(ContextUsed { tokens: 0, window: Some(1048576), model: None }))
+Heard { handover: "h-1", is_saved: true }
+Live(Text { message: #1, append: "Line 0. " })
+Live(Text { message: #1, append: "Line 1. " })
+Live(Text { message: #1, append: "Line 2. " })
+Live(Text { message: #1, append: "Line 3. " })
+Live(Text { message: #1, append: "Line 4. " })
+Event(AgentMessage { id: #1, content: [Text { text: "Line 0. Line 1. Line 2. Line 3. Line 4. " }] })
+Event(Responded(Response { began_ms: 1798677000124, ended_ms: 1798677000448, first_chunk_ms: None, model: None, usage: None, helper: None, cut_off: true }))
+Event(TurnFinished { end: Interrupted, usage: UsageTotals { all: Usage { input: 0, output: 0, cache_read: 0, cache_write: 0, cost_micros: None }, by_model: {} }, nothing_for_you: false, goes_on: false })
+Event(TurnStarted)
+Heard { handover: "h-2", is_saved: true }
+Live(Text { message: #2, append: "Done." })
+Event(AgentMessage { id: #2, content: [Text { text: "Done." }] })
+Event(ContextUsed(ContextUsed { tokens: 110, window: Some(1048576), model: None }))
+Event(Responded(Response { began_ms: 1798677000448, ended_ms: 1798677000466, first_chunk_ms: None, model: None, usage: None, helper: None, cut_off: false }))
+Event(TurnFinished { end: Finished, usage: UsageTotals { all: Usage { input: 20, output: 13, cache_read: 40, cache_write: 0, cost_micros: None }, by_model: {} }, nothing_for_you: false, goes_on: false })
+
+session/prompt h-1: Ok(())
+session/cancel : Ok(())
+session/prompt h-2: Ok(())

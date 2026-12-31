@@ -1,0 +1,17 @@
+Event(TurnStarted)
+Event(ContextUsed(ContextUsed { tokens: 0, window: Some(1048576), model: None }))
+Event(ContextUsed(ContextUsed { tokens: 110, window: Some(1048576), model: None }))
+Heard { handover: "h-1", is_saved: true }
+Event(Step(Step { id: "dccc8e54-1db5-4d0a-9120-0dd8ed651e8e", kind: Other, subject: "update_steps", status: Running, files: [], result: [], helper: None, tool: Some("update_steps"), brief: None, about: None, mcp: None }))
+Event(Step(Step { id: "dccc8e54-1db5-4d0a-9120-0dd8ed651e8e", kind: Other, subject: "update_steps", status: Done, files: [], result: [], helper: None, tool: Some("update_steps"), brief: None, about: None, mcp: None }))
+Event(Responded(Response { began_ms: 1798677000165, ended_ms: 1798677000186, first_chunk_ms: None, model: None, usage: None, helper: None, cut_off: false }))
+Event(ContextUsed(ContextUsed { tokens: 110, window: Some(1048576), model: None }))
+Event(Step(Step { id: "e2eab166-1868-4d45-be1a-a7afb6693aa7", kind: Other, subject: "update_steps", status: Running, files: [], result: [], helper: None, tool: Some("update_steps"), brief: None, about: None, mcp: None }))
+Event(Step(Step { id: "e2eab166-1868-4d45-be1a-a7afb6693aa7", kind: Other, subject: "update_steps", status: Done, files: [], result: [], helper: None, tool: Some("update_steps"), brief: None, about: None, mcp: None }))
+Live(Text { message: #1, append: "Done." })
+Event(AgentMessage { id: #1, content: [Text { text: "Done." }] })
+Event(ContextUsed(ContextUsed { tokens: 110, window: Some(1048576), model: None }))
+Event(Responded(Response { began_ms: 1798677000192, ended_ms: 1798677000199, first_chunk_ms: None, model: None, usage: None, helper: None, cut_off: false }))
+Event(TurnFinished { end: Finished, usage: UsageTotals { all: Usage { input: 60, output: 39, cache_read: 120, cache_write: 0, cost_micros: None }, by_model: {} }, nothing_for_you: false, goes_on: false })
+
+session/prompt h-1: Ok(())

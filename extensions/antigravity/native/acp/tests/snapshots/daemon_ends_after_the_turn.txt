@@ -1,0 +1,18 @@
+Event(TurnStarted)
+Event(ContextUsed(ContextUsed { tokens: 0, window: Some(1048576), model: None }))
+Event(ContextUsed(ContextUsed { tokens: 110, window: Some(1048576), model: None }))
+Heard { handover: "h-1", is_saved: true }
+Event(Step(Step { id: "3e76813e-a593-4de5-aa58-6666d87dd66e", kind: Run, subject: "sleep 2; echo stopped", status: Running, files: [], result: [], helper: None, tool: Some("run_command"), brief: None, about: None, mcp: None }))
+Live(Text { message: #1, append: "It is up." })
+Event(AgentMessage { id: #1, content: [Text { text: "It is up." }] })
+Event(Responded(Response { began_ms: 1798677000153, ended_ms: 1798677000194, first_chunk_ms: None, model: None, usage: None, helper: None, cut_off: false }))
+Event(ContextUsed(ContextUsed { tokens: 110, window: Some(1048576), model: None }))
+Event(Step(Step { id: "3e76813e-a593-4de5-aa58-6666d87dd66e", kind: Run, subject: "sleep 2; echo stopped", status: Failed, files: [], result: [], helper: None, tool: Some("run_command"), brief: None, about: None, mcp: None }))
+Event(TurnFinished { end: Finished, usage: UsageTotals { all: Usage { input: 40, output: 26, cache_read: 80, cache_write: 0, cost_micros: None }, by_model: {} }, nothing_for_you: false, goes_on: false })
+Event(TurnStarted)
+Event(Step(Step { id: "3e76813e-a593-4de5-aa58-6666d87dd66e", kind: Run, subject: "sleep 2; echo stopped", status: Done, files: [], result: [Text { text: "Duration: 2s\nCommand exited with code 0.\n\nCommand output:\nstopped\r\n" }], helper: None, tool: Some("run_command"), brief: None, about: None, mcp: None }))
+Event(Step(Step { id: "ded7ff3d-31af-47fb-ab7e-de36dc12b2ee", kind: Run, subject: "echo looked", status: Running, files: [], result: [], helper: None, tool: Some("run_command"), brief: None, about: None, mcp: None }))
+Event(Step(Step { id: "ded7ff3d-31af-47fb-ab7e-de36dc12b2ee", kind: Run, subject: "echo looked", status: Done, files: [], result: [Text { text: "Command exited with code 0.\n\nCommand output:\nlooked\r\n" }], helper: None, tool: Some("run_command"), brief: None, about: None, mcp: None }))
+Live(Text { message: #2, append: "It went down." })
+
+session/prompt h-1: Ok(())

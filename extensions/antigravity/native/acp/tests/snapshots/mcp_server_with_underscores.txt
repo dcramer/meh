@@ -1,0 +1,13 @@
+Event(TurnStarted)
+Event(ContextUsed(ContextUsed { tokens: 0, window: Some(1048576), model: None }))
+Event(ContextUsed(ContextUsed { tokens: 110, window: Some(1048576), model: None }))
+Heard { handover: "h-1", is_saved: true }
+Event(Step(Step { id: "5e47ce15-9f2f-4d0a-992d-acfd23242db5", kind: Other, subject: "my__linear.find", status: Running, files: [], result: [], helper: None, tool: Some("call_mcp_tool"), brief: None, about: None, mcp: Some(StepMcp { source: Server { name: "my__linear" }, tool: "find", input: Some(Object {"query": String("login")}) }) }))
+Event(Step(Step { id: "5e47ce15-9f2f-4d0a-992d-acfd23242db5", kind: Other, subject: "my__linear.find", status: Done, files: [], result: [Text { text: "One issue" }], helper: None, tool: Some("call_mcp_tool"), brief: None, about: None, mcp: Some(StepMcp { source: Server { name: "my__linear" }, tool: "find", input: Some(Object {"query": String("login")}) }) }))
+Live(Text { message: #1, append: "Done." })
+Event(AgentMessage { id: #1, content: [Text { text: "Done." }] })
+Event(Responded(Response { began_ms: 1798677000163, ended_ms: 1798677000181, first_chunk_ms: None, model: None, usage: None, helper: None, cut_off: false }))
+Event(ContextUsed(ContextUsed { tokens: 110, window: Some(1048576), model: None }))
+Event(TurnFinished { end: Finished, usage: UsageTotals { all: Usage { input: 40, output: 26, cache_read: 80, cache_write: 0, cost_micros: None }, by_model: {} }, nothing_for_you: false, goes_on: false })
+
+session/prompt h-1: Ok(())

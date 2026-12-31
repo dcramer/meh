@@ -1,0 +1,18 @@
+Event(TurnStarted)
+Event(ContextUsed(ContextUsed { tokens: 0, window: Some(1048576), model: None }))
+Event(ContextUsed(ContextUsed { tokens: 110, window: Some(1048576), model: None }))
+Heard { handover: "h-1", is_saved: true }
+Event(Step(Step { id: "449f0313-bf77-4f02-8db9-9eb3073a1bf3", kind: Other, subject: "invoke_subagent", status: Running, files: [], result: [], helper: None, tool: Some("invoke_subagent"), brief: None, about: None, mcp: None }))
+Event(Step(Step { id: "449f0313-bf77-4f02-8db9-9eb3073a1bf3", kind: Other, subject: "invoke_subagent", status: Done, files: [], result: [], helper: None, tool: Some("invoke_subagent"), brief: None, about: None, mcp: None }))
+Live(Text { message: #1, append: "I wait for it." })
+Event(AgentMessage { id: #1, content: [Text { text: "I wait for it." }] })
+Event(Responded(Response { began_ms: 1798677000151, ended_ms: 1798677000172, first_chunk_ms: None, model: None, usage: None, helper: None, cut_off: false }))
+Event(ContextUsed(ContextUsed { tokens: 110, window: Some(1048576), model: None }))
+Live(Text { message: #2, append: "It is done." })
+Event(AgentMessage { id: #2, content: [Text { text: "It is done." }] })
+Event(ContextUsed(ContextUsed { tokens: 110, window: Some(1048576), model: None }))
+Event(Responded(Response { began_ms: 1798677000179, ended_ms: 1798677000369, first_chunk_ms: None, model: None, usage: None, helper: None, cut_off: false }))
+Event(TurnFinished { end: Finished, usage: UsageTotals { all: Usage { input: 60, output: 39, cache_read: 120, cache_write: 0, cost_micros: None }, by_model: {} }, nothing_for_you: false, goes_on: false })
+Title("Fix the login")
+
+session/prompt h-1: Ok(())

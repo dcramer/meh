@@ -1,0 +1,11 @@
+{"at_ms":129,"meh":{"id":3,"method":"session/new","params":{"cwd":"/work","mcpServers":[]}}}
+{"at_ms":134,"agy":{"result":{"sessionId":"24d08596-042c-4115-9c27-d1e521d730ab","modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default","description":"Ask before edits and commands, per your permission settings."},{"id":"accept-edits","name":"Accept edits","description":"Approve file edits in the workspace without asking."},{"id":"plan","name":"Plan","description":"Plan carefully before executing a task."}]},"configOptions":[]},"id":3}}
+{"at_ms":135,"meh":{"id":4,"method":"session/prompt","params":{"sessionId":"24d08596-042c-4115-9c27-d1e521d730ab","prompt":[{"type":"text","text":"Go"}]}},"handover":"h-1"}
+{"at_ms":147,"agy":{"method":"session/update","params":{"sessionId":"24d08596-042c-4115-9c27-d1e521d730ab","update":{"sessionUpdate":"usage_update","used":0,"size":1048576}}}}
+{"at_ms":154,"model_has":"h-1"}
+{"at_ms":154,"agy":{"method":"session/update","params":{"sessionId":"24d08596-042c-4115-9c27-d1e521d730ab","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Line 0. "},"messageId":"step-1"}}}}
+{"at_ms":215,"agy":{"method":"session/update","params":{"sessionId":"24d08596-042c-4115-9c27-d1e521d730ab","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Line 1. "},"messageId":"step-1"}}}}
+{"at_ms":277,"agy":{"method":"session/update","params":{"sessionId":"24d08596-042c-4115-9c27-d1e521d730ab","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Line 2. "},"messageId":"step-1"}}}}
+{"at_ms":337,"agy":{"method":"session/update","params":{"sessionId":"24d08596-042c-4115-9c27-d1e521d730ab","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Line 3. "},"messageId":"step-1"}}}}
+{"at_ms":397,"agy":{"method":"session/update","params":{"sessionId":"24d08596-042c-4115-9c27-d1e521d730ab","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Line 4. "},"messageId":"step-1"}}}}
+{"at_ms":459,"agy_ended":true}

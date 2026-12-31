@@ -1,0 +1,22 @@
+Event(TurnStarted)
+Event(ContextUsed(ContextUsed { tokens: 0, window: Some(1048576), model: None }))
+Heard { handover: "h-1", is_saved: true }
+Live(Thinking { summary: Some("Reading the question") })
+Live(Thinking { summary: Some("I should look at both sides first.") })
+Live(Text { message: #1, append: "Both " })
+Live(Text { message: #1, append: "are " })
+Live(Text { message: #1, append: "fine." })
+Event(AgentMessage { id: #1, content: [Text { text: "Both are fine." }] })
+Event(ContextUsed(ContextUsed { tokens: 110, window: Some(1048576), model: None }))
+Event(Responded(Response { began_ms: 1798677000191, ended_ms: 1798677000210, first_chunk_ms: None, model: None, usage: None, helper: None, cut_off: false }))
+Event(TurnFinished { end: Finished, usage: UsageTotals { all: Usage { input: 20, output: 13, cache_read: 40, cache_write: 0, cost_micros: None }, by_model: {} }, nothing_for_you: false, goes_on: false })
+Event(TurnStarted)
+Heard { handover: "h-2", is_saved: true }
+Live(Text { message: #2, append: "And again." })
+Event(AgentMessage { id: #2, content: [Text { text: "And again." }] })
+Event(ContextUsed(ContextUsed { tokens: 110, window: Some(1048576), model: None }))
+Event(Responded(Response { began_ms: 1798677000218, ended_ms: 1798677000238, first_chunk_ms: None, model: None, usage: None, helper: None, cut_off: false }))
+Event(TurnFinished { end: Finished, usage: UsageTotals { all: Usage { input: 20, output: 13, cache_read: 40, cache_write: 0, cost_micros: None }, by_model: {} }, nothing_for_you: false, goes_on: false })
+
+session/prompt h-1: Ok(())
+session/prompt h-2: Ok(())

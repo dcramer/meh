@@ -1,0 +1,29 @@
+[package]
+name = "meh-acp-bridge"
+description = "Runs an ACP v1 agent through the ACP v2 client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+agent-client-protocol-schema.workspace = true
+jiff.workspace = true
+meh-acp.workspace = true
+meh-acp-client.workspace = true
+meh-acp-extensions.workspace = true
+meh-harness.workspace = true
+meh-proto.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+meh-harness = { workspace = true, features = ["test"] }
+meh-link.workspace = true
+meh-testing.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

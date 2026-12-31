@@ -1,0 +1,10 @@
+{"at_ms":147,"meh":{"id":3,"method":"session/new","params":{"cwd":"/work","mcpServers":[]}}}
+{"at_ms":152,"agy":{"result":{"sessionId":"cb73c4d8-994d-4871-aaf7-e7351bdeb479","modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default","description":"Ask before edits and commands, per your permission settings."},{"id":"accept-edits","name":"Accept edits","description":"Approve file edits in the workspace without asking."},{"id":"plan","name":"Plan","description":"Plan carefully before executing a task."}]},"configOptions":[]},"id":3}}
+{"at_ms":152,"meh":{"id":4,"method":"session/prompt","params":{"sessionId":"cb73c4d8-994d-4871-aaf7-e7351bdeb479","prompt":[{"type":"text","text":"Go"}]}},"handover":"h-1"}
+{"at_ms":226,"agy":{"method":"session/update","params":{"sessionId":"cb73c4d8-994d-4871-aaf7-e7351bdeb479","update":{"sessionUpdate":"usage_update","used":0,"size":1048576}}}}
+{"at_ms":226,"model_has":"h-1"}
+{"at_ms":228,"agy":{"method":"session/update","params":{"sessionId":"cb73c4d8-994d-4871-aaf7-e7351bdeb479","update":{"sessionUpdate":"usage_update","used":110,"size":1048576,"_meta":{"antigravity":{"turnUsage":{"inputTokens":60,"outputTokens":10,"cachedReadTokens":40,"cachedWriteTokens":0,"thoughtTokens":3,"totalTokens":110}}}}}}}
+{"at_ms":229,"agy":{"method":"session/update","params":{"sessionId":"cb73c4d8-994d-4871-aaf7-e7351bdeb479","update":{"sessionUpdate":"tool_call","toolCallId":"61e8af83-b9ee-421f-9887-1d92fddfce46","name":"run_command","args":{"CommandLine":"sleep 5","WaitMsBeforeAsync":10000,"toolSummary":"Runs it"},"status":"in_progress","kind":"execute","title":"sleep 5","rawInput":{"CommandLine":"sleep 5","WaitMsBeforeAsync":10000,"toolSummary":"Runs it"}}}}}
+{"at_ms":428,"meh":{"id":5,"method":"session/prompt","params":{"sessionId":"cb73c4d8-994d-4871-aaf7-e7351bdeb479","prompt":[{"type":"text","text":"Please also test it"}]}},"handover":"h-2","steers":true}
+{"at_ms":433,"agy":{"result":{"stopReason":"end_turn","usage":{"inputTokens":60,"outputTokens":10,"cachedReadTokens":40,"cachedWriteTokens":0,"thoughtTokens":3,"totalTokens":110}},"id":4}}
+{"at_ms":821,"agy_ended":true}

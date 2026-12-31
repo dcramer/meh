@@ -5985,6 +5985,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "meh-acp-bridge"
+version = "0.0.0"
+dependencies = [
+ "agent-client-protocol-schema",
+ "jiff 1.1.1",
+ "meh-acp",
+ "meh-acp-client",
+ "meh-acp-extensions",
+ "meh-harness",
+ "meh-link",
+ "meh-proto",
+ "meh-testing",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "meh-acp-client"
 version = "0.0.0"
 dependencies = [
@@ -6025,6 +6044,24 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "meh-antigravity-acp"
+version = "0.0.0"
+dependencies = [
+ "agent-client-protocol-schema",
+ "meh-acp",
+ "meh-acp-bridge",
+ "meh-acp-client",
+ "meh-antigravity",
+ "meh-harness",
+ "meh-link",
+ "meh-proto",
+ "meh-testing",
+ "rand 0.10.5",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -6297,6 +6334,7 @@ dependencies = [
  "image",
  "libc",
  "meh-antigravity",
+ "meh-antigravity-acp",
  "meh-cards",
  "meh-claude",
  "meh-claude-acp",

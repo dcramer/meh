@@ -1,0 +1,11 @@
+Event(TurnStarted)
+Event(ContextUsed(ContextUsed { tokens: 0, window: Some(1048576), model: None }))
+Event(ContextUsed(ContextUsed { tokens: 110, window: Some(1048576), model: None }))
+Heard { handover: "h-1", is_saved: true }
+Event(Step(Step { id: "8d906d69-bd4a-4ed8-9a74-4002633ebe88", kind: Run, subject: "sleep 20", status: Running, files: [], result: [], helper: None, tool: Some("run_command"), brief: None, about: None, mcp: None }))
+Event(Step(Step { id: "8d906d69-bd4a-4ed8-9a74-4002633ebe88", kind: Run, subject: "sleep 20", status: Failed, files: [], result: [Text { text: "Command was terminated by signal or canceled.\n\nNo output from the command." }], helper: None, tool: Some("run_command"), brief: None, about: None, mcp: None }))
+Event(Responded(Response { began_ms: 1798677000126, ended_ms: 1798677000150, first_chunk_ms: None, model: None, usage: None, helper: None, cut_off: false }))
+Event(TurnFinished { end: Interrupted, usage: UsageTotals { all: Usage { input: 20, output: 13, cache_read: 40, cache_write: 0, cost_micros: None }, by_model: {} }, nothing_for_you: false, goes_on: false })
+
+session/prompt h-1: Ok(())
+session/cancel : Ok(())

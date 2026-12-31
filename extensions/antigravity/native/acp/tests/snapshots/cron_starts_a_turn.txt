@@ -1,0 +1,18 @@
+Event(TurnStarted)
+Event(ContextUsed(ContextUsed { tokens: 0, window: Some(1048576), model: None }))
+Event(ContextUsed(ContextUsed { tokens: 110, window: Some(1048576), model: None }))
+Heard { handover: "h-1", is_saved: true }
+Event(Step(Step { id: "df3527e9-3783-42d5-9de4-801ba47e1fab", kind: Other, subject: "schedule", status: Running, files: [], result: [], helper: None, tool: Some("schedule"), brief: None, about: None, mcp: None }))
+Live(Text { message: #1, append: "It is set." })
+Event(AgentMessage { id: #1, content: [Text { text: "It is set." }] })
+Event(Responded(Response { began_ms: 1798677000138, ended_ms: 1798677000165, first_chunk_ms: None, model: None, usage: None, helper: None, cut_off: false }))
+Event(ContextUsed(ContextUsed { tokens: 110, window: Some(1048576), model: None }))
+Event(Step(Step { id: "df3527e9-3783-42d5-9de4-801ba47e1fab", kind: Other, subject: "schedule", status: Failed, files: [], result: [], helper: None, tool: Some("schedule"), brief: None, about: None, mcp: None }))
+Event(TurnFinished { end: Finished, usage: UsageTotals { all: Usage { input: 40, output: 26, cache_read: 80, cache_write: 0, cost_micros: None }, by_model: {} }, nothing_for_you: false, goes_on: false })
+Event(TurnStarted)
+Event(Step(Step { id: "df3527e9-3783-42d5-9de4-801ba47e1fab", kind: Other, subject: "schedule", status: Done, files: [], result: [], helper: None, tool: Some("schedule"), brief: None, about: None, mcp: None }))
+Event(Step(Step { id: "816f684e-0184-41ae-8d0a-5a931263b109", kind: Run, subject: "sleep 1; echo looked", status: Running, files: [], result: [], helper: None, tool: Some("run_command"), brief: None, about: None, mcp: None }))
+Event(Step(Step { id: "816f684e-0184-41ae-8d0a-5a931263b109", kind: Run, subject: "sleep 1; echo looked", status: Done, files: [], result: [Text { text: "Command exited with code 0.\n\nCommand output:\nlooked\r\n" }], helper: None, tool: Some("run_command"), brief: None, about: None, mcp: None }))
+Live(Text { message: #2, append: "I looked again." })
+
+session/prompt h-1: Ok(())

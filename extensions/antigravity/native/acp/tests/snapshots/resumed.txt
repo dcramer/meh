@@ -1,0 +1,18 @@
+Event(TurnStarted)
+Event(ContextUsed(ContextUsed { tokens: 0, window: Some(1048576), model: None }))
+Heard { handover: "h-1", is_saved: true }
+Live(Text { message: #1, append: "First." })
+Event(AgentMessage { id: #1, content: [Text { text: "First." }] })
+Event(ContextUsed(ContextUsed { tokens: 110, window: Some(1048576), model: None }))
+Event(Responded(Response { began_ms: 1798677000123, ended_ms: 1798677000153, first_chunk_ms: None, model: None, usage: None, helper: None, cut_off: false }))
+Event(TurnFinished { end: Finished, usage: UsageTotals { all: Usage { input: 20, output: 13, cache_read: 40, cache_write: 0, cost_micros: None }, by_model: {} }, nothing_for_you: false, goes_on: false })
+Event(TurnStarted)
+Heard { handover: "h-2", is_saved: true }
+Live(Text { message: #2, append: "Second." })
+Event(AgentMessage { id: #2, content: [Text { text: "Second." }] })
+Event(ContextUsed(ContextUsed { tokens: 110, window: Some(1048576), model: None }))
+Event(Responded(Response { began_ms: 1798677001371, ended_ms: 1798677001390, first_chunk_ms: None, model: None, usage: None, helper: None, cut_off: false }))
+Event(TurnFinished { end: Finished, usage: UsageTotals { all: Usage { input: 20, output: 13, cache_read: 40, cache_write: 0, cost_micros: None }, by_model: {} }, nothing_for_you: false, goes_on: false })
+
+session/prompt h-1: Ok(())
+session/prompt h-2: Ok(())

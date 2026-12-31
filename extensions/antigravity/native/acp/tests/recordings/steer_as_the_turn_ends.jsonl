@@ -1,0 +1,13 @@
+{"at_ms":120,"meh":{"id":3,"method":"session/new","params":{"cwd":"/work","mcpServers":[]}}}
+{"at_ms":126,"agy":{"result":{"sessionId":"c3bd1088-b2ab-4ca7-a474-9d5539bc582b","modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default","description":"Ask before edits and commands, per your permission settings."},{"id":"accept-edits","name":"Accept edits","description":"Approve file edits in the workspace without asking."},{"id":"plan","name":"Plan","description":"Plan carefully before executing a task."}]},"configOptions":[]},"id":3}}
+{"at_ms":126,"meh":{"id":4,"method":"session/prompt","params":{"sessionId":"c3bd1088-b2ab-4ca7-a474-9d5539bc582b","prompt":[{"type":"text","text":"Go"}]}},"handover":"h-1"}
+{"at_ms":141,"agy":{"method":"session/update","params":{"sessionId":"c3bd1088-b2ab-4ca7-a474-9d5539bc582b","update":{"sessionUpdate":"usage_update","used":0,"size":1048576}}}}
+{"at_ms":149,"model_has":"h-1"}
+{"at_ms":149,"agy":{"method":"session/update","params":{"sessionId":"c3bd1088-b2ab-4ca7-a474-9d5539bc582b","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Almost there."},"messageId":"step-1"}}}}
+{"at_ms":149,"meh":{"id":5,"method":"session/prompt","params":{"sessionId":"c3bd1088-b2ab-4ca7-a474-9d5539bc582b","prompt":[{"type":"text","text":"Please also test it"}]}},"handover":"h-2","steers":true}
+{"at_ms":150,"agy":{"method":"session/update","params":{"sessionId":"c3bd1088-b2ab-4ca7-a474-9d5539bc582b","update":{"sessionUpdate":"usage_update","used":110,"size":1048576,"_meta":{"antigravity":{"turnUsage":{"inputTokens":60,"outputTokens":10,"cachedReadTokens":40,"cachedWriteTokens":0,"thoughtTokens":3,"totalTokens":110}}}}}}}
+{"at_ms":153,"agy":{"result":{"stopReason":"end_turn","usage":{"inputTokens":60,"outputTokens":10,"cachedReadTokens":40,"cachedWriteTokens":0,"thoughtTokens":3,"totalTokens":110}},"id":4}}
+{"at_ms":170,"model_has":"h-2"}
+{"at_ms":171,"agy":{"method":"session/update","params":{"sessionId":"c3bd1088-b2ab-4ca7-a474-9d5539bc582b","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"One more thing, done."},"messageId":"step-3"}}}}
+{"at_ms":171,"agy":{"method":"session/update","params":{"sessionId":"c3bd1088-b2ab-4ca7-a474-9d5539bc582b","update":{"sessionUpdate":"usage_update","used":110,"size":1048576,"_meta":{"antigravity":{"turnUsage":{"inputTokens":60,"outputTokens":10,"cachedReadTokens":40,"cachedWriteTokens":0,"thoughtTokens":3,"totalTokens":110}}}}}}}
+{"at_ms":174,"agy":{"result":{"stopReason":"end_turn","usage":{"inputTokens":60,"outputTokens":10,"cachedReadTokens":40,"cachedWriteTokens":0,"thoughtTokens":3,"totalTokens":110}},"id":5}}

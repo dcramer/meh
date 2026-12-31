@@ -1,0 +1,11 @@
+Event(TurnStarted)
+Event(ContextUsed(ContextUsed { tokens: 0, window: Some(1048576), model: None }))
+Event(ContextUsed(ContextUsed { tokens: 110, window: Some(1048576), model: None }))
+Heard { handover: "h-1", is_saved: true }
+FormQuestion(Asked { id: #1, question: "Which port?", choices: ["7433", "8080"], pick: None, blocks: true, offer: None })
+Event(Step(Step { id: "81aa76e7-b04c-4c9b-83d7-a9e4cfcafbaa", kind: Other, subject: "ask_question", status: Failed, files: [], result: [], helper: None, tool: Some("ask_question"), brief: None, about: None, mcp: None }))
+Event(Responded(Response { began_ms: 1798677000193, ended_ms: 1798677000212, first_chunk_ms: None, model: None, usage: None, helper: None, cut_off: false }))
+Event(TurnFinished { end: Interrupted, usage: UsageTotals { all: Usage { input: 20, output: 13, cache_read: 40, cache_write: 0, cost_micros: None }, by_model: {} }, nothing_for_you: false, goes_on: false })
+
+session/prompt h-1: Ok(())
+session/cancel : Ok(())

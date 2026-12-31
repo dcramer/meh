@@ -1,0 +1,9 @@
+Event(TurnStarted)
+Event(ContextUsed(ContextUsed { tokens: 0, window: Some(1048576), model: None }))
+Heard { handover: "h-1", is_saved: true }
+Live(Text { message: #1, append: "⚠ agent executor error: generating and executing: Error 400, Message: The model does not exist, Status: INVALID_ARGUMENT, Details: []\n" })
+Event(AgentMessage { id: #1, content: [Text { text: "⚠ agent executor error: generating and executing: Error 400, Message: The model does not exist, Status: INVALID_ARGUMENT, Details: []" }] })
+Event(Responded(Response { began_ms: 1798677000151, ended_ms: 1798677000181, first_chunk_ms: None, model: None, usage: None, helper: None, cut_off: false }))
+Event(TurnFinished { end: Finished, usage: UsageTotals { all: Usage { input: 0, output: 0, cache_read: 0, cache_write: 0, cost_micros: None }, by_model: {} }, nothing_for_you: false, goes_on: false })
+
+session/prompt h-1: Ok(())

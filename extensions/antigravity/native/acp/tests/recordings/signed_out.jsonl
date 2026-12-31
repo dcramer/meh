@@ -1,0 +1,2 @@
+{"at_ms":112,"meh":{"id":2,"method":"session/new","params":{"cwd":"/work","mcpServers":[]}}}
+{"at_ms":178,"agy":{"error":{"code":-32000,"message":"Authentication required"},"id":2}}

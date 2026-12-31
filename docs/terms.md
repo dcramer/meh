@@ -100,8 +100,9 @@ mise x -- scripts/agents-for-tests.sh
 mise x -- cargo nextest run --locked --workspace --run-ignored only -E 'package(mehd) & binary(all) & test(/^harness::/) - test(/real::/)'
 ```
 
-Nothing runs the real Antigravity: `tests/data/antigravity.mjs` stands in for it. `harness::real::` uses the user's accounts
-and costs money. Don't add more of those.
+No test runs the real Antigravity: `tests/data/antigravity.mjs` stands in for it, or a recording that
+`extensions/antigravity/native/acp/tests/record.mjs` made with a pretend model and no account. `harness::real::` uses the user's
+accounts and costs money. Don't add more of those.
 
 ## What the terms say
 

@@ -1,0 +1,7 @@
+{"at_ms":146,"meh":{"id":3,"method":"session/new","params":{"cwd":"/work","mcpServers":[]}}}
+{"at_ms":151,"agy":{"result":{"sessionId":"851d8910-9aef-4b64-8e83-56ea502acfae","modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default","description":"Ask before edits and commands, per your permission settings."},{"id":"accept-edits","name":"Accept edits","description":"Approve file edits in the workspace without asking."},{"id":"plan","name":"Plan","description":"Plan carefully before executing a task."}]},"configOptions":[]},"id":3}}
+{"at_ms":151,"meh":{"id":4,"method":"session/prompt","params":{"sessionId":"851d8910-9aef-4b64-8e83-56ea502acfae","prompt":[{"type":"text","text":"Go"}]}},"handover":"h-1"}
+{"at_ms":173,"agy":{"method":"session/update","params":{"sessionId":"851d8910-9aef-4b64-8e83-56ea502acfae","update":{"sessionUpdate":"usage_update","used":0,"size":1048576}}}}
+{"at_ms":180,"model_has":"h-1"}
+{"at_ms":181,"agy":{"method":"session/update","params":{"sessionId":"851d8910-9aef-4b64-8e83-56ea502acfae","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n⚠ agent executor error: generating and executing: Error 400, Message: The model does not exist, Status: INVALID_ARGUMENT, Details: []\n"},"messageId":"step-1"}}}}
+{"at_ms":181,"agy":{"result":{"stopReason":"end_turn"},"id":4}}

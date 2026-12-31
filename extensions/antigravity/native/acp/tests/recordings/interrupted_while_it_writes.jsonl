@@ -1,0 +1,17 @@
+{"at_ms":119,"meh":{"id":3,"method":"session/new","params":{"cwd":"/work","mcpServers":[]}}}
+{"at_ms":124,"agy":{"result":{"sessionId":"c7716ea2-3ff6-4a28-a3db-bef17705fde8","modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default","description":"Ask before edits and commands, per your permission settings."},{"id":"accept-edits","name":"Accept edits","description":"Approve file edits in the workspace without asking."},{"id":"plan","name":"Plan","description":"Plan carefully before executing a task."}]},"configOptions":[]},"id":3}}
+{"at_ms":124,"meh":{"id":4,"method":"session/prompt","params":{"sessionId":"c7716ea2-3ff6-4a28-a3db-bef17705fde8","prompt":[{"type":"text","text":"Go"}]}},"handover":"h-1"}
+{"at_ms":138,"agy":{"method":"session/update","params":{"sessionId":"c7716ea2-3ff6-4a28-a3db-bef17705fde8","update":{"sessionUpdate":"usage_update","used":0,"size":1048576}}}}
+{"at_ms":145,"model_has":"h-1"}
+{"at_ms":145,"agy":{"method":"session/update","params":{"sessionId":"c7716ea2-3ff6-4a28-a3db-bef17705fde8","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Line 0. "},"messageId":"step-1"}}}}
+{"at_ms":207,"agy":{"method":"session/update","params":{"sessionId":"c7716ea2-3ff6-4a28-a3db-bef17705fde8","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Line 1. "},"messageId":"step-1"}}}}
+{"at_ms":269,"agy":{"method":"session/update","params":{"sessionId":"c7716ea2-3ff6-4a28-a3db-bef17705fde8","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Line 2. "},"messageId":"step-1"}}}}
+{"at_ms":332,"agy":{"method":"session/update","params":{"sessionId":"c7716ea2-3ff6-4a28-a3db-bef17705fde8","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Line 3. "},"messageId":"step-1"}}}}
+{"at_ms":393,"agy":{"method":"session/update","params":{"sessionId":"c7716ea2-3ff6-4a28-a3db-bef17705fde8","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Line 4. "},"messageId":"step-1"}}}}
+{"at_ms":445,"meh":{"method":"session/cancel","params":{"sessionId":"c7716ea2-3ff6-4a28-a3db-bef17705fde8"}}}
+{"at_ms":448,"agy":{"result":{"stopReason":"cancelled"},"id":4}}
+{"at_ms":448,"meh":{"id":5,"method":"session/prompt","params":{"sessionId":"c7716ea2-3ff6-4a28-a3db-bef17705fde8","prompt":[{"type":"text","text":"Go on"}]}},"handover":"h-2"}
+{"at_ms":465,"model_has":"h-2"}
+{"at_ms":465,"agy":{"method":"session/update","params":{"sessionId":"c7716ea2-3ff6-4a28-a3db-bef17705fde8","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Done."},"messageId":"step-3"}}}}
+{"at_ms":466,"agy":{"method":"session/update","params":{"sessionId":"c7716ea2-3ff6-4a28-a3db-bef17705fde8","update":{"sessionUpdate":"usage_update","used":110,"size":1048576,"_meta":{"antigravity":{"turnUsage":{"inputTokens":60,"outputTokens":10,"cachedReadTokens":40,"cachedWriteTokens":0,"thoughtTokens":3,"totalTokens":110}}}}}}}
+{"at_ms":467,"agy":{"result":{"stopReason":"end_turn","usage":{"inputTokens":60,"outputTokens":10,"cachedReadTokens":40,"cachedWriteTokens":0,"thoughtTokens":3,"totalTokens":110}},"id":5}}

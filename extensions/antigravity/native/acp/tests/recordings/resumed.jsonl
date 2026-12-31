@@ -1,0 +1,16 @@
+{"at_ms":117,"meh":{"id":3,"method":"session/new","params":{"cwd":"/work","mcpServers":[]}}}
+{"at_ms":123,"agy":{"result":{"sessionId":"57e3604e-095c-4ce1-b13b-b9c0fc43140a","modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default","description":"Ask before edits and commands, per your permission settings."},{"id":"accept-edits","name":"Accept edits","description":"Approve file edits in the workspace without asking."},{"id":"plan","name":"Plan","description":"Plan carefully before executing a task."}]},"configOptions":[]},"id":3}}
+{"at_ms":123,"meh":{"id":4,"method":"session/prompt","params":{"sessionId":"57e3604e-095c-4ce1-b13b-b9c0fc43140a","prompt":[{"type":"text","text":"Go"}]}},"handover":"h-1"}
+{"at_ms":141,"agy":{"method":"session/update","params":{"sessionId":"57e3604e-095c-4ce1-b13b-b9c0fc43140a","update":{"sessionUpdate":"usage_update","used":0,"size":1048576}}}}
+{"at_ms":152,"model_has":"h-1"}
+{"at_ms":152,"agy":{"method":"session/update","params":{"sessionId":"57e3604e-095c-4ce1-b13b-b9c0fc43140a","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"First."},"messageId":"step-1"}}}}
+{"at_ms":153,"agy":{"method":"session/update","params":{"sessionId":"57e3604e-095c-4ce1-b13b-b9c0fc43140a","update":{"sessionUpdate":"usage_update","used":110,"size":1048576,"_meta":{"antigravity":{"turnUsage":{"inputTokens":60,"outputTokens":10,"cachedReadTokens":40,"cachedWriteTokens":0,"thoughtTokens":3,"totalTokens":110}}}}}}}
+{"at_ms":154,"agy":{"result":{"stopReason":"end_turn","usage":{"inputTokens":60,"outputTokens":10,"cachedReadTokens":40,"cachedWriteTokens":0,"thoughtTokens":3,"totalTokens":110}},"id":4}}
+{"at_ms":471,"agy_ended":true}
+{"at_ms":1366,"meh":{"id":7,"method":"session/resume","params":{"sessionId":"57e3604e-095c-4ce1-b13b-b9c0fc43140a","cwd":"/work","mcpServers":[]}}}
+{"at_ms":1371,"agy":{"result":{"sessionId":"57e3604e-095c-4ce1-b13b-b9c0fc43140a","modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default","description":"Ask before edits and commands, per your permission settings."},{"id":"accept-edits","name":"Accept edits","description":"Approve file edits in the workspace without asking."},{"id":"plan","name":"Plan","description":"Plan carefully before executing a task."}]},"configOptions":[]},"id":7}}
+{"at_ms":1371,"meh":{"id":8,"method":"session/prompt","params":{"sessionId":"57e3604e-095c-4ce1-b13b-b9c0fc43140a","prompt":[{"type":"text","text":"Go on"}]}},"handover":"h-2"}
+{"at_ms":1389,"model_has":"h-2"}
+{"at_ms":1390,"agy":{"method":"session/update","params":{"sessionId":"57e3604e-095c-4ce1-b13b-b9c0fc43140a","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Second."},"messageId":"step-4"}}}}
+{"at_ms":1390,"agy":{"method":"session/update","params":{"sessionId":"57e3604e-095c-4ce1-b13b-b9c0fc43140a","update":{"sessionUpdate":"usage_update","used":110,"size":1048576,"_meta":{"antigravity":{"turnUsage":{"inputTokens":60,"outputTokens":10,"cachedReadTokens":40,"cachedWriteTokens":0,"thoughtTokens":3,"totalTokens":110}}}}}}}
+{"at_ms":1392,"agy":{"result":{"stopReason":"end_turn","usage":{"inputTokens":60,"outputTokens":10,"cachedReadTokens":40,"cachedWriteTokens":0,"thoughtTokens":3,"totalTokens":110}},"id":8}}

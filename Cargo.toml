@@ -75,6 +75,7 @@ opt-level = 1
 
 [workspace.dependencies]
 meh-acp = { path = "crates/meh-acp" }
+meh-acp-bridge = { path = "crates/meh-acp-bridge" }
 meh-acp-client = { path = "crates/meh-acp-client" }
 meh-acp-extensions = { path = "crates/meh-acp-extensions" }
 meh-app-web = { path = "crates/meh-app-web" }
@@ -84,6 +85,7 @@ meh-automations = { path = "crates/meh-automations" }
 meh-bundle = { path = "crates/meh-bundle" }
 meh-cards = { path = "crates/meh-cards" }
 meh-antigravity = { path = "extensions/antigravity/native" }
+meh-antigravity-acp = { path = "extensions/antigravity/native/acp" }
 meh-claude = { path = "extensions/claude/native" }
 meh-claude-acp = { path = "extensions/claude/native/acp" }
 meh-codex = { path = "extensions/codex/native" }

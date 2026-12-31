@@ -1,0 +1,16 @@
+Event(TurnStarted)
+Event(ContextUsed(ContextUsed { tokens: 0, window: Some(1048576), model: None }))
+Heard { handover: "h-1", is_saved: true }
+Live(Text { message: #1, append: "Almost there." })
+Event(AgentMessage { id: #1, content: [Text { text: "Almost there." }] })
+Event(ContextUsed(ContextUsed { tokens: 110, window: Some(1048576), model: None }))
+Heard { handover: "h-2", is_saved: true }
+Event(Responded(Response { began_ms: 1798677000126, ended_ms: 1798677000150, first_chunk_ms: None, model: None, usage: None, helper: None, cut_off: false }))
+Live(Text { message: #2, append: "One more thing, done." })
+Event(AgentMessage { id: #2, content: [Text { text: "One more thing, done." }] })
+Event(ContextUsed(ContextUsed { tokens: 110, window: Some(1048576), model: None }))
+Event(Responded(Response { began_ms: 1798677000150, ended_ms: 1798677000171, first_chunk_ms: None, model: None, usage: None, helper: None, cut_off: false }))
+Event(TurnFinished { end: Finished, usage: UsageTotals { all: Usage { input: 40, output: 26, cache_read: 80, cache_write: 0, cost_micros: None }, by_model: {} }, nothing_for_you: false, goes_on: false })
+
+session/prompt h-1: Ok(())
+session/prompt h-2: Ok(())

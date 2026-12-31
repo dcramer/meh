@@ -1,0 +1,17 @@
+Event(TurnStarted)
+Event(ContextUsed(ContextUsed { tokens: 0, window: Some(1048576), model: None }))
+Event(ContextUsed(ContextUsed { tokens: 110, window: Some(1048576), model: None }))
+Heard { handover: "h-1", is_saved: true }
+FormQuestion(Asked { id: #1, question: "Which port?", choices: ["7433", "8080"], pick: None, blocks: true, offer: None })
+FormQuestion(Asked { id: #2, question: "Which parts? (pick one, or reply with comma-separated choices)", choices: ["Web", "Server"], pick: None, blocks: true, offer: None })
+Heard { handover: "#1", is_saved: true }
+Heard { handover: "#2", is_saved: true }
+Live(Text { message: #3, append: "Done." })
+Event(AgentMessage { id: #3, content: [Text { text: "Done." }] })
+Event(Responded(Response { began_ms: 1798677000142, ended_ms: 1798677000160, first_chunk_ms: None, model: None, usage: None, helper: None, cut_off: false }))
+Event(ContextUsed(ContextUsed { tokens: 110, window: Some(1048576), model: None }))
+Event(TurnFinished { end: Finished, usage: UsageTotals { all: Usage { input: 40, output: 26, cache_read: 80, cache_write: 0, cost_micros: None }, by_model: {} }, nothing_for_you: false, goes_on: false })
+
+session/prompt h-1: Ok(())
+answer Something else: Ok(())
+answer Web, Server: Ok(())

@@ -1,0 +1,21 @@
+Event(TurnStarted)
+Event(ContextUsed(ContextUsed { tokens: 0, window: Some(1048576), model: None }))
+Event(ContextUsed(ContextUsed { tokens: 110, window: Some(1048576), model: None }))
+Heard { handover: "h-1", is_saved: true }
+Event(Step(Step { id: "82611ae6-89fc-4223-b328-e48b5b9876cf", kind: Run, subject: "sleep 1; echo ran", status: Running, files: [], result: [], helper: None, tool: Some("run_command"), brief: None, about: None, mcp: None }))
+Event(Step(Step { id: "82611ae6-89fc-4223-b328-e48b5b9876cf", kind: Run, subject: "sleep 1; echo ran", status: Done, files: [], result: [Text { text: "Command exited with code 0.\n\nCommand output:\nran\r\n" }], helper: None, tool: Some("run_command"), brief: None, about: None, mcp: None }))
+Event(Responded(Response { began_ms: 1798677000189, ended_ms: 1798677000211, first_chunk_ms: None, model: None, usage: None, helper: None, cut_off: false }))
+Event(ContextUsed(ContextUsed { tokens: 110, window: Some(1048576), model: None }))
+Heard { handover: "h-2", is_saved: true }
+Heard { handover: "h-3", is_saved: true }
+Event(Step(Step { id: "093a48bb-3df7-47fa-9b7c-4b723c113ffc", kind: Run, subject: "sleep 0.6; echo again", status: Running, files: [], result: [], helper: None, tool: Some("run_command"), brief: None, about: None, mcp: None }))
+Event(Step(Step { id: "093a48bb-3df7-47fa-9b7c-4b723c113ffc", kind: Run, subject: "sleep 0.6; echo again", status: Done, files: [], result: [Text { text: "Command exited with code 0.\n\nCommand output:\nagain\r\n" }], helper: None, tool: Some("run_command"), brief: None, about: None, mcp: None }))
+Live(Text { message: #1, append: "Both are in." })
+Event(AgentMessage { id: #1, content: [Text { text: "Both are in." }] })
+Event(Responded(Response { began_ms: 1798677001270, ended_ms: 1798677001271, first_chunk_ms: None, model: None, usage: None, helper: None, cut_off: false }))
+Event(ContextUsed(ContextUsed { tokens: 110, window: Some(1048576), model: None }))
+Event(TurnFinished { end: Finished, usage: UsageTotals { all: Usage { input: 60, output: 39, cache_read: 120, cache_write: 0, cost_micros: None }, by_model: {} }, nothing_for_you: false, goes_on: false })
+
+session/prompt h-1: Ok(())
+session/prompt h-2: Ok(())
+session/prompt h-3: Ok(())

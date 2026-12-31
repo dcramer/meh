@@ -3,11 +3,16 @@ use meh_harness::Native;
 use meh_proto::profile::Harness;
 
 #[cfg(not(feature = "acp-v2"))]
-use {meh_claude::AGENT as CLAUDE, meh_codex::AGENT as CODEX};
+use {
+    meh_antigravity::AGENT as ANTIGRAVITY, meh_claude::AGENT as CLAUDE, meh_codex::AGENT as CODEX,
+};
 #[cfg(feature = "acp-v2")]
-use {meh_claude_acp::AGENT as CLAUDE, meh_codex_acp::AGENT as CODEX};
+use {
+    meh_antigravity_acp::AGENT as ANTIGRAVITY, meh_claude_acp::AGENT as CLAUDE,
+    meh_codex_acp::AGENT as CODEX,
+};
 
-pub const NATIVE_AGENTS: [Native; 3] = [CLAUDE, CODEX, meh_antigravity::AGENT];
+pub const NATIVE_AGENTS: [Native; 3] = [CLAUDE, CODEX, ANTIGRAVITY];
 
 pub fn native_agent(of: Harness) -> Option<&'static Native> {
     NATIVE_AGENTS.iter().find(|agent| agent.of == of)

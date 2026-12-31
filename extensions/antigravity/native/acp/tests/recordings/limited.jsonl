@@ -1,0 +1,7 @@
+{"at_ms":141,"meh":{"id":3,"method":"session/new","params":{"cwd":"/work","mcpServers":[]}}}
+{"at_ms":146,"agy":{"result":{"sessionId":"af3ccc37-b593-4432-af49-35b0528f44e7","modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default","description":"Ask before edits and commands, per your permission settings."},{"id":"accept-edits","name":"Accept edits","description":"Approve file edits in the workspace without asking."},{"id":"plan","name":"Plan","description":"Plan carefully before executing a task."}]},"configOptions":[]},"id":3}}
+{"at_ms":146,"meh":{"id":4,"method":"session/prompt","params":{"sessionId":"af3ccc37-b593-4432-af49-35b0528f44e7","prompt":[{"type":"text","text":"Go"}]}},"handover":"h-1"}
+{"at_ms":152,"agy":{"method":"session/update","params":{"sessionId":"af3ccc37-b593-4432-af49-35b0528f44e7","update":{"sessionUpdate":"usage_update","used":0,"size":1048576}}}}
+{"at_ms":161,"model_has":"h-1"}
+{"at_ms":162,"agy":{"method":"session/update","params":{"sessionId":"af3ccc37-b593-4432-af49-35b0528f44e7","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n⚠ agent executor error: generating and executing: Error 429, Message: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 47h1m5s., Status: RESOURCE_EXHAUSTED, Details: []\n"},"messageId":"step-1"}}}}
+{"at_ms":162,"agy":{"result":{"stopReason":"end_turn"},"id":4}}

@@ -1,0 +1,7 @@
+{"at_ms":152,"meh":{"id":3,"method":"session/new","params":{"cwd":"/work","mcpServers":[]}}}
+{"at_ms":157,"agy":{"result":{"sessionId":"0afeeb48-78ef-4782-bec7-e99386e2e60a","modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default","description":"Ask before edits and commands, per your permission settings."},{"id":"accept-edits","name":"Accept edits","description":"Approve file edits in the workspace without asking."},{"id":"plan","name":"Plan","description":"Plan carefully before executing a task."}]},"configOptions":[]},"id":3}}
+{"at_ms":157,"meh":{"id":4,"method":"session/prompt","params":{"sessionId":"0afeeb48-78ef-4782-bec7-e99386e2e60a","prompt":[{"type":"text","text":"Go"}]}},"handover":"h-1"}
+{"at_ms":167,"agy":{"method":"session/update","params":{"sessionId":"0afeeb48-78ef-4782-bec7-e99386e2e60a","update":{"sessionUpdate":"usage_update","used":0,"size":1048576}}}}
+{"at_ms":174,"model_has":"h-1"}
+{"at_ms":175,"agy":{"method":"session/update","params":{"sessionId":"0afeeb48-78ef-4782-bec7-e99386e2e60a","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n⚠ agent executor error: generating and executing: Error 401, Message: API key not valid, Status: UNAUTHENTICATED, Details: []\n"},"messageId":"step-1"}}}}
+{"at_ms":175,"agy":{"result":{"stopReason":"end_turn"},"id":4}}
