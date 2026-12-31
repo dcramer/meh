@@ -1,6 +1,7 @@
 use crate::{
     panel::subthreads::AllSubthreads,
     shell::{At, Shell},
+    sidebar::RowDrop,
     theme::look,
     titlebar, ui,
 };
@@ -8,8 +9,10 @@ use gpui_kit::*;
 use meh_client::{
     artifact_store::move_targets,
     cards::CardId,
+    sidebar::top_of,
     tabs::{Key, Tab, insert_index, is_same_key, root_of},
 };
+use meh_link::api::{SidebarItem, SidebarSection};
 use meh_proto::{
     id::{ArtifactId, ThreadId},
     pr::display::Tone,
@@ -40,6 +43,7 @@ pub enum DragFrom {
     SplitTab,
     Overview,
     Artifact,
+    SidebarRow,
 }
 
 #[derive(Clone, Debug)]
@@ -59,6 +63,11 @@ pub enum DragKind {
     Artifact {
         tab: Tab,
     },
+    SidebarRow {
+        thread: ThreadId,
+        item: SidebarItem,
+        section: Option<SidebarSection>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -76,7 +85,7 @@ impl DraggedTab {
     pub fn tab(&self) -> Option<&Tab> {
         match &self.kind {
             DragKind::Tab { tab, .. } | DragKind::Artifact { tab } => Some(tab),
-            DragKind::Subthread { .. } => None,
+            DragKind::Subthread { .. } | DragKind::SidebarRow { .. } => None,
         }
     }
 
@@ -84,7 +93,7 @@ impl DraggedTab {
         match &self.kind {
             DragKind::Tab { owner, .. } => Some(*owner),
             DragKind::Artifact { .. } => current_thread,
-            DragKind::Subthread { .. } => None,
+            DragKind::Subthread { .. } | DragKind::SidebarRow { .. } => None,
         }
     }
 
@@ -94,6 +103,7 @@ impl DraggedTab {
             DragKind::Tab { .. } | DragKind::Artifact { .. } => {
                 self.target_owner(current_thread).map(DragScope::MainTabs)
             }
+            DragKind::SidebarRow { .. } => None,
         }
     }
 
@@ -144,6 +154,7 @@ pub enum DropTarget {
     Composer,
     SidebarPin,
     SidebarThread(ThreadId),
+    SidebarRow(RowDrop),
 }
 
 pub struct ActiveTabDrag {
@@ -396,6 +407,7 @@ impl Shell {
             DropTarget::SidebarThread(thread) => {
                 self.move_targets_of_drag(drag, cx).contains(&thread)
             }
+            DropTarget::SidebarRow(_) => true,
         }
     }
 
@@ -593,7 +605,9 @@ impl Shell {
                     GhostLeading::Icon(tab.icon.clone())
                 }
                 (DragKind::Subthread { mark: Some(s), .. }, None) => GhostLeading::Mark(*s),
-                (DragKind::Subthread { mark: None, .. }, None) => GhostLeading::None,
+                (DragKind::Subthread { mark: None, .. } | DragKind::SidebarRow { .. }, None) => {
+                    GhostLeading::None
+                }
             };
             let ghost = cx.new(|_| DragGhost {
                 title: drag.title.clone(),
@@ -657,6 +671,25 @@ impl Shell {
         {
             active.target = None;
         }
+        cx.on_next_frame(window, |shell, window, cx| {
+            let pos = window.mouse_position();
+            if shell.spots.has("threads", pos) {
+                shell.retarget_tab_drag(pos, window, cx);
+            }
+        });
+    }
+
+    fn retarget_tab_drag(&mut self, pos: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
+        let Some(active) = self.active_tab_drag(cx) else {
+            return;
+        };
+        let next = self.tab_drop_target(pos, &active.drag, window, cx);
+        if let Some(active) = &mut self.tab_drag
+            && active.target != next
+        {
+            active.target = next;
+            cx.notify();
+        }
     }
 
     pub(crate) fn cancel_tab_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -684,13 +717,7 @@ impl Shell {
             self.cancel_tab_drag(window, cx);
             return;
         }
-        let next = self.tab_drop_target(event.event.position, &drag, window, cx);
-        if let Some(active) = &mut self.tab_drag
-            && active.target != next
-        {
-            active.target = next;
-            cx.notify();
-        }
+        self.retarget_tab_drag(event.event.position, window, cx);
     }
 
     pub(crate) fn finish_tab_drag(
@@ -711,7 +738,10 @@ impl Shell {
         };
         cx.stop_active_drag(window);
         let scrolled_away = |target: &DropTarget| {
-            matches!(target, DropTarget::SidebarThread(_)) && is_over != Some(*target)
+            matches!(
+                target,
+                DropTarget::SidebarThread(_) | DropTarget::SidebarRow(_)
+            ) && is_over != Some(*target)
         };
         if let Some(target) = active.target.filter(|target| !scrolled_away(target)) {
             self.apply_tab_drop(&active.drag, target, window, cx);
@@ -721,11 +751,20 @@ impl Shell {
     }
 
     fn is_tab_drag_valid(&self, drag: &DraggedTab, cx: &App) -> bool {
-        if self.shows_trouble || self.is_covered(cx) {
+        let is_row = matches!(drag.kind, DragKind::SidebarRow { .. });
+        if self.is_covered(cx) || (self.shows_trouble && !is_row) {
             return false;
         }
         let hub = self.hub.read(cx);
         match &drag.kind {
+            DragKind::SidebarRow {
+                thread,
+                item,
+                section,
+            } => {
+                top_of(&hub.index, &self.showing, *thread) == Some(*thread)
+                    && item.object().section(&hub.index) == *section
+            }
             DragKind::Artifact { tab } => matches!(
                 &tab.key,
                 Key::Artifact(id)
@@ -807,7 +846,7 @@ impl Shell {
                 .main
                 .iter()
                 .position(|t| is_same_key(&t.key, &tab.key)),
-            DragKind::Tab { .. } | DragKind::Artifact { .. } => None,
+            DragKind::Tab { .. } | DragKind::Artifact { .. } | DragKind::SidebarRow { .. } => None,
         }
     }
 
@@ -831,6 +870,9 @@ impl Shell {
         window: &Window,
         cx: &App,
     ) -> Option<DropTarget> {
+        if let DragKind::SidebarRow { item, .. } = drag.kind {
+            return self.row_drop_at(item, pos, cx).map(DropTarget::SidebarRow);
+        }
         let narrow = self.is_narrow_workspace(window);
         let current_thread = self.active_thread_for_drop();
         let rects = self.tab_drag_rects.borrow();
@@ -937,6 +979,7 @@ impl Shell {
                     DragFrom::TopTab => {
                         self.move_main_tab_to_split(&tab.key, Some(dest), window, cx);
                     }
+                    DragFrom::SidebarRow => {}
                     DragFrom::Overview | DragFrom::Artifact => {
                         if !self.prepare_open_dropped_tab(&tab.key, window, cx) {
                             return;
@@ -973,6 +1016,7 @@ impl Shell {
                             cx.notify();
                         }
                     }
+                    DragKind::SidebarRow { .. } => {}
                     DragKind::Tab { tab, .. } | DragKind::Artifact { tab } => {
                         let Some(owner) = drag.target_owner(current_thread) else {
                             return;
@@ -999,6 +1043,7 @@ impl Shell {
                                 let key = self.side.tabs.open_in_main_at(tab.clone(), dest);
                                 self.finish_open_dropped_main(owner, drag, key, window, cx);
                             }
+                            DragFrom::SidebarRow => {}
                             DragFrom::Overview | DragFrom::Artifact => {
                                 if Some(owner) != current_thread {
                                     return;
@@ -1028,7 +1073,7 @@ impl Shell {
                         let key = self.side.tabs.open_in_split(tab.clone());
                         self.finish_open_dropped_split(owner, drag, key, window, cx);
                     }
-                    DragFrom::SplitTab => {}
+                    DragFrom::SplitTab | DragFrom::SidebarRow => {}
                 }
             }
             DropTarget::Composer => {
@@ -1042,6 +1087,11 @@ impl Shell {
             DropTarget::SidebarThread(thread) => {
                 if let Some(id) = drag.artifact_id() {
                     self.move_artifact(id, thread, window, cx);
+                }
+            }
+            DropTarget::SidebarRow(drop) => {
+                if let DragKind::SidebarRow { thread, .. } = drag.kind {
+                    self.drop_row(thread, drop, window, cx);
                 }
             }
         }

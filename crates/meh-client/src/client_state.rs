@@ -22,7 +22,7 @@ use crate::{
     query::{self, LiveQuery, Queries, Query, Told},
     queue::{self, By, Queue, Waiting, Went, is_an_older_gateways},
     settings::Wanted,
-    sidebar::{self, Direction, Showing},
+    sidebar::{self, Direction, Group, Showing, SidebarDrop},
     tabs::Key,
     thread_commands::ToThread,
     webview_inbound::WebviewCall,
@@ -640,6 +640,27 @@ impl ClientState {
             return None;
         }
         sidebar::move_by_one(&self.index, showing, item, direction)
+    }
+
+    pub fn can_drag(&self, row: &sidebar::Row) -> bool {
+        let can_go_somewhere = match row.item {
+            SidebarItem::Thread(_) => row.space.is_none(),
+            SidebarItem::Space(_) => self.index.sidebar_order.is_some(),
+        };
+        self.can_operate() && can_go_somewhere
+    }
+
+    pub fn drop_on(
+        &self,
+        showing: &Showing,
+        item: SidebarItem,
+        over: Group,
+        before: Option<SidebarItem>,
+    ) -> Option<SidebarDrop> {
+        if !self.can_operate() {
+            return None;
+        }
+        sidebar::drop_on(&self.index, showing, item, over, before)
     }
 
     pub fn move_in_sidebar(&mut self, asked: MoveSidebarItem) {
@@ -1968,13 +1989,21 @@ pub(crate) mod tests {
             board
                 .index
                 .beneath(|index| index.state.devices.insert(own, its));
-            [SidebarItem::Thread(one), SidebarItem::Space(space)].map(|item| {
+            let sections = sidebar::sections(&board.index, &showing, now_ms());
+            let rows = sections.iter().flat_map(|section| &section.rows);
+            [
+                (SidebarItem::Thread(one), Group::Pinned),
+                (SidebarItem::Space(space), Group::Spaces),
+            ]
+            .map(|(item, group)| {
+                let row = rows.clone().find(|row| row.item == item).unwrap();
                 let down = board.move_by_one(&showing, item, Direction::Down);
-                down.is_some()
+                let dropped = board.drop_on(&showing, item, group, None);
+                [down.is_some(), dropped.is_some(), board.can_drag(row)]
             })
         };
-        assert_eq!(moves(&["read"]), [false; 2]);
-        assert_eq!(moves(&["read", "operate"]), [true; 2]);
+        assert_eq!(moves(&["read"]), [[false; 3]; 2]);
+        assert_eq!(moves(&["read", "operate"]), [[true; 3]; 2]);
     }
 
     #[tokio::test]

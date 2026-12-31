@@ -28,6 +28,7 @@ use crate::{
     row_transitions::RowTransitions,
     settings::Fields,
     setup::{Settling, Setup, Step, add_device::Added, first_run::own_name},
+    sidebar::SidebarRects,
     speech::{Talk, TalkKey},
     startup_trace::StartupTrace,
     tab_drag::{ActiveTabDrag, TabRects, ThreadRowRects},
@@ -254,6 +255,7 @@ pub struct Shell {
     pub(crate) tab_drag_rects: TabRects,
     pub(crate) composer_bounds: Region,
     pub(crate) sidebar_pin_bounds: Region,
+    pub(crate) sidebar_rects: SidebarRects,
     pub(crate) sidebar_thread_rects: ThreadRowRects,
     pub setup: Option<Setup>,
     pub pairing_from_shut_out: bool,
@@ -608,6 +610,7 @@ impl Shell {
             tab_drag_rects: Rc::default(),
             composer_bounds: Rc::default(),
             sidebar_pin_bounds: Rc::default(),
+            sidebar_rects: Rc::default(),
             sidebar_thread_rects: Rc::default(),
             setup: None,
             pairing_from_shut_out: false,
@@ -2795,6 +2798,7 @@ impl Render for Shell {
         self.tab_drag_rects.borrow_mut().clear();
         self.composer_bounds.set(None);
         self.sidebar_pin_bounds.set(None);
+        self.sidebar_rects.borrow_mut().clear();
         self.sidebar_thread_rects.borrow_mut().clear();
         self.places.next();
         self.sync_visible_cards(window, cx);

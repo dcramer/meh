@@ -10,7 +10,7 @@ use crate::{
 use meh_link::{
     api::{
         Index, Listed, SidebarItem, SidebarSection, ancestors, archived_along,
-        sidebar_order::MoveSidebarItem,
+        sidebar_order::MoveSidebarItem, threads::PinThread,
     },
     shared::SourceHash,
 };
@@ -58,6 +58,14 @@ impl Group {
             Self::Pinned => "Pinned",
             Self::Recent => "Recent",
             Self::Other => "Older",
+        }
+    }
+
+    fn ordered(self) -> Option<SidebarSection> {
+        match self {
+            Self::Spaces => Some(SidebarSection::Spaces),
+            Self::Pinned => Some(SidebarSection::Pinned),
+            Self::Recent | Self::Other => None,
         }
     }
 }
@@ -454,16 +462,25 @@ fn shown_items(index: &Index, showing: &Showing, section: SidebarSection) -> Vec
     items
 }
 
+fn place_of(
+    index: &Index,
+    showing: &Showing,
+    item: SidebarItem,
+) -> Option<(Vec<SidebarItem>, usize)> {
+    let section = item.object().section(index)?;
+    index.sidebar_order.as_ref()?.0.get(&section)?;
+    let shown = shown_items(index, showing, section);
+    let at = shown.iter().position(|its| *its == item)?;
+    Some((shown, at))
+}
+
 pub(crate) fn move_by_one(
     index: &Index,
     showing: &Showing,
     item: SidebarItem,
     direction: Direction,
 ) -> Option<MoveSidebarItem> {
-    let section = item.object().section(index)?;
-    index.sidebar_order.as_ref()?.0.get(&section)?;
-    let shown = shown_items(index, showing, section);
-    let at = shown.iter().position(|its| *its == item)?;
+    let (shown, at) = place_of(index, showing, item)?;
     let before = match direction {
         Direction::Up => Some(shown[at.checked_sub(1)?]),
         Direction::Down => {
@@ -472,6 +489,36 @@ pub(crate) fn move_by_one(
         }
     };
     Some(MoveSidebarItem { item, before })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SidebarDrop {
+    Move(MoveSidebarItem),
+    Pin(PinThread),
+}
+
+pub(crate) fn drop_on(
+    index: &Index,
+    showing: &Showing,
+    item: SidebarItem,
+    over: Group,
+    before: Option<SidebarItem>,
+) -> Option<SidebarDrop> {
+    let (from, to) = (item.object().section(index), over.ordered());
+    if from == to {
+        let (shown, at) = place_of(index, showing, item)?;
+        let is_shown = before.is_none_or(|below| shown.contains(&below));
+        let is_there = before == Some(item) || before.as_ref() == shown.get(at + 1);
+        let moves = is_shown && !is_there;
+        return moves.then_some(SidebarDrop::Move(MoveSidebarItem { item, before }));
+    }
+    match (item, over) {
+        (SidebarItem::Space(_), _) | (_, Group::Spaces) => None,
+        (SidebarItem::Thread(thread), _) => {
+            let pinned = to.is_some();
+            Some(SidebarDrop::Pin(PinThread { thread, pinned }))
+        }
+    }
 }
 
 fn families(index: &Index, showing: &Showing) -> BTreeMap<ThreadId, Vec<ThreadId>> {
@@ -1817,6 +1864,74 @@ pub(crate) mod tests {
                 "recent", "  Other",
             ]
         );
+    }
+
+    #[test]
+    fn a_dropped_row_moves_in_its_own_section_and_a_thread_is_pinned_or_unpinned() {
+        use SidebarDrop::{Move, Pin};
+        let mut bench = Bench::new();
+        let [recent, last, hidden, first] = ["Recent", "Last", "Archived", "First"].map(|title| {
+            bench.thread(title, |s| {
+                s.pinned = title != "Recent";
+                s.archived = (title == "Archived").then_some(Archived::ByHand);
+            })
+        });
+        let [launch, home] = ["Launch", "Home"].map(|name| SidebarItem::Space(bench.space(name).0));
+        let mut showing = Showing::default();
+        let drops = |bench: &Bench, showing: &Showing, item, over, before| {
+            drop_on(&bench.index, showing, item, over, before)
+        };
+        let pins = |thread, pinned| Some(Pin(PinThread { thread, pinned }));
+        let moves = |item, before| Some(Move(MoveSidebarItem { item, before }));
+        let [its_recent, its_last, its_hidden, its_first] =
+            [recent, last, hidden, first].map(SidebarItem::Thread);
+        let drop = |bench: &Bench, item, over, before| {
+            drops(bench, &Showing::default(), item, over, before)
+        };
+        assert_eq!(drop(&bench, its_first, Group::Pinned, None), None, "older");
+        assert_eq!(drop(&bench, launch, Group::Spaces, None), None, "older");
+        let order = SidebarOrder::default();
+        bench.index.apply(News::SidebarOrder { order });
+
+        assert_eq!(
+            drop(&bench, its_first, Group::Pinned, None),
+            moves(its_first, None)
+        );
+        assert_eq!(
+            drop(&bench, its_last, Group::Pinned, Some(its_first)),
+            moves(its_last, Some(its_first))
+        );
+        for before in [its_first, its_last, its_hidden, its_recent] {
+            let there = drop(&bench, its_first, Group::Pinned, Some(before));
+            assert_eq!(there, None, "it's there, or nothing shows that place");
+        }
+        assert_eq!(
+            drop(&bench, launch, Group::Spaces, None),
+            moves(launch, None)
+        );
+        assert_eq!(
+            drop(&bench, home, Group::Spaces, Some(launch)),
+            moves(home, Some(launch))
+        );
+        for over in [Group::Pinned, Group::Recent, Group::Other] {
+            assert_eq!(drop(&bench, launch, over, None), None);
+        }
+        for over in [Group::Recent, Group::Other] {
+            assert_eq!(drop(&bench, its_first, over, None), pins(first, false));
+            assert_eq!(drop(&bench, its_recent, over, None), None);
+        }
+        assert_eq!(drop(&bench, its_first, Group::Spaces, None), None);
+        let above_last = drop(&bench, its_recent, Group::Pinned, Some(its_last));
+        assert_eq!(above_last, pins(recent, true));
+
+        showing.open = Some(first);
+        showing.folded_groups = [Group::Pinned].into();
+        assert_eq!(
+            drops(&bench, &showing, its_first, Group::Pinned, None),
+            None
+        );
+        let folded = drops(&bench, &showing, its_recent, Group::Pinned, None);
+        assert_eq!(folded, pins(recent, true));
     }
 
     #[test]

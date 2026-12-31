@@ -1,6 +1,7 @@
 mod pages;
 #[cfg(all(test, target_os = "linux"))]
 mod reorder_tests;
+mod row_drag;
 pub(crate) mod sky;
 
 use crate::{
@@ -18,7 +19,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     compose, extensions, formatting, questions,
-    sidebar::{self, Direction, Group, Marks, Page, Row, Section},
+    sidebar::{self, Direction, Group, Marks, Page, Row, Section, SidebarDrop},
     skills, spaces,
 };
 use meh_link::api::{
@@ -29,6 +30,8 @@ use meh_link::api::{
     },
 };
 use meh_proto::{id::ThreadId, thread::State};
+use row_drag::LineAt;
+pub(crate) use row_drag::{RowDrop, SidebarRects};
 
 const BETWEEN: Pixels = px(1.);
 const ABOVE_FIRST: Pixels = px(4.);
@@ -43,6 +46,7 @@ const FOCUS_BORDER: Pixels = px(1.);
 const TITLE: Pixels = px(20.);
 const MORE: Pixels = px(22.);
 const PAST_EDGE: Pixels = px(12.);
+const DRAGGED_OPACITY: f32 = 0.45;
 const NEW_MENU: &str = "new-menu";
 
 pub(crate) fn icon_center() -> f32 {
@@ -110,27 +114,6 @@ fn stays_full_screen_on_thread_artifact(
         Some(meh_client::tabs::Key::Artifact(open_id))
             if sidebar::owner_of_artifact(index, *open_id) == Some(owner_thread)
     )
-}
-
-#[derive(Clone)]
-struct Dragged {
-    thread: ThreadId,
-    title: SharedString,
-}
-
-impl Render for Dragged {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let look = look(cx);
-        div()
-            .px(px(10.))
-            .py(px(5.))
-            .rounded(ui::corner::CONTROL)
-            .bg(look.raise_3)
-            .text_color(look.text)
-            .font_family(crate::theme::SANS)
-            .text_size(ui::text::CONTROL)
-            .child(self.title.clone())
-    }
 }
 
 impl Shell {
@@ -249,13 +232,8 @@ impl Shell {
         let pages = self.render_pages_of_extensions(window, cx);
         let has_pages = pages.is_some();
         list = list.children(pages);
-        let dragging_artifact = self.is_dragging_pinnable_artifact(cx);
-        if dragging_artifact
-            || (!has_pinned
-                && cx.has_active_drag()
-                && self.held_edge(cx).is_none()
-                && self.active_tab_drag(cx).is_none())
-        {
+        let is_first_pin = !has_pinned && self.can_drop_row_on(Group::Pinned, cx);
+        if is_first_pin || self.is_dragging_pinnable_artifact(cx) {
             let drop = div().child(self.render_drop_to_pin(cx));
             list = list.child(self.places.label("drop", drop, cx));
         }
@@ -613,7 +591,8 @@ impl Shell {
 
     fn render_drop_to_pin(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let look = look(cx);
-        let pin_lit = self.is_sidebar_pin_lit(cx);
+        let pin_lit =
+            self.is_sidebar_pin_lit(cx) || self.row_drop_over(Group::Pinned, cx).is_some();
         div()
             .relative()
             .mt(px(8.))
@@ -627,10 +606,7 @@ impl Shell {
             .text_color(look.quiet)
             .child("Drop here to pin")
             .child(self.record_sidebar_pin_bounds())
-            .drag_over::<Dragged>(move |style, _, _, _| style.bg(look.pick))
-            .on_drop(cx.listener(|shell, dragged: &Dragged, window, cx| {
-                shell.drop_row(dragged.thread, true, window, cx)
-            }))
+            .child(self.record_rect(Group::Pinned, None))
     }
 
     fn render_section(
@@ -641,11 +617,13 @@ impl Shell {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let look = look(cx);
-        let shown_in = section.group;
-        let id = shown_in.id();
-        let is_pinned = shown_in == Group::Pinned;
-        let is_of_spaces = shown_in == Group::Spaces;
+        let group = section.group;
+        let id = group.id();
+        let is_pinned = group == Group::Pinned;
+        let (line_above, is_drop_lit) = match self.row_drop_over(group, cx) {
+            Some(SidebarDrop::Move(asked)) => (Some(asked.before), false),
+            drop => (None, drop.is_some()),
+        };
         let header = (!section.name.is_empty()).then(|| {
             let row = self.render_section_toggle(&section, cx);
             self.places.label(format!("name-{id}"), row, cx)
@@ -659,23 +637,22 @@ impl Shell {
         };
         div()
             .id(SharedString::from(format!("rows-{id}")))
+            .relative()
             .flex()
             .flex_col()
             .gap(BETWEEN)
             .mt(top_gap)
+            .when(is_drop_lit, |it| {
+                it.rounded(ui::corner::CARD).bg(look(cx).pick)
+            })
+            .child(self.record_rect(group, None))
             .children(header)
-            .children(
-                section
-                    .rows
-                    .into_iter()
-                    .map(|row| self.render_row(row, window, cx)),
-            )
-            .when(!is_of_spaces, |it| {
-                it.rounded(ui::corner::CARD)
-                    .drag_over::<Dragged>(move |style, _, _, _| style.bg(look.pick))
-                    .on_drop(cx.listener(move |shell, dragged: &Dragged, window, cx| {
-                        shell.drop_row(dragged.thread, is_pinned, window, cx)
-                    }))
+            .children(section.rows.into_iter().map(|row| {
+                let has_line = line_above == Some(Some(row.item));
+                self.render_row(row, group, has_line, window, cx)
+            }))
+            .when(line_above == Some(None), |it| {
+                it.child(row_drag::line(LineAt::Bottom, cx))
             })
     }
 
@@ -783,7 +760,14 @@ impl Shell {
         .into_any_element()
     }
 
-    fn render_row(&self, row: Row, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_row(
+        &self,
+        row: Row,
+        section: Group,
+        has_line: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let look = look(cx);
         let thread = row.thread;
         let key = thread.to_string();
@@ -798,7 +782,8 @@ impl Shell {
             Some(_) => ", space".to_owned(),
             None => format!(", in {}", row.project_name),
         };
-        let is_a_space = row.space.is_some();
+        let drag = self.make_row_drag(&row, window, cx);
+        let is_dragged = self.dragged_item(cx) == Some(row.item);
         let state = match row.says {
             "" => String::new(),
             says => format!(", {says}"),
@@ -951,6 +936,7 @@ impl Shell {
         .when(has_menu && !row_lit, |line| line.bg(look.hover))
         .child(self.spots.record(id.clone().into()))
         .children(self.record_sidebar_thread_bounds(thread, cx))
+        .child(self.record_rect(section, Some(item)))
         .child(tile)
         .child(
             div()
@@ -1018,10 +1004,9 @@ impl Shell {
                 shell.menu_is_of(thread);
             }),
         )
-        .when(!is_a_space, |line| {
-            line.on_drag(Dragged { thread, title }, |dragged, _, _, cx| {
-                cx.new(|_| dragged.clone())
-            })
+        .when(is_dragged, |line| line.opacity(DRAGGED_OPACITY))
+        .when_some(drag, |line, drag| {
+            line.on_drag(drag, self.tab_drag_constructor(cx))
         });
         let artifact_sublist = artifacts_expanded.then(|| {
             self.render_thread_artifacts_sublist(
@@ -1037,7 +1022,8 @@ impl Shell {
             .flex()
             .flex_col()
             .child(line)
-            .children(artifact_sublist);
+            .children(artifact_sublist)
+            .when(has_line, |it| it.child(row_drag::line(LineAt::Top, cx)));
         self.places
             .row(thread.to_string(), wrapped, look.rail, cx)
             .into_any_element()
@@ -1247,18 +1233,6 @@ impl Shell {
             owner_thread,
             self.side.tabs.main_current().map(|tab| &tab.key),
         )
-    }
-
-    fn drop_row(
-        &mut self,
-        thread: ThreadId,
-        pinned: bool,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.places
-            .dropped(thread.to_string(), window.mouse_position());
-        self.pin(thread, pinned, cx);
     }
 
     pub fn pin(&mut self, thread: ThreadId, pinned: bool, cx: &mut Context<Self>) {
