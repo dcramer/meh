@@ -935,10 +935,26 @@ impl ClientState {
             }
         }
         let now = now_ms();
+        let gateway = self.link.as_ref().map(|link| link.paired().gateway);
         match &news {
             News::All { index } => {
                 for message in index.held_messages.values().flatten() {
                     self.outbox.has_arrived(message.id, now);
+                }
+                if let Some(gateway) = gateway {
+                    for (&artifact, summary) in &index.artifacts {
+                        self.artifacts
+                            .sync_summary_from_index(gateway, artifact, summary);
+                    }
+                }
+            }
+            News::Artifact {
+                artifact,
+                summary: Some(summary),
+            } => {
+                if let Some(gateway) = gateway {
+                    self.artifacts
+                        .sync_summary_from_index(gateway, *artifact, summary);
                 }
             }
             News::HeldMessages { messages, .. } => {

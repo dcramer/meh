@@ -279,6 +279,10 @@ pub enum Ask {
     ArchiveArtifact {
         artifact: ArtifactId,
     },
+    RenameArtifact {
+        artifact: ArtifactId,
+        name: String,
+    },
     CloseArtifact,
     ArtifactVisible {
         on: bool,
@@ -755,6 +759,7 @@ impl Ask {
             | Self::PinPage { .. }
             | Self::PinArtifact { .. }
             | Self::ArchiveArtifact { .. }
+            | Self::RenameArtifact { .. }
             | Self::AnswerHtmlConfirmation { .. }
             | Self::AnswerArtifactConfirmation { .. }
             | Self::ClearNotifications { .. }

@@ -105,7 +105,11 @@ export class TurnView {
 
   rename() {
     for (const { view } of this.#items.values()) {
-      if (view instanceof LineView) for (const item of this.turn.items) if (item.key === view.el.dataset.key) view.update(item);
+      if (view instanceof LineView) {
+        for (const item of this.turn.items) if (item.key === view.el.dataset.key) view.update(item);
+      } else if (view instanceof CardView) {
+        view.rename();
+      }
     }
   }
 

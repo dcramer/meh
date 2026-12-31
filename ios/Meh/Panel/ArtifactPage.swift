@@ -160,6 +160,10 @@ final class ArtifactPageController {
         gateway?.tell(["ask": "pin_artifact", "artifact": artifact, "pinned": pinned])
     }
 
+    func rename(artifact: String, name: String) {
+        gateway?.tell(["ask": "rename_artifact", "artifact": artifact, "name": name])
+    }
+
     func closePanel() {
         gateway?.tell(["ask": "close_artifact"])
         state = nil
@@ -443,6 +447,8 @@ struct ArtifactPage: View {
     @State private var showExportDialog = false
     @State private var exportIncludeState = false
     @State private var showDeleteConfirm = false
+    @State private var showRename = false
+    @State private var renameDraft = ""
     @State private var pendingRestore: ArtifactVersionItem?
     @State private var restoreCandidate: ArtifactVersionItem?
     @Environment(Gateway.self) private var gateway
@@ -504,6 +510,10 @@ struct ArtifactPage: View {
                         if gateway.canOperate {
                             Button("Ask") {
                                 gateway.artifact.compose(thread: thread, artifact: artifactId, name: title)
+                            }
+                            Button("Rename") {
+                                renameDraft = title
+                                showRename = true
                             }
                         }
                         Button("Version history…") {
@@ -712,6 +722,21 @@ struct ArtifactPage: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("This artifact, its version history, and saved data are gone for good.")
+        }
+        .alert("Rename this artifact", isPresented: $showRename) {
+            TextField("Name", text: $renameDraft)
+            Button("Cancel", role: .cancel) {}
+            Button("Rename") {
+                let trimmed = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty && trimmed != title.trimmingCharacters(in: .whitespacesAndNewlines) {
+                    gateway.artifact.rename(artifact: artifactId, name: trimmed)
+                }
+            }
+            .disabled(
+                renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        == title.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
         }
         .confirmationDialog(
             restoreCandidate.map { "Restore version \($0.version)?" } ?? "",

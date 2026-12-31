@@ -54,6 +54,8 @@ struct Sidebar: View {
     @FocusState private var searching: Bool
     @State private var found: [FoundGroup] = []
     @State private var showsReachability = false
+    @State private var renamingArtifact: (id: String, name: String)?
+    @State private var renameArtifactDraft = ""
     @State private var visibleFound: Set<String> = []
     @AppStorage("other_threads_open") private var otherThreadsOpen = false
     @AppStorage(FoldedSections.key) private var foldedSections = FoldedSections()
@@ -132,7 +134,7 @@ struct Sidebar: View {
                                     }
                                 }
                                 ForEach(gateway.pinnedArtifacts) { item in
-                                    let isOpen = place == .artifact(item.id, item.name)
+                                    let isOpen = selectedArtifact == item.id
                                     HStack(spacing: 0) {
                                         Button {
                                             go(.artifact(item.id, item.name))
@@ -155,6 +157,12 @@ struct Sidebar: View {
                                         .buttonStyle(.plain)
                                         Menu {
                                             Button("Open") { go(.artifact(item.id, item.name)) }
+                                            if gateway.canOperate {
+                                                Button("Rename") {
+                                                    renameArtifactDraft = item.name
+                                                    renamingArtifact = (item.id, item.name)
+                                                }
+                                            }
                                             Button("Unpin from sidebar") {
                                                 gateway.artifact.pin(artifact: item.id, pinned: false)
                                             }
@@ -175,6 +183,12 @@ struct Sidebar: View {
                                     }
                                     .contextMenu {
                                         Button("Open") { go(.artifact(item.id, item.name)) }
+                                        if gateway.canOperate {
+                                            Button("Rename") {
+                                                renameArtifactDraft = item.name
+                                                renamingArtifact = (item.id, item.name)
+                                            }
+                                        }
                                         Button("Unpin from sidebar") {
                                             gateway.artifact.pin(artifact: item.id, pinned: false)
                                         }
@@ -246,6 +260,29 @@ struct Sidebar: View {
                 .environment(\.look, look)
                 .presentationDetents([.height(scale.holds(290)), .medium])
                 .presentationDragIndicator(.visible)
+        }
+        .alert(
+            "Rename this artifact",
+            isPresented: Binding(
+                get: { renamingArtifact != nil },
+                set: { if !$0 { renamingArtifact = nil } }
+            ),
+            presenting: renamingArtifact
+        ) { target in
+            TextField("Name", text: $renameArtifactDraft)
+            Button("Cancel", role: .cancel) { renamingArtifact = nil }
+            Button("Rename") {
+                let trimmed = renameArtifactDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty && trimmed != target.name.trimmingCharacters(in: .whitespacesAndNewlines) {
+                    gateway.artifact.rename(artifact: target.id, name: trimmed)
+                }
+                renamingArtifact = nil
+            }
+            .disabled(
+                renameArtifactDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || renameArtifactDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        == target.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
         }
     }
 
@@ -348,6 +385,12 @@ struct Sidebar: View {
                             .buttonStyle(.plain)
                             Menu {
                                 Button("Open") { go(.artifact(art.id, art.name)) }
+                                if gateway.canOperate {
+                                    Button("Rename") {
+                                        renameArtifactDraft = art.name
+                                        renamingArtifact = (art.id, art.name)
+                                    }
+                                }
                                 if art.isPinned || art.isPinnable {
                                     Button(art.isPinned ? "Unpin from sidebar" : "Pin to sidebar") {
                                         gateway.artifact.pin(artifact: art.id, pinned: !art.isPinned)

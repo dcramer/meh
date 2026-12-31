@@ -86,7 +86,7 @@ impl Shell {
         let remaining: Vec<usize> = (0..tabs.len())
             .filter(|&idx| !(split_slot.is_some() && dragged_idx == Some(idx)))
             .collect();
-        let titles: Vec<String> = tabs.iter().map(|tab| self.tab_title(tab)).collect();
+        let titles: Vec<String> = tabs.iter().map(|tab| self.tab_title(tab, cx)).collect();
         let ideal_widths: Vec<f32> = remaining
             .iter()
             .map(|&idx| estimate_pane_tab_width(&titles[idx]))
@@ -568,7 +568,7 @@ impl Shell {
         };
 
         for item in self.side_news(cx) {
-            let title = self.tab_title(&item);
+            let title = self.tab_title(&item, cx);
             push_tab(item, title, true);
         }
 

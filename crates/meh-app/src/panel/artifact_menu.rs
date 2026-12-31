@@ -1,6 +1,6 @@
 use crate::{
     cards::{ArtifactCardMenuAction, ArtifactCardMenuState, OpenCard},
-    overlays::Line,
+    overlays::{Answer, Line},
     shell::{At, Shell},
     ui,
 };
@@ -362,6 +362,57 @@ impl Shell {
         .detach();
     }
 
+    pub(crate) fn rename_artifact(
+        &mut self,
+        artifact: ArtifactId,
+        current_name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ask_for_rename(
+            "Rename this artifact",
+            current_name,
+            move |_shell, typed, _, _| {
+                let clean = match meh_proto::artifact::normalize_name(&typed) {
+                    Ok(name) => name,
+                    Err(why) => return Answer::Not(ui::sentence(&why)),
+                };
+                Answer::Does(Box::new(move |shell, opened, window, cx| {
+                    let Some(link) = shell.link(cx) else {
+                        shell.closes(opened, Some("Not connected to gateway."), window, cx);
+                        return;
+                    };
+                    shell.ask_either(
+                        async move {
+                            link.tell(ManageArtifact {
+                                artifact,
+                                action: ManageArtifactAction::Rename {
+                                    name: clean,
+                                    icon: None,
+                                },
+                            })
+                            .await
+                        },
+                        window,
+                        cx,
+                        move |shell, res, window, cx| match res {
+                            Ok(_) => {
+                                shell.closes(opened, None, window, cx);
+                            }
+                            Err(why) => {
+                                if !shell.closes(opened, Some(&why), window, cx) {
+                                    shell.cant(why, cx);
+                                }
+                            }
+                        },
+                    );
+                }))
+            },
+            window,
+            cx,
+        );
+    }
+
     pub(crate) fn restore_archived_artifact(
         &mut self,
         artifact: ArtifactId,
@@ -636,6 +687,15 @@ impl Shell {
                         shell.pin_artifact(artifact, !is_pinned, window, cx);
                     },
                 )
+            });
+        }
+        if can_operate {
+            let rename_name = summary.name.clone();
+            primary.push(Line {
+                icon: Some("pencil"),
+                ..Line::new("Rename", move |shell, window, cx| {
+                    shell.rename_artifact(artifact, &rename_name, window, cx);
+                })
             });
         }
         push_section(&mut all, primary);
@@ -1008,6 +1068,12 @@ mod tests {
                                     "missing Pin to sidebar in {place:?}: {titles:?}"
                                 );
                                 assert!(
+                                    lines
+                                        .iter()
+                                        .any(|l| l.title == "Rename" && l.icon == Some("pencil")),
+                                    "missing Rename with pencil icon in {place:?}: {titles:?}"
+                                );
+                                assert!(
                                     titles.contains(&"Keep in"),
                                     "expected Keep in submenu for thread+global targets in {place:?}: {titles:?}"
                                 );
@@ -1269,6 +1335,207 @@ mod tests {
                                     .is_none(),
                                 "hidden standalone_artifact must not be treated as active"
                             );
+                        });
+                    })
+                    .unwrap();
+            },
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn rename_artifact_dialog_guards_and_updates_tabs_and_index() {
+        use crate::linux::mock_shell::{draws, runs_in_a_window};
+        use crate::overlays::Overlay;
+        use meh_client_mock::Scenario;
+        use meh_proto::{
+            artifact::{ArtifactKind, ArtifactScope, ArtifactSummary, MAX_NAME_LEN},
+            id::ArtifactId,
+        };
+
+        runs_in_a_window(
+            "panel::artifact_menu::tests::rename_artifact_dialog_guards_and_updates_tabs_and_index",
+            Scenario::Spaces,
+            async move |shell, window, cx| {
+                draws(2, window, cx).await;
+
+                let (project_thread, artifact_id) = window
+                    .update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            let (&project_thread, _) = shell
+                                .hub
+                                .read(cx)
+                                .index
+                                .threads
+                                .iter()
+                                .find(|(_, l)| {
+                                    l.summary.archived.is_none()
+                                        && !l.summary.has_expired()
+                                        && l.summary.parent.is_none()
+                                        && l.target.project().is_some()
+                                })
+                                .expect("project thread");
+                            let artifact_id = ArtifactId::made_at(77_009);
+                            let summary = ArtifactSummary {
+                                id: artifact_id,
+                                kind: ArtifactKind::Widget,
+                                scope: ArtifactScope::Thread(project_thread),
+                                name: "Status Board".to_owned(),
+                                icon: Some("layout-grid".to_owned()),
+                                latest_version: 1,
+                                state_schema_version: 1,
+                                state_rev: 0,
+                                has_errors: false,
+                                is_sandboxed: false,
+                                created_at_ms: 1,
+                                updated_at_ms: 2,
+                                archived_at_ms: None,
+                            };
+                            shell.hub.update(cx, |hub, cx| {
+                                hub.board.index.beneath(|index| {
+                                    index.artifacts.insert(artifact_id, summary.clone());
+                                });
+                                cx.notify();
+                            });
+                            shell.go(At::Thread(project_thread), window, cx);
+                            shell.open_tab_in(
+                                project_thread,
+                                Tab::artifact(&summary),
+                                false,
+                                window,
+                                cx,
+                            );
+                            (project_thread, artifact_id)
+                        })
+                    })
+                    .unwrap();
+                draws(2, window, cx).await;
+
+                window
+                    .update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            let lines = shell
+                                .artifact_menu_lines(
+                                    artifact_id,
+                                    ArtifactMenuPlace::SplitTab {
+                                        thread: project_thread,
+                                        on_tab: true,
+                                    },
+                                    cx,
+                                )
+                                .expect("artifact menu lines");
+                            let rename_then = lines
+                                .into_iter()
+                                .find(|l| l.title == "Rename" && l.icon == Some("pencil"))
+                                .and_then(|l| l.then)
+                                .expect("Rename line");
+                            rename_then(shell, window, cx);
+
+                            let Some(Overlay::Dialog(dialog)) = &shell.over else {
+                                panic!("rename dialog should be open");
+                            };
+                            assert_eq!(dialog.title, "Rename this artifact");
+                            assert_eq!(dialog.button, "Rename");
+                            let field = dialog.field.clone().expect("input field");
+                            assert_eq!(field.read(cx).value().as_ref(), "Status Board");
+                            assert!(!dialog.field_is_ready(cx));
+
+                            field.update(cx, |f, cx| f.set_value("   ".to_owned(), window, cx));
+                            assert!(!dialog.field_is_ready(cx));
+                            shell.agree(window, cx);
+                            assert!(shell.over.is_some(), "empty input must not submit");
+
+                            let Some(Overlay::Dialog(dialog)) = &shell.over else {
+                                panic!("dialog still open");
+                            };
+                            let field = dialog.field.clone().expect("input field");
+                            field.update(cx, |f, cx| {
+                                f.set_value("a".repeat(MAX_NAME_LEN + 1), window, cx);
+                            });
+                            assert!(dialog.field_is_ready(cx));
+                            shell.agree(window, cx);
+                            let Some(Overlay::Dialog(dialog)) = &shell.over else {
+                                panic!("overlong name must keep dialog open with error");
+                            };
+                            assert!(
+                                dialog.confirmation.trouble.is_some(),
+                                "overlong name must display inline error"
+                            );
+
+                            let field = dialog.field.clone().expect("input field");
+                            field.update(cx, |f, cx| {
+                                f.set_value("Missing On Gateway".to_owned(), window, cx);
+                            });
+                            shell.agree(window, cx);
+                        });
+                    })
+                    .unwrap();
+                draws(4, window, cx).await;
+
+                window
+                    .update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            let Some(Overlay::Dialog(dialog)) = &shell.over else {
+                                panic!("async gateway failure must keep dialog open with error");
+                            };
+                            assert!(
+                                !dialog.confirmation.waits,
+                                "dialog must stop spinning after async gateway failure"
+                            );
+                            assert!(
+                                dialog.confirmation.trouble.is_some(),
+                                "async gateway failure must surface inline error"
+                            );
+
+                            shell.dismiss(window, cx);
+                            assert!(shell.over.is_none());
+                            assert_eq!(
+                                shell.hub.read(cx).index.artifacts[&artifact_id].name,
+                                "Status Board"
+                            );
+
+                            let stale_tab =
+                                Tab::new(Key::Artifact(artifact_id), "Status Board", "layout-grid");
+                            assert_eq!(shell.tab_title(&stale_tab, cx), "Status Board");
+                            shell.hub.update(cx, |hub, cx| {
+                                hub.board.index.beneath(|index| {
+                                    index.artifacts.get_mut(&artifact_id).unwrap().name =
+                                        "Renamed Board".to_owned();
+                                });
+                                cx.notify();
+                            });
+                            assert_eq!(shell.tab_title(&stale_tab, cx), "Renamed Board");
+
+                            shell.hub.update(cx, |hub, cx| {
+                                hub.board.index.beneath(|index| {
+                                    index
+                                        .artifacts
+                                        .get_mut(&artifact_id)
+                                        .unwrap()
+                                        .archived_at_ms = Some(99);
+                                });
+                                cx.notify();
+                            });
+                            let archived_lines = shell
+                                .artifact_menu_lines(artifact_id, ArtifactMenuPlace::Standalone, cx)
+                                .expect("archived artifact lines");
+                            assert!(archived_lines.iter().any(|l| l.title == "Rename"));
+
+                            shell.hub.update(cx, |hub, cx| {
+                                let me = hub.link.as_ref().unwrap().paired().device;
+                                hub.board.index.beneath(|index| {
+                                    if let Some(dev) = index.state.devices.get_mut(&me) {
+                                        dev.may = Some(std::collections::BTreeSet::from([
+                                            "read".to_owned()
+                                        ]));
+                                    }
+                                });
+                                cx.notify();
+                            });
+                            let ro_lines = shell
+                                .artifact_menu_lines(artifact_id, ArtifactMenuPlace::Standalone, cx)
+                                .expect("read-only artifact lines");
+                            assert!(!ro_lines.iter().any(|l| l.title == "Rename"));
                         });
                     })
                     .unwrap();

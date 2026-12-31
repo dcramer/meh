@@ -910,7 +910,7 @@ impl Shell {
                         .iter()
                         .find(|t| is_same_key(&t.key, key))?
                         .clone();
-                    let title = self.tab_title(&tab);
+                    let title = self.tab_title(&tab, cx);
                     Some((true, tab, title))
                 }
                 NarrowTab::MainItem(key) => {
@@ -921,7 +921,7 @@ impl Shell {
                         .iter()
                         .find(|t| is_same_key(&t.key, key))?
                         .clone();
-                    let title = self.tab_title(&tab);
+                    let title = self.tab_title(&tab, cx);
                     Some((false, tab, title))
                 }
                 NarrowTab::Thread(_) | NarrowTab::Overview => None,
@@ -1255,7 +1255,12 @@ impl Shell {
                             .map(|listed| listed.summary.title.clone())
                             .unwrap_or_default();
                         let title = if self.side.thread == Some(*owner) {
-                            self.tab_title(&tab)
+                            self.tab_title(&tab, cx)
+                        } else if let Key::Artifact(id) = tab.key {
+                            index
+                                .artifacts
+                                .get(&id)
+                                .map_or_else(|| tab.name.clone(), |summary| summary.name.clone())
                         } else {
                             tab.name.clone()
                         };

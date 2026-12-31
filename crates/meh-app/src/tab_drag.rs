@@ -432,7 +432,7 @@ impl Shell {
             return None;
         }
         let tab = Tab::artifact(summary);
-        let title = self.tab_title(&tab);
+        let title = self.tab_title(&tab, cx);
         let draft_name = draft_name_for(&tab, &title);
         Some(DraggedTab {
             window: window.window_handle().window_id(),
@@ -456,7 +456,7 @@ impl Shell {
     ) -> Option<DraggedTab> {
         let thread = self.side.thread?;
         let root = root_of(&self.hub.read(cx).index, thread);
-        let title = custom_title.unwrap_or_else(|| self.tab_title(&tab));
+        let title = custom_title.unwrap_or_else(|| self.tab_title(&tab, cx));
         let draft_name = draft_name_for(&tab, &title);
         let pr = self.pull_request_of(thread, &tab.key, cx);
         Some(DraggedTab {

@@ -38,7 +38,7 @@ use meh_link::{
         Endpoint, ErrorCode, Index, Listed, News, PutAway, StartThread, ThreadNews, Threads,
         TurnPage, Why,
         activity::GetActivity,
-        artifacts::PinArtifact,
+        artifacts::{ManageArtifact, ManageArtifactAction, PinArtifact},
         connectors::{FinishSignIn, SignInStarted, StartSignIn},
         devices::{GetIndex, GetLoad},
         endpoint::File,
@@ -769,6 +769,61 @@ impl Mock {
             SetHeardAs::NAME => self.changes_setting::<SetHeardAs>(&mut world, body),
             PinPage::NAME => self.changes_setting::<PinPage>(&mut world, body),
             PinArtifact::NAME => self.changes_setting::<PinArtifact>(&mut world, body),
+            ManageArtifact::NAME => {
+                let asked: ManageArtifact = parse(body)?;
+                let Some(mut summary) = world.index.artifacts.get(&asked.artifact).cloned() else {
+                    return Err(ClientError::Refused {
+                        code: ErrorCode::Gone,
+                        message: "artifact not found".to_owned(),
+                    });
+                };
+                let at_ms = self.advance_clock(&mut world);
+                match asked.action {
+                    ManageArtifactAction::Rename { name, icon } => {
+                        let clean =
+                            meh_proto::artifact::normalize_name(&name).map_err(|message| {
+                                ClientError::Refused {
+                                    code: ErrorCode::Unreadable,
+                                    message,
+                                }
+                            })?;
+                        if let Some(raw) = icon {
+                            summary.icon = meh_proto::artifact::normalize_icon(raw.as_deref())
+                                .map_err(|message| ClientError::Refused {
+                                    code: ErrorCode::Unreadable,
+                                    message,
+                                })?;
+                        }
+                        summary.name = clean;
+                        summary.updated_at_ms = at_ms;
+                    }
+                    ManageArtifactAction::Archive => {
+                        summary.archived_at_ms.get_or_insert(at_ms);
+                        summary.updated_at_ms = at_ms;
+                    }
+                    ManageArtifactAction::RestoreArchived => {
+                        summary.archived_at_ms = None;
+                        summary.updated_at_ms = at_ms;
+                    }
+                    ManageArtifactAction::Promote { target } => {
+                        summary.scope = target;
+                        summary.updated_at_ms = at_ms;
+                    }
+                    ManageArtifactAction::RestoreVersion { .. }
+                    | ManageArtifactAction::RestoreCheckpoint { .. } => {
+                        summary.updated_at_ms = at_ms;
+                    }
+                }
+                world
+                    .index
+                    .artifacts
+                    .insert(asked.artifact, summary.clone());
+                world.broadcast(Told::News(News::Artifact {
+                    artifact: asked.artifact,
+                    summary: Some(Box::new(summary.clone())),
+                }));
+                reply(&summary)
+            }
             AddProject::NAME => {
                 let asked: AddProject = parse(body)?;
                 let (name, remote) = match &asked.from {

@@ -67,6 +67,7 @@ fun Sidebar(
     val device = deviceKind()
     var looking by remember { mutableStateOf(gateway.shot == "jump") }
     var showsReachability by remember { mutableStateOf(gateway.shot == "reachability") }
+    var renamingArtifact by remember { mutableStateOf<Pair<String, String>?>(null) }
     var query by remember { mutableStateOf(if (looking) gateway.typed.orEmpty() else "") }
     val typed = query.trim()
     val groups = gateway.found?.takeIf { it.str("typed") == typed }?.rows("groups").orEmpty()
@@ -240,6 +241,15 @@ fun Sidebar(
                                                 go(target)
                                             }
                                         )
+                                        if (gateway.canOperate) {
+                                            DropdownMenuItem(
+                                                text = { Text("Rename", style = Type.control, color = look.text) },
+                                                onClick = {
+                                                    menuOpen = false
+                                                    renamingArtifact = id to name
+                                                }
+                                            )
+                                        }
                                         DropdownMenuItem(
                                             text = { Text("Unpin from sidebar", style = Type.control, color = look.text) },
                                             onClick = {
@@ -363,6 +373,15 @@ fun Sidebar(
                                                                 go(Place.Artifact(artId, artName))
                                                             }
                                                         )
+                                                        if (gateway.canOperate) {
+                                                            DropdownMenuItem(
+                                                                text = { Text("Rename", style = Type.control, color = look.text) },
+                                                                onClick = {
+                                                                    artMenuOpen = false
+                                                                    renamingArtifact = artId to artName
+                                                                }
+                                                            )
+                                                        }
                                                         if (artCanPin) {
                                                             DropdownMenuItem(
                                                                 text = {
@@ -525,6 +544,13 @@ fun Sidebar(
             }
         }
         if (showsReachability) ReachabilitySheet(gateway) { showsReachability = false }
+        renamingArtifact?.let { (id, name) ->
+            RenameArtifactDialog(
+                initial = name,
+                dismiss = { renamingArtifact = null },
+                rename = { next -> gateway.artifact.rename(id, next) }
+            )
+        }
     }
 }
 

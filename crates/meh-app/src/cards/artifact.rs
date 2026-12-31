@@ -75,7 +75,7 @@ struct ArtifactCardView {
     last_palette: Option<meh_client::theme::ThemePalette>,
     last_pushed_state_gen: Option<u64>,
     last_pushed_topics_gen: Option<u64>,
-    last_pushed_sandboxed: Option<bool>,
+    last_pushed_meta: Option<(String, Option<String>, ArtifactScope, bool)>,
     drain_retries: u32,
     subscription: Option<(DeviceId, u64)>,
     frame_id: String,
@@ -146,7 +146,13 @@ impl ArtifactCardView {
                 .get(&this.artifact)
                 .cloned();
             if let Some(summary) = indexed {
-                let sandbox_changed = this.last_pushed_sandboxed != Some(summary.is_sandboxed);
+                let meta = (
+                    summary.name.clone(),
+                    summary.icon.clone(),
+                    summary.scope,
+                    summary.is_sandboxed,
+                );
+                let meta_changed = this.last_pushed_meta.as_ref() != Some(&meta);
                 if this
                     .loaded_version
                     .is_some_and(|v| v != summary.latest_version)
@@ -154,8 +160,8 @@ impl ArtifactCardView {
                 {
                     this.fetch(window, cx);
                 } else {
-                    if sandbox_changed {
-                        this.last_pushed_sandboxed = Some(summary.is_sandboxed);
+                    if meta_changed {
+                        this.last_pushed_meta = Some(meta);
                         this.view.update(cx, |view, cx| {
                             view.with_host(cx, |host| host.update_summary(summary));
                         });
@@ -195,7 +201,7 @@ impl ArtifactCardView {
             last_palette: None,
             last_pushed_state_gen: None,
             last_pushed_topics_gen: None,
-            last_pushed_sandboxed: None,
+            last_pushed_meta: None,
             drain_retries: 0,
             subscription: None,
             frame_id: new_artifact_frame_id("desk"),
@@ -1067,7 +1073,12 @@ impl ArtifactCardView {
                             );
                         }
                         this.loaded_version = Some(reply.summary.latest_version);
-                        this.last_pushed_sandboxed = Some(reply.summary.is_sandboxed);
+                        this.last_pushed_meta = Some((
+                            reply.summary.name.clone(),
+                            reply.summary.icon.clone(),
+                            reply.summary.scope,
+                            reply.summary.is_sandboxed,
+                        ));
                         this.hub.update(cx, |hub, _| {
                             hub.board
                                 .artifacts_mut()
@@ -1195,7 +1206,12 @@ impl ArtifactCardView {
         let palette = self.palette(cx);
         self.last_palette = Some(palette);
         self.last_pushed_state_gen = Some(state_gen);
-        self.last_pushed_sandboxed = Some(input.summary.is_sandboxed);
+        self.last_pushed_meta = Some((
+            input.summary.name.clone(),
+            input.summary.icon.clone(),
+            input.summary.scope,
+            input.summary.is_sandboxed,
+        ));
         self.view
             .update(cx, |view, cx| view.show(input, &palette, window, cx));
     }

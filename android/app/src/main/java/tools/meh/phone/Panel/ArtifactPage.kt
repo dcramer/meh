@@ -19,6 +19,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -31,9 +34,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -139,6 +148,10 @@ class ArtifactPageController(private val gateway: Gateway) {
 
     fun pin(artifactId: String, pinned: Boolean) {
         gateway.ask("pin_artifact", "artifact" to artifactId, "pinned" to pinned)
+    }
+
+    fun rename(artifactId: String, name: String) {
+        gateway.ask("rename_artifact", "artifact" to artifactId, "name" to name)
     }
 
     fun closePanel() {
@@ -305,7 +318,8 @@ fun ArtifactPage(
     var selectedSourceFile by remember { mutableStateOf<String?>(null) }
     var showExportDialog by remember { mutableStateOf(false) }
     var exportIncludeState by remember { mutableStateOf(false) }
-    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember(artifactId) { mutableStateOf(false) }
+    var showRename by remember(artifactId) { mutableStateOf(false) }
     var restoreCandidate by remember { mutableStateOf<JSONObject?>(null) }
 
     DisposableEffect(thread, artifactId) {
@@ -408,6 +422,13 @@ fun ArtifactPage(
                                 onClick = {
                                     menuOpen = false
                                     gateway.artifact.compose(thread, artifactId, title)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Rename", style = Type.control, color = look.text) },
+                                onClick = {
+                                    menuOpen = false
+                                    showRename = true
                                 }
                             )
                         }
@@ -726,6 +747,14 @@ fun ArtifactPage(
                     Text("Cancel", color = look.quiet)
                 }
             }
+        )
+    }
+
+    if (showRename) {
+        RenameArtifactDialog(
+            initial = title,
+            dismiss = { showRename = false },
+            rename = { next -> gateway.artifact.rename(artifactId, next) }
         )
     }
 
@@ -1056,6 +1085,47 @@ private fun ArtifactExtensionDialog(
                 ) { _, _, _ -> }
             }
         }
+    }
+}
+
+@Composable
+internal fun RenameArtifactDialog(
+    initial: String,
+    dismiss: () -> Unit,
+    rename: (String) -> Unit
+) {
+    val look = LocalLook.current
+    var draft by remember { mutableStateOf(initial) }
+    val trimmed = draft.trim()
+    val canSave = trimmed.isNotEmpty() && trimmed != initial.trim()
+    fun submit() {
+        if (!canSave) return
+        rename(trimmed)
+        dismiss()
+    }
+    ConfirmAction(
+        title = "Rename this artifact",
+        button = "Rename",
+        dismiss = dismiss,
+        confirm = ::submit,
+        confirmEnabled = canSave
+    ) {
+        val focus = remember { FocusRequester() }
+        BasicTextField(
+            draft,
+            { draft = it },
+            Modifier.fillMaxWidth()
+                .background(look.raise2, RoundedCornerShape(Rounded.control))
+                .padding(12.dp)
+                .focusRequester(focus)
+                .semantics { contentDescription = "Name" },
+            textStyle = Type.control.copy(color = look.text),
+            singleLine = true,
+            cursorBrush = SolidColor(look.text),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { submit() })
+        )
+        LaunchedEffect(Unit) { focus.requestFocus() }
     }
 }
 

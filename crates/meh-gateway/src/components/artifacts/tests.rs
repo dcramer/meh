@@ -1872,3 +1872,140 @@ fn unpack_transfer_blobs_reads_and_drops_legacy_table() {
         .unwrap();
     assert!(!still_exists);
 }
+
+#[tokio::test]
+async fn client_rename_validates_authorizes_broadcasts_and_allows_archived() {
+    use crate::test_harness::Laptop;
+    use meh_link::api::{Endpoint as _, Scope};
+    use meh_proto::artifact::MAX_NAME_LEN;
+
+    assert_eq!(ManageArtifact::SCOPE, Scope::Operate);
+
+    let bench = Bench::new();
+    let project = ProjectId::made_at(1);
+    let thread = ThreadId::made_at(2);
+    let dev = Laptop::joins(&bench.gateway).id;
+    let caller = || {
+        bench
+            .gateway
+            .lets_in(dev, &[Scope::Operate, Scope::Read])
+            .unwrap()
+    };
+
+    let reader = Laptop::joins(&bench.gateway).id;
+    bench
+        .edits(|state| {
+            state.projects.insert(project, Project::default());
+            if let Some(device) = state.devices.get_mut(&reader) {
+                device.may = Some(BTreeSet::from(["read".into()]));
+            }
+        })
+        .unwrap();
+    assert!(
+        bench
+            .gateway
+            .lets_in(reader, &[ManageArtifact::SCOPE])
+            .is_err()
+    );
+
+    seed_thread(&bench, thread, project);
+    let mut req = create_req(
+        thread,
+        ArtifactScope::Project(project),
+        "Status Board",
+        None,
+    );
+    req.icon = Some("chart-bar".into());
+    let created = create_for_worker(&bench.gateway, &req, allow).unwrap();
+    let id = created.summary.id;
+    assert_eq!(created.summary.icon.as_deref(), Some("chart-bar"));
+
+    let mut rx = bench
+        .gateway
+        .with(|core| core.view().mine_mut::<State>().subscribe(id));
+
+    for bad_name in [
+        "".to_owned(),
+        "   \t ".to_owned(),
+        "x".repeat(MAX_NAME_LEN + 1),
+        "Bad\nName".to_owned(),
+        "Bad\u{202E}Name".to_owned(),
+    ] {
+        assert!(
+            manage_http(
+                bench.gateway.clone(),
+                caller(),
+                ManageArtifact {
+                    artifact: id,
+                    action: ManageArtifactAction::Rename {
+                        name: bad_name,
+                        icon: None,
+                    },
+                },
+            )
+            .await
+            .is_err()
+        );
+    }
+
+    let renamed = manage_http(
+        bench.gateway.clone(),
+        caller(),
+        ManageArtifact {
+            artifact: id,
+            action: ManageArtifactAction::Rename {
+                name: "  Renamed Board  ".into(),
+                icon: None,
+            },
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(renamed.name, "Renamed Board");
+    assert_eq!(renamed.icon.as_deref(), Some("chart-bar"));
+    assert!(!renamed.is_sandboxed);
+    assert!(renamed.updated_at_ms >= created.summary.updated_at_ms);
+    assert_eq!(
+        bench.gateway.index().artifacts.get(&id).unwrap().name,
+        "Renamed Board"
+    );
+    match rx.try_recv().unwrap() {
+        ArtifactEvent::VersionUpdated { summary } => {
+            assert_eq!(summary.name, "Renamed Board");
+            assert_eq!(summary.icon.as_deref(), Some("chart-bar"));
+        }
+        other => panic!("expected VersionUpdated event on rename, got {other:?}"),
+    }
+
+    let archived = manage_http(
+        bench.gateway.clone(),
+        caller(),
+        ManageArtifact {
+            artifact: id,
+            action: ManageArtifactAction::Archive,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(archived.archived_at_ms.is_some());
+
+    let renamed_archived = manage_http(
+        bench.gateway.clone(),
+        caller(),
+        ManageArtifact {
+            artifact: id,
+            action: ManageArtifactAction::Rename {
+                name: "Archived Name".into(),
+                icon: None,
+            },
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(renamed_archived.name, "Archived Name");
+    assert_eq!(renamed_archived.archived_at_ms, archived.archived_at_ms);
+    assert_eq!(
+        bench.gateway.index().artifacts.get(&id).unwrap().name,
+        "Archived Name"
+    );
+}

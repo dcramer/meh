@@ -56,6 +56,15 @@ impl PendingArtifactConfirmation {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ArtifactSummarySig {
+    name: String,
+    icon: Option<String>,
+    scope: ArtifactScope,
+    archived_at_ms: Option<u64>,
+    pinned: bool,
+}
+
 pub struct ArtifactView {
     host: ArtifactHost<ToApp>,
     active: Option<(Option<ThreadId>, ArtifactId)>,
@@ -81,6 +90,7 @@ pub struct ArtifactView {
     pending_confirmation: Option<(u64, PendingArtifactConfirmation)>,
     glances: Option<LiveQuery<GetArtifactGlances>>,
     last_ext_sig: Option<Value>,
+    last_summary_sig: Option<ArtifactSummarySig>,
     fetch_abort: Option<AbortHandle>,
     follow_abort: Option<AbortHandle>,
     inspect_abort: Option<AbortHandle>,
@@ -142,6 +152,7 @@ impl ArtifactView {
             pending_confirmation: None,
             glances: None,
             last_ext_sig: None,
+            last_summary_sig: None,
             fetch_abort: None,
             follow_abort: None,
             inspect_abort: None,
@@ -411,6 +422,7 @@ impl ArtifactView {
         self.pending_confirmation = None;
         self.glances = None;
         self.last_ext_sig = None;
+        self.last_summary_sig = None;
         self.frame_id = new_artifact_frame_id("mob");
         self.sync_inspect_watch();
         self.host.resume();
@@ -436,6 +448,7 @@ impl ArtifactView {
         self.pending_confirmation = None;
         self.glances = None;
         self.last_ext_sig = None;
+        self.last_summary_sig = None;
         self.host.end_capture();
         self.sync_inspect_watch();
         self.host.pause();
@@ -822,6 +835,7 @@ impl ArtifactView {
         let Some((_, artifact)) = self.active else {
             self.glances = None;
             self.last_ext_sig = None;
+            self.last_summary_sig = None;
             return false;
         };
         let has_any = !self.deleted
@@ -836,12 +850,33 @@ impl ArtifactView {
         {
             self.glances = Some(board.shows(GetArtifactGlances { artifact }));
         }
+        let mut changed = false;
         let next_sig = Value::Array(self.extensions_json(board));
         if self.last_ext_sig.as_ref() != Some(&next_sig) {
             self.last_ext_sig = Some(next_sig);
-            return true;
+            changed = true;
         }
-        false
+        let pinned = board.index.state.artifacts_pinned.get(&artifact) == Some(&true);
+        let next_summary_sig =
+            board
+                .index
+                .artifacts
+                .get(&artifact)
+                .map(|summary| ArtifactSummarySig {
+                    name: summary.name.clone(),
+                    icon: summary.icon.clone(),
+                    scope: summary.scope,
+                    archived_at_ms: summary.archived_at_ms,
+                    pinned,
+                });
+        if self.last_summary_sig != next_summary_sig {
+            self.last_summary_sig = next_summary_sig;
+            if let Some(summary) = board.index.artifacts.get(&artifact).cloned() {
+                self.host.update_summary(summary);
+            }
+            changed = true;
+        }
+        changed
     }
 
     fn extensions_json(&self, board: &ClientState) -> Vec<Value> {

@@ -4170,6 +4170,24 @@ test("artifact cards collapse per turn, omit opened cards, clamp long notes, and
     detail: "Created · Artifact · v2",
   });
 
+  await tab.run(
+    `meh.hear({ tell: "names", names: { devices: {}, profiles: {}, models: {}, artifacts: { "01ARTLIVE00000000000000003": "Live Metrics Renamed" } } }); ${frame}`,
+  );
+  const renamedCheck = await tab.run<{ sameNode: boolean; name: string; aria: string | null }>(
+    `const cards = [...document.querySelectorAll('.artifact-card')];
+     const live = cards[3];
+     return {
+       sameNode: live === window.__liveCard,
+       name: live.querySelector('.name')?.textContent ?? '',
+       aria: live.querySelector('.card-open')?.getAttribute('aria-label') ?? null,
+     };`,
+  );
+  assert.deepEqual(renamedCheck, {
+    sameNode: true,
+    name: "Live Metrics Renamed",
+    aria: "Live Metrics Renamed",
+  });
+
   await tab.size(280, 900);
   await tab.run(frame);
   const mobileOverflow = await tab.run<number>(`return document.documentElement.scrollWidth - document.documentElement.clientWidth`);

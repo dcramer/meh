@@ -1,6 +1,6 @@
 use crate::sign_ins;
 use meh_link::api::Index;
-use meh_proto::id::{DeviceId, ProfileId};
+use meh_proto::id::{ArtifactId, DeviceId, ProfileId};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -18,6 +18,9 @@ pub struct Names {
     pub devices: BTreeMap<DeviceId, String>,
     pub profiles: BTreeMap<ProfileId, ProfileName>,
     pub models: BTreeMap<ProfileId, BTreeMap<String, String>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(test, ts(optional, as = "Option<BTreeMap<ArtifactId, String>>"))]
+    pub artifacts: BTreeMap<ArtifactId, String>,
 }
 
 impl Names {
@@ -39,10 +42,57 @@ impl Names {
             let named = its.map(|model| (model.id.clone(), model.name.clone()));
             (*id, named.collect())
         });
+        let artifacts = index
+            .artifacts
+            .iter()
+            .map(|(id, summary)| (*id, summary.name.clone()));
         Self {
             devices: devices.collect(),
             profiles: profiles.collect(),
             models: models.collect(),
+            artifacts: artifacts.collect(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_proto::artifact::{ArtifactKind, ArtifactScope, ArtifactSummary};
+
+    #[test]
+    fn names_of_includes_artifact_names() {
+        let mut index = Index::default();
+        let id = ArtifactId::made_at(42);
+        index.artifacts.insert(
+            id,
+            ArtifactSummary {
+                id,
+                kind: ArtifactKind::Widget,
+                scope: ArtifactScope::Global,
+                name: "Initial Board".into(),
+                icon: None,
+                latest_version: 1,
+                state_schema_version: 1,
+                state_rev: 0,
+                has_errors: false,
+                is_sandboxed: false,
+                created_at_ms: 1,
+                updated_at_ms: 1,
+                archived_at_ms: None,
+            },
+        );
+        let names = Names::of(&index, None);
+        assert_eq!(
+            names.artifacts.get(&id).map(String::as_str),
+            Some("Initial Board")
+        );
+
+        index.artifacts.get_mut(&id).unwrap().name = "Renamed Board".into();
+        let updated = Names::of(&index, None);
+        assert_eq!(
+            updated.artifacts.get(&id).map(String::as_str),
+            Some("Renamed Board")
+        );
     }
 }

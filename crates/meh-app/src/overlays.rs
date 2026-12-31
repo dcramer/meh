@@ -406,6 +406,7 @@ pub struct Dialog {
     pub commands: Vec<(String, String)>,
     scroll: ScrollHandle,
     pub field: Option<Entity<InputState>>,
+    pub require_change_from: Option<String>,
     pub suggest: Option<Suggest>,
     other: Other,
     extra_action: Option<(String, Then)>,
@@ -427,6 +428,7 @@ impl Dialog {
             commands: vec![],
             scroll: ScrollHandle::new(),
             field: None,
+            require_change_from: None,
             suggest: None,
             other: Other::Cancel,
             extra_action: None,
@@ -435,6 +437,23 @@ impl Dialog {
             button: String::new(),
             then: Rc::new(|_, _, _, _| Answer::Done),
         }
+    }
+
+    pub fn field_is_ready(&self, cx: &App) -> bool {
+        let Some(field) = &self.field else {
+            return true;
+        };
+        let typed = field.read(cx).value();
+        let trimmed = typed.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        if let Some(initial) = &self.require_change_from
+            && trimmed == initial
+        {
+            return false;
+        }
+        true
     }
 }
 
@@ -1113,6 +1132,20 @@ impl Shell {
         cx.notify();
     }
 
+    pub fn ask_for_rename<A: Into<Answer>>(
+        &mut self,
+        title: impl Into<String>,
+        value: &str,
+        run: impl Fn(&mut Self, String, &mut Window, &mut Context<Self>) -> A + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ask_for(title, value, "Rename", run, window, cx);
+        if let Some(Overlay::Dialog(dialog)) = &mut self.over {
+            dialog.require_change_from = Some(value.trim().to_owned());
+        }
+    }
+
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_server_list_open() {
             return self.close_servers(cx);
@@ -1300,15 +1333,13 @@ impl Shell {
             .as_ref()
             .map(|field| field.read(cx).value().trim().to_owned());
         let is_ready = dialog.confirmation.is_ready()
+            && dialog.field_is_ready(cx)
             && dialog
                 .confirmation
                 .review
                 .as_ref()
                 .is_none_or(|review| review.connect_is_ready(self, cx));
-        if !is_ready
-            || dialog.confirmation.just_opened()
-            || typed.as_ref().is_some_and(String::is_empty)
-        {
+        if !is_ready || dialog.confirmation.just_opened() {
             return;
         }
         if dialog.confirmation.is_review() {
@@ -1360,7 +1391,10 @@ impl Shell {
             _ => return false,
         };
         match why_not {
-            Some(why) => (its.trouble, its.waits) = (Some(sentence(why)), false),
+            Some(why) => {
+                (its.trouble, its.waits) = (Some(sentence(why)), false);
+                cx.notify();
+            }
             None => self.dismiss(window, cx),
         }
         true
@@ -2246,6 +2280,7 @@ impl Shell {
             (header, caution, details, agree)
         };
         let is_ready = its.is_ready()
+            && dialog.field_is_ready(cx)
             && its
                 .review
                 .as_ref()

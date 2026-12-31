@@ -21,6 +21,14 @@ use meh_proto::{
 use serde_json::{Value, json};
 use std::time::Duration;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ArtifactManageAfter {
+    None,
+    ToastArchived,
+    Reload,
+    Pin,
+}
+
 impl Actor {
     pub(super) fn tell_artifact(&self) {
         self.tell(self.artifact.snapshot_json(&self.board));
@@ -701,27 +709,30 @@ impl Actor {
         &mut self,
         generation: u64,
         artifact: ArtifactId,
-        reload_after: bool,
-        pin_after: bool,
+        after: ArtifactManageAfter,
         res: Result<ArtifactSummary, ClientError>,
     ) {
         match res {
             Ok(summary) => {
-                if pin_after {
-                    self.board.change(meh_link::api::artifacts::PinArtifact {
-                        artifact,
-                        pinned: true,
-                    });
-                } else if !reload_after && summary.archived_at_ms.is_some() {
-                    self.toast_words(
-                        meh_client::toasts::Kind::Done,
-                        meh_client::toasts::Words {
-                            what: format!("Archived {}", summary.name),
-                            more: None,
-                        },
-                    );
+                match after {
+                    ArtifactManageAfter::Pin => {
+                        self.board.change(meh_link::api::artifacts::PinArtifact {
+                            artifact,
+                            pinned: true,
+                        });
+                    }
+                    ArtifactManageAfter::ToastArchived => {
+                        self.toast_words(
+                            meh_client::toasts::Kind::Done,
+                            meh_client::toasts::Words {
+                                what: format!("Archived {}", summary.name),
+                                more: None,
+                            },
+                        );
+                    }
+                    ArtifactManageAfter::None | ArtifactManageAfter::Reload => {}
                 }
-                if reload_after
+                if after == ArtifactManageAfter::Reload
                     && self.artifact.generation() == generation
                     && self.artifact.active().map(|(_, id)| id) == Some(artifact)
                 {
@@ -1059,7 +1070,56 @@ impl Actor {
                 })
                 .await;
             let _ = done.send(Done::ArtifactManaged(
-                generation, artifact, false, false, res,
+                generation,
+                artifact,
+                ArtifactManageAfter::ToastArchived,
+                res,
+            ));
+        });
+    }
+
+    pub(super) fn rename_artifact(&mut self, artifact: ArtifactId, name: String) {
+        if !self.can_operate() {
+            self.toast_cant("You don't have permission to rename artifacts.");
+            return;
+        }
+        let clean = match meh_proto::artifact::normalize_name(&name) {
+            Ok(clean) => clean,
+            Err(why) => {
+                self.toast_cant(&why);
+                return;
+            }
+        };
+        if self
+            .board
+            .index
+            .artifacts
+            .get(&artifact)
+            .is_some_and(|summary| summary.name == clean)
+        {
+            return;
+        }
+        let Some(link) = self.board.link.clone() else {
+            self.toast_cant("Not connected to gateway");
+            return;
+        };
+        let generation = self.artifact.generation();
+        let done = self.done.clone();
+        self.runtime.spawn(async move {
+            let res = link
+                .tell(ManageArtifact {
+                    artifact,
+                    action: ManageArtifactAction::Rename {
+                        name: clean,
+                        icon: None,
+                    },
+                })
+                .await;
+            let _ = done.send(Done::ArtifactManaged(
+                generation,
+                artifact,
+                ArtifactManageAfter::None,
+                res,
             ));
         });
     }
@@ -1080,16 +1140,21 @@ impl Actor {
             return;
         };
         let parsed = match action {
-            "archive" => Some((ManageArtifactAction::Archive, false, false)),
-            "restore_archived" => Some((ManageArtifactAction::RestoreArchived, true, false)),
+            "archive" => Some((
+                ManageArtifactAction::Archive,
+                ArtifactManageAfter::ToastArchived,
+            )),
+            "restore_archived" => Some((
+                ManageArtifactAction::RestoreArchived,
+                ArtifactManageAfter::Reload,
+            )),
             "restore_version" => version.map(|v| {
                 (
                     ManageArtifactAction::RestoreVersion {
                         version: v,
                         expected_version,
                     },
-                    true,
-                    false,
+                    ArtifactManageAfter::Reload,
                 )
             }),
             "restore_checkpoint" => version.map(|v| {
@@ -1099,21 +1164,30 @@ impl Actor {
                         expected_version,
                         expected_state_rev,
                     },
-                    true,
-                    false,
+                    ArtifactManageAfter::Reload,
                 )
             }),
             "promote" => scope_kind
                 .zip(scope_id)
                 .and_then(|(k, id)| ArtifactScope::from_parts(k, id).ok())
-                .map(|target| (ManageArtifactAction::Promote { target }, false, false)),
+                .map(|target| {
+                    (
+                        ManageArtifactAction::Promote { target },
+                        ArtifactManageAfter::None,
+                    )
+                }),
             "promote_and_pin" => scope_kind
                 .zip(scope_id)
                 .and_then(|(k, id)| ArtifactScope::from_parts(k, id).ok())
-                .map(|target| (ManageArtifactAction::Promote { target }, false, true)),
+                .map(|target| {
+                    (
+                        ManageArtifactAction::Promote { target },
+                        ArtifactManageAfter::Pin,
+                    )
+                }),
             _ => None,
         };
-        let Some((manage_action, reload_after, pin_after)) = parsed else {
+        let Some((manage_action, after)) = parsed else {
             return;
         };
         let generation = self.artifact.generation();
@@ -1125,13 +1199,7 @@ impl Actor {
                     action: manage_action,
                 })
                 .await;
-            let _ = done.send(Done::ArtifactManaged(
-                generation,
-                artifact,
-                reload_after,
-                pin_after,
-                res,
-            ));
+            let _ = done.send(Done::ArtifactManaged(generation, artifact, after, res));
         });
     }
 

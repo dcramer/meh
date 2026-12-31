@@ -212,6 +212,7 @@ fun ConfirmAction(
     button: String,
     dismiss: () -> Unit,
     confirm: () -> Unit,
+    confirmEnabled: Boolean = true,
     leading: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
@@ -234,8 +235,11 @@ fun ConfirmAction(
                         Text("Cancel", style = Type.control, color = look.quiet, maxLines = 1)
                     }
                     Box(
-                        Modifier.heightIn(min = Size.row).background(look.text, RoundedCornerShape(Rounded.control))
-                            .press(action = confirm).padding(horizontal = 14.dp), Alignment.Center
+                        Modifier.heightIn(min = Size.row)
+                            .alpha(if (confirmEnabled) 1f else 0.5f)
+                            .background(look.text, RoundedCornerShape(Rounded.control))
+                            .press(enabled = confirmEnabled, action = confirm).padding(horizontal = 14.dp),
+                        Alignment.Center
                     ) {
                         Text(button, style = Type.control, color = look.ink, maxLines = 1)
                     }

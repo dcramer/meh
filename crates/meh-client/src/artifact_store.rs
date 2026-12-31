@@ -574,6 +574,33 @@ impl ArtifactStore {
         }
     }
 
+    pub fn sync_summary_from_index(
+        &mut self,
+        gateway: DeviceId,
+        artifact: ArtifactId,
+        summary: &ArtifactSummary,
+    ) {
+        let Some(entry) = self.entries.get_mut(&(gateway, artifact)) else {
+            return;
+        };
+        if entry.deleted {
+            return;
+        }
+        let Some(existing) = &mut entry.summary else {
+            return;
+        };
+        if summary.updated_at_ms < existing.updated_at_ms {
+            return;
+        }
+        existing.name.clone_from(&summary.name);
+        existing.icon.clone_from(&summary.icon);
+        existing.scope = summary.scope;
+        existing.archived_at_ms = summary.archived_at_ms;
+        existing.updated_at_ms = summary.updated_at_ms;
+        existing.is_sandboxed = summary.is_sandboxed;
+        existing.has_errors = summary.has_errors;
+    }
+
     pub fn subscribe(&mut self, gateway: DeviceId, artifact: ArtifactId) -> u64 {
         let entry = self.ensure_entry(gateway, artifact);
         entry.next_subscription_id = entry.next_subscription_id.saturating_add(1);
@@ -1734,5 +1761,45 @@ mod tests {
         child_art.scope = ArtifactScope::Thread(child);
         index.artifacts.insert(child_art.id, child_art);
         assert_eq!(threads_owned_artifacts(&index, [parent, child]), (1, 0));
+    }
+
+    #[test]
+    fn sync_summary_from_index_updates_metadata_without_clobbering_version_or_rev() {
+        let mut store = ArtifactStore::memory();
+        let gw = DeviceId::made_at(1);
+        let art = ArtifactId::made_at(2);
+        let sub = store.subscribe(gw, art);
+        let mut initial = sample_summary(art, 5, 2);
+        initial.name = "Original".into();
+        initial.updated_at_ms = 100;
+        store.apply_event(
+            gw,
+            art,
+            sub,
+            ArtifactEvent::Snapshot {
+                summary: initial,
+                state: json!({"k": 1}),
+                diagnostics: vec![],
+            },
+        );
+
+        let mut stale = sample_summary(art, 1, 1);
+        stale.name = "Stale".into();
+        stale.updated_at_ms = 50;
+        store.sync_summary_from_index(gw, art, &stale);
+        assert_eq!(
+            store.entry(gw, art).unwrap().summary.as_ref().unwrap().name,
+            "Original"
+        );
+
+        let mut renamed = sample_summary(art, 1, 1);
+        renamed.name = "Renamed".into();
+        renamed.updated_at_ms = 200;
+        store.sync_summary_from_index(gw, art, &renamed);
+        let entry = store.entry(gw, art).unwrap();
+        assert_eq!(entry.summary.as_ref().unwrap().name, "Renamed");
+        assert_eq!(entry.confirmed_version, 2);
+        assert_eq!(entry.confirmed_rev, 5);
+        store.unsubscribe(gw, art, sub);
     }
 }

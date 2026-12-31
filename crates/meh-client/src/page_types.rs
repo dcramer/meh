@@ -725,6 +725,7 @@ fn names() -> Names {
         devices: [(id(1), "desk".to_owned())].into(),
         profiles: [(id(1), profile)].into(),
         models: [(id(1), [("opus".to_owned(), "Opus".to_owned())].into())].into(),
+        artifacts: Default::default(),
     }
 }
 

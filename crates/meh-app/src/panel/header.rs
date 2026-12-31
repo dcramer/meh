@@ -71,12 +71,19 @@ impl Shell {
             .into_any_element()
     }
 
-    pub(crate) fn tab_title(&self, tab: &meh_client::tabs::Tab) -> String {
+    pub(crate) fn tab_title(&self, tab: &meh_client::tabs::Tab, cx: &App) -> String {
         match &tab.key {
             Key::Tool(id) => self
                 .side
                 .plugin(id)
                 .map_or(tab.name.clone(), |plugin| plugin.name.clone()),
+            Key::Artifact(id) => self
+                .hub
+                .read(cx)
+                .index
+                .artifacts
+                .get(id)
+                .map_or_else(|| tab.name.clone(), |summary| summary.name.clone()),
             _ => tab.name.clone(),
         }
     }

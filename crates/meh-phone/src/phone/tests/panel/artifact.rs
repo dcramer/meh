@@ -171,3 +171,139 @@ fn artifact_compose_prefills_focused_and_falls_back_on_expired_thread() {
         "Global artifact NewThread(None) prefill must set needs_project"
     );
 }
+
+#[test]
+fn rename_artifact_validates_checks_permission_and_refreshes_open_panel() {
+    use meh_link::api::{
+        Endpoint as _,
+        artifacts::{ManageArtifact, ManageArtifactAction},
+    };
+
+    let mut its = shown();
+    let thread = its.thread;
+    let art = ArtifactId::made_at(79);
+    add_artifact(
+        &mut its.bench,
+        art,
+        "City Map",
+        ArtifactScope::Thread(thread),
+    );
+
+    its.ask(json!({
+        "ask": "open_artifact",
+        "thread": thread,
+        "artifact": art,
+    }));
+    its.heard.clear();
+
+    let sent_manage = |says: &Says| -> Vec<Value> {
+        says.asked_for()
+            .into_iter()
+            .filter(|(name, _)| *name == ManageArtifact::NAME)
+            .map(|(_, body)| body)
+            .collect()
+    };
+
+    its.ask(json!({
+        "ask": "rename_artifact",
+        "artifact": art,
+        "name": "   ",
+    }));
+    let heard = std::mem::take(&mut its.heard);
+    assert!(
+        heard.iter().any(|ev| ev["heard"] == "toasts"),
+        "empty rename must toast an error: {heard:?}"
+    );
+    assert!(
+        sent_manage(&its.says).is_empty(),
+        "empty rename must not hit gateway"
+    );
+
+    its.ask(json!({
+        "ask": "rename_artifact",
+        "artifact": art,
+        "name": "  City Map  ",
+    }));
+    assert!(sent_manage(&its.says).is_empty());
+
+    let updated_summary = ArtifactSummary {
+        id: art,
+        kind: ArtifactKind::Widget,
+        name: "Metro Map".to_owned(),
+        icon: None,
+        scope: ArtifactScope::Thread(thread),
+        latest_version: 1,
+        state_rev: 0,
+        state_schema_version: 1,
+        has_errors: false,
+        is_sandboxed: false,
+        created_at_ms: 1,
+        updated_at_ms: 10,
+        archived_at_ms: Some(5),
+    };
+    its.says
+        .will_say_to(ManageArtifact::NAME, Ok(json!(updated_summary)));
+    its.ask(json!({
+        "ask": "rename_artifact",
+        "artifact": art,
+        "name": "  Metro Map  ",
+    }));
+
+    let _ = its.until(|ev| ev["heard"] == "artifact");
+    let sent = sent_manage(&its.says);
+    assert_eq!(sent.len(), 1);
+    let sent_req: ManageArtifact = serde_json::from_value(sent[0].clone()).unwrap();
+    assert_eq!(sent_req.artifact, art);
+    assert_eq!(
+        sent_req.action,
+        ManageArtifactAction::Rename {
+            name: "Metro Map".to_owned(),
+            icon: None,
+        }
+    );
+    assert!(
+        !its.heard
+            .iter()
+            .any(|ev| ev["heard"] == "toasts" && ev.to_string().contains("Archived ")),
+        "renaming an archived artifact must not emit an Archived toast: {:?}",
+        its.heard
+    );
+
+    its.heard.clear();
+    its.bench.actor.told(Told::News(News::Artifact {
+        artifact: art,
+        summary: Some(Box::new(updated_summary)),
+    }));
+    its.draws();
+    assert!(
+        its.heard
+            .iter()
+            .any(|ev| ev["heard"] == "artifact" && ev["name"] == "Metro Map"),
+        "News::Artifact rename must refresh open artifact snapshot: {:?}",
+        its.heard
+    );
+
+    let me = its.bench.actor.board.link.as_ref().unwrap().paired().device;
+    its.bench.actor.board.index.beneath(|index| {
+        let mut device = meh_link::shared::Device::new(
+            "Phone".to_owned(),
+            meh_link::pairing::DeviceKind::Phone,
+            meh_link::keys::DeviceKey::generate().public(),
+        );
+        device.may = Some(std::collections::BTreeSet::from(["read".to_owned()]));
+        index.state.devices.insert(me, device);
+    });
+    assert!(!its.bench.actor.can_operate());
+    its.heard.clear();
+    let _ = sent_manage(&its.says);
+    its.ask(json!({
+        "ask": "rename_artifact",
+        "artifact": art,
+        "name": "Blocked Name",
+    }));
+    assert!(sent_manage(&its.says).is_empty());
+    assert!(
+        its.heard.iter().any(|ev| ev["heard"] == "toasts"),
+        "read-only rename must toast an error"
+    );
+}

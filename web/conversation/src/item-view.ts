@@ -197,9 +197,13 @@ class ArtifactCardControls {
   #openBtn: HTMLButtonElement;
   #sideBtn: HTMLButtonElement | null;
   #tabBtn: HTMLButtonElement | null;
+  #context: ViewContext;
+  #block: ArtifactLinkBlock;
   #id = "";
 
   constructor(block: ArtifactLinkBlock, context: ViewContext) {
+    this.#context = context;
+    this.#block = block;
     const about = el("span", { class: "about" }, this.#name, this.#detail);
     const act = (inTab?: boolean) => {
       context.send({ call: "openPanel", name: "artifact", detail: this.#id, ...(inTab && { inTab: true }) });
@@ -220,8 +224,9 @@ class ArtifactCardControls {
   }
 
   update(block: ArtifactLinkBlock) {
+    this.#block = block;
     this.#id = artifactIdOf(block);
-    const name = block.name || "Artifact";
+    const name = this.#context.names.artifacts?.[this.#id] || block.name || "Artifact";
     const detail = block.mime || "Artifact";
     const tip = detail ? `${name}\n${detail}` : name;
     this.#name.textContent = name;
@@ -238,6 +243,10 @@ class ArtifactCardControls {
       this.#tabBtn.title = label;
       this.#tabBtn.setAttribute("aria-label", label);
     }
+  }
+
+  rename() {
+    this.update(this.#block);
   }
 }
 
@@ -265,6 +274,10 @@ export class CardView implements ItemView {
     if (!this.#artifact || item.is !== "card") return;
     const { block } = item.placed;
     if (isArtifactCardBlock(block, item.by)) this.#artifact.update(block);
+  }
+
+  rename() {
+    this.#artifact?.rename();
   }
 }
 

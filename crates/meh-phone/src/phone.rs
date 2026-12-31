@@ -187,8 +187,7 @@ enum Done {
     ArtifactManaged(
         u64,
         meh_proto::id::ArtifactId,
-        bool,
-        bool,
+        artifact::ArtifactManageAfter,
         Result<meh_proto::artifact::ArtifactSummary, ClientError>,
     ),
     ArtifactVersionsLoaded(
@@ -1053,8 +1052,8 @@ impl Actor {
             Done::ArtifactMutation(gateway, artifact, op_id, outcome) => {
                 self.finish_artifact_mutation(gateway, artifact, op_id, outcome);
             }
-            Done::ArtifactManaged(generation, artifact, reload_after, pin_after, res) => {
-                self.finish_artifact_managed(generation, artifact, reload_after, pin_after, res);
+            Done::ArtifactManaged(generation, artifact, after, res) => {
+                self.finish_artifact_managed(generation, artifact, after, res);
             }
             Done::ArtifactVersionsLoaded(generation, artifact, res) => {
                 self.finish_artifact_versions(generation, artifact, res);
@@ -1920,6 +1919,9 @@ impl Actor {
             }
             Ask::ArchiveArtifact { artifact } => {
                 self.archive_artifact_by_id(artifact);
+            }
+            Ask::RenameArtifact { artifact, name } => {
+                self.rename_artifact(artifact, name);
             }
             Ask::GetAccounts { device } => {
                 let device_name = compose::name(&self.board.index, device);
