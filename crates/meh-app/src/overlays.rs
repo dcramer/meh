@@ -2257,7 +2257,6 @@ impl Shell {
                 .review
                 .as_ref()
                 .is_none_or(|review| review.connect_is_ready(self, cx));
-        let is_automation_review = is_automation && its.is_review();
         let is_permission_review = its.is_review() && connect_step.is_none();
         let details = (!body.is_empty())
             .then(|| dialog::scrolls("details", px(10.), body, &dialog.scroll, cx));
