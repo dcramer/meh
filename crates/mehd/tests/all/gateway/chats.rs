@@ -239,6 +239,37 @@ async fn a_deleted_chat_leaves_nothing_behind() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_project_thread_can_adopt_a_standalone_chat_from_thread_list() {
+    let mut c = chats().await;
+    c.remote.net.works();
+    let (chat, folder) = c.start("Compare these phones").await;
+    c.remote.chat = None;
+    let parent = c.remote.start("Build the comparison page").await;
+    settled(c.worker()).await;
+    let tools = c.tools();
+    let run = async |name, args| {
+        let reply = soon(tools.run(parent, name, args)).await.unwrap();
+        serde_json::from_str::<Value>(&reply).unwrap()
+    };
+
+    let chats = run("thread_list", json!({"scope": "chats"})).await;
+    let id = &chats["threads"][0]["thread"];
+    assert_eq!(*id, json!(chat));
+    let adopted = run("thread_adopt", json!({"thread": id})).await;
+    assert_eq!(adopted["adopted"], true, "{adopted}");
+
+    let children = run("thread_list", json!({})).await;
+    assert_eq!(children["threads"][0]["thread"], *id);
+    assert_eq!(children["threads"][0]["chat"], true);
+    meh_testing::until(
+        async || c.worker().summary(chat).unwrap().parent,
+        |above| *above == Some(parent),
+    )
+    .await;
+    assert_eq!(c.folder(chat), folder);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_chats_subthread_starts_with_its_files() {
     let c = chats().await;
     let (chat, folder) = c.start("Compare these phones").await;
