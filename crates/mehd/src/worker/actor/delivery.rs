@@ -325,8 +325,9 @@ impl Actor {
             }
             self.process.is_told_the_first(local.counted.clone());
         }
-        let is_new = local.session.is_none();
-        let so_far = match is_new {
+        let is_new_session =
+            local.session.is_none() || (local.is_new_session && local.just_heard.is_empty());
+        let so_far = match is_new_session {
             true => self.so_far(&batch).await,
             false => Ok(None),
         };
@@ -337,13 +338,13 @@ impl Actor {
                 return self.fail_turn_start(&error.to_string());
             }
         };
-        batch.space_note = self.tell_of_space(&mut local, is_new);
+        batch.space_note = self.tell_of_space(&mut local, is_new_session);
         let handover = new_uuid();
         local.wakes += u32::from(is_counted);
         let choice = self.summary.choice.clone();
         local.accounting.begin(choice.clone());
         if !self.record_turn_handover(&mut local, &batch, so_far.is_some(), &handover) {
-            if is_new {
+            if is_new_session {
                 self.process.leave();
             }
             return;
@@ -405,7 +406,7 @@ impl Actor {
             self.look_soon(false);
             return self.detach_agent();
         }
-        if is_new {
+        if is_new_session {
             self.process.leave();
         }
         let (choice, usage) = self.settle_forced_usage(&mut before);
