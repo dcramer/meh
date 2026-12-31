@@ -1,0 +1,21 @@
+Event(TurnStarted)
+Heard { handover: "h-1", is_saved: false }
+Live(Thinking { summary: None })
+Live(Thinking { summary: Some("Reading the question") })
+Live(Thinking { summary: Some("I should look at both sides first.") })
+Live(Text { message: message 1, append: "Both " })
+Live(Text { message: message 1, append: "are " })
+Live(Text { message: message 1, append: "fine." })
+Event(AgentMessage { id: message 1, content: [Text { text: "Both are fine." }] })
+Event(Responded(Response { began_ms: 1798677001235, ended_ms: 1798677001288, first_chunk_ms: Some(52), model: Some("claude-sonnet-5-5"), usage: Some(Usage { input: 10, output: 21, cache_read: 200, cache_write: 30, cost_micros: None }), helper: None, cut_off: false }))
+Event(ContextUsed(ContextUsed { tokens: 261, window: None, model: Some("claude-sonnet-5-5") }))
+Event(ContextUsed(ContextUsed { tokens: 261, window: Some(1000000), model: Some("claude-sonnet-5-5") }))
+TurnFinished { end: Finished, usage: UsageTotals { all: Usage { input: 10, output: 21, cache_read: 200, cache_write: 30, cost_micros: Some(325) }, by_model: {"claude-sonnet-5-5": Usage { input: 10, output: 21, cache_read: 200, cache_write: 30, cost_micros: Some(325) }} }, counted: UsageTotals { all: Usage { input: 10, output: 21, cache_read: 200, cache_write: 30, cost_micros: Some(325) }, by_model: {"claude-sonnet-5-5": Usage { input: 10, output: 21, cache_read: 200, cache_write: 30, cost_micros: Some(325) }} } }
+Event(TurnStarted)
+Heard { handover: "h-2", is_saved: false }
+Live(Text { message: message 2, append: "And again." })
+Event(AgentMessage { id: message 2, content: [Text { text: "And again." }] })
+Event(Responded(Response { began_ms: 1798677001312, ended_ms: 1798677001316, first_chunk_ms: Some(4), model: Some("claude-sonnet-5-5"), usage: Some(Usage { input: 10, output: 22, cache_read: 200, cache_write: 30, cost_micros: None }), helper: None, cut_off: false }))
+Event(ContextUsed(ContextUsed { tokens: 262, window: None, model: Some("claude-sonnet-5-5") }))
+Event(ContextUsed(ContextUsed { tokens: 262, window: Some(1000000), model: Some("claude-sonnet-5-5") }))
+TurnFinished { end: Finished, usage: UsageTotals { all: Usage { input: 10, output: 22, cache_read: 200, cache_write: 30, cost_micros: Some(335) }, by_model: {"claude-sonnet-5-5": Usage { input: 10, output: 22, cache_read: 200, cache_write: 30, cost_micros: Some(335) }} }, counted: UsageTotals { all: Usage { input: 20, output: 43, cache_read: 400, cache_write: 60, cost_micros: Some(660) }, by_model: {"claude-sonnet-5-5": Usage { input: 20, output: 43, cache_read: 400, cache_write: 60, cost_micros: Some(660) }} } }

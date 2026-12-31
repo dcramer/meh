@@ -1,0 +1,9 @@
+Event(TurnStarted)
+Heard { handover: "h-1", is_saved: false }
+Live(Text { message: message 1, append: "Hello." })
+Event(AgentMessage { id: message 1, content: [Text { text: "Hello." }] })
+Event(Responded(Response { began_ms: 1798677000752, ended_ms: 1798677000805, first_chunk_ms: Some(52), model: Some("claude-sonnet-5-5"), usage: Some(Usage { input: 10, output: 21, cache_read: 200, cache_write: 30, cost_micros: None }), helper: None, cut_off: false }))
+Event(ContextUsed(ContextUsed { tokens: 261, window: None, model: Some("claude-sonnet-5-5") }))
+Quota([Reading { limit: "claude", name: None, window: "week", used_percent: 90.0, resets_at_ms: Some(1899999999000), as_of_ms: 1798677000805 }])
+Event(ContextUsed(ContextUsed { tokens: 261, window: Some(1000000), model: Some("claude-sonnet-5-5") }))
+TurnFinished { end: Finished, usage: UsageTotals { all: Usage { input: 10, output: 21, cache_read: 200, cache_write: 30, cost_micros: Some(325) }, by_model: {"claude-sonnet-5-5": Usage { input: 10, output: 21, cache_read: 200, cache_write: 30, cost_micros: Some(325) }} }, counted: UsageTotals { all: Usage { input: 10, output: 21, cache_read: 200, cache_write: 30, cost_micros: Some(325) }, by_model: {"claude-sonnet-5-5": Usage { input: 10, output: 21, cache_read: 200, cache_write: 30, cost_micros: Some(325) }} } }

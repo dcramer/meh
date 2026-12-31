@@ -1,0 +1,10 @@
+Event(TurnStarted)
+Heard { handover: "h-1", is_saved: false }
+Live(Trouble { text: "Anthropic is overloaded. Trying again." })
+Live(Trouble { text: "Anthropic answered with an error (500). Trying again." })
+Live(Text { message: message 1, append: "There." })
+Event(AgentMessage { id: message 1, content: [Text { text: "There." }] })
+Event(Responded(Response { began_ms: 1798677000765, ended_ms: 1798677002568, first_chunk_ms: Some(1802), model: Some("claude-sonnet-5-5"), usage: Some(Usage { input: 10, output: 23, cache_read: 200, cache_write: 30, cost_micros: None }), helper: None, cut_off: false }))
+Event(ContextUsed(ContextUsed { tokens: 263, window: None, model: Some("claude-sonnet-5-5") }))
+Event(ContextUsed(ContextUsed { tokens: 263, window: Some(1000000), model: Some("claude-sonnet-5-5") }))
+TurnFinished { end: Finished, usage: UsageTotals { all: Usage { input: 10, output: 23, cache_read: 200, cache_write: 30, cost_micros: Some(345) }, by_model: {"claude-sonnet-5-5": Usage { input: 10, output: 23, cache_read: 200, cache_write: 30, cost_micros: Some(345) }} }, counted: UsageTotals { all: Usage { input: 10, output: 23, cache_read: 200, cache_write: 30, cost_micros: Some(345) }, by_model: {"claude-sonnet-5-5": Usage { input: 10, output: 23, cache_read: 200, cache_write: 30, cost_micros: Some(345) }} } }

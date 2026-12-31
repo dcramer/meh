@@ -1,0 +1,16 @@
+Event(TurnStarted)
+Heard { handover: "h-1", is_saved: false }
+Event(Step(Step { id: "toolu_1_0", kind: Other, subject: "CronCreate", status: Running, files: [], result: [], helper: None, tool: Some("CronCreate"), brief: None, about: None, mcp: None }))
+Event(Step(Step { id: "toolu_1_1", kind: Other, subject: "CronCreate", status: Running, files: [], result: [], helper: None, tool: Some("CronCreate"), brief: None, about: None, mcp: None }))
+Event(Responded(Response { began_ms: 1798677000723, ended_ms: 1798677000769, first_chunk_ms: Some(42), model: Some("claude-sonnet-5-5"), usage: Some(Usage { input: 10, output: 21, cache_read: 200, cache_write: 30, cost_micros: None }), helper: None, cut_off: false }))
+Event(ContextUsed(ContextUsed { tokens: 261, window: None, model: Some("claude-sonnet-5-5") }))
+Event(Step(Step { id: "toolu_1_0", kind: Other, subject: "CronCreate", status: Done, files: [], result: [Text { text: "Scheduled recurring job a5addc1b (Every day at 9:00 AM). Next run: Dec 31 9:30am. Session-only (not written to disk, dies when Claude exits). Auto-expires after 30 days. Use CronDelete to cancel sooner." }], helper: None, tool: Some("CronCreate"), brief: None, about: None, mcp: None }))
+HasNoPlans(false)
+Event(Step(Step { id: "toolu_1_1", kind: Other, subject: "CronCreate", status: Done, files: [], result: [Text { text: "Scheduled one-shot task 04137e49 (30 14 27 2 *). Next run: Feb 27 2:30pm. Session-only (not written to disk, dies when Claude exits). It will fire once then auto-delete." }], helper: None, tool: Some("CronCreate"), brief: None, about: None, mcp: None }))
+Live(Text { message: message 1, append: "Planned." })
+Event(AgentMessage { id: message 1, content: [Text { text: "Planned." }] })
+Event(Responded(Response { began_ms: 1798677000783, ended_ms: 1798677000788, first_chunk_ms: Some(5), model: Some("claude-sonnet-5-5"), usage: Some(Usage { input: 10, output: 22, cache_read: 200, cache_write: 30, cost_micros: None }), helper: None, cut_off: false }))
+Event(ContextUsed(ContextUsed { tokens: 262, window: None, model: Some("claude-sonnet-5-5") }))
+Event(WakeUps { wake_ups: [WakeUp { id: "a5addc1b", text: "Look at the build", at_ms: Some(1798709400000) }, WakeUp { id: "04137e49", text: "Wish them well", at_ms: Some(1803738598566) }] })
+Event(ContextUsed(ContextUsed { tokens: 262, window: Some(1000000), model: Some("claude-sonnet-5-5") }))
+TurnFinished { end: Finished, usage: UsageTotals { all: Usage { input: 20, output: 43, cache_read: 400, cache_write: 60, cost_micros: Some(660) }, by_model: {"claude-sonnet-5-5": Usage { input: 20, output: 43, cache_read: 400, cache_write: 60, cost_micros: Some(660) }} }, counted: UsageTotals { all: Usage { input: 20, output: 43, cache_read: 400, cache_write: 60, cost_micros: Some(660) }, by_model: {"claude-sonnet-5-5": Usage { input: 20, output: 43, cache_read: 400, cache_write: 60, cost_micros: Some(660) }} } }

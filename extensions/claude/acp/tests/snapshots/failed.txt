@@ -1,0 +1,5 @@
+Event(TurnStarted)
+Heard { handover: "h-1", is_saved: false }
+Event(AgentMessage { id: message 1, content: [Text { text: "API Error: 400 That is too much" }] })
+Event(Responded(Response { began_ms: 1798677000774, ended_ms: 1798677000925, first_chunk_ms: None, model: None, usage: None, helper: None, cut_off: true }))
+Event(TurnFinished { end: Failed { error: "API Error: 400 That is too much" }, usage: UsageTotals { all: Usage { input: 0, output: 0, cache_read: 0, cache_write: 0, cost_micros: None }, by_model: {} }, nothing_for_you: false, goes_on: false })

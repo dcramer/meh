@@ -1,0 +1,6 @@
+Event(TurnStarted)
+Heard { handover: "h-1", is_saved: false }
+Event(Step(Step { id: "toolu_1_0", kind: Run, subject: "sleep 20", status: Running, files: [], result: [], helper: None, tool: Some("Bash"), brief: None, about: None, mcp: None }))
+Event(Responded(Response { began_ms: 1798677000639, ended_ms: 1798677000755, first_chunk_ms: Some(52), model: Some("claude-sonnet-5-5"), usage: Some(Usage { input: 10, output: 21, cache_read: 200, cache_write: 30, cost_micros: None }), helper: None, cut_off: false }))
+Event(ContextUsed(ContextUsed { tokens: 261, window: None, model: Some("claude-sonnet-5-5") }))
+CutOff("Claude Code process terminated by signal SIGKILL")

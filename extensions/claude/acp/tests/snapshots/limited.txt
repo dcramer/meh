@@ -1,0 +1,7 @@
+Event(TurnStarted)
+Heard { handover: "h-1", is_saved: false }
+Quota([])
+Event(AgentMessage { id: message 1, content: [Text { text: "You've hit your 5-hour limit · resets Mar 17, 2030 at 5:46pm (UTC)" }] })
+Event(Responded(Response { began_ms: 1798677000789, ended_ms: 1798677000853, first_chunk_ms: None, model: None, usage: None, helper: None, cut_off: true }))
+Event(Paused { window: "5-hour", until_ms: 1899999999000, auto_resume: true, tries_again: false, cut_off: None })
+Event(TurnFinished { end: Interrupted, usage: UsageTotals { all: Usage { input: 0, output: 0, cache_read: 0, cache_write: 0, cost_micros: None }, by_model: {} }, nothing_for_you: false, goes_on: false })

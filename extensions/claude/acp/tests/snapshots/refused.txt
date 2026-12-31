@@ -1,0 +1,17 @@
+Event(TurnStarted)
+Heard { handover: "h-1", is_saved: false }
+Live(Text { message: message 1, append: "I can’t" })
+Event(AgentMessage { id: message 1, content: [Text { text: "I can’t" }] })
+Event(Responded(Response { began_ms: 1798677000724, ended_ms: 1798677000776, first_chunk_ms: Some(50), model: Some("claude-sonnet-5-5"), usage: Some(Usage { input: 10, output: 21, cache_read: 200, cache_write: 30, cost_micros: None }), helper: None, cut_off: false }))
+Event(ContextUsed(ContextUsed { tokens: 261, window: None, model: Some("claude-sonnet-5-5") }))
+Live(Text { message: message 2, append: "I can’t" })
+Event(AgentMessage { id: message 2, content: [Text { text: "I can’t" }] })
+Event(Blocked(Blocked { category: Some("cyber"), model: Some("claude-sonnet-5-5"), went_on_with: Some("claude-sonnet-5") }))
+Event(Responded(Response { began_ms: 1798677000778, ended_ms: 1798677000789, first_chunk_ms: Some(4), model: Some("claude-sonnet-5-5"), usage: Some(Usage { input: 10, output: 22, cache_read: 200, cache_write: 30, cost_micros: None }), helper: None, cut_off: false }))
+Event(ContextUsed(ContextUsed { tokens: 262, window: None, model: Some("claude-sonnet-5-5") }))
+Live(Text { message: message 3, append: "I can’t" })
+Event(AgentMessage { id: message 3, content: [Text { text: "I can’t" }] })
+Event(Blocked(Blocked { category: Some("cyber"), model: Some("claude-sonnet-5"), went_on_with: None }))
+Event(AgentMessage { id: message 4, content: [Text { text: "API Error: Sonnet 5's safeguards flagged this message. Our intentionally broad safeguards allow us to deliver more capabilities faster, but can sometimes flag legitimate cybersecurity work. Learn more: https://support.claude.com/en/articles/14604842-real-time-cyber-safeguards-on-claude\n\nDetails: `[cyber]`\n\nMessage ID: msg_3" }] })
+Event(ContextUsed(ContextUsed { tokens: 262, window: Some(1000000), model: Some("claude-sonnet-5-5") }))
+TurnFinished { end: Failed { error: "API Error: Sonnet 5's safeguards flagged this message. Our intentionally broad safeguards allow us to deliver more capabilities faster, but can sometimes flag legitimate cybersecurity work. Learn more: https://support.claude.com/en/articles/14604842-real-time-cyber-safeguards-on-claude\n\nDetails: `[cyber]`\n\nMessage ID: msg_3" }, usage: UsageTotals { all: Usage { input: 30, output: 66, cache_read: 600, cache_write: 90, cost_micros: Some(1025) }, by_model: {"claude-sonnet-5": Usage { input: 10, output: 23, cache_read: 200, cache_write: 30, cost_micros: Some(365) }, "claude-sonnet-5-5": Usage { input: 20, output: 43, cache_read: 400, cache_write: 60, cost_micros: Some(660) }} }, counted: UsageTotals { all: Usage { input: 30, output: 66, cache_read: 600, cache_write: 90, cost_micros: Some(1025) }, by_model: {"claude-sonnet-5": Usage { input: 10, output: 23, cache_read: 200, cache_write: 30, cost_micros: Some(365) }, "claude-sonnet-5-5": Usage { input: 20, output: 43, cache_read: 400, cache_write: 60, cost_micros: Some(660) }} } }
