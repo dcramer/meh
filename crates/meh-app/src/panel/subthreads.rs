@@ -1,7 +1,7 @@
 use super::{
     AROUND,
     layout::{CardFrame, CardHost},
-    overview::{section, section_action, section_header},
+    overview::{OverviewRow, OverviewSection, Tone, section_action, thread_dot},
 };
 use crate::{
     shell::Shell,
@@ -14,7 +14,6 @@ use gpui_kit::{
         input::{InputEvent, InputState},
         scroll::ScrollableElement as _,
     },
-    prelude::FluentBuilder as _,
     *,
 };
 use meh_client::{
@@ -84,107 +83,29 @@ impl Shell {
         cx.notify();
     }
 
-    pub(super) fn render_subthreads(&self, cx: &mut Context<Self>) -> Option<Div> {
-        if self.space_shown(cx).is_some() {
-            return self.render_space_subthreads(cx);
-        }
+    pub(super) fn render_subthreads(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let thread = self.side.thread?;
         let hub = self.hub.read(cx);
-        let unsent = hub.not_sent();
-        let sec = subthreads::section(&hub.index, thread, &unsent, now_ms())?;
+        let its = subthreads::space_section(&hub.index, thread, &hub.not_sent(), now_ms())?;
         let connected = !self.is_disconnected(cx);
-        let working_count = sec
-            .rows
-            .iter()
-            .filter(|row| row.state == State::Working && connected)
-            .count();
-        let mut working_at = 0;
-        let rows: Vec<AnyElement> = sec
-            .rows
-            .iter()
-            .enumerate()
-            .map(|(at, row)| {
-                let turn = (row.state == State::Working && connected).then(|| {
-                    let turn = (working_at, working_count);
-                    working_at += 1;
-                    turn
-                });
-                self.render_subthread_row(("subthread", at), row, turn, None, connected, cx)
-            })
-            .collect();
-        let all = sec.all.map(|says| {
+        let shown: Vec<_> = its.groups.iter().flat_map(|group| &group.rows).collect();
+        let is_turning = |row: &Row| row.state == State::Working && connected;
+        let turning = shown.iter().filter(|row| is_turning(row)).count();
+        let mut turns = 0..turning;
+        let rows = shown.into_iter().map(|row| {
+            let turn = is_turning(row).then(|| turns.next()).flatten();
+            let turn = turn.map(|at| (at, turning));
+            let id = SharedString::from(format!("subthread-{}", row.thread));
+            self.render_subthread_row(id, row, turn, None, connected, cx)
+        });
+        let rows = rows.collect();
+        let all = its.all.map(|says| {
             section_action("all-subthreads", says, false, cx)
                 .on_click(cx.listener(|shell, _, window, cx| shell.open_all_subthreads(window, cx)))
                 .into_any_element()
         });
-        Some(section(
-            section_header("Subthreads", Some(sec.total), all, cx),
-            rows,
-        ))
-    }
-
-    fn render_space_subthreads(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let thread = self.side.thread?;
-        let sec = {
-            let hub = self.hub.read(cx);
-            let unsent = hub.not_sent();
-            subthreads::space_section(&hub.index, thread, &unsent, now_ms())?
-        };
-        let look = look(cx);
-        let connected = !self.is_disconnected(cx);
-        let working_count = sec
-            .groups
-            .iter()
-            .flat_map(|group| &group.rows)
-            .filter(|row| row.state == State::Working && connected)
-            .count();
-        let mut working_at = 0;
-        let mut row_at: usize = 0;
-        let show_group_labels = sec.groups.len() > 1;
-        let mut rows: Vec<AnyElement> = Vec::new();
-        for (group_idx, group) in sec.groups.iter().enumerate() {
-            if show_group_labels {
-                rows.push(
-                    div()
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .pt(if group_idx == 0 { px(4.) } else { px(10.) })
-                        .pb(px(2.))
-                        .px(px(ui::LIST_ROW_SIDES))
-                        .child(
-                            ui::row_note(group.name.to_owned(), &look)
-                                .font_weight(FontWeight::MEDIUM),
-                        )
-                        .into_any_element(),
-                );
-            }
-            for row in &group.rows {
-                let turn = (row.state == State::Working && connected).then(|| {
-                    let turn = (working_at, working_count);
-                    working_at += 1;
-                    turn
-                });
-                rows.push(self.render_subthread_row(
-                    ("subthread", row_at),
-                    row,
-                    turn,
-                    None,
-                    connected,
-                    cx,
-                ));
-                row_at += 1;
-            }
-        }
-        let all = sec.all.map(|says| {
-            section_action("all-subthreads", says, false, cx)
-                .on_click(cx.listener(|shell, _, window, cx| shell.open_all_subthreads(window, cx)))
-                .into_any_element()
-        });
-        Some(section(
-            section_header("Subthreads", Some(sec.total), all, cx),
-            rows,
-        ))
+        let section = OverviewSection::new("Subthreads").count(its.total);
+        Some(section.action(all).rows(rows).render(cx))
     }
 
     pub(super) fn render_all_subthreads(
@@ -347,58 +268,24 @@ impl Shell {
     ) -> AnyElement {
         let look = look(cx);
         let thread = row.thread;
-        let is_done = row.group == Group::Done;
-        let asks = (row.group == Group::NeedsYou)
-            .then_some(row.asks.as_deref())
-            .flatten()
-            .filter(|asks| !asks.is_empty());
-        let has_asks = asks.is_some();
         let id = id.into();
-        let mark_el = if let Some(rings) = rings {
-            let wave =
-                (row.state == State::Working && connected).then(|| (id.clone(), rings.clone()));
-            ui::mark_in_group(row.state, connected, wave, &look, cx)
-        } else {
-            ui::mark_in_turn(row.state, connected, turn, &look, cx)
+        let mark = match (thread_dot(row.state, cx), rings) {
+            (Some(dot), _) => dot.into_any_element(),
+            (None, Some(rings)) => {
+                let is_turning = row.state == State::Working && connected;
+                let wave = is_turning.then(|| (id.clone(), rings.clone()));
+                ui::mark_in_group(row.state, connected, wave, &look, cx)
+            }
+            (None, None) => ui::mark_in_turn(row.state, connected, turn, &look, cx),
         };
-        let mark = div()
-            .w(px(16.))
-            .h(px(20.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(mark_el);
-        let title = div()
-            .truncate()
-            .when(!is_done, |it| it.font_weight(FontWeight::MEDIUM))
-            .text_color(if is_done { look.quiet } else { look.text })
-            .child(row.title.clone());
-        let words = div()
-            .flex_1()
-            .min_w_0()
-            .child(title)
-            .children(asks.map(|asks| {
-                div()
-                    .text_color(look.quiet)
-                    .line_clamp(2)
-                    .child(asks.to_owned())
-            }));
-        let right = (row.pr.is_some() || !row.age.is_empty()).then(|| {
+        let asks = row.asks.clone().filter(|_| row.group == Group::NeedsYou);
+        let asks = asks.filter(|asks| !asks.is_empty()).map(|asks| {
             div()
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(px(5.))
-                .when(has_asks, |it| it.h(px(20.)))
-                .children(
-                    row.pr
-                        .as_ref()
-                        .map(|pr| ui::pr(pr.icon, pr.tone, &look).size(px(12.))),
-                )
-                .when(!row.age.is_empty(), |it| {
-                    it.child(ui::row_note(row.age.clone(), &look).font_features(ui::even_digits()))
-                })
+                .text_color(look.quiet)
+                .overflow_hidden()
+                .text_ellipsis()
+                .line_clamp(2)
+                .child(asks)
         });
         let label = match row.says {
             "" => row.title.clone(),
@@ -407,17 +294,15 @@ impl Shell {
         let group = SharedString::from(format!("subthread-row-{thread}"));
         let menu_spot = SharedString::from(format!("subthread-menu-spot-{thread}"));
         let more_spot = menu_spot.clone();
-        let more_btn = ui::icon_button(
+        let more = ui::icon_button(
             SharedString::from(format!("subthread-more-{thread}")),
             "ellipsis",
             "More",
             &self.holes,
             cx,
         )
-        .size(px(22.))
         .hide_until_focused(look.focus)
         .group_hover(group.clone(), |s| s.opacity(1.))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(move |shell, _, window, cx| {
             cx.stop_propagation();
             let at = shell.spots.menu(more_spot.clone());
@@ -425,18 +310,29 @@ impl Shell {
         }));
         let spot = (rings.is_some() && row.state == State::Working && connected)
             .then(|| self.spots.record(id.clone()));
-        ui::list_row_button(id, label, cx)
+        let pr = row.pr.as_ref();
+        let pr = pr.map(|pr| ui::pr(pr.icon, pr.tone, &look).size(px(12.)));
+        let tone = match row.group {
+            Group::Done => Tone::Quiet,
+            Group::NeedsYou | Group::Working | Group::Failed => Tone::Usual,
+        };
+        let drawn = OverviewRow::new(id, row.title.clone())
+            .says(label)
+            .mark(mark)
+            .tone(tone)
+            .meta(pr)
+            .note(row.age.clone(), cx)
+            .action(Some(more));
+        let drawn = match asks {
+            Some(asks) => drawn.below(asks),
+            None => drawn,
+        };
+        drawn
+            .pressable(cx)
             .group(group)
             .relative()
-            .gap(px(10.))
-            .when(has_asks, |it| it.items_start().py(px(6.)))
-            .when(!has_asks, |it| it.items_center().min_h(px(32.)))
             .child(self.spots.record(menu_spot.into()))
             .children(spot)
-            .child(mark)
-            .child(words)
-            .children(right)
-            .child(div().flex_none().mr(px(-4.)).child(more_btn))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 shell.go(crate::shell::At::Thread(thread), window, cx);
             }))

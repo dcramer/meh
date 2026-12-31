@@ -1,9 +1,10 @@
-use crate::{settings::meters::bar, shell::Shell, theme::look, ui};
+use super::super::layout::AROUND;
+use crate::{settings::meters::bar, shell::Shell, theme::look, ui, ui_inspector::room};
 use gpui_kit::*;
 use meh_client::context_usage::of_thread;
 
 impl Shell {
-    pub(super) fn render_context(&self, cx: &App) -> Option<AnyElement> {
+    pub(super) fn render_context(&self, cx: &App) -> Option<Stateful<Div>> {
         let index = &self.hub.read(cx).index;
         let used = of_thread(&index.threads.get(&self.side.thread?)?.summary)?;
         let look = look(cx);
@@ -17,14 +18,16 @@ impl Shell {
             .child(div().text_color(level).child(used.says.clone()));
         let card = div()
             .id("context")
+            .relative()
+            .children(room("Context".into()))
             .role(Role::Meter)
             .aria_label(format!("Context, {}", used.says))
             .flex()
             .flex_col()
             .flex_none()
             .gap(px(6.))
-            .mx(px(8.))
-            .mb(px(8.))
+            .mx(px(AROUND))
+            .mb(px(AROUND))
             .px(px(12.))
             .pt(px(9.))
             .pb(px(12.))
@@ -33,6 +36,6 @@ impl Shell {
             .text_size(ui::text::CONTROL)
             .child(words)
             .children(used.share.map(|share| bar(share, level, cx)));
-        Some(card.into_any_element())
+        Some(card)
     }
 }

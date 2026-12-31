@@ -194,6 +194,16 @@ pub enum Fresh {
     Failed(String),
 }
 
+impl Fresh {
+    pub fn note(&self) -> Option<String> {
+        match self {
+            Self::AsOf(when) => Some(format!("{when}.")),
+            Self::Failed(why) => Some(why.clone()),
+            Self::Now | Self::Coming => None,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Shows<T> {
     Here { answer: Arc<T>, is: Fresh },

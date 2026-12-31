@@ -23,7 +23,7 @@ use gpui_kit::{
 };
 use meh_client::{
     actions::{Act, NotDone},
-    query::{Fresh, LiveQuery, Shows},
+    query::{LiveQuery, Shows},
     spaces::{
         AGENT_IS_WORKING, BRIEF_HINT, Document, Edited, MEMORY_FILE, Memory,
         why_brief_cant_be_saved, why_memory_cant_be_saved,
@@ -38,14 +38,6 @@ use meh_proto::id::{SpaceId, ThreadId};
 const SAVE_FIRST: &str = "Save to see your changes here.";
 const CHANGED_MEANWHILE: &str = "It changed since you began.";
 const SHOWING_THEIRS: &str = "Their version. Your draft is still kept.";
-
-pub(super) fn query_note(is: Fresh) -> Option<String> {
-    match is {
-        Fresh::AsOf(when) => Some(format!("{when}.")),
-        Fresh::Failed(why) => Some(why),
-        Fresh::Now | Fresh::Coming => None,
-    }
-}
 
 #[derive(Clone, PartialEq)]
 struct Saved {
@@ -340,7 +332,7 @@ impl DocumentView {
                     text: answer.text.clone(),
                     preview: answer.rendered_preview.clone(),
                 },
-                says: query_note(now.is()),
+                says: now.is().note(),
                 is_held: false,
             },
             Shows::Before { is_slow, .. } | Shows::NotYet { is_slow } => {
@@ -943,12 +935,6 @@ mod tests {
     use meh_client_mock::Scenario;
     use meh_link::icons::sum_of;
     use std::prelude::v1::test;
-
-    #[test]
-    fn a_cached_brief_uses_the_timestamp_as_given() {
-        let when = Fresh::AsOf("As of 5 minutes ago".into());
-        assert_eq!(query_note(when).as_deref(), Some("As of 5 minutes ago."));
-    }
 
     const ITS_NAME: &str =
         "cards::space::document::tests::a_brief_is_only_saved_over_what_you_began_with";

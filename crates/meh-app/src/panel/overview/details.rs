@@ -1,9 +1,13 @@
-use super::{super::charts::bars, tasks::Up};
+use super::{
+    super::{charts::bars, layout::AROUND},
+    tasks::Up,
+};
 use crate::{
     chart_marks, icon_tiles,
     shell::{At, Shell},
     theme::look,
     ui::{self, mono, rows::chevron},
+    ui_inspector::room,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -39,7 +43,7 @@ impl Shell {
         let now = hub.board.cut_off_since_ms().unwrap_or_else(now_ms);
         let used = used.and_then(|used| of_thread(&hub.index, used, now));
         let is_open = self.kept.details_open;
-        let is_a_space = self.space_shown(cx).is_some();
+        let is_a_space = self.main_space_shown(cx).is_some();
         if used.is_none() && self.side.info_view.is_none() && !is_a_space {
             return None;
         }
@@ -53,9 +57,9 @@ impl Shell {
                     .child(
                         div()
                             .truncate()
-                            .text_size(ui::text::BODY)
+                            .text_size(ui::text::CONTROL)
                             .line_height(px(20.))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .child(first),
                     )
                     .children(lines.next().map(|second| {
@@ -108,8 +112,10 @@ impl Shell {
             .flex_col()
             .flex_none()
             .max_h(relative(0.75))
-            .mx(px(8.))
-            .mb(px(8.))
+            .relative()
+            .children(room("Details".into()))
+            .mx(px(AROUND))
+            .mb(px(AROUND))
             .rounded(ui::corner::CARD)
             .bg(look.ink)
             .child(head)
@@ -206,7 +212,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let space = self.space_shown(cx);
+        let space = self.main_space_shown(cx);
         let info = self.side.info_view().cloned();
         if info.is_none() && space.is_none() {
             return None;

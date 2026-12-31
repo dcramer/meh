@@ -43,7 +43,7 @@ fn files_note(index: &Index, space: SpaceId, is_up_to_date: bool, is: Fresh) -> 
     {
         return Some(note);
     }
-    super::document::query_note(is)
+    is.note()
 }
 
 struct ParsedFileMarkdown {

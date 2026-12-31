@@ -33,6 +33,7 @@ impl Shell {
                         .child("Overview"),
                 )
                 .children(why_old)
+                .child(self.render_add_panel(cx))
                 .child(close)
                 .into_any_element();
         }

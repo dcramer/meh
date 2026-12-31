@@ -122,7 +122,9 @@ pub struct Side {
     pub(crate) is_brief: bool,
     pub(crate) temp_right_open: bool,
     pub(crate) narrow_pane_open: bool,
-    pub(crate) show_archived_artifacts: bool,
+    artifacts_shown: overview::ArtifactsShown,
+    shows_all_running: bool,
+    stopping: BTreeSet<(ThreadId, String)>,
     pub(crate) last_kept_tabs: Option<Tabs>,
     known_thread_artifacts: Option<(ThreadId, u64, u64, BTreeSet<ArtifactId>)>,
     overview_scroll: ScrollHandle,
@@ -203,7 +205,8 @@ impl Side {
         self.is_brief = false;
         self.temp_right_open = false;
         self.narrow_pane_open = false;
-        self.show_archived_artifacts = false;
+        self.artifacts_shown = overview::ArtifactsShown::default();
+        self.shows_all_running = false;
         self.overview_scroll = restored.overview_scroll;
         self.details_scroll = restored.details_scroll;
         self.prints = restored.prints;
@@ -216,6 +219,7 @@ impl Side {
     pub(crate) fn clear_all(&mut self) {
         self.overviews.clear();
         self.file_meta.clear();
+        self.stopping.clear();
         self.lost_gateway = false;
         self.switch_thread(None, Tabs::default());
     }
@@ -892,6 +896,15 @@ impl Shell {
                 self.side.forget_thread(thread);
             }
         }
+        let threads = &self.hub.read(cx).index.threads;
+        self.side.stopping.retain(|(thread, task)| {
+            let listed = threads.get(thread);
+            listed.is_some_and(|listed| {
+                let mut background = listed.summary.background.iter();
+                let mut left = listed.there.left.iter();
+                background.any(|its| its.id == *task) || left.any(|its| its.id == *task)
+            })
+        });
         if online_now && self.side.lost_gateway && self.side.thread.is_none() {
             self.side.lost_gateway = false;
             if let Some((_, card)) = &mut self.standalone_artifact {
@@ -925,14 +938,6 @@ impl Shell {
             Status::Offline(_) => Some(hub.board.nothing_new()),
             _ => None,
         }
-    }
-
-    pub(super) fn has_heard_of_panels(&self, cx: &App) -> bool {
-        self.why_no_views(cx).is_some()
-            || match self.side.panels() {
-                Shows::NotYet { is_slow } => is_slow,
-                Shows::Here { .. } | Shows::Before { .. } | Shows::Not { .. } => true,
-            }
     }
 
     fn panels_asked_for(&self, cx: &App) -> Option<GetPanels> {
@@ -1110,7 +1115,7 @@ impl Shell {
     pub(super) fn follow_space_documents(&mut self, cx: &App) {
         let space = self
             .is_side_open()
-            .then(|| self.space_shown(cx))
+            .then(|| self.main_space_shown(cx))
             .flatten()
             .map(|(space, _)| space);
         let board = &self.hub.read(cx).board;

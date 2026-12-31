@@ -1,155 +1,114 @@
+mod artifacts;
 mod context;
 mod details;
+mod parts;
+mod space;
 mod tasks;
+#[cfg(all(test, target_os = "linux"))]
+mod window_tests;
 
-use self::tasks::Up;
+pub(super) use self::artifacts::ArtifactsShown;
+pub(super) use self::parts::{OverviewRow, OverviewSection, Tone, section_action, thread_dot};
 pub(crate) use self::tasks::render_pull_request_row;
-use super::{
-    MarkdownPreview,
-    layout::{AROUND, CardHost},
+use self::{
+    parts::{Tool, dot, sections, tool_grid},
+    tasks::Up,
 };
+use super::layout::{AROUND, CardHost};
 use crate::{
-    icon_tiles,
     overlays::{Kind, Line},
-    shell::{At, Shell},
+    shell::Shell,
     tab_drag::DragFrom,
     theme::look,
-    ui::{self, Compact as _, Ring as _, Weight},
+    ui::{self, Weight, sentence},
 };
-use gpui_kit::{component::text::TextViewState, prelude::FluentBuilder as _, *};
+use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
-    formatting, now_ms,
+    formatting,
     overview::{self, Buttons, NOTHING_YET, Row, icon_or_puzzle},
-    query::{LiveQuery, Shows},
-    spaces::{self, Document, Edited, Memory},
+    query::Shows,
     tabs::{Key, SpacePanel, Tab, is_same_key, read_url},
     views::{CHANGE, FILE},
 };
-use meh_link::api::SpaceSummary;
 use meh_proto::{
-    id::SpaceId,
     pr::PULL_REQUEST_PANEL,
     shown_item::ShownItem,
+    thread::State,
     ui::{Glance, Tab as Plugin},
 };
 use serde_json::Value;
 
 const ALL_PANELS: &str = "all-panels";
-const PREVIEW_MAX_HEIGHT: f32 = 94.;
-const PREVIEW_FADE_HEIGHT: f32 = 28.;
+const OTHER_PANELS: &str = "Other panels";
+const BETWEEN_FOOTER_CARDS: f32 = 8.;
 
-enum SpaceDocumentPreview {
-    Markdown {
-        view: Entity<TextViewState>,
-        truncated: bool,
-    },
-    Message(String),
-    Empty,
+struct OverviewBlocks<T> {
+    tools: Option<T>,
+    subthreads: Option<T>,
+    work: Option<T>,
+    running: Option<T>,
+    space_docs: Option<T>,
+    artifacts: Option<T>,
+    automations: Option<T>,
+    made: Option<T>,
+    other_panels: Option<T>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct CardRowCorners {
-    top: bool,
-    bottom: bool,
-}
-
-impl CardRowCorners {
-    fn for_index(index: usize, count: usize) -> Self {
-        Self {
-            top: index == 0,
-            bottom: index + 1 == count,
-        }
-    }
-
-    fn apply<E: Styled>(self, mut el: E) -> E {
-        if self.top {
-            el = el.rounded_t(ui::corner::CARD);
-        }
-        if self.bottom {
-            el = el.rounded_b(ui::corner::CARD);
-        }
-        el
+impl<T> OverviewBlocks<T> {
+    fn in_order(self) -> Vec<T> {
+        [
+            self.tools,
+            self.subthreads,
+            self.work,
+            self.running,
+            self.space_docs,
+            self.artifacts,
+            self.automations,
+            self.made,
+            self.other_panels,
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
     }
 }
 
-struct SpaceDocumentCard {
-    panel: SpacePanel,
-    preview: SpaceDocumentPreview,
-    note: Option<String>,
-    can_edit: bool,
-    has_draft: bool,
-    corners: CardRowCorners,
+#[derive(Clone, Debug, Default)]
+struct WhenBlank {
+    is_starting: bool,
+    why_not_starting: Option<String>,
+    has_trouble: bool,
+    is_working: bool,
+    has_context: bool,
+    has_heard_of_things: bool,
+    panels: PanelsAre,
 }
 
-struct OverviewBlocks<C, S> {
-    tools: Option<C>,
-    space_docs: Option<C>,
-    work: Option<C>,
-    artifacts: Option<S>,
-    running: Option<S>,
-    subthreads: Option<S>,
-    space_automations: Option<S>,
-    made: Option<S>,
-    say: Option<C>,
-    empty: Option<C>,
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum PanelsAre {
+    #[default]
+    Here,
+    Coming,
+    Slow,
+    Not(String),
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum OverviewItem<C, S> {
-    Card(C),
-    Section { item: S, spaced: bool },
-}
-
-fn assemble_overview<C, S>(
-    is_a_space: bool,
-    is_heard: bool,
-    blocks: OverviewBlocks<C, S>,
-) -> Vec<OverviewItem<C, S>> {
-    let mut items = Vec::new();
-    let push_card = |items: &mut Vec<OverviewItem<C, S>>, card: Option<C>| {
-        if let Some(card) = card {
-            items.push(OverviewItem::Card(card));
+impl WhenBlank {
+    fn says(self) -> Option<String> {
+        if self.is_starting {
+            let says = self.why_not_starting;
+            return Some(says.unwrap_or_else(|| "Starting…".to_owned()));
         }
-    };
-    let push_section = |items: &mut Vec<OverviewItem<C, S>>, item: Option<S>| {
-        if let Some(item) = item {
-            let spaced = !items.is_empty();
-            items.push(OverviewItem::Section { item, spaced });
+        if self.has_trouble || self.is_working || self.has_context {
+            return None;
         }
-    };
-    if is_a_space {
-        push_card(&mut items, blocks.tools);
-        push_card(&mut items, blocks.space_docs);
-        if is_heard {
-            push_card(&mut items, blocks.work);
-            push_section(&mut items, blocks.artifacts);
-            push_section(&mut items, blocks.running);
+        match self.panels {
+            PanelsAre::Coming => None,
+            PanelsAre::Slow => Some("Loading…".to_owned()),
+            PanelsAre::Not(why) => Some(sentence(&why)),
+            PanelsAre::Here => self.has_heard_of_things.then(|| NOTHING_YET.to_owned()),
         }
-        push_section(&mut items, blocks.subthreads);
-        push_section(&mut items, blocks.space_automations);
-        if is_heard {
-            push_section(&mut items, blocks.made);
-            push_card(&mut items, blocks.say);
-        }
-    } else if is_heard {
-        push_card(&mut items, blocks.tools);
-        push_card(&mut items, blocks.work);
-        push_section(&mut items, blocks.artifacts);
-        push_section(&mut items, blocks.running);
-        push_section(&mut items, blocks.subthreads);
-        push_section(&mut items, blocks.made);
-        push_card(&mut items, blocks.say);
-        push_card(&mut items, blocks.empty);
     }
-    items
-}
-
-pub(super) struct OpenRow {
-    pub tab: Tab,
-    pub more: String,
-    pub when: String,
-    pub is_new: bool,
-    pub trailing: Option<AnyElement>,
 }
 
 impl Shell {
@@ -162,144 +121,143 @@ impl Shell {
         let new_items = self.side_news(cx);
         let up = self.what_is_up(cx);
         let changes = self.that_opens(CHANGE, cx);
-        let space = self.space_shown(cx);
-        let is_a_space = space.is_some();
         let space_docs = self.render_space_documents(window, cx);
-        let space_automations = self.render_space_automations(window, cx);
-        let hidden_file_tool = self.hidden_file_tool(cx);
-        let (say, tools) = self.without_a_place(changes.as_ref(), hidden_file_tool.as_ref());
-        let tools = self.render_buttons(&tools, &new_items, window, cx);
-        let say: Vec<_> = say
-            .into_iter()
-            .map(|it| {
-                let is_new = has_new_key(&new_items, &Key::Tool(it.id.clone()));
-                self.render_glance(it, is_new, window, cx)
-            })
-            .collect();
-        let work = self.render_work(changes.as_deref(), window, cx);
-        let running = self.render_running(&up, &new_items, window, cx);
-        let subthreads = self.render_subthreads(cx);
-        let artifacts = self.render_artifacts(window, cx);
-        let made = self.render_made(&up, &new_items, window, cx);
-        let is_empty = work.is_none()
-            && running.is_none()
-            && subthreads.is_none()
-            && artifacts.is_none()
-            && made.is_none()
-            && say.is_empty();
-        let trouble = self.side_trouble(cx);
-        let is_empty =
-            is_empty && !is_a_space && trouble.is_none() && self.newest_things().here().is_some();
-        let is_heard = self.has_heard_of_panels(cx);
-        let (tools, only_its_own) = match is_heard {
-            true => (tools, None),
-            false => (None, tools.filter(|_| is_a_space)),
+        let (with_glance, tools) = self.without_a_place(changes.as_ref(), cx);
+        let blocks = OverviewBlocks {
+            tools: self.render_tools(tools, &new_items, window, cx),
+            subthreads: self.render_subthreads(cx),
+            work: self.render_work(changes.as_deref(), window, cx),
+            running: self.render_running(&up, &new_items, window, cx),
+            space_docs,
+            artifacts: self.render_artifacts(window, cx),
+            automations: self.render_space_automations(host, window, cx),
+            made: self.render_made(&up, &new_items, window, cx),
+            other_panels: self.render_other_panels(&with_glance, &new_items, window, cx),
         };
-        let body = div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
+        let mut items = blocks.in_order();
+        let context = self.render_context(cx);
+        if items.is_empty() {
+            let says = self.when_blank(context.is_some(), cx).says();
+            items.extend(says.map(|says| {
+                ui::quiet(says, cx)
+                    .py(px(36.))
+                    .flex()
+                    .justify_center()
+                    .into_any_element()
+            }));
+        }
+        let trouble = self.side_trouble(cx);
+        items.extend(trouble.map(|trouble| ui::quiet(trouble, cx).into_any_element()));
+        let body = sections(items)
             .px(px(AROUND))
             .pt(host.top_inset())
-            .pb(px(18.))
-            .map(|body| {
-                let say = (!say.is_empty()).then(|| list(say).into_any_element());
-                let empty = is_empty.then(|| {
-                    ui::quiet(NOTHING_YET, cx)
-                        .py(px(36.))
-                        .flex()
-                        .justify_center()
-                        .into_any_element()
-                });
-                let items = assemble_overview(
-                    is_a_space,
-                    is_heard,
-                    OverviewBlocks {
-                        tools: tools.or(only_its_own).map(IntoElement::into_any_element),
-                        space_docs,
-                        work,
-                        artifacts,
-                        running,
-                        subthreads,
-                        space_automations,
-                        made,
-                        say,
-                        empty,
-                    },
-                )
-                .into_iter()
-                .map(|item| match item {
-                    OverviewItem::Card(el) => el,
-                    OverviewItem::Section { item, spaced } => {
-                        let sec = if spaced { item.pt(px(8.)) } else { item };
-                        sec.into_any_element()
-                    }
-                });
-                body.children(items)
-            })
-            .children(trouble.map(|trouble| ui::quiet(trouble, cx)));
+            .pb(px(AROUND));
+        let details = self.render_details(&up, window, cx);
+        let context = context.map(|context| match details.is_some() {
+            true => context.mb(px(BETWEEN_FOOTER_CARDS)),
+            false => context,
+        });
+        let has_footer = context.is_some() || details.is_some();
+        let body = ui::vertical_scroll("overview-body", &self.side.overview_scroll, body)
+            .flex_1()
+            .when(has_footer, |body| body.mb(px(BETWEEN_FOOTER_CARDS)));
         div()
             .size_full()
             .flex()
             .flex_col()
-            .child(ui::vertical_scroll("overview-body", &self.side.overview_scroll, body).flex_1())
-            .children(self.render_context(cx))
-            .children(self.render_details(&up, window, cx))
+            .child(body)
+            .children(context)
+            .children(details)
             .into_any_element()
     }
 
-    fn without_a_place(
-        &self,
-        changes: Option<&String>,
-        hidden_file_tool: Option<&String>,
-    ) -> (Vec<&Plugin>, Vec<&Plugin>) {
+    fn when_blank(&self, has_context: bool, cx: &App) -> WhenBlank {
+        let index = &self.hub.read(cx).index;
+        let listed = self.side.thread.and_then(|it| index.threads.get(&it));
+        let away = listed.filter(|it| !index.device(it.worker).is_online());
+        let panels = match self.side.panels() {
+            _ if self.why_no_views(cx).is_some() => PanelsAre::Here,
+            Shows::Here { .. } => PanelsAre::Here,
+            Shows::NotYet { is_slow: false } | Shows::Before { is_slow: false, .. } => {
+                PanelsAre::Coming
+            }
+            Shows::NotYet { is_slow: true } | Shows::Before { is_slow: true, .. } => {
+                PanelsAre::Slow
+            }
+            Shows::Not { why } => PanelsAre::Not(why),
+        };
+        WhenBlank {
+            is_starting: !self.has_started(cx),
+            why_not_starting: away
+                .map(|it| format!("{} is offline.", index.state.device_name(it.worker))),
+            has_trouble: self.side_trouble(cx).is_some(),
+            is_working: listed.is_some_and(|it| it.status.state() == State::Working),
+            has_context,
+            has_heard_of_things: self.newest_things().here().is_some(),
+            panels,
+        }
+    }
+
+    fn without_a_place(&self, changes: Option<&String>, cx: &App) -> (Vec<&Plugin>, Vec<&Plugin>) {
+        let hidden_file_tool = self.hidden_file_tool(cx);
         let has_a_place = |plugin: &&Plugin| {
             plugin.below
                 || plugin.id == PULL_REQUEST_PANEL
                 || plugin.url.is_some()
                 || Some(&plugin.id) == changes
-                || Some(&plugin.id) == hidden_file_tool
+                || Some(&plugin.id) == hidden_file_tool.as_ref()
         };
         let others = self.side.there.tabs.iter().filter(|it| !has_a_place(it));
         others.partition(|it| it.glance.is_some())
     }
 
-    fn render_buttons(
+    fn render_tools(
         &self,
-        tools: &[&Plugin],
+        mut tools: Vec<&Plugin>,
         new_items: &[Tab],
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Option<Div> {
+    ) -> Option<AnyElement> {
+        let files = self.that_opens(FILE, cx);
+        tools.sort_by_key(|tool| Some(&tool.id) != files.as_ref());
         let opened = self.hub.read(cx).index.panels_opened.clone();
-        let Buttons { panels, all } = overview::buttons(tools, &opened.unwrap_or_default());
+        let kept: Vec<_> = files
+            .into_iter()
+            .chain(opened.unwrap_or_default())
+            .collect();
+        let Buttons { panels, all } = overview::buttons(&tools, &kept);
         let hidden_has_new = tools.iter().any(|tool| {
             !panels.iter().any(|shown| shown.id == tool.id)
                 && has_new_key(new_items, &Key::Tool(tool.id.clone()))
         });
-        let mut its = self.render_space_buttons(window, cx);
+        let mut its: Vec<_> = self.render_files_tool(window, cx).into_iter().collect();
         its.extend(panels.into_iter().map(|it| {
             let is_new = has_new_key(new_items, &Key::Tool(it.id.clone()));
-            self.render_tool_button(it, is_new, window, cx)
+            let key = SharedString::from(format!("tool-{}", it.id));
+            let tool = tool(key, icon_or_puzzle(&it.icon), &it.name, is_new, cx);
+            Tool {
+                button: self.opens_tool(tool.button, it, window, cx),
+                ..tool
+            }
         }));
         its.extend(all.map(|says| {
-            button(ALL_PANELS, "layout-grid", says, hidden_has_new, cx)
+            let tool = tool(ALL_PANELS, "layout-grid", &says, hidden_has_new, cx);
+            let button = tool
+                .button
                 .relative()
                 .child(self.spots.record(ALL_PANELS.into()))
                 .on_click(cx.listener(|shell, _, window, cx| {
                     let at = shell.spots.menu_from_the_left(ALL_PANELS);
                     shell.show_list(Kind::Panels(at), window, cx);
-                }))
-                .into_any_element()
+                }));
+            Tool { button, ..tool }
         }));
-        let has_some = !its.is_empty();
-        has_some.then(|| div().flex().flex_wrap().gap(px(6.)).children(its))
-    }
-
-    pub(super) fn space_shown(&self, cx: &App) -> Option<(SpaceId, SpaceSummary)> {
-        let index = &self.hub.read(cx).index;
-        let (space, its) = spaces::of_thread(index, self.side.thread?)?;
-        Some((space, its.clone()))
+        let width = match self.is_narrow_workspace(window) {
+            true => self.widths(window).beside_sidebar(),
+            false => self.widths(window).right_pane(),
+        };
+        let grid = tool_grid(its, width - 2. * AROUND, window);
+        grid.map(IntoElement::into_any_element)
     }
 
     pub(super) fn hidden_file_tool(&self, cx: &App) -> Option<String> {
@@ -309,556 +267,19 @@ impl Shell {
             .flatten()
     }
 
-    fn render_space_documents(
-        &mut self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let (_, _) = self.space_shown(cx)?;
-        let thread = self.side.thread?;
-        let (brief_draft, memory_draft, brief_now, memory_now) = {
-            let hub = self.hub.read(cx);
-            let has_draft = |doc: Document| {
-                let text = hub.board.drafts().text(&doc.draft(thread));
-                Edited::read(text).is_some()
-            };
-            let brief_now = self.side.space_brief.all().next().map(LiveQuery::now);
-            let memory_now = self
-                .side
-                .space_memory
-                .all()
-                .next()
-                .map(|live| Memory::now(&hub.index, live));
-            (
-                has_draft(Document::Brief),
-                has_draft(Document::Memory),
-                brief_now,
-                memory_now,
-            )
-        };
-        let (brief_preview, brief_can_edit) = match brief_now {
-            Some(Shows::Here { answer, .. }) => match sync_preview(
-                &mut self.side.space_brief_preview,
-                &answer.content_hash,
-                &answer.text,
-                cx,
-            ) {
-                Some((view, truncated)) => {
-                    (SpaceDocumentPreview::Markdown { view, truncated }, true)
-                }
-                None => (
-                    SpaceDocumentPreview::Message("No brief yet.".to_owned()),
-                    true,
-                ),
-            },
-            Some(Shows::Not { why }) => {
-                self.side.space_brief_preview = None;
-                (SpaceDocumentPreview::Message(why), false)
-            }
-            Some(Shows::NotYet { is_slow: true } | Shows::Before { is_slow: true, .. }) => {
-                self.side.space_brief_preview = None;
-                (SpaceDocumentPreview::Message("Loading…".to_owned()), false)
-            }
-            _ => {
-                self.side.space_brief_preview = None;
-                (SpaceDocumentPreview::Empty, true)
-            }
-        };
-        let (memory_preview, memory_note, memory_can_edit) = match memory_now {
-            Some(Memory::Live { memory, .. }) => match sync_preview(
-                &mut self.side.space_memory_preview,
-                &memory.content_hash,
-                &memory.text,
-                cx,
-            ) {
-                Some((view, truncated)) => (
-                    SpaceDocumentPreview::Markdown { view, truncated },
-                    None,
-                    true,
-                ),
-                None => (
-                    SpaceDocumentPreview::Message("Nothing in MEMORY.md yet.".to_owned()),
-                    None,
-                    true,
-                ),
-            },
-            Some(Memory::Snapshot { memory, says }) => match sync_preview(
-                &mut self.side.space_memory_preview,
-                &memory.content_hash,
-                &memory.text,
-                cx,
-            ) {
-                Some((view, truncated)) => (
-                    SpaceDocumentPreview::Markdown { view, truncated },
-                    (!says.is_empty()).then_some(says),
-                    false,
-                ),
-                None => (SpaceDocumentPreview::Message(says), None, false),
-            },
-            Some(Memory::Unknown { why } | Memory::Not { why }) => {
-                self.side.space_memory_preview = None;
-                (SpaceDocumentPreview::Message(why), None, false)
-            }
-            Some(Memory::NotYet { is_slow: true }) => {
-                self.side.space_memory_preview = None;
-                (
-                    SpaceDocumentPreview::Message("Loading…".to_owned()),
-                    None,
-                    false,
-                )
-            }
-            _ => {
-                self.side.space_memory_preview = None;
-                (SpaceDocumentPreview::Empty, None, false)
-            }
-        };
-        let look = look(cx);
-        let projects = self.render_space_projects_footer(cx);
-        let row_count = if projects.is_some() { 3 } else { 2 };
-        let brief = self.render_space_document_card(
-            SpaceDocumentCard {
-                panel: SpacePanel::Brief,
-                preview: brief_preview,
-                note: None,
-                can_edit: brief_can_edit,
-                has_draft: brief_draft,
-                corners: CardRowCorners::for_index(0, row_count),
-            },
-            window,
-            cx,
-        );
-        let memory = self.render_space_document_card(
-            SpaceDocumentCard {
-                panel: SpacePanel::Memory,
-                preview: memory_preview,
-                note: memory_note,
-                can_edit: memory_can_edit,
-                has_draft: memory_draft,
-                corners: CardRowCorners::for_index(1, row_count),
-            },
-            window,
-            cx,
-        );
-        let projects = projects
-            .map(|footer| CardRowCorners::for_index(2, row_count).apply(footer.bg(look.ink)));
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .rounded(ui::corner::CARD)
-                .overflow_hidden()
-                .child(brief)
-                .child(div().h(px(1.)).bg(look.line))
-                .child(memory)
-                .when_some(projects, |card, footer| {
-                    card.child(div().h(px(1.)).bg(look.line)).child(footer)
-                })
-                .into_any_element(),
-        )
-    }
-
-    fn render_space_document_card(
-        &self,
-        card: SpaceDocumentCard,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let SpaceDocumentCard {
-            panel,
-            preview,
-            note: status_note,
-            can_edit,
-            has_draft,
-            corners,
-        } = card;
-        let look = look(cx);
-        let name = panel.name();
-        let tab = Tab::space(panel);
-        let group = SharedString::from(format!("space-doc-group-{name}"));
-        let edit = can_edit.then(|| {
-            ui::button_named(
-                SharedString::from(format!("space-panel-edit-{name}")),
-                format!("Edit {}", name.to_lowercase()),
-                "Edit",
-                Weight::Quiet,
-                cx,
-            )
-            .h(px(22.))
-            .px(px(7.))
-            .text_size(ui::text::NOTE)
-            .text_color(look.quiet)
-            .occlude()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
-                cx.stop_propagation();
-                shell.open_space_document(panel, true, event.modifiers().secondary(cx), window, cx);
-            }))
-        });
-        let head = div()
-            .flex()
-            .items_center()
-            .gap(px(7.))
-            .child(ui::icon(panel.icon()).size(px(14.)).text_color(look.quiet))
-            .child(
-                div()
-                    .flex_none()
-                    .text_size(ui::text::CONTROL)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(look.text)
-                    .child(name),
-            )
-            .when(has_draft, |head| {
-                head.child(ui::row_note("Draft".to_owned(), &look))
-            })
-            .child(div().flex_1())
-            .children(edit);
-        let body = match preview {
-            SpaceDocumentPreview::Markdown { view, truncated } => {
-                let was_overflowing =
-                    truncated || view.read(cx).bounds().size.height > px(PREVIEW_MAX_HEIGHT + 1.);
-                let rest_fade = linear_gradient(
-                    180.,
-                    linear_color_stop(look.ink.opacity(0.), 0.),
-                    linear_color_stop(look.ink, 1.),
-                );
-                let hover_fade = linear_gradient(
-                    180.,
-                    linear_color_stop(look.raise_2.opacity(0.), 0.),
-                    linear_color_stop(look.raise_2, 1.),
-                );
-                let fade_group = group.clone();
-                let watched = view.clone();
-                let watch_overflow = canvas(
-                    move |_, _, cx| {
-                        let overflows = truncated
-                            || watched.read(cx).bounds().size.height > px(PREVIEW_MAX_HEIGHT + 1.);
-                        overflows != was_overflowing
-                    },
-                    |_, changed, window, _| {
-                        if changed {
-                            window.refresh();
-                        }
-                    },
-                )
-                .absolute()
-                .size_0();
-                Some(
-                    div()
-                        .relative()
-                        .w_full()
-                        .max_h(px(PREVIEW_MAX_HEIGHT))
-                        .overflow_hidden()
-                        .child(ui::compact_markdown(&view, cx))
-                        .child(watch_overflow)
-                        .when(was_overflowing, |box_div| {
-                            box_div.child(
-                                div()
-                                    .absolute()
-                                    .left_0()
-                                    .right_0()
-                                    .bottom_0()
-                                    .h(px(PREVIEW_FADE_HEIGHT))
-                                    .bg(rest_fade)
-                                    .group_hover(fade_group, move |style| style.bg(hover_fade)),
-                            )
-                        })
-                        .into_any_element(),
-                )
-            }
-            SpaceDocumentPreview::Message(message) => Some(
-                div()
-                    .text_size(ui::text::NOTE)
-                    .line_height(px(17.))
-                    .text_color(look.faint)
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .line_clamp(2)
-                    .child(message)
-                    .into_any_element(),
-            ),
-            SpaceDocumentPreview::Empty => None,
-        };
-        let status_note = status_note.map(|says| {
-            div()
-                .text_size(ui::text::NOTE)
-                .line_height(px(16.))
-                .text_color(look.quiet)
-                .overflow_hidden()
-                .text_ellipsis()
-                .line_clamp(2)
-                .child(says)
-        });
-        let drag = self.make_dragged_tab(tab, DragFrom::Overview, None, None, window, cx);
-        let card = div()
-            .id(SharedString::from(format!("space-panel-{name}")))
-            .group(group)
-            .flex()
-            .flex_col()
-            .gap(px(5.))
-            .px(px(11.))
-            .py(px(10.))
-            .bg(look.ink);
-        corners
-            .apply(ui::pressable_row(card, name, &look))
-            .child(head)
-            .children(status_note)
-            .children(body)
-            .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
-                let in_tab = event.modifiers().secondary(cx);
-                shell.open_space_document(panel, false, in_tab, window, cx);
-            }))
-            .when_some(drag, |card, drag| {
-                card.on_drag(drag, self.tab_drag_constructor(cx))
-            })
-            .into_any_element()
-    }
-
-    fn render_space_automations(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        let (space, _) = self.space_shown(cx)?;
-        let owner = meh_proto::thread::ThreadTarget::Space(space);
-        let (shown, items) = {
-            let hub = self.hub.read(cx);
-            let shown = meh_client::automations::is_shown_for_owner(&hub.index, owner);
-            let items: Vec<(meh_link::api::automations::AutomationSummary, String)> = if shown {
-                let now = now_ms();
-                meh_client::automations::for_owner(&hub.index, owner)
-                    .into_iter()
-                    .map(|a| {
-                        let sub = if a.enabled {
-                            let next = meh_client::automations::format_next_run(
-                                a.next_run_ms,
-                                now,
-                                &a.timezone,
-                            );
-                            match (&a.schedule, next) {
-                                (
-                                    meh_link::api::automations::AutomationSchedule::Interval {
-                                        every_ms,
-                                    },
-                                    Some(next),
-                                ) => {
-                                    let cadence =
-                                        meh_client::automations::format_duration_short(*every_ms);
-                                    format!("{cadence} · {next}")
-                                }
-                                (_, Some(next)) => {
-                                    let cadence = meh_client::automations::describe_cadence(
-                                        &a.schedule,
-                                        &a.timezone,
-                                    );
-                                    format!("{cadence} · {next}")
-                                }
-                                (_, None) => meh_client::automations::describe_cadence(
-                                    &a.schedule,
-                                    &a.timezone,
-                                ),
-                            }
-                        } else if let Some(reason) = a.paused_reason {
-                            meh_client::automations::describe_paused_reason(
-                                reason,
-                                a.paused_error.as_deref(),
-                            )
-                        } else {
-                            "Paused".to_owned()
-                        };
-                        (a.clone(), sub)
-                    })
-                    .collect()
-            } else {
-                vec![]
-            };
-            (shown, items)
-        };
-        if !shown {
-            return None;
-        }
-        let look = look(cx);
-        let add = ui::button_named(
-            "space-automations-new",
-            "New space automation",
-            "+ New",
-            Weight::Quiet,
-            cx,
-        )
-        .h(px(22.))
-        .my(px(-3.))
-        .px(px(6.))
-        .mr(px(-6.))
-        .text_size(ui::text::NOTE)
-        .text_color(look.quiet)
-        .on_click(cx.listener(move |shell, _, window, cx| {
-            shell.open_create_automation(Some(owner), window, cx);
-        }))
-        .into_any_element();
-        let header = section_header(
-            "Automations",
-            (!items.is_empty()).then_some(items.len()),
-            Some(add),
-            cx,
-        );
-
-        let rows: Vec<AnyElement> = if items.is_empty() {
-            vec![
-                div()
-                    .px(px(ui::LIST_ROW_SIDES))
-                    .py(px(4.))
-                    .text_size(ui::text::NOTE)
-                    .text_color(look.faint)
-                    .child("No automations yet.")
-                    .into_any_element(),
-            ]
-        } else {
-            items
-                .into_iter()
-                .enumerate()
-                .map(|(idx, (summary, sub))| {
-                    let attention = meh_client::automations::needs_attention(&summary);
-                    let dot_color = if attention {
-                        look.failed
-                    } else if summary.enabled {
-                        look.added
-                    } else {
-                        look.faint
-                    };
-                    let tab = Tab::automation(&summary);
-                    let drag = self.make_dragged_tab(
-                        tab.clone(),
-                        DragFrom::Overview,
-                        None,
-                        None,
-                        window,
-                        cx,
-                    );
-                    let name = summary.name.clone();
-                    div()
-                        .id(("space-automation", idx))
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .px(px(8.))
-                        .py(px(6.))
-                        .rounded(ui::corner::CONTROL)
-                        .map(|row| ui::pressable_row(row, name.clone(), &look))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(7.))
-                                .child(div().size(px(7.)).rounded_full().bg(dot_color).flex_none())
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_size(ui::text::LABEL)
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(look.text)
-                                        .child(name),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .pl(px(14.))
-                                .text_size(ui::text::NOTE)
-                                .text_color(if attention { look.failed } else { look.quiet })
-                                .truncate()
-                                .child(sub),
-                        )
-                        .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
-                            let in_tab = event.modifiers().secondary(cx);
-                            shell.open_tab_where(tab.clone(), in_tab, window, cx);
-                        }))
-                        .when_some(drag, |row, drag| {
-                            row.on_drag(drag, self.tab_drag_constructor(cx))
-                        })
-                        .into_any_element()
-                })
-                .collect()
-        };
-
-        Some(section(header, rows))
-    }
-
-    fn render_space_projects_footer(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let (_, its) = self.space_shown(cx)?;
-        let projects = {
-            let hub = self.hub.read(cx);
-            spaces::linked_projects(&hub.index, &its)
-        };
-        if projects.is_empty() {
-            return None;
-        }
-        let look = look(cx);
-        let chips: Vec<AnyElement> = projects
-            .into_iter()
-            .map(|(id, name, icon)| {
-                let tile = icon_tiles::project_tile_sized(&icon, px(14.), self.hub.read(cx), cx);
-                ui::button_with_lead(
-                    SharedString::from(format!("space-project-{id}")),
-                    tile,
-                    format!("Project: {name}"),
-                    name,
-                    Weight::Plain,
-                    cx,
-                )
-                .compact()
-                .role(Role::Link)
-                .flex_shrink(1.)
-                .min_w_0()
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.go(At::Project(id), window, cx);
-                }))
-                .into_any_element()
-            })
-            .collect();
-        Some(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(6.))
-                .px(px(11.))
-                .py(px(8.))
-                .child(
-                    div()
-                        .text_size(ui::text::NOTE)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(look.faint)
-                        .mr(px(2.))
-                        .child("Projects"),
-                )
-                .children(chips),
-        )
-    }
-
-    fn render_space_buttons(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let panels = self.space_shown(cx).map(|(_, its)| spaces::panels(&its));
-        let panels = panels
-            .into_iter()
-            .flatten()
-            .filter(|panel| matches!(panel, SpacePanel::Files));
-        let buttons = panels.map(|panel| {
-            let tab = Tab::space(panel);
-            let name = panel.name();
-            let drag =
-                self.make_dragged_tab(tab.clone(), DragFrom::Overview, None, None, window, cx);
-            let id = SharedString::from(format!("space-panel-{name}"));
-            button(id, panel.icon(), name.to_owned(), false, cx)
-                .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
-                    let zoomed = event.modifiers().secondary(cx);
-                    shell.open_tab_where(tab.clone(), zoomed, window, cx);
-                }))
-                .when_some(drag, |button, drag| {
-                    button.on_drag(drag, self.tab_drag_constructor(cx))
-                })
-                .into_any_element()
-        });
-        buttons.collect()
+    fn render_files_tool(&self, window: &Window, cx: &mut Context<Self>) -> Option<Tool> {
+        self.space_shown(cx).filter(|(_, its)| !its.unavailable)?;
+        let tab = Tab::space(SpacePanel::Files);
+        let tool = tool("space-panel-Files", &tab.icon, &tab.name, false, cx);
+        Some(Tool {
+            button: self.opens_tab(tool.button, tab, window, cx),
+            ..tool
+        })
     }
 
     pub fn panel_lines(&self, cx: &App) -> Vec<Line> {
         let changes = self.that_opens(CHANGE, cx);
-        let hidden_file_tool = self.hidden_file_tool(cx);
-        let (_, tools) = self.without_a_place(changes.as_ref(), hidden_file_tool.as_ref());
+        let (_, tools) = self.without_a_place(changes.as_ref(), cx);
         let lines = tools.into_iter().map(|its| {
             let id = its.id.clone();
             Line {
@@ -871,269 +292,13 @@ impl Shell {
         lines.collect()
     }
 
-    fn render_artifacts(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        let thread = self.side.thread?;
-        let show_archived = self.side.show_archived_artifacts;
-        let (summaries, archived_count): (
-            Vec<(meh_proto::artifact::ArtifactSummary, bool)>,
-            usize,
-        ) = {
-            let hub = self.hub.read(cx);
-            if hub.index.artifacts.is_empty() {
-                return None;
-            }
-            let all =
-                meh_client::artifact_store::thread_artifacts_filtered(&hub.index, thread, true);
-            let archived_count = all
-                .iter()
-                .filter(|summary| summary.archived_at_ms.is_some())
-                .count();
-            let visible = all
-                .into_iter()
-                .filter(|summary| show_archived || summary.archived_at_ms.is_none())
-                .map(|summary| {
-                    let is_pinned =
-                        hub.index.state.artifacts_pinned.get(&summary.id) == Some(&true);
-                    (summary.clone(), is_pinned)
-                })
-                .collect();
-            (visible, archived_count)
-        };
-        if summaries.is_empty() && archived_count == 0 {
-            return None;
-        }
-        let total = summaries.len();
-        let look = look(cx);
-        let cards: Vec<AnyElement> = summaries
-            .into_iter()
-            .enumerate()
-            .map(|(at, (summary, is_pinned))| {
-                let artifact_id = summary.id;
-                let is_archived = summary.archived_at_ms.is_some();
-                let name = summary.name.clone();
-                let icon_name = ui::known_icon(summary.icon.as_deref().unwrap_or("layout-grid"));
-                let when = formatting::ago(summary.updated_at_ms, now_ms());
-                let mut meta_parts: Vec<String> = Vec::new();
-                if is_archived {
-                    meta_parts.push("Archived".to_owned());
-                }
-                meta_parts.push(format!("v{}", summary.latest_version));
-                if !when.is_empty() {
-                    meta_parts.push(when);
-                }
-                let subtitle = meta_parts.join(" · ");
-                let tab = Tab::artifact(&summary);
-                let open_tab = tab.clone();
-                let group = SharedString::from(format!("overview-artifact-{at}"));
-                let spot_id = SharedString::from(format!("overview-art-row-{artifact_id}"));
-                let menu_spot = spot_id.clone();
-                let more_btn = ui::icon_button(
-                    ("overview-artifact-more", at),
-                    "ellipsis",
-                    "More",
-                    &self.holes,
-                    cx,
-                )
-                .size(px(24.))
-                .hide_until_focused(look.focus)
-                .group_hover(group.clone(), |s| s.opacity(1.))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    cx.stop_propagation();
-                    let at = shell.spots.menu(menu_spot.clone());
-                    shell.show_artifact_menu(
-                        artifact_id,
-                        crate::panel::artifact_menu::ArtifactMenuPlace::Overview { thread },
-                        at,
-                        window,
-                        cx,
-                    );
-                }));
-                let pin_btn = (!is_archived).then(|| {
-                    ui::icon_button(
-                        ("overview-artifact-pin", at),
-                        if is_pinned { "pin-off" } else { "pin" },
-                        if is_pinned {
-                            "Unpin from sidebar"
-                        } else {
-                            "Pin to sidebar"
-                        },
-                        &self.holes,
-                        cx,
-                    )
-                    .size(px(24.))
-                    .when(!is_pinned, |btn| {
-                        btn.opacity(0.)
-                            .group_hover(group.clone(), |s| s.opacity(1.))
-                    })
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |shell, _, window, cx| {
-                        cx.stop_propagation();
-                        shell.pin_artifact(artifact_id, !is_pinned, window, cx);
-                    }))
-                });
-                let drag = (!is_archived)
-                    .then(|| {
-                        self.make_dragged_tab(
-                            open_tab.clone(),
-                            DragFrom::Overview,
-                            None,
-                            None,
-                            window,
-                            cx,
-                        )
-                    })
-                    .flatten();
-                ui::pressable_row(div().id(("artifact-card", at)), name.clone(), &look)
-                    .group(group)
-                    .relative()
-                    .w_full()
-                    .px(px(10.))
-                    .py(px(9.))
-                    .rounded(ui::corner::POPUP)
-                    .bg(look.raise)
-                    .border_1()
-                    .border_color(look.line)
-                    .when(is_archived, |el| el.opacity(0.65))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(self.spots.record(spot_id.into()))
-                    .child(
-                        div()
-                            .size(px(32.))
-                            .flex_none()
-                            .rounded(ui::corner::CARD)
-                            .bg(look.panel)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(ui::icon(icon_name).size(px(16.)).text_color(look.text)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_size(ui::text::CONTROL)
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(look.text)
-                                            .child(name),
-                                    )
-                                    .when(summary.has_errors && !is_archived, |row| {
-                                        row.child(ui::dot(look.failed).size(px(6.)).flex_none())
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(ui::text::NOTE)
-                                    .text_color(look.quiet)
-                                    .child(subtitle),
-                            ),
-                    )
-                    .children(pin_btn)
-                    .child(more_btn)
-                    .when_some(drag, |el, drag| {
-                        el.on_drag(drag, self.tab_drag_constructor(cx))
-                    })
-                    .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
-                        let in_tab = event.modifiers().secondary(cx) || event.modifiers().control;
-                        shell.open_tab_in(thread, open_tab.clone(), in_tab, window, cx);
-                    }))
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
-                            cx.stop_propagation();
-                            shell.show_artifact_menu(
-                                artifact_id,
-                                crate::panel::artifact_menu::ArtifactMenuPlace::Overview { thread },
-                                event.position,
-                                window,
-                                cx,
-                            );
-                        }),
-                    )
-                    .into_any_element()
-            })
-            .collect();
-        let overview_width = if self.is_narrow_workspace(window) {
-            self.widths(window).beside_sidebar()
-        } else {
-            self.widths(window).right_pane()
-        };
-        let cols = (((overview_width - 32.0) / 210.0).floor() as usize)
-            .clamp(1, 4)
-            .min(total.max(1));
-        let grid = if cols <= 1 {
-            div().flex().flex_col().gap(px(6.)).children(cards)
-        } else {
-            let mut rows: Vec<AnyElement> = Vec::new();
-            let mut iter = cards.into_iter();
-            loop {
-                let row_items: Vec<AnyElement> = iter.by_ref().take(cols).collect();
-                if row_items.is_empty() {
-                    break;
-                }
-                let missing = cols - row_items.len();
-                let mut row = div().flex().gap(px(6.)).w_full();
-                for card in row_items {
-                    row = row.child(div().flex_1().min_w_0().child(card));
-                }
-                for _ in 0..missing {
-                    row = row.child(div().flex_1().min_w_0());
-                }
-                rows.push(row.into_any_element());
-            }
-            div().flex().flex_col().gap(px(6.)).children(rows)
-        };
-        let toggle_archived = (archived_count > 0).then(|| {
-            let label = if show_archived {
-                "Hide archived".to_owned()
-            } else {
-                format!("Show archived ({archived_count})")
-            };
-            section_toggle("overview-toggle-archived-artifacts", label, cx)
-                .on_click(cx.listener(|shell, _, _, cx| {
-                    shell.side.show_archived_artifacts = !shell.side.show_archived_artifacts;
-                    cx.notify();
-                }))
-                .into_any_element()
-        });
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .child(section_header(
-                    "Artifacts",
-                    (total > 0).then_some(total),
-                    toggle_archived,
-                    cx,
-                ))
-                .when(total > 0, |el| el.child(grid)),
-        )
-    }
-
     fn render_made(
         &self,
         up: &[Up],
         new_items: &[Tab],
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Option<Div> {
+    ) -> Option<AnyElement> {
         let is_up = |thing: &ShownItem| {
             up.iter().any(|up| {
                 up.opens
@@ -1157,37 +322,39 @@ impl Shell {
             matches!(item.key, Key::Block { .. } | Key::Page(_))
                 && !shown_keys.iter().any(|shown| is_same_key(shown, &item.key))
         });
-        let live = made.live.into_iter().enumerate();
-        let live = live.map(|(at, row)| {
-            let is_new = has_new_key(new_items, &row.tab.key);
-            self.render_shown(("on-screen", at), row, is_new, window, cx)
-        });
-        let mut rows: Vec<_> = live.collect();
-        let things = made.things.into_iter().enumerate();
-        rows.extend(things.map(|(at, row)| {
-            let is_new = has_new_key(new_items, &row.tab.key);
-            self.render_shown(("thing", at), row, is_new, window, cx)
-        }));
+        let mut rows: Vec<_> = made
+            .live
+            .into_iter()
+            .chain(made.things)
+            .map(|row| {
+                let is_new = has_new_key(new_items, &row.tab.key);
+                self.render_shown(row, is_new, window, cx)
+            })
+            .collect();
         let all_action = made
             .all
             .map(|says| self.render_all(says, all_has_news, window, cx));
         if all.items.is_empty() && self.side_trouble(cx).is_none() {
             let why = self.newest_things().why_not();
-            let why = why.map(|why| ui::quiet(why, cx).px(px(ui::LIST_ROW_SIDES)));
-            rows.extend(why.map(IntoElement::into_any_element));
+            rows.extend(why.map(|why| {
+                ui::quiet(sentence(&why), cx)
+                    .px(px(ui::LIST_ROW_SIDES))
+                    .into_any_element()
+            }));
         }
-        let total = (!all.items.is_empty()).then_some(all.items.len());
-        (!rows.is_empty() || all_action.is_some()).then(|| {
-            section(
-                section_header(self.shown_by(cx), total, all_action, cx),
-                rows,
-            )
-        })
+        if rows.is_empty() && all_action.is_none() {
+            return None;
+        }
+        let section = OverviewSection::new(self.shown_by(cx));
+        let section = match all.items.len() {
+            0 => section,
+            count => section.count(count),
+        };
+        Some(section.action(all_action).rows(rows).render(cx))
     }
 
-    pub(super) fn render_shown(
+    fn render_shown(
         &self,
-        id: impl Into<ElementId>,
         row: Row,
         is_new: bool,
         window: &Window,
@@ -1195,19 +362,14 @@ impl Shell {
     ) -> AnyElement {
         let when = row.when(formatting::ago);
         let Row { tab, about, .. } = row;
-        self.render_opens(
-            id,
-            OpenRow {
-                tab,
-                more: about,
-                when,
-                is_new,
-                trailing: None,
-            },
-            window,
-            cx,
-        )
-        .into_any_element()
+        let id = SharedString::from(format!("shown-{}", tab_id(&tab.key)));
+        let drawn = OverviewRow::new(id, tab.name.clone())
+            .icon(&tab.icon, cx)
+            .detail(about)
+            .meta(is_new.then(|| dot(look(cx).news)))
+            .note(when, cx)
+            .pressable(cx);
+        self.opens_tab(drawn, tab, window, cx).into_any_element()
     }
 
     fn render_all(
@@ -1229,6 +391,52 @@ impl Shell {
             .into_any_element()
     }
 
+    fn render_other_panels(
+        &self,
+        panels: &[&Plugin],
+        new_items: &[Tab],
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let rows = panels.iter().map(|plugin| {
+            let is_new = has_new_key(new_items, &Key::Tool(plugin.id.clone()));
+            self.render_glance(plugin, is_new, window, cx)
+        });
+        let rows: Vec<_> = rows.collect();
+        let has_some = !rows.is_empty();
+        has_some.then(|| OverviewSection::new(OTHER_PANELS).rows(rows).render(cx))
+    }
+
+    fn render_glance(
+        &self,
+        plugin: &Plugin,
+        is_new: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let look = look(cx);
+        let Glance {
+            says,
+            counts,
+            more,
+            failed,
+        } = plugin.glance.clone().unwrap_or_default();
+        let mark = match (failed, is_new) {
+            (true, _) => Some(look.failed),
+            (false, true) => Some(look.news),
+            (false, false) => None,
+        };
+        let id = SharedString::from(format!("plugin-{}", plugin.id));
+        let row = OverviewRow::new(id, plugin.name.clone())
+            .icon(icon_or_puzzle(&plugin.icon), cx)
+            .detail(more)
+            .meta(mark.map(dot))
+            .note(says, cx)
+            .meta(counts.map(|counts| ui::added_and_removed(counts, &look)))
+            .pressable(cx);
+        self.opens_tool(row, plugin, window, cx).into_any_element()
+    }
+
     pub(super) fn shown_by(&self, cx: &App) -> String {
         let profiles = &self.hub.read(cx).index.state.profiles;
         let profile = self.profile(cx).and_then(|id| profiles.get(&id));
@@ -1247,140 +455,39 @@ impl Shell {
         }
     }
 
-    pub(super) fn render_opens(
+    fn opens_tab(
         &self,
-        id: impl Into<ElementId>,
-        open: OpenRow,
+        it: Stateful<Div>,
+        tab: Tab,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let OpenRow {
-            tab,
-            more,
-            when,
-            is_new,
-            trailing,
-        } = open;
-        let look = look(cx);
-        let id = id.into();
-        let meta = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(12.))
-            .when(is_new, |meta| meta.child(ui::dot(look.news).size(px(7.))))
-            .child(ui::row_note(when, &look));
         let drag = self.make_dragged_tab(tab.clone(), DragFrom::Overview, None, None, window, cx);
-        ui::list_row_button(id, tab.name.clone(), cx)
-            .items_center()
-            .h(px(32.))
-            .child(ui::icon(&tab.icon).text_color(look.quiet))
-            .child(ui::row_name(tab.name.clone()))
-            .child(ui::row_detail(more, &look))
-            .child(meta)
-            .children(trailing)
-            .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
-                shell.open_tab_where(tab.clone(), event.modifiers().secondary(cx), window, cx);
-            }))
-            .when_some(drag, |row, drag| {
-                row.on_drag(drag, self.tab_drag_constructor(cx))
-            })
-    }
-
-    fn render_tool_button(
-        &self,
-        plugin: &Plugin,
-        is_new: bool,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let id = plugin.id.clone();
-        let key = SharedString::from(format!("tool-{id}"));
-        let drag = self.make_dragged_tab(
-            self.plugin_tab(plugin),
-            DragFrom::Overview,
-            None,
-            None,
-            window,
-            cx,
-        );
-        button(
-            key,
-            icon_or_puzzle(&plugin.icon),
-            plugin.name.clone(),
-            is_new,
-            cx,
-        )
-        .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
-            shell.open_tool_where(
-                &id,
-                Value::Null,
-                event.modifiers().secondary(cx),
-                window,
-                cx,
-            );
+        it.on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
+            shell.open_tab_where(tab.clone(), event.modifiers().secondary(cx), window, cx);
         }))
-        .when_some(drag, |button, drag| {
-            button.on_drag(drag, self.tab_drag_constructor(cx))
+        .when_some(drag, |it, drag| {
+            it.on_drag(drag, self.tab_drag_constructor(cx))
         })
-        .into_any_element()
     }
 
-    fn render_glance(
+    fn opens_tool(
         &self,
+        it: Stateful<Div>,
         plugin: &Plugin,
-        is_new: bool,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let look = look(cx);
-        let Glance {
-            says,
-            counts,
-            more,
-            failed,
-        } = plugin.glance.clone().unwrap_or_default();
+    ) -> Stateful<Div> {
         let id = plugin.id.clone();
-        let row_id = SharedString::from(format!("plugin-{id}"));
-        let meta = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(12.))
-            .when(failed, |meta| meta.child(ui::dot(look.failed)))
-            .when(!failed && is_new, |meta| {
-                meta.child(ui::dot(look.news).size(px(7.)))
-            })
-            .child(ui::row_note(says, &look))
-            .children(counts.map(|counts| ui::added_and_removed(counts, &look)));
-        let drag = self.make_dragged_tab(
-            self.plugin_tab(plugin),
-            DragFrom::Overview,
-            None,
-            None,
-            window,
-            cx,
-        );
-        ui::list_row_button(row_id, plugin.name.clone(), cx)
-            .items_center()
-            .min_h(px(32.))
-            .child(ui::icon(icon_or_puzzle(&plugin.icon)).text_color(look.quiet))
-            .child(ui::row_name(plugin.name.clone()))
-            .child(ui::row_detail(more, &look))
-            .child(meta)
-            .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
-                shell.open_tool_where(
-                    &id,
-                    Value::Null,
-                    event.modifiers().secondary(cx),
-                    window,
-                    cx,
-                );
-            }))
-            .when_some(drag, |row, drag| {
-                row.on_drag(drag, self.tab_drag_constructor(cx))
-            })
-            .into_any_element()
+        let tab = self.plugin_tab(plugin);
+        let drag = self.make_dragged_tab(tab, DragFrom::Overview, None, None, window, cx);
+        it.on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
+            let in_tab = event.modifiers().secondary(cx);
+            shell.open_tool_where(&id, Value::Null, in_tab, window, cx);
+        }))
+        .when_some(drag, |it, drag| {
+            it.on_drag(drag, self.tab_drag_constructor(cx))
+        })
     }
 }
 
@@ -1388,122 +495,19 @@ pub(crate) fn has_new_key(new_items: &[Tab], key: &Key) -> bool {
     new_items.iter().any(|item| is_same_key(&item.key, key))
 }
 
-fn button(
-    id: impl Into<ElementId>,
-    icon: &str,
-    name: String,
-    is_new: bool,
-    cx: &App,
-) -> Stateful<Div> {
-    ui::button_with_icon(id, icon, name.clone(), name, Weight::Plain, cx)
-        .flex_1()
-        .min_w(px(110.))
-        .justify_center()
-        .when(is_new, |button| {
-            button.child(ui::dot(look(cx).news).size(px(7.)))
-        })
-}
-
-pub(super) fn section_header(
-    title: impl Into<SharedString>,
-    count: Option<usize>,
-    trailing: Option<AnyElement>,
-    cx: &App,
-) -> Div {
-    let look = look(cx);
-    div()
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .h(px(16.))
-        .child(ui::label(title, cx).line_height(px(16.)))
-        .children(count.map(|count| {
-            div()
-                .text_size(ui::text::NOTE)
-                .line_height(px(16.))
-                .text_color(look.faint)
-                .font_features(ui::even_digits())
-                .child(count.to_string())
-        }))
-        .child(div().flex_1())
-        .children(trailing)
-}
-
-pub(super) fn section_action(
-    id: impl Into<ElementId>,
-    says: String,
-    is_new: bool,
-    cx: &App,
-) -> Stateful<Div> {
-    let look = look(cx);
-    section_toggle(id, says, cx)
-        .when(is_new, |action| {
-            action.child(ui::dot(look.news).size(px(6.)))
-        })
-        .child(
-            ui::icon("chevron-right")
-                .size(px(12.))
-                .text_color(look.faint),
-        )
-}
-
-fn section_toggle(id: impl Into<ElementId>, says: String, cx: &App) -> Stateful<Div> {
-    ui::button(id, says, Weight::Quiet, cx)
-        .compact_hangs_right()
-        .my(px(-4.))
-        .text_color(look(cx).quiet)
-}
-
-pub(super) fn section(head: impl IntoElement, rows: Vec<AnyElement>) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .child(head)
-        .when(!rows.is_empty(), |sec| sec.child(list(rows).mb(px(-4.))))
-}
-
-fn list(rows: Vec<AnyElement>) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .mx(px(-ui::LIST_ROW_SIDES))
-        .children(rows)
-}
-
-fn sync_preview(
-    slot: &mut Option<MarkdownPreview>,
-    hash: &str,
-    raw: &str,
-    cx: &mut Context<Shell>,
-) -> Option<(Entity<TextViewState>, bool)> {
-    if raw.trim().is_empty() {
-        *slot = None;
-        return None;
+fn tool(id: impl Into<ElementId>, icon: &str, name: &str, is_new: bool, cx: &App) -> Tool {
+    let words = name.to_owned();
+    let button = ui::button_with_icon(id, icon, words.clone(), words, Weight::Plain, cx)
+        .when(is_new, |button| button.child(dot(look(cx).news)));
+    Tool {
+        button,
+        name: name.to_owned(),
+        is_new,
     }
-    let (snippet, truncated) = meh_client::markdown::preview_snippet(raw);
-    if let Some(cached) = slot.as_mut() {
-        if cached.hash == hash && cached.text == snippet {
-            return Some((cached.view.clone(), cached.truncated));
-        }
-        cached.hash = hash.to_owned();
-        cached.text = snippet.to_owned();
-        cached.truncated = truncated;
-        let text = snippet.to_owned();
-        cached
-            .view
-            .update(cx, |state, cx| state.set_text(&text, cx));
-        return Some((cached.view.clone(), cached.truncated));
-    }
-    let view = cx.new(|cx| TextViewState::markdown(snippet, cx));
-    let watching = cx.observe(&view, |_, _, cx| cx.notify());
-    *slot = Some(MarkdownPreview {
-        hash: hash.to_owned(),
-        text: snippet.to_owned(),
-        truncated,
-        view: view.clone(),
-        _watching: watching,
-    });
-    Some((view, truncated))
+}
+
+fn tab_id(key: &Key) -> String {
+    serde_json::to_string(key).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -1512,164 +516,81 @@ mod tests {
     use std::prelude::v1::test;
 
     #[test]
-    fn card_row_corners_round_outer_edges_only() {
+    fn every_kind_of_thread_has_its_sections_in_one_order() {
+        let of_a_space = OverviewBlocks {
+            tools: Some("tools"),
+            subthreads: Some("subthreads"),
+            work: Some("work"),
+            running: Some("running"),
+            space_docs: Some("space docs"),
+            artifacts: Some("artifacts"),
+            automations: Some("automations"),
+            made: Some("made"),
+            other_panels: Some("other panels"),
+        };
+        let all = of_a_space.in_order();
         assert_eq!(
-            CardRowCorners::for_index(0, 1),
-            CardRowCorners {
-                top: true,
-                bottom: true,
-            }
+            all,
+            [
+                "tools",
+                "subthreads",
+                "work",
+                "running",
+                "space docs",
+                "artifacts",
+                "automations",
+                "made",
+                "other panels",
+            ]
         );
-        assert_eq!(
-            CardRowCorners::for_index(0, 2),
-            CardRowCorners {
-                top: true,
-                bottom: false,
-            }
-        );
-        assert_eq!(
-            CardRowCorners::for_index(1, 2),
-            CardRowCorners {
-                top: false,
-                bottom: true,
-            }
-        );
-        assert_eq!(
-            CardRowCorners::for_index(0, 3),
-            CardRowCorners {
-                top: true,
-                bottom: false,
-            }
-        );
-        assert_eq!(
-            CardRowCorners::for_index(1, 3),
-            CardRowCorners {
-                top: false,
-                bottom: false,
-            }
-        );
-        assert_eq!(
-            CardRowCorners::for_index(2, 3),
-            CardRowCorners {
-                top: false,
-                bottom: true,
-            }
-        );
+        let of_a_project = OverviewBlocks {
+            tools: None,
+            subthreads: Some("subthreads"),
+            work: Some("work"),
+            running: None,
+            space_docs: None,
+            artifacts: Some("artifacts"),
+            automations: None,
+            made: Some("made"),
+            other_panels: None,
+        };
+        let its = of_a_project.in_order();
+        assert_eq!(its, ["subthreads", "work", "artifacts", "made"]);
     }
 
     #[test]
-    fn overview_places_work_above_artifacts_with_section_spacing() {
-        let full = || OverviewBlocks {
-            tools: Some("tools"),
-            space_docs: Some("space_docs"),
-            work: Some("work"),
-            artifacts: Some("artifacts"),
-            running: Some("running"),
-            subthreads: Some("subthreads"),
-            space_automations: Some("space_automations"),
-            made: Some("made"),
-            say: Some("say"),
-            empty: None,
+    fn a_blank_overview_says_why_only_once_thats_known() {
+        let settled = WhenBlank {
+            has_heard_of_things: true,
+            ..WhenBlank::default()
         };
-
+        let says = |change: fn(&mut WhenBlank)| {
+            let mut its = settled.clone();
+            change(&mut its);
+            its.says()
+        };
+        assert_eq!(says(|_| {}).as_deref(), Some(NOTHING_YET));
+        assert_eq!(says(|it| it.is_working = true), None);
+        assert_eq!(says(|it| it.has_context = true), None);
+        assert_eq!(says(|it| it.has_trouble = true), None);
+        assert_eq!(says(|it| it.has_heard_of_things = false), None);
+        assert_eq!(says(|it| it.panels = PanelsAre::Coming), None);
         assert_eq!(
-            assemble_overview(false, true, full()),
-            vec![
-                OverviewItem::Card("tools"),
-                OverviewItem::Card("work"),
-                OverviewItem::Section {
-                    item: "artifacts",
-                    spaced: true,
-                },
-                OverviewItem::Section {
-                    item: "running",
-                    spaced: true,
-                },
-                OverviewItem::Section {
-                    item: "subthreads",
-                    spaced: true,
-                },
-                OverviewItem::Section {
-                    item: "made",
-                    spaced: true,
-                },
-                OverviewItem::Card("say"),
-            ]
+            says(|it| it.panels = PanelsAre::Slow).as_deref(),
+            Some("Loading…")
         );
-
         assert_eq!(
-            assemble_overview(true, true, full()),
-            vec![
-                OverviewItem::Card("tools"),
-                OverviewItem::Card("space_docs"),
-                OverviewItem::Card("work"),
-                OverviewItem::Section {
-                    item: "artifacts",
-                    spaced: true,
-                },
-                OverviewItem::Section {
-                    item: "running",
-                    spaced: true,
-                },
-                OverviewItem::Section {
-                    item: "subthreads",
-                    spaced: true,
-                },
-                OverviewItem::Section {
-                    item: "space_automations",
-                    spaced: true,
-                },
-                OverviewItem::Section {
-                    item: "made",
-                    spaced: true,
-                },
-                OverviewItem::Card("say"),
-            ]
+            says(|it| it.panels = PanelsAre::Not("it's too old".into())).as_deref(),
+            Some("It's too old.")
         );
-
         assert_eq!(
-            assemble_overview(
-                false,
-                true,
-                OverviewBlocks::<&str, &str> {
-                    tools: None,
-                    space_docs: None,
-                    work: None,
-                    artifacts: Some("artifacts"),
-                    running: Some("running"),
-                    subthreads: None,
-                    space_automations: None,
-                    made: None,
-                    say: None,
-                    empty: None,
-                },
-            ),
-            vec![
-                OverviewItem::Section {
-                    item: "artifacts",
-                    spaced: false,
-                },
-                OverviewItem::Section {
-                    item: "running",
-                    spaced: true,
-                },
-            ]
+            says(|it| it.is_starting = true).as_deref(),
+            Some("Starting…")
         );
-
-        assert_eq!(
-            assemble_overview(true, false, full()),
-            vec![
-                OverviewItem::Card("tools"),
-                OverviewItem::Card("space_docs"),
-                OverviewItem::Section {
-                    item: "subthreads",
-                    spaced: true,
-                },
-                OverviewItem::Section {
-                    item: "space_automations",
-                    spaced: true,
-                },
-            ]
-        );
+        let offline = says(|it| {
+            it.is_starting = true;
+            it.why_not_starting = Some("atlas is offline.".into());
+        });
+        assert_eq!(offline.as_deref(), Some("atlas is offline."));
     }
 }

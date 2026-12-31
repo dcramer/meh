@@ -79,15 +79,8 @@ impl Together {
 
     pub fn at_a_glance(&self) -> (&[PrDisplay], Option<String>) {
         let few = self.each.len().min(AT_A_GLANCE);
-        let (first, rest) = self.each.split_at(few);
-        let open = rest.iter().filter(|pr| pr.is_open).count();
-        let more = match (rest.len(), open) {
-            (0, _) => return (first, None),
-            (more, 0) => format!("{more} more"),
-            (more, open) if open == more => format!("{more} more, open"),
-            (more, open) => format!("{more} more, {open} of them open"),
-        };
-        (first, Some(more))
+        let all = (self.each.len() > few).then(|| format!("All {}", self.each.len()));
+        (&self.each[..few], all)
     }
 }
 
@@ -169,17 +162,13 @@ mod tests {
         let its = together(&[Merged, ChecksFail, Closed, Ready]).unwrap();
         let numbers: Vec<_> = its.each.iter().map(|pr| pr.number).collect();
         assert_eq!(numbers, [2, 4, 1, 3]);
-        let more = |statuses: &[PrStatus]| {
+        let glance = |statuses: &[PrStatus]| {
             let its = together(statuses).unwrap();
-            let (first, more) = its.at_a_glance();
-            (first.len(), more)
+            let (few, all) = its.at_a_glance();
+            (few.len(), all)
         };
-        let says = |words: &str| Some(words.to_owned());
-        assert_eq!(more(&[Ready]), (1, None));
-        assert_eq!(more(&[Ready, Merged, Closed]), (3, None));
-        assert_eq!(more(&[Ready; 4]), (3, says("1 more, open")));
-        assert_eq!(more(&[Merged; 5]), (3, says("2 more")));
-        let many = [[Ready; 5], [Merged; 5]].concat();
-        assert_eq!(more(&many), (3, says("7 more, 2 of them open")));
+        assert_eq!(glance(&[Ready]), (1, None));
+        assert_eq!(glance(&[Ready, Merged, Closed]), (3, None));
+        assert_eq!(glance(&[Ready; 4]), (3, Some("All 4".to_owned())));
     }
 }

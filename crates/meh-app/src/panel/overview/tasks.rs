@@ -1,4 +1,8 @@
-use super::{OpenRow, has_new_key, section, section_header};
+use super::{
+    has_new_key,
+    parts::{OverviewRow, OverviewSection, dot, overview_card, section_action, section_toggle},
+    tab_id,
+};
 use crate::{
     overlays::then,
     shell::Shell,
@@ -8,6 +12,7 @@ use crate::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
+    client_state::Ended,
     formatting, now_ms,
     overview::icon_or_puzzle,
     pull_request::Together,
@@ -17,16 +22,18 @@ use meh_client::{
 };
 use meh_link::api::threads::StopTask;
 use meh_proto::{
+    id::ThreadId,
     pr::{PULL_REQUEST_PANEL, PrId, display::PrDisplay},
     thread::State,
-    ui::{Button, Does},
+    ui::{Button, Does, Tab as Plugin},
 };
 use serde::Deserialize as _;
 use serde_json::{Value, json};
 
 const INFO: &str = "info";
 const DEV_SERVER: &str = "preview";
-const OUTPUT_INDENT: Pixels = px(35.);
+const OUTPUT_INDENT: Pixels = px(36.);
+const MOST_RUNNING: usize = 5;
 
 pub struct Up {
     pub name: String,
@@ -45,6 +52,26 @@ impl Up {
             opens: None,
             task: None,
         }
+    }
+
+    fn id(&self) -> String {
+        let opens = self.opens.as_ref().map(|tab| tab_id(&tab.key));
+        let its = self.task.clone().or(opens);
+        its.unwrap_or_else(|| self.name.clone())
+    }
+}
+
+fn dragged_pull_request(
+    pr: &PrDisplay,
+    leading: Option<&str>,
+    has_each: bool,
+    has_several: bool,
+) -> Option<Value> {
+    let id = PrId::of_url(&pr.url).filter(|_| has_each);
+    match id {
+        Some(id) if has_several => Some(json!({ "pr": id })),
+        _ if leading == Some(pr.url.as_str()) => Some(Value::Null),
+        _ => None,
     }
 }
 
@@ -87,7 +114,9 @@ impl Shell {
                 ..serves.unwrap_or_else(|| Up::called(its.name.clone()))
             }
         });
-        background.chain(servers).chain(left).collect()
+        let mut all: Vec<_> = background.chain(servers).chain(left).collect();
+        all.sort_by_key(|up| up.opens.is_none());
+        all
     }
 
     fn serves(&self, url: &str, name: String) -> Up {
@@ -110,27 +139,60 @@ impl Shell {
         Some(info.glance.as_ref()?.says.clone())
     }
 
-    fn render_stop_running(&self, at: usize, up: &Up, cx: &mut Context<Self>) -> Stateful<Div> {
-        let server = Button::new("Stop", json!({"do": "stop"}));
-        let is_it = |doing: &Button| up.task.is_none() && doing.does == server.does;
-        let is_stopping = self.side.does(is_it);
+    pub(super) fn is_stopping(&self, up: &Up) -> bool {
+        match (self.side.thread, &up.task) {
+            (Some(thread), Some(task)) => self.side.stopping.contains(&(thread, task.clone())),
+            _ => {
+                let stop = stop_server().does;
+                self.side.does(|doing| doing.does == stop)
+            }
+        }
+    }
+
+    pub(super) fn stop_task(&mut self, thread: ThreadId, task: String, cx: &mut Context<Self>) {
+        let its = (thread, task.clone());
+        self.side.stopping.insert(its.clone());
+        let ended = self.hub.update(cx, |hub, cx| {
+            hub.tell_and_hear(StopTask { thread, task }.into(), cx)
+        });
+        cx.spawn(async move |shell, cx| {
+            let ended = ended.await;
+            let _ = shell.update(cx, |shell, cx| shell.stop_ended(&its, ended, cx));
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(super) fn stop_ended(
+        &mut self,
+        its: &(ThreadId, String),
+        ended: Ended,
+        cx: &mut Context<Self>,
+    ) {
+        if ended == Ended::Refused && self.side.stopping.remove(its) {
+            cx.notify();
+        }
+    }
+
+    fn render_stop_running(&self, up: &Up, cx: &mut Context<Self>) -> Stateful<Div> {
+        let is_stopping = self.is_stopping(up);
         let mark = ui::working(is_stopping, Weight::Quiet, cx);
         let mark = mark.unwrap_or_else(|| ui::stop_mark(look(cx).quiet).into_any_element());
-        let (id, name) = (("stop", at), format!("Stop {}", up.name));
+        let id = SharedString::from(format!("stop-{}", up.id()));
+        let name = match is_stopping {
+            true => format!("Stopping {}", up.name),
+            false => format!("Stop {}", up.name),
+        };
         let task = up.task.clone();
-        ui::icon_button_with(mark, id, name, &self.holes, cx)
-            .size(px(24.))
-            .ml(px(-4.))
-            .mr(px(-6.))
-            .occlude()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |shell, _, window, cx| {
+        ui::icon_button_with(mark, id, name, &self.holes, cx).on_click(cx.listener(
+            move |shell, _, window, cx| {
                 cx.stop_propagation();
                 match (shell.side.thread, task.clone()) {
-                    (Some(thread), Some(task)) => shell.tell(StopTask { thread, task }, cx),
-                    _ => shell.tell_tool(DEV_SERVER, server.clone(), window, cx),
+                    (Some(thread), Some(task)) => shell.stop_task(thread, task, cx),
+                    _ => shell.tell_tool(DEV_SERVER, stop_server(), window, cx),
                 }
-            }))
+            },
+        ))
     }
 
     pub(super) fn render_running(
@@ -139,51 +201,78 @@ impl Shell {
         new_items: &[Tab],
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Option<Div> {
+    ) -> Option<AnyElement> {
         if up.is_empty() {
             return None;
         }
-        let look = look(cx);
+        let shows_all = self.side.shows_all_running;
+        let mut hidden = up.iter().skip(MOST_RUNNING);
+        let hidden_has_new = hidden.any(|up| {
+            let opens = up.opens.as_ref();
+            opens.is_some_and(|tab| has_new_key(new_items, &tab.key))
+        });
+        let memory = self.memory().map(|memory| {
+            ui::row_note(memory, &look(cx))
+                .line_height(px(16.))
+                .font_features(ui::even_digits())
+                .into_any_element()
+        });
+        let toggle = (up.len() > MOST_RUNNING).then(|| {
+            let toggle = match shows_all {
+                true => section_toggle("fewer-running", "Show fewer".to_owned(), false, cx),
+                false => {
+                    let says = format!("All {}", up.len());
+                    section_action("all-running", says, hidden_has_new, cx)
+                }
+            };
+            toggle
+                .on_click(cx.listener(|shell, _, _, cx| {
+                    shell.side.shows_all_running = !shell.side.shows_all_running;
+                    cx.notify();
+                }))
+                .into_any_element()
+        });
+        let most = if shows_all { up.len() } else { MOST_RUNNING };
         let now = now_ms();
-        let head = section_header(
-            "Running",
-            Some(up.len()),
-            self.memory().map(|memory| {
-                ui::row_note(memory, &look)
-                    .line_height(px(16.))
-                    .font_features(ui::even_digits())
-                    .into_any_element()
-            }),
-            cx,
-        );
-        let rows = up.iter().enumerate().map(|(at, up)| {
+        let rows = up.iter().take(most).map(|up| {
             let since = up.since_ms.map(|since| formatting::ago(since, now));
             let since = since.unwrap_or_default();
-            if let Some(tab) = &up.opens {
-                let mut tab = tab.clone();
-                tab.name.clone_from(&up.name);
-                let is_new = has_new_key(new_items, &tab.key);
-                let stop = self.render_stop_running(at, up, cx).into_any_element();
-                let row = self.render_opens(
-                    ("up", at),
-                    OpenRow {
-                        tab,
-                        more: up.about.clone(),
-                        when: since,
-                        is_new,
-                        trailing: Some(stop),
-                    },
-                    window,
-                    cx,
-                );
-                return row.into_any_element();
+            match &up.opens {
+                Some(tab) => {
+                    let is_new = has_new_key(new_items, &tab.key);
+                    self.render_page_that_runs(up, tab, since, is_new, window, cx)
+                }
+                None => self.render_task(up, since, cx),
             }
-            self.render_task(at, up, since, cx)
         });
-        Some(section(head, rows.collect()))
+        let rows = rows.collect();
+        let section = OverviewSection::new("Running").count(up.len());
+        Some(section.action(memory).action(toggle).rows(rows).render(cx))
     }
 
-    fn render_task(&self, at: usize, up: &Up, since: String, cx: &mut Context<Self>) -> AnyElement {
+    fn render_page_that_runs(
+        &self,
+        up: &Up,
+        tab: &Tab,
+        since: String,
+        is_new: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut tab = tab.clone();
+        tab.name.clone_from(&up.name);
+        let id = SharedString::from(format!("up-{}", up.id()));
+        let row = OverviewRow::new(id, up.name.clone())
+            .icon(&tab.icon, cx)
+            .detail(up.about.clone())
+            .meta(is_new.then(|| dot(look(cx).news)))
+            .note(since, cx)
+            .action(Some(self.render_stop_running(up, cx)))
+            .pressable(cx);
+        self.opens_tab(row, tab, window, cx).into_any_element()
+    }
+
+    fn render_task(&self, up: &Up, since: String, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         let page = self.page.read(cx);
         let printed = up.task.as_deref().and_then(|task| page.printed(task));
@@ -192,24 +281,13 @@ impl Shell {
             .as_ref()
             .is_some_and(|it| self.side.prints.contains(it));
         let latest = printed.and_then(|printed| {
-            let words = div()
-                .truncate()
-                .text_size(ui::text::NOTE)
-                .text_color(look.quiet);
             Some(match printed.says(is_open, now_ms())? {
-                Says::Line(line) => words.child(line),
-                Says::When(when) => words.child(when),
+                Says::Line(line) => line,
+                Says::When(when) => when,
             })
         });
         let workflow = up.task.as_deref().and_then(|task| page.workflow(task));
         let progress = workflow.and_then(WorkflowProgress::summary);
-        let progress = progress.map(|line| {
-            div()
-                .truncate()
-                .text_size(ui::text::NOTE)
-                .text_color(look.quiet)
-                .child(line)
-        });
         let output = printed.filter(|_| is_open).map(|printed| {
             let count = printed.output.lines().count();
             let lines = printed.output.lines().enumerate().map(|(at, line)| {
@@ -224,7 +302,7 @@ impl Shell {
                 .gap(px(4.))
                 .mb(px(8.))
                 .pl(OUTPUT_INDENT)
-                .pr(px(7.))
+                .pr(px(ui::LIST_ROW_SIDES))
                 .font_family(MONO)
                 .text_size(ui::text::NOTE)
                 .line_height(px(18.))
@@ -232,30 +310,17 @@ impl Shell {
                 .children(command)
                 .child(div().children(lines))
         });
-        let mark = div()
-            .flex()
-            .flex_none()
-            .w(px(16.))
-            .h(px(20.))
-            .items_center()
-            .justify_center()
-            .child(ui::mark(State::Working, false, &look, cx));
-        let arrow = task.is_some().then(|| ui::fold_chevron(is_open, &look));
-        let title = div()
-            .flex()
-            .items_center()
-            .gap(px(4.))
-            .child(div().min_w_0().truncate().child(up.name.clone()))
-            .children(arrow);
-        let words = div()
-            .flex_1()
-            .min_w_0()
-            .child(title)
-            .children(latest)
-            .children(progress);
-        let id = ("up", at);
-        let base = match task {
-            Some(task) => ui::list_row_button(id, up.name.clone(), cx)
+        let id = SharedString::from(format!("up-{}", up.id()));
+        let row = OverviewRow::new(id, up.name.clone())
+            .mark(ui::mark(State::Working, false, &look, cx))
+            .beside_name(task.is_some().then(|| ui::fold_chevron(is_open, &look)))
+            .line(latest.unwrap_or_default(), cx)
+            .line(progress.unwrap_or_default(), cx)
+            .note(since, cx)
+            .action(Some(self.render_stop_running(up, cx)));
+        let row = match task {
+            Some(task) => row
+                .pressable(cx)
                 .aria_expanded(is_open)
                 .on_click(cx.listener(move |shell, _, _, cx| {
                     if !shell.side.prints.remove(&task) {
@@ -263,15 +328,8 @@ impl Shell {
                     }
                     cx.notify();
                 })),
-            None => ui::list_row(id),
+            None => row.still(cx),
         };
-        let row = base
-            .items_start()
-            .py(px(6.))
-            .child(mark)
-            .child(words)
-            .child(ui::row_note(since, &look))
-            .child(self.render_stop_running(at, up, cx).my(px(-2.)));
         div().child(row).children(output).into_any_element()
     }
 
@@ -281,79 +339,46 @@ impl Shell {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let look = look(cx);
         let prs = self.side.thread.and_then(|it| self.pull_requests(it, cx));
         let next = self.side.plugin(PULL_REQUEST_PANEL);
-        let mut next = next.and_then(|plugin| plugin.next.clone());
-        let prs = prs.map(|all| self.render_pull_requests(&all, &mut next, window, cx));
+        let next = next.and_then(|plugin| plugin.next.clone());
         let changed = changes.and_then(|id| self.side.plugin(id));
         let changed = changed.filter(|plugin| plugin.glance.is_some());
-        if prs.is_none() && changed.is_none() {
-            return None;
-        }
-        let changed = changed.map(|plugin| {
-            let id = plugin.id.clone();
-            let glance = plugin.glance.clone().unwrap_or_default();
-            let counts = glance
-                .counts
-                .map(|counts| ui::added_and_removed(counts, &look));
-            let drag = self.make_dragged_tab(
-                self.plugin_tab(plugin),
-                DragFrom::Overview,
-                None,
-                None,
-                window,
-                cx,
-            );
-            ui::list_row_button("changes", plugin.name.clone(), cx)
-                .items_center()
-                .h(px(36.))
-                .child(ui::icon(icon_or_puzzle(&plugin.icon)).text_color(look.quiet))
-                .child(ui::row_name(plugin.name.clone()))
-                .child(ui::row_detail(glance.more, &look))
-                .children(counts)
-                .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
-                    shell.open_tool_where(
-                        &id,
-                        Value::Null,
-                        event.modifiers().secondary(cx),
-                        window,
-                        cx,
-                    );
-                }))
-                .when_some(drag, |row, drag| {
-                    row.on_drag(drag, self.tab_drag_constructor(cx))
-                })
-        });
-        let next = next.filter(|_| prs.is_none());
-        let next = next.map(|next| {
-            let next = self.render_next(next, cx);
-            div().flex().pl(px(36.)).pt(px(6.)).pb(px(8.)).child(next)
-        });
-        let between = (prs.is_some() && changed.is_some()).then(|| {
-            div()
-                .h(px(1.))
-                .mx(px(ui::LIST_ROW_SIDES))
-                .my(px(6.))
-                .bg(look.line)
-        });
-        let card = div()
-            .flex()
-            .flex_col()
-            .p(px(6.))
-            .rounded(ui::corner::CARD)
-            .bg(look.ink)
-            .children(prs.into_iter().flatten())
-            .children(between)
-            .children(changed)
-            .children(next);
-        Some(card.into_any_element())
+        let Some(prs) = prs else {
+            let row = self.render_changes(changed?, next, window, cx);
+            return Some(overview_card(vec![row], cx).into_any_element());
+        };
+        let (mut rows, all) = self.render_pull_requests(&prs, next, window, cx);
+        rows.extend(changed.map(|plugin| self.render_changes(plugin, None, window, cx)));
+        let section = OverviewSection::new("Pull requests").count(prs.each.len());
+        Some(section.action(all).card(rows, cx).render(cx))
+    }
+
+    fn render_changes(
+        &self,
+        plugin: &Plugin,
+        next: Option<Button>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let glance = plugin.glance.clone().unwrap_or_default();
+        let counts = glance.counts;
+        let counts = counts.map(|counts| ui::added_and_removed(counts, &look(cx)));
+        let row = OverviewRow::new("changes", plugin.name.clone())
+            .icon(icon_or_puzzle(&plugin.icon), cx)
+            .detail(glance.more)
+            .meta(counts);
+        let row = match next {
+            Some(next) => row.below(self.render_next(next, cx)),
+            None => row,
+        };
+        self.opens_tool(row.in_card().pressable(cx), plugin, window, cx)
     }
 
     fn drag_for_pull_request(
         &self,
         pr: &PrDisplay,
-        is_leading: bool,
+        leading: Option<&str>,
         has_several: bool,
         window: &Window,
         cx: &App,
@@ -361,12 +386,8 @@ impl Shell {
         if self.hub.read(cx).index.state.github_is_off() {
             return None;
         }
-        let id = PrId::of_url(&pr.url).filter(|_| self.has_each_pull_request(cx));
-        let initial_at = match id {
-            Some(id) if has_several => Some(json!({ "pr": id })),
-            _ if is_leading => Some(Value::Null),
-            _ => return None,
-        };
+        let has_each = self.has_each_pull_request(cx);
+        let initial_at = dragged_pull_request(pr, leading, has_each, has_several)?;
         let label = self
             .side
             .plugin(PULL_REQUEST_PANEL)
@@ -379,7 +400,7 @@ impl Shell {
         let mut drag = self.make_dragged_tab(
             tab,
             DragFrom::Overview,
-            initial_at,
+            Some(initial_at),
             Some(format!("#{} {}", pr.number, pr.title)),
             window,
             cx,
@@ -407,78 +428,58 @@ impl Shell {
     fn render_pull_requests(
         &self,
         all: &Together,
-        next: &mut Option<Button>,
+        next: Option<Button>,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let look = look(cx);
+    ) -> (Vec<Stateful<Div>>, Option<AnyElement>) {
         let threads = &self.hub.read(cx).index.threads;
         let listed = self.side.thread.and_then(|thread| threads.get(&thread));
         let leading = listed.and_then(|listed| listed.summary.pr.as_ref());
         let leading = leading.map(|pr| pr.url.clone());
+        let leading = leading.as_deref();
         let has_several = listed.is_some_and(|it| it.summary.pull_requests().nth(1).is_some());
-        let (first, more) = all.at_a_glance();
-        let rows = first.iter().enumerate().map(|(at, pr)| match at {
-            0 => self.render_leading(
-                pr,
-                next.take_if(|next| is_about(next, pr, leading.as_deref())),
-                has_several,
-                window,
-                cx,
-            ),
-            _ => {
-                let is_leading = leading.as_deref() == Some(pr.url.as_str());
-                let drag = self.drag_for_pull_request(pr, is_leading, has_several, window, cx);
-                let row = render_pull_request_row(pr, &self.holes, cx);
-                let url = pr.url.clone();
-                let open = cx.listener(move |shell, event: &ClickEvent, window, cx| {
-                    shell.open_pull_request_where(
-                        &url,
-                        event.modifiers().secondary(cx),
-                        window,
-                        cx,
-                    );
-                });
-                row.on_click(open)
-                    .when_some(drag, |row, drag| {
-                        row.on_drag(drag, self.tab_drag_constructor(cx))
-                    })
-                    .into_any_element()
-            }
-        });
-        let mut rows: Vec<_> = rows.collect();
-        rows.extend(more.map(|more| {
-            let drag = self.drag_for_all_pull_requests(window, cx);
-            ui::list_row_button("more-pull-requests", more.clone(), cx)
-                .items_center()
-                .h(px(32.))
-                .child(div().flex_none().size(px(16.)))
-                .child(ui::row_detail(more, &look))
-                .child(
-                    ui::icon("chevron-right")
-                        .size(px(12.))
-                        .text_color(look.faint),
-                )
-                .on_click(cx.listener(|shell, event: &ClickEvent, window, cx| {
-                    shell.open_pull_requests_where(event.modifiers().secondary(cx), window, cx);
+        let (few, more) = all.at_a_glance();
+        let rows = few.iter().enumerate().map(|(at, pr)| {
+            let row = match at {
+                0 => {
+                    let next = next.clone().filter(|next| is_about(next, pr, leading));
+                    self.first_pull_request(pr, next, cx)
+                }
+                _ => pull_request_row(pr, &self.holes, cx),
+            };
+            let drag = self.drag_for_pull_request(pr, leading, has_several, window, cx);
+            let url = pr.url.clone();
+            row.in_card()
+                .pressable(cx)
+                .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
+                    let in_tab = event.modifiers().secondary(cx);
+                    shell.open_pull_request_where(&url, in_tab, window, cx);
                 }))
                 .when_some(drag, |row, drag| {
                     row.on_drag(drag, self.tab_drag_constructor(cx))
                 })
+        });
+        let rows = rows.collect();
+        let more = more.map(|says| {
+            let drag = self.drag_for_all_pull_requests(window, cx);
+            section_action("all-pull-requests", says, false, cx)
+                .on_click(cx.listener(|shell, event: &ClickEvent, window, cx| {
+                    shell.open_pull_requests_where(event.modifiers().secondary(cx), window, cx);
+                }))
+                .when_some(drag, |action, drag| {
+                    action.on_drag(drag, self.tab_drag_constructor(cx))
+                })
                 .into_any_element()
-        }));
-        rows
+        });
+        (rows, more)
     }
 
-    fn render_leading(
+    fn first_pull_request(
         &self,
         pr: &PrDisplay,
         next: Option<Button>,
-        has_several: bool,
-        window: &Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let look = look(cx);
+    ) -> OverviewRow {
         let glance = self.side.plugin(PULL_REQUEST_PANEL);
         let glance = glance.and_then(|plugin| plugin.glance.clone());
         let its_number = format!("#{}", pr.number);
@@ -495,47 +496,17 @@ impl Shell {
             &self.holes,
             cx,
         )
-        .occlude()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(move |shell, _, window, cx| {
             cx.stop_propagation();
             shell.open_link(&url, window, cx);
         }));
-        let next = next.map(|next| div().flex().pt(px(8.)).child(self.render_next(next, cx)));
-        let drag = self.drag_for_pull_request(pr, true, has_several, window, cx);
-        let url = pr.url.clone();
-        ui::list_row_button("pull-request", format!("{}, {}", pr.title, pr.says), cx)
-            .items_start()
-            .py(px(7.))
-            .child(
-                div()
-                    .id("how-it-is")
-                    .flex_none()
-                    .mt(px(2.))
-                    .tooltip(ui::tip(pr.says.clone(), &self.holes))
-                    .child(ui::pr(pr.icon, pr.tone, &look)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .truncate()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(pr.title.clone()),
-                    )
-                    .child(div().truncate().text_color(look.quiet).child(about))
-                    .children(next),
-            )
-            .child(on_github)
-            .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
-                shell.open_pull_request_where(&url, event.modifiers().secondary(cx), window, cx);
-            }))
-            .when_some(drag, |row, drag| {
-                row.on_drag(drag, self.tab_drag_constructor(cx))
-            })
-            .into_any_element()
+        let row = pull_request(pr, &self.holes, cx)
+            .line(about, cx)
+            .action(Some(on_github));
+        match next {
+            Some(next) => row.below(self.render_next(next, cx)),
+            None => row,
+        }
     }
 
     fn render_next(&self, button: Button, cx: &mut Context<Self>) -> AnyElement {
@@ -582,8 +553,13 @@ impl Shell {
                 );
                 shell.confirm(question, "", &label, run, window, cx);
             }))
+            .map(|button| div().flex().pt(px(8.)).pb(px(2.)).child(button))
             .into_any_element()
     }
+}
+
+fn stop_server() -> Button {
+    Button::new("Stop", json!({"do": "stop"}))
 }
 
 pub(crate) fn render_pull_request_row(
@@ -591,29 +567,73 @@ pub(crate) fn render_pull_request_row(
     holes: &ui::Holes,
     cx: &App,
 ) -> Stateful<Div> {
-    let look = look(cx);
+    pull_request_row(pr, holes, cx)
+        .without_actions()
+        .pressable(cx)
+}
+
+fn pull_request_row(pr: &PrDisplay, holes: &ui::Holes, cx: &App) -> OverviewRow {
+    pull_request(pr, holes, cx).note(format!("#{}", pr.number), cx)
+}
+
+fn pull_request(pr: &PrDisplay, holes: &ui::Holes, cx: &App) -> OverviewRow {
     let id = |of: &str| SharedString::from(format!("{of}-{}", pr.url));
-    ui::list_row_button(id("pull-request"), format!("{}, {}", pr.title, pr.says), cx)
-        .items_center()
-        .h(px(32.))
-        .child(
-            div()
-                .id(id("how-it-is"))
-                .flex_none()
-                .tooltip(ui::tip(pr.says.clone(), holes))
-                .child(ui::pr(pr.icon, pr.tone, &look)),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .font_weight(FontWeight::MEDIUM)
-                .child(pr.title.clone()),
-        )
-        .child(
-            ui::row_note(format!("#{}", pr.number), &look)
-                .text_color(look.quiet)
-                .font_features(ui::even_digits()),
-        )
+    let mark = div()
+        .id(id("how-it-is"))
+        .tooltip(ui::tip(pr.says.clone(), holes))
+        .child(ui::pr(pr.icon, pr.tone, &look(cx)));
+    OverviewRow::new(id("pull-request"), pr.title.clone())
+        .says(format!("{}, {}", pr.title, pr.says))
+        .mark(mark)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_proto::event::{Checks, PrState, PrStatus, PullRequest};
+    use std::prelude::v1::test;
+
+    #[test]
+    fn dragging_the_first_pull_request_opens_that_one() {
+        let of = |number: u64| {
+            PrDisplay::from(&PullRequest {
+                node: String::new(),
+                title: String::new(),
+                number,
+                url: format!("https://github.com/acme/calc/pull/{number}"),
+                state: PrState::Open,
+                checks: Checks::None,
+                changes_requested: false,
+                status: PrStatus::Open,
+            })
+        };
+        let (failing, leading) = (of(7), of(9));
+        let drags = |pr: &PrDisplay, has_each: bool| {
+            dragged_pull_request(pr, Some(&leading.url), has_each, true)
+        };
+        assert_eq!(drags(&leading, false), Some(Value::Null));
+        assert_eq!(
+            drags(&failing, false),
+            None,
+            "an older gateway only opens the leading one, so this would open another"
+        );
+        let its_own = Some(json!({ "pr": PrId::of_url(&failing.url).unwrap() }));
+        assert_eq!(drags(&failing, true), its_own);
+    }
+
+    #[test]
+    fn what_runs_is_known_by_its_task_or_page() {
+        let task = Up {
+            task: Some("t1".into()),
+            opens: Some(Tab::page("http://localhost:3000/")),
+            ..Up::called("web".into())
+        };
+        assert_eq!(task.id(), "t1");
+        let page = Up { task: None, ..task };
+        assert_eq!(
+            page.id(),
+            tab_id(&Key::Page("http://localhost:3000/".into()))
+        );
+        assert_eq!(Up::called("web".into()).id(), "web");
+    }
 }

@@ -8,12 +8,13 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
+    automations::is_shown_for_owner,
     overview::icon_or_puzzle,
     spaces,
     tabs::{Key, PANE_TAB_MAX, PANE_TAB_MIN, SplitOpen, Tab, is_same_key, layout_pane_tabs},
     views::CHANGE,
 };
-use meh_proto::ui::TERMINAL_PANEL as TERMINAL;
+use meh_proto::{thread::ThreadTarget, ui::TERMINAL_PANEL as TERMINAL};
 
 pub(crate) const SPLIT_BAR_HEIGHT: f32 = crate::titlebar::HEADER;
 pub(crate) const TAB_HEIGHT: f32 = 28.;
@@ -193,17 +194,6 @@ impl Shell {
             strip_children.push(self.render_split_overflow(&overflow, tabs, &titles, cx));
         }
 
-        let add_button = ui::icon_button("split-add", "plus", "Open panel", &self.holes, cx)
-            .size(px(26.))
-            .occlude()
-            .relative()
-            .child(self.spots.record("split-add".into()))
-            .on_click(cx.listener(|shell, _, window, cx| {
-                let at = shell.spots.menu_from_the_left("split-add");
-                let lines = shell.split_launcher_lines(cx);
-                shell.show_menu_of("split-add", at, lines, window, cx);
-            }));
-
         let promote_button = active_key.cloned().map(|promote_key| {
             ui::icon_button(
                 "split-promote",
@@ -251,8 +241,22 @@ impl Shell {
             )
             .children(why_old.map(|why| ui::why_old(why, &self.holes, cx)))
             .children(card_action_el)
-            .child(add_button)
+            .child(self.render_add_panel(cx))
             .children(promote_button)
+            .into_any_element()
+    }
+
+    pub(super) fn render_add_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+        ui::icon_button("split-add", "plus", "Open panel", &self.holes, cx)
+            .size(px(26.))
+            .occlude()
+            .relative()
+            .child(self.spots.record("split-add".into()))
+            .on_click(cx.listener(|shell, _, window, cx| {
+                let at = shell.spots.menu_from_the_left("split-add");
+                let lines = shell.split_launcher_lines(cx);
+                shell.show_menu_of("split-add", at, lines, window, cx);
+            }))
             .into_any_element()
     }
 
@@ -552,6 +556,18 @@ impl Shell {
         let terminal_key = Key::Tool(TERMINAL.to_owned());
         let tab = Tab::new(terminal_key, "Terminal", icon_or_puzzle("terminal"));
         push_tab(tab, "Terminal".to_owned(), false);
+
+        let owner = self.main_space_shown(cx);
+        let owner = owner.map(|(space, _)| ThreadTarget::Space(space));
+        let index = &self.hub.read(cx).index;
+        let owner = owner.filter(|owner| is_shown_for_owner(index, *owner));
+        lines.extend(owner.map(|owner| MenuLine {
+            icon: Some("clock"),
+            sits: Sits::First,
+            ..MenuLine::new("New automation", move |shell, window, cx| {
+                shell.open_create_automation(Some(owner), window, cx);
+            })
+        }));
 
         lines
     }

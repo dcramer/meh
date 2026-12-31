@@ -8,7 +8,7 @@ use meh_client::{
     access_revoked::{AccessRevoked, AccessRevokedStore},
     answers::Answer,
     attachments,
-    client_state::{ClientState, FilledIn, Happened, Notice, Problem, Stores},
+    client_state::{ClientState, Ended, FilledIn, Happened, Notice, Problem, Stores},
     conversation_status::OutOfReach,
     device_alerts::{self, About, Ask},
     devices::{self, RESTARTS_WITHIN},
@@ -1170,6 +1170,16 @@ impl AppState {
     pub fn tell(&mut self, told: impl Into<ToThread>, cx: &mut Context<Self>) {
         self.board.tell(told);
         cx.notify();
+    }
+
+    pub fn tell_and_hear(
+        &mut self,
+        told: ToThread,
+        cx: &mut Context<Self>,
+    ) -> impl Future<Output = Ended> + use<> {
+        let ended = self.board.tell_and_hear(told);
+        cx.notify();
+        async { ended.await.unwrap_or(Ended::Refused) }
     }
 
     pub fn read_notifications(

@@ -1,5 +1,6 @@
 use super::text;
 use crate::theme::look;
+use gpui_kit::base::text as compact;
 use gpui_kit::component::text::{TextView, TextViewState, TextViewStyle};
 use gpui_kit::*;
 use std::sync::Arc;
@@ -26,34 +27,42 @@ pub fn parsed_markdown(
     styled_markdown(TextView::new(state), heading, under_code, cx, follow)
 }
 
+pub const COMPACT_LINE: f32 = 17.;
+
 pub fn compact_markdown(state: &Entity<TextViewState>, cx: &App) -> AnyElement {
     let look = look(cx);
-    let under_code = crate::theme::faint_ground(&look);
-    let code = StyleRefinement::default()
+    let bare = StyleRefinement::default()
         .border_0()
-        .bg(under_code)
-        .px(px(6.))
-        .py(px(4.));
-    let style = TextViewStyle::default()
-        .paragraph_gap(rems(0.25))
-        .heading_font_size(|level, _| match level {
-            1 => px(13.),
-            _ => px(12.),
+        .bg(transparent_black())
+        .p_0();
+    let style = compact::TextViewStyle::from_theme(&gpui_kit::base::Theme::global(cx))
+        .with_foreground(look.quiet.into())
+        .with_muted_foreground(look.quiet.into())
+        .with_link(look.quiet.into())
+        .with_border(look.line.into())
+        .with_paragraph_gap(rems(0.))
+        .with_heading(|_| {
+            StyleRefinement::default()
+                .text_size(text::NOTE)
+                .line_height(px(COMPACT_LINE))
+                .font_weight(FontWeight::MEDIUM)
+                .p_0()
         })
-        .code_block(code)
-        .inline_code(HighlightStyle {
-            background_color: Some(Hsla::from(under_code)),
-            ..Default::default()
+        .with_code_block(bare.clone())
+        .with_inline_code(HighlightStyle {
+            background_color: Some(transparent_black()),
+            ..HighlightStyle::default()
         })
-        .table_head(StyleRefinement::default().text_color(look.quiet));
-    TextView::new(state)
+        .with_inline_code_style(bare)
+        .with_table_head(StyleRefinement::default().text_color(look.quiet));
+    compact::TextView::new(state)
         .image_source(|_| ImageSource::Custom(Arc::new(|_, _| None)))
         .link(|_, _| None)
         .style(style)
         .selectable(false)
         .cursor_pointer()
         .text_size(text::NOTE)
-        .line_height(px(17.))
+        .line_height(px(COMPACT_LINE))
         .text_color(look.quiet)
         .into_any_element()
 }
