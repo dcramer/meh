@@ -210,3 +210,27 @@ fn a_thread_that_begins_to_wait_or_gives_up_wants_a_look() {
     says_more.seq += 1;
     assert!(!begins(&gave_up, &says_more), "it's known already");
 }
+
+#[test]
+fn a_small_clock_step_back_never_stamps_a_later_look_older() {
+    use super::super::monotonic_asked_ms;
+
+    let minute = 60_000;
+    let first = monotonic_asked_ms(0, 100 * minute);
+    assert_eq!(first, 100 * minute);
+    assert_eq!(
+        monotonic_asked_ms(first, 100 * minute - 5),
+        first,
+        "a small NTP/VM backward adjustment keeps timestamps monotonic for workers"
+    );
+    assert_eq!(
+        monotonic_asked_ms(first, 99 * minute),
+        first,
+        "any backward step within the worker's clock_stepped_back threshold clamps"
+    );
+    assert_eq!(
+        monotonic_asked_ms(first, 10 * minute),
+        10 * minute,
+        "a large clock step back resets in lockstep with clock_stepped_back"
+    );
+}

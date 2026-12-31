@@ -269,8 +269,10 @@ pub async fn looks_at_one(gateway: Gateway, id: PrId) -> Result<()> {
 }
 
 pub async fn only_reads(gateway: &Gateway, id: &PrId) -> crate::Result<Cached<PrDetail>> {
-    let github = gateway.with(|core| core.view().github().clone());
-    let as_of_ms = now_ms();
+    let (github, as_of_ms) = gateway.with(|core| {
+        let mut view = core.view();
+        (view.github().clone(), Look::asked_ms(&mut view, now_ms()))
+    });
     let mut read = graphql::read(&github, std::slice::from_ref(id)).await?;
     let is = read.remove(id).unwrap_or(Err(refused(NO_ANSWER)))?;
     Ok(Cached {

@@ -48,12 +48,16 @@ pub struct State {
     repositories: Option<repositories::Listed>,
     clicks: pending_actions::Clicks,
     looks: u64,
+    last_asked_ms: u64,
     is_news_to_others: bool,
 }
 
 pub fn load(tx: &Tx) -> Result<State> {
+    let pulls = pulls::load(tx)?;
+    let last_asked_ms = pulls.ages().map(|(_, ms)| ms).max().unwrap_or(0);
     Ok(State {
-        pulls: pulls::load(tx)?,
+        pulls,
+        last_asked_ms,
         ..State::default()
     })
 }
@@ -105,8 +109,16 @@ struct Look {
 }
 
 impl Look {
-    fn begins(view: &mut View, asked_ms: u64) -> Self {
+    fn asked_ms(view: &mut View, now_ms: u64) -> u64 {
+        let last = &mut view.mine_mut::<State>().last_asked_ms;
+        let asked_ms = monotonic_asked_ms(*last, now_ms);
+        *last = asked_ms;
+        asked_ms
+    }
+
+    fn begins(view: &mut View, now_ms: u64) -> Self {
         let who = view.index().github.who.clone();
+        let asked_ms = Self::asked_ms(view, now_ms);
         let looks = &mut view.mine_mut::<State>().looks;
         *looks += 1;
         Self {
@@ -118,6 +130,14 @@ impl Look {
 
     fn counts(&self, view: &View) -> bool {
         view.is_the_gateway() && view.index().github.who == self.who
+    }
+}
+
+fn monotonic_asked_ms(last_ms: u64, now_ms: u64) -> u64 {
+    if now_ms >= last_ms || meh_thread::clock_stepped_back(now_ms, last_ms) {
+        now_ms
+    } else {
+        last_ms
     }
 }
 
