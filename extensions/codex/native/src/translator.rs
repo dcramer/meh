@@ -54,7 +54,6 @@ impl Tokens {
         }
     }
 
-    #[expect(dead_code, reason = "kept alongside the other token helpers")]
     fn and(self, more: Self) -> Self {
         Self {
             input: self.input.saturating_add(more.input),
@@ -115,10 +114,7 @@ impl CumulativeCounter {
                 total.since(before)
             }
             Some(before) if before == total => Tokens::default(),
-            Some(before) if !total.covers(before) => {
-                self.total = Some(total);
-                last
-            }
+            Some(before) if !total.covers(before) => Tokens::default(),
             Some(before) => {
                 self.total = Some(total);
                 total.since(before)
@@ -176,6 +172,7 @@ pub struct Translator {
     messages: HashMap<String, MessageId>,
     main_tokens: CumulativeCounter,
     turn_usage: UsageTotals,
+    helped: Tokens,
     main_turn_active: bool,
     active_turn_id: Option<String>,
     finished_turns: HashSet<String>,
@@ -248,6 +245,7 @@ impl Translator {
             messages: HashMap::new(),
             main_tokens: CumulativeCounter::default(),
             turn_usage: UsageTotals::default(),
+            helped: Tokens::default(),
             main_turn_active: false,
             active_turn_id: None,
             finished_turns: HashSet::new(),
@@ -401,10 +399,12 @@ impl Translator {
             }
             ("thread/tokenUsage/updated", None) => {
                 let turn_id = params["turnId"].as_str().filter(|id| !id.is_empty());
+                let snapshot = TokenSnapshot::of(&params["tokenUsage"]);
                 if !self.main_usage_is_current(turn_id) {
+                    self.main_tokens
+                        .observe(snapshot.total, snapshot.last, snapshot.full_marker);
                     return vec![];
                 }
-                let snapshot = TokenSnapshot::of(&params["tokenUsage"]);
                 let used =
                     self.main_tokens
                         .observe(snapshot.total, snapshot.last, snapshot.full_marker);
@@ -438,8 +438,15 @@ impl Translator {
                 let snapshot = TokenSnapshot::of(&params["tokenUsage"]);
                 let counter = self.helpers.entry(helper.clone()).or_default();
                 let used = counter.observe(snapshot.total, snapshot.last, snapshot.full_marker);
-                if used != Tokens::default() && self.helper_usage_belongs_to_main(&helper) {
-                    self.add_turn_usage(used, None);
+                if used != Tokens::default() {
+                    if self.helper_usage_belongs_to_main(&helper) {
+                        self.add_turn_usage(used, None);
+                    } else {
+                        self.helped = self.helped.and(used);
+                    }
+                }
+                if used == Tokens::default() {
+                    return vec![];
                 }
                 let step = self.what_started(helper.clone());
                 self.responded(&helper, Some(step), None, used, now_ms)
@@ -674,6 +681,10 @@ impl Translator {
     }
 
     fn turn_completed(&mut self, turn: &Value, now_ms: u64) -> Vec<Output> {
+        if self.helped != Tokens::default() {
+            let helped = std::mem::take(&mut self.helped);
+            self.add_turn_usage(helped, None);
+        }
         let usage = std::mem::take(&mut self.turn_usage);
         let turn_id = turn["id"]
             .as_str()
@@ -1758,34 +1769,39 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_and_restarted_counters_are_counted_once() {
+    fn duplicate_and_out_of_order_counters_are_counted_once() {
         let mut codex = codex();
         let started = json!({"threadId": "main", "turn": {"id": "t1"}});
         codex.notification("turn/started", &started, NOW);
         let usage = |total: Value, last: Value| json!({"threadId": "main", "tokenUsage": {"total": total, "last": last}});
         let count = |input: u64, output: u64| json!({"inputTokens": input, "outputTokens": output});
-        codex.notification(
-            "thread/tokenUsage/updated",
-            &usage(count(1_000, 0), count(1_000, 0)),
-            NOW,
-        );
-        codex.notification(
-            "thread/tokenUsage/updated",
-            &usage(count(1_000, 0), count(1_000, 0)),
-            NOW,
-        );
-        codex.notification(
-            "thread/tokenUsage/updated",
-            &usage(json!({}), json!({})),
-            NOW,
-        );
-        codex.notification(
-            "thread/tokenUsage/updated",
-            &usage(count(50, 0), count(50, 0)),
-            NOW,
-        );
+        for (total, last) in [
+            (count(1_000, 0), count(1_000, 0)),
+            (count(1_000, 0), count(1_000, 0)),
+            (json!({}), json!({})),
+            (count(50, 0), count(50, 0)),
+        ] {
+            codex.notification("thread/tokenUsage/updated", &usage(total, last), NOW);
+        }
         let usage = end_usage(&mut codex);
-        assert_eq!(usage.input, 1_050);
+        assert_eq!(usage.input, 1_000);
+    }
+
+    #[test]
+    fn a_replayed_snapshot_does_not_rewind_the_cumulative_counter() {
+        let mut codex = codex();
+        let started = json!({"threadId": "main", "turn": {"id": "t1"}});
+        codex.notification("turn/started", &started, NOW);
+        for (total, last) in [
+            ([100, 0, 0], [100, 0, 0]),
+            ([150, 0, 0], [50, 0, 0]),
+            ([100, 0, 0], [100, 0, 0]),
+            ([200, 0, 0], [50, 0, 0]),
+        ] {
+            codex.notification("thread/tokenUsage/updated", &tokens(total, last), NOW);
+        }
+        let usage = end_usage(&mut codex);
+        assert_eq!(usage.input, 200);
     }
 
     #[test]
@@ -1810,7 +1826,7 @@ mod tests {
             codex.notification("thread/tokenUsage/updated", &late, NOW + 20),
             []
         );
-        let current = usage("b", count(150, 150), count(50, 50));
+        let current = usage("b", count(250, 250), count(50, 50));
         let said = codex.notification("thread/tokenUsage/updated", &current, NOW + 30);
         let responded: Vec<_> = said
             .iter()
@@ -1833,7 +1849,7 @@ mod tests {
     }
 
     #[test]
-    fn idle_helper_usage_does_not_leak_into_the_next_turn() {
+    fn helper_usage_that_outlives_its_turn_rolls_into_the_next_one() {
         let mut codex = codex();
         let main = |id: &str, status: &str| json!({"threadId": "main", "turn": {"id": id, "status": status}});
         let count = |input: u64| json!({"inputTokens": input});
@@ -1856,11 +1872,11 @@ mod tests {
             "id": "hb", "rootTurnId": "b", "status": "inProgress"}});
         codex.notification("turn/started", &helper_start, NOW);
         codex.notification("thread/tokenUsage/updated", &helper("h1", 100, 20), NOW);
-        assert_eq!(end_usage(&mut codex).input, 20);
+        assert_eq!(end_usage(&mut codex).input, 50);
     }
 
     #[test]
-    fn a_helper_for_another_turn_does_not_count_here() {
+    fn a_helper_for_another_turn_rolls_into_the_next_completed_turn() {
         let mut codex = codex();
         let main = json!({"threadId": "main", "turn": {"id": "b", "status": "inProgress"}});
         codex.notification("turn/started", &main, NOW);
@@ -1870,7 +1886,7 @@ mod tests {
         let update = json!({"threadId": "h1", "tokenUsage": {
             "total": {"inputTokens": 50}, "last": {"inputTokens": 50}}});
         codex.notification("thread/tokenUsage/updated", &update, NOW);
-        assert_eq!(end_usage(&mut codex).input, 0);
+        assert_eq!(end_usage(&mut codex).input, 50);
     }
 
     #[test]
@@ -1979,7 +1995,7 @@ mod tests {
     }
 
     #[test]
-    fn a_finished_helpers_root_still_keeps_idle_usage_out_of_a_later_turn() {
+    fn idle_usage_from_a_finished_helpers_root_rolls_into_the_next_turn() {
         let mut codex = codex();
         let main = |id: &str, status: &str| json!({"threadId": "main", "turn": {"id": id, "status": status}});
         let helper = |input: u64, last: u64| {
@@ -1996,7 +2012,7 @@ mod tests {
         assert_eq!(end_usage(&mut codex).input, 50);
         codex.notification("turn/started", &main("b", "inProgress"), NOW);
         codex.notification("thread/tokenUsage/updated", &helper(80, 30), NOW);
-        assert_eq!(end_usage(&mut codex).input, 0);
+        assert_eq!(end_usage(&mut codex).input, 30);
     }
 
     #[test]

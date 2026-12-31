@@ -338,6 +338,7 @@ pub struct Options {
     pub servers: Vec<Value>,
     pub skills: Vec<PathBuf>,
     pub sign_in: SignInSpec,
+    pub cost_baseline: Option<u64>,
 }
 
 struct Asked {
@@ -725,7 +726,7 @@ impl Session {
         let mut translator = translator(options.folder.clone());
         translator.set_model(model.clone());
         if is_resume {
-            translator.set_cost_baseline(None);
+            translator.set_cost_baseline(options.cost_baseline);
         }
         let (outputs, receiver) = mpsc::unbounded_channel();
         let state = Arc::new(Mutex::new(State {
@@ -1545,6 +1546,7 @@ mod tests {
             choice,
             servers: vec![json!({"name": "meh"})],
             sign_in: SignInSpec::default(),
+            cost_baseline: None,
         }
     }
 
@@ -3792,6 +3794,39 @@ mod tests {
         agy.answer(&prompt, json!({"stopReason": "end_turn"})).await;
         let usage = next_turn_usage(&mut outputs).await;
         assert_eq!(usage.all.cost_micros, Some(5_000));
+    }
+
+    #[tokio::test]
+    async fn a_resumed_session_keeps_the_counted_cost_baseline() {
+        let (mut agy, reader, writer) = wires();
+        let mut options = options(Some(SESSION), choice("", None));
+        options.cost_baseline = Some(100_000);
+        let start = Session::start(reader, writer, options);
+        let agys = async {
+            let hello = agy.hears("initialize").await;
+            agy.answer(&hello, json!({})).await;
+            let resume = agy.hears("session/resume").await;
+            assert_eq!(resume["params"]["sessionId"], SESSION);
+            let opened = json!({"sessionId": SESSION, "configOptions": config("flash", "low")});
+            agy.answer(&resume, opened).await;
+        };
+        let (session, ()) = tokio::join!(start, agys);
+        let (session, mut outputs) = session.unwrap();
+        session
+            .send(HANDOVER, &says("Hi"), &choice("", None))
+            .await
+            .unwrap();
+        let prompt = agy.hears("session/prompt").await;
+        agy.update(json!({
+            "sessionUpdate": "usage_update",
+            "used": 10,
+            "size": 100,
+            "cost": {"amount": 0.15, "currency": "USD"}
+        }))
+        .await;
+        agy.answer(&prompt, json!({"stopReason": "end_turn"})).await;
+        let usage = next_turn_usage(&mut outputs).await;
+        assert_eq!(usage.all.cost_micros, Some(50_000));
     }
 
     #[tokio::test]

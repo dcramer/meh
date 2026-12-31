@@ -156,6 +156,7 @@ impl Running {
 struct State {
     turn: Option<String>,
     last_finished: Option<String>,
+    model: Option<String>,
     unread: Option<Unread>,
     questions: Questions,
     interrupted: bool,
@@ -859,7 +860,20 @@ impl Session {
             "effort": choice.effort,
             "clientUserMessageId": handover,
         });
-        let reply = self.hands(handover, None, "turn/start", params).await?;
+        let model = harness_models::chosen(&choice.model).map(str::to_owned);
+        if let Some(model) = &model {
+            self.state.lock().unwrap().model = Some(model.clone());
+        }
+        let reply = match self.hands(handover, None, "turn/start", params).await {
+            Ok(reply) => reply,
+            Err(error) => {
+                let mut state = self.state.lock().unwrap();
+                if model.is_some() && state.model == model {
+                    state.model = None;
+                }
+                return Err(error);
+            }
+        };
         let Some(turn) = reply["turn"]["id"].as_str() else {
             tracing::warn!("Codex took a message without naming its turn");
             return Ok(());
@@ -1154,6 +1168,9 @@ impl Pump {
     }
 
     fn notification(&mut self, method: &str, params: &Value) {
+        if let Some(model) = self.state.lock().unwrap().model.take() {
+            self.translator.set_model(Some(&model));
+        }
         if let Some(thread) = params["threadId"].as_str() {
             let mut state = self.state.lock().unwrap();
             if thread == self.thread {
@@ -1896,6 +1913,39 @@ mod tests {
             .args(["-0", &pid])
             .output();
         assert!(!found.unwrap().status.success());
+    }
+
+    #[tokio::test]
+    async fn a_model_chosen_for_a_turn_reaches_the_translator_immediately() {
+        let (session, mut outputs, mut fake, _) = start(None).await;
+        let hello = [Block::text("hello")];
+        let choice = ModelChoice {
+            model: "gpt-next".into(),
+            effort: None,
+        };
+        let (sent, _) = tokio::join!(
+            session.send("h-1", &hello, &choice),
+            fake.serve("turn/start", json!({"turn": {"id": "t1"}}))
+        );
+        sent.unwrap();
+        fake.say(turn("turn/started", "inProgress")).await;
+        fake.say(json!({"method": "thread/tokenUsage/updated", "params": {
+            "threadId": "main",
+            "turnId": "t1",
+            "tokenUsage": {
+                "total": {"inputTokens": 100, "outputTokens": 1},
+                "last": {"inputTokens": 100, "outputTokens": 1, "totalTokens": 101}
+            }
+        }}))
+        .await;
+        let responded = loop {
+            if let Output::Event(EventKind::Responded(response)) =
+                meh_testing::soon(outputs.recv()).await.unwrap()
+            {
+                break response;
+            }
+        };
+        assert_eq!(responded.model.as_deref(), Some("gpt-next"));
     }
 
     #[tokio::test]

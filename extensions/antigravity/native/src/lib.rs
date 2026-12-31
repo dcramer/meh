@@ -319,6 +319,7 @@ impl LiveHarness for Live {
                 servers: meh.mcp_servers(),
                 skills: spec.skills,
                 sign_in: spec.sign_in,
+                cost_baseline: spec.counted.all.cost_micros,
             };
             match Session::start(stdout, stdin, options).await {
                 Ok((session, outputs)) => Ok(LiveStart::Started {

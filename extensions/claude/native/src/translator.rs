@@ -615,7 +615,13 @@ impl Translator {
         if reset_accounting {
             self.accounting_already_reset = true;
         }
-        vec![]
+        if changes_session {
+            vec![]
+        } else {
+            vec![Output::Event(
+                EventKind::ContextUsed(ContextUsed::default()),
+            )]
+        }
     }
 
     fn goes_on_in(&mut self, session: &Value, accounting_already_reset: bool) -> Vec<Output> {
@@ -3428,7 +3434,12 @@ mod tests {
         assert_eq!(turn_result(&mut claude, result(100)).0.all.output, 100);
         let reset = json!({"type": "conversation_reset", "trigger": "clear",
             "session_id": "session-1", "new_conversation_id": "conversation-2"});
-        assert_eq!(claude.message(&reset, NOW), []);
+        assert_eq!(
+            claude.message(&reset, NOW),
+            [Output::Event(
+                EventKind::ContextUsed(ContextUsed::default())
+            )]
+        );
         assert_eq!(
             claude.session, "session-1",
             "new_conversation_id is not the session"
