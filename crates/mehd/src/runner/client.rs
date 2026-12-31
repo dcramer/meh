@@ -9,7 +9,7 @@ use super::{
     transport::Connection,
     wire::{
         AttachRequest, HostReply, HostRequest, Inventory, PROTOCOL_VERSION, RunnerPush,
-        RunnerReply, RunnerRequest, WireRefusal,
+        RunnerReply, RunnerRequest, TelemetryConfig, WireRefusal,
     },
 };
 use crate::{
@@ -184,6 +184,8 @@ struct RunnersState {
     using_paths: HashMap<String, Vec<PathBuf>>,
     tokens: super::TokenBundle,
     token_sync: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
+    telemetry: Option<TelemetryConfig>,
+    telemetry_sync: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
     in_flight_host_calls: usize,
     detaching: bool,
     attached_until: Option<Instant>,
@@ -610,31 +612,41 @@ impl Runners {
         self: &Arc<Self>,
         acked: BTreeMap<RunId, u64>,
         tokens: super::TokenBundle,
+        telemetry: Option<TelemetryConfig>,
     ) {
         let runners: Vec<Arc<ConnectedRunner>> = {
             let mut state = self.state.lock().unwrap();
             state.tokens = tokens.clone();
+            if telemetry.is_some() {
+                state.telemetry = telemetry;
+            }
             if !state.runners.is_empty() {
                 state.attached_until = Some(Instant::now() + AFTER_ATTACH_LINK_WAIT);
             }
             state.runners.values().cloned().collect()
         };
         for runner in runners {
-            let req = RunnerRequest::Begin {
-                tokens: tokens.tokens.clone(),
-                acked: acked.clone(),
-                expiries_ms: tokens.expiries_ms.clone(),
-                generation: tokens.generation,
-                synced: tokens.synced,
+            let Some(lock) = self.telemetry_sync_lock(&runner.id) else {
+                continue;
             };
-            if !matches!(
-                tokio::time::timeout(
-                    ATTACH_TIMEOUT,
-                    runner.conn.request::<RunnerRequest, RunnerReply>(&req),
-                )
-                .await,
-                Ok(Ok(RunnerReply::Ok))
-            ) {
+            let confirmed = tokio::time::timeout(ATTACH_TIMEOUT, async {
+                let _guard = lock.lock().await;
+                let telemetry = self.state.lock().unwrap().telemetry.clone();
+                let req = RunnerRequest::Begin {
+                    tokens: tokens.tokens.clone(),
+                    acked: acked.clone(),
+                    expiries_ms: tokens.expiries_ms.clone(),
+                    generation: tokens.generation,
+                    synced: tokens.synced,
+                    telemetry,
+                };
+                runner
+                    .conn
+                    .request::<RunnerRequest, RunnerReply>(&req)
+                    .await
+            })
+            .await;
+            if !matches!(confirmed, Ok(Ok(RunnerReply::Ok))) {
                 tracing::warn!(runner = %runner.id, "runner didn't confirm begin");
             }
             self.spawn_drain_check(runner.id.clone());
@@ -904,6 +916,8 @@ impl Runners {
             let mut state = self.state.lock().unwrap();
             removed_pid = state.runners.remove(runner_id).map(|runner| runner.pid);
             state.using_paths.remove(runner_id);
+            state.token_sync.remove(runner_id);
+            state.telemetry_sync.remove(runner_id);
             if state.own_runner.as_deref() == Some(runner_id) {
                 state.own_runner = None;
             }
@@ -1272,13 +1286,17 @@ impl Runners {
                 return Err("timed out attaching to mehd runner".to_owned());
             }
         };
-        let tokens = self.state.lock().unwrap().tokens.clone();
+        let (tokens, telemetry) = {
+            let state = self.state.lock().unwrap();
+            (state.tokens.clone(), state.telemetry.clone())
+        };
         let begin_req = RunnerRequest::Begin {
             tokens: tokens.tokens.clone(),
             acked: BTreeMap::new(),
             expiries_ms: tokens.expiries_ms.clone(),
             generation: tokens.generation,
             synced: tokens.synced,
+            telemetry: telemetry.clone(),
         };
         match tokio::time::timeout(
             ATTACH_TIMEOUT,
@@ -1314,9 +1332,15 @@ impl Runners {
         });
         self.register_connected(runner.clone(), inv.using_paths);
         self.state.lock().unwrap().own_runner = Some(runner.id.clone());
-        let latest = self.state.lock().unwrap().tokens.clone();
-        if latest != tokens {
+        let (latest_tokens, latest_telemetry) = {
+            let state = self.state.lock().unwrap();
+            (state.tokens.clone(), state.telemetry.clone())
+        };
+        if latest_tokens != tokens {
             self.push_tokens_to_runner(runner.clone());
+        }
+        if latest_telemetry != telemetry {
+            self.push_telemetry_to_runner(runner.clone());
         }
         Ok(runner)
     }
@@ -1392,6 +1416,43 @@ impl Runners {
         if let Some(runner_id) = runner_id {
             self.spawn_drain_check(runner_id);
         }
+    }
+
+    fn telemetry_sync_lock(&self, runner_id: &str) -> Option<Arc<tokio::sync::Mutex<()>>> {
+        let mut state = self.state.lock().unwrap();
+        state.runners.contains_key(runner_id).then(|| {
+            state
+                .telemetry_sync
+                .entry(runner_id.to_owned())
+                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+                .clone()
+        })
+    }
+
+    fn push_telemetry_to_runner(self: &Arc<Self>, runner: Arc<ConnectedRunner>) {
+        let Some(lock) = self.telemetry_sync_lock(&runner.id) else {
+            return;
+        };
+        let runners = self.clone();
+        tokio::spawn(async move {
+            let _guard = lock.lock().await;
+            let Some(latest) = runners.state.lock().unwrap().telemetry.clone() else {
+                return;
+            };
+            let req = RunnerRequest::SetTelemetry(latest);
+            match tokio::time::timeout(
+                ATTACH_TIMEOUT,
+                runner.conn.request::<RunnerRequest, RunnerReply>(&req),
+            )
+            .await
+            {
+                Ok(Ok(RunnerReply::Ok | RunnerReply::Unsupported { .. })) => {}
+                Ok(Ok(other)) => {
+                    tracing::warn!(runner = %runner.id, reply = ?other, "unexpected telemetry reply");
+                }
+                Ok(Err(_)) | Err(_) => {}
+            }
+        });
     }
 
     fn push_tokens_to_runner(self: &Arc<Self>, runner: Arc<ConnectedRunner>) {
@@ -1945,6 +2006,20 @@ impl Runtime for Arc<Runners> {
         };
         for runner in runners {
             self.push_tokens_to_runner(runner);
+        }
+    }
+
+    fn set_telemetry(&self, telemetry: TelemetryConfig) {
+        let runners: Vec<Arc<ConnectedRunner>> = {
+            let mut state = self.state.lock().unwrap();
+            if state.telemetry.as_ref() == Some(&telemetry) {
+                return;
+            }
+            state.telemetry = Some(telemetry);
+            state.runners.values().cloned().collect()
+        };
+        for runner in runners {
+            self.push_telemetry_to_runner(runner);
         }
     }
 
@@ -2656,7 +2731,7 @@ mod tests {
         meh_testing::soon(newer).await.unwrap();
 
         runners
-            .begin_all(BTreeMap::new(), crate::runner::TokenBundle::default())
+            .begin_all(BTreeMap::new(), crate::runner::TokenBundle::default(), None)
             .await;
         meh_testing::soon(older).await.unwrap();
         assert!(!runner_socket(&run_dir, "newer").exists());

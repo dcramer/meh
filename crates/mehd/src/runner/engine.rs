@@ -7,8 +7,8 @@ use super::{
     wire::{
         AttachRequest, CallId, CloseOutcome, CloseWhen, GivenBack, HostReply, HostRequest,
         InterruptOutcome, Inventory, NotSent, PendingCallInfo, RunnerPush, RunnerReply,
-        RunnerRequest, ScriptInventory, ScriptKind, SessionInventory, TerminalInventory,
-        WireRefusal,
+        RunnerRequest, ScriptInventory, ScriptKind, SessionInventory, TelemetryConfig,
+        TerminalInventory, WireRefusal,
     },
 };
 use crate::{
@@ -319,6 +319,7 @@ pub struct Engine {
     harnesses: LiveHarnesses,
     services: Arc<LocalServices>,
     tokens: Arc<Mutex<RunnerTokens>>,
+    telemetry_lock: Mutex<()>,
     attached: Mutex<Option<AttachedLink>>,
     next_conn_id: AtomicU64,
     sessions: Mutex<HashMap<RunId, Arc<SessionEntry>>>,
@@ -418,6 +419,7 @@ impl Engine {
                 harnesses,
                 services,
                 tokens: Arc::new(Mutex::default()),
+                telemetry_lock: Mutex::default(),
                 attached: Mutex::default(),
                 next_conn_id: AtomicU64::new(0),
                 sessions: Mutex::default(),
@@ -611,7 +613,18 @@ impl Engine {
                 expiries_ms,
                 generation,
                 synced,
-            } => self.begin(conn_id, tokens, expiries_ms, generation, synced, acked),
+                telemetry,
+            } => self.begin(
+                conn_id,
+                super::TokenBundle {
+                    tokens,
+                    expiries_ms,
+                    generation,
+                    synced,
+                },
+                acked,
+                telemetry,
+            ),
             RunnerRequest::SetTokens {
                 tokens,
                 expiries_ms,
@@ -622,6 +635,10 @@ impl Engine {
                     .lock()
                     .unwrap()
                     .apply(tokens, expiries_ms, generation, synced, false);
+                RunnerReply::Ok
+            }
+            RunnerRequest::SetTelemetry(telemetry) => {
+                self.apply_telemetry(conn_id, telemetry);
                 RunnerReply::Ok
             }
             RunnerRequest::PrepareDetach => {
@@ -976,19 +993,28 @@ impl Engine {
         RunnerReply::Inventory(Box::new(inventory))
     }
 
+    fn apply_telemetry(&self, conn_id: u64, telemetry: TelemetryConfig) {
+        let _guard = self.telemetry_lock.lock().unwrap();
+        if !self.is_attached_to(conn_id) {
+            return;
+        }
+        telemetry.apply();
+    }
+
     fn begin(
         self: &Arc<Self>,
         conn_id: u64,
-        tokens: BTreeMap<String, String>,
-        expiries_ms: BTreeMap<String, u64>,
-        generation: u64,
-        synced: bool,
+        tokens: super::TokenBundle,
         acked: BTreeMap<RunId, u64>,
+        telemetry: Option<TelemetryConfig>,
     ) -> RunnerReply {
-        self.tokens
-            .lock()
-            .unwrap()
-            .apply(tokens, expiries_ms, generation, synced, true);
+        self.tokens.lock().unwrap().apply(
+            tokens.tokens,
+            tokens.expiries_ms,
+            tokens.generation,
+            tokens.synced,
+            true,
+        );
         let (conn, replays, paths_changed) = {
             let mut attached = self.attached.lock().unwrap();
             let Some(link) = attached.as_mut().filter(|link| link.id == conn_id) else {
@@ -1061,6 +1087,9 @@ impl Engine {
             (conn, replays, removed_any)
         };
 
+        if let Some(telemetry) = telemetry {
+            self.apply_telemetry(conn_id, telemetry);
+        }
         if paths_changed {
             self.push_using_paths();
         }
@@ -2457,11 +2486,9 @@ mod tests {
         fn begins(&self) {
             self.engine.begin(
                 1,
+                super::super::TokenBundle::default(),
                 BTreeMap::new(),
-                BTreeMap::new(),
-                0,
-                false,
-                BTreeMap::new(),
+                None,
             );
         }
     }
@@ -3071,11 +3098,9 @@ mod tests {
                     }
                     engine.begin(
                         1,
+                        super::super::TokenBundle::default(),
                         BTreeMap::new(),
-                        BTreeMap::new(),
-                        0,
-                        false,
-                        BTreeMap::new(),
+                        None,
                     );
                 }
             });

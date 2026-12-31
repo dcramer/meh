@@ -83,7 +83,9 @@ impl Session {
                 local_device
                     .updates()
                     .take_notice(&its.notice)
-                    .map_err(error_string)
+                    .map_err(error_string)?;
+                local_device.sync_telemetry();
+                Ok::<(), String>(())
             }),
             GatewayRequest::NewestAgents(agents) => answer_now(agents, |its| {
                 local_device.catalog().hear_newest(its.newest);

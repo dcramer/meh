@@ -1,8 +1,8 @@
 use super::{
     Attached, CallContext, CallId, HostCall, Inventory, LOCALHOST, LocalServerSpec, NO_SANDBOX,
     NoAnswer, ProgramMatch, Refusal, Replay, RunId, RunningScript, Runtime, ScreenStream,
-    StartResult, StartScript, StartSession, StartedLocalServer, TerminalSpec, Used, Uses,
-    client::Runners, starting::Starts,
+    StartResult, StartScript, StartSession, StartedLocalServer, TelemetryConfig, TerminalSpec,
+    Used, Uses, client::Runners, starting::Starts,
 };
 use crate::{
     adapter::{Reply, Work},
@@ -373,6 +373,7 @@ impl MultiRuntime {
         &self,
         acked: BTreeMap<ThreadId, (RunId, u64)>,
         tokens: super::TokenBundle,
+        telemetry: Option<TelemetryConfig>,
     ) {
         let mut sandbox_runners: BTreeMap<_, _> =
             self.sandbox_runners_snapshot().into_iter().collect();
@@ -387,7 +388,9 @@ impl MultiRuntime {
                 .map(|(_, (run, seq))| (run.clone(), *seq))
                 .collect()
         };
-        self.host_runners.begin_all(acked_for(None), tokens).await;
+        self.host_runners
+            .begin_all(acked_for(None), tokens, telemetry)
+            .await;
         for (&thread, runners) in &sandbox_runners {
             if let Err(error) = self
                 .sandboxes
@@ -397,7 +400,7 @@ impl MultiRuntime {
                 tracing::warn!(%thread, "exception.message" = %error, "couldn't open a sandbox's door");
             }
             runners
-                .begin_all(acked_for(Some(thread)), super::TokenBundle::default())
+                .begin_all(acked_for(Some(thread)), super::TokenBundle::default(), None)
                 .await;
         }
     }
@@ -606,6 +609,10 @@ impl Runtime for Arc<MultiRuntime> {
 
     fn set_tokens(&self, tokens: super::TokenBundle) {
         self.host_runners.set_tokens(tokens);
+    }
+
+    fn set_telemetry(&self, telemetry: TelemetryConfig) {
+        self.host_runners.set_telemetry(telemetry);
     }
 
     fn start_local_server(

@@ -161,7 +161,11 @@ impl Daemon {
         installer.asks(local_device.asks_for_agents());
         local_device.installs_commands_with(installer.clone());
         runners
-            .begin_all(store_acked, local_device.token_bundle())
+            .begin_all(
+                store_acked,
+                local_device.token_bundle(),
+                Some(local_device.telemetry_config()),
+            )
             .await;
 
         let hosts = matches!(config.role, Role::Gateway { .. });
@@ -209,10 +213,12 @@ impl Daemon {
             telling.set_info(|info| info.update.build = running);
         });
         rollback::clean_up(&home);
-        let (told, passing_on) = (installer.clone(), gateway.clone());
+        let (told, passing_on, sync_telemetry) =
+            (installer.clone(), gateway.clone(), local_device.clone());
         let mut notice = updates.notice();
         let heed = move |notice: Option<Notice>| {
             let Some(notice) = notice else { return };
+            sync_telemetry.sync_telemetry();
             told.take_at_most(notice.newest_agents.clone());
             if let Some(gateway) = &passing_on {
                 updates::pass_on(gateway, notice.text);

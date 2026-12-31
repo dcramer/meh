@@ -318,9 +318,26 @@ impl State {
         self.diagnostics.level(self.no_basic_telemetry)
     }
 
+    pub fn telemetry_setting(&self) -> meh_telemetry::Setting {
+        meh_telemetry::Setting {
+            share: self.diagnostics.is_on(),
+            install: self.install,
+        }
+    }
+
+    pub fn redacted_names(&self) -> Vec<String> {
+        meh_telemetry::normalize_redacted_names(self.names_people_gave())
+    }
+
     pub fn apply_to_reports(&self) {
-        meh_telemetry::set_redacted_names(self.names_people_gave());
-        self.diagnostics.apply(self.install);
+        let setting = self.telemetry_setting();
+        if setting.share {
+            meh_telemetry::set_redacted_names(self.names_people_gave());
+            meh_telemetry::follow(&setting);
+        } else {
+            meh_telemetry::follow(&setting);
+            meh_telemetry::set_redacted_names(self.names_people_gave());
+        }
     }
 
     fn names_people_gave(&self) -> impl Iterator<Item = String> {

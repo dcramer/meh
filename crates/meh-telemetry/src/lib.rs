@@ -18,9 +18,9 @@ pub use envelope_enrich::{LEFT, UNSEEN, is_untraced, set_gateway_transport};
 pub use error_kind::with_error_kind;
 pub use events::{TelemetryEvent, event};
 pub use install_metric::report_install;
-pub use outbox::{content, follow, follow_ours, is_on};
+pub use outbox::{content, follow, follow_ours, follow_with_ours, is_on};
 pub use receiver::{Ours, Receiver, Setting, is_built_in};
-pub use scrub::{redact_keys, set_redacted_names};
+pub use scrub::{normalize_redacted_names, redact_keys, set_redacted_names};
 pub use trace::{
     Past, answered, apart, asks_a_device, beside, blocking, conversation, exited, failed, here,
     process, resume, step, timed,

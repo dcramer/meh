@@ -629,7 +629,7 @@ impl Instance {
                 .unwrap();
         host.connect(worker.clone());
         runners
-            .begin_all(store_acked, mehd::runner::TokenBundle::default())
+            .begin_all(store_acked, mehd::runner::TokenBundle::default(), None)
             .await;
         Self {
             runners,
@@ -1005,7 +1005,7 @@ async fn local_mcp_server_and_terminal_survive_mehd_detach_and_reattach() {
     assert_eq!(attached.servers.len(), 1, "MCP server reported on attach");
     assert_eq!(attached.servers[0].era, era_before);
     runners2
-        .begin_all(BTreeMap::new(), mehd::runner::TokenBundle::default())
+        .begin_all(BTreeMap::new(), mehd::runner::TokenBundle::default(), None)
         .await;
 
     let reply2 = runners2
@@ -2002,7 +2002,7 @@ async fn replayed_connector_and_unsafe_tool_calls_never_run_twice() {
     );
     runners1.attach_all(false).await.unwrap();
     runners1
-        .begin_all(BTreeMap::new(), mehd::runner::TokenBundle::default())
+        .begin_all(BTreeMap::new(), mehd::runner::TokenBundle::default(), None)
         .await;
 
     let agent_handler = engine.agent_handler();
@@ -2062,7 +2062,7 @@ async fn replayed_connector_and_unsafe_tool_calls_never_run_twice() {
     );
     runners2.attach_all(false).await.unwrap();
     runners2
-        .begin_all(BTreeMap::new(), mehd::runner::TokenBundle::default())
+        .begin_all(BTreeMap::new(), mehd::runner::TokenBundle::default(), None)
         .await;
     let _ = meh_testing::soon(call1).await.unwrap().unwrap();
     let _ = meh_testing::soon(call2).await.unwrap().unwrap();
@@ -2611,7 +2611,7 @@ async fn an_agent_that_was_starting_when_mehd_left_doesnt_keep_the_old_runner() 
     guard.0.push(next.clone());
     let attached = next.attach_all(false).await.unwrap();
     assert!(attached.sessions.is_empty());
-    next.begin_all(BTreeMap::new(), mehd::runner::TokenBundle::default())
+    next.begin_all(BTreeMap::new(), mehd::runner::TokenBundle::default(), None)
         .await;
     std::fs::write(state_dir.join("may-start"), "").unwrap();
     let still_runs = async || {

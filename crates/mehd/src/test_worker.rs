@@ -3,7 +3,7 @@ use crate::{
     local_device::LocalDevice,
     runner::{
         ProgramMatch, RunningScript, Runtime, SignInSpec, StartResult, StartScript, StartSession,
-        Uses,
+        TelemetryConfig, Uses,
     },
     store::Store,
     worker::Worker,
@@ -25,6 +25,7 @@ use tokio::sync::watch;
 pub struct StubRuntime {
     screens: Mutex<BTreeMap<ThreadId, BTreeSet<ScreenRef>>>,
     screens_changed: watch::Sender<()>,
+    telemetry: Mutex<Vec<TelemetryConfig>>,
 }
 
 impl StubRuntime {
@@ -34,6 +35,10 @@ impl StubRuntime {
             .unwrap()
             .insert(thread, all.into_iter().collect());
         self.screens_changed.send_replace(());
+    }
+
+    pub fn telemetry_updates(&self) -> Vec<TelemetryConfig> {
+        self.telemetry.lock().unwrap().clone()
     }
 }
 
@@ -74,6 +79,10 @@ impl Runtime for StubRuntime {
 
     fn screens_change(&self) -> Option<watch::Receiver<()>> {
         Some(self.screens_changed.subscribe())
+    }
+
+    fn set_telemetry(&self, telemetry: TelemetryConfig) {
+        self.telemetry.lock().unwrap().push(telemetry);
     }
 }
 
