@@ -1098,37 +1098,8 @@ impl Shell {
                     Some((*is_split, tab.key.clone(), title.clone(), tab.icon.clone()))
                 })
                 .collect();
-            let label = format!("{hidden_count} more");
-            let connected = !self.is_disconnected(cx);
             elements.push(
-                div()
-                    .id("more-tabs")
-                    .role(Role::Button)
-                    .named(label.clone())
-                    .tab_index(0)
-                    .occlude()
-                    .relative()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(4.))
-                    .h(px(INACTIVE_TAB_HEIGHT))
-                    .mb(px(INACTIVE_TAB_BOTTOM))
-                    .px(px(9.))
-                    .rounded(px(INACTIVE_TAB_RADIUS))
-                    .text_size(ui::text::LABEL)
-                    .text_color(look.quiet)
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(hover_bg).text_color(look.text))
-                    .ring(look.focus)
-                    .child(self.spots.record("more-tabs".into()))
-                    .children(urgent_mark.map(|state| ui::mark(state, connected, &look, cx)))
-                    .child(label)
-                    .child(
-                        ui::icon("chevron-down")
-                            .size(px(13.))
-                            .text_color(look.quiet),
-                    )
+                self.more_tabs_button(hidden_count, urgent_mark, cx)
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         let at = shell.spots.menu_from_the_left("more-tabs");
                         let mut lines: Vec<MenuLine> = other_threads_info
@@ -1758,16 +1729,47 @@ impl Shell {
         .into_any_element()
     }
 
+    fn more_tabs_button(&self, count: usize, mark: Option<State>, cx: &App) -> Stateful<Div> {
+        let look = look(cx);
+        let connected = !self.is_disconnected(cx);
+        let label = format!("{count} more");
+        let ground = button_ground(&look);
+        div()
+            .id("more-tabs")
+            .role(Role::Button)
+            .named(label.clone())
+            .tab_index(0)
+            .occlude()
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(4.))
+            .h(px(INACTIVE_TAB_HEIGHT))
+            .mb(px(INACTIVE_TAB_BOTTOM))
+            .px(px(9.))
+            .rounded(px(INACTIVE_TAB_RADIUS))
+            .text_size(ui::text::LABEL)
+            .text_color(look.quiet)
+            .cursor_pointer()
+            .hover(move |style| style.bg(ground).text_color(look.text))
+            .ring(look.focus)
+            .child(self.spots.record("more-tabs".into()))
+            .children(mark.map(|state| ui::mark(state, connected, &look, cx)))
+            .child(label)
+            .child(
+                ui::icon("chevron-down")
+                    .size(px(13.))
+                    .text_color(look.quiet),
+            )
+    }
+
     fn render_more_tabs(
         &self,
         overflow: &[usize],
         rest: &[RestEntry],
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let look = look(cx);
-        let hover_bg = button_ground(&look);
-        let count = overflow.len();
-        let label = format!("{count} more");
         enum MoreEntry {
             Subthread {
                 thread: ThreadId,
@@ -1804,33 +1806,7 @@ impl Shell {
                 }),
             })
             .collect();
-        div()
-            .id("more-tabs")
-            .role(Role::Button)
-            .named(label.clone())
-            .tab_index(0)
-            .occlude()
-            .relative()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(4.))
-            .h(px(INACTIVE_TAB_HEIGHT))
-            .mb(px(INACTIVE_TAB_BOTTOM))
-            .px(px(9.))
-            .rounded(px(INACTIVE_TAB_RADIUS))
-            .text_size(ui::text::LABEL)
-            .text_color(look.quiet)
-            .cursor_pointer()
-            .hover(move |style| style.bg(hover_bg).text_color(look.text))
-            .ring(look.focus)
-            .child(self.spots.record("more-tabs".into()))
-            .child(label)
-            .child(
-                ui::icon("chevron-down")
-                    .size(px(13.))
-                    .text_color(look.quiet),
-            )
+        self.more_tabs_button(overflow.len(), None, cx)
             .on_click(cx.listener(move |shell, _, window, cx| {
                 let at = shell.spots.menu_from_the_left("more-tabs");
                 let lines = entries

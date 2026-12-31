@@ -1416,14 +1416,7 @@ pub(super) fn section_header(
         .items_center()
         .gap(px(6.))
         .h(px(16.))
-        .child(
-            div()
-                .text_size(ui::text::NOTE)
-                .line_height(px(16.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(look.quiet)
-                .child(title.into()),
-        )
+        .child(ui::label(title, cx).line_height(px(16.)))
         .children(count.map(|count| {
             div()
                 .text_size(ui::text::NOTE)

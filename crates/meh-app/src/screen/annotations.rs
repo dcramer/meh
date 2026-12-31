@@ -1,5 +1,5 @@
 use super::{Did, Screen, viewport::Sight};
-use crate::{motion, theme::look, ui, ui_inspector, ui_inspector::Named as _};
+use crate::{motion, theme::look, ui, ui_inspector};
 use gpui_kit::{
     component::input::{InputEvent, InputState},
     prelude::FluentBuilder as _,
@@ -105,23 +105,17 @@ impl Screen {
         let place = place(note, &self.sight);
         let (role, name) = note.says();
         let is_empty = field.read(cx).value().trim().is_empty();
-        let send = div()
-            .id("send-note")
-            .role(Role::Button)
-            .named("Send note")
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(26.))
-            .rounded(ui::corner::CONTROL)
-            .bg(look.text)
-            .when(is_empty, |send| send.opacity(0.3))
+        let tone = if is_empty { look.faint } else { look.ink };
+        let icon = ui::icon("arrow-up").text_color(tone);
+        let send = ui::filled_icon_button(icon, "send-note", "Send note", is_empty, cx)
+            .children(ui_inspector::off(is_empty))
+            .when(is_empty, |send| {
+                send.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            })
             .when(!is_empty, |send| {
                 send.cursor_pointer()
                     .on_click(cx.listener(|screen, _, _, cx| screen.says_it(cx)))
-            })
-            .child(ui::icon("arrow-up").text_color(look.ink));
+            });
         let words = ui::input(field)
             .aria_label("What should change?")
             .ends_with(send);

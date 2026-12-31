@@ -5,7 +5,7 @@ use crate::{
     overlays::Kind,
     shell::{At, Shell},
     theme::{SLAB, look},
-    ui::{self, Ring as _, Weight},
+    ui::{self, Weight},
     ui_inspector::{self, Named as _},
 };
 use gpui_kit::{component::input::Textarea, prelude::FluentBuilder as _, *};
@@ -46,22 +46,9 @@ impl Shell {
 
     fn render_stop(&self, thread: ThreadId, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
-        div()
-            .id("stop")
-            .role(Role::Button)
-            .named("Stop")
-            .tab_index(0)
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(28.))
-            .rounded(ui::corner::CONTROL)
-            .bg(look.text)
-            .ring_outside(&look)
+        ui::filled_icon_button(ui::stop_mark(look.ink), "stop", "Stop", false, cx)
             .cursor_pointer()
             .tooltip(ui::tip("Stop. Or press Esc twice", &self.holes))
-            .child(ui::stop_mark(look.ink))
             .on_click(cx.listener(move |shell, click: &ClickEvent, window, cx| {
                 shell.composer.focus(window, cx);
                 let is_the_rest_of_a_double_click_on_send = click.click_count() > 1;
@@ -152,40 +139,28 @@ impl Shell {
             Some((_, Room::Out { until_ms })) => Some(until_ms),
             _ => None,
         };
-        let send = div()
-            .id("send")
-            .role(Role::Button)
-            .named("Send")
-            .tab_index(0)
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(28.))
-            .rounded(ui::corner::CONTROL)
-            .bg(if looks_off { look.raise_3 } else { look.text })
-            .ring_outside(&look)
+        let send_tone = if looks_off { look.faint } else { look.ink };
+        let send_shows = match send_at {
+            Some(until) => div()
+                .child(format!("Send at {}", formatting::when(until, now)))
+                .into_any_element(),
+            None => ui::icon("arrow-up")
+                .text_color(send_tone)
+                .into_any_element(),
+        };
+        let send = ui::filled_icon_button(send_shows, "send", "Send", looks_off, cx)
             .when(!empty, |button| button.cursor_pointer())
             .children(ui_inspector::off(empty))
             .tooltip(ui::tip(
                 format!("Send. {} for a new line", keys::shown(keys::NEW_LINE)),
                 &self.holes,
             ))
-            .when_some(send_at, |button, until| {
+            .when(send_at.is_some(), |button| {
                 button
                     .w_auto()
                     .px(px(10.))
                     .text_size(ui::text::CONTROL)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(if looks_off { look.faint } else { look.ink })
-                    .child(format!("Send at {}", formatting::when(until, now)))
-            })
-            .when(send_at.is_none(), |button| {
-                button.child(ui::icon("arrow-up").text_color(if looks_off {
-                    look.faint
-                } else {
-                    look.ink
-                }))
             })
             .on_click(cx.listener(|shell, _, window, cx| shell.send(window, cx)));
         let attach = ui::icon_button("attach", "paperclip", "Attach files", &self.holes, cx)

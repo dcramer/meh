@@ -36,8 +36,12 @@ use crate::{
     tips::Tips,
     titlebar,
     toasts::Toasts,
-    ui::{self, Holes, Ring, Spots, Weight, heading, sentence},
-    ui_inspector::{self, Named, PageAt},
+    ui::{
+        self, Holes, Spots, Weight, heading,
+        segments::{icon_segment, segment_with_icon, segments},
+        sentence,
+    },
+    ui_inspector::{self, PageAt},
     zoom,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -2208,7 +2212,6 @@ impl Shell {
         compact: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let look = look(cx);
         let shortcut = keys::that(&ToggleConversationView);
         let segment = |id: &'static str,
                        icon_name: &'static str,
@@ -2221,67 +2224,36 @@ impl Shell {
             } else {
                 format!("{label} ({shortcut})")
             };
-            div()
-                .id(id)
-                .role(gpui_kit::Role::Button)
-                .named(label)
-                .aria_selected(active)
-                .tab_index(0)
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .gap(px(5.))
-                .h(px(24.))
-                .when(compact, |el| el.w(px(26.)))
-                .when(!compact, |el| el.px(px(8.)))
-                .rounded(ui::corner::SMALL)
-                .text_size(ui::text::NOTE)
-                .font_weight(FontWeight::MEDIUM)
-                .cursor_pointer()
-                .when(active, |el| el.bg(look.raise_2).text_color(look.text))
-                .when(!active, |el| {
-                    el.text_color(look.quiet)
-                        .hover(|style| style.text_color(look.text))
-                })
-                .active(|style| style.opacity(ui::PRESSED))
-                .ring(look.focus)
-                .tooltip(ui::tip(tip_text, &self.holes))
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.set_space_transcript(next_transcript, cx);
-                }))
-                .child(ui::icon(icon_name).size(px(13.)).text_color(if active {
-                    look.text
-                } else {
-                    look.quiet
-                }))
-                .when(!compact, |el| el.child(label))
+            let segment = if compact {
+                icon_segment(id, icon_name, label, tip_text, active, &self.holes, cx)
+            } else {
+                segment_with_icon(id, icon_name, label, active, cx)
+                    .tooltip(ui::tip(tip_text, &self.holes))
+            };
+            segment.on_click(cx.listener(move |shell, _, _, cx| {
+                shell.set_space_transcript(next_transcript, cx);
+            }))
         };
-        div()
-            .id("conversation-view-toggle")
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(2.))
-            .p(px(2.))
-            .rounded(ui::corner::CONTROL)
-            .bg(look.raise)
-            .child(segment(
+        let choices = [
+            segment(
                 "conversation-view-summary",
                 "view-summary",
                 "Summary",
                 !is_transcript,
                 false,
                 cx,
-            ))
-            .child(segment(
+            ),
+            segment(
                 "conversation-view-transcript",
                 "view-transcript",
                 "Transcript",
                 is_transcript,
                 true,
                 cx,
-            ))
+            ),
+        ];
+        segments(choices, cx)
+            .id("conversation-view-toggle")
             .into_any_element()
     }
 

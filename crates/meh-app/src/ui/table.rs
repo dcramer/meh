@@ -66,7 +66,7 @@ impl Table {
             .bg(Rgba { a: 0.6, ..colour })
             .h(px(28.))
             .py(px(0.))
-            .child(small(title, cx).font_weight(FontWeight::MEDIUM))
+            .child(ui::label(title, cx))
     }
 
     pub fn row(self, row: TableRow, holes: &Holes, cx: &App) -> Stateful<Div> {

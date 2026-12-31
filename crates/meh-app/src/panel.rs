@@ -2384,18 +2384,18 @@ impl Shell {
             .filter(|(id, _)| *id == artifact)
             .and_then(|(_, card)| crate::cards::OpenCard::header_action(card, &ctx, cx));
         let open_parent = open_parent_meta.map(|(open_label, open_tooltip)| {
-            crate::cards::artifact::header_action_button(
+            ui::toolbar_button(
                 "standalone-open-parent",
+                None,
                 open_label.clone(),
+                open_label,
                 open_tooltip,
-                true,
                 &self.holes,
                 cx,
             )
             .min_w_0()
             .flex_shrink(1.)
             .max_w(px(180.))
-            .child(div().min_w_0().truncate().child(open_label))
             .child(
                 ui::icon("arrow-up-right")
                     .size(px(12.))

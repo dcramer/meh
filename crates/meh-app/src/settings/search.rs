@@ -1,8 +1,5 @@
 use crate::{shell::Shell, theme::look, ui, ui_inspector};
-use gpui_kit::{
-    component::input::{InputEvent, InputState},
-    *,
-};
+use gpui_kit::{component::input::InputState, *};
 use meh_client::{filter_threshold::is_many, sidebar::Page};
 use meh_link::thread_search::score;
 use std::collections::BTreeMap;
@@ -81,14 +78,7 @@ impl Shell {
             } else {
                 words.clone()
             };
-            let field = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
-            cx.subscribe(&field, |_, _, event, cx| {
-                if matches!(event, InputEvent::Change) {
-                    cx.notify();
-                }
-            })
-            .detach();
-            field
+            ui::search_state(placeholder, window, cx)
         });
         let input = ui::input(field).cleanable().aria_label(words.clone());
         let input = if compact {

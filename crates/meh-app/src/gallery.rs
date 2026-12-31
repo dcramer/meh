@@ -22,12 +22,13 @@ const MARKS: [(State, bool, &str); 7] = [
     (State::Quiet, false, "Nothing"),
 ];
 
-const BUTTONS: [(Weight, &str); 5] = [
+const BUTTONS: [(Weight, &str); 6] = [
     (Weight::Main, "Main"),
     (Weight::Danger, "Danger"),
     (Weight::SubtleDanger, "Subtle danger"),
     (Weight::Plain, "Plain"),
     (Weight::Quiet, "Quiet"),
+    (Weight::Subtle, "Subtle"),
 ];
 
 const ROWS: [&str; 5] = [

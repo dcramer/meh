@@ -5,8 +5,8 @@ use crate::{
     icon_tiles,
     panel::image_format,
     theme::look,
-    ui::{self, Holes, Ring as _, Spots, Weight},
-    ui_inspector::{self, Named as _},
+    ui::{self, Holes, Spots, Weight},
+    ui_inspector,
 };
 use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::*;
@@ -31,7 +31,6 @@ use std::{rc::Rc, sync::Arc};
 
 const EXAMPLE_NAME: &str = "Home";
 const PREVIEW: Pixels = px(40.);
-const SWATCH: Pixels = px(20.);
 const MOST_LETTERS: usize = 2;
 
 pub struct Submitted;
@@ -722,24 +721,12 @@ impl SpaceForm {
         let has_image = self.picked.is_some() || matches!(shown.mark(), Mark::Image(_));
         let preview = self.render_preview(&shown, cx);
         let swatches = (0..PROJECT_TINT_COUNT).map(|tint| {
-            let (ground, _) = look.project_tint(tint);
             let on = !has_image && shown.tint == tint;
-            div()
-                .id(("space-tint", usize::from(tint)))
-                .role(Role::Button)
-                .named(format!("Icon colour {}", tint + 1))
-                .aria_selected(on)
-                .tab_index(0)
-                .size(SWATCH)
-                .rounded_full()
-                .bg(ground)
-                .cursor_pointer()
-                .ring(look.focus)
-                .border_2()
-                .border_color(if on { look.text } else { ground })
-                .on_click(cx.listener(move |form, _, window, cx| {
+            ui::icon_colour_dot(("space-tint", usize::from(tint)), tint, on, false, cx).on_click(
+                cx.listener(move |form, _, window, cx| {
                     form.picks(|icon| icon.base.tint = Some(tint), window, cx)
-                }))
+                }),
+            )
         });
         let swatches: Vec<_> = swatches.collect();
         let glyphs = GLYPHS.into_iter().map(|glyph| {

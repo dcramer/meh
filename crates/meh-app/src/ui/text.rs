@@ -54,6 +54,13 @@ pub fn label(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
+pub fn card_title(text: impl Into<SharedString>) -> Div {
+    div()
+        .text_size(CONTROL)
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(text.into())
+}
+
 pub fn heading(text: impl Into<SharedString>) -> Div {
     div()
         .text_size(TITLE)

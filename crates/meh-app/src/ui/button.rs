@@ -1,4 +1,4 @@
-use super::{Ring as _, corner, icon, text, turning, width_of};
+use super::{Holes, Ring as _, corner, icon, text, tip, turning, width_of};
 use crate::{
     theme::{button_ground, button_pointed_at, look},
     ui_inspector::Named as _,
@@ -18,6 +18,7 @@ pub enum Weight {
     SubtleDanger,
     Plain,
     Quiet,
+    Subtle,
 }
 
 pub fn button(
@@ -63,13 +64,20 @@ pub fn button_with_icon(
         Weight::Main => look.ink,
         Weight::Danger => look.on_danger,
         Weight::SubtleDanger => look.failed,
-        Weight::Plain | Weight::Quiet => look.quiet,
+        Weight::Plain | Weight::Quiet | Weight::Subtle => look.quiet,
     });
-    button_led_by(Some(lead), &look, id, name, label, weight)
+    button_led_by(
+        Some(lead.into_any_element()),
+        &look,
+        id,
+        name,
+        label,
+        weight,
+    )
 }
 
 fn button_led_by(
-    lead: Option<Svg>,
+    lead: Option<AnyElement>,
     look: &Colours<Rgba>,
     id: impl Into<ElementId>,
     name: impl Into<SharedString>,
@@ -132,7 +140,27 @@ fn button_led_by(
             .px(px(BUTTON_SIDES))
             .text_color(words)
             .hover(|style| style.bg(ground)),
+        Weight::Subtle => base
+            .ring(look.focus)
+            .px(px(BUTTON_SIDES))
+            .text_color(look.quiet)
+            .hover(|style| style.bg(ground).text_color(words)),
     }
+}
+
+pub fn toolbar_button(
+    id: impl Into<ElementId>,
+    lead: Option<AnyElement>,
+    name: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    says: impl Into<SharedString>,
+    holes: &Holes,
+    cx: &App,
+) -> Stateful<Div> {
+    button_led_by(lead, &look(cx), id, name, label, Weight::Subtle)
+        .compact()
+        .occlude()
+        .tooltip(tip(says, holes))
 }
 
 pub trait Hangs: Styled + Sized {
@@ -168,7 +196,7 @@ pub fn working(is: bool, on: Weight, cx: &App) -> Option<AnyElement> {
         Weight::Main => look.ink,
         Weight::Danger => look.on_danger,
         Weight::SubtleDanger => look.failed,
-        Weight::Plain | Weight::Quiet => look.text,
+        Weight::Plain | Weight::Quiet | Weight::Subtle => look.text,
     };
     let ring = icon("loader-circle").size(px(13.));
     is.then(|| turning(ring, colour))

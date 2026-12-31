@@ -20,9 +20,10 @@ impl Screen {
                 Mode::Annotate => ("screen-annotate", "message-square-plus", "Annotate"),
                 Mode::Interact => ("screen-interact", "mouse-pointer-2", "Interact"),
             };
-            ui::segments::icon_segment(id, icon, label, self.mode == mode, holes, cx).on_click(
-                cx.listener(move |screen, _, window, cx| screen.switches(mode, window, cx)),
-            )
+            ui::segments::icon_segment(id, icon, label, label, self.mode == mode, holes, cx)
+                .on_click(
+                    cx.listener(move |screen, _, window, cx| screen.switches(mode, window, cx)),
+                )
         };
         let modes = Mode::all_of(&self.its).into_iter().map(segment);
         let modes = ui::segments::segments(modes.collect::<Vec<_>>(), cx);

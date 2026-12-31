@@ -57,7 +57,7 @@ pub fn choice(
         .named(label.clone())
         .tab_index(0)
         .px(px(9.))
-        .h(px(26.))
+        .h(px(28.))
         .flex()
         .items_center()
         .rounded(corner::CONTROL)

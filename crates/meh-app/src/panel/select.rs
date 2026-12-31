@@ -3,18 +3,18 @@ use crate::{
     overlays::{Line, Sits},
     shell::Shell,
     theme::look,
-    ui::{self, Ring as _, rows::Row},
-    ui_inspector::Named as _,
+    ui::{
+        self,
+        rows::Row,
+        segments::{SEGMENT_SIDES, SEGMENTS_EDGE, SEGMENTS_GAP, segment, segments},
+    },
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::views::{SelectAction, SelectControl};
 use serde_json::Value;
 
-const SEGMENT_PAD_X: f32 = 10.;
 const SEGMENT_CHAR_WIDTH: f32 = 12.5;
-const SEGMENT_GAP: f32 = 2.;
-const SEGMENT_RAIL_PAD: f32 = 4.;
 const SEGMENT_SPINNER_EXTRA: f32 = 22.;
 
 pub(crate) fn estimated_segmented_width(its: &SelectControl) -> f32 {
@@ -25,11 +25,11 @@ pub(crate) fn estimated_segmented_width(its: &SelectControl) -> f32 {
     let segments: f32 = its
         .choices
         .iter()
-        .map(|choice| choice.label.chars().count() as f32 * SEGMENT_CHAR_WIDTH + SEGMENT_PAD_X * 2.)
+        .map(|choice| choice.label.chars().count() as f32 * SEGMENT_CHAR_WIDTH + SEGMENT_SIDES * 2.)
         .sum();
     segments
-        + SEGMENT_GAP * (count.saturating_sub(1) as f32)
-        + SEGMENT_RAIL_PAD
+        + SEGMENTS_GAP * (count.saturating_sub(1) as f32)
+        + SEGMENTS_EDGE * 2.
         + SEGMENT_SPINNER_EXTRA
 }
 
@@ -83,7 +83,7 @@ impl Shell {
         let has_failed = self.has_failed_in_view();
         let clicked = self.view_now();
         let blocked = self.waits_for_action_in_view(cx);
-        let segments: Vec<_> = its
+        let choices: Vec<_> = its
             .choices
             .iter()
             .enumerate()
@@ -98,33 +98,10 @@ impl Shell {
                 let clicked = clicked.clone();
                 let label = choice.label.clone();
                 let id = SharedString::from(format!("pick-{key}.seg-{index}"));
-                div()
-                    .id(id)
-                    .role(Role::Button)
-                    .named(label.clone())
+                segment(id, label.clone(), is_active, cx)
                     .aria_label(format!("{}: {label}", its.label))
-                    .tab_index(0)
-                    .flex()
                     .flex_none()
-                    .items_center()
-                    .gap(px(6.))
-                    .h(px(24.))
-                    .px(px(SEGMENT_PAD_X))
-                    .rounded(ui::corner::CONTROL)
-                    .text_size(ui::text::CONTROL)
                     .whitespace_nowrap()
-                    .cursor_pointer()
-                    .ring(look.focus)
-                    .when(is_active, |seg| {
-                        seg.bg(look.raise_2)
-                            .text_color(look.text)
-                            .font_weight(FontWeight::MEDIUM)
-                    })
-                    .when(!is_active, |seg| {
-                        seg.text_color(look.quiet)
-                            .hover(|style| style.text_color(look.text).bg(look.hover))
-                    })
-                    .child(label)
                     .when(show_spinner, |seg| seg.child(ui::spinner(&look)))
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         if shell.waits_for_action_in_view(cx) {
@@ -142,18 +119,9 @@ impl Shell {
                     }))
             })
             .collect();
-        div()
+        segments(choices, cx)
             .id(SharedString::from(format!("pick-{key}")))
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(SEGMENT_GAP))
-            .h(px(28.))
-            .p(px(2.))
-            .rounded(ui::corner::CARD)
-            .bg(look.raise)
             .when(blocked, |rail| rail.opacity(0.6))
-            .children(segments)
     }
 
     pub fn render_select(

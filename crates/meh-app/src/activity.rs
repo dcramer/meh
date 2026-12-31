@@ -8,11 +8,7 @@ use crate::{
     },
     ui_inspector::{self, Named as _},
 };
-use gpui_kit::{
-    component::input::{InputEvent, InputState},
-    prelude::FluentBuilder as _,
-    *,
-};
+use gpui_kit::{component::input::InputState, prelude::FluentBuilder as _, *};
 use meh_client::{
     activity::{
         Asked, By, Chart, Coverage, Fact, FilterChip, FilterKind, Granularity, Measure, Opens,
@@ -149,16 +145,9 @@ impl ActivityView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Option<AnyElement>, String) {
-        let field = self.search.get_or_insert_with(|| {
-            let field = cx.new(|cx| InputState::new(window, cx).placeholder(words.clone()));
-            cx.subscribe(&field, |_, _, event, cx| {
-                if matches!(event, InputEvent::Change) {
-                    cx.notify();
-                }
-            })
-            .detach();
-            field
-        });
+        let field = self
+            .search
+            .get_or_insert_with(|| ui::search_state(words.clone(), window, cx));
         if focus {
             field.update(cx, |field, cx| field.focus(window, cx));
         }
@@ -412,7 +401,7 @@ impl ActivityView {
                     .items_baseline()
                     .gap(px(12.))
                     .min_w_0()
-                    .child(title(built.heading.clone()))
+                    .child(ui::card_title(built.heading.clone()))
                     .child(ui::quiet(readout, cx).text_size(ui::text::NOTE).truncate()),
             )
             .children(gran_toggle);
@@ -721,7 +710,7 @@ impl ActivityView {
                     .items_center()
                     .justify_between()
                     .gap(px(8.))
-                    .child(title(shown.heading))
+                    .child(ui::card_title(shown.heading))
                     .child(segments(by, cx)),
             )
             .children(summary)
@@ -920,7 +909,7 @@ impl ActivityView {
         div()
             .flex_1()
             .min_w_0()
-            .child(title("Tokens"))
+            .child(ui::card_title("Tokens"))
             .children(strip)
             .children(rows)
             .children(cost)
@@ -942,7 +931,7 @@ impl ActivityView {
             .gap(px(8.))
             .cursor_pointer()
             .ring(look.focus)
-            .child(title("Data coverage"))
+            .child(ui::card_title("Data coverage"))
             .child(
                 div()
                     .flex()
@@ -1028,13 +1017,6 @@ fn token_tone_color(tone: TokenTone, look: &crate::theme::AppTheme) -> Rgba {
     }
 }
 
-fn title(words: impl Into<SharedString>) -> Div {
-    div()
-        .text_size(ui::text::CONTROL)
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(words.into())
-}
-
 fn render_agent_facts(facts: Vec<Fact>, cx: &App) -> impl IntoElement + use<> {
     let rows = facts.into_iter().map(|(name, says)| {
         div()
@@ -1050,7 +1032,7 @@ fn render_agent_facts(facts: Vec<Fact>, cx: &App) -> impl IntoElement + use<> {
     div()
         .flex_1()
         .min_w_0()
-        .child(title("Agents").mb(px(6.)))
+        .child(ui::card_title("Agents").mb(px(6.)))
         .children(rows)
 }
 

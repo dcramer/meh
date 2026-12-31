@@ -63,6 +63,35 @@ pub fn icon_button_with(
         .child(icon)
 }
 
+pub fn filled_icon_button(
+    icon: impl IntoElement,
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    is_off: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let look = look(cx);
+    let (ground, tone) = match is_off {
+        true => (look.raise_3, look.faint),
+        false => (look.text, look.ink),
+    };
+    div()
+        .id(id.into())
+        .role(Role::Button)
+        .named(name)
+        .tab_index(0)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(28.))
+        .rounded(corner::CONTROL)
+        .bg(ground)
+        .text_color(tone)
+        .ring_outside(&look)
+        .child(icon)
+}
+
 pub fn more(id: impl Into<ElementId>, spots: &Spots, holes: &Holes, cx: &App) -> Stateful<Div> {
     let id = id.into();
     icon_button(id.clone(), "ellipsis", "More", holes, cx)

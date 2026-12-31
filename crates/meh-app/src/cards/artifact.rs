@@ -6,9 +6,8 @@ use crate::{
     app_state::AppState,
     artifact_view::{ArtifactFrame, ArtifactView, ArtifactViewEvent},
     shell::Shell,
-    theme::{MONO, button_ground, look},
-    ui::{self, Compact as _, Ring as _, Weight},
-    ui_inspector::Named as _,
+    theme::{MONO, look},
+    ui::{self, Compact as _, Weight},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use gpui_kit::{prelude::FluentBuilder as _, *};
@@ -43,58 +42,17 @@ use tokio::sync::watch;
 
 const MENU_SPOT: &str = "artifact-menu";
 
-pub(crate) fn header_action_height(in_tab: bool) -> f32 {
-    if in_tab { 28. } else { 26. }
-}
-
-pub(crate) fn header_action_button(
-    id: impl Into<ElementId>,
-    name: impl Into<SharedString>,
-    tooltip: impl Into<SharedString>,
-    in_tab: bool,
-    holes: &ui::Holes,
-    cx: &App,
-) -> Stateful<Div> {
-    let look = look(cx);
-    let hover_bg = button_ground(&look);
-    div()
-        .id(id.into())
-        .role(Role::Button)
-        .named(name.into())
-        .tab_index(0)
-        .occlude()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(5.))
-        .h(px(header_action_height(in_tab)))
-        .px(px(8.))
-        .rounded(ui::corner::CONTROL)
-        .text_size(ui::text::NOTE)
-        .text_color(look.quiet)
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover_bg).text_color(look.text))
-        .active(|s| s.opacity(ui::PRESSED))
-        .ring(look.focus)
-        .tooltip(ui::tip(tooltip, holes))
-}
-
-fn estimate_header_action_width(
-    in_tab: bool,
-    updating: bool,
-    glance_labels: &[&str],
-    shows_ask: bool,
-) -> f32 {
-    let btn_h = header_action_height(in_tab);
-    let mut width = btn_h + 4.;
+fn estimate_header_action_width(updating: bool, glance_labels: &[&str], shows_ask: bool) -> f32 {
+    let button = |says: &str| 20. + 14. + 5. + says.chars().count() as f32 * 6.8 + 4.;
+    let mut width = 28. + 4.;
     if updating {
         width += 68. + 4.;
     }
     for says in glance_labels.iter().take(2) {
-        width += 18. + 13. + 5. + says.chars().count() as f32 * 6.8 + 4.;
+        width += button(says);
     }
     if shows_ask {
-        width += 18. + 13. + 5. + 3. * 6.8 + 4.;
+        width += button("Ask");
     }
     width
 }
@@ -1909,7 +1867,6 @@ impl ArtifactCardView {
         let updating = self.loading && self.loaded_version.is_some() && self.preview.is_none();
         let ext_items = self.ext_glance_items(cx);
         let in_tab = ctx.in_tab;
-        let btn_h = header_action_height(in_tab);
         let header_ext_btns: Vec<AnyElement> = ext_items
             .iter()
             .take(2)
@@ -1927,28 +1884,23 @@ impl ArtifactCardView {
                 } else {
                     "globe"
                 };
-                header_action_button(
+                let lead = match dot_color {
+                    Some(color) => ui::dot(color).size(px(6.)).into_any_element(),
+                    None => ui::icon(icon_name)
+                        .size(px(14.))
+                        .text_color(look_now.quiet)
+                        .into_any_element(),
+                };
+                ui::toolbar_button(
                     ("artifact-header-ext", idx),
+                    Some(lead),
                     says.clone(),
                     says.clone(),
-                    in_tab,
+                    says.clone(),
                     ctx.holes,
                     cx,
                 )
                 .when(dot_color.is_some(), |el| el.text_color(look_now.text))
-                .child(if let Some(color) = dot_color {
-                    div()
-                        .size(px(6.))
-                        .rounded(px(999.))
-                        .bg(color)
-                        .into_any_element()
-                } else {
-                    ui::icon(icon_name)
-                        .size(px(13.))
-                        .text_color(look_now.quiet)
-                        .into_any_element()
-                })
-                .child(says.clone())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.emit(CardEvent::OpenArtifactExtension {
                         artifact: this.artifact,
@@ -1962,20 +1914,19 @@ impl ArtifactCardView {
         let ask_btn = self
             .shows_header_ask(in_tab, ambient_suppressed, cx)
             .then(|| {
-                header_action_button(
+                let lead = ui::icon("message-square")
+                    .size(px(14.))
+                    .text_color(look_now.quiet)
+                    .into_any_element();
+                ui::toolbar_button(
                     "artifact-header-ask",
+                    Some(lead),
                     "Ask about artifact",
+                    "Ask",
                     "Ask about artifact",
-                    in_tab,
                     ctx.holes,
                     cx,
                 )
-                .child(
-                    ui::icon("message-square")
-                        .size(px(13.))
-                        .text_color(look_now.quiet),
-                )
-                .child("Ask")
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.trigger_header_ask(in_tab, ambient_suppressed, cx);
                 }))
@@ -1988,7 +1939,6 @@ impl ArtifactCardView {
             ctx.holes,
             cx,
         )
-        .size(px(btn_h))
         .occlude()
         .relative()
         .child(spots.record(MENU_SPOT.into()))
@@ -2072,12 +2022,7 @@ impl ArtifactCardView {
             .take(2)
             .map(|(_, _, _, says, _)| says.as_str())
             .collect();
-        estimate_header_action_width(
-            in_tab,
-            updating,
-            &labels,
-            self.shows_header_ask(in_tab, false, cx),
-        )
+        estimate_header_action_width(updating, &labels, self.shows_header_ask(in_tab, false, cx))
     }
 
     fn menu_state(&self, cx: &App) -> ArtifactCardMenuState {
@@ -3163,28 +3108,22 @@ impl OpenCard for ArtifactCard {
 
 #[cfg(test)]
 mod tests {
-    use super::{estimate_header_action_width, header_action_height};
+    use super::estimate_header_action_width;
     use crate::ui;
 
     #[test]
-    fn header_action_width_matches_split_and_tab_dimensions() {
-        assert_eq!(header_action_height(false), 26.);
-        assert_eq!(header_action_height(true), 28.);
+    fn header_action_width_adds_up_what_is_shown() {
+        let menu_only = estimate_header_action_width(false, &[], false);
+        assert_eq!(menu_only, 32.);
 
-        let split_menu_only = estimate_header_action_width(false, false, &[], false);
-        assert_eq!(split_menu_only, 30.);
-
-        let tab_menu_only = estimate_header_action_width(true, false, &[], false);
-        assert_eq!(tab_menu_only, 32.);
-
-        let with_share_and_ask = estimate_header_action_width(false, false, &["Share"], true);
-        let expected_share = 18. + 13. + 5. + 5. * 6.8 + 4.;
-        let expected_ask = 18. + 13. + 5. + 3. * 6.8 + 4.;
-        assert!((with_share_and_ask - (30. + expected_share + expected_ask)).abs() < 0.01);
+        let with_share_and_ask = estimate_header_action_width(false, &["Share"], true);
+        let share = 20. + 14. + 5. + 5. * 6.8 + 4.;
+        let ask = 20. + 14. + 5. + 3. * 6.8 + 4.;
+        assert!((with_share_and_ask - (32. + share + ask)).abs() < 0.01);
 
         let with_three_caps_at_two =
-            estimate_header_action_width(false, true, &["Share", "Sync", "Extra"], false);
-        let with_two = estimate_header_action_width(false, true, &["Share", "Sync"], false);
+            estimate_header_action_width(true, &["Share", "Sync", "Extra"], false);
+        let with_two = estimate_header_action_width(true, &["Share", "Sync"], false);
         assert_eq!(with_three_caps_at_two, with_two);
     }
 

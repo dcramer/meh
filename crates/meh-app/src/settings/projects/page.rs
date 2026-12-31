@@ -112,23 +112,9 @@ impl Shell {
         let is_busy = busy.is_some();
         let message = work.and_then(|it| it.message.clone());
         let swatches = (0..PROJECT_TINT_COUNT).map(|index| {
-            let (s_bg, _) = look.project_tint(index);
             let selected = !has_image && tint == index;
             let current = current_override.clone();
-            div()
-                .id(("icon-tint", index as usize))
-                .role(Role::Button)
-                .named(format!("Icon colour {}", index + 1))
-                .when(!is_busy, |it| it.tab_index(0).cursor_pointer())
-                .when(is_busy, |it| it.opacity(0.5))
-                .flex_none()
-                .size(px(20.))
-                .rounded_full()
-                .bg(s_bg)
-                .children(ui_inspector::off(is_busy))
-                .ring(look.focus)
-                .border_2()
-                .border_color(if selected { look.text } else { s_bg })
+            ui::icon_colour_dot(("icon-tint", index as usize), index, selected, is_busy, cx)
                 .on_click(cx.listener(move |shell, _, _, cx| {
                     if shell
                         .fields

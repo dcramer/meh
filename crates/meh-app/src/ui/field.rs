@@ -6,7 +6,7 @@ use crate::{
 };
 use gpui_kit::component::{
     Sizable as _, Size,
-    input::{Input, InputState},
+    input::{Input, InputEvent, InputState},
 };
 use gpui_kit::*;
 
@@ -20,6 +20,22 @@ pub fn input(state: &Entity<InputState>) -> Field {
     let input = Input::new(state).bordered(false).text_size(text::CONTROL);
     let state = state.clone();
     Field { state, input }
+}
+
+pub fn search_state<T: 'static>(
+    placeholder: impl Into<SharedString>,
+    window: &mut Window,
+    cx: &mut Context<T>,
+) -> Entity<InputState> {
+    let placeholder = placeholder.into();
+    let field = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+    cx.subscribe(&field, |_, _, event, cx| {
+        if matches!(event, InputEvent::Change) {
+            cx.notify();
+        }
+    })
+    .detach();
+    field
 }
 
 impl Field {

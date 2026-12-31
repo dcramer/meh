@@ -1,5 +1,6 @@
 mod button;
 mod checkbox;
+mod colour_dot;
 pub mod corner;
 pub mod dialog;
 mod field;
@@ -25,14 +26,16 @@ mod tooltip;
 
 pub use button::{
     Compact, Hangs, PRESSED, Weight, button, button_named, button_on, button_progress,
-    button_width, button_with_icon, working,
+    button_width, button_with_icon, toolbar_button, working,
 };
 pub use checkbox::{Tick, checkbox, checkbox_of, tick_box};
-pub use field::{Field, field, input};
+pub use colour_dot::icon_colour_dot;
+pub use field::{Field, field, input, search_state};
 pub use focus::{Lit, Ring};
 pub use icon::{AGENT, agent, dot, has_icon, icon, known_icon, pr, stop_mark, unread_color};
 pub use icon_button::{
-    CLOSE_TAB, close_button, close_tab_button, icon_button, icon_button_with, icon_toggle, more,
+    CLOSE_TAB, close_button, close_tab_button, filled_icon_button, icon_button, icon_button_with,
+    icon_toggle, more,
 };
 pub use list_row::{
     LIST_ROW_SIDES, added_and_removed, fold_chevron, list_row, list_row_button, pressable_row,
@@ -52,5 +55,7 @@ pub use spots::{Holes, Spots};
 pub use status::{busy, done, failed, get_tailscale, nothing_found, sign, trouble_line};
 pub use switch::switch;
 pub use tag::{add_tag, experimental, tag, tag_off, tag_width};
-pub use text::{even_digits, gets, heading, label, mono, quiet, steady, text, width_of};
+pub use text::{
+    card_title, even_digits, gets, heading, label, mono, quiet, steady, text, width_of,
+};
 pub use tooltip::{tip, tip_in_list};
