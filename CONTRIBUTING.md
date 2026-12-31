@@ -44,9 +44,9 @@ your change too. We hold it to what we hold ours to:
 The description answers what [the template](.github/pull_request_template.md) asks. GitHub's website puts it there. With
 `gh pr create`, write the answers to a file outside the repository and pass it with `--body-file`.
 
-**Then we review it ourselves,** with the same skill. We merge it, say what's missing, or land the change another way and name you
-as co-author. If a change doesn't fit how meh is designed, or adds more to maintain than it's worth, we'll say why and close it.
-What you send is under the [license](LICENSE) of the rest.
+**Then we review it ourselves,** as [garden-github](.agents/skills/garden-github/pull-requests.md) says. We merge it, say what's
+missing, or land the change another way and name you as co-author. If a change doesn't fit how meh is designed, or adds more to
+maintain than it's worth, we'll say why and close it. What you send is under the [license](LICENSE) of the rest.
 
 ## How we work
 
@@ -56,7 +56,7 @@ and agents. These skills have the rest, and an agent that works in this reposito
 | | |
 | --- | --- |
 | [look](.agents/skills/look/SKILL.md), [ios](.agents/skills/ios/SKILL.md) | See a change in the running app, before you call it done |
-| [review-change](.agents/skills/review-change/SKILL.md) | Have a change reviewed before it lands, or review a pull request |
+| [review-change](.agents/skills/review-change/SKILL.md) | Have a change reviewed before it lands |
 | [consolidate](.agents/skills/consolidate/SKILL.md) | Bring together what several changes decided separately |
 | [catchup](.agents/skills/catchup/SKILL.md) | Hear what happened since you last asked |
 | [upkeep](.agents/skills/upkeep/SKILL.md), [garden-github](.agents/skills/garden-github/SKILL.md), [release](.agents/skills/release/SKILL.md) | For maintainers: the codebase as a whole, open issues and pull requests, and releases |
