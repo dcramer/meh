@@ -1,6 +1,6 @@
 use super::{At, GAP, Shell};
 use crate::{
-    Jump,
+    Jump, ToggleConversationView,
     app_state::Status,
     icon_tiles, keys,
     overlays::{Line as MenuLine, Sits},
@@ -441,6 +441,24 @@ impl Shell {
         matches!(self.at, At::Artifact(_))
     }
 
+    fn render_view_toggle(&self, cx: &mut Context<Self>) -> AnyElement {
+        let (words, icon) = match self.hub.read(cx).prefs.shows_transcript {
+            true => ("Show summary", "view-summary"),
+            false => ("Show transcript", "view-transcript"),
+        };
+        let shortcut = keys::that(&ToggleConversationView);
+        let tip = match shortcut.is_empty() {
+            true => words.to_owned(),
+            false => format!("{words} ({shortcut})"),
+        };
+        ui::icon_button("conversation-view", icon, tip, &self.holes, cx)
+            .occlude()
+            .on_click(
+                cx.listener(|shell, _, window, cx| shell.toggle_conversation_view(window, cx)),
+            )
+            .into_any_element()
+    }
+
     pub(super) fn render_top_row(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         let widths = self.widths(window);
@@ -525,7 +543,11 @@ impl Shell {
         } else {
             0.
         };
-        let right_reserved = layout.right_pad + waits_width + trouble_width + side_toggle_width;
+        let view_toggle = (show_content && self.is_conversation_in_sight(window, cx))
+            .then(|| centered(self.render_view_toggle(cx)).flex_none());
+        let view_toggle_width = view_toggle.as_ref().map_or(0., |_| ICON_BUTTON + TAB_GAP);
+        let right_reserved =
+            layout.right_pad + waits_width + trouble_width + view_toggle_width + side_toggle_width;
         let available = (window_width - layout.left_used() - right_reserved).max(0.);
         let place = thread
             .filter(|&id| self.place_in_titlebar(id, window, cx))
@@ -667,6 +689,7 @@ impl Shell {
                         .px(px(PLACE_PADDING)),
                 )
             })
+            .children(view_toggle)
             .children(side_toggle);
         div()
             .id("top-row")

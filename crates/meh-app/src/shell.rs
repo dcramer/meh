@@ -17,7 +17,6 @@ use crate::{
     escape_key::EscapeKey,
     file_download::FileDownload,
     html_page::{HtmlView, HtmlViewEvent},
-    keys,
     motion::{News, pace},
     overlays::{Answer, Kind, Overlay, then},
     page::{self, PageEvent},
@@ -36,11 +35,7 @@ use crate::{
     tips::Tips,
     titlebar,
     toasts::Toasts,
-    ui::{
-        self, Holes, Spots, Weight, heading,
-        segments::{icon_segment, segment_with_icon, segments},
-        sentence,
-    },
+    ui::{self, Holes, Spots, Weight, heading, sentence},
     ui_inspector::{self, PageAt},
     zoom,
 };
@@ -2164,118 +2159,50 @@ impl Shell {
             _ => return None,
         };
         let look = look(cx);
-        let hub = self.hub.read(cx);
         if self.place_in_titlebar(thread, window, cx) {
             return None;
         }
-        let is_space_main = spaces::is_main_thread(&hub.index, thread);
-        let space_transcript = hub.prefs.space_transcript;
-        let place = self.render_place(thread, window, cx).map(|(line, _)| line);
-        if place.is_none() && !is_space_main {
-            return None;
-        }
-        let room = self
-            .widths(window)
-            .main_pane(self.is_right_pane_visible(window));
-        let compact_toggle = room < 540.;
-        let toggle = is_space_main
-            .then(|| self.render_conversation_view_toggle(space_transcript, compact_toggle, cx));
+        let (place, _) = self.render_place(thread, window, cx)?;
         Some(
             div()
                 .id("pane-info")
                 .flex()
                 .flex_none()
                 .items_center()
-                .justify_between()
-                .gap(px(12.))
                 .px(px(20.))
                 .pt(px(11.))
                 .pb(px(9.))
                 .border_b_1()
                 .border_color(look.line)
-                .child(div().flex_1().min_w_0().children(place))
-                .children(toggle)
+                .child(div().flex_1().min_w_0().child(place))
                 .into_any_element(),
         )
     }
 
-    fn render_conversation_view_toggle(
-        &self,
-        is_transcript: bool,
-        compact: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let shortcut = keys::that(&ToggleConversationView);
-        let segment = |id: &'static str,
-                       icon_name: &'static str,
-                       label: &'static str,
-                       active: bool,
-                       next_transcript: bool,
-                       cx: &mut Context<Self>| {
-            let tip_text = if shortcut.is_empty() {
-                label.to_owned()
-            } else {
-                format!("{label} ({shortcut})")
-            };
-            let segment = if compact {
-                icon_segment(id, icon_name, label, tip_text, active, &self.holes, cx)
-            } else {
-                segment_with_icon(id, icon_name, label, active, cx)
-                    .tooltip(ui::tip(tip_text, &self.holes))
-            };
-            segment.on_click(cx.listener(move |shell, _, _, cx| {
-                shell.set_space_transcript(next_transcript, cx);
-            }))
-        };
-        let choices = [
-            segment(
-                "conversation-view-summary",
-                "view-summary",
-                "Summary",
-                !is_transcript,
-                false,
-                cx,
-            ),
-            segment(
-                "conversation-view-transcript",
-                "view-transcript",
-                "Transcript",
-                is_transcript,
-                true,
-                cx,
-            ),
-        ];
-        segments(choices, cx)
-            .id("conversation-view-toggle")
-            .into_any_element()
-    }
-
-    pub(crate) fn set_space_transcript(&mut self, space_transcript: bool, cx: &mut Context<Self>) {
-        if self.hub.read(cx).prefs.space_transcript == space_transcript {
+    pub(crate) fn set_shows_transcript(&mut self, shows_transcript: bool, cx: &mut Context<Self>) {
+        if self.hub.read(cx).prefs.shows_transcript == shows_transcript {
             return;
         }
         self.hub.update(cx, |hub, cx| {
-            hub.remember(cx, |prefs| prefs.space_transcript = space_transcript);
+            hub.remember(cx, |prefs| prefs.shows_transcript = shows_transcript);
         });
         self.page.update(cx, |page, cx| page.shows(cx));
         cx.notify();
     }
 
+    pub(super) fn is_conversation_in_sight(&self, window: &Window, cx: &App) -> bool {
+        matches!(self.at, At::Thread(_))
+            && self.over.is_none()
+            && !self.is_covered(cx)
+            && !self.shows_trouble
+            && !self.is_side_alone(window)
+    }
+
     pub(crate) fn toggle_conversation_view(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.over.is_some()
-            || self.is_covered(cx)
-            || self.shows_trouble
-            || self.is_side_alone(window)
-        {
-            return;
+        if self.is_conversation_in_sight(window, cx) {
+            let shows_transcript = self.hub.read(cx).prefs.shows_transcript;
+            self.set_shows_transcript(!shows_transcript, cx);
         }
-        let At::Thread(thread) = self.at else { return };
-        let hub = self.hub.read(cx);
-        if !spaces::is_main_thread(&hub.index, thread) {
-            return;
-        }
-        let next = !hub.prefs.space_transcript;
-        self.set_space_transcript(next, cx);
     }
 
     fn render_note(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {

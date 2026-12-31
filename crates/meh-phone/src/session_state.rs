@@ -1,6 +1,7 @@
 use meh_client::{
     session_restore::{Left, to_reopen},
     sidebar::is_archived,
+    webview_outbound::ConversationView,
 };
 use meh_link::{api::Index, keys::replace_private};
 use meh_proto::id::ThreadId;
@@ -15,7 +16,8 @@ struct Kept {
     is_covered: bool,
     left_ms: Option<u64>,
     used_ms: u64,
-    space_transcript: bool,
+    #[serde(rename = "space_transcript")]
+    shows_transcript: bool,
 }
 
 #[derive(Default)]
@@ -58,15 +60,15 @@ impl Last {
         self.kept.used_ms = now_ms;
     }
 
-    pub fn space_transcript(&self) -> bool {
-        self.kept.space_transcript
+    pub fn conversation_view(&self) -> ConversationView {
+        ConversationView::of(self.kept.shows_transcript)
     }
 
-    pub fn set_space_transcript(&mut self, on: bool) {
-        if self.kept.space_transcript == on {
+    pub fn set_shows_transcript(&mut self, on: bool) {
+        if self.kept.shows_transcript == on {
             return;
         }
-        self.kept.space_transcript = on;
+        self.kept.shows_transcript = on;
         self.save();
     }
 
@@ -78,7 +80,7 @@ impl Last {
             is_covered,
             left_ms: Some(now_ms),
             used_ms: self.kept.used_ms,
-            space_transcript: self.kept.space_transcript,
+            shows_transcript: self.kept.shows_transcript,
         };
         self.save();
     }
@@ -104,19 +106,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn space_transcript_persists_and_survives_leaves() {
+    fn the_view_persists_and_survives_leaves() {
         let dir = meh_testing::TestDir::new();
         let path = file(dir.as_path());
+        std::fs::write(&path, r#"{"space_transcript":true}"#).unwrap();
+        assert_eq!(
+            Last::load(path.clone()).conversation_view(),
+            ConversationView::Transcript,
+            "a view chosen when only Spaces had one still counts"
+        );
+        std::fs::remove_file(&path).unwrap();
         let mut last = Last::load(path.clone());
-        assert!(!last.space_transcript());
+        assert_eq!(last.conversation_view(), ConversationView::Summary);
 
-        last.set_space_transcript(true);
-        assert!(Last::load(path.clone()).space_transcript());
+        last.set_shows_transcript(true);
+        assert_eq!(
+            Last::load(path.clone()).conversation_view(),
+            ConversationView::Transcript
+        );
 
         last.leaves(&Index::default(), None, false, 1_000);
-        assert!(Last::load(path.clone()).space_transcript());
+        assert_eq!(
+            Last::load(path.clone()).conversation_view(),
+            ConversationView::Transcript
+        );
 
-        last.set_space_transcript(false);
-        assert!(!Last::load(path).space_transcript());
+        last.set_shows_transcript(false);
+        assert_eq!(
+            Last::load(path).conversation_view(),
+            ConversationView::Summary
+        );
     }
 }

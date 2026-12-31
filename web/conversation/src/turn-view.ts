@@ -25,8 +25,10 @@ import type { Spot } from "./turns.ts";
 import { WidgetShelfView } from "./widget.ts";
 import * as words from "./formatters.ts";
 
+const isFoldHidden = (turn: Turn, settled: boolean, view: ConversationView) => view === "summary" && settled && turn.inSpace && (turn.quiet || !turn.begun);
+
 const saysItWorked = (turn: Turn, { work, settled }: Stretch, view: ConversationView, open = false) => {
-  if (view === "summary" && settled && !open) return false;
+  if (isFoldHidden(turn, settled, view) && !open) return false;
   return work.size > 0 || (!settled && turn.state === "running");
 };
 
@@ -133,7 +135,7 @@ export class TurnView {
 
   #toggle(fold: Fold, key: string) {
     const { opened, keep, view } = this.#context;
-    const willDetach = view === "summary" && opened.has(key) && !!fold.settled;
+    const willDetach = opened.has(key) && isFoldHidden(this.turn, !!fold.settled, view);
     const anchor = willDetach ? this.#stableAnchor(fold) : fold.el;
     keep(anchor, () => {
       if (!opened.delete(key)) opened.add(key);
@@ -183,6 +185,7 @@ export class TurnView {
     const plan = last?.plan;
     const planNode = plan && this.#item(plan, news);
     let hasLastFold = false;
+    const hasMessageBelow = !!last && this.#context.view === "summary" && last.items.some((item) => (item.is === "said" || item.is === "reply" || item.is === "message") && !last.work.has(item) && !isPending(item));
     for (const [i, stretch] of all.entries()) {
       const key = `work ${stretch.key}`;
       const open = opened.has(key);
@@ -199,7 +202,7 @@ export class TurnView {
         trail(planNode);
       }
       if (saysItWorked(turn, stretch, this.#context.view, open)) {
-        const fold = this.#fold(key, stretch, open, i === 0 ? woken : null);
+        const fold = this.#fold(key, stretch, open, i === 0 ? woken : null, !(stretch === last && hasMessageBelow));
         trail(fold);
         folds.add(key);
         if (stretch === last) hasLastFold = true;
@@ -211,7 +214,7 @@ export class TurnView {
           continue;
         }
         const isWork = stretch.work.has(item);
-        const stays = isWork && (this.#context.view !== "summary" || !stretch.settled) && this.#stays(item);
+        const stays = isWork && !isFoldHidden(turn, stretch.settled, this.#context.view) && this.#stays(item);
         if (isWork && !open && !stays) continue;
         if (item.is === "away" && isAway) continue;
         isAway ||= item.is === "away";
@@ -232,7 +235,7 @@ export class TurnView {
     this.#knowsIsCalm = this.#isCalm;
     this.#knowsHasThought = this.#hasThought;
     const isInTheList = isOpen && this.#isCalm && isDoingSomething(last!);
-    const isInlineStatus = hasLastFold && !isOpen && this.#isCalm && turn.state === "running" && turn.workingSince !== null;
+    const isInlineStatus = hasLastFold && !hasMessageBelow && !isOpen && this.#isCalm && turn.state === "running" && turn.workingSince !== null;
     const now = turn.begun && (turn.state === "running" || turn.state === "paused") && !isOver && !isHeld && !isInTheList && (!isInlineStatus || this.#knowsHasThought) ? this.#now.el : null;
     if (now) {
       this.#now.show(turn, isOpen, isInlineStatus);
@@ -273,13 +276,13 @@ export class TurnView {
     }
   }
 
-  #fold(key: string, stretch: Stretch, open: boolean, woken: ItemOf<"waited"> | null): HTMLElement {
+  #fold(key: string, stretch: Stretch, open: boolean, woken: ItemOf<"waited"> | null, hasStatus: boolean): HTMLElement {
     let fold = this.#folds.get(key);
     if (!fold) {
       const made: Fold = new Fold(this.#context, () => this.#toggle(made, key), () => this.#fetch(made));
       this.#folds.set(key, (fold = made));
     }
-    fold.show(this.turn, stretch, open, woken);
+    fold.show(this.turn, stretch, open, woken, hasStatus);
     return fold.el;
   }
 
@@ -298,8 +301,7 @@ export class TurnView {
   #drawMade(news: boolean): HTMLElement[] {
     const { turn } = this;
     const { send, view } = this.#context;
-    const rawMade = words.made(turn);
-    const all = view === "summary" ? rawMade.filter((one) => one.opens === "pr") : rawMade;
+    const all = words.made(turn, view);
     const card = turn.card;
     if (!all.length && !card) return [];
     if (!this.#made?.isConnected) this.#made = el("div", { class: `entry made${news ? " arrives" : ""}` });
@@ -418,7 +420,7 @@ class Fold {
   #status = el("span", { class: "fold-status", hidden: true });
   #shown = "";
   #shownStatus = "";
-  #of: { turn: Turn; stretch: Stretch; open: boolean; woken: ItemOf<"waited"> | null } | null = null;
+  #of: { turn: Turn; stretch: Stretch; open: boolean; woken: ItemOf<"waited"> | null; hasStatus: boolean } | null = null;
   #button: HTMLButtonElement;
 
   constructor(context: ViewContext, toggle: () => void, near: () => void) {
@@ -429,8 +431,8 @@ class Fold {
     this.el = el("div", { class: "entry fold" }, this.#button, this.#glimpses.el, this.#status);
   }
 
-  show(turn: Turn, stretch: Stretch, open: boolean, woken: ItemOf<"waited"> | null) {
-    this.#of = { turn, stretch, open, woken };
+  show(turn: Turn, stretch: Stretch, open: boolean, woken: ItemOf<"waited"> | null, hasStatus: boolean) {
+    this.#of = { turn, stretch, open, woken, hasStatus };
     const canOpen = stretch.work.size > 0;
     this.#button.disabled = !canOpen;
     if (canOpen) this.#button.setAttribute("aria-expanded", String(open));
@@ -454,14 +456,14 @@ class Fold {
 
   tick(now: number) {
     if (!this.#of) return;
-    const { turn, stretch, open, woken } = this.#of;
+    const { turn, stretch, open, woken, hasStatus } = this.#of;
     const said = [woken?.text, words.worked(stretch, turn, now)].filter(Boolean).join(" ");
     if (this.#shown !== said) {
       this.#shown = said;
       patch(this.#said, drawSaid(said, this.#context.send));
     }
     const { trouble, isAway, cutOff } = this.#context.mood;
-    const showStatus = !stretch.settled && !open && !trouble && !isAway && !cutOff && turn.state === "running" && turn.workingSince !== null;
+    const showStatus = hasStatus && !stretch.settled && !open && !trouble && !isAway && !cutOff && turn.state === "running" && turn.workingSince !== null;
     const running = showStatus ? runningNow(turn) : null;
     const parts = showStatus ? words.inlineStatusParts(turn, this.#context.mood, running?.steps[0], running?.isHelper, running?.steps.length ?? 0) : [];
     const key = JSON.stringify(parts);
@@ -545,7 +547,7 @@ export function guess(turn: Turn, width: number, view: ConversationView = "trans
     ...all.flatMap(({ plan }) => plan ?? []),
   ];
   const folds = all.filter((stretch) => saysItWorked(turn, stretch, view, opened?.has(`work ${stretch.key}`))).length;
-  const madeHeight = isOver ? (view === "summary" ? (turn.pr && !turn.card ? 44 : 0) : (turn.files.size || (turn.pr && !turn.card) ? 44 : 0)) + (turn.card ? 60 : 0) : 0;
+  const madeHeight = isOver ? (words.made(turn, view).length ? 44 : 0) + (turn.card ? 60 : 0) : 0;
   if (!shown.length && !folds && !madeHeight) return 0;
   return shown.reduce((sum, item) => sum + text(item), 26 * folds + 18 * all.length + madeHeight);
 }

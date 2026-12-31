@@ -711,10 +711,10 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
         window
             .update(cx, |_, window, cx| {
                 shell.update(cx, |shell, cx| {
-                    let before_transcript = shell.hub.read(cx).prefs.space_transcript;
+                    let before_transcript = shell.hub.read(cx).prefs.shows_transcript;
                     shell.toggle_conversation_view(window, cx);
                     assert_eq!(
-                        shell.hub.read(cx).prefs.space_transcript,
+                        shell.hub.read(cx).prefs.shows_transcript,
                         before_transcript,
                         "⌘⇧O must not toggle summary/transcript while a main tab covers the conversation"
                     );

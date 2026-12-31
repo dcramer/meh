@@ -1856,71 +1856,45 @@ async fn strip_mode_tracks_height_per_thread_and_toggles_bottom_corners() {
 }
 
 #[tokio::test]
-async fn space_main_thread_loads_in_summary_view_and_toggles_view_mode() {
+async fn every_thread_loads_in_the_view_that_was_last_chosen() {
     let mut threads = Threads::new();
-    let (space, main_thread) = threads.space("Meh Spaces");
-    let subthread = threads.thread("Space subthread", |s| {
-        s.parent = Some(main_thread);
-    });
-    threads.index.threads.get_mut(&subthread).unwrap().target =
-        meh_proto::thread::ThreadTarget::Space(space);
-
+    let (_, main_thread) = threads.space("Meh Spaces");
+    let thread = threads.thread("Fix the export", |_| {});
     let mut bench = bench(threads);
     bench.ready();
-    bench.page.open(&bench.board, main_thread, None);
-    let page = bench.page_of(main_thread, vec![], None);
-    bench.comes(What::News(ThreadNews::Turns { page: page.into() }));
-    bench.comes(What::News(ThreadNews::CaughtUp));
-    assert!(bench.page.is_shown());
-    assert_eq!(bench.told("load").last().unwrap()["view"], json!("summary"));
-    assert_eq!(bench.page.conversation_view(), ConversationView::Summary);
+    let opens = |bench: &mut Bench, thread| {
+        bench.page.open(&bench.board, thread, None);
+        let page = bench.page_of(thread, vec![], None);
+        bench.comes(What::News(ThreadNews::Turns { page: page.into() }));
+        bench.comes(What::News(ThreadNews::CaughtUp));
+        assert!(bench.page.is_shown());
+        bench.told("load").last().unwrap().get("view").cloned()
+    };
+    assert_eq!(opens(&mut bench, main_thread), Some(json!("summary")));
+    assert_eq!(opens(&mut bench, thread), Some(json!("summary")));
 
-    bench.page.set_space_transcript(true);
-    bench.page.shows(&bench.board);
+    bench
+        .page
+        .set_conversation_view(ConversationView::Transcript);
     assert_eq!(
         bench.told("viewMode").last().unwrap()["view"],
         json!("transcript")
     );
-    assert_eq!(bench.page.conversation_view(), ConversationView::Transcript);
+    bench
+        .page
+        .set_conversation_view(ConversationView::Transcript);
+    assert!(bench.told("viewMode").is_empty());
+    assert_eq!(opens(&mut bench, main_thread), None);
+    assert_eq!(opens(&mut bench, thread), None);
 
-    bench.page.set_space_transcript(false);
-    bench.page.shows(&bench.board);
+    bench.page.set_conversation_view(ConversationView::Summary);
     assert_eq!(
         bench.told("viewMode").last().unwrap()["view"],
         json!("summary")
     );
-
-    bench.page.open(&bench.board, subthread, None);
-    let page = bench.page_of(subthread, vec![], None);
-    bench.comes(What::News(ThreadNews::Turns { page: page.into() }));
-    bench.comes(What::News(ThreadNews::CaughtUp));
-    assert_eq!(bench.told("load").last().unwrap().get("view"), None);
-    assert_eq!(bench.page.conversation_view(), ConversationView::Transcript);
-
-    let mut cold = bench_cold_space();
-    cold.page.open(&cold.board, cold_main(&cold), None);
-    let main = cold_main(&cold);
-    let page = cold.page_of(main, vec![], None);
-    cold.comes(What::News(ThreadNews::Turns { page: page.into() }));
-    cold.comes(What::News(ThreadNews::CaughtUp));
-    cold.ready();
-    assert_eq!(cold.told("load").last().unwrap()["view"], json!("summary"));
-    assert_eq!(cold.page.conversation_view(), ConversationView::Summary);
-
-    cold.page.crashed();
-    cold.ready();
-    assert_eq!(cold.told("load").last().unwrap()["view"], json!("summary"));
-    assert_eq!(cold.page.conversation_view(), ConversationView::Summary);
-}
-
-fn bench_cold_space() -> Bench {
-    let mut threads = Threads::new();
-    let _ = threads.space("Cold Space");
-    bench(threads)
-}
-
-fn cold_main(bench: &Bench) -> ThreadId {
-    bench.board.index.spaces.values().next().unwrap().thread_id
+    bench.page.crashed();
+    bench.ready();
+    assert_eq!(bench.told("load").last().unwrap()["view"], json!("summary"));
 }
 
 #[tokio::test]

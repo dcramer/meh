@@ -139,9 +139,12 @@ test("Transcript folds nothing the agent said", () => {
   }
 });
 
-test("Summary shows a reply while the turn still runs", () => {
-  const turn = reduced(log(you("start"), started, says("I'll look."), works(), ...writes("Is it the lock?"), says("Yes."), works())).last!;
-  assert.deepEqual(drawn(turn, "summary"), ["▸ steps", "I'll look.", "Is it the lock?", "▸ steps", "Yes."]);
+test("Summary shows every message while the turn still runs", () => {
+  const events = [you("start"), started, says("I'll look."), works(), says("Found it."), works()];
+  assert.deepEqual(drawn(reduced(log(...events)).last!, "summary"), ["▸ steps | steps", "I'll look.", "Found it."]);
+  assert.deepEqual(drawn(reduced(log(...events, question)).last!, "summary"), ["▸ steps | steps", "I'll look.", "Found it.", "question"]);
+  const written = [...events, ...writes("Is it the lock?"), says("Yes."), works()];
+  assert.deepEqual(drawn(reduced(log(...written)).last!, "summary"), ["▸ steps | steps", "I'll look.", "Found it.", "Is it the lock?", "▸ steps", "Yes."]);
 });
 
 function random(seed: number) {
@@ -187,7 +190,7 @@ test("whatever a turn holds, no reply or last word folds and nothing goes missin
       const folded = new Set(all.flatMap(({ work }) => [...work]));
       assert.deepEqual(placed, spoken, `each message is there once, in order. ${why}`);
       for (const item of spoken) {
-        const mustStay = view === "transcript" || item.is === "reply" || (wroteAt >= 0 && turn.items.indexOf(item) > wroteAt) || (isOver && item === spoken.at(-1)) || (isOver && !["On it.", "Found it.", MEDIUM].includes(nameOf(item)));
+        const mustStay = view === "transcript" || !isOver || item.is === "reply" || (wroteAt >= 0 && turn.items.indexOf(item) > wroteAt) || item === spoken.at(-1) || (!["On it.", "Found it.", MEDIUM].includes(nameOf(item)));
         if (mustStay) assert.ok(!folded.has(item), `“${nameOf(item)}” folds. ${why}`);
       }
       const spokenIn = (one: Turn) => drawn(one, view).map((line) => line.replaceAll("away", "steps").replace(/steps( \| steps)+/g, "steps"));

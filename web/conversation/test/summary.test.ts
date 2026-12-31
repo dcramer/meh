@@ -4,7 +4,7 @@ import { type Item, type Turn, isPending, lead, shownResults, stretches } from "
 import { presentation } from "../src/summary.ts";
 import type { Block, ConversationView, Event, EventKind, PullRequest, SubthreadEnd, Widget } from "../src/proto.ts";
 import { events, outlined, told } from "./from-rust.ts";
-import { failed, finished, hadNothing, interrupted, log, reduced, replied, said, started, step, turnsOf, you } from "./log-of.ts";
+import { failed, finished, hadNothing, interrupted, log, reduced, replied, said, started, step, you } from "./log-of.ts";
 
 const note = (text: string): EventKind => ({ kind: "note", text });
 const memoryChanged: EventKind = { kind: "memory_changed", content_hash: "abc123" };
@@ -18,6 +18,8 @@ const file: Block = { type: "resource", uri: "file:///a.csv", mime: "text/csv", 
 const pr: PullRequest = { number: 1, url: "https://x.test/1", state: "open", checks: "failing", changes_requested: false, status: "checks_fail" };
 const subDone = (thread: string, summary = "Done.", end: SubthreadEnd = "finished", extra: Partial<Extract<EventKind, { kind: "subthread_finished" }>> = {}): EventKind =>
   ({ kind: "subthread_finished", thread, title: `Sub ${thread}`, summary, end, ...extra });
+
+const turnsOf = (...kinds: EventKind[]) => reduced(log(...kinds), true);
 
 const shown = (turn: Turn, view: ConversationView = "summary"): Item[] => {
   const { lead: leadItems, stretches: all } = presentation(turn, view);
@@ -393,4 +395,15 @@ test("pre-turn from-thread messages stay hidden by default in summary mode but r
   assert.equal(folded.length, 1);
   assert.equal(folded[0]!.key, "sub-orphan", "available in stretch.work so search reveal can open it");
   assert.equal(presentation(orphan, "transcript").stretches.length, 0, "transcript mode stays unchanged");
+});
+
+test("outside a Space, summary mode keeps what other threads say and what arrives between turns", () => {
+  const fromThread: EventKind = { kind: "user_message", id: "more", content: [{ type: "text", text: "The CSV too." }], device: null, from: { thread: "t-lead", title: "Lead" }, queued: false };
+  const asks = [you("u"), started, said("m1", "On it."), finished, fromThread, started, step("s", "run", "npm test"), said("m2", "Both work."), finished];
+  assert.deepEqual(kinds(shown(reduced(log(...asks)).last!)), ["message", "said"]);
+  assert.deepEqual(kinds(shown(reduced(log(...asks), true).last!)), ["said"]);
+
+  const between = [you("u"), started, said("m1", "Started it."), finished, subDone("t1")];
+  assert.deepEqual(kinds(shown(reduced(log(...between)).last!)), ["subthreads"]);
+  assert.deepEqual(kinds(shown(reduced(log(...between), true).last!)), []);
 });

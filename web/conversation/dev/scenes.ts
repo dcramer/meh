@@ -156,7 +156,7 @@ const text = (words: string): Block[] => [{ type: "text", text: words }];
 export const idle: Summary = {
   seq: 0, title: "", profile: PROFILE, pr: null,
   away_since_ms: null, cut_off: null,
-  is_about_to_start: false,
+  is_about_to_start: false, in_space: false,
   asks_nothing: false,
   has_expired: false,
   goal: null,

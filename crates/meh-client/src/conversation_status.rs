@@ -109,6 +109,7 @@ pub struct OnPage {
     pub is_about_to_start: bool,
     pub asks_nothing: bool,
     pub has_expired: bool,
+    pub in_space: bool,
     pub goal: Option<GoalOnPage>,
     pub background: Vec<BackgroundTask>,
     pub waiting: Vec<WaitingItem>,
@@ -132,6 +133,7 @@ impl OnPage {
             is_about_to_start,
             asks_nothing: !summary.asks_something() && summary.archived.is_none(),
             has_expired: summary.has_expired(),
+            in_space: false,
             goal: summary
                 .goal
                 .as_ref()

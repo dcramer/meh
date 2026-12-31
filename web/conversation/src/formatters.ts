@@ -1,4 +1,4 @@
-import type { Absent, AgentActivity, Goal, Held, ModelChoice, Names, PlanItem, Printed, PullRequest, Sender, Sending, Step, StepKind, WaitingItem } from "./proto.ts";
+import type { Absent, AgentActivity, ConversationView, Goal, Held, ModelChoice, Names, PlanItem, Printed, PullRequest, Sender, Sending, Step, StepKind, WaitingItem } from "./proto.ts";
 import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Turn, isRunning, withItsOwn } from "./items.ts";
 import { PR } from "./pr-status.ts";
 import { brief, clockOn, count, duration, spent } from "./time.ts";
@@ -69,8 +69,10 @@ export type Line =
   | { said: Part[]; opens: "file"; path: string; about: string; verb?: string }
   | { said: Part[]; opens: "pr"; about: string; verb?: string };
 
-export function made(turn: Turn): Line[] {
-  const files = [...turn.files.entries()].filter(([, { added, removed }]) => added || removed);
+const SPACE_MEMORY = "MEMORY.md";
+
+export function made(turn: Turn, view: ConversationView = "transcript"): Line[] {
+  const files = [...turn.files.entries()].filter(([path, { added, removed }]) => (added || removed) && !(view === "summary" && turn.inSpace && path === SPACE_MEMORY));
   const inside = files.filter(([path]) => !isOutsidePath(path));
   const outside = files.filter(([path]) => isOutsidePath(path));
   const { card, passedPrOn } = turn;

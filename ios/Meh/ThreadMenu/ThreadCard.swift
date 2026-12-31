@@ -244,14 +244,12 @@ struct OpenThreadCard: View {
             .disabled(!opens)
             .accessibilityFocused($focused, equals: ThreadCard.usage)
         }
-        if let view = info.space?.view {
-            let isTranscript = view == "transcript"
-            CardLine(name: "View", says: isTranscript ? "Transcript" : "Summary") {
-                card.close()
-                gateway.setConversationView(isTranscript ? "summary" : "transcript")
-            } mark: {
-                Icon(name: isTranscript ? "view-transcript" : "view-summary", size: 18)
-            }
+        let isTranscript = gateway.conversationView == "transcript"
+        CardLine(name: "View", says: isTranscript ? "Transcript" : "Summary") {
+            card.close()
+            gateway.setConversationView(isTranscript ? "summary" : "transcript")
+        } mark: {
+            Icon(name: isTranscript ? "view-transcript" : "view-summary", size: 18)
         }
         ForEach(Array(acts.on(thread, Acts.About(info)).enumerated()), id: \.offset) { _, group in
             line

@@ -35,6 +35,13 @@ pub enum ConversationView {
 }
 
 impl ConversationView {
+    pub fn of(is_transcript: bool) -> Self {
+        match is_transcript {
+            true => Self::Transcript,
+            false => Self::Summary,
+        }
+    }
+
     pub fn is_default(&self) -> bool {
         matches!(self, Self::Transcript)
     }

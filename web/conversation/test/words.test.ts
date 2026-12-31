@@ -8,7 +8,7 @@ import { asks, gallery, headline, inlineStatusParts, lastOutput, latest, liveTho
 import { PR } from "../src/pr-status.ts";
 import { prIconOf } from "../src/pr-view.ts";
 import { prints, pulls } from "./from-rust.ts";
-import { MINUTE, finished, log, said, started, step, turnsOf, words, you } from "./log-of.ts";
+import { MINUTE, finished, log, said, started, step, turnsOf, words, you, reduced } from "./log-of.ts";
 
 const names: Names = {
   devices: { phone: "your phone" },
@@ -192,6 +192,12 @@ test("under a reply is what changed, and the pull request with its status", () =
   assert.deepEqual(made(outsideOnly), [
     { said: [{ code: "native_ui_kit_and_traces.md", title: artifact }, " ", { added: 5 }, " ", { removed: 2 }], opens: "file", path: artifact, about: artifact, verb: "Open file" },
   ]);
+
+  const remembers = log(you("a"), started, edit("1", "src/a.rs"), edit("2", "MEMORY.md"), said("m"), finished);
+  const inSummary = (inSpace: boolean) => made(reduced(remembers, inSpace).last!, "summary").map(({ said }) => words(said));
+  assert.deepEqual(inSummary(true), ["`a.rs` +5 −2"], "Summary leaves out a Space's memory");
+  assert.deepEqual(inSummary(false), ["2 files +10 −4"]);
+  assert.deepEqual(madeOf(reduced(remembers, true).last!), ["2 files +10 −4"]);
 
   const mixed = turnsOf(you("a"), started, edit("1", "src/a.rs"), edit("2", artifact), said("m"), finished).last!;
   assert.deepEqual(made(mixed).map(({ opens, verb }) => [opens, verb]), [

@@ -4,7 +4,6 @@ use crate::{
     project_icon::{self, ProjectIcon},
     query::{Fresh, LiveQuery, Shows},
     tabs::SpacePanel,
-    webview_outbound::ConversationView,
 };
 use meh_link::{
     api::{
@@ -214,26 +213,6 @@ pub fn of_thread(index: &Index, thread: ThreadId) -> Option<(SpaceId, &SpaceSumm
 
 pub fn is_main_thread(index: &Index, thread: ThreadId) -> bool {
     of_thread(index, thread).is_some_and(|(_, its)| its.thread_id == thread)
-}
-
-fn default_conversation_view(index: &Index, thread: ThreadId) -> ConversationView {
-    if is_main_thread(index, thread) {
-        ConversationView::Summary
-    } else {
-        ConversationView::Transcript
-    }
-}
-
-pub fn conversation_view(
-    index: &Index,
-    thread: ThreadId,
-    space_transcript: bool,
-) -> ConversationView {
-    if space_transcript {
-        ConversationView::Transcript
-    } else {
-        default_conversation_view(index, thread)
-    }
 }
 
 pub fn unavailable(index: &Index, thread: ThreadId) -> Option<String> {
@@ -991,47 +970,6 @@ mod tests {
         assert_eq!(
             crate::outbox::why_cant_write_to(&bench.index, thread).as_deref(),
             Some("Home isn't available. The device its folder was on was removed.")
-        );
-    }
-
-    #[test]
-    fn only_a_spaces_main_thread_defaults_to_summary_view() {
-        let mut bench = Bench::new();
-        let (space, main_thread) = bench.space("Home");
-        let subthread = bench.thread("Subthread in space", |s| {
-            s.parent = Some(main_thread);
-        });
-        bench.index.threads.get_mut(&subthread).unwrap().target = ThreadTarget::Space(space);
-        let project_thread = bench.thread("Project thread", |_| {});
-
-        assert!(is_main_thread(&bench.index, main_thread));
-        assert!(!is_main_thread(&bench.index, subthread));
-        assert!(!is_main_thread(&bench.index, project_thread));
-
-        assert_eq!(
-            default_conversation_view(&bench.index, main_thread),
-            ConversationView::Summary
-        );
-        assert_eq!(
-            default_conversation_view(&bench.index, subthread),
-            ConversationView::Transcript
-        );
-        assert_eq!(
-            default_conversation_view(&bench.index, project_thread),
-            ConversationView::Transcript
-        );
-
-        assert_eq!(
-            conversation_view(&bench.index, main_thread, false),
-            ConversationView::Summary
-        );
-        assert_eq!(
-            conversation_view(&bench.index, main_thread, true),
-            ConversationView::Transcript
-        );
-        assert_eq!(
-            conversation_view(&bench.index, subthread, false),
-            ConversationView::Transcript
         );
     }
 

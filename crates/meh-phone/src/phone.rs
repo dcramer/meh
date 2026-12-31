@@ -518,7 +518,7 @@ impl Actor {
         let fence = DomainProxy::raise();
         let you = You::were_in(Last::load(session_state::file(&home)));
         let (mut page, came) = conversation(ear.clone(), copies.clone(), fence.gates());
-        page.set_space_transcript(you.last().space_transcript());
+        page.set_conversation_view(you.last().conversation_view());
         let html = ear.clone();
         let (done, finished) = unbounded_channel();
         let prefs = Prefs::load(settings::prefs_file(&home));
@@ -947,7 +947,7 @@ impl Actor {
         }
         self.page.set_up(&self.board, around(self.look));
         self.page
-            .set_space_transcript(self.you.last().space_transcript());
+            .set_conversation_view(self.you.last().conversation_view());
         self.page.shows(&self.board);
         if let Some(large) = &mut self.large {
             large.page.set_up(&self.board, around(self.look));
@@ -1391,10 +1391,9 @@ impl Actor {
                 self.dirty = true;
             }
             Ask::SetConversationView { view } => {
-                let space_transcript = view == ConversationView::Transcript;
-                self.you.set_space_transcript(space_transcript);
-                self.page.set_space_transcript(space_transcript);
-                self.page.shows(&self.board);
+                self.you
+                    .set_shows_transcript(view == ConversationView::Transcript);
+                self.page.set_conversation_view(view);
                 self.dirty = true;
             }
             Ask::ToggleThreadArtifacts { thread } => {
@@ -1606,7 +1605,7 @@ impl Actor {
                 self.open_seq += 1;
                 self.you.opens(thread, self.page.thread(), now_ms());
                 self.page
-                    .set_space_transcript(self.you.last().space_transcript());
+                    .set_conversation_view(self.you.last().conversation_view());
                 self.page.open(&self.board, thread, None);
                 self.waiting = None;
                 self.dirty = true;

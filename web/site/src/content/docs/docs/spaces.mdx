@@ -110,15 +110,16 @@ for new turns and live files. Its Brief and last cached memory snapshot remain r
 
 ## Summary and transcript view
 
-A Space's main thread defaults to **Summary** view so a long-running coordinator conversation stays easy to scan. In Summary
-view, a finished turn leaves out its short progress notes, tool bursts, plans, `Memory updated` notices, and unpinned subthread
-results. Your messages, everything the agent says after you write mid-turn, final replies (including the preceding message when
-the final line is a brief closing), longer messages, `user_notify` notes, cards and artifacts, questions, and errors stay
-visible. Subthreads inside a Space and regular threads stay in **Transcript** view so you still see their step-by-step work.
+Every thread starts in **Summary** view so a long conversation stays easy to scan. When a turn finishes, Summary view folds its
+short progress notes, tool bursts, plans, and unpinned subthread results into a **Worked for…** row that opens to show them. Your
+messages, everything the agent says after you write mid-turn, final replies (including the preceding message when the final line
+is a brief closing), longer messages, `user_notify` notes, cards and artifacts, questions, and errors stay visible. While a turn
+runs, nothing the agent says is folded. In a Space's main thread, Summary view also leaves out turns that had nothing for you,
+what its subthreads write to it, `Memory updated` notices, and changes to `MEMORY.md`. **Transcript** view shows all of it.
 
-You can switch between **Summary** and **Transcript** at any time; the choice applies to Space main threads across that app and
-stays set across restarts. On desktop, use the Summary/Transcript switch in the Space header, the Space's `...` menu, or `⌘⇧O`
-(`Ctrl+Shift+O` on Linux and Windows). On mobile, use the **View** row in the Space's `...` menu.
+You can switch between **Summary** and **Transcript** at any time; the choice applies to every thread in that app and
+stays set across restarts. On desktop, use the button at the right of the top row or `⌘⇧O` (`Ctrl+Shift+O` on Linux and Windows).
+On mobile, use the **View** row in the thread's `...` menu.
 
 ## Subthreads and topics
 

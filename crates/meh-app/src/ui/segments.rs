@@ -34,39 +34,14 @@ pub fn segment(
     on: bool,
     cx: &App,
 ) -> Stateful<Div> {
-    segment_led_by(None, id, words, on, cx)
-}
-
-pub fn segment_with_icon(
-    id: impl Into<ElementId>,
-    icon: &str,
-    words: impl Into<SharedString>,
-    on: bool,
-    cx: &App,
-) -> Stateful<Div> {
-    let look = look(cx);
-    let tone = if on { look.text } else { look.quiet };
-    let lead = ui::icon(icon).size(px(14.)).text_color(tone);
-    segment_led_by(Some(lead), id, words, on, cx)
-}
-
-fn segment_led_by(
-    lead: Option<Svg>,
-    id: impl Into<ElementId>,
-    words: impl Into<SharedString>,
-    on: bool,
-    cx: &App,
-) -> Stateful<Div> {
     let look = look(cx);
     let words = words.into();
     segment_tile(id, words.clone(), on, cx)
         .items_center()
-        .gap(px(6.))
         .h(px(SEGMENT))
         .px(px(SEGMENT_SIDES))
         .text_color(if on { look.text } else { look.quiet })
         .active(|style| style.opacity(ui::PRESSED))
-        .children(lead)
         .child(ui::steady(words, on))
 }
 

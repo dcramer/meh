@@ -77,7 +77,6 @@ let savedScroll: { following: boolean; place: Place | null; top: number } | null
 let reportedStripHeight = 0;
 let viewMode: ConversationView = "transcript";
 let wantedView: ConversationView = "transcript";
-let liveThoughtText = "";
 
 const post = (message: Posted) => window.ipc?.postMessage(JSON.stringify(message));
 const send = (call: Call) => {
@@ -709,7 +708,7 @@ function addWidgets(incoming: Record<string, Widget> | undefined): boolean {
 
 function replay() {
   const before = turns;
-  turns = new Turns();
+  turns = new Turns(summary!.in_space);
   turns.showMade(made?.of === thread ? made.all : []);
   turns.showScreens(screens?.of === thread ? screens.open : null);
   turns.showSubthreads(subthreads?.of === thread ? subthreads.now : {});
@@ -740,10 +739,8 @@ function setTrouble(trouble = "") {
 }
 
 function setThought(thought = "") {
-  liveThoughtText = thought;
-  const shown = viewMode === "summary" ? "" : thought;
-  if ((mood.thought ?? "") === shown) return;
-  mood.thought = shown;
+  if ((mood.thought ?? "") === thought) return;
+  mood.thought = thought;
   moodChanged();
 }
 
@@ -949,7 +946,6 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     if (!thread || !summary) {
       viewMode = view;
       root.dataset.view = view;
-      setThought(liveThoughtText);
       return;
     }
     if (viewMode === wantedView) return;
@@ -960,7 +956,6 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
       for (const key of [...opened]) {
         if (key.startsWith("work ")) opened.delete(key);
       }
-      setThought(liveThoughtText);
       menu.close();
       closePicker?.();
       cancelActiveImageAnnotator();
@@ -1068,7 +1063,12 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   },
   summary({ summary: next }) {
     if (!summary) return;
+    const hasMoved = next.in_space !== summary.in_space;
     summary = next;
+    if (hasMoved) {
+      replay();
+      scroll.resize(() => conversation.retake(turns));
+    }
     setAway();
     tick();
     drawNext();

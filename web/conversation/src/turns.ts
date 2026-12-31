@@ -73,6 +73,7 @@ const SAYS_NOTHING_OF_THE_TURN: ReadonlySet<Event["kind"]> = new Set([
 const PERMISSION_MARKS: Partial<Record<PermissionEnd, "done" | "close">> = { done: "done", declined: "close" };
 
 export class Turns {
+  readonly #inSpace: boolean;
   readonly all: Turn[] = [];
   readonly queue: Queued[] = [];
   readonly #heard = new Set<Id>();
@@ -112,6 +113,10 @@ export class Turns {
   #permissionsOver = new Set<Id>();
   #awaitsTask = false;
   #unread: { at: number; seq: number } | null = null;
+
+  constructor(inSpace = false) {
+    this.#inSpace = inSpace;
+  }
 
   get last(): Turn | undefined {
     return this.all.at(-1);
@@ -706,7 +711,7 @@ export class Turns {
     if (before && before.state !== "done") this.#close(before);
     const turn: Turn = {
       key: `turn ${key}`, rev: 0, items: [], state: "ahead", begun: false, leadCount: 0, workedMs: 0, workingSince: null,
-      answer: null, plan: null, gallery: null, suggestions: null, end: null, quiet: false, files: new Map(), pr: null, card: null, passedPrOn: false,
+      answer: null, plan: null, gallery: null, suggestions: null, end: null, quiet: false, inSpace: this.#inSpace, files: new Map(), pr: null, card: null, passedPrOn: false,
       stepGroups: new Map(),
     };
     this.all.push(turn);

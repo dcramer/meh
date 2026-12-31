@@ -57,6 +57,7 @@ export interface Turn {
   suggestions: ItemOf<"suggestions"> | null;
   end: ItemOf<"stopped"> | ItemOf<"failed"> | null;
   quiet: boolean;
+  readonly inSpace: boolean;
   readonly files: Map<string, { added: number; removed: number }>;
   pr: PullRequest | null;
   card: Made | null;
@@ -128,10 +129,10 @@ export function isMade(item: Item): boolean {
   return item.is === "gallery" || item.is === "card" || item.is === "suggestions";
 }
 
-function isTalk(item: Item, compact = false): boolean {
+function isTalk({ inSpace }: Turn, item: Item, compact: boolean): boolean {
   switch (item.is) {
     case "message":
-      return !(compact && item.from === "thread" && !item.isTask && !item.answers);
+      return !(compact && inSpace && item.from === "thread" && !item.isTask && !item.answers);
     case "reply":
     case "question":
     case "secret":
@@ -201,13 +202,13 @@ export const isTimer = (item: Item | undefined) => item?.is === "waited" && item
 
 function partitionLead(turn: Turn, compact: boolean): { kept: Item[]; folded: Item[] } {
   const raw = (turn.begun ? turn.items.slice(0, turn.leadCount) : turn.items).filter((item) => !isEmpty(item));
-  if (!compact) return { kept: raw, folded: [] };
+  if (!compact || !(turn.begun || turn.inSpace)) return { kept: raw, folded: [] };
   const kept: Item[] = [];
   const folded: Item[] = [];
   for (const item of raw) {
     if (
       (item.is === "note" && item.isMemory) ||
-      (item.is === "message" && item.from === "thread" && !item.isTask && !item.answers) ||
+      (item.is === "message" && turn.inSpace && item.from === "thread" && !item.isTask && !item.answers) ||
       item.is === "waited" ||
       item.is === "contact"
     ) {
@@ -288,7 +289,7 @@ type Section = { settled: boolean; steered: boolean; hasWritten: boolean };
 function split(turn: Turn, all: Item[], section: Section, found: Stretch[], options?: StretchOptions) {
   const compact = !!options?.compact;
   const { settled } = section;
-  const notes = notesIn(all, section, compact);
+  const notes = notesIn(turn, all, section, compact);
   const answers = answersIn(turn, all, section, compact);
   const first = found.length;
   let before = found.reduce((sum, { workedMs }) => sum + workedMs, 0);
@@ -323,18 +324,18 @@ function split(turn: Turn, all: Item[], section: Section, found: Stretch[], opti
 
 const isSaid = (item: Item) => item.is === "said" && !item.live;
 
-function notesIn(items: Item[], { settled, hasWritten }: Section, compact: boolean): Set<Item> {
-  if (!compact || hasWritten) return new Set();
-  return settled ? progressNotes(items) : new Set(items.filter(isSaid));
+function notesIn(turn: Turn, items: Item[], { settled, hasWritten }: Section, compact: boolean): Set<Item> {
+  const isOver = settled && turn.state !== "running" && turn.state !== "paused";
+  return compact && isOver && !hasWritten ? progressNotes(items) : new Set();
 }
 
 function endsAStretch(turn: Turn, item: Item, compact: boolean): boolean {
   if (isAsk(item) || fromYou(item)) return true;
-  return !turn.quiet && !compact && (isSaid(item) || isTalk(item, compact) || item === turn.end);
+  return !turn.quiet && !compact && (isSaid(item) || isTalk(turn, item, compact) || item === turn.end);
 }
 
 function isWork(turn: Turn, item: Item, notes: Set<Item>, compact: boolean): boolean {
-  if (isTalk(item, compact) || isMade(item) || item === turn.end) return false;
+  if (isTalk(turn, item, compact) || isMade(item) || item === turn.end) return false;
   if (turn.quiet || notes.has(item)) return true;
   return !isSaid(item) && (compact || item.is !== "widgets");
 }

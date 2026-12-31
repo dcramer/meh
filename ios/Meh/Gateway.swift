@@ -165,7 +165,6 @@ struct SpaceInfo: Codable, Equatable, Sendable {
     let hasBegun: Bool
     let picksItsModel: Bool
     let notice: String?
-    let view: String?
 }
 
 struct ThreadInfo: Codable, Equatable, Sendable {
@@ -437,6 +436,7 @@ private struct ViewHeard: Codable {
     let sections: [SidebarSection]
     let waiting: [String]
     let last: LastOpen?
+    let conversationView: String?
     let threads: [String: ThreadInfo]
     let projects: [ProjectInfo]
     let devices: [DeviceInfo]
@@ -566,6 +566,7 @@ final class Gateway {
     var you: String?
     private(set) var greeting = ""
     private(set) var illustration = ""
+    private(set) var conversationView = "summary"
     private(set) var allQuiet = ""
     private(set) var workers = 0
     var pinnedPages: [SidebarPage] = []
@@ -1471,6 +1472,7 @@ final class Gateway {
         sections = view.sections
         waiting = view.waiting
         last = view.last
+        conversationView = view.conversationView ?? "summary"
         threads = view.threads
         projects = view.projects
         devices = view.devices

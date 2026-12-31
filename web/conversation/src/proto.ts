@@ -567,6 +567,7 @@ export type Summary = {
   is_about_to_start: boolean;
   asks_nothing: boolean;
   has_expired: boolean;
+  in_space: boolean;
   goal: Goal | null;
   background: Array<BackgroundTask>;
   waiting: Array<WaitingItem>;

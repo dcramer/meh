@@ -52,7 +52,8 @@ pub struct Prefs {
     pub zoom: Option<u16>,
     pub system_less_motion: bool,
     pub finishes_quietly: bool,
-    pub space_transcript: bool,
+    #[serde(rename = "space_transcript")]
+    pub shows_transcript: bool,
     pub window: Window,
     pub thread: Option<ThreadId>,
     pub was_over: bool,
@@ -164,6 +165,14 @@ mod tests {
 
     fn folder() -> meh_testing::Scoped<Folder> {
         meh_testing::TestDir::new().holds(Folder)
+    }
+
+    #[test]
+    fn a_view_chosen_when_only_spaces_had_one_still_counts() {
+        let prefs: Prefs = serde_json::from_value(json!({"space_transcript": true})).unwrap();
+        assert!(prefs.shows_transcript);
+        assert_eq!(json!(prefs)["space_transcript"], true);
+        assert!(!Prefs::default().shows_transcript);
     }
 
     #[test]

@@ -22,7 +22,7 @@ use crate::{
     permissions::{self, AwaitedSignInKind, AwaitedSignInRow, PermissionRow, PermissionStage},
     read_link,
     send_trace::SendTrace,
-    spaces, subthreads,
+    subthreads,
     task_output::Printed,
     theme::ThemePalette,
     thread_cache::{Copy, Mark, Now, OLDER_TURNS, Saves, ThreadCache, Which},
@@ -740,7 +740,6 @@ pub struct Conversation<V> {
     strip_height: f32,
     bottom_corners: (bool, bool),
     on_panel: bool,
-    space_transcript: bool,
     conversation_view: ConversationView,
     number: Option<usize>,
     closable: bool,
@@ -872,8 +871,7 @@ impl<V: View> Conversation<V> {
             strip_height: 0.,
             bottom_corners: (true, true),
             on_panel: false,
-            space_transcript: false,
-            conversation_view: ConversationView::Transcript,
+            conversation_view: ConversationView::Summary,
             number: None,
             closable: false,
             queues: false,
@@ -1012,17 +1010,13 @@ impl<V: View> Conversation<V> {
         self.conversation_view
     }
 
-    pub fn set_space_transcript(&mut self, on: bool) {
-        self.space_transcript = on;
-    }
-
-    fn sync_conversation_view(&mut self, index: &Index, thread: ThreadId) {
-        let next = spaces::conversation_view(index, thread, self.space_transcript);
-        if self.conversation_view != next {
-            self.conversation_view = next;
-            if self.shown && self.only.is_none() && self.gallery.is_none() {
-                self.tell(&WebviewMessage::ViewMode { view: next });
-            }
+    pub fn set_conversation_view(&mut self, view: ConversationView) {
+        if self.conversation_view == view {
+            return;
+        }
+        self.conversation_view = view;
+        if self.shown && self.only.is_none() && self.gallery.is_none() {
+            self.tell(&WebviewMessage::ViewMode { view });
         }
     }
 
@@ -1258,7 +1252,6 @@ impl<V: View> Conversation<V> {
             return;
         };
         let index = &board.index;
-        self.sync_conversation_view(index, thread);
         let listed = index.threads.get(&thread);
         let all = listed.into_iter();
         let all = all.flat_map(|listed| listed.summary.pull_requests());
@@ -2113,7 +2106,6 @@ impl<V: View> Conversation<V> {
         self.awaited_threads.clear();
         (self.closable, self.queues, self.starts) = (false, false, false);
         self.strip_height = 0.;
-        self.conversation_view = ConversationView::Transcript;
         let copy = {
             let mut open = self.lock();
             open.addresses.clear();
@@ -2578,6 +2570,9 @@ impl<V: View> Conversation<V> {
         let is_about_to_start = self.listed.as_ref().is_some_and(starts);
         let expired = |listed: &Listed| listed.summary.has_expired();
         let listed_expired = self.listed.as_ref().is_some_and(expired);
+        let leads_space =
+            |listed: &Listed| listed.target.space().is_some() && listed.summary.parent.is_none();
+        let in_space = self.listed.as_ref().is_some_and(leads_space);
         self.read(|copy| {
             let (away, cut_off) = (self.away_since_ms, self.cut_off.as_ref());
             let mut now = OnPage::new(
@@ -2588,6 +2583,7 @@ impl<V: View> Conversation<V> {
                 &self.awaited_threads,
             );
             now.has_expired |= listed_expired;
+            now.in_space = in_space;
             now
         })
     }

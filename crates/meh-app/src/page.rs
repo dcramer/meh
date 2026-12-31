@@ -9,7 +9,7 @@ use meh_client::{
     conversation::{Around, Conversation, Framed, Own, ServedMedia, Serves, View, Wants},
     thread_cache::ThreadCache,
     webview_inbound::Place,
-    webview_outbound::{Host, Platform},
+    webview_outbound::{ConversationView, Host, Platform},
 };
 use meh_proto::id::ThreadId;
 use rand::RngExt as _;
@@ -214,7 +214,7 @@ impl Page {
     pub fn shows(&mut self, cx: &App) {
         let hub = self.hub.read(cx);
         self.conversation
-            .set_space_transcript(hub.prefs.space_transcript);
+            .set_conversation_view(ConversationView::of(hub.prefs.shows_transcript));
         self.conversation.stands_still(hub.cut_off());
         self.conversation.shows(&hub.board);
     }
@@ -222,7 +222,7 @@ impl Page {
     pub fn open(&mut self, thread: ThreadId, place: Option<Place>, cx: &mut Context<Self>) {
         let hub = self.hub.read(cx);
         self.conversation
-            .set_space_transcript(hub.prefs.space_transcript);
+            .set_conversation_view(ConversationView::of(hub.prefs.shows_transcript));
         self.conversation.open(&hub.board, thread, place);
         cx.notify();
     }

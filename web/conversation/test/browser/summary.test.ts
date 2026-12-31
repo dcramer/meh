@@ -53,7 +53,7 @@ async function openInSummary(events: Event[], options: { height?: number; platfo
     platform: options.platform ?? "desktop",
     edit: (s) => {
       s.events = events;
-      s.summary = { ...s.summary, seq: events.at(-1)!.seq };
+      s.summary = { ...s.summary, seq: events.at(-1)!.seq, in_space: true };
     },
   });
   await tab.run(`meh.hear({ tell: "viewMode", view: "summary" }); ${frame}`);
@@ -63,20 +63,20 @@ async function openInSummary(events: Event[], options: { height?: number; platfo
 const visibleProse = (tab: Tab) =>
   tab.run<string[]>(`return [...document.querySelectorAll(".log .agent")].map((node) => node.innerText.trim())`);
 
-test("summary mode hides settled folds, file-changed widgets, post-turn memory notes, and subthread cards, and restores them in transcript", async () => {
+test("summary mode keeps one row for the work and hides a Space's memory, notes, and subthread cards, and restores them in transcript", async () => {
   const whole = summaryTurn(1, false);
   const short = summaryTurn(1, true);
 
   const { tab: wholeTab } = await openInSummary(whole);
   const wholeProse = await visibleProse(wholeTab);
   assert.deepEqual(wholeProse, [LONG_ANALYSIS, "Done!"]);
-  assert.equal(await wholeTab.run<number>(`return document.querySelectorAll(".log .fold").length`), 0);
+  assert.equal(await wholeTab.run<number>(`return document.querySelectorAll(".log .fold").length`), 1);
   assert.equal(await wholeTab.run<number>(`return document.querySelectorAll(".log .made").length`), 0);
   assert.deepEqual(wholeTab.errors, []);
 
   const { tab: shortTab } = await openInSummary(short);
   assert.deepEqual(await visibleProse(shortTab), wholeProse);
-  assert.equal(await shortTab.run<number>(`return document.querySelectorAll(".log .fold").length`), 0);
+  assert.equal(await shortTab.run<number>(`return document.querySelectorAll(".log .fold").length`), 1);
   assert.equal(await shortTab.run<number>(`return document.querySelectorAll(".log .made").length`), 0);
   assert.deepEqual(shortTab.errors, []);
 
@@ -99,7 +99,7 @@ test("summary mode hides settled folds, file-changed widgets, post-turn memory n
     { kind: "turn_finished", outcome: "finished", usage: { input: 0, output: 0, cache_read: 0, cache_write: 0 } },
   ]);
   const { tab: spaceTab } = await openInSummary(spaceTimeline);
-  assert.equal(await spaceTab.run<number>(`return document.querySelectorAll(".log .fold").length`), 0);
+  assert.equal(await spaceTab.run<number>(`return document.querySelectorAll(".log .fold").length`), 2);
   assert.equal(await spaceTab.run<number>(`return document.querySelectorAll(".log .made").length`), 0);
   assert.equal(await spaceTab.run<number>(`return document.querySelectorAll(".log .theirs").length`), 0);
   assert.equal(await spaceTab.run<number>(`return document.querySelectorAll(".log .subthreads").length`), 0);
@@ -158,23 +158,82 @@ test("earlier failure stays visible after a later success in summary mode", asyn
   assert.deepEqual(tab.errors, []);
 });
 
-test("summary mode suppresses live thinking text while keeping calm inline fold status, and toggling restores it", async () => {
+test("outside a Space, a turn with nothing for you keeps a row for the result that woke it", async () => {
+  const usage = { input: 0, output: 0, cache_read: 0, cache_write: 0 };
+  const events = makeEvents(1, [
+    { kind: "user_message", id: "u1", content: [{ type: "text", text: "Fix the export" }], device: "d1", queued: false },
+    { kind: "turn_started" },
+    { kind: "agent_message", id: "m1", content: [{ type: "text", text: "Started it." }] },
+    { kind: "turn_finished", outcome: "finished", usage },
+    { kind: "subthread_finished", thread: "t1", title: "Find the lock", summary: "Found it.", end: "finished" },
+    { kind: "turn_started" },
+    { kind: "step", id: "s1", action: "read", subject: "lock.rs", status: "done" },
+    { kind: "turn_finished", outcome: "finished", nothing_for_you: true, usage },
+  ]);
+  const { tab } = await host.open("long", { edit: (s) => {
+    s.events = events;
+    s.summary = { ...s.summary, seq: events.at(-1)!.seq };
+  } });
+  await tab.run(`meh.hear({ tell: "viewMode", view: "summary" }); ${frame}`);
+  assert.doesNotMatch(await tab.run<string>(`return document.querySelector(".log").innerText`), /Find the lock/);
+  await tab.run(`document.querySelector(".fold > button").click(); ${frame}`);
+  assert.match(await tab.run<string>(`return document.querySelector(".log").innerText`), /Find the lock/);
+  assert.deepEqual(tab.errors, []);
+});
+
+test("a running turn says what it does below what another thread wrote to it", async () => {
   const events = makeEvents(1, [
     { kind: "user_message", id: "u1", content: [{ type: "text", text: "Check logs" }], device: "d1", queued: false },
     { kind: "turn_started" },
+    { kind: "step", id: "s1", action: "run", subject: "check", status: "running" },
+    { kind: "user_message", id: "t1", content: [{ type: "text", text: "The CSV is done." }], device: null, from: { thread: "sub-1", title: "Export" }, queued: false },
   ]);
-  const { tab } = await openInSummary(events);
-  await tab.run(`meh.hear({ tell: "live", live: { live: "thinking", summary: "Analyzing stack trace" } }); ${frame}`);
-  assert.equal(await tab.run<boolean>(`return !!document.querySelector(".now-thought")`), false);
-  assert.equal(await tab.run<string>(`return document.querySelector(".fold-status")?.textContent ?? ""`), "Thinking");
-
-  await tab.run(`meh.hear({ tell: "viewMode", view: "transcript" }); ${frame}`);
-  assert.equal(await tab.run<string>(`return document.querySelector(".now-thought-text")?.textContent ?? ""`), "Analyzing stack trace");
-
+  const { tab } = await host.open("long", { edit: (s) => {
+    s.events = events;
+    s.summary = { ...s.summary, seq: events.at(-1)!.seq };
+  } });
   await tab.run(`meh.hear({ tell: "viewMode", view: "summary" }); ${frame}`);
-  assert.equal(await tab.run<boolean>(`return !!document.querySelector(".now-thought")`), false);
-  assert.equal(await tab.run<string>(`return document.querySelector(".fold-status")?.textContent ?? ""`), "Thinking");
+  assert.ok(await tab.run<boolean>(`return document.querySelector(".now-status").getBoundingClientRect().top > document.querySelector(".log .theirs").getBoundingClientRect().top`));
+  assert.equal(await tab.run<number>(`return document.querySelectorAll(".fold-status:not([hidden])").length`), 0);
   assert.deepEqual(tab.errors, []);
+});
+
+test("a running turn says what it does and thinks below its last message in both views", async () => {
+  const events = makeEvents(1, [
+    { kind: "user_message", id: "u1", content: [{ type: "text", text: "Check logs" }], device: "d1", queued: false },
+    { kind: "turn_started" },
+    ...Array.from({ length: 14 }, (_, i): EventKind[] => [
+      { kind: "agent_message", id: `m${i}`, content: [{ type: "text", text: `Part ${i + 1} is clean, so I'm going on with the next one.` }] },
+      { kind: "step", id: `s${i}`, action: "run", subject: `check ${i + 1}`, status: i === 13 ? "running" : "done" },
+    ]).flat(),
+  ]);
+  const { tab } = await openInSummary(events, { height: 600 });
+  await tab.run(`const box = document.querySelector(".scroll"); box.scrollTop = box.scrollHeight; ${frame} ${frame}`);
+  const seen = () => tab.run<{ status: string; isBelow: boolean; isInSight: boolean; inRow: string }>(`
+    const status = document.querySelector(".now-status");
+    const box = status?.getBoundingClientRect();
+    return {
+      status: status?.textContent ?? "",
+      isBelow: !!box && box.top > [...document.querySelectorAll(".log .agent")].at(-1).getBoundingClientRect().top,
+      isInSight: !!box && box.top >= 0 && box.bottom <= innerHeight,
+      inRow: [...document.querySelectorAll(".fold-status:not([hidden])")].map((node) => node.textContent).join(),
+    };
+  `);
+  const now = await seen();
+  assert.match(now.status, /check 14|command/);
+  assert.deepEqual([now.isBelow, now.isInSight, now.inRow], [true, true, ""]);
+
+  const thinking = makeEvents(1, [
+    { kind: "user_message", id: "u1", content: [{ type: "text", text: "Check logs" }], device: "d1", queued: false },
+    { kind: "turn_started" },
+  ]);
+  const { tab: thinkingTab } = await openInSummary(thinking);
+  const itsThought = () => thinkingTab.run<string>(`return document.querySelector(".now-thought-text")?.textContent ?? ""`);
+  await thinkingTab.run(`meh.hear({ tell: "live", live: { live: "thinking", summary: "Analyzing stack trace" } }); ${frame}`);
+  assert.equal(await itsThought(), "Analyzing stack trace");
+  await thinkingTab.run(`meh.hear({ tell: "viewMode", view: "transcript" }); ${frame}`);
+  assert.equal(await itsThought(), "Analyzing stack trace");
+  assert.deepEqual([...tab.errors, ...thinkingTab.errors], []);
 });
 
 test("toggling summary and transcript restores reading position cleanly even with an open question", async () => {
@@ -254,7 +313,7 @@ test("revealed summary fold indents work after the promoted answer and collapses
   `);
   assert.equal(memInside, true, "trailing folded work after the promoted answer stays indented under the fold");
   await tab.run(`document.querySelector(".fold > button").click(); ${frame}`);
-  assert.equal(await tab.run<number>(`return document.querySelectorAll(".log .fold").length`), 0);
+  assert.equal(await tab.run<number>(`return document.querySelectorAll(".log .fold").length`), 1);
   assert.doesNotMatch(await tab.run<string>(`return document.querySelector(".log").innerText`), /Memory updated/);
   assert.deepEqual(tab.errors, []);
 });
@@ -323,23 +382,25 @@ test("summary mode preserves transcript spacing across empty turns, cards, PR ch
     ticks: true,
     edit: (s) => {
       s.events = timeline;
-      s.summary = { ...s.summary, seq: timeline.at(-1)!.seq };
+      s.summary = { ...s.summary, seq: timeline.at(-1)!.seq, in_space: true };
       s.subthreads = activeSub;
     },
   });
   await summaryTab.run(`meh.hear({ tell: "viewMode", view: "summary" }); ${frame}`);
 
-  assert.equal(await gapBetween(summaryTab, '[data-key="u1"]', '[data-key="m1"]'), 24, ".you -> .agent matches transcript 24px");
-  assert.equal(await gapBetween(summaryTab, '[data-key="m1"]', '[data-key="u2"]'), 24, ".agent -> .you across 3 empty turns stays 24px");
-  assert.equal(await gapBetween(summaryTab, '[data-key="u2"]', '[data-key="m2"]'), 24, ".you -> .agent with hidden work fold stays 24px");
-  assert.equal(await gapBetween(summaryTab, '[data-key="m2"]', '[data-key="m3"]'), 24, ".agent -> consecutive .agent across empty turn stays 24px");
+  const rows = await summaryTab.run<number>(`return [...document.querySelectorAll(".log .fold")].map((fold, i) => (fold.id = "row" + i)).length`);
+  assert.equal(rows, 4, "the turns that had nothing to say have no row");
+  assert.equal(await gapBetween(summaryTab, '[data-key="u1"]', "#row0"), 24, ".you -> the row above the answer stays 24px");
+  assert.equal(await gapBetween(summaryTab, '[data-key="m1"]', "#row1"), 24, ".agent -> the next turn's row across 2 empty turns stays 24px");
+  assert.equal(await gapBetween(summaryTab, '[data-key="u2"]', "#row2"), 24, ".you -> the row above the answer stays 24px");
+  assert.equal(await gapBetween(summaryTab, '[data-key="m2"]', "#row3"), 24, ".agent -> the next turn's row across an empty turn stays 24px");
   assert.equal(await gapBetween(summaryTab, '[data-key="m3"]', ".log .entry.boxed"), 10, ".agent -> CardView stays 10px");
   assert.equal(await gapBetween(summaryTab, ".log .entry.boxed .card", ".going"), 14, "last visible entry -> GoingBox keeps 14px despite trailing empty turn");
 
   const emptyHeights = await summaryTab.run<number[]>(`
     return [...document.querySelectorAll(".log > .turn[data-empty]")].map((t) => t.getBoundingClientRect().height);
   `);
-  assert.deepEqual(emptyHeights, [0, 0, 0, 0, 0]);
+  assert.deepEqual(emptyHeights, [0, 0, 0, 0]);
   assert.deepEqual(summaryTab.errors, []);
 
   const replyWithTrailingMem = makeEvents(1, [
@@ -356,12 +417,12 @@ test("summary mode preserves transcript spacing across empty turns, cards, PR ch
     ticks: true,
     edit: (s) => {
       s.events = replyWithTrailingMem;
-      s.summary = { ...s.summary, seq: replyWithTrailingMem.at(-1)!.seq };
+      s.summary = { ...s.summary, seq: replyWithTrailingMem.at(-1)!.seq, in_space: true };
       s.subthreads = activeSub;
     },
   });
   await goingTab.run(`meh.hear({ tell: "viewMode", view: "summary" }); ${frame}`);
-  assert.equal(await gapBetween(goingTab, '[data-key="u1"]', '[data-key="m1"]'), 24);
+  assert.equal(await gapBetween(goingTab, '[data-key="u1"]', ".log .fold"), 24);
   assert.equal(await gapBetween(goingTab, '[data-key="m1"]', ".going"), 14, ".agent -> GoingBox keeps 14px with trailing orphan memory_changed");
   assert.deepEqual(goingTab.errors, []);
 
@@ -370,7 +431,7 @@ test("summary mode preserves transcript spacing across empty turns, cards, PR ch
     ticks: true,
     edit: (s) => {
       s.events = replyWithTrailingMem;
-      s.summary = { ...s.summary, seq: replyWithTrailingMem.at(-1)!.seq, waiting: oneWait };
+      s.summary = { ...s.summary, seq: replyWithTrailingMem.at(-1)!.seq, in_space: true, waiting: oneWait };
     },
   });
   await waitsTab.run(`meh.hear({ tell: "viewMode", view: "summary" }); ${frame}`);
@@ -382,7 +443,7 @@ test("summary mode preserves transcript spacing across empty turns, cards, PR ch
     ticks: true,
     edit: (s) => {
       s.events = replyWithTrailingMem;
-      s.summary = { ...s.summary, seq: replyWithTrailingMem.at(-1)!.seq };
+      s.summary = { ...s.summary, seq: replyWithTrailingMem.at(-1)!.seq, in_space: true };
       s.permissions = onePerm;
     },
   });
@@ -395,7 +456,7 @@ test("summary mode preserves transcript spacing across empty turns, cards, PR ch
     ticks: true,
     edit: (s) => {
       s.events = replyWithTrailingMem;
-      s.summary = { ...s.summary, seq: replyWithTrailingMem.at(-1)!.seq };
+      s.summary = { ...s.summary, seq: replyWithTrailingMem.at(-1)!.seq, in_space: true };
       s.automationFindings = oneFinding;
     },
   });
@@ -415,7 +476,7 @@ test("summary mode preserves transcript spacing across empty turns, cards, PR ch
     { kind: "turn_finished", outcome: "finished", usage: { input: 0, output: 0, cache_read: 0, cache_write: 0 } },
   ]);
   const { tab: prTab } = await openInSummary(prOnlyTurn);
-  assert.equal(await gapBetween(prTab, '[data-key="u1"]', ".log .entry.made"), 24, ".you -> .made without prose keeps 24px gap");
+  assert.equal(await gapBetween(prTab, '[data-key="u1"]', ".log .fold"), 24, ".you -> the row of a turn without prose keeps 24px");
   assert.deepEqual(prTab.errors, []);
 
   const runningTurn = makeEvents(1, [
@@ -452,7 +513,7 @@ test("summary mode preserves transcript spacing across empty turns, cards, PR ch
     { kind: "turn_finished", outcome: "failed", error: "Connection refused", usage: { input: 0, output: 0, cache_read: 0, cache_write: 0 } },
   ]);
   const { tab: proactiveFailTab } = await openInSummary(proactiveFailed);
-  assert.equal(await gapBetween(proactiveFailTab, '[data-key="m1"]', ".log .entry.line"), 24, ".agent -> proactive failed line keeps 24px");
+  assert.equal(await gapBetween(proactiveFailTab, '[data-key="m1"]', ".log .fold"), 24, ".agent -> the row of a turn that failed keeps 24px");
   assert.deepEqual(proactiveFailTab.errors, []);
 });
 
@@ -606,16 +667,16 @@ test("collapsing a revealed settled summary fold anchors cleanly without jumping
   const { tab } = await openInSummary(events, { height: 340 });
   await tab.run(`meh.hear({ tell: "find", seq: ${start + 2}, words: ["Detailed"] }); ${frame}`);
   await tab.run(`
-    const fold = document.querySelector(".fold");
+    const fold = document.querySelector('[data-key="u-anchor"] ~ .fold');
     const box = document.querySelector(".scroll");
     box.scrollTop += fold.getBoundingClientRect().top - box.getBoundingClientRect().top - 60;
     ${atRest}
   `);
   const before = await tab.run<number>(`return document.querySelector('[data-key="u-anchor"]').getBoundingClientRect().top`);
-  await tab.run(`document.querySelector(".fold > button").click(); ${frame}`);
+  await tab.run(`document.querySelector('[data-key="u-anchor"] ~ .fold > button').click(); ${frame}`);
   const after = await tab.run<number>(`return document.querySelector('[data-key="u-anchor"]').getBoundingClientRect().top`);
   assert.ok(Math.abs(after - before) < 2, `collapsing settled summary fold jumped scroll: ${before} -> ${after}`);
-  assert.equal(await tab.run<number>(`return document.querySelectorAll(".log .fold").length`), 0);
+  assert.doesNotMatch(await tab.run<string>(`return document.querySelector(".log").innerText`), /Detailed step note/);
   assert.deepEqual(tab.errors, []);
 });
 

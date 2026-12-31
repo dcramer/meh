@@ -222,8 +222,8 @@ impl Shell {
         let is_archived = listed.is_some_and(|listed| listed.summary.archived.is_some());
         let can_archive = spaces::can_archive(index, its);
         let asks = questions::before_archiving(index, thread).is_some();
-        let space_transcript = self.hub.read(cx).prefs.space_transcript;
-        let (view_label, view_icon) = if space_transcript {
+        let shows_transcript = self.hub.read(cx).prefs.shows_transcript;
+        let (view_label, view_icon) = if shows_transcript {
             ("Show summary", "view-summary")
         } else {
             ("Show transcript", "view-transcript")
@@ -231,7 +231,7 @@ impl Shell {
         let view = Line {
             icon: Some(view_icon),
             ..Line::new(view_label, move |shell: &mut Self, _, cx| {
-                shell.set_space_transcript(!space_transcript, cx);
+                shell.set_shows_transcript(!shows_transcript, cx);
             })
             .by_key('v')
         };

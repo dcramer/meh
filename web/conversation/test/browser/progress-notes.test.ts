@@ -38,9 +38,9 @@ test("Transcript still shows every note once the turn ends", async () => {
   assert.deepEqual(tab.errors, []);
 });
 
-test("Summary leaves the notes out, and finding a step shows them with each run of steps in one line", async () => {
+test("Summary folds the notes, and finding a step shows them with each run of steps in one line", async () => {
   const { tab } = await open(done, "summary");
-  assert.deepEqual(await seen(tab), ["Fix the export", "Fixed."]);
+  assert.deepEqual(await seen(tab), ["Fix the export", "Worked for 8m 00s", "Fixed."]);
   await tab.run(`meh.hear({ tell: "find", seq: 6, words: ["lockPage"] }); ${atRest}`);
   const steps = ["Ran npm testIt failed.", "Read export.ts", "Searched for lockPage"];
   assert.deepEqual(await seen(tab), ["Fix the export", "Worked for 8m 00s", "I'll look at the export.", "3 steps, 1 failed", ...steps, "The lock is dropped too early.", "Edited export.ts", "Fixed."]);
@@ -48,6 +48,19 @@ test("Summary leaves the notes out, and finding a step shows them with each run 
   assert.deepEqual((await seen(tab)).slice(2, 5), ["I'll look at the export.", "3 steps, 1 failed", "The lock is dropped too early."]);
   assert.equal(await tab.run("return document.querySelectorAll('.group > .gallery').length"), 1, "a closed line still shows its pictures");
   await press(tab, ".fold > .act");
-  assert.deepEqual(await seen(tab), ["Fix the export", "Fixed."]);
+  assert.deepEqual(await seen(tab), ["Fix the export", "Worked for 8m 00s", "Fixed."]);
+  assert.deepEqual(tab.errors, []);
+});
+
+test("Summary keeps the notes in sight while the turn runs, and folds them once it ends", async () => {
+  const { tab, scene } = await open(work, "summary");
+  const notes = ["I'll look at the export.", "The lock is dropped too early."];
+  const prose = async () => (await seen(tab)).filter((line) => !/^Work(ing|ed) for/.test(line));
+  assert.deepEqual(await prose(), ["Fix the export", ...notes]);
+  const tell = teller(tab, scene);
+  await tell(said("fixed", "Fixed."));
+  assert.deepEqual(await prose(), ["Fix the export", ...notes, "Fixed."]);
+  await tell(finished);
+  assert.deepEqual(await prose(), ["Fix the export", "Fixed."]);
   assert.deepEqual(tab.errors, []);
 });
