@@ -18,6 +18,8 @@ pub mod skills;
 mod spec;
 #[cfg(feature = "test")]
 pub mod stub_shop;
+#[cfg(feature = "test")]
+pub mod test_clock;
 mod test_session;
 pub mod thinking_summary;
 pub mod timed_command;
@@ -99,6 +101,10 @@ pub fn home_folder() -> PathBuf {
 }
 
 pub fn now_ms() -> u64 {
+    #[cfg(feature = "test")]
+    if let Some(now_ms) = test_clock::now_ms() {
+        return now_ms;
+    }
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)

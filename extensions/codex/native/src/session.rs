@@ -97,16 +97,16 @@ struct Unread {
     turn: Option<String>,
 }
 
-struct Running {
-    thread: String,
-    process: Option<String>,
+pub struct Running {
+    pub thread: String,
+    pub process: Option<String>,
     subject: String,
-    command: String,
+    pub command: String,
     tail: String,
     deltas: u32,
     is_truncated: bool,
     last_output_ms: Option<u64>,
-    logs: CommandLogs,
+    pub logs: CommandLogs,
 }
 
 impl Running {
@@ -140,7 +140,7 @@ impl Running {
         }
     }
 
-    fn own_tail(&self) -> Tail {
+    pub fn own_tail(&self) -> Tail {
         let text = match self.is_truncated {
             true => skip_partial_line(&self.tail),
             false => &self.tail,
@@ -153,16 +153,16 @@ impl Running {
 }
 
 #[derive(Default)]
-struct State {
-    turn: Option<String>,
-    last_finished: Option<String>,
+pub struct State {
+    pub turn: Option<String>,
+    pub last_finished: Option<String>,
     unread: Option<Unread>,
     questions: Questions,
     interrupted: bool,
     interrupt_pending: bool,
-    commands: BTreeMap<String, Running>,
-    left: BTreeMap<String, BackgroundTask>,
-    helpers: BTreeMap<String, Option<String>>,
+    pub commands: BTreeMap<String, Running>,
+    pub left: BTreeMap<String, BackgroundTask>,
+    pub helpers: BTreeMap<String, Option<String>>,
 }
 
 impl State {
@@ -172,7 +172,7 @@ impl State {
         self.last_finished.is_some() && !is_at_work && !has_left_something
     }
 
-    fn saw(&mut self, main: &str, thread: &str, method: &str, params: &Value) {
+    pub fn saw(&mut self, main: &str, thread: &str, method: &str, params: &Value) {
         let item = &params["item"];
         let command = item["id"]
             .as_str()
@@ -207,7 +207,7 @@ impl State {
         }
     }
 
-    fn update_background<'a>(
+    pub fn update_background<'a>(
         &mut self,
         started: impl Fn(&str) -> Option<&'a Step>,
     ) -> Option<Output> {
@@ -254,7 +254,7 @@ impl State {
         all
     }
 
-    fn background_commands(&self) -> impl Iterator<Item = (&String, &Running)> {
+    pub fn background_commands(&self) -> impl Iterator<Item = (&String, &Running)> {
         let commands = self.commands.iter();
         commands.filter(|(id, _)| self.left.contains_key(*id))
     }
@@ -487,7 +487,7 @@ pub async fn initialize(peer: &Peer, api_key: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-struct Personal {
+pub struct Personal {
     servers: Vec<String>,
     skills: Vec<String>,
     hooks: Map<String, Value>,
@@ -614,6 +614,20 @@ async fn use_packs(peer: &Peer, packs: &[PathBuf]) {
     }
 }
 
+pub fn its_skills(peer: &Peer, folder: &Path, personal: &Arc<Personal>) -> ItsSkills {
+    let (peer, folder) = (peer.clone(), folder.to_owned());
+    let personal = personal.clone();
+    Box::pin(async move {
+        let all = skills(&peer, &folder, &personal).await;
+        all.map_err(|error| error.to_string())
+    })
+}
+
+pub async fn input(content: &[Block], skills: ItsSkills) -> Vec<Value> {
+    let content = as_it_reads_them(content, skills, |name| format!("${name}"));
+    read_input(&content.await)
+}
+
 async fn skills(peer: &Peer, folder: &Path, personal: &Personal) -> Result<Vec<Skill>> {
     let reply = peer
         .request("skills/list", json!({"cwds": [folder]}))
@@ -725,7 +739,7 @@ pub async fn ask_once(
         .as_str()
         .ok_or(SessionError::Unexpected("thread/start"))?;
     let effort = model.and_then(|model| model.efforts.first());
-    let content = input(&[Block::text(prompt)]);
+    let content = read_input(&[Block::text(prompt)]);
     peer.request(
         "turn/start",
         json!({"threadId": thread, "input": content, "effort": effort}),
@@ -752,68 +766,91 @@ pub async fn ask_once(
     Err(SessionError::NotRunning)
 }
 
+pub struct Opened {
+    pub peer: Peer,
+    pub incoming: mpsc::UnboundedReceiver<Incoming>,
+    pub thread: String,
+    pub personal: Arc<Personal>,
+}
+
+pub async fn open(
+    reader: impl AsyncRead + Unpin + Send + 'static,
+    writer: impl AsyncWrite + Unpin + Send + 'static,
+    options: &Options,
+) -> Result<Opened> {
+    let (peer, incoming) = rpc::connect(reader, writer, Some(param_allowlist::RULES));
+    initialize(&peer, options.api_key.as_deref()).await?;
+    let personal = Personal::look(&peer, &options.folder).await?;
+
+    use_packs(&peer, &options.skills).await;
+
+    let mut params = json!({
+        "cwd": options.folder,
+        "model": harness_models::chosen(&options.choice.model),
+        "approvalPolicy": "never",
+        "sandbox": "danger-full-access",
+        "config": personal.stays_out_of(options.config.clone()),
+    });
+    let method = match &options.resume {
+        Some(id) => {
+            params["threadId"] = json!(id);
+            "thread/resume"
+        }
+        None => "thread/start",
+    };
+    let patience = Instant::now() + LET_GO;
+    let reply = loop {
+        match peer.request(method, params.clone()).await {
+            Err(error)
+                if error.to_string().contains("active writer") && Instant::now() < patience =>
+            {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            Err(error) if (options.resume.as_ref()).is_some_and(|id| says_its_gone(&error, id)) => {
+                return Err(SessionError::Gone);
+            }
+            reply => break reply?,
+        }
+    };
+    let thread = reply["thread"]["id"]
+        .as_str()
+        .ok_or(SessionError::Unexpected(method))?;
+    Ok(Opened {
+        peer,
+        incoming,
+        thread: thread.to_owned(),
+        personal: Arc::new(personal),
+    })
+}
+
 impl Session {
     pub async fn start(
         reader: impl AsyncRead + Unpin + Send + 'static,
         writer: impl AsyncWrite + Unpin + Send + 'static,
         options: Options,
     ) -> Result<(Self, mpsc::UnboundedReceiver<Output>)> {
-        let (peer, incoming) = rpc::connect(reader, writer, Some(param_allowlist::RULES));
-        initialize(&peer, options.api_key.as_deref()).await?;
-        let personal = Personal::look(&peer, &options.folder).await?;
-
-        use_packs(&peer, &options.skills).await;
-
-        let mut params = json!({
-            "cwd": options.folder,
-            "model": harness_models::chosen(&options.choice.model),
-            "approvalPolicy": "never",
-            "sandbox": "danger-full-access",
-            "config": personal.stays_out_of(options.config),
-        });
-        let method = match &options.resume {
-            Some(id) => {
-                params["threadId"] = json!(id);
-                "thread/resume"
-            }
-            None => "thread/start",
-        };
-        let patience = Instant::now() + LET_GO;
-        let reply = loop {
-            match peer.request(method, params.clone()).await {
-                Err(error)
-                    if error.to_string().contains("active writer") && Instant::now() < patience =>
-                {
-                    tokio::time::sleep(Duration::from_millis(200)).await;
-                }
-                Err(error)
-                    if (options.resume.as_ref()).is_some_and(|id| says_its_gone(&error, id)) =>
-                {
-                    return Err(SessionError::Gone);
-                }
-                reply => break reply?,
-            }
-        };
-        let thread = reply["thread"]["id"]
-            .as_str()
-            .ok_or(SessionError::Unexpected(method))?;
-
-        let mut translator = Translator::new(thread, options.folder.clone());
+        let Opened {
+            peer,
+            incoming,
+            thread,
+            personal,
+        } = open(reader, writer, &options).await?;
+        let mut translator = Translator::new(&*thread, options.folder.clone());
         translator.on_plan = options.on_plan;
         let (outputs, receiver) = mpsc::unbounded_channel();
         let state = Arc::new(Mutex::new(State::default()));
         let pump = Pump {
             peer: peer.clone(),
             translator,
-            thread: thread.to_owned(),
+            thread: thread.clone(),
             state: state.clone(),
             outputs,
         };
         let session = Self {
             peer,
-            thread: thread.to_owned(),
+            thread,
             folder: options.folder,
-            personal: Arc::new(personal),
+            personal,
             state,
             outputs: pump.outputs.downgrade(),
         };
@@ -826,18 +863,11 @@ impl Session {
     }
 
     pub fn its_skills(&self) -> ItsSkills {
-        let (peer, folder) = (self.peer.clone(), self.folder.clone());
-        let personal = self.personal.clone();
-        Box::pin(async move {
-            let all = skills(&peer, &folder, &personal).await;
-            all.map_err(|error| error.to_string())
-        })
+        its_skills(&self.peer, &self.folder, &self.personal)
     }
 
     async fn input(&self, content: &[Block]) -> Vec<Value> {
-        let all = self.its_skills();
-        let content = as_it_reads_them(content, all, |name| format!("${name}"));
-        input(&content.await)
+        input(content, self.its_skills()).await
     }
 
     pub async fn send(
@@ -935,7 +965,7 @@ impl Session {
         self.respond(question, answer, false)
     }
 
-    fn dismiss(&self, question: QuestionId, note: &str) -> Result<()> {
+    pub fn dismiss(&self, question: QuestionId, note: &str) -> Result<()> {
         self.respond(question, note, true)
     }
 
@@ -947,7 +977,7 @@ impl Session {
             .respond(&self.peer, &outputs, question, text, dismissed)
     }
 
-    async fn stop_task(&self, id: &str) -> Result<()> {
+    pub async fn stop_task(&self, id: &str) -> Result<()> {
         let helper = self.state.lock().unwrap().helpers.get(id).cloned();
         if let Some(turn) = helper {
             let turn = turn.ok_or(SessionError::NotRunning)?;
@@ -1051,7 +1081,7 @@ impl LiveAgent for Codex {
     }
 }
 
-fn input(content: &[Block]) -> Vec<Value> {
+fn read_input(content: &[Block]) -> Vec<Value> {
     let text = |text: &str| json!({"type": "text", "text": text, "text_elements": []});
     content
         .iter()

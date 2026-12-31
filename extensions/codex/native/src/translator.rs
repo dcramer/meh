@@ -1,4 +1,4 @@
-mod timing;
+pub mod timing;
 
 use super::session;
 use meh_harness::{
@@ -19,7 +19,7 @@ use meh_thread::Question;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 use timing::TurnTiming;
 
@@ -30,20 +30,20 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     says_when_blocked: true,
 };
 
-fn server_name(call: &Value) -> &str {
+pub fn server_name(call: &Value) -> &str {
     let name = call["server"].as_str().unwrap_or_default();
     session::server_name(name)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Tokens {
-    input: u64,
-    cached: u64,
-    output: u64,
+pub struct Tokens {
+    pub input: u64,
+    pub cached: u64,
+    pub output: u64,
 }
 
 impl Tokens {
-    fn read(value: &Value) -> Self {
+    pub fn read(value: &Value) -> Self {
         let count = |key: &str| value[key].as_u64().unwrap_or(0);
         Self {
             input: count("inputTokens"),
@@ -52,7 +52,7 @@ impl Tokens {
         }
     }
 
-    fn and(self, more: Self) -> Self {
+    pub fn and(self, more: Self) -> Self {
         Self {
             input: self.input.saturating_add(more.input),
             cached: self.cached.saturating_add(more.cached),
@@ -60,7 +60,7 @@ impl Tokens {
         }
     }
 
-    fn since(self, start: Self) -> Self {
+    pub fn since(self, start: Self) -> Self {
         Self {
             input: self.input.saturating_sub(start.input),
             cached: self.cached.saturating_sub(start.cached),
@@ -100,7 +100,7 @@ pub struct Translator {
     pub on_plan: bool,
 }
 
-fn is_signed_out(info: &Value) -> bool {
+pub fn is_signed_out(info: &Value) -> bool {
     let status = info
         .as_object()
         .and_then(|info| info.values().next())
@@ -108,19 +108,35 @@ fn is_signed_out(info: &Value) -> bool {
     info == "unauthorized" || status.is_some_and(|status| status == 401)
 }
 
-fn blocked(error: &Value) -> Option<EventKind> {
+pub fn blocked(error: &Value) -> Option<Blocked> {
     let category = match error["codexErrorInfo"].as_str()? {
         "cyberPolicy" => "cyber",
         "misalignmentPolicyViolation" => "misalignment",
         _ => return None,
     };
-    Some(EventKind::blocked(Blocked {
+    Some(Blocked {
         category: Some(category.to_owned()),
         ..Blocked::default()
-    }))
+    })
 }
 
-fn rerouted(params: &Value) -> Blocked {
+pub fn retries(error: &Value) -> String {
+    let info = &error["codexErrorInfo"];
+    let connection = info.as_object().and_then(|info| info.values().next());
+    match (info.as_str(), connection) {
+        (Some("serverOverloaded"), _) => retrying("OpenAI", Some(503)),
+        (_, Some(connection)) => retrying("OpenAI", connection["httpStatusCode"].as_u64()),
+        _ => format!(
+            "{}. Trying again.",
+            error["message"]
+                .as_str()
+                .unwrap_or("Codex had a problem")
+                .trim_end_matches('.')
+        ),
+    }
+}
+
+pub fn rerouted(params: &Value) -> Blocked {
     let text = |key: &str| params[key].as_str().map(str::to_owned);
     Blocked {
         category: match params["reason"].as_str() {
@@ -132,7 +148,7 @@ fn rerouted(params: &Value) -> Blocked {
     }
 }
 
-const STARTED: &str = "subAgentActivity";
+pub const STARTED: &str = "subAgentActivity";
 const TRY_AGAIN_MS: u64 = 30 * 60 * 1000;
 
 impl Translator {
@@ -199,21 +215,7 @@ impl Translator {
                 self.responded(helper, Some(step), used, now_ms)
             }
             ("error", None) if params["willRetry"] == true => {
-                let (error, info) = (&params["error"], &params["error"]["codexErrorInfo"]);
-                let connection = info.as_object().and_then(|info| info.values().next());
-                let text = match (info.as_str(), connection) {
-                    (Some("serverOverloaded"), _) => retrying("OpenAI", Some(503)),
-                    (_, Some(connection)) => {
-                        retrying("OpenAI", connection["httpStatusCode"].as_u64())
-                    }
-                    _ => format!(
-                        "{}. Trying again.",
-                        error["message"]
-                            .as_str()
-                            .unwrap_or("Codex had a problem")
-                            .trim_end_matches('.')
-                    ),
-                };
+                let text = retries(&params["error"]);
                 vec![Output::Live(Live::Trouble { text })]
             }
             ("turn/plan/updated", None) => {
@@ -271,7 +273,8 @@ impl Translator {
                 self.timings.remove(helper);
                 let status = params["turn"]["status"].as_str();
                 let has_failed = matches!(status, Some("failed" | "interrupted"));
-                let blocked = blocked(&params["turn"]["error"]).map(Output::Event);
+                let blocked = blocked(&params["turn"]["error"]);
+                let blocked = blocked.map(|its| Output::Event(EventKind::blocked(its)));
                 let over = self.helper_is_over(helper, has_failed);
                 blocked.into_iter().chain(over).collect()
             }
@@ -409,7 +412,8 @@ impl Translator {
             }
         };
         let over = EventKind::turn_finished(end, usage);
-        let ends = blocked(error).into_iter().chain(paused).chain([over]);
+        let ends = blocked(error).map(EventKind::blocked);
+        let ends = ends.into_iter().chain(paused).chain([over]);
         let ends = ends.map(Output::Event);
         left.into_iter().chain(ends).collect()
     }
@@ -528,7 +532,7 @@ impl Translator {
                 return vec![Output::Event(EventKind::AgentMessage { id, content })];
             }
             Some("commandExecution") => {
-                let (kind, subject) = self.command(item);
+                let (kind, subject) = command(&self.folder, item);
                 let output = item["aggregatedOutput"].as_str().filter(|o| !o.is_empty());
                 (
                     kind,
@@ -631,38 +635,6 @@ impl Translator {
         vec![Output::Event(EventKind::Step(step))]
     }
 
-    fn command(&self, item: &Value) -> (StepKind, String) {
-        let actions = item["commandActions"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_default();
-        let all = |wanted: &[&str]| {
-            !actions.is_empty()
-                && actions
-                    .iter()
-                    .all(|a| a["type"].as_str().is_some_and(|t| wanted.contains(&t)))
-        };
-        let subjects = |key: &str| {
-            let parts = actions.iter().filter_map(|a| a[key].as_str());
-            parts
-                .map(|part| self.relative(part))
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-        let command = || unwrapped(item["command"].as_str().unwrap_or_default());
-        if all(&["read"]) {
-            (StepKind::Read, subjects("path"))
-        } else if all(&["search", "listFiles"]) {
-            let query = subjects("query");
-            (
-                StepKind::Search,
-                if query.is_empty() { command() } else { query },
-            )
-        } else {
-            (StepKind::Run, command())
-        }
-    }
-
     fn file(&self, change: &Value) -> Option<FileChange> {
         let diff = change["diff"].as_str().unwrap_or_default();
         let lines = diff.lines().count() as u32;
@@ -683,7 +655,39 @@ impl Translator {
     }
 }
 
-fn asked_without_waiting(item: &Value, now_ms: u64) -> Option<Question> {
+pub fn command(folder: &Path, item: &Value) -> (StepKind, String) {
+    let actions = item["commandActions"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let all = |wanted: &[&str]| {
+        !actions.is_empty()
+            && actions
+                .iter()
+                .all(|a| a["type"].as_str().is_some_and(|t| wanted.contains(&t)))
+    };
+    let subjects = |key: &str| {
+        let parts = actions.iter().filter_map(|a| a[key].as_str());
+        parts
+            .map(|part| within(folder, part))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let command = || unwrapped(item["command"].as_str().unwrap_or_default());
+    if all(&["read"]) {
+        (StepKind::Read, subjects("path"))
+    } else if all(&["search", "listFiles"]) {
+        let query = subjects("query");
+        (
+            StepKind::Search,
+            if query.is_empty() { command() } else { query },
+        )
+    } else {
+        (StepKind::Run, command())
+    }
+}
+
+pub fn asked_without_waiting(item: &Value, now_ms: u64) -> Option<Question> {
     if item["delivery"] != "async" {
         return None;
     }

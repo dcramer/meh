@@ -1,7 +1,7 @@
 mod param_allowlist;
 mod plan;
-mod session;
-mod translator;
+pub mod session;
+pub mod translator;
 
 use axum::http::Method;
 use meh_harness::{
@@ -31,7 +31,11 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use tokio::{sync::mpsc, time::timeout};
+use tokio::{
+    process::{ChildStdin, ChildStdout},
+    sync::mpsc,
+    time::timeout,
+};
 
 const FORGETS_WITHIN: Duration = Duration::from_secs(30);
 
@@ -528,6 +532,64 @@ impl Live {
     }
 }
 
+pub struct Started {
+    pub process: Process,
+    pub stdout: ChildStdout,
+    pub stdin: ChildStdin,
+    pub options: Options,
+}
+
+impl Live {
+    pub async fn start_process(
+        &self,
+        env: &LiveEnv,
+        spec: StartSession,
+        environment: Environment,
+    ) -> Result<Started, String> {
+        let meh = Meh {
+            program: &env.program,
+            environment,
+            servers: spec.servers,
+        };
+        let path = spec.path.as_deref();
+        let mut more = self.vouch(&spec.program, &spec.sign_in, &meh, path).await?;
+        more.extend(match spec.told.settings.is_empty() {
+            false => spec.told.settings,
+            true => {
+                let (program, socket) = (&env.program, &env.agent_socket);
+                service_settings(&spec.program, &spec.sign_in, program, socket, path, false).await?
+            }
+        });
+        if let (Some(_), Some(path)) = (&spec.commands, path) {
+            more.extend(session::keeps_the_path(path));
+        }
+        let mut process = session::spawn(
+            &spec.program.path,
+            &spec.sign_in,
+            &spec.folder,
+            Some(&meh),
+            &more,
+            path,
+        )
+        .map_err(|e| format!("couldn't start Codex: {e}"))?;
+        let (stdout, stdin) = pipes(&mut process)?;
+        Ok(Started {
+            process: Process::new(process),
+            stdout,
+            stdin,
+            options: Options {
+                folder: spec.folder,
+                resume: spec.resume,
+                choice: spec.choice,
+                config: meh.config(),
+                skills: spec.skills,
+                on_plan: spec.sign_in.plan.is_some(),
+                api_key: spec.sign_in.api_key,
+            },
+        })
+    }
+}
+
 impl LiveHarness for Live {
     fn start<'a>(
         &'a self,
@@ -536,44 +598,12 @@ impl LiveHarness for Live {
         environment: Environment,
     ) -> Reply<'a, LiveStart> {
         Box::pin(async move {
-            let meh = Meh {
-                program: &env.program,
-                environment,
-                servers: spec.servers,
-            };
-            let path = spec.path.as_deref();
-            let mut more = self.vouch(&spec.program, &spec.sign_in, &meh, path).await?;
-            more.extend(match spec.told.settings.is_empty() {
-                false => spec.told.settings,
-                true => {
-                    let (program, socket) = (&env.program, &env.agent_socket);
-                    service_settings(&spec.program, &spec.sign_in, program, socket, path, false)
-                        .await?
-                }
-            });
-            if let (Some(_), Some(path)) = (&spec.commands, path) {
-                more.extend(session::keeps_the_path(path));
-            }
-            let mut process = session::spawn(
-                &spec.program.path,
-                &spec.sign_in,
-                &spec.folder,
-                Some(&meh),
-                &more,
-                path,
-            )
-            .map_err(|e| format!("couldn't start Codex: {e}"))?;
-            let (stdout, stdin) = pipes(&mut process)?;
-            let process = Process::new(process);
-            let options = Options {
-                folder: spec.folder,
-                resume: spec.resume,
-                choice: spec.choice,
-                config: meh.config(),
-                skills: spec.skills,
-                on_plan: spec.sign_in.plan.is_some(),
-                api_key: spec.sign_in.api_key,
-            };
+            let Started {
+                process,
+                stdout,
+                stdin,
+                options,
+            } = self.start_process(env, spec, environment).await?;
             match Session::start(stdout, stdin, options).await {
                 Ok((session, outputs)) => Ok(LiveStart::Started {
                     agent: Box::new(Codex { session, process }),
