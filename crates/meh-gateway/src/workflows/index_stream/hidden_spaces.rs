@@ -37,9 +37,6 @@ impl HiddenSpaces {
                 .map(|(id, _)| *id),
         );
         index.state.spaces.clear();
-        if let Some(order) = &mut index.thread_order {
-            order.spaces.clear();
-        }
         let is_shown = |thread: &ThreadId| !self.threads.contains(thread);
         index.threads.retain(|thread, _| is_shown(thread));
         index.held_messages.retain(|thread, _| is_shown(thread));
@@ -79,10 +76,6 @@ impl HiddenSpaces {
             }
             News::State { state, .. } => {
                 state.spaces.clear();
-                false
-            }
-            News::ThreadOrder { order } => {
-                order.spaces.clear();
                 false
             }
             News::Space { summary, .. } => {
@@ -196,6 +189,7 @@ impl HiddenSpaces {
             | News::Flags { .. }
             | News::SlowMove { .. }
             | News::PanelsOpened { .. }
+            | News::SidebarOrder { .. }
             | News::PagesUnread { .. }
             | News::Moved { .. } => false,
         };

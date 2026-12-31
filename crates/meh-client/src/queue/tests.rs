@@ -1,7 +1,7 @@
 use super::*;
 use meh_link::api::{
-    settings,
-    thread_order::ReorderThread,
+    SidebarItem, settings,
+    sidebar_order::MoveSidebarItem,
     threads::{ArchiveThread, ChooseModel, PinThread, ReadThread, RenameThread, StopThread},
     views::NoteOpened,
 };
@@ -200,12 +200,9 @@ fn panels_opened_offline_are_told_in_order_later_also_after_a_quit() {
 fn a_move_waits_for_earlier_ones_and_for_what_changes_either_thread() {
     let home = meh_testing::TestDir::new();
     let moves = |moved: u64, before: Option<u64>| {
-        let (thread, before, pin) = (thread(moved), before.map(thread), moved == 2);
-        Change::ReorderThread(ReorderThread {
-            thread,
-            before,
-            pin,
-        })
+        let item = |number| SidebarItem::Thread(thread(number));
+        let (item, before) = (item(moved), before.map(item));
+        Change::MoveSidebarItem(MoveSidebarItem { item, before })
     };
     let mut queue = Queue::open(file(&home));
     let all = [

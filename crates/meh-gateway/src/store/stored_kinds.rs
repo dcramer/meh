@@ -67,7 +67,7 @@ const fn kind_of(value: ValueKind) -> Kind {
     use ValueKind::*;
     match value {
         ConnectorKey | ConnectorNetwork | PanelsOpened | ProjectIcon | ReadUpto | ReceiptKey
-        | Rings | SpaceIcon => Shared,
+        | Rings | SidebarOrder | SpaceIcon => Shared,
         BroughtBy | MadeOn | Placed | Replaced => Placement,
         LeftoverAgents | PushRegistration | SkillsBrought => Report,
         Changed | Handed | HeldAnswer | PendingProjectIcon | Receipt | SignedOut

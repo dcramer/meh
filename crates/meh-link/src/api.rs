@@ -33,13 +33,13 @@ mod reported_threads;
 pub mod scope;
 pub mod screen;
 pub mod settings;
+pub mod sidebar_order;
 pub mod sign_ins;
 pub mod skill_sources;
 pub mod skills;
 pub mod spaces;
 pub mod terminals;
 pub mod thread_activity;
-pub mod thread_order;
 pub mod thread_rpc;
 pub mod threads;
 pub mod todos;
@@ -70,9 +70,9 @@ pub use screen::{
     AgentIsAt, Area, Button, Choice, Drew, Frame, Held, ICON_OF_SCREENS, InTurn, Input,
     MouseButton, MouseIs, OnScreen, Open, Picture, Pointed, Said, ScreenRef, Shows, Takes,
 };
+pub use sidebar_order::{SidebarItem, SidebarOrder, SidebarSection};
 pub use skill_sources::OffSkill;
 pub use spaces::{SpaceSummary, Spaces, SpacesThere};
-pub use thread_order::{OrderedSection, ThreadOrder};
 pub use thread_rpc::{ThreadCommand, ThreadRequest};
 pub use threads::{
     AlsoPushed, HeardPr, HeldAnswer, HeldMessage, Left, Line, MOST_ALSO_PUSHED, NotSent, Pushed,
@@ -222,7 +222,7 @@ pub struct Index {
         deserialize_with = "meh_proto::compat_serde::if_known",
         skip_serializing_if = "Option::is_none"
     )]
-    pub thread_order: Option<ThreadOrder>,
+    pub sidebar_order: Option<SidebarOrder>,
     #[serde(
         default,
         deserialize_with = "known",
@@ -851,7 +851,7 @@ impl Index {
             News::LastHere { last_here } => self.last_here = last_here,
             News::SlowMove { slow_move } => self.slow_move = slow_move,
             News::PanelsOpened { newest_first } => self.panels_opened = Some(newest_first),
-            News::ThreadOrder { order } => self.thread_order = Some(order),
+            News::SidebarOrder { order } => self.sidebar_order = Some(order),
             News::PagesUnread { unread } => self.pages_unread = unread,
             News::NotOnTheList { .. }
             | News::Alert { .. }
@@ -1088,8 +1088,8 @@ pub enum News {
     PanelsOpened {
         newest_first: Vec<String>,
     },
-    ThreadOrder {
-        order: ThreadOrder,
+    SidebarOrder {
+        order: SidebarOrder,
     },
     PagesUnread {
         #[serde(

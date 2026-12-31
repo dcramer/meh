@@ -9,7 +9,8 @@ use crate::{
     },
     now_ms,
     shared::{
-        account, flags, permissions::forget_files_without_request, sign_ins, space_clients, streams,
+        account, flags, permissions::forget_files_without_request, sidebar_order, sign_ins,
+        space_clients, streams,
     },
 };
 use meh_daemon_common::{agent_releases::ReleaseSources, internet::Internet};
@@ -79,7 +80,8 @@ pub fn settle(core: &mut Core) {
         }
         forget_files_without_request(step.tx())?;
         notifications::settle_subthreads(step)?;
-        exports::forget(step)
+        exports::forget(step)?;
+        sidebar_order::rebuild(step)
     });
     if let Err(error) = settled {
         meh_telemetry::report!(

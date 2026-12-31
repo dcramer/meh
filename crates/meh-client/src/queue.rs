@@ -34,14 +34,14 @@ pub enum Lane {
     Settings,
     Notifications,
     Panels,
-    ThreadOrder,
+    SidebarOrder,
 }
 
 impl Lane {
     fn thread(self) -> Option<ThreadId> {
         match self {
             Self::Thread(thread) => Some(thread),
-            Self::Settings | Self::Notifications | Self::Panels | Self::ThreadOrder => None,
+            Self::Settings | Self::Notifications | Self::Panels | Self::SidebarOrder => None,
         }
     }
 }
@@ -305,7 +305,7 @@ pub fn send(change: Change, link: &Link) -> Asked<()> {
         Change::ClearNotifications(asked) => link.set(asked),
         Change::PutOff(asked) => link.set(asked),
         Change::NoteOpened(asked) => link.set(asked),
-        Change::ReorderThread(asked) => link.set(asked),
+        Change::MoveSidebarItem(asked) => link.set(asked),
         Change::DeclinePermission { asked, .. } => link.set(asked),
     }
 }

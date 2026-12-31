@@ -31,14 +31,14 @@ use crate::{
 use fetched_threads::Beside;
 use meh_link::{
     api::{
-        ErrorCode, News, OrderedSection, Scope, StartThread,
+        ErrorCode, News, Scope, SidebarItem, StartThread,
         exports::SetExport,
         notifications::{ClearNotifications, ReadNotifications, SeeNotifications},
         panel_unseen::MarkPanelSeen,
         permissions::DeclinePermission,
         read_with,
-        thread_order::ReorderThread,
-        threads::{AnswerQuestion, GetThread, PinThread, ReadThread, ThreadsFound},
+        sidebar_order::MoveSidebarItem,
+        threads::{AnswerQuestion, GetThread, ReadThread, ThreadsFound},
         todos,
         todos::PutOff,
         views::{BeingTried, NoteOpened},
@@ -452,11 +452,11 @@ impl ClientState {
         let is_told = match &change {
             Change::Settings(_) => by == By::Someone || !is_an_older_gateways(error),
             Change::Thread(ToThread::BeginEdit(_)) => ended != Ended::Taken,
-            Change::ReorderThread(_) => true,
+            Change::MoveSidebarItem(_) => true,
             _ => was_there || shown.is_none(),
         };
         let can_work_again = match &change {
-            Change::ReorderThread(asked) => self.can_move_again(asked, error),
+            Change::MoveSidebarItem(asked) => self.can_move_again(asked, error),
             _ => true,
         };
         let problem = is_told.then(|| {
@@ -630,53 +630,31 @@ impl ClientState {
         }
     }
 
-    pub fn can_reorder_threads(&self) -> bool {
-        self.can_operate() && self.index.thread_order.is_some()
-    }
-
     pub fn move_by_one(
         &self,
         showing: &Showing,
-        thread: ThreadId,
+        item: SidebarItem,
         direction: Direction,
-    ) -> Option<ReorderThread> {
+    ) -> Option<MoveSidebarItem> {
         if !self.can_operate() {
             return None;
         }
-        sidebar::move_by_one(&self.index, showing, thread, direction)
+        sidebar::move_by_one(&self.index, showing, item, direction)
     }
 
-    pub fn reorder_thread(&mut self, thread: ThreadId, before: Option<ThreadId>) {
-        let listed = self.index.threads.get(&thread);
-        let pin = listed.is_some_and(|listed| OrderedSection::of(listed).is_none());
-        self.send_reorder(ReorderThread {
-            thread,
-            before,
-            pin,
-        });
-    }
-
-    fn pin(&mut self, thread: ThreadId, pinned: bool) {
-        self.tell(PinThread { thread, pinned });
-    }
-
-    fn can_move_again(&self, asked: &ReorderThread, error: &ClientError) -> bool {
-        let is_certain = matches!(error, ClientError::Refused { code, .. } if code.is_certain());
-        !is_certain && asked.order_after(&self.index).is_ok()
-    }
-
-    fn send_reorder(&mut self, asked: ReorderThread) {
-        let is_new_pin = asked.is_pinned_by(&self.index);
-        let Some(order) = &self.index.thread_order else {
-            if is_new_pin {
-                self.pin(asked.thread, true);
-            }
+    pub fn move_in_sidebar(&mut self, asked: MoveSidebarItem) {
+        let Some(order) = &self.index.sidebar_order else {
             return;
         };
         let is_there_already = asked.order_after(&self.index).as_ref() == Ok(order);
-        if self.link.is_some() && (is_new_pin || !is_there_already) {
-            self.waits(Change::ReorderThread(asked), By::Someone, None);
+        if self.link.is_some() && !is_there_already {
+            self.waits(Change::MoveSidebarItem(asked), By::Someone, None);
         }
+    }
+
+    fn can_move_again(&self, asked: &MoveSidebarItem, error: &ClientError) -> bool {
+        let is_certain = matches!(error, ClientError::Refused { code, .. } if code.is_certain());
+        !is_certain && asked.order_after(&self.index).is_ok()
     }
 
     pub fn put_off(&mut self, what: todos::What) {
@@ -734,7 +712,7 @@ impl ClientState {
             Change::Thread(told) => self.tell(told),
             Change::ClearNotifications(its) => self.clear_notifications(its.ids),
             Change::NoteOpened(its) => self.note_opened(&its.panel),
-            Change::ReorderThread(asked) => self.send_reorder(asked),
+            Change::MoveSidebarItem(asked) => self.move_in_sidebar(asked),
             Change::DeclinePermission { asked, .. } => {
                 self.decline_permission(asked.permission);
             }
@@ -1822,7 +1800,11 @@ pub(crate) mod tests {
     };
     use base64::{Engine as _, prelude::BASE64_STANDARD};
     use meh_link::{
-        api::{HeldAnswer, ScreenRef, There, ThreadOrder, devices::GetLoad, threads::DeleteThread},
+        api::{
+            HeldAnswer, ScreenRef, SidebarOrder, There,
+            devices::GetLoad,
+            threads::{DeleteThread, PinThread},
+        },
         client::Paired,
         keys::DeviceKey,
         shared::Device,
@@ -1940,45 +1922,41 @@ pub(crate) mod tests {
         Err(ClientError::Refused { code, message })
     }
 
+    fn moves(item: ThreadId, before: ThreadId) -> MoveSidebarItem {
+        let (item, before) = (SidebarItem::Thread(item), Some(SidebarItem::Thread(before)));
+        MoveSidebarItem { item, before }
+    }
+
     #[tokio::test]
-    async fn an_older_gateway_only_pins_what_is_dropped_on_pinned() {
+    async fn an_older_gateway_is_asked_for_no_moves_and_a_refused_one_goes_back() {
         let mut bench = Bench::new();
         let [one, two] = ["One", "Two"].map(|title| bench.thread(title, |s| s.pinned = true));
-        let recent = bench.thread("Recent", |_| {});
-        let (_, space) = bench.space("Launch");
         let (mut board, _happened) = board(bench);
-        assert!(!board.can_reorder_threads());
-        board.reorder_thread(one, Some(two));
-        board.reorder_thread(space, None);
+        board.move_in_sidebar(moves(one, two));
         assert_eq!(board.queue.threads().count(), 0);
-        board.reorder_thread(recent, Some(one));
-        assert_eq!(board.queue.threads().collect::<Vec<_>>(), [recent]);
-        assert!(board.index.threads[&recent].summary.pinned);
-        assert_eq!(board.change_went(1, Ok(())), []);
 
-        let order = ThreadOrder::default();
-        board.hears(News::ThreadOrder { order });
-        assert!(board.can_reorder_threads());
-        board.reorder_thread(two, Some(one));
+        let order = SidebarOrder::default();
+        board.hears(News::SidebarOrder { order });
+        board.move_in_sidebar(moves(two, one));
         assert_eq!(board.queue.threads().count(), 0, "it's there already");
-        board.reorder_thread(one, Some(two));
-        assert_eq!(board.index.thread_order.as_ref().unwrap().pinned.len(), 3);
-        let notices = board.change_went(2, refused());
+        board.move_in_sidebar(moves(one, two));
+        assert_ne!(board.index.sidebar_order, Some(SidebarOrder::default()));
+        let notices = board.change_went(1, refused());
         let [Notice::Problem(problem)] = &notices[..] else {
             panic!("{notices:?}");
         };
         assert_eq!(problem.what, "Couldn't move “One”");
         assert_eq!(problem.again, None, "it'd be refused again");
-        assert_eq!(board.index.thread_order, Some(ThreadOrder::default()));
+        assert_eq!(board.index.sidebar_order, Some(SidebarOrder::default()));
     }
 
     #[tokio::test]
     async fn an_app_that_may_only_read_moves_nothing() {
         let mut bench = Bench::new();
         let [_, one] = ["Two", "One"].map(|title| bench.thread(title, |s| s.pinned = true));
-        let (_, space) = bench.space("Launch");
+        let (space, _) = bench.space("Launch");
         bench.space("Beside it");
-        bench.index.thread_order = Some(ThreadOrder::default());
+        bench.index.sidebar_order = Some(SidebarOrder::default());
         let (mut board, _happened) = board(bench);
         let own = board.this_app().unwrap();
         let key = DeviceKey::generate().public();
@@ -1990,8 +1968,8 @@ pub(crate) mod tests {
             board
                 .index
                 .beneath(|index| index.state.devices.insert(own, its));
-            [one, space].map(|thread| {
-                let down = board.move_by_one(&showing, thread, Direction::Down);
+            [SidebarItem::Thread(one), SidebarItem::Space(space)].map(|item| {
+                let down = board.move_by_one(&showing, item, Direction::Down);
                 down.is_some()
             })
         };
@@ -2004,8 +1982,8 @@ pub(crate) mod tests {
         let mut bench = Bench::new();
         let [one, two] = ["One", "Two"].map(|title| bench.thread(title, |s| s.pinned = true));
         let (mut board, _happened) = board(bench);
-        let order = ThreadOrder::default();
-        board.hears(News::ThreadOrder { order });
+        let order = SidebarOrder::default();
+        board.hears(News::SidebarOrder { order });
         let failed = || {
             let (code, message) = (ErrorCode::Failed, "it couldn't be saved".into());
             Err(ClientError::Refused { code, message })
@@ -2014,12 +1992,8 @@ pub(crate) mod tests {
             [Notice::Problem(problem)] => problem.again.clone(),
             notices => panic!("{notices:?}"),
         };
-        let asked = Change::ReorderThread(ReorderThread {
-            thread: one,
-            before: Some(two),
-            pin: false,
-        });
-        board.reorder_thread(one, Some(two));
+        let asked = Change::MoveSidebarItem(moves(one, two));
+        board.move_in_sidebar(moves(one, two));
         assert_eq!(again(board.change_went(1, failed())), Some(asked.clone()));
         board.try_again(asked.clone());
         assert_eq!(again(board.change_went(2, refused())), None);
@@ -2042,9 +2016,9 @@ pub(crate) mod tests {
         let mut bench = Bench::new();
         let [one, two] = ["One", "Two"].map(|title| bench.thread(title, |s| s.pinned = true));
         let (mut board, _happened) = board(bench);
-        let order = ThreadOrder::default();
-        board.hears(News::ThreadOrder { order });
-        board.reorder_thread(one, Some(two));
+        let order = SidebarOrder::default();
+        board.hears(News::SidebarOrder { order });
+        board.move_in_sidebar(moves(one, two));
         let is_pinned = |board: &ClientState| board.index.threads[&one].summary.pinned;
         let mut listed = Box::new(board.index.threads[&one].clone());
         listed.summary.pinned = false;
@@ -2053,17 +2027,9 @@ pub(crate) mod tests {
         assert!(!is_pinned(&board));
         let notices = board.change_went(1, refused());
         assert!(matches!(notices[..], [Notice::Problem(_)]), "{notices:?}");
-        let (thread, before, pin) = (one, Some(two), false);
-        board.try_again(Change::ReorderThread(ReorderThread {
-            thread,
-            before,
-            pin,
-        }));
+        board.try_again(Change::MoveSidebarItem(moves(one, two)));
         assert!(!is_pinned(&board), "it's the same move again");
         assert_eq!(board.change_went(2, Ok(())), []);
-
-        board.reorder_thread(one, Some(two));
-        assert!(is_pinned(&board), "someone dropped it on Pinned");
     }
 
     fn its_back(board: &mut ClientState) {

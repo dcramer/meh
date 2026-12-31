@@ -110,12 +110,12 @@ pub fn fill(path: &Path, those: &[Those]) {
         let to = json!({"to": "profile", "profile": its.profile, "on": its.device});
         json!([to, {"since_ms": 1, "rang": true, "put_off_ms": null}])
     });
-    let pinned = those.iter().map(|its| json!(its.thread));
+    let pinned = those.iter().map(|its| json!({"thread": its.thread}));
     let last_here = json!({"thread": those[0].thread, "device": those[0].device, "at_ms": 1});
     for (kind, id, value) in [
         (ValueKind::LastHere, "last", last_here),
         (ValueKind::PanelsOpened, "panels", json!(["terminal"])),
-        (ValueKind::ThreadOrder, "pinned", pinned.collect()),
+        (ValueKind::SidebarOrder, "pinned", pinned.collect()),
         (ValueKind::Notifications, "seen", json!(1)),
         (ValueKind::Notifications, "cleared", json!(1)),
         (ValueKind::Todos, "all", wanted.collect()),

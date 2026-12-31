@@ -564,7 +564,7 @@ impl News {
             | Self::LastHere { .. }
             | Self::SlowMove { .. }
             | Self::PanelsOpened { .. }
-            | Self::ThreadOrder { .. }
+            | Self::SidebarOrder { .. }
             | Self::PagesUnread { .. }
             | Self::ProviderSignIn { .. }
             | Self::OAuthExpired { .. }
@@ -627,7 +627,7 @@ impl News {
             | Self::LastHere { .. }
             | Self::SlowMove { .. }
             | Self::PanelsOpened { .. }
-            | Self::ThreadOrder { .. }
+            | Self::SidebarOrder { .. }
             | Self::PagesUnread { .. }
             | Self::ProviderSignIn { .. }
             | Self::OAuthExpired { .. }

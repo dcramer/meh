@@ -8,7 +8,7 @@ use meh_client::{
 };
 use meh_link::{
     api::{
-        Hidden, Listed,
+        Hidden, Listed, SidebarSection,
         agents::Presence,
         devices::GetLoad,
         notifications::ListNotifications,
@@ -80,44 +80,51 @@ async fn every_scenario_builds_and_streams_its_initial_state() {
     }
 }
 
+fn unpinned_in(index: &Index) -> [ThreadId; 2] {
+    let threads = index.threads.iter();
+    let free = threads.filter(|(_, listed)| {
+        !listed.summary.pinned && listed.target.space().is_none() && listed.automation.is_none()
+    });
+    let free: Vec<_> = free.map(|(id, _)| *id).take(2).collect();
+    free.try_into().expect("typical has two that aren't pinned")
+}
+
+fn pinned_in(index: &Index) -> Vec<SidebarItem> {
+    index.sidebar_items_in(SidebarSection::Pinned)
+}
+
 #[tokio::test]
-async fn threads_dropped_on_pinned_get_their_places_and_lose_them_once_unpinned() {
+async fn a_moved_thread_has_its_place_at_the_gateway_and_loses_it_once_unpinned() {
     let mock = Mock::new(Scenario::Typical, Pacing::Instant);
     let link = mock.link(Handle::current());
-    let mut following = link.follow();
     let (mut board, mut happened) = ClientState::new(Stores::memory());
     board.connects(link.clone());
-    let Told::News(initial) = soon(following.news.recv()).await.unwrap() else {
-        panic!("expected online news");
+    let index = Box::new(link.index().await.unwrap());
+    let threads = unpinned_in(&index);
+    for thread in threads {
+        mock.append_event(thread, EventKind::Pinned { pinned: true });
+    }
+    let index = Box::new(link.index().await.unwrap());
+    board.hears(News::All { index });
+    let [.., above, last] = pinned_in(&board.index)[..] else {
+        panic!("two are pinned");
     };
-    board.hears(initial);
-    assert!(board.can_reorder_threads());
-    let threads = board.index.threads.iter();
-    let free = threads.filter(|(_, listed)| OrderedSection::of(listed).is_none());
-    let [one, two] = free.map(|(id, _)| *id).take(2).collect::<Vec<_>>()[..] else {
-        panic!("typical has two threads that aren't pinned");
-    };
-    board.reorder_thread(one, None);
-    board.reorder_thread(two, Some(one));
-    let shown = board.index.threads_in(OrderedSection::Pinned);
-    assert!(shown.ends_with(&[two, one]));
+    let before = Some(above);
+    board.move_in_sidebar(MoveSidebarItem { item: last, before });
+    let shown = pinned_in(&board.index);
+    assert!(shown.ends_with(&[last, above]));
     let mut there = async || {
         board.happened(happened.recv().await.unwrap());
-        let index = mock.lock().index.clone();
-        let is_pinned = [one, two].map(|id| index.threads[&id].summary.pinned);
-        (index.thread_order.unwrap().pinned, is_pinned)
+        mock.lock().index.sidebar_order.clone().unwrap()
     };
-    let is_moved = |its: &(Vec<ThreadId>, _)| *its == (shown.clone(), [true, true]);
-    meh_testing::until(&mut there, is_moved).await;
-
-    let (thread, pinned) = (one, false);
-    board.tell(PinThread { thread, pinned });
-    let mut there = async || {
-        board.happened(happened.recv().await.unwrap());
-        mock.lock().index.thread_order.clone().unwrap().pinned
+    let placed = |order: &SidebarOrder| order.0[&SidebarSection::Pinned].clone();
+    meh_testing::until(&mut there, |order| placed(order) == shown).await;
+    let SidebarItem::Thread(thread) = above else {
+        panic!("it's a thread");
     };
-    let is_out = |order: &Vec<_>| order.last() == Some(&two) && !order.contains(&one);
-    meh_testing::until(&mut there, is_out).await;
+    mock.append_event(thread, EventKind::Pinned { pinned: false });
+    let order = mock.lock().index.sidebar_order.clone().unwrap();
+    assert_eq!(placed(&order), shown[..shown.len() - 1]);
 }
 
 #[tokio::test]
@@ -126,14 +133,8 @@ async fn a_move_made_offline_doesnt_pin_what_another_app_unpinned_meanwhile() {
     let link = mock.link(Handle::current());
     let (mut board, mut happened) = ClientState::new(Stores::memory());
     board.connects(link.clone());
-    let index = Box::new(link.index().await.unwrap());
-    board.hears(News::All { index });
-    let threads = board.index.threads.iter();
-    let free = threads.filter(|(_, listed)| OrderedSection::of(listed).is_none());
-    let [one, two] = free.map(|(id, _)| *id).take(2).collect::<Vec<_>>()[..] else {
-        panic!("typical has two threads that aren't pinned");
-    };
-    for thread in [one, two] {
+    let threads = unpinned_in(&link.index().await.unwrap());
+    for thread in threads {
         mock.append_event(thread, EventKind::Pinned { pinned: true });
     }
     let index = Box::new(link.index().await.unwrap());
@@ -141,14 +142,21 @@ async fn a_move_made_offline_doesnt_pin_what_another_app_unpinned_meanwhile() {
 
     mock.go_offline("disconnected");
     board.is_cut_off();
-    board.reorder_thread(one, Some(two));
-    let pinned = |index: &Index| index.threads_in(OrderedSection::Pinned);
-    assert!(pinned(&board.index).ends_with(&[one, two]));
-    mock.append_event(one, EventKind::Pinned { pinned: false });
+    let [one, two] = threads.map(SidebarItem::Thread);
+    let (item, before) = match pinned_in(&board.index).ends_with(&[one, two]) {
+        true => (two, Some(one)),
+        false => (one, Some(two)),
+    };
+    board.move_in_sidebar(MoveSidebarItem { item, before });
+    assert!(pinned_in(&board.index).ends_with(&[item, before.unwrap()]));
+    let SidebarItem::Thread(moved) = item else {
+        panic!("it's a thread");
+    };
+    mock.append_event(moved, EventKind::Pinned { pinned: false });
     mock.go_online();
     let index = Box::new(link.index().await.unwrap());
-    let there = pinned(&index);
-    assert!(!there.contains(&one));
+    let there = pinned_in(&index);
+    assert!(!there.contains(&item));
     board.hears(News::All { index });
     let problem = loop {
         let notices = board.happened(soon(happened.recv()).await.unwrap());
@@ -160,9 +168,10 @@ async fn a_move_made_offline_doesnt_pin_what_another_app_unpinned_meanwhile() {
             break problem;
         }
     };
-    assert!(problem.why.contains("isn't pinned anymore"), "{problem:?}");
-    assert_eq!(pinned(&mock.lock().index), there);
-    assert_eq!(pinned(&board.index), there);
+    let why = "isn't in that section anymore";
+    assert!(problem.why.contains(why), "{problem:?}");
+    assert_eq!(pinned_in(&mock.lock().index), there);
+    assert_eq!(pinned_in(&board.index), there);
 }
 
 #[tokio::test]
@@ -172,20 +181,24 @@ async fn a_space_that_hasnt_begun_is_moved_before_and_after_others() {
     let (mut board, mut happened) = ClientState::new(Stores::memory());
     board.connects(link.clone());
     let index = Box::new(link.index().await.unwrap());
-    let spaces = |index: &Index| index.threads_in(OrderedSection::Spaces);
+    let spaces = |index: &Index| index.sidebar_items_in(SidebarSection::Spaces);
     let first = spaces(&index)[0];
-    let new = index.spaces.values().find(|its| !its.has_begun).unwrap();
-    let new = new.thread_id;
-    assert!(!index.threads.contains_key(&new));
+    let (new, its) = index.spaces.iter().find(|(_, its)| !its.has_begun).unwrap();
+    assert!(!index.threads.contains_key(&its.thread_id));
+    let new = SidebarItem::Space(*new);
     board.hears(News::All { index });
-    for (thread, before) in [(new, first), (first, new)] {
-        board.reorder_thread(thread, Some(before));
+    for (item, before) in [(new, first), (first, new)] {
+        let asked = MoveSidebarItem {
+            item,
+            before: Some(before),
+        };
+        board.move_in_sidebar(asked);
         let shown = spaces(&board.index);
-        assert_eq!(shown[..2], [thread, before]);
+        assert_eq!(shown[..2], [item, before]);
         let there = async || {
             let notices = board.happened(happened.recv().await.unwrap());
             let is_refused = notices.iter().any(|it| matches!(it, Notice::Problem(_)));
-            assert!(!is_refused, "{thread}");
+            assert!(!is_refused, "{item:?}");
             spaces(&mock.lock().index)
         };
         meh_testing::until(there, |there| *there == shown).await;

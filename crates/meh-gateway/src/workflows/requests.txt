@@ -165,6 +165,7 @@ GET    /v2/pulls/{owner}/{repository}/{number} admin    GetPullRequest
 GET    /v2/search                       read     SearchThreads
 GET    /v2/search/titles                read     SearchTitles
 POST   /v2/settings                     admin    ChangeSettings
+POST   /v2/sidebar/move                 operate  MoveSidebarItem
 POST   /v2/sign-ins/put-off             operate  PutOff
 PUT    /v2/skills                       manage   SetSkills
 POST   /v2/skills/check                 admin    CheckSkills
@@ -223,7 +224,6 @@ PUT    /v2/threads/{thread}/pinned      operate  PinThread
 DELETE /v2/threads/{thread}/questions/{question} operate  DismissQuestion
 POST   /v2/threads/{thread}/questions/{question}/answer operate  AnswerQuestion 1 MB
 POST   /v2/threads/{thread}/read        operate  ReadThread
-POST   /v2/threads/{thread}/reorder     operate  ReorderThread
 POST   /v2/threads/{thread}/resource    operate  OpenResource
 POST   /v2/threads/{thread}/restore     operate  RestoreThread
 GET    /v2/threads/{thread}/screens     read     ListScreens

@@ -9,8 +9,8 @@ use meh_client::{
 };
 use meh_link::{
     api::{
-        ConnectorSignIn, DerivedStates, GitHub, Index, Listed, Notification, OnScreen, ThreadOrder,
-        WorkerInfo,
+        ConnectorSignIn, DerivedStates, GitHub, Index, Listed, Notification, OnScreen,
+        SidebarOrder, WorkerInfo,
         activity::{Activity, Amounts, Details, GetActivity, Part, PartCounts},
         agents::{AgentFailure, AgentVersion, AgentsThere, ModelsOf, Offered},
         flags::{Evidence, Flag, FlagEntry, Icon},
@@ -211,7 +211,7 @@ fn as_a_gateway(mut index: Index, now: u64) -> Index {
     Index {
         states,
         knows_extensions: meh_proto::extension::API,
-        thread_order: Some(ThreadOrder::default()),
+        sidebar_order: Some(SidebarOrder::default()),
         ..index
     }
 }

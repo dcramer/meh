@@ -1,7 +1,7 @@
 use super::{
     artifacts as its_artifacts, automations, devices as its_devices, icons, index_stream,
-    notifications as its_notifications, permissions, project_discovery, setting_up, signing_in,
-    spaces, threads as its_threads, update_checks, views,
+    notifications as its_notifications, permissions, project_discovery, setting_up, sidebar,
+    signing_in, spaces, threads as its_threads, update_checks, views,
 };
 use crate::{
     components::{
@@ -34,6 +34,7 @@ pub fn routes() -> Routes {
         .and(programs::routes())
         .and(projects::routes())
         .and(setting_up::routes())
+        .and(sidebar::routes())
         .and(signing_in::routes())
         .and(settings::routes())
         .and(skills::routes())

@@ -21,9 +21,12 @@ use meh_client::{
     sidebar::{self, Direction, Group, Marks, Page, Row, Section},
     skills, spaces,
 };
-use meh_link::api::threads::{
-    ArchiveThread, DeleteThread, DeleteThreadWithArtifacts, DetachThread, PinThread, RenameThread,
-    RestoreThread,
+use meh_link::api::{
+    SidebarItem,
+    threads::{
+        ArchiveThread, DeleteThread, DeleteThreadWithArtifacts, DetachThread, PinThread,
+        RenameThread, RestoreThread,
+    },
 };
 use meh_proto::{id::ThreadId, thread::State};
 
@@ -801,7 +804,7 @@ impl Shell {
             says => format!(", {says}"),
         };
         let is_for_you = row.state.is_for_you();
-        let id = row_id(thread);
+        let (id, item) = (row_id(thread), row.item);
         let own = id.clone();
         let is_live = !self.is_disconnected(cx);
         let has_menu = self.has_menu_of(thread);
@@ -997,7 +1000,7 @@ impl Shell {
                 shell.menu_is_of(thread);
             } else if let Some(direction) = keys::move_direction(pressed) {
                 cx.stop_propagation();
-                shell.move_row(thread, direction, cx);
+                shell.move_row(item, direction, cx);
             }
         }))
         .on_click(cx.listener(move |shell, _, window, cx| {
@@ -1262,7 +1265,7 @@ impl Shell {
         self.tell(PinThread { thread, pinned }, cx);
     }
 
-    pub(crate) fn move_lines(&self, thread: ThreadId, cx: &App) -> Vec<Line> {
+    pub(crate) fn move_lines(&self, item: SidebarItem, cx: &App) -> Vec<Line> {
         let hub = self.hub.read(cx);
         let lines = [
             ("Move up", "arrow-up", Direction::Up),
@@ -1272,11 +1275,11 @@ impl Shell {
             let line = Line {
                 icon: Some(icon),
                 ..Line::new(name, move |shell, _, cx| {
-                    shell.move_row(thread, direction, cx)
+                    shell.move_row(item, direction, cx)
                 })
             };
             let line = line.by_key(keys::menu_key_to_move(direction));
-            match hub.move_by_one(&self.showing, thread, direction) {
+            match hub.move_by_one(&self.showing, item, direction) {
                 Some(_) => line,
                 None => line.disabled(),
             }
@@ -1285,19 +1288,21 @@ impl Shell {
         lines.into_iter().filter(|_| can_move).collect()
     }
 
-    fn move_row(&mut self, thread: ThreadId, direction: Direction, cx: &mut Context<Self>) {
+    fn move_row(&mut self, item: SidebarItem, direction: Direction, cx: &mut Context<Self>) {
         let hub = self.hub.read(cx);
-        let Some(moved) = hub.move_by_one(&self.showing, thread, direction) else {
+        let Some(moved) = hub.move_by_one(&self.showing, item, direction) else {
             return;
         };
-        self.scroll_to_neighbor(thread, direction, cx);
+        self.scroll_to_neighbor(item, direction, cx);
         let hub = self.hub.clone();
-        hub.update(cx, |hub, cx| hub.reorder_thread(thread, moved.before, cx));
+        hub.update(cx, |hub, cx| hub.move_in_sidebar(moved, cx));
     }
 
-    fn scroll_to_neighbor(&mut self, thread: ThreadId, direction: Direction, cx: &App) {
+    fn scroll_to_neighbor(&mut self, item: SidebarItem, direction: Direction, cx: &App) {
         let sections = self.listed(cx);
-        let Some(neighbor) = sidebar::next(&sections, Some(thread), direction) else {
+        let mut rows = sections.iter().flat_map(|section| &section.rows);
+        let moved = rows.find(|row| row.item == item).map(|row| row.thread);
+        let Some(neighbor) = sidebar::next(&sections, moved, direction) else {
             return;
         };
         let (row, list) = (self.spots.of(row_id(neighbor)), self.spots.of("threads"));
@@ -1418,7 +1423,7 @@ impl Shell {
             })
             .by_key('p')
         }];
-        primary.extend(self.move_lines(thread, cx));
+        primary.extend(self.move_lines(SidebarItem::Thread(thread), cx));
         if let Some(marks) = marks {
             primary.push(marks);
         }

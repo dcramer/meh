@@ -41,6 +41,7 @@ use meh_link::{
         members::TurnAway,
         notifications::{SayHere, SayWhatRings},
         settings::Change as Setting,
+        sidebar_order::MoveSidebarItem,
         sign_ins::SignInTo,
         todos::What,
         views::BeingTried,
@@ -1182,13 +1183,8 @@ impl AppState {
         async { ended.await.unwrap_or(Ended::Refused) }
     }
 
-    pub fn reorder_thread(
-        &mut self,
-        thread: ThreadId,
-        before: Option<ThreadId>,
-        cx: &mut Context<Self>,
-    ) {
-        self.board.reorder_thread(thread, before);
+    pub fn move_in_sidebar(&mut self, asked: MoveSidebarItem, cx: &mut Context<Self>) {
+        self.board.move_in_sidebar(asked);
         cx.notify();
     }
 

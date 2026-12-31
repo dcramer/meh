@@ -2,9 +2,9 @@ use super::*;
 use axum::http::HeaderMap;
 use meh_link::{
     api::{
-        Endpoint as _, Problem, Scope,
+        Endpoint as _, Problem, Scope, SidebarItem, SidebarSection,
         members::Leave,
-        thread_order::ReorderThread,
+        sidebar_order::MoveSidebarItem,
         threads::{ChooseModel, PinThread, RenameThread, SuggestTitle, SuggestedTitle},
         usage::{GetThreadUsage, GetUsage, Periods, UsageKept},
     },
@@ -124,30 +124,36 @@ async fn what_an_app_changes_about_a_thread_and_its_usage_come_back() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_thread_moved_among_pinned_ones_is_pinned_on_its_device_too() {
+async fn an_app_moves_what_is_pinned_and_a_kind_from_a_later_one_is_refused() {
     let remote = remote().await;
     remote.ready().await;
-    remote.net.works();
-    let (thread, below) = (remote.start("one").await, remote.start("two").await);
-    let pinned = true;
-    let pins = PinThread {
-        thread: below,
-        pinned,
-    };
-    remote.app.ask(pins).await.unwrap();
-    let before = Some(below);
-    let moves = ReorderThread {
-        thread,
-        before,
-        pin: true,
-    };
+    let threads = [remote.start("one").await, remote.start("two").await];
+    for thread in threads {
+        let pinned = true;
+        let pins = PinThread { thread, pinned };
+        remote.app.ask(pins).await.unwrap();
+    }
+    let [first, second] = threads.map(SidebarItem::Thread);
+    let (item, before) = (first, Some(second));
+    let moves = MoveSidebarItem { item, before };
     remote.app.ask(moves).await.unwrap();
-    let index = remote.net.gateway.index();
-    assert!(index.threads[&thread].summary.pinned);
-    assert_eq!(index.thread_order.unwrap().pinned, [thread, below]);
-    let worker = remote.local_device.worker();
-    let summary = async || worker.summary(thread).unwrap();
-    meh_testing::until(summary, |its| its.pinned).await;
+    let pinned = async || {
+        let index = remote.net.gateway.index();
+        index.sidebar_items_in(SidebarSection::Pinned)
+    };
+    assert_eq!(pinned().await, [first, second]);
+
+    let later = r#"{"item": {"page": {"extension": "coverage"}}, "before": null}"#;
+    let (method, path) = (MoveSidebarItem::METHOD, MoveSidebarItem::PATH);
+    let asked = remote
+        .app
+        .carry(method, path, HeaderMap::new(), later.into());
+    let answer = asked.await.unwrap().chunk().await.unwrap().unwrap();
+    let problem: Problem = serde_json::from_slice(&answer).unwrap();
+    assert_eq!(problem.code, Some(ErrorCode::Unreadable));
+    let why = "expected `thread` or `space`";
+    assert!(problem.error.contains(why), "{}", problem.error);
+    assert_eq!(pinned().await, [first, second]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

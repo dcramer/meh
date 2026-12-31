@@ -24,6 +24,7 @@ pub mod requests;
 pub mod scheduler;
 pub mod setting_up;
 mod settings_areas;
+mod sidebar;
 mod signing_in;
 pub mod spaces;
 pub mod start;

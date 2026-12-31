@@ -26,6 +26,7 @@ use meh_client::{
     tabs::{SpacePanel, Tab},
 };
 use meh_link::api::{
+    SidebarItem,
     spaces::{DeleteSpace, DeleteSpaceWithArtifacts, SpaceChange, UpdateSpace},
     threads::RestoreThread,
 };
@@ -289,7 +290,7 @@ impl Shell {
                 shell.delete_space(space, window, cx)
             })
         };
-        let mut lines = self.move_lines(thread, cx);
+        let mut lines = self.move_lines(SidebarItem::Space(space), cx);
         lines.extend(marks);
         lines.extend([
             view,

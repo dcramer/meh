@@ -7,7 +7,7 @@ use crate::{
 use gpui_kit::*;
 use meh_client::sidebar::Group;
 use meh_client_mock::Scenario;
-use meh_link::api::{Index, OrderedSection};
+use meh_link::api::{Index, SidebarSection};
 use meh_proto::id::ThreadId;
 use std::prelude::v1::test;
 
@@ -115,8 +115,8 @@ impl Its<'_> {
             shell.update(cx, |shell, cx| {
                 shell.hub.update(cx, |hub, _| {
                     let order = |index: &Index| {
-                        let sections = [OrderedSection::Spaces, OrderedSection::Pinned];
-                        sections.map(|section| index.threads_in(section))
+                        let sections = [SidebarSection::Spaces, SidebarSection::Pinned];
+                        sections.map(|section| index.sidebar_items_in(section))
                     };
                     let shown = order(&hub.board.index);
                     let is_there = hub.board.index.beneath(|index| order(index) == shown);
