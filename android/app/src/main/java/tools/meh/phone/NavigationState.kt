@@ -232,6 +232,7 @@ class Trail(initial: Place, drawer: Boolean) {
 
     fun opensForShot(which: String?, listed: JSONObject) {
         val panel = listed.rows("panels").find { it.str("panel") == which }
+            ?: listed.obj("space")?.rows("documents")?.find { it.str("panel") == which }
         val thing = listed.rows("things").mapNotNull { row -> row.asPanel() }.firstOrNull { it.has("thing") }
         when {
             which == "things" -> listsAll()

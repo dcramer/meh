@@ -138,6 +138,17 @@ impl Visit {
         said
     }
 
+    fn overview_until(&mut self, name: &str, is_ready: impl Fn(&Value) -> bool) -> Value {
+        let thread = self.space(name);
+        self.heard.clear();
+        self.ask(json!({"ask": "list", "thread": thread}));
+        let said = self.until(|said| {
+            said["heard"] == "overview" && said["thread"] == json!(thread) && is_ready(said)
+        });
+        self.ask(json!({"ask": "list_away"}));
+        said
+    }
+
     fn looks(&mut self, name: &str, panel: &str, at: Option<&str>) -> Value {
         let at = at.map_or_else(String::new, |path| json!(path).to_string());
         let thread = self.space(name);
@@ -353,9 +364,16 @@ fn a_space_icon_is_an_image_a_known_glyph_or_a_monogram_in_one_of_six_tints() {
 fn a_space_says_where_it_is_and_a_child_leads_back_to_it() {
     let mut its = visit();
     let launch = its.space("Launch");
+    let pantry = its.space("Pantry");
     let view = its.view();
     let info = &view["threads"][launch.to_string()];
     assert_eq!(info["space"]["where"], "studio · acme-api, acme-web");
+    assert_eq!(info["space"]["device_name"], "studio");
+    assert!(!info["space"]["device_icon"].as_str().unwrap().is_empty());
+    assert_eq!(info["space"]["device_state"], "Online");
+    assert_eq!(info["space"]["online"], true);
+    assert!(!info["profile_name"].as_str().unwrap().is_empty());
+    assert!(!info["profile_icon"].as_str().unwrap().is_empty());
     assert_eq!(
         (&info["project"], &info["project_name"]),
         (&json!(""), &json!("Space"))
@@ -363,6 +381,11 @@ fn a_space_says_where_it_is_and_a_child_leads_back_to_it() {
     assert_eq!(info["project_tile"]["glyph"], "rocket");
     assert_eq!(info["space"]["has_begun"], true);
     assert_eq!(info["space"]["picks_its_model"], false);
+
+    let away = &view["threads"][pantry.to_string()];
+    assert_eq!(away["space"]["online"], false);
+    assert_eq!(away["space"]["device_state"], "Offline");
+
     let mut threads = view["threads"].as_object().expect("threads").values();
     let child = threads.find(|its| its["parent"] == json!(launch));
     let child = child.expect("a subthread");
@@ -565,16 +588,22 @@ fn file(bytes: &[u8]) -> SpaceFiles {
 fn an_empty_space_has_files_you_can_look_through_but_not_change() {
     let mut its = visit();
     let list = its.overview("Research");
-    assert_eq!(names(&list["panels"]), ["Brief", "Memory", "Files"]);
+    assert_eq!(names(&list["panels"]), ["Files"]);
+    assert_eq!(names(&list["space"]["documents"]), ["Brief", "Memory"]);
     its.files_are(|path| match path {
         "" => Ok(SpaceFiles::Folder {
-            entries: vec![entry("a.md", false), entry("pictures", true)],
+            entries: vec![
+                entry("a.md", false),
+                entry("notes.txt", false),
+                entry("pictures", true),
+            ],
         }),
         "pictures" => Ok(SpaceFiles::Folder {
             entries: vec![entry("bed.png", false)],
         }),
         "pictures/bed.png" => Ok(file(PICTURE)),
-        "a.md" => Ok(file(b"# Beds")),
+        "a.md" => Ok(file(b"# Beds\n\n- King size\n")),
+        "notes.txt" => Ok(file(b"plain text")),
         "empty" => Ok(SpaceFiles::Folder { entries: vec![] }),
         "blob" => Ok(file(b"\0\0\0")),
         "log" => Ok(file(&vec![b'a'; LARGEST_WORDS as usize + 1])),
@@ -588,8 +617,8 @@ fn an_empty_space_has_files_you_can_look_through_but_not_change() {
     assert_eq!(root["saves"], Value::Null);
     let rows = &root["view"]["rows"];
     assert_eq!(
-        (&rows[0]["title"], &rows[1]["title"]),
-        (&json!("pictures"), &json!("a.md"))
+        (&rows[0]["title"], &rows[1]["title"], &rows[2]["title"]),
+        (&json!("pictures"), &json!("a.md"), &json!("notes.txt"))
     );
     assert_eq!(rows[0]["open"], "\"pictures\"");
     assert!(
@@ -613,9 +642,18 @@ fn an_empty_space_has_files_you_can_look_through_but_not_change() {
     assert_eq!(bytes.as_deref(), Some(PICTURE));
     assert_eq!(panel.picture_in_space(research, "a.md"), None);
 
-    let text = its.looks("Research", FILES, Some("a.md"));
+    let markdown = its.looks("Research", FILES, Some("a.md"));
     assert_eq!(
-        (&text["view"]["view"], &text["saves"]),
+        (&markdown["view"]["view"], &markdown["saves"]),
+        (&json!("markdown"), &Value::Null)
+    );
+    assert_eq!(markdown["view"]["blocks"][0]["kind"], "heading");
+    assert_eq!(markdown["view"]["blocks"][0]["runs"][0]["text"], "Beds");
+    assert_eq!(markdown["view"]["blocks"][1]["kind"], "list");
+
+    let plain = its.looks("Research", FILES, Some("notes.txt"));
+    assert_eq!(
+        (&plain["view"]["view"], &plain["saves"]),
         (&json!("code"), &Value::Null)
     );
     for (path, title) in [
@@ -674,15 +712,41 @@ fn a_space_overview_follows_live_screens_only_once_the_thread_exists() {
 fn the_details_say_what_its_linked_to_and_where_to_manage_it() {
     let mut its = visit();
     let list = its.overview("Launch");
+    let projects = list["space"]["projects"].as_array().expect("projects");
+    assert_eq!(names(&list["space"]["projects"]), ["acme-api", "acme-web"]);
+    assert_eq!(projects[0]["project_icon"]["kind"], "monogram");
+    assert!(!projects[0]["id"].as_str().unwrap().is_empty());
+    let launch_profile = its
+        .index
+        .state
+        .profiles
+        .get(&its.index.threads[&its.space("Launch")].summary.profile)
+        .expect("profile")
+        .name
+        .clone();
     let facts = json!([
-        {"name": "Projects", "says": "acme-api, acme-web"},
         {"name": "Computer", "says": "studio"},
+        {"name": "Profile", "says": launch_profile},
     ]);
     assert_eq!(list["space"]["facts"], facts);
     assert_eq!(list["space"]["note"], "Manage this Space on your computer.");
-    assert_eq!(names(&list["panels"])[..2], ["Brief", "Memory"]);
+    assert_eq!(names(&list["space"]["documents"]), ["Brief", "Memory"]);
+    assert_eq!(names(&list["panels"])[..1], ["Files"]);
     assert!(!list["subthreads"].is_null());
-    assert_eq!(names(&its.overview("Home")["space"]["facts"]), ["Computer"]);
+
+    let home = its.overview("Home");
+    assert_eq!(home["space"]["projects"], json!([]));
+    assert_eq!(names(&home["space"]["facts"]), ["Computer", "Profile"]);
+
+    let pantry = its.overview("Pantry");
+    let pantry_owner = its
+        .index
+        .state
+        .device_name(its.index.threads[&its.space("Pantry")].worker);
+    assert_eq!(
+        pantry["space"]["facts"][0],
+        json!({"name": "Computer", "says": format!("{pantry_owner}, offline")})
+    );
 
     let index = &its.bench.actor.board.index;
     let mut others = index.threads.iter();
@@ -691,6 +755,57 @@ fn the_details_say_what_its_linked_to_and_where_to_manage_it() {
     its.ask(json!({"ask": "list", "thread": other}));
     let said = its.until(|said| said["heard"] == "overview" && said["thread"] == json!(other));
     assert_eq!(said["space"], Value::Null);
+}
+
+#[test]
+fn space_overview_includes_brief_and_memory_previews() {
+    let mut its = visit();
+    let home = its.overview_until("Home", |said| {
+        let docs = &said["space"]["documents"];
+        docs[0]["blocks"].is_array() && docs[1]["blocks"].is_array()
+    });
+    let docs = home["space"]["documents"].as_array().expect("documents");
+    assert_eq!(docs.len(), 2);
+    assert_eq!(
+        (&docs[0]["panel"], &docs[0]["name"], &docs[0]["truncated"]),
+        (&json!(BRIEF), &json!("Brief"), &json!(false))
+    );
+    assert_eq!(docs[0]["message"], Value::Null);
+    assert!(!docs[0]["blocks"].as_array().unwrap().is_empty());
+    assert_eq!(
+        (&docs[1]["panel"], &docs[1]["name"], &docs[1]["truncated"]),
+        (&json!(MEMORY), &json!("Memory"), &json!(false))
+    );
+    assert_eq!(docs[1]["blocks"][0]["kind"], "heading");
+    assert_eq!(docs[1]["blocks"][0]["runs"][0]["text"], "House");
+
+    let old = its.overview_until("Old laptop", |said| {
+        let docs = &said["space"]["documents"];
+        docs[0]["blocks"].is_array() && docs[1]["blocks"].is_array()
+    });
+    let old_docs = old["space"]["documents"].as_array().expect("documents");
+    assert_eq!(
+        old_docs[0]["blocks"][0]["runs"][0]["text"],
+        "What's still on the old laptop."
+    );
+    assert!(old_docs[1]["blocks"].to_string().contains("backup drive"));
+
+    let pantry = its.overview_until("Pantry", |said| {
+        let docs = &said["space"]["documents"];
+        docs[0]["message"] == "No brief yet." && docs[1]["message"].is_string()
+    });
+    let pantry_docs = pantry["space"]["documents"].as_array().expect("documents");
+    assert_eq!(pantry_docs[0]["blocks"], Value::Null);
+    assert_eq!(pantry_docs[0]["message"], "No brief yet.");
+    assert_eq!(pantry_docs[1]["blocks"], Value::Null);
+    let why = pantry_docs[1]["message"].as_str().expect("offline note");
+    assert!(why.contains("offline") || why.contains("away"), "{why}");
+
+    let research = its.overview_until("Research", |said| {
+        said["space"]["documents"][0]["message"] == "No brief yet."
+    });
+    assert_eq!(names(&research["space"]["projects"]), ["acme-web"]);
+    assert_eq!(names(&research["space"]["facts"]), ["Computer"]);
 }
 
 #[test]

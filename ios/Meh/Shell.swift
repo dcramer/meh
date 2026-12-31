@@ -427,6 +427,11 @@ struct Shell: View {
                 openThread: { thread in
                     if thread == trail.place.thread { return showMessage(in: layout) }
                     trail.opensFromPanel(thread, isExpanded: panelWide)
+                },
+                openProject: { project in
+                    gateway.compose(project: project)
+                    panelWide = false
+                    go(to: .newThread)
                 }
             ) { trail.back() }
             .environment(\.hasKeyboard, keyboard.isShown)

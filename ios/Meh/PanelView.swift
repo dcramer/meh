@@ -151,6 +151,7 @@ struct PanelPane: View {
     @Binding var isWide: Bool
     let showMessage: () -> Void
     let openThread: (String) -> Void
+    let openProject: (String) -> Void
     let close: () -> Void
     @Environment(\.look) private var look
     @Environment(\.textScale) private var scale
@@ -159,7 +160,7 @@ struct PanelPane: View {
         ZStack(alignment: .top) {
             PanelPages(
                 open: $open, buttons: PanelButtons(canExpand: canExpand, isWide: $isWide, close: close),
-                showMessage: showMessage, openThread: openThread
+                showMessage: showMessage, openThread: openThread, openProject: openProject
             )
             .id(open.thread)
             if isModal {
@@ -187,12 +188,13 @@ private struct PanelPages: View {
     let buttons: PanelButtons
     let showMessage: () -> Void
     let openThread: (String) -> Void
+    let openProject: (String) -> Void
     @State private var pages = UUID()
     @Environment(Gateway.self) private var gateway
 
     var body: some View {
         NavigationStack(path: $open.path) {
-            OverviewPage(open: $open, buttons: buttons, openThread: openThread)
+            OverviewPage(open: $open, buttons: buttons, openThread: openThread, openProject: openProject)
                 .nativeStackRoot(depth: open.path.count)
                 .navigationDestination(for: PanelPage.self) { page in
                     destination(page).nativePushDestination()

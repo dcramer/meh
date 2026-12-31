@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -58,6 +59,9 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
     val listed = gateway.overview(thread)
     val context = listed?.obj("context")
     val space = listed?.obj("space")
+    val spaceDocuments = space?.rows("documents").orEmpty()
+    val spaceProjects = space?.rows("projects").orEmpty()
+    val focus = LocalFocusManager.current
     val subthreads = listed?.obj("subthreads")
     val subRows = subthreads?.rows("rows").orEmpty()
     val allSubs = subthreads?.str("all").orEmpty()
@@ -82,6 +86,25 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
         PanelHeader(header, "Overview")
         LazyColumn(Modifier.fillMaxSize(), trail.listAt, contentPadding = around) {
             item("context") { if (context != null) ContextCard(context) }
+            if (spaceDocuments.isNotEmpty() || spaceProjects.isNotEmpty()) {
+                item("space-card") {
+                    SpaceOverviewCard(
+                        gateway = gateway,
+                        documents = spaceDocuments,
+                        projects = spaceProjects,
+                        openDocument = { doc ->
+                            focus.clearFocus()
+                            trail.opens(doc)
+                        },
+                        openProject = { projectId ->
+                            focus.clearFocus()
+                            gateway.composeProject(projectId)
+                            gateway.ask("chose", "thread" to null)
+                            trail.go(Place.New)
+                        }
+                    )
+                }
+            }
             items(listed?.rows("panels").orEmpty(), { it.str("panel") }) { panel ->
                 ListRow(
                     panel.str("icon"), panel.str("name"), panel.str("about"), panel.str("says"),
@@ -187,6 +210,120 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
                 }
             }
             if (listed?.bool("is_loading") == true) item("loading") { PanelLoading(Modifier.fillMaxWidth().height(48.dp)) }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SpaceOverviewCard(
+    gateway: Gateway,
+    documents: List<JSONObject>,
+    projects: List<JSONObject>,
+    openDocument: (JSONObject) -> Unit,
+    openProject: (String) -> Unit
+) {
+    val look = LocalLook.current
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 10.dp, top = 4.dp, end = 10.dp, bottom = 6.dp)
+            .clip(RoundedCornerShape(Rounded.card))
+            .background(look.raise)
+    ) {
+        documents.forEachIndexed { index, doc ->
+            if (index > 0) {
+                Box(Modifier.fillMaxWidth().height(1.dp).background(look.line))
+            }
+            val name = doc.str("name")
+            val icon = doc.str("icon")
+            val blocks = doc.optJSONArray("blocks")
+            val truncated = doc.bool("truncated")
+            val message = doc.str("message")
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .press { openDocument(doc) }
+                    .semantics(mergeDescendants = true) {}
+                    .padding(horizontal = 12.dp, vertical = 11.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(icon, 15.dp, look.quiet)
+                    Text(
+                        name,
+                        Modifier.weight(1f),
+                        style = Type.sans(Size.control, FontWeight.Medium),
+                        color = look.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Icon("chevron-right", 14.dp, look.faint)
+                }
+                if (blocks != null && blocks.length() > 0) {
+                    CompactMarkdownPreview(gateway, blocks, truncated)
+                } else if (message.isNotEmpty()) {
+                    Text(
+                        message,
+                        style = Type.besideTitle,
+                        color = look.faint,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        if (projects.isNotEmpty()) {
+            if (documents.isNotEmpty()) {
+                Box(Modifier.fillMaxWidth().height(1.dp).background(look.line))
+            }
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    "Projects",
+                    Modifier.semantics { heading() },
+                    style = Type.note,
+                    color = look.faint
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    for (project in projects) {
+                        val id = project.str("id")
+                        val projectName = project.str("name")
+                        Row(
+                            Modifier
+                                .heightIn(min = 38.dp)
+                                .clip(RoundedCornerShape(Rounded.control))
+                                .background(look.raise2)
+                                .press { openProject(id) }
+                                .semantics(mergeDescendants = true) {
+                                    contentDescription = "Project: $projectName"
+                                    onClick(label = "Start a new thread in $projectName", action = null)
+                                }
+                                .padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            ProjectIconView(project.obj("project_icon"), 16.dp)
+                            Text(
+                                projectName,
+                                style = Type.control,
+                                color = look.text,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

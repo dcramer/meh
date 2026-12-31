@@ -13,15 +13,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size as ComposeSize
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -39,6 +43,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -169,7 +174,51 @@ fun PanelMarkdown(gateway: Gateway, node: JSONObject) {
     val blocks = remember(node) { parseBlocks(node) }
     if (blocks.isEmpty()) return
     SelectionContainer {
-        MarkdownBlocks(gateway, blocks, listDepth = 0, muted = false, compact = false)
+        MarkdownBlocks(gateway, blocks, listDepth = 0, muted = false, compact = false, preview = false)
+    }
+}
+
+private class OverflowState(var overflows: Boolean)
+
+@Composable
+fun CompactMarkdownPreview(gateway: Gateway, blocks: JSONArray, truncated: Boolean) {
+    val parsed = remember(blocks) { parseBlockArray(blocks) }
+    if (parsed.isEmpty()) return
+    val look = LocalLook.current
+    val maxHeight = 96.dp.grown
+    val overflow = remember(parsed, truncated) { OverflowState(truncated) }
+    val fadeColors = remember(look.raise) { listOf(look.raise.copy(alpha = 0f), look.raise) }
+    Layout(
+        content = {
+            MarkdownBlocks(gateway, parsed, listDepth = 0, muted = true, compact = true, preview = true)
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .clipToBounds()
+            .drawWithContent {
+                drawContent()
+                if (overflow.overflows && size.height > 0f) {
+                    val fadeHeight = 28.dp.toPx().coerceAtMost(size.height)
+                    val top = size.height - fadeHeight
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = fadeColors,
+                            startY = top,
+                            endY = size.height
+                        ),
+                        topLeft = Offset(0f, top),
+                        size = ComposeSize(size.width, fadeHeight)
+                    )
+                }
+            }
+    ) { measurables, constraints ->
+        val maxHeightPx = maxHeight.roundToPx()
+        val placeable = measurables.first().measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+        overflow.overflows = truncated || placeable.height > maxHeightPx + 1
+        val shownHeight = placeable.height.coerceAtMost(maxHeightPx)
+        layout(placeable.width, shownHeight) {
+            placeable.placeRelative(0, 0)
+        }
     }
 }
 
@@ -179,24 +228,35 @@ private fun MarkdownBlocks(
     blocks: List<MarkdownBlock>,
     listDepth: Int,
     muted: Boolean,
-    compact: Boolean
+    compact: Boolean,
+    preview: Boolean = false
 ) {
     Column(Modifier.fillMaxWidth()) {
         blocks.forEachIndexed { index, block ->
             if (index > 0) {
-                Spacer(Modifier.height(betweenBlocks(blocks[index - 1], block, compact)))
+                Spacer(Modifier.height(betweenBlocks(blocks[index - 1], block, compact, preview)))
             }
-            MarkdownBlockView(gateway, block, listDepth, muted)
+            MarkdownBlockView(gateway, block, listDepth, muted, preview)
         }
     }
 }
 
-private fun betweenBlocks(before: MarkdownBlock, next: MarkdownBlock, compact: Boolean): Dp = when {
-    next is MarkdownBlock.Heading -> if (next.level <= 2) 18.dp else 14.dp
-    before is MarkdownBlock.Heading -> 6.dp
-    before is MarkdownBlock.Rule || next is MarkdownBlock.Rule -> 14.dp
-    before is MarkdownBlock.Paragraph && next is MarkdownBlock.ListBlock -> if (compact) 6.dp else 8.dp
-    else -> if (compact) 8.dp else 12.dp
+private fun betweenBlocks(before: MarkdownBlock, next: MarkdownBlock, compact: Boolean, preview: Boolean): Dp {
+    if (preview) {
+        return when {
+            next is MarkdownBlock.Heading -> 6.dp
+            before is MarkdownBlock.Heading -> 3.dp
+            before is MarkdownBlock.Rule || next is MarkdownBlock.Rule -> 6.dp
+            else -> 4.dp
+        }
+    }
+    return when {
+        next is MarkdownBlock.Heading -> if (next.level <= 2) 18.dp else 14.dp
+        before is MarkdownBlock.Heading -> 6.dp
+        before is MarkdownBlock.Rule || next is MarkdownBlock.Rule -> 14.dp
+        before is MarkdownBlock.Paragraph && next is MarkdownBlock.ListBlock -> if (compact) 6.dp else 8.dp
+        else -> if (compact) 8.dp else 12.dp
+    }
 }
 
 @Composable
@@ -204,50 +264,65 @@ private fun MarkdownBlockView(
     gateway: Gateway,
     block: MarkdownBlock,
     listDepth: Int,
-    muted: Boolean
+    muted: Boolean,
+    preview: Boolean
 ) {
     val look = LocalLook.current
     when (block) {
         is MarkdownBlock.Heading -> {
-            val size = when (block.level) {
-                1 -> 19.sp
-                2 -> 17.sp
-                3 -> 15.5.sp
-                4 -> 15.sp
-                else -> 14.sp
-            }
-            val lineHeight = when (block.level) {
-                1 -> 24.sp
-                2 -> 22.sp
-                else -> 21.sp
-            }
-            val color = if (muted || block.level >= 6) look.quiet else look.text
-            Column(Modifier.fillMaxWidth()) {
+            if (preview) {
+                val size = if (block.level == 1) Size.control else Size.besideTitle
+                val lineHeight = if (block.level == 1) 19.sp else 18.sp
+                val color = if (block.level == 1) look.text else look.quiet
                 Text(
-                    text = buildRuns(gateway, block.runs, size, FontWeight.SemiBold, color, look),
-                    modifier = Modifier.fillMaxWidth().semantics { heading() },
+                    text = buildRuns(gateway, block.runs, size, FontWeight.SemiBold, color, look, preview = true),
+                    modifier = Modifier.fillMaxWidth(),
                     style = Type.sans(size, FontWeight.SemiBold).copy(lineHeight = lineHeight),
                     color = color
                 )
-                if (block.level <= 2 && listDepth == 0) {
-                    Spacer(Modifier.height(if (block.level == 1) 6.dp else 5.dp))
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(look.line))
+            } else {
+                val size = when (block.level) {
+                    1 -> 19.sp
+                    2 -> 17.sp
+                    3 -> 15.5.sp
+                    4 -> 15.sp
+                    else -> 14.sp
+                }
+                val lineHeight = when (block.level) {
+                    1 -> 24.sp
+                    2 -> 22.sp
+                    else -> 21.sp
+                }
+                val color = if (muted || block.level >= 6) look.quiet else look.text
+                Column(Modifier.fillMaxWidth()) {
+                    Text(
+                        text = buildRuns(gateway, block.runs, size, FontWeight.SemiBold, color, look, preview = false),
+                        modifier = Modifier.fillMaxWidth().semantics { heading() },
+                        style = Type.sans(size, FontWeight.SemiBold).copy(lineHeight = lineHeight),
+                        color = color
+                    )
+                    if (block.level <= 2 && listDepth == 0) {
+                        Spacer(Modifier.height(if (block.level == 1) 6.dp else 5.dp))
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(look.line))
+                    }
                 }
             }
         }
         is MarkdownBlock.Paragraph -> {
             val color = if (muted) look.quiet else look.text
+            val size = if (preview) Size.besideTitle else Size.body
+            val style = if (preview) Type.besideTitle.copy(lineHeight = 18.sp) else Type.reading.copy(lineHeight = 22.5.sp)
             Text(
-                text = buildRuns(gateway, block.runs, Size.body, FontWeight.Normal, color, look),
+                text = buildRuns(gateway, block.runs, size, FontWeight.Normal, color, look, preview = preview),
                 modifier = Modifier.fillMaxWidth(),
-                style = Type.reading.copy(lineHeight = 22.5.sp),
+                style = style,
                 color = color
             )
         }
         is MarkdownBlock.ListBlock -> {
             Column(
                 Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(if (listDepth == 0) 6.dp else 4.dp)
+                verticalArrangement = Arrangement.spacedBy(if (preview) 3.dp else if (listDepth == 0) 6.dp else 4.dp)
             ) {
                 block.items.forEachIndexed { index, item ->
                     MarkdownListItemView(
@@ -256,17 +331,18 @@ private fun MarkdownBlockView(
                         number = block.start + index,
                         item = item,
                         depth = listDepth,
-                        muted = muted
+                        muted = muted,
+                        preview = preview
                     )
                 }
             }
         }
-        is MarkdownBlock.Code -> MarkdownCodeBlock(block.lang, block.text)
+        is MarkdownBlock.Code -> MarkdownCodeBlock(block.lang, block.text, preview)
         is MarkdownBlock.Quote -> {
             Box(
                 Modifier.fillMaxWidth()
                     .drawBehind {
-                        val barWidth = 2.5.dp.toPx()
+                        val barWidth = (if (preview) 2.dp else 2.5.dp).toPx()
                         val inset = 2.dp.toPx()
                         drawRoundRect(
                             color = look.faint,
@@ -275,12 +351,12 @@ private fun MarkdownBlockView(
                             cornerRadius = CornerRadius(barWidth / 2, barWidth / 2)
                         )
                     }
-                    .padding(start = 14.dp, top = 2.dp, bottom = 2.dp)
+                    .padding(start = if (preview) 10.dp else 14.dp, top = if (preview) 1.dp else 2.dp, bottom = if (preview) 1.dp else 2.dp)
             ) {
-                MarkdownBlocks(gateway, block.blocks, listDepth, muted = true, compact = true)
+                MarkdownBlocks(gateway, block.blocks, listDepth, muted = true, compact = true, preview = preview)
             }
         }
-        is MarkdownBlock.Table -> MarkdownTableView(gateway, block)
+        is MarkdownBlock.Table -> MarkdownTableView(gateway, block, preview)
         MarkdownBlock.Rule -> Box(Modifier.fillMaxWidth().height(1.dp).background(look.line))
     }
 }
@@ -292,33 +368,35 @@ private fun MarkdownListItemView(
     number: Int,
     item: MarkdownItem,
     depth: Int,
-    muted: Boolean
+    muted: Boolean,
+    preview: Boolean
 ) {
     val look = LocalLook.current
     val itemMuted = muted || item.checked == true
     val checked = item.checked
     Row(
         Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (preview) 6.dp else 8.dp),
         verticalAlignment = Alignment.Top
     ) {
         when {
             checked != null -> TaskBox(
                 checked = checked,
-                modifier = Modifier.padding(top = 3.dp.grown)
+                size = if (preview) 13.dp else 15.dp,
+                modifier = Modifier.padding(top = (if (preview) 2.dp else 3.dp).grown)
             )
             ordered -> Text(
                 text = "$number.",
-                modifier = Modifier.widthIn(min = 18.dp.grown).padding(top = 1.dp.grown),
-                style = Type.figures,
+                modifier = Modifier.widthIn(min = (if (preview) 14.dp else 18.dp).grown).padding(top = 1.dp.grown),
+                style = if (preview) Type.note.copy(fontFeatureSettings = "tnum") else Type.figures,
                 color = look.quiet,
                 textAlign = TextAlign.End
             )
             else -> Box(
-                Modifier.width(14.dp).height(22.dp.grown).clearAndSetSemantics {},
+                Modifier.width(if (preview) 10.dp else 14.dp).height((if (preview) 18.dp else 22.dp).grown).clearAndSetSemantics {},
                 contentAlignment = Alignment.Center
             ) {
-                Canvas(Modifier.size(5.dp)) {
+                Canvas(Modifier.size(if (preview) 4.dp else 5.dp)) {
                     if (depth % 2 == 0) {
                         drawCircle(color = look.quiet)
                     } else {
@@ -328,16 +406,16 @@ private fun MarkdownListItemView(
             }
         }
         Box(Modifier.weight(1f)) {
-            MarkdownBlocks(gateway, item.blocks, listDepth = depth + 1, muted = itemMuted, compact = true)
+            MarkdownBlocks(gateway, item.blocks, listDepth = depth + 1, muted = itemMuted, compact = true, preview = preview)
         }
     }
 }
 
 @Composable
-private fun TaskBox(checked: Boolean, modifier: Modifier = Modifier) {
+private fun TaskBox(checked: Boolean, size: Dp = 15.dp, modifier: Modifier = Modifier) {
     val look = LocalLook.current
     val label = if (checked) "Completed" else "Not completed"
-    Canvas(modifier.size(15.dp).semantics { contentDescription = label }) {
+    Canvas(modifier.size(size).semantics { contentDescription = label }) {
         val radius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
         if (checked) {
             drawRoundRect(color = look.quiet, cornerRadius = radius)
@@ -362,8 +440,23 @@ private fun TaskBox(checked: Boolean, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun MarkdownCodeBlock(lang: String?, text: String) {
+private fun MarkdownCodeBlock(lang: String?, text: String, preview: Boolean) {
     val look = LocalLook.current
+    if (preview) {
+        Box(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(6.dp))
+                .background(look.raise2)
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+        ) {
+            Text(
+                text = text,
+                style = Type.mono(Size.note).copy(lineHeight = 16.sp),
+                color = look.quiet
+            )
+        }
+        return
+    }
     Column(
         Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(Rounded.control))
@@ -394,22 +487,70 @@ private fun MarkdownCodeBlock(lang: String?, text: String) {
 }
 
 @Composable
-private fun MarkdownTableView(gateway: Gateway, table: MarkdownBlock.Table) {
+private fun MarkdownTableView(gateway: Gateway, table: MarkdownBlock.Table, preview: Boolean) {
     val look = LocalLook.current
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
     val cols = table.head.size
     if (cols == 0) return
 
+    if (preview) {
+        val headStyle = Type.sans(Size.note, FontWeight.SemiBold)
+        val cellStyle = Type.note
+        Column(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(6.dp))
+                .background(look.raise2)
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                table.head.forEachIndexed { col, runs ->
+                    val align = table.align.getOrElse(col) { TextAlign.Start }
+                    Text(
+                        text = buildRuns(gateway, runs, Size.note, FontWeight.SemiBold, look.quiet, look, preview = true),
+                        modifier = Modifier.weight(1f),
+                        style = headStyle,
+                        color = look.quiet,
+                        textAlign = align
+                    )
+                }
+            }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(look.line))
+            table.rows.forEachIndexed { rowIndex, row ->
+                if (rowIndex > 0) {
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(look.line.copy(alpha = 0.6f)))
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    row.forEachIndexed { col, runs ->
+                        val align = table.align.getOrElse(col) { TextAlign.Start }
+                        Text(
+                            text = buildRuns(gateway, runs, Size.note, FontWeight.Normal, look.quiet, look, preview = true),
+                            modifier = Modifier.weight(1f),
+                            style = cellStyle,
+                            color = look.quiet,
+                            textAlign = align
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
+
     val headStyle = Type.sans(Size.control, FontWeight.SemiBold)
     val cellStyle = Type.control
 
     val headTexts = remember(table, look) {
-        table.head.map { buildRuns(gateway, it, Size.control, FontWeight.SemiBold, look.quiet, look) }
+        table.head.map { buildRuns(gateway, it, Size.control, FontWeight.SemiBold, look.quiet, look, preview = false) }
     }
     val rowTexts = remember(table, look) {
         table.rows.map { row ->
-            row.map { buildRuns(gateway, it, Size.control, FontWeight.Normal, look.text, look) }
+            row.map { buildRuns(gateway, it, Size.control, FontWeight.Normal, look.text, look, preview = false) }
         }
     }
 
@@ -481,7 +622,8 @@ private fun buildRuns(
     size: TextUnit,
     baseWeight: FontWeight,
     color: Color,
-    look: Look
+    look: Look,
+    preview: Boolean = false
 ): AnnotatedString = buildAnnotatedString {
     for (run in runs) {
         val weight = if (run.bold || baseWeight == FontWeight.SemiBold) FontWeight.SemiBold else baseWeight
@@ -492,11 +634,11 @@ private fun buildRuns(
             else -> color
         }
         val decoration = when {
-            run.strike && run.link != null -> TextDecoration.combine(
+            run.strike && !preview && run.link != null -> TextDecoration.combine(
                 listOf(TextDecoration.LineThrough, TextDecoration.Underline)
             )
             run.strike -> TextDecoration.LineThrough
-            run.link != null -> TextDecoration.Underline
+            !preview && run.link != null -> TextDecoration.Underline
             else -> TextDecoration.None
         }
         val style = SpanStyle(
@@ -505,10 +647,10 @@ private fun buildRuns(
             fontWeight = weight,
             fontStyle = italic,
             fontFamily = if (run.code) Face.mono else Face.sans,
-            background = if (run.code) look.raise else Color.Unspecified,
+            background = if (run.code) (if (preview) look.raise2 else look.raise) else Color.Unspecified,
             textDecoration = decoration
         )
-        val url = run.link
+        val url = if (preview) null else run.link
         if (url != null) {
             withLink(
                 LinkAnnotation.Clickable(url, TextLinkStyles(style)) {

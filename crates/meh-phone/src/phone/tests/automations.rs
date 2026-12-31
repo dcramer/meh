@@ -191,8 +191,12 @@ fn space_overview_shows_read_only_automations_panel_and_hides_when_disabled() {
     let overview = its.overview("Launch");
     let panels = overview["panels"].as_array().expect("panels");
     assert_eq!(
-        &panel_names(&overview["panels"])[..4],
-        ["Brief", "Memory", "Files", "Automations"]
+        &panel_names(&overview["panels"])[..2],
+        ["Files", "Automations"]
+    );
+    assert_eq!(
+        panel_names(&overview["space"]["documents"]),
+        ["Brief", "Memory"]
     );
     let auto_panel = panels
         .iter()
@@ -271,7 +275,7 @@ fn space_overview_shows_read_only_automations_panel_and_hides_when_disabled() {
     );
     let hidden_overview = its.overview("Launch");
     let hidden_panels = panel_names(&hidden_overview["panels"]);
-    assert_eq!(&hidden_panels[..3], ["Brief", "Memory", "Files"]);
+    assert_eq!(&hidden_panels[..1], ["Files"]);
     assert!(
         !hidden_panels.contains(&"Automations"),
         "Automations panel must be hidden when disabled: {hidden_panels:?}"

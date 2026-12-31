@@ -253,6 +253,7 @@ const EMPTY_SPACE_PROMPT: &str = "What should we work on?";
 fn space(board: &ClientState, thread: ThreadId, last: &Last, now: u64) -> Option<Value> {
     let index = &*board.index;
     let (id, its) = shown_space(index, thread)?;
+    let owner = index.device(its.owner_device_id);
     let start = board.space_start(thread);
     let start = start.filter(|_| !its.unavailable);
     let notice = start.as_ref();
@@ -261,6 +262,10 @@ fn space(board: &ClientState, thread: ThreadId, last: &Last, now: u64) -> Option
         .then(|| spaces::conversation_view(index, thread, last.space_transcript()));
     Some(json!({
         "where": spaces::where_it_is(index, its),
+        "device_name": index.state.device_name(its.owner_device_id),
+        "device_icon": icon(index, its.owner_device_id),
+        "device_state": devices::in_a_word(owner.is),
+        "online": owner.is_online(),
         "unavailable": spaces::why_unavailable(index, its),
         "has_begun": spaces::can_archive(index, its),
         "picks_its_model": start.is_some(),

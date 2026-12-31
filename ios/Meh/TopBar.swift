@@ -52,6 +52,7 @@ struct TopBar<Trailing: View>: View {
     var noteProjectIcon: ProjectIconInfo?
     var parent: TopBarParent?
     var profile: TopBarItem?
+    var compactProfileIfTight = false
     var syncNote: SyncNote?
     var device: TopBarItem?
     var pr: PullRequests?
@@ -99,7 +100,11 @@ struct TopBar<Trailing: View>: View {
                         }
                     } else if let note {
                         HStack(spacing: 5) {
-                            if let noteProjectIcon { ProjectIconView(icon: noteProjectIcon, size: 14) }
+                            if let noteProjectIcon {
+                                ProjectIconView(icon: noteProjectIcon, size: 14)
+                            } else if let noteIcon {
+                                Icon(name: noteIcon, size: 12).foregroundStyle(look.faint)
+                            }
                             Text(note).lineLimit(1)
                         }
                     }
@@ -156,11 +161,16 @@ struct TopBar<Trailing: View>: View {
                 Group {
                     if syncNote?.isUpdating == false {
                         ViewThatFits(in: .horizontal) {
-                            noteLine(deviceName: device?.name)
-                            noteLine(deviceName: nil)
+                            noteLine(deviceName: device?.name, showsProfileName: true)
+                            noteLine(deviceName: nil, showsProfileName: true)
+                        }
+                    } else if compactProfileIfTight, profile != nil, syncNote == nil, !isElsewhere {
+                        ViewThatFits(in: .horizontal) {
+                            noteLine(deviceName: device?.name, showsProfileName: true)
+                            noteLine(deviceName: device?.name, showsProfileName: false)
                         }
                     } else {
-                        noteLine(deviceName: device?.name)
+                        noteLine(deviceName: device?.name, showsProfileName: true)
                     }
                 }
                 .font(.besideTitle)
@@ -169,7 +179,7 @@ struct TopBar<Trailing: View>: View {
         }
     }
 
-    private func noteLine(deviceName: String?) -> some View {
+    private func noteLine(deviceName: String?, showsProfileName: Bool) -> some View {
         InALine(spacing: 10) {
             if let parent {
                 Within(title: parent.title)
@@ -186,16 +196,22 @@ struct TopBar<Trailing: View>: View {
                     Text(note).lineLimit(1)
                 }
             }
-            profileOrSyncNote
+            profileOrSyncNote(showsProfileName: showsProfileName)
             if let device {
-                BesideItem(icon: device.icon, name: isElsewhere ? nil : deviceName).layoutPriority(1)
+                BesideItem(icon: device.icon, name: isElsewhere ? nil : deviceName, spokenName: device.name).layoutPriority(1)
             }
             if let pr { PullRequestNumber(pr: pr) }
         }
     }
 
     @ViewBuilder private var profileOrSyncNote: some View {
-        let profileItem = profile.map { BesideItem(icon: $0.icon, name: isElsewhere ? nil : $0.name) }
+        profileOrSyncNote(showsProfileName: true)
+    }
+
+    @ViewBuilder private func profileOrSyncNote(showsProfileName: Bool) -> some View {
+        let profileItem = profile.map {
+            BesideItem(icon: $0.icon, name: (!showsProfileName || isElsewhere) ? nil : $0.name, spokenName: $0.name)
+        }
         if let syncNote {
             ZStack(alignment: .leading) {
                 if syncNote.isUpdating { profileItem.hidden() }
@@ -228,13 +244,18 @@ private struct BesideProject: View {
 private struct BesideItem: View {
     let icon: String
     let name: String?
+    var spokenName: String?
     @Environment(\.look) private var look
 
     var body: some View {
+        let spoken = name ?? spokenName ?? ""
         HStack(spacing: 5) {
             Icon(name: icon, size: 12).foregroundStyle(look.faint)
             if let name { Text(name).lineLimit(1) }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken)
+        .accessibilityHidden(spoken.isEmpty)
     }
 }
 

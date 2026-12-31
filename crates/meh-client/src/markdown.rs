@@ -7,6 +7,38 @@ use serde::Serialize;
 use std::collections::HashMap;
 
 const MAX_NESTING: usize = 8;
+pub const PREVIEW_SNIPPET_BYTES: usize = 2048;
+pub const PREVIEW_SNIPPET_LINES: usize = 24;
+
+pub fn is_markdown_path(path: &str) -> bool {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    let Some((stem, ext)) = name.rsplit_once('.') else {
+        return false;
+    };
+    !stem.is_empty()
+        && (ext.eq_ignore_ascii_case("md")
+            || ext.eq_ignore_ascii_case("markdown")
+            || ext.eq_ignore_ascii_case("mdx"))
+}
+
+pub fn preview_snippet(raw: &str) -> (&str, bool) {
+    let mut end = 0usize;
+    for (lines, line) in raw.split_inclusive('\n').enumerate() {
+        let next = end + line.len();
+        if next > PREVIEW_SNIPPET_BYTES || lines >= PREVIEW_SNIPPET_LINES {
+            if end == 0 {
+                let mut cap = PREVIEW_SNIPPET_BYTES.min(raw.len());
+                while cap > 0 && !raw.is_char_boundary(cap) {
+                    cap -= 1;
+                }
+                return (&raw[..cap], cap < raw.len());
+            }
+            return (&raw[..end], true);
+        }
+        end = next;
+    }
+    (raw, false)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -690,5 +722,38 @@ mod tests {
         assert!(serialized.contains("second"));
         assert!(serialized.contains("let x = 1;"));
         assert!(serialized.contains(r"\n"));
+    }
+
+    #[test]
+    fn preview_snippet_keeps_short_docs_and_bounds_large_ones() {
+        let short = "# House\n\n- Boiler serviced.\n";
+        assert_eq!(preview_snippet(short), (short, false));
+
+        let many_lines = (0..40).map(|i| format!("- line {i}\n")).collect::<String>();
+        let (snippet, truncated) = preview_snippet(&many_lines);
+        assert!(truncated);
+        assert_eq!(snippet.lines().count(), PREVIEW_SNIPPET_LINES);
+
+        let one_huge_line = "é".repeat(PREVIEW_SNIPPET_BYTES);
+        let (snippet, truncated) = preview_snippet(&one_huge_line);
+        assert!(truncated);
+        assert!(snippet.len() <= PREVIEW_SNIPPET_BYTES);
+    }
+
+    #[test]
+    fn recognizes_markdown_file_paths() {
+        for path in ["notes.md", "docs/README.MD", "a/b.markdown", "page.mdx"] {
+            assert!(is_markdown_path(path), "{path}");
+        }
+        for path in [
+            "notes.txt",
+            "main.rs",
+            "md",
+            ".md",
+            "dir.md/plain",
+            "foo.md.bak",
+        ] {
+            assert!(!is_markdown_path(path), "{path}");
+        }
     }
 }

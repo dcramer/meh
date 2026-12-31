@@ -58,7 +58,39 @@ struct Overview: Decodable, Equatable, Sendable {
         var id: String { name }
     }
 
+    struct SpaceDocument: Decodable, Equatable, Identifiable, Sendable {
+        let panel: String
+        let name: String
+        let icon: String
+        let blocks: [MarkdownBlock]?
+        let truncated: Bool
+        let message: String?
+        var id: String { panel }
+
+        private enum CodingKeys: String, CodingKey {
+            case panel, name, icon, blocks, truncated, message
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            panel = try c.decode(String.self, forKey: .panel)
+            name = try c.decode(String.self, forKey: .name)
+            icon = try c.decode(String.self, forKey: .icon)
+            blocks = try c.decodeIfPresent([MarkdownBlock].self, forKey: .blocks)
+            truncated = try c.decodeIfPresent(Bool.self, forKey: .truncated) ?? false
+            message = try c.decodeIfPresent(String.self, forKey: .message)
+        }
+    }
+
+    struct SpaceProject: Decodable, Equatable, Identifiable, Sendable {
+        let id: String
+        let name: String
+        let projectIcon: ProjectIconInfo?
+    }
+
     struct Space: Decodable, Equatable, Sendable {
+        let documents: [SpaceDocument]?
+        let projects: [SpaceProject]?
         let facts: [Fact]
         let note: String
     }

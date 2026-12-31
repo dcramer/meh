@@ -40,8 +40,6 @@ pub(crate) const BESIDE_A_ROW: f32 = 8.;
 const ALL_PANELS: &str = "all-panels";
 const PREVIEW_MAX_HEIGHT: f32 = 94.;
 const PREVIEW_FADE_HEIGHT: f32 = 28.;
-const PREVIEW_SNIPPET_BYTES: usize = 2048;
-const PREVIEW_SNIPPET_LINES: usize = 24;
 
 enum SpaceDocumentPreview {
     Markdown {
@@ -1575,7 +1573,7 @@ fn sync_preview(
         *slot = None;
         return None;
     }
-    let (snippet, truncated) = preview_snippet(raw);
+    let (snippet, truncated) = meh_client::markdown::preview_snippet(raw);
     if let Some(cached) = slot.as_mut() {
         if cached.hash == hash && cached.text == snippet {
             return Some((cached.view.clone(), cached.truncated));
@@ -1601,45 +1599,10 @@ fn sync_preview(
     Some((view, truncated))
 }
 
-fn preview_snippet(raw: &str) -> (&str, bool) {
-    let mut end = 0usize;
-    for (lines, line) in raw.split_inclusive('\n').enumerate() {
-        let next = end + line.len();
-        if next > PREVIEW_SNIPPET_BYTES || lines >= PREVIEW_SNIPPET_LINES {
-            if end == 0 {
-                let mut cap = PREVIEW_SNIPPET_BYTES.min(raw.len());
-                while cap > 0 && !raw.is_char_boundary(cap) {
-                    cap -= 1;
-                }
-                return (&raw[..cap], cap < raw.len());
-            }
-            return (&raw[..end], true);
-        }
-        end = next;
-    }
-    (raw, false)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::prelude::v1::test;
-
-    #[test]
-    fn preview_snippet_keeps_short_docs_and_bounds_large_ones() {
-        let short = "# House\n\n- Boiler serviced.\n";
-        assert_eq!(preview_snippet(short), (short, false));
-
-        let many_lines = (0..40).map(|i| format!("- line {i}\n")).collect::<String>();
-        let (snippet, truncated) = preview_snippet(&many_lines);
-        assert!(truncated);
-        assert_eq!(snippet.lines().count(), PREVIEW_SNIPPET_LINES);
-
-        let one_huge_line = "é".repeat(PREVIEW_SNIPPET_BYTES);
-        let (snippet, truncated) = preview_snippet(&one_huge_line);
-        assert!(truncated);
-        assert!(snippet.len() <= PREVIEW_SNIPPET_BYTES);
-    }
 
     #[test]
     fn overview_places_work_above_artifacts_with_section_spacing() {

@@ -28,12 +28,7 @@ pub(crate) fn is_active_code_selection(owner: EntityId, path: &str, cx: &App) ->
 }
 
 pub(crate) fn is_markdown_path(path: &str) -> bool {
-    let ext = path.rsplit('.').next().filter(|ext| ext.len() < path.len());
-    ext.is_some_and(|ext| {
-        ext.eq_ignore_ascii_case("md")
-            || ext.eq_ignore_ascii_case("markdown")
-            || ext.eq_ignore_ascii_case("mdx")
-    })
+    meh_client::markdown::is_markdown_path(path)
 }
 
 pub(crate) fn byte_range_to_lines(source: &str, range: Range<usize>) -> Option<(u32, u32)> {

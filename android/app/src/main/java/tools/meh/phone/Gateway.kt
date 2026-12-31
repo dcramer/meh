@@ -306,6 +306,12 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         else ask("pin_page", "extension" to extension, "page" to page, "pinned" to pinned)
     }
 
+    fun composeProject(project: String) {
+        lastProject = project
+        if (start?.str("project") != project) start = null
+        ask("compose", "project" to project)
+    }
+
     val last get() = state.obj("last").takeIf { shot == null }
 
     fun signIn(to: String) = ask("sign_in", "to" to to)

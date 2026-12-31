@@ -1,15 +1,17 @@
+use crate::view::project_icon_json;
 use meh_client::{
     attachments, automations,
     client_state::ClientState,
+    devices,
     files::LARGEST_WORDS,
     formatting::{ago, bytes, sentence},
-    now_ms,
+    markdown, now_ms,
     query::{Fresh, LiveQuery, Shows},
-    spaces::{self, MEMORY_FILE, Memory, file_within, files_in_order, linked_names},
+    spaces::{self, MEMORY_FILE, Memory, file_within, files_in_order, linked_projects},
     tabs::SpacePanel,
 };
 use meh_link::api::{
-    Index, SpaceSummary,
+    Index, Listed, SpaceSummary,
     spaces::{GetSpaceBrief, GetSpaceFiles, GetSpaceMemory, SpaceBrief, SpaceEntry, SpaceFiles},
     views::{Looked, Saw},
 };
@@ -83,7 +85,10 @@ pub fn shown_space(index: &Index, thread: ThreadId) -> Option<(SpaceId, &SpaceSu
 }
 
 pub fn panel_rows(index: &Index, space: SpaceId, its: &SpaceSummary) -> Vec<Value> {
-    let views = spaces::panels(its).into_iter().filter_map(SpaceView::of);
+    let views = spaces::panels(its)
+        .into_iter()
+        .filter(|panel| matches!(panel, SpacePanel::Files))
+        .filter_map(SpaceView::of);
     let mut rows: Vec<Value> = views
         .map(|view| {
             let panel = view
@@ -134,14 +139,128 @@ pub fn panel_rows(index: &Index, space: SpaceId, its: &SpaceSummary) -> Vec<Valu
     rows
 }
 
-pub fn details(index: &Index, its: &SpaceSummary) -> Value {
-    let projects = linked_names(index, its);
-    let projects = (!projects.is_empty()).then(|| ("Projects", projects.join(", ")));
-    let computer = ("Computer", index.state.device_name(its.owner_device_id));
-    let facts = projects.into_iter().chain([computer]);
-    let facts = facts.map(|(name, says)| json!({"name": name, "says": says}));
+fn document_preview_json(
+    view: SpaceView,
+    panel: SpacePanel,
+    markdown_source: Option<&str>,
+    message: Option<String>,
+) -> Value {
+    let (blocks, truncated, message) = match markdown_source {
+        Some(raw) if !raw.trim().is_empty() => {
+            let (snippet, truncated) = markdown::preview_snippet(raw);
+            let blocks = markdown::parse(snippet);
+            if blocks.is_empty() {
+                (None, false, message)
+            } else {
+                (Some(blocks), truncated, None)
+            }
+        }
+        _ => (None, false, message),
+    };
     json!({
-        "facts": facts.collect::<Vec<_>>(),
+        "panel": view,
+        "name": panel.name(),
+        "icon": panel.icon(),
+        "blocks": blocks,
+        "truncated": truncated,
+        "message": message,
+    })
+}
+
+fn brief_preview(brief: Option<Shows<SpaceBrief>>) -> Value {
+    match brief {
+        Some(Shows::Here { answer, .. }) => document_preview_json(
+            SpaceView::Brief,
+            SpacePanel::Brief,
+            Some(&answer.text),
+            Some("No brief yet.".to_owned()),
+        ),
+        Some(Shows::Not { why }) => document_preview_json(
+            SpaceView::Brief,
+            SpacePanel::Brief,
+            None,
+            Some(sentence(&why)),
+        ),
+        Some(Shows::NotYet { is_slow: true } | Shows::Before { is_slow: true, .. }) => {
+            document_preview_json(
+                SpaceView::Brief,
+                SpacePanel::Brief,
+                None,
+                Some("Loading…".to_owned()),
+            )
+        }
+        _ => document_preview_json(SpaceView::Brief, SpacePanel::Brief, None, None),
+    }
+}
+
+fn memory_preview(memory: Option<Memory>) -> Value {
+    match memory {
+        Some(Memory::Live { memory, .. }) => document_preview_json(
+            SpaceView::Memory,
+            SpacePanel::Memory,
+            Some(&memory.text),
+            Some("Nothing in MEMORY.md yet.".to_owned()),
+        ),
+        Some(Memory::Snapshot { memory, says }) => document_preview_json(
+            SpaceView::Memory,
+            SpacePanel::Memory,
+            Some(&memory.text),
+            Some(says),
+        ),
+        Some(Memory::Unknown { why } | Memory::Not { why }) => document_preview_json(
+            SpaceView::Memory,
+            SpacePanel::Memory,
+            None,
+            Some(sentence(&why)),
+        ),
+        Some(Memory::NotYet { is_slow: true }) => document_preview_json(
+            SpaceView::Memory,
+            SpacePanel::Memory,
+            None,
+            Some("Loading…".to_owned()),
+        ),
+        _ => document_preview_json(SpaceView::Memory, SpacePanel::Memory, None, None),
+    }
+}
+
+pub fn details(
+    index: &Index,
+    its: &SpaceSummary,
+    listed: &Listed,
+    brief: Option<Shows<SpaceBrief>>,
+    memory: Option<Memory>,
+) -> Value {
+    let documents = vec![brief_preview(brief), memory_preview(memory)];
+    let projects: Vec<Value> = linked_projects(index, its)
+        .into_iter()
+        .map(|(id, name, icon)| {
+            json!({
+                "id": id,
+                "name": name,
+                "project_icon": project_icon_json(&icon),
+            })
+        })
+        .collect();
+    let owner = index.device(its.owner_device_id);
+    let device_name = index.state.device_name(its.owner_device_id);
+    let computer = if owner.is_online() {
+        device_name
+    } else {
+        format!(
+            "{device_name}, {}",
+            devices::in_a_word(owner.is).to_lowercase()
+        )
+    };
+    let mut facts = vec![json!({"name": "Computer", "says": computer})];
+    if spaces::can_archive(index, its)
+        && let Some(profile) = index.state.profiles.get(&listed.summary.profile)
+    {
+        facts.push(json!({"name": "Profile", "says": profile.name}));
+    }
+    json!({
+        "documents": documents,
+        "projects": projects,
+        "facts": facts,
         "note": MANAGED_ELSEWHERE,
     })
 }
@@ -357,12 +476,20 @@ fn draw_files(path: &str, files: &SpaceFiles, note: Option<String>) -> Shows<Loo
     let view = match std::str::from_utf8(bytes_here) {
         _ if attachments::picture(&path).is_some() => View::File { path },
         Ok("") => View::nothing(EMPTY_FILE),
-        Ok(text) if text.len() as u64 <= LARGEST_WORDS && !text.contains('\0') => View::Code {
-            path,
-            text: text.to_owned(),
-            line: None,
-            saves: false,
-        },
+        Ok(text) if text.len() as u64 <= LARGEST_WORDS && !text.contains('\0') => {
+            if markdown::is_markdown_path(&path) {
+                View::Markdown {
+                    text: text.to_owned(),
+                }
+            } else {
+                View::Code {
+                    path,
+                    text: text.to_owned(),
+                    line: None,
+                    saves: false,
+                }
+            }
+        }
         _ => {
             let size = bytes(bytes_here.len() as u64);
             View::nothing_since(NOT_SHOWN, format!("It's {size}."))
@@ -428,4 +555,33 @@ fn draw_automations(index: &Index, space: SpaceId, as_of: Option<String>) -> Sho
         ],
     };
     looked(noted(note, view), &key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn document_preview_falls_back_when_markdown_has_no_blocks_and_flags_truncation() {
+        let comment_only = document_preview_json(
+            SpaceView::Brief,
+            SpacePanel::Brief,
+            Some("<!-- hidden -->"),
+            Some("No brief yet.".to_owned()),
+        );
+        assert_eq!(comment_only["blocks"], Value::Null);
+        assert_eq!(comment_only["truncated"], false);
+        assert_eq!(comment_only["message"], "No brief yet.");
+
+        let long = (0..40).map(|i| format!("- item {i}\n")).collect::<String>();
+        let clipped = document_preview_json(
+            SpaceView::Memory,
+            SpacePanel::Memory,
+            Some(&long),
+            Some("Nothing in MEMORY.md yet.".to_owned()),
+        );
+        assert_eq!(clipped["truncated"], true);
+        assert_eq!(clipped["message"], Value::Null);
+        assert!(clipped["blocks"].is_array());
+    }
 }

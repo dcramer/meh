@@ -9,7 +9,8 @@ use meh_client::{
     overview::{
         ASKS_BEFORE_THE_END, NOTHING_YET, Row, SEARCH, icon_or_puzzle, made, searches, shown_by,
     },
-    query::{Fresh, LiveQueries, SAYS_LOADING_AFTER, Shows},
+    query::{Fresh, LiveQueries, LiveQuery, SAYS_LOADING_AFTER, Shows},
+    spaces::Memory,
     subthreads,
     tabs::{Key, Tab, not_on},
     thread_artifacts::ThreadArtifacts,
@@ -18,13 +19,14 @@ use meh_client::{
 use meh_link::{
     api::{
         Index, Listed, OnScreen, UnseenItems,
+        spaces::{GetSpaceBrief, GetSpaceMemory},
         threads::ThingPage,
         views::{GetPanels, Inside},
     },
     thread_search,
 };
 use meh_proto::{
-    id::ThreadId,
+    id::{SpaceId, ThreadId},
     shown_item::{Kind, ShownItem, ShownItemRef},
     ui::Glance,
 };
@@ -56,10 +58,13 @@ pub struct Overview {
     on: Option<Listing>,
     since: Option<Instant>,
     held: Option<Held>,
+    held_space: Option<SpaceId>,
     is_away: bool,
     panels: LiveQueries<GetPanels>,
     newest: LiveQueries<ThreadArtifacts>,
     all: LiveQueries<ThreadArtifacts>,
+    space_brief: LiveQueries<GetSpaceBrief>,
+    space_memory: LiveQueries<GetSpaceMemory>,
     told: Value,
     had: Option<(ThreadId, Vec<OnScreen>)>,
 }
@@ -178,6 +183,20 @@ impl Overview {
             listed.is_some_and(|listed| !is_starting(listed))
         };
         self.is_away = !is_looked_at;
+        let active_overview = self
+            .on
+            .as_ref()
+            .filter(|on| is_looked_at && !on.subthreads && on.words.is_none());
+        let space = active_overview
+            .and_then(|on| shown_space(&board.index, on.thread))
+            .map(|(space, _)| space);
+        if space != self.held_space {
+            self.space_brief
+                .are(board, space.map(|space| GetSpaceBrief { space }));
+            self.space_memory
+                .are(board, space.map(|space| GetSpaceMemory { space }));
+            self.held_space = space;
+        }
         let on = self.on.as_ref().filter(|_| is_looked_at);
         let on = on.filter(|on| !on.subthreads).filter(has_started);
         let had = self.held.as_ref();
@@ -339,12 +358,25 @@ impl Overview {
             })
             .collect();
         let has_older_news = new.any(|its| !shown_keys.contains(&Tab::thing(its).key));
+        let space_details = space.map(|(space_id, its)| {
+            let brief = self
+                .space_brief
+                .all()
+                .find(|live| live.of().space == space_id)
+                .map(LiveQuery::now);
+            let memory = self
+                .space_memory
+                .all()
+                .find(|live| live.of().space == space_id)
+                .map(|live| Memory::now(index, live));
+            details(index, its, listed, brief, memory)
+        });
         json!({
             "heard": "overview",
             "thread": on.thread,
             "context": context_usage::of_thread(&listed.summary),
             "panels": panels,
-            "space": space.map(|(_, its)| details(index, its)),
+            "space": space_details,
             "subthreads": subthreads,
             "artifacts": artifacts,
             "archived_artifacts_count": archived_artifacts_count,

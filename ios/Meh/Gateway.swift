@@ -152,6 +152,10 @@ extension Gateway {
 
 struct SpaceInfo: Codable, Equatable, Sendable {
     let `where`: String
+    let deviceName: String?
+    let deviceIcon: String?
+    let deviceState: String?
+    let online: Bool?
     let unavailable: String?
     let hasBegun: Bool
     let picksItsModel: Bool
@@ -755,6 +759,12 @@ final class Gateway {
 
     func setConversationView(_ view: String) {
         tell(["ask": "set_conversation_view", "view": view])
+    }
+
+    func compose(project: String) {
+        UserDefaults.standard.set(project, forKey: NewThreadScreen.lastProject)
+        if start?.project != project { start = nil }
+        tell(["ask": "compose", "project": project])
     }
 
     func flushOutbox(for timeout: Duration) async -> Bool {

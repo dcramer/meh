@@ -6,6 +6,7 @@ struct OverviewPage: View {
     @Binding var open: OpenPanel
     let buttons: PanelButtons
     let openThread: (String) -> Void
+    let openProject: (String) -> Void
     @State private var showArchivedArtifacts = false
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
@@ -20,6 +21,25 @@ struct OverviewPage: View {
             PanelHeader(title: "Overview") { buttons }
             RowsOfAList(says: shown?.says, isLoading: shown?.isLoading == true) {
                 if let context = shown?.context { ContextCard(context: context) }
+                if let space = shown?.space,
+                    !(space.documents ?? []).isEmpty || !(space.projects ?? []).isEmpty
+                {
+                    SpaceOverviewCard(
+                        documents: space.documents ?? [],
+                        projects: space.projects ?? [],
+                        openDocument: { doc in
+                            Keyboard.dismiss()
+                            open.looking = Looking(on: Where(thread: open.thread, panel: doc.panel), name: doc.name)
+                        },
+                        openProject: { project in
+                            Keyboard.dismiss()
+                            openProject(project)
+                        }
+                    )
+                    .padding(.horizontal, aroundARow)
+                    .padding(.top, 4)
+                    .padding(.bottom, 6)
+                }
                 ForEach(shown?.panels ?? []) { its in
                     ListRow(
                         icon: its.icon, name: its.name, about: its.about, note: its.says, counts: its.counts,
@@ -343,6 +363,96 @@ private struct RowsOfAList<Rows: View>: View {
             .padding(.bottom, 20)
         }
         .scrollDismissesKeyboard(.interactively)
+    }
+}
+
+private struct SpaceOverviewCard: View {
+    let documents: [Overview.SpaceDocument]
+    let projects: [Overview.SpaceProject]
+    let openDocument: (Overview.SpaceDocument) -> Void
+    let openProject: (String) -> Void
+    @Environment(\.look) private var look
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(documents.enumerated()), id: \.element.id) { index, doc in
+                if index > 0 {
+                    Rectangle()
+                        .fill(look.line)
+                        .frame(height: 1)
+                }
+                Button { openDocument(doc) } label: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            Icon(name: doc.icon, size: 15)
+                                .foregroundStyle(look.quiet)
+                            Text(doc.name)
+                                .font(.sans(Size.control, .medium))
+                                .foregroundStyle(look.text)
+                                .lineLimit(1)
+                            Spacer(minLength: 8)
+                            Icon(name: "chevron-right", size: 14)
+                                .foregroundStyle(look.faint)
+                        }
+                        if let blocks = doc.blocks, !blocks.isEmpty {
+                            CompactMarkdownPreview(blocks: blocks, truncated: doc.truncated)
+                        } else if let message = doc.message, !message.isEmpty {
+                            Text(message)
+                                .font(.besideTitle)
+                                .foregroundStyle(look.faint)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 11)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(Press())
+                .accessibilityElement(children: .combine)
+                .named(doc.name)
+            }
+            if !projects.isEmpty {
+                if !documents.isEmpty {
+                    Rectangle()
+                        .fill(look.line)
+                        .frame(height: 1)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Projects")
+                        .font(.note)
+                        .foregroundStyle(look.faint)
+                        .accessibilityAddTraits(.isHeader)
+                    Wrapping(gap: 8) {
+                        ForEach(projects) { project in
+                            Button { openProject(project.id) } label: {
+                                HStack(spacing: 6) {
+                                    ProjectIconView(icon: project.projectIcon, size: 16)
+                                    Text(project.name)
+                                        .font(.control)
+                                        .foregroundStyle(look.text)
+                                        .lineLimit(1)
+                                }
+                                .padding(.horizontal, 10)
+                                .holdsText(38)
+                                .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(Press())
+                            .accessibilityLabel("Project: \(project.name)")
+                            .accessibilityHint("Starts a new thread in \(project.name)")
+                            .named("Project: \(project.name)")
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+            }
+        }
+        .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.card))
+        .clipShape(RoundedRectangle(cornerRadius: Rounded.card))
     }
 }
 

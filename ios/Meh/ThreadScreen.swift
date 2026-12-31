@@ -38,9 +38,9 @@ struct ThreadScreen: View {
         VStack(spacing: 0) {
             TopBar(
                 title: info?.title ?? "", titleIcon: space == nil ? nil : info?.projectTile,
-                note: space?.where ?? info?.projectName, noteIcon: space == nil ? info?.projectIcon : nil,
+                note: note, noteIcon: noteIcon,
                 noteProjectIcon: space == nil ? info?.projectTile : nil, parent: parent,
-                profile: profile, syncNote: gateway.syncNote, device: device, pr: info?.pr, back: back, backToThreads: true
+                profile: profile, compactProfileIfTight: space != nil, syncNote: gateway.syncNote, device: device, pr: info?.pr, back: back, backToThreads: true
             ) { if !hasSideButtons { menu } }
             VStack(spacing: 0) {
                 ZStack {
@@ -122,8 +122,26 @@ struct ThreadScreen: View {
         return TopBarParent(title: title, project: project) { go(parent) }
     }
 
+    private var note: String? {
+        guard let info else { return nil }
+        if let space = info.space {
+            let name = space.deviceName ?? info.workerName
+            let online = space.online ?? info.online
+            let state = space.deviceState ?? info.workerState
+            return online ? name : "\(name), \(state.lowercased())"
+        }
+        return info.projectName
+    }
+
+    private var noteIcon: String? {
+        guard let info else { return nil }
+        if let space = info.space { return space.deviceIcon ?? info.workerIcon }
+        return info.projectIcon
+    }
+
     private var profile: TopBarItem? {
-        guard let info, info.space == nil, let name = info.profileName, let icon = info.profileIcon else { return nil }
+        guard let info, let name = info.profileName, let icon = info.profileIcon else { return nil }
+        if let space = info.space, !space.hasBegun { return nil }
         return TopBarItem(icon: icon, name: name)
     }
 
@@ -204,9 +222,12 @@ struct ThreadScreen: View {
             case "things": shown?.all.map { _ in OpenPanel(thread: thread, page: .all) }
             case "subthreads": shown?.subthreads.map { _ in OpenPanel(thread: thread, page: .subthreads) }
             case "thing": shown?.things.first { $0.opens?.thing != nil }?.page.map { OpenPanel(thread: thread, page: $0) }
-            case let panel: shown?.panels.first { $0.panel == panel }.map { its in
-                OpenPanel(thread: thread, looking: Looking(on: Where(thread: thread, panel: its.panel), name: its.name))
-            }
+            case let panel:
+                shown?.panels.first { $0.panel == panel }.map { its in
+                    OpenPanel(thread: thread, looking: Looking(on: Where(thread: thread, panel: its.panel), name: its.name))
+                } ?? shown?.space?.documents?.first { $0.panel == panel }.map { its in
+                    OpenPanel(thread: thread, looking: Looking(on: Where(thread: thread, panel: its.panel), name: its.name))
+                }
             }
         }
         guard shot.panel != "overview" else { return }

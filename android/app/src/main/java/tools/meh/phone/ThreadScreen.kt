@@ -197,13 +197,21 @@ private fun TopBar(
         ) {
             Text(title, style = Type.barTitle, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val syncNote = gateway.syncNote
+            val hasSpaceProfile = space != null &&
+                info.str("profile_name").isNotEmpty() &&
+                space.bool("has_begun")
             if (syncNote?.isUpdating == false) {
                 FirstThatFits(
-                    { BesideTitleLine(gateway, info, syncNote, namesDevice = true) },
-                    { BesideTitleLine(gateway, info, syncNote, namesDevice = false) }
+                    { BesideTitleLine(gateway, info, syncNote, namesDevice = true, namesProfile = true) },
+                    { BesideTitleLine(gateway, info, syncNote, namesDevice = false, namesProfile = true) }
+                )
+            } else if (syncNote == null && hasSpaceProfile) {
+                FirstThatFits(
+                    { BesideTitleLine(gateway, info, syncNote, namesDevice = true, namesProfile = true) },
+                    { BesideTitleLine(gateway, info, syncNote, namesDevice = true, namesProfile = false) }
                 )
             } else {
-                BesideTitleLine(gateway, info, syncNote, namesDevice = true)
+                BesideTitleLine(gateway, info, syncNote, namesDevice = true, namesProfile = true)
             }
         }
         val spaceView = space?.str("view").orEmpty()
@@ -249,7 +257,13 @@ private fun BesideProject(tile: JSONObject?, fallbackIcon: String, words: String
 }
 
 @Composable
-private fun BesideTitleLine(gateway: Gateway, info: JSONObject, syncNote: SyncNote?, namesDevice: Boolean) {
+private fun BesideTitleLine(
+    gateway: Gateway,
+    info: JSONObject,
+    syncNote: SyncNote?,
+    namesDevice: Boolean,
+    namesProfile: Boolean
+) {
     val within = info.str("parent_title")
     val opensParent = info.str("parent").isNotEmpty() && within.isNotEmpty()
     val isElsewhere = opensParent && info.bool("in_another_project")
@@ -257,10 +271,14 @@ private fun BesideTitleLine(gateway: Gateway, info: JSONObject, syncNote: SyncNo
     val pr = info.obj("pr")
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f, fill = false)) {
-            if (space != null) Text(
-                space.str("where"), style = Type.besideTitle, color = LocalLook.current.quiet,
-                maxLines = 1, overflow = TextOverflow.Ellipsis
-            ) else if (opensParent) Within(within) else BesideProject(
+            if (space != null) {
+                val deviceName = space.str("device_name").ifEmpty { info.str("worker_name") }
+                val deviceIcon = space.str("device_icon").ifEmpty { info.str("worker_icon") }
+                val online = if (!space.isNull("online")) space.bool("online") else info.bool("online")
+                val deviceState = space.str("device_state").ifEmpty { info.str("worker_state") }
+                val label = if (online) deviceName else "$deviceName, ${deviceState.lowercase()}"
+                BesideTitle(deviceIcon, label)
+            } else if (opensParent) Within(within) else BesideProject(
                 info.obj("project_tile"),
                 info.str("project_icon"),
                 info.str("project_name")
@@ -276,8 +294,14 @@ private fun BesideTitleLine(gateway: Gateway, info: JSONObject, syncNote: SyncNo
             }
         }
         val profileName = info.str("profile_name")
-        val hasProfile = space == null && profileName.isNotEmpty()
-        val profile = @Composable { BesideTitle(info.str("profile_icon"), profileName.takeUnless { isElsewhere }) }
+        val hasProfile = profileName.isNotEmpty() && (space == null || space.bool("has_begun"))
+        val profile = @Composable {
+            BesideTitle(
+                info.str("profile_icon"),
+                profileName.takeIf { namesProfile && !isElsewhere },
+                spokenName = profileName
+            )
+        }
         if (syncNote != null) {
             Box(contentAlignment = Alignment.CenterStart) {
                 if (syncNote.isUpdating && hasProfile) Box(Modifier.alpha(0f).clearAndSetSemantics {}) { profile() }
@@ -311,9 +335,12 @@ private fun FirstThatFits(vararg candidates: @Composable () -> Unit) {
 }
 
 @Composable
-private fun BesideTitle(icon: String, words: String?) {
+private fun BesideTitle(icon: String, words: String?, spokenName: String? = null) {
     val look = LocalLook.current
-    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+    val described = if (words == null && !spokenName.isNullOrEmpty()) {
+        Modifier.semantics(mergeDescendants = true) { contentDescription = spokenName }
+    } else Modifier
+    Row(described, horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, 12.dp, look.faint)
         if (words != null) Text(words, style = Type.besideTitle, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
