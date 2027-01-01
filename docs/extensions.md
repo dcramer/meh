@@ -37,6 +37,8 @@ keeps an extension's **account**, calls its **server at an address**, passes on 
   against an extension that lies: it could point at what somebody else wrote there, or read a project's keys itself. Whoever
   adds it trusts it with that.
 - **Scopes are all or nothing, in meh's words.** One that this meh doesn't know stops it from loading.
+- **Something optional needs no new `api`.** Add it to the current one, above all while no release has that. Raise it only once a
+  release does, and an extension has to know if what's new is there.
 - **A manifest has one shape inside meh.** Since `"api": 11` each part has one field with everything about it. Only
   `crates/meh-proto/src/extension/manifest_compat.rs` knows the names from before. Somebody's own extension with those is never rewritten, so its mark stays. An app or a
   device that doesn't know the new shape gets the old names, a line in front of the code, and a mark of exactly that. An offer
