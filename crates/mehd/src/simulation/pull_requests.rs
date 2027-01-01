@@ -213,7 +213,7 @@ impl Watched {
     }
 
     async fn at_every_checkpoint(mut self, check: impl AsyncFn(&Self)) {
-        self.simulation.runtime.is_led(false);
+        self.simulation.runtime.finishes_every_turn();
         check(&self).await;
         self.simulation.running.shutdown().await;
         self.simulation.devices.clear();
