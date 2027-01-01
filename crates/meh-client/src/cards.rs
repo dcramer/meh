@@ -3,19 +3,26 @@ use meh_proto::id::ThreadId;
 use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};
 
-pub const MOST_LOADED: usize = 4;
+pub const MOST_HIDDEN_PAGES: usize = 20;
 pub const MOST_OPEN: usize = 30;
 pub const MOST_SAVED: usize = 100;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct CardId {
-    pub thread: ThreadId,
+    pub thread: Option<ThreadId>,
     pub key: Key,
 }
 
 impl CardId {
     pub fn new(thread: ThreadId, key: Key) -> Self {
-        Self { thread, key }
+        Self {
+            thread: Some(thread),
+            key,
+        }
+    }
+
+    pub fn standalone(key: Key) -> Self {
+        Self { thread: None, key }
     }
 
     pub fn is_same(&self, other: &Self) -> bool {
@@ -162,6 +169,8 @@ impl<C> Cards<C> {
         for (id, entry) in &mut self.live {
             if entry.is_shown && !visible.contains(id) {
                 entry.is_shown = false;
+                self.tick += 1;
+                entry.last_used = self.tick;
                 entry.card.hidden(ctx);
             }
         }
@@ -177,41 +186,34 @@ impl<C> Cards<C> {
         }
     }
 
-    pub fn trim<Ctx>(&mut self, most_loaded: usize, most_open: usize, ctx: &Ctx)
+    pub fn trim<Ctx>(&mut self, most_pages: usize, most_light: usize, ctx: &Ctx)
     where
         C: Card<Ctx>,
     {
-        loop {
-            let loaded = self
-                .live
-                .values()
-                .filter(|entry| entry.card.memory_bytes(ctx) > 0)
-                .count();
-            if loaded <= most_loaded {
-                break;
+        let mut pages = vec![];
+        let mut light = vec![];
+        let mut light_open = 0;
+        for (id, entry) in &self.live {
+            let is_page = entry.card.memory_bytes(ctx) > 0;
+            light_open += usize::from(!is_page);
+            if entry.is_shown {
+                continue;
             }
-            let victim = self
-                .live
-                .iter()
-                .filter(|(_, entry)| !entry.is_shown && entry.card.memory_bytes(ctx) > 0)
-                .min_by_key(|(_, entry)| (!entry.card.can_reopen(ctx), entry.last_used))
-                .map(|(id, _)| id.clone());
-            let Some(victim) = victim else {
-                break;
-            };
-            self.evict(&victim, ctx);
+            let can_reopen = entry.card.can_reopen(ctx);
+            if is_page {
+                pages.push((!can_reopen, entry.last_used, id));
+            } else if can_reopen {
+                light.push((entry.last_used, id));
+            }
         }
-        while self.live.len() > most_open {
-            let victim = self
-                .live
-                .iter()
-                .filter(|(_, entry)| !entry.is_shown)
-                .min_by_key(|(_, entry)| (!entry.card.can_reopen(ctx), entry.last_used))
-                .map(|(id, _)| id.clone());
-            let Some(victim) = victim else {
-                return;
-            };
-            self.evict(&victim, ctx);
+        pages.sort_unstable();
+        light.sort_unstable();
+        let extra_pages = pages.len().saturating_sub(most_pages);
+        let extra_light = light_open.saturating_sub(most_light);
+        let pages = pages.into_iter().take(extra_pages).map(|(_, _, id)| id);
+        let light = light.into_iter().take(extra_light).map(|(_, id)| id);
+        for id in pages.chain(light).cloned().collect::<Vec<_>>() {
+            self.evict(&id, ctx);
         }
     }
 
@@ -231,8 +233,8 @@ impl<C> Cards<C> {
     }
 
     pub fn forget_thread(&mut self, thread: ThreadId) {
-        self.live.retain(|id, _| id.thread != thread);
-        self.saved.retain(|(id, _)| id.thread != thread);
+        self.live.retain(|id, _| id.thread != Some(thread));
+        self.saved.retain(|(id, _)| id.thread != Some(thread));
     }
 
     pub fn clear(&mut self) {
@@ -385,7 +387,7 @@ mod tests {
         );
         cards.sync_visible(std::slice::from_ref(&high_shown), &mut ());
 
-        cards.trim(2, MOST_OPEN, &());
+        cards.trim(1, MOST_OPEN, &());
         assert!(!cards.contains(&low_old), "oldest reopenable goes first");
         assert!(
             !cards.contains(&low_new),
@@ -398,18 +400,58 @@ mod tests {
         assert!(cards.contains(&high_shown), "shown card stays");
         assert_eq!(cards.take_saved(&low_old), Some(json!({"at": 3})));
 
-        cards.trim(1, MOST_OPEN, &());
+        cards.trim(0, MOST_OPEN, &());
         assert!(
             !cards.contains(&high_old),
             "non-reopenable hidden goes when no reopenable left"
         );
         assert!(cards.contains(&high_shown), "shown card is never evicted");
+    }
 
-        cards.trim(0, MOST_OPEN, &());
-        assert!(
-            cards.contains(&high_shown),
-            "shown card survives even over limit"
+    #[test]
+    fn the_most_recently_hidden_pages_stay_and_shown_ones_do_not_count() {
+        let mut cards = Cards::new();
+        let thread = ThreadId::made_at(1);
+        let pages: Vec<_> = (0..MOST_HIDDEN_PAGES + 2)
+            .map(|at| page(thread, &format!("http://localhost:{}/", 3000 + at)))
+            .collect();
+        for id in &pages {
+            cards.insert(id.clone(), FakeCard::heavy(json!({"url": 1}), false));
+        }
+        cards.sync_visible(&[pages[0].clone(), pages[1].clone()], &mut ());
+        cards.trim(MOST_HIDDEN_PAGES, MOST_OPEN, &());
+        assert_eq!(cards.len(), pages.len(), "two are shown, the rest fit");
+
+        cards.sync_visible(std::slice::from_ref(&pages[1]), &mut ());
+        cards.trim(MOST_HIDDEN_PAGES, MOST_OPEN, &());
+        assert!(cards.contains(&pages[0]), "it was hidden last");
+        assert!(!cards.contains(&pages[2]), "it was hidden for longest");
+        assert_eq!(cards.len(), pages.len() - 1);
+    }
+
+    #[test]
+    fn unsaved_edits_and_open_pages_stay_however_many_light_cards_there_are() {
+        let mut cards = Cards::new();
+        let thread = ThreadId::made_at(1);
+        let edited = tool(thread, "edited");
+        let open_page = page(thread, "http://localhost:3000/");
+        let mut unsaved = FakeCard::light(Value::Null);
+        unsaved.can_reopen = false;
+        cards.insert(edited.clone(), unsaved);
+        cards.insert(open_page.clone(), FakeCard::heavy(Value::Null, false));
+        for at in 0..MOST_OPEN * 2 {
+            let id = tool(thread, &format!("t{at}"));
+            cards.insert(id, FakeCard::light(Value::Null));
+        }
+        cards.trim(MOST_HIDDEN_PAGES, MOST_OPEN, &());
+        assert!(cards.contains(&edited) && cards.contains(&open_page));
+        assert_eq!(
+            cards.len(),
+            MOST_OPEN + 1,
+            "pages have a limit of their own"
         );
+        cards.trim(MOST_HIDDEN_PAGES, 0, &());
+        assert!(cards.contains(&edited));
     }
 
     #[test]
@@ -449,7 +491,7 @@ mod tests {
         cards.sync_visible(std::slice::from_ref(&shown_oldest), &mut ());
         assert!(cards.len() > MOST_OPEN);
 
-        cards.trim(MOST_LOADED, MOST_OPEN, &());
+        cards.trim(MOST_HIDDEN_PAGES, MOST_OPEN, &());
         assert_eq!(cards.len(), MOST_OPEN);
         assert!(cards.contains(&shown_oldest), "shown card is never evicted");
         assert!(

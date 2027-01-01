@@ -1166,7 +1166,11 @@ impl Tabs {
         }
     }
 
-    pub fn arrive(&mut self, newest_first: &[ShownItem]) -> Vec<Key> {
+    pub fn arrive(
+        &mut self,
+        newest_first: &[ShownItem],
+        is_in_use: impl Fn(&Key) -> bool,
+    ) -> Vec<Key> {
         let looked = self.looked;
         let mut new: Vec<_> = newest_first
             .iter()
@@ -1177,20 +1181,19 @@ impl Tabs {
         self.looked = newest_first
             .first()
             .map_or(looked, |it| it.at.seq.max(looked));
-        let mut again = vec![];
+        let mut replaced = vec![];
         for tab in new {
             if let Some(current) = self.open.first_mut()
                 && self.at.as_ref() == Some(&current.key)
                 && current.is_an_earlier(&tab)
             {
-                let old = current.key.clone();
                 if matches!(current.key, Key::Page(_)) {
-                    (current.name, current.icon) = (tab.name.clone(), tab.icon.clone());
-                } else {
+                    (current.name, current.icon) = (tab.name, tab.icon);
+                } else if !is_in_use(&current.key) {
+                    replaced.push(current.key.clone());
                     self.at = Some(tab.key.clone());
-                    *current = tab.clone();
+                    *current = tab;
                 }
-                again.push(old);
                 continue;
             }
             let mut open = self.main.iter_mut().chain(&mut self.split);
@@ -1198,21 +1201,17 @@ impl Tabs {
                 let old = open.key.clone();
                 if matches!(old, Key::Page(_)) {
                     (open.name, open.icon) = (tab.name, tab.icon);
-                } else {
+                } else if !is_in_use(&old) {
                     let was_at = self.split_at.as_ref() == Some(&old);
                     let next = self.replace_tab(&old, tab);
                     if was_at && self.has_split_key(&next) {
                         self.split_at = Some(next);
                     }
+                    replaced.push(old);
                 }
-                again.push(old);
-                continue;
-            }
-            if matches!(tab.key, Key::Page(_)) {
-                again.push(tab.key);
             }
         }
-        again
+        replaced
     }
 
     pub fn kept(&self) -> Self {
@@ -2037,20 +2036,42 @@ mod tests {
         let mut tabs = Tabs::default();
         tabs.open(tool("changes"));
         let all = things(&[page(3, DOCS, "Docs"), drawing(5, "Tray icon")]);
-        let again = tabs.arrive(&all);
+        let again = tabs.arrive(&all, |_| false);
         assert_eq!(names(&tabs), ["changes"]);
         assert_eq!(tabs.at, Some(Key::Tool("changes".into())));
-        assert_eq!(again, [Key::Page(DOCS.into())]);
+        assert_eq!(again, []);
 
-        let mut events = vec![drawing(2, "Tray icon"), drawing(3, "Logo")];
+        let picture = |seq, title| shown(seq, title, "image/png");
+        let mut events = vec![picture(2, "Tray icon"), picture(3, "Logo")];
         let mut tabs = Tabs::default();
         tabs.open(Tab::thing(&things(&events)[1]));
-        tabs.arrive(&things(&events));
-        events.push(drawing(7, "Tray icon"));
-        let again = tabs.arrive(&things(&events));
+        tabs.arrive(&things(&events), |_| false);
+        events.push(picture(7, "Tray icon"));
+        let again = tabs.arrive(&things(&events), |_| false);
         assert_eq!(names(&tabs), ["Tray icon"]);
         assert_eq!(tabs.at, Some(Key::Block { seq: 7, index: 0 }));
         assert_eq!(again, [Key::Block { seq: 2, index: 0 }]);
+    }
+
+    #[test]
+    fn a_page_in_use_stays_when_the_agent_shows_a_new_version() {
+        let mut events = vec![drawing(2, "Plan")];
+        let old = Tab::thing(&things(&events)[0]);
+        let mut tabs = Tabs::default();
+        tabs.open_split(old.clone(), SplitOpen::Pinned);
+        tabs.open_split(Tab::page(DOCS), SplitOpen::Pinned);
+        tabs.arrive(&things(&events), |_| false);
+        events.extend([drawing(7, "Plan"), page(8, DOCS, "Docs")]);
+        let mut unused = tabs.clone();
+        let is_old = |key: &Key| *key == old.key;
+        assert_eq!(tabs.arrive(&things(&events), is_old), []);
+        let open = |tabs: &Tabs| tabs.all().map(|tab| tab.key.clone()).collect::<Vec<_>>();
+        assert_eq!(open(&tabs), [old.key.clone(), Key::Page(DOCS.into())]);
+
+        let replaced = unused.arrive(&things(&events), |_| false);
+        assert_eq!(replaced, [old.key]);
+        let new = Key::Block { seq: 7, index: 0 };
+        assert_eq!(open(&unused), [new, Key::Page(DOCS.into())]);
     }
 
     fn used(seq: u64, id: &str, title: &str) -> Event {
@@ -2103,39 +2124,42 @@ mod tests {
         let mut tabs = Tabs::default();
         let mut events = vec![shown(2, "Logo", "image/png")];
         tabs.open(Tab::thing(&things(&events)[0]));
-        tabs.arrive(&things(&events));
+        tabs.arrive(&things(&events), |_| false);
         events.push(drawing(4, "Logo"));
-        tabs.arrive(&things(&events));
+        tabs.arrive(&things(&events), |_| false);
         assert_eq!(names(&tabs), ["Logo"]);
         assert_eq!(tabs.at, Some(Key::Block { seq: 2, index: 0 }));
 
         events.push(shown(6, "Logo", "image/png"));
-        let again = tabs.arrive(&things(&events));
+        let again = tabs.arrive(&things(&events), |_| false);
         assert_eq!(tabs.at, Some(Key::Block { seq: 6, index: 0 }));
         assert_eq!(again, [Key::Block { seq: 2, index: 0 }]);
 
         let mut page_tabs = Tabs::default();
         page_tabs.open(Tab::page("http://localhost:5173"));
-        let again = page_tabs.arrive(&things(&[page(3, "http://localhost:5173/", "Docs")]));
+        let again = page_tabs.arrive(
+            &things(&[page(3, "http://localhost:5173/", "Docs")]),
+            |_| false,
+        );
         assert_eq!(
             page_tabs.at,
             Some(Key::Page("http://localhost:5173".into())),
             "equivalent URL keeps its cached preview key"
         );
         assert_eq!(page_tabs.current().unwrap().name, "Docs");
-        assert_eq!(again, [Key::Page("http://localhost:5173".into())]);
+        assert_eq!(again, []);
     }
 
     #[test]
-    fn a_drawing_opened_from_its_card_is_redrawn_in_place() {
+    fn a_picture_opened_from_its_card_is_replaced_in_place() {
         let mut tabs = Tabs::default();
-        let mut events = vec![drawing(2, "Logo")];
+        let mut events = vec![shown(2, "Logo", "image/png")];
         let EventKind::Shown { content, .. } = &events[0].kind else {
             unreachable!()
         };
         tabs.open(Tab::block(2, 0, &content[0]));
-        events.push(drawing(4, "Logo"));
-        tabs.arrive(&things(&events));
+        events.push(shown(4, "Logo", "image/png"));
+        tabs.arrive(&things(&events), |_| false);
         assert_eq!(names(&tabs), ["Logo"]);
         assert_eq!(tabs.at, Some(Key::Block { seq: 4, index: 0 }));
     }
@@ -2156,7 +2180,7 @@ mod tests {
             shown(1, "Costs", "text/csv"),
             shown(2, "Plan", "text/markdown"),
         ]);
-        tabs.arrive(&all);
+        tabs.arrive(&all, |_| false);
         assert!(tabs.open.is_empty());
         assert_eq!(listed(&all), ["Plan", "Costs"]);
     }

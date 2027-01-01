@@ -650,7 +650,7 @@ impl Shell {
             return None;
         }
         let id = self.active_card_id(window)?;
-        if id.thread != thread {
+        if id.thread != Some(thread) {
             return None;
         }
         let reply = self.cards.get(&id)?.ambient_reply(cx)?;

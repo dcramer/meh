@@ -394,6 +394,7 @@ pub struct PageHost<V> {
     paused: bool,
     is_covered: bool,
     reload_pending: bool,
+    crashed_while_paused: bool,
     look_dirty: bool,
     render_dirty: bool,
     queued_posts: Vec<(u64, String)>,
@@ -416,6 +417,7 @@ impl<V: View> PageHost<V> {
             paused: false,
             is_covered: false,
             reload_pending: false,
+            crashed_while_paused: false,
             look_dirty: false,
             render_dirty: false,
             queued_posts: vec![],
@@ -466,6 +468,12 @@ impl<V: View> PageHost<V> {
             return;
         }
         self.paused = false;
+        if std::mem::take(&mut self.crashed_while_paused) {
+            (self.look_dirty, self.render_dirty, self.reload_pending) = (false, false, false);
+            self.queued_posts.clear();
+            self.view.reload();
+            return;
+        }
         if std::mem::take(&mut self.look_dirty) {
             self.send_theme();
             if let Some(look) = self.look {
@@ -650,7 +658,11 @@ impl<V: View> PageHost<V> {
         if self.crashes.are_too_many() {
             self.close(KEEPS_CRASHING);
         }
-        self.view.reload();
+        if self.paused {
+            self.crashed_while_paused = true;
+        } else {
+            self.view.reload();
+        }
     }
 
     pub fn unload(&mut self) {
@@ -696,6 +708,7 @@ impl<V: View> PageHost<V> {
     pub fn handle_message(&mut self, message: &Value) -> Option<PageAction> {
         if message["type"] == "ready" {
             self.is_ready = true;
+            self.crashed_while_paused = false;
             self.send(&FrameCommand::Start {
                 token: &self.token,
                 max_message_bytes: Some(MAX_MESSAGE_BYTES),

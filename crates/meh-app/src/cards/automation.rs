@@ -27,6 +27,10 @@ impl AutomationCard {
 }
 
 impl OpenCard for AutomationCard {
+    fn can_reopen(&self, cx: &App) -> bool {
+        !self.view.read(cx).has_unsaved_edits(cx)
+    }
+
     fn shown(&mut self, _: &mut Window, cx: &mut App) {
         self.view.update(cx, |view, _| view.shown());
     }

@@ -334,9 +334,17 @@ impl PanelView {
         if let Some((html, _)) = &self.html {
             html.update(cx, |html, cx| html.resume(cx));
         }
+        if let Some((_, file, _)) = &self.file_view {
+            file.update(cx, |file, cx| file.resume(cx));
+        }
         self.follow_look(window, cx);
         self.sync_html(window, cx);
         cx.notify();
+    }
+
+    fn has_html(&self, cx: &App) -> bool {
+        let html = self.html.as_ref();
+        html.is_some_and(|(html, _)| html.read(cx).has_host())
     }
 
     fn hidden(&mut self, cx: &mut Context<Self>) {
@@ -351,6 +359,9 @@ impl PanelView {
         self.diff_list.clear_follow();
         if let Some((html, _)) = &self.html {
             html.update(cx, |html, cx| html.pause(cx));
+        }
+        if let Some((_, file, _)) = &self.file_view {
+            file.update(cx, |file, cx| file.pause(cx));
         }
     }
 
@@ -1790,19 +1801,13 @@ impl OpenCard for PanelCard {
 
     fn can_reopen(&self, cx: &App) -> bool {
         let view = self.entity.read(cx);
-        !view
-            .dirty_fields
-            .iter()
-            .any(|key| view.fields.contains_key(key))
+        let mut edited = view.dirty_fields.iter();
+        !view.has_html(cx) && !edited.any(|key| view.fields.contains_key(key))
     }
 
     fn memory_bytes(&self, cx: &App) -> usize {
         let view = self.entity.read(cx);
-        let has_html = view
-            .html
-            .as_ref()
-            .is_some_and(|(html, _)| html.read(cx).has_host());
-        if has_html || view.file_view.is_some() {
+        if view.has_html(cx) || view.file_view.is_some() {
             HEAVY_BYTES
         } else {
             0

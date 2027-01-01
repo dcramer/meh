@@ -54,6 +54,8 @@ pub struct Page {
     hub: Entity<AppState>,
     conversation: Conversation<InWindow>,
     names: InPage,
+    paused: bool,
+    crashed_while_paused: bool,
 }
 
 impl Deref for Page {
@@ -126,6 +128,8 @@ impl Page {
                 hub,
                 conversation,
                 names,
+                paused: false,
+                crashed_while_paused: false,
             }
         });
         let (post, mut posts) = unbounded_channel();
@@ -228,8 +232,24 @@ impl Page {
 
     fn crashed(&mut self, cx: &mut Context<Self>) {
         tracing::error!("the conversation page crashed");
+        if self.paused {
+            self.crashed_while_paused = true;
+            return;
+        }
         self.conversation.crashed();
         cx.notify();
+    }
+
+    pub fn pause(&mut self) {
+        self.paused = true;
+    }
+
+    pub fn resume(&mut self, cx: &mut Context<Self>) {
+        self.paused = false;
+        if std::mem::take(&mut self.crashed_while_paused) {
+            self.conversation.crashed();
+            cx.notify();
+        }
     }
 }
 

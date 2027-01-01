@@ -11,15 +11,13 @@ use meh_client::{
     theme::ThemePalette,
 };
 use meh_proto::ui::html_page::Platform;
+use serde_json::Value;
 use std::{
     borrow::Cow,
     ops::{Deref, DerefMut},
     rc::Rc,
-    time::Duration,
 };
 use wry::http::Response;
-
-const KEEPS_HOST_FOR: Duration = Duration::from_secs(60);
 
 pub struct ArtifactFrame {
     host: ArtifactHost<InWindow>,
@@ -165,12 +163,26 @@ pub struct ArtifactView {
     region: Region,
     failed: Option<String>,
     paused: bool,
-    unloading: Option<Task<()>>,
+    saved_view: Value,
 }
 
 impl ArtifactView {
-    pub fn new(cx: &mut App) -> Entity<Self> {
-        cx.new(|_| Self::default())
+    pub fn new(saved_view: Value, cx: &mut App) -> Entity<Self> {
+        cx.new(|_| Self {
+            saved_view,
+            ..Self::default()
+        })
+    }
+
+    pub fn saved_view(&self, cx: &App) -> Value {
+        self.mounted.as_ref().map_or_else(
+            || self.saved_view.clone(),
+            |mounted| mounted.frame.read(cx).saved_view(),
+        )
+    }
+
+    pub fn is_mounted(&self) -> bool {
+        self.mounted.is_some()
     }
 
     pub fn webs(&self, cx: &App) -> Option<(Rc<Web>, Region)> {
@@ -211,7 +223,6 @@ impl ArtifactView {
     }
 
     pub fn pause(&mut self, cx: &mut Context<Self>) {
-        let was_paused = self.paused;
         self.paused = true;
         self.region.set(None);
         if let Some(mounted) = &self.mounted {
@@ -219,29 +230,17 @@ impl ArtifactView {
             web.place(None, &[], 1.0, 1.0);
             mounted.frame.update(cx, |frame, _| frame.host.pause());
         }
-        if was_paused && self.unloading.is_some() {
-            return;
-        }
-        self.unloading = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(KEEPS_HOST_FOR).await;
-            let _ = this.update(cx, |view, cx| {
-                if view.paused {
-                    view.unload(cx);
-                }
-            });
-        }));
     }
 
     pub fn resume(&mut self, cx: &mut Context<Self>) {
         self.paused = false;
-        self.unloading = None;
         if let Some(mounted) = &self.mounted {
             mounted.frame.update(cx, |frame, _| frame.host.resume());
         }
     }
 
     pub fn unload(&mut self, cx: &mut Context<Self>) {
-        self.unloading = None;
+        self.saved_view = self.saved_view(cx);
         self.region.set(None);
         if let Some(mounted) = self.mounted.take() {
             let web = mounted.frame.read(cx).web();
@@ -253,16 +252,8 @@ impl ArtifactView {
     }
 
     pub fn recreate_web(&mut self, cx: &mut Context<Self>) {
-        self.unloading = None;
         self.failed = None;
-        self.region.set(None);
-        if let Some(mounted) = self.mounted.take() {
-            let web = mounted.frame.read(cx).web();
-            web.place(None, &[], 1.0, 1.0);
-            mounted.frame.update(cx, |frame, _| frame.host.unload());
-            web.let_go();
-        }
-        cx.notify();
+        self.unload(cx);
     }
 
     pub fn start_eval(
@@ -342,7 +333,6 @@ impl ArtifactView {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        self.unloading = None;
         let frame = self.ensure_frame(window, cx);
         frame.update(cx, |frame, _| {
             frame.host.set_look(palette);
@@ -377,6 +367,8 @@ impl ArtifactView {
             return mounted.frame.clone();
         }
         let frame = ArtifactFrame::new(window, cx);
+        let saved_view = std::mem::take(&mut self.saved_view);
+        frame.update(cx, |frame, _| frame.host.restore_view(saved_view));
         let weak = frame.downgrade();
         let events = cx.subscribe(&frame, move |this, _, event, cx| match event {
             ArtifactFrameEvent::Action(action) => {

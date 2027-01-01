@@ -6,7 +6,10 @@ use crate::{
     ui_inspector::CONTROLS,
 };
 use gpui_kit::*;
-use meh_client::tabs::{Key, Pane, SplitOpen, Tab, Tabs, root_of};
+use meh_client::{
+    cards::CardId,
+    tabs::{Key, Pane, SplitOpen, Tab, Tabs, root_of},
+};
 use meh_client_mock::Scenario;
 use meh_link::api::threads::ArchiveThread;
 use meh_proto::id::{MessageId, ThreadId};
@@ -863,5 +866,53 @@ fn a_subthread_is_in_one_place() {
         let close = format!("Close {title}");
         let shown = row.controls(cx);
         assert!(shown.iter().any(|(name, _)| *name == close), "{shown:?}");
+    });
+}
+
+#[test]
+fn closing_a_tab_ends_its_page_and_hiding_it_does_not() {
+    let name = format!("{NAME}::closing_a_tab_ends_its_page_and_hiding_it_does_not");
+    runs_in_a_window(&name, Scenario::default(), async |shell, window, cx| {
+        let row = Row { shell, window };
+        let (root, subthread) = row.with_a_subthread(cx).await;
+        row.resizes(1900., cx).await;
+        let page = Tab::page("http://localhost:3999/");
+        let id = CardId::new(root, page.key.clone());
+        row.does(cx, |shell, window, cx| {
+            shell.go_to_conversation(root, window, cx);
+            shell.open_split_tab(page.clone(), SplitOpen::Pinned, window, cx);
+        });
+        draws(2, window, cx).await;
+        row.does(cx, |shell, window, cx| {
+            assert!(shell.cards.is_shown(&id));
+            shell.go_to_conversation(subthread, window, cx);
+        });
+        draws(2, window, cx).await;
+        row.does(cx, |shell, window, cx| {
+            assert!(shell.cards.contains(&id) && !shell.cards.is_shown(&id));
+            assert!(
+                !Shell::is_in_use_in_another_window(&id, cx),
+                "it's in this one"
+            );
+            shell.go_to_conversation(root, window, cx);
+        });
+        let is_in_use = cx.update(|cx| Shell::is_in_use_in_another_window(&id, cx));
+        assert!(is_in_use, "other windows know about it");
+        draws(2, window, cx).await;
+        row.does(cx, |shell, window, cx| {
+            assert!(shell.cards.is_shown(&id));
+            shell.close_tab(&page.key, window, cx);
+            assert!(!shell.cards.contains(&id), "nothing of it goes on");
+            shell.open_split_tab(page.clone(), SplitOpen::Pinned, window, cx);
+        });
+        draws(2, window, cx).await;
+        row.does(cx, |shell, window, cx| {
+            assert!(shell.cards.contains(&id));
+            shell.hub.update(cx, |hub, cx| {
+                hub.remember(cx, |prefs| drop(prefs.tabs.remove(&root)));
+            });
+            shell.sync_tabs_from_prefs(window, cx);
+            assert!(!shell.cards.contains(&id), "closed in another window");
+        });
     });
 }

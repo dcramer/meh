@@ -378,13 +378,19 @@ pub fn open(
     window: &mut Window,
     cx: &mut Context<Shell>,
 ) -> Option<Box<dyn OpenCard>> {
+    if let Key::Artifact(artifact) = &id.key {
+        return Some(Box::new(artifact::ArtifactCard::open(
+            id.thread, *artifact, args, window, cx,
+        )));
+    }
+    let thread = id.thread?;
     match &id.key {
-        Key::Overview | Key::Subthread(_) => None,
+        Key::Overview | Key::Subthread(_) | Key::Artifact(_) => None,
         Key::Tool(name) if name == TERMINAL_PANEL => Some(Box::new(terminal::TerminalCard::open(
-            id.thread, args, window, cx,
+            thread, args, window, cx,
         ))),
         Key::Tool(name) => Some(Box::new(panel::PanelCard::open(
-            id.thread,
+            thread,
             name.clone(),
             args,
             window,
@@ -396,7 +402,7 @@ pub fn open(
                 args.initial_at = Some(json!({ "pr": pr }));
             }
             Some(Box::new(panel::PanelCard::open(
-                id.thread,
+                thread,
                 PULL_REQUEST_PANEL.to_owned(),
                 args,
                 window,
@@ -404,25 +410,22 @@ pub fn open(
             )))
         }
         Key::Screen { by, id: screen_id } => {
-            screen::ScreenCard::open(id.thread, by.clone(), screen_id.clone(), args, window, cx)
+            screen::ScreenCard::open(thread, by.clone(), screen_id.clone(), args, window, cx)
                 .map(|card| Box::new(card) as Box<dyn OpenCard>)
         }
-        Key::Page(url) => page::PageCard::open(id.thread, url.clone(), args, window, cx)
+        Key::Page(url) => page::PageCard::open(thread, url.clone(), args, window, cx)
             .map(|card| Box::new(card) as Box<dyn OpenCard>),
         Key::Block { .. } | Key::File(_) | Key::Picture(_) | Key::Gallery(_) => {
-            media::MediaCard::open(id.thread, id.key.clone(), args, window, cx)
+            media::MediaCard::open(thread, id.key.clone(), args, window, cx)
                 .map(|card| Box::new(card) as Box<dyn OpenCard>)
         }
-        Key::Space(panel) => space::SpaceCard::open(id.thread, *panel, args, window, cx)
+        Key::Space(panel) => space::SpaceCard::open(thread, *panel, args, window, cx)
             .map(|card| Box::new(card) as Box<dyn OpenCard>),
-        Key::Artifact(artifact) => Some(Box::new(artifact::ArtifactCard::open(
-            id.thread, *artifact, args, window, cx,
-        ))),
         Key::Automation(auto_id) => Some(Box::new(automation::AutomationCard::open(
             *auto_id, args, window, cx,
         ))),
         Key::Things => Some(Box::new(shown_items::ThingsCard::open(
-            id.thread, args, window, cx,
+            thread, args, window, cx,
         ))),
     }
 }

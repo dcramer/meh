@@ -189,6 +189,7 @@ pub struct ArtifactHost<V> {
     pending_view_dirty: bool,
     state_dirty: bool,
     reload_pending: bool,
+    crashed_while_paused: bool,
     crashes: Crashes,
     loaded: Option<LoadedArtifact>,
     pending_swap: Option<LoadedArtifact>,
@@ -216,6 +217,7 @@ impl<V: View> ArtifactHost<V> {
             pending_view_dirty: false,
             state_dirty: false,
             reload_pending: false,
+            crashed_while_paused: false,
             crashes: Crashes::default(),
             loaded: None,
             pending_swap: None,
@@ -335,6 +337,11 @@ impl<V: View> ArtifactHost<V> {
             return;
         }
         self.paused = false;
+        if std::mem::take(&mut self.crashed_while_paused) {
+            (self.look_dirty, self.state_dirty, self.reload_pending) = (false, false, false);
+            self.view.reload();
+            return;
+        }
         if std::mem::take(&mut self.look_dirty) {
             self.send_theme();
             if let Some(look) = self.look {
@@ -560,7 +567,11 @@ impl<V: View> ArtifactHost<V> {
         if self.crashes.are_too_many() {
             self.close(KEEPS_CRASHING);
         }
-        self.view.reload();
+        if self.paused {
+            self.crashed_while_paused = true;
+        } else {
+            self.view.reload();
+        }
     }
 
     pub fn unload(&mut self) {
@@ -657,6 +668,7 @@ impl<V: View> ArtifactHost<V> {
     pub fn handle_message(&mut self, message: &Value) -> Option<ArtifactAction> {
         if message["type"] == "ready" {
             self.is_ready = true;
+            self.crashed_while_paused = false;
             self.send(&FrameCommand::Start {
                 token: &self.token,
                 max_message_bytes: None,
@@ -1259,6 +1271,14 @@ impl<V: View> ArtifactHost<V> {
         })
     }
 
+    pub fn saved_view(&self) -> Value {
+        json!(self.view_state)
+    }
+
+    pub fn restore_view(&mut self, saved: Value) {
+        self.view_state = serde_json::from_value(saved).ok().flatten();
+    }
+
     fn current_view_state(&self, gateway: DeviceId, artifact: ArtifactId) -> Option<Value> {
         self.view_state
             .as_ref()
@@ -1453,6 +1473,12 @@ mod tests {
         }
     }
 
+    fn load_path(command: &str) -> String {
+        let start = command.find("meh-app://frame/").unwrap() + "meh-app://frame".len();
+        let rest = &command[start..];
+        rest[..rest.find('"').unwrap()].to_owned()
+    }
+
     fn input(version: u64, state: Value) -> ArtifactViewInput {
         ArtifactViewInput {
             gateway: DeviceId::made_at(1),
@@ -1636,12 +1662,6 @@ mod tests {
         host.handle_message(&json!({"type": "ready"}));
         let token = host.token.clone();
         let doc = host.loaded.as_ref().unwrap().document;
-        let load_path = |cmd: &str| -> String {
-            let start = cmd.find("meh-app://frame/").unwrap() + "meh-app://frame".len();
-            let rest = &cmd[start..];
-            let end = rest.find('"').unwrap();
-            rest[..end].to_owned()
-        };
         let v1_path = load_path(host.view().ran.borrow().last().unwrap());
         assert_eq!(
             host.handle_message(&json!({"token": token, "type": "loaded", "document": doc})),
@@ -1864,6 +1884,58 @@ mod tests {
                 .unwrap()
                 .contains("\"camera\":[12,34]")
         );
+    }
+
+    #[test]
+    fn a_page_that_crashes_while_hidden_starts_again_once_shown_with_its_view() {
+        let mut host = ArtifactHost::new(
+            MockView::default(),
+            "meh-app://frame/".into(),
+            Platform::Desktop,
+        );
+        host.set_look(&ThemePalette::of(crate::theme::Theme::MehDark, true));
+        let first = input(1, json!({}));
+        let (gateway, artifact) = (first.gateway, first.summary.id);
+        host.show(first);
+        host.handle_message(&json!({"type": "ready"}));
+        let token = host.token.clone();
+        let doc = host.loaded.as_ref().unwrap().document;
+        host.handle_message(&json!({"token": token, "type": "loaded", "document": doc}));
+        host.handle_message(&json!({
+            "token": token,
+            "type": "message",
+            "document": doc,
+            "message": json!({"type": "view_state", "state": {"tab": "map"}}).to_string(),
+            "user_activation": false
+        }));
+
+        host.pause();
+        host.crashed();
+        assert_eq!(*host.view().reloads.borrow(), 0, "nobody sees it");
+        host.resume();
+        assert_eq!(*host.view().reloads.borrow(), 1);
+        host.handle_message(&json!({"type": "ready"}));
+        let served = |host: &ArtifactHost<MockView>| {
+            let ran = host.view().ran.borrow();
+            let path = load_path(ran.last().unwrap());
+            let page = host.server().serve(&path, true).unwrap();
+            String::from_utf8(page.body).unwrap()
+        };
+        assert!(served(&host).contains(r#""tab":"map""#));
+
+        let saved = host.saved_view();
+        let mut again = ArtifactHost::new(
+            MockView::default(),
+            "meh-app://frame/".into(),
+            Platform::Desktop,
+        );
+        again.restore_view(saved);
+        again.set_look(&ThemePalette::of(crate::theme::Theme::MehDark, true));
+        let mut same = input(1, json!({}));
+        (same.gateway, same.summary.id) = (gateway, artifact);
+        again.show(same);
+        again.handle_message(&json!({"type": "ready"}));
+        assert!(served(&again).contains(r#""tab":"map""#), "made again");
     }
 
     #[test]

@@ -165,6 +165,10 @@ impl Web {
         }
     }
 
+    pub fn url(&self) -> Option<String> {
+        self.made.get()?.view.url().ok()
+    }
+
     pub fn reload(&self) {
         if let Some(made) = self.made.get() {
             let _ = made.view.reload();

@@ -1,5 +1,5 @@
 use crate::{
-    cards::{ArtifactCardMenuAction, ArtifactCardMenuState, OpenCard},
+    cards::{ArtifactCardMenuAction, ArtifactCardMenuState},
     overlays::{Line, then},
     shell::{At, Shell},
     ui,
@@ -80,55 +80,28 @@ fn artifact_menu_line(
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ActiveArtifactCard {
-    Standalone,
-    Thread(ThreadId),
-}
-
 impl Shell {
     fn active_artifact_card(
         &self,
         artifact: ArtifactId,
         place: ArtifactMenuPlace,
-    ) -> Option<ActiveArtifactCard> {
-        let standalone_showing = self.at == At::Artifact(artifact)
-            && self
-                .standalone_artifact
-                .as_ref()
-                .is_some_and(|(id, _)| *id == artifact);
-        let thread_open = |thread: ThreadId| {
-            self.side.thread == Some(thread)
-                && self.side.tabs.has_tab(&Key::Artifact(artifact))
-                && self
-                    .cards
-                    .contains(&CardId::new(thread, Key::Artifact(artifact)))
+    ) -> Option<CardId> {
+        let standalone = Some(CardId::standalone(Key::Artifact(artifact)))
+            .filter(|id| self.at == At::Artifact(artifact) && self.cards.contains(id));
+        let in_thread = |thread: ThreadId| {
+            let is_open = self.side.thread == Some(thread)
+                && self.side.tabs.has_tab(&Key::Artifact(artifact));
+            Some(CardId::new(thread, Key::Artifact(artifact)))
+                .filter(|id| is_open && self.cards.contains(id))
         };
         match place {
-            ArtifactMenuPlace::Standalone => {
-                standalone_showing.then_some(ActiveArtifactCard::Standalone)
-            }
-            ArtifactMenuPlace::SplitTab { thread, .. } => {
-                thread_open(thread).then_some(ActiveArtifactCard::Thread(thread))
-            }
+            ArtifactMenuPlace::Standalone => standalone,
+            ArtifactMenuPlace::SplitTab { thread, .. } => in_thread(thread),
             ArtifactMenuPlace::SidebarSpace { thread } | ArtifactMenuPlace::Overview { thread } => {
-                if thread_open(thread) {
-                    Some(ActiveArtifactCard::Thread(thread))
-                } else if standalone_showing {
-                    Some(ActiveArtifactCard::Standalone)
-                } else {
-                    None
-                }
+                in_thread(thread).or(standalone)
             }
             ArtifactMenuPlace::SidebarPinned => {
-                if standalone_showing {
-                    Some(ActiveArtifactCard::Standalone)
-                } else {
-                    self.side
-                        .thread
-                        .filter(|&t| thread_open(t))
-                        .map(ActiveArtifactCard::Thread)
-                }
+                standalone.or_else(|| self.side.thread.and_then(in_thread))
             }
         }
     }
@@ -139,17 +112,8 @@ impl Shell {
         place: ArtifactMenuPlace,
         cx: &App,
     ) -> Option<ArtifactCardMenuState> {
-        match self.active_artifact_card(artifact, place)? {
-            ActiveArtifactCard::Standalone => self
-                .standalone_artifact
-                .as_ref()
-                .filter(|(id, _)| *id == artifact)
-                .and_then(|(_, card)| OpenCard::artifact_menu_state(card, cx)),
-            ActiveArtifactCard::Thread(thread) => self
-                .cards
-                .get(&CardId::new(thread, Key::Artifact(artifact)))
-                .and_then(|card| card.artifact_menu_state(cx)),
-        }
+        let id = self.active_artifact_card(artifact, place)?;
+        self.cards.get(&id)?.artifact_menu_state(cx)
     }
 
     fn run_artifact_card_action(
@@ -160,33 +124,14 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let try_run_open =
-            |shell: &mut Self, window: &mut Window, cx: &mut Context<Self>| match shell
-                .active_artifact_card(artifact, place)
-            {
-                Some(ActiveArtifactCard::Standalone) => {
-                    if let Some((_, card)) = shell
-                        .standalone_artifact
-                        .as_mut()
-                        .filter(|(id, _)| *id == artifact)
-                    {
-                        OpenCard::run_artifact_menu_action(card, action, window, cx);
-                        return true;
-                    }
-                    false
-                }
-                Some(ActiveArtifactCard::Thread(thread)) => {
-                    if let Some(card) = shell
-                        .cards
-                        .get_mut(&CardId::new(thread, Key::Artifact(artifact)))
-                    {
-                        card.run_artifact_menu_action(action, window, cx);
-                        return true;
-                    }
-                    false
-                }
-                None => false,
+        let try_run_open = |shell: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            let id = shell.active_artifact_card(artifact, place);
+            let Some(card) = id.and_then(|id| shell.cards.get_mut(&id)) else {
+                return false;
             };
+            card.run_artifact_menu_action(action, window, cx);
+            true
+        };
 
         if matches!(
             action,

@@ -800,6 +800,12 @@ fn paused_host_recovers_after_crash_or_navigation_on_resume() {
 
     harness.host.pause();
     harness.host.crashed();
+    assert_eq!(harness.commands(), Vec::<Value>::new(), "nobody sees it");
+    harness.host.resume();
+    assert_eq!(harness.commands(), [json!({"type": "reload"})]);
+
+    harness.host.pause();
+    harness.host.crashed();
     harness.host.handle_message(&json!({"type": "ready"}));
     assert!(
         harness.commands().iter().all(|cmd| cmd["type"] != "load"),

@@ -135,6 +135,14 @@ impl BlockViewer {
         self.page.update(cx, |page, _| page.refresh_file());
     }
 
+    pub fn pause(&self, cx: &mut Context<Self>) {
+        self.page.update(cx, |page, _| page.pause());
+    }
+
+    pub fn resume(&self, cx: &mut Context<Self>) {
+        self.page.update(cx, |page, cx| page.resume(cx));
+    }
+
     pub fn web(&self, cx: &App) -> Rc<Web> {
         self.page.read(cx).web().clone()
     }

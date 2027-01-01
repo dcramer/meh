@@ -51,7 +51,7 @@ use meh_client::{
     access_revoked::AccessRevoked,
     agents::turning_on,
     blocks::{self, Clip},
-    cards::Cards,
+    cards::{CardId, Cards},
     client_state::Problem,
     compose, connectors,
     conversation::{Around, Waiting, Wants},
@@ -281,7 +281,6 @@ pub struct Shell {
     >,
     pub talk: Option<Talk>,
     pub talk_key: TalkKey,
-    pub(crate) standalone_artifact: Option<(ArtifactId, crate::cards::artifact::ArtifactCard)>,
     pub(crate) artifact_extension:
         Option<crate::overlays::artifact_extension::ArtifactExtensionDialog>,
     launching: Option<StartupTrace>,
@@ -626,7 +625,6 @@ impl Shell {
             suppressed_ambient: std::collections::HashMap::new(),
             talk: None,
             talk_key: TalkKey::default(),
-            standalone_artifact: None,
             artifact_extension: None,
             launching: None,
         };
@@ -1389,9 +1387,6 @@ impl Shell {
         self.showing.folded_groups.clear();
         self.kept.folded.clear();
         self.kept.folded_groups.clear();
-        if let Some((_, mut card)) = self.standalone_artifact.take() {
-            crate::cards::OpenCard::hidden(&mut card, window, cx);
-        }
         self.kept.other_threads_open = false;
         self.fields = Fields::default();
         self.activity.update(cx, |view, cx| view.reset(cx));
@@ -1420,8 +1415,11 @@ impl Shell {
     }
 
     pub fn reopen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((_, card)) = &mut self.standalone_artifact {
-            crate::cards::OpenCard::reconnected(card, window, cx);
+        if let At::Artifact(artifact) = self.at {
+            let id = CardId::standalone(Key::Artifact(artifact));
+            if let Some(card) = self.cards.get_mut(&id) {
+                card.reconnected(window, cx);
+            }
         }
         let At::Thread(thread) = self.at else { return };
         let place = self.hub.read(cx).prefs.places.get(&thread).cloned();
@@ -1553,7 +1551,7 @@ impl Shell {
             self.open_tab_in(thread, tab, expanded, window, cx);
         }
         self.side.covers_main = self.is_conversation_covered(window);
-        self.sync_standalone_artifact(window, cx);
+        self.sync_visible_cards(window, cx);
         self.see_if_its_front(window, cx);
         self.read_shown(cx);
         self.tell_whats_open(window, cx);

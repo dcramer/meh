@@ -874,11 +874,16 @@ impl ArtifactStore {
     }
 
     pub fn subscribe(&mut self, gateway: DeviceId, artifact: ArtifactId) -> u64 {
+        let id = self.new_sender(gateway, artifact);
         let entry = self.ensure_entry(gateway, artifact);
-        entry.next_subscription_id = entry.next_subscription_id.saturating_add(1);
-        let id = entry.next_subscription_id;
         entry.active_subscriptions.insert(id);
         id
+    }
+
+    pub fn new_sender(&mut self, gateway: DeviceId, artifact: ArtifactId) -> u64 {
+        let entry = self.ensure_entry(gateway, artifact);
+        entry.next_subscription_id = entry.next_subscription_id.saturating_add(1);
+        entry.next_subscription_id
     }
 
     pub fn unsubscribe(&mut self, gateway: DeviceId, artifact: ArtifactId, id: u64) {
@@ -975,6 +980,7 @@ impl ArtifactStore {
                 entry.deleted = true;
                 entry.pending.clear();
                 entry.in_flight = None;
+                entry.in_flight_owner = None;
                 entry.conflict_reason = None;
                 entry.touch_state();
                 let _ = self.persist_pending(gateway, artifact);
@@ -1047,6 +1053,14 @@ impl ArtifactStore {
         Ok(())
     }
 
+    pub fn has_unsent(&self, gateway: DeviceId, artifact: ArtifactId) -> bool {
+        self.entry(gateway, artifact).is_some_and(|entry| {
+            let is_owned = entry.in_flight.is_some() || entry.in_flight_owner.is_some();
+            let is_blocked = entry.deleted || is_owned || entry.conflict_reason.is_some();
+            !is_blocked && !entry.pending.is_empty()
+        })
+    }
+
     pub fn next_mutation_to_send(
         &mut self,
         gateway: DeviceId,
@@ -1104,7 +1118,6 @@ impl ArtifactStore {
             && entry.in_flight.as_deref() == Some(operation_id)
         {
             entry.in_flight = None;
-            entry.in_flight_owner = None;
         }
     }
 
@@ -1138,6 +1151,7 @@ impl ArtifactStore {
         };
         if entry.in_flight.as_deref() == Some(operation_id) {
             entry.in_flight = None;
+            entry.in_flight_owner = None;
         }
         match outcome {
             StateMutationOutcome::Applied {
@@ -1203,6 +1217,7 @@ impl ArtifactStore {
         if let Some(entry) = self.entries.get_mut(&(gateway, artifact)) {
             entry.pending.clear();
             entry.in_flight = None;
+            entry.in_flight_owner = None;
             entry.conflict_reason = None;
             entry.touch_state();
         }
@@ -1238,6 +1253,7 @@ impl ArtifactStore {
             pending.submitted = false;
         }
         entry.in_flight = None;
+        entry.in_flight_owner = None;
         entry.conflict_reason = None;
         entry.touch_state();
         self.persist_pending(gateway, artifact)?;
@@ -2387,6 +2403,39 @@ mod tests {
         };
         assert!(restored.state_changed);
         assert_eq!(fresh.entry(gw, art).unwrap().confirmed_rev, 2);
+    }
+
+    #[test]
+    fn a_save_outlives_hiding_its_view_and_is_sent_again_once_its_sender_is_gone() {
+        let (gw, art) = (DeviceId::made_at(1), ArtifactId::made_at(11));
+        let mut store = ArtifactStore::memory();
+        let view = store.subscribe(gw, art);
+        let snapshot = ArtifactEvent::Snapshot {
+            summary: sample_summary(art, 1, 1),
+            state: json!({"n": 1}),
+            diagnostics: vec![],
+        };
+        store.apply_event(gw, art, view, snapshot);
+        let set = StateOp::Set {
+            path: vec!["n".into()],
+            value: json!(2),
+        };
+        store.enqueue_mutation(gw, art, vec![set]).unwrap();
+        let sender = store.new_sender(gw, art);
+        assert_ne!(sender, view);
+        let sent = store.next_mutation_to_send(gw, art, Some(sender)).unwrap();
+
+        store.unsubscribe(gw, art, view);
+        assert!(!store.has_unsent(gw, art), "it's on its way");
+
+        store.finish_mutation_transport_error(gw, art, &sent.operation_id);
+        assert!(!store.has_unsent(gw, art), "its sender tries again soon");
+
+        store.release_in_flight(gw, art, Some(sender));
+        assert!(store.has_unsent(gw, art), "another view can go on with it");
+        let another = store.new_sender(gw, art);
+        let again = store.next_mutation_to_send(gw, art, Some(another));
+        assert_eq!(again.unwrap().operation_id, sent.operation_id);
     }
 
     #[test]

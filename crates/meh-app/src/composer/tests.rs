@@ -838,17 +838,10 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
             .update(cx, |_, _, cx| {
                 shell.update(cx, |shell, cx| {
                     assert_eq!(shell.at, At::Artifact(art_id));
-                    let (id, card) = shell
-                        .standalone_artifact
-                        .as_ref()
-                        .expect("standalone artifact mounted");
-                    assert_eq!(*id, art_id);
-                    assert!(crate::cards::OpenCard::shows_header_ask_for_test(
-                        card, true, false, cx
-                    ));
-                    assert!(crate::cards::OpenCard::trigger_header_ask_for_test(
-                        card, true, false, cx
-                    ));
+                    let id = CardId::standalone(Key::Artifact(art_id));
+                    let card = shell.cards.get(&id).expect("standalone artifact mounted");
+                    assert!(card.shows_header_ask_for_test(true, false, cx));
+                    assert!(card.trigger_header_ask_for_test(true, false, cx));
                 });
             })
             .unwrap();

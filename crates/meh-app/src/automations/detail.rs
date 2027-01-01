@@ -102,6 +102,13 @@ impl AutomationDetailView {
 
     pub fn hidden(&mut self) {}
 
+    pub fn has_unsaved_edits(&self, cx: &App) -> bool {
+        self.current_detail().is_some_and(|detail| {
+            let form = self.form.as_ref();
+            form.is_some_and(|form| form.read(cx).is_dirty(&detail.definition))
+        })
+    }
+
     pub fn asks_again(&self) {
         self.detail_query.asks_again();
         self.runs_query.asks_again();

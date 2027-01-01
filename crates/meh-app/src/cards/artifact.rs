@@ -1,5 +1,5 @@
 use super::{
-    ArtifactCardMenuAction, ArtifactCardMenuState, CardEvent, OpenCard, OpenCardArgs,
+    ArtifactCardMenuAction, ArtifactCardMenuState, CardEvent, HEAVY_BYTES, OpenCard, OpenCardArgs,
     RenderCardCtx, WebSurface, watch,
 };
 use crate::{
@@ -94,6 +94,7 @@ struct ArtifactCardView {
     last_pushed_meta: Option<(String, Option<String>, ThreadId, u64, bool)>,
     drain_retries: u32,
     subscription: Option<(DeviceId, u64)>,
+    sender: Option<(DeviceId, u64)>,
     frame_id: String,
     eval_allowed: bool,
     inspect_seq: u64,
@@ -131,25 +132,29 @@ impl ArtifactCardView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let view = ArtifactView::new(cx);
+        let view = ArtifactView::new(args.saved.unwrap_or_default(), cx);
         let view_events = cx.subscribe_in(&view, window, |this, _, event, window, cx| {
             let ArtifactViewEvent::Action { frame, action } = event;
             this.handle_action(frame.clone(), action.clone(), window, cx);
         });
         let view_changed = cx.observe(&view, |_, _, cx| cx.notify());
         cx.on_release(|this, cx| {
-            this.draining = false;
             this._drain_task = None;
-            if let Some((gateway, sub_id)) = this.subscription.take() {
-                this.hub.update(cx, |hub, _| {
-                    hub.board
-                        .artifacts_mut()
-                        .unsubscribe(gateway, this.artifact, sub_id);
-                });
-            }
+            let (subscription, sender) = (this.subscription.take(), this.sender.take());
+            this.hub.update(cx, |hub, cx| {
+                let store = hub.board.artifacts_mut();
+                if let Some((gateway, id)) = subscription {
+                    store.unsubscribe(gateway, this.artifact, id);
+                }
+                if let Some((gateway, id)) = sender {
+                    store.release_in_flight(gateway, this.artifact, Some(id));
+                    cx.notify();
+                }
+            });
         })
         .detach();
         cx.observe_in(&args.hub, window, |this, _, window, cx| {
+            this.continue_unsent(cx);
             if !this.is_shown {
                 return;
             }
@@ -242,6 +247,7 @@ impl ArtifactCardView {
             last_pushed_meta: None,
             drain_retries: 0,
             subscription: None,
+            sender: None,
             frame_id: new_artifact_frame_id("desk"),
             eval_allowed,
             inspect_seq: 0,
@@ -610,6 +616,8 @@ impl ArtifactCardView {
             return;
         }
         self.is_shown = true;
+        let store = self.hub.read(cx).board.artifacts();
+        self.eval_allowed = !store.is_eval_paused(self.artifact);
         self.last_palette = None;
         self.last_pushed_state_gen = None;
         self.last_pushed_topics_gen = None;
@@ -623,7 +631,10 @@ impl ArtifactCardView {
         } else if self.loaded_version.is_none() && !self.deleted {
             self.fetch(window, cx);
         } else {
-            self.sync_host_from_store(window, cx);
+            if !self.sync_host_from_store(window, cx) && self.gateway_id(cx).is_some() {
+                self.push_state_to_host(cx);
+                self.fetch(window, cx);
+            }
             self.push_subscribed_topics(true, cx);
         }
         self.push_inspect_state(cx);
@@ -640,10 +651,6 @@ impl ArtifactCardView {
         self._inspect_task = None;
         self._eval_timeout_task = None;
         self._eval_snapshot_task = None;
-        self._drain_task = None;
-        self._drain_retry_task = None;
-        self.draining = false;
-        self.drain_retries = 0;
         if let Some(active) = self.active_eval.take() {
             self.view.update(cx, |view, cx| {
                 view.end_capture(cx);
@@ -678,6 +685,7 @@ impl ArtifactCardView {
     }
 
     fn reconnected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.drain_mutations(cx);
         if !self.is_shown {
             return;
         }
@@ -685,7 +693,6 @@ impl ArtifactCardView {
         self.start_inspect(window, cx);
         self.sync_ext_glances(cx);
         self.fetch(window, cx);
-        self.drain_mutations(cx);
     }
 
     fn clear_active_eval_for_reload(&mut self, reason: &str, cx: &mut Context<Self>) {
@@ -1264,12 +1271,12 @@ impl ArtifactCardView {
         }));
     }
 
-    fn sync_host_from_store(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn sync_host_from_store(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !self.is_shown || self.preview.is_some() {
-            return;
+            return false;
         }
         let Some(gateway) = self.gateway_id(cx) else {
-            return;
+            return false;
         };
         let Some((input, state_gen)) = self.hub.update(cx, |hub, _| {
             let store = hub.board.artifacts_mut();
@@ -1291,7 +1298,7 @@ impl ArtifactCardView {
                 state_gen,
             ))
         }) else {
-            return;
+            return false;
         };
         let palette = self.palette(cx);
         self.last_palette = Some(palette);
@@ -1305,6 +1312,7 @@ impl ArtifactCardView {
         ));
         self.view
             .update(cx, |view, cx| view.show(input, &palette, window, cx));
+        true
     }
 
     fn push_state_to_host(&mut self, cx: &mut Context<Self>) {
@@ -1379,6 +1387,16 @@ impl ArtifactCardView {
         });
     }
 
+    fn continue_unsent(&mut self, cx: &mut Context<Self>) {
+        let Some(gateway) = self.gateway_id(cx).filter(|_| !self.draining) else {
+            return;
+        };
+        let store = self.hub.read(cx).board.artifacts();
+        if self._drain_retry_task.is_none() && store.has_unsent(gateway, self.artifact) {
+            self.drain_mutations(cx);
+        }
+    }
+
     #[expect(
         clippy::disallowed_methods,
         reason = "its page shows each change at once"
@@ -1392,12 +1410,14 @@ impl ArtifactCardView {
         };
         let gateway = link.paired().gateway;
         let artifact = self.artifact;
-        let owner = self.subscription.map(|(_, id)| id);
-        let next = self.hub.update(cx, |hub, _| {
-            hub.board
-                .artifacts_mut()
-                .next_mutation_to_send(gateway, artifact, owner)
+        let sender = self.sender.filter(|(of, _)| *of == gateway);
+        let (sender, next) = self.hub.update(cx, |hub, _| {
+            let store = hub.board.artifacts_mut();
+            let sender = sender.map_or_else(|| store.new_sender(gateway, artifact), |(_, id)| id);
+            let next = store.next_mutation_to_send(gateway, artifact, Some(sender));
+            (sender, next)
         });
+        self.sender = Some((gateway, sender));
         let Some(mutation) = next else {
             return;
         };
@@ -1438,7 +1458,7 @@ impl ArtifactCardView {
                             });
                             this.push_state_to_host(cx);
                             this.draining = false;
-                            if is_transport && this.is_shown {
+                            if is_transport {
                                 let delay_secs = match this.drain_retries {
                                     0 => 2,
                                     1 => 5,
@@ -1451,7 +1471,7 @@ impl ArtifactCardView {
                                         .await;
                                     let _ = this.update(cx, |this, cx| {
                                         this._drain_retry_task = None;
-                                        if this.is_shown && !this.deleted {
+                                        if !this.deleted {
                                             this.drain_mutations(cx);
                                         }
                                     });
@@ -1461,11 +1481,12 @@ impl ArtifactCardView {
                             return None;
                         }
                     }
-                    let owner = this.subscription.map(|(_, id)| id);
                     let next = this.hub.update(cx, |hub, _| {
-                        hub.board
-                            .artifacts_mut()
-                            .next_mutation_to_send(gateway, artifact, owner)
+                        hub.board.artifacts_mut().next_mutation_to_send(
+                            gateway,
+                            artifact,
+                            Some(sender),
+                        )
                     });
                     if next.is_none() {
                         this.draining = false;
@@ -3034,27 +3055,13 @@ pub(crate) struct ArtifactCard {
 
 impl ArtifactCard {
     pub(crate) fn open(
-        thread: ThreadId,
+        thread: Option<ThreadId>,
         artifact: ArtifactId,
         args: OpenCardArgs<'_>,
         window: &mut Window,
         cx: &mut Context<Shell>,
     ) -> Self {
-        let entity = cx.new(|cx| ArtifactCardView::new(Some(thread), artifact, args, window, cx));
-        let watching = watch(&entity, window, cx);
-        Self {
-            entity,
-            _watching: watching,
-        }
-    }
-
-    pub(crate) fn open_standalone(
-        artifact: ArtifactId,
-        args: OpenCardArgs<'_>,
-        window: &mut Window,
-        cx: &mut Context<Shell>,
-    ) -> Self {
-        let entity = cx.new(|cx| ArtifactCardView::new(None, artifact, args, window, cx));
+        let entity = cx.new(|cx| ArtifactCardView::new(thread, artifact, args, window, cx));
         let watching = watch(&entity, window, cx);
         Self {
             entity,
@@ -3064,6 +3071,22 @@ impl ArtifactCard {
 }
 
 impl OpenCard for ArtifactCard {
+    fn state(&self, cx: &App) -> serde_json::Value {
+        self.entity.read(cx).view.read(cx).saved_view(cx)
+    }
+
+    fn can_reopen(&self, cx: &App) -> bool {
+        !self.entity.read(cx).view.read(cx).is_mounted()
+    }
+
+    fn memory_bytes(&self, cx: &App) -> usize {
+        if self.entity.read(cx).view.read(cx).is_mounted() {
+            HEAVY_BYTES
+        } else {
+            0
+        }
+    }
+
     fn shown(&mut self, window: &mut Window, cx: &mut App) {
         self.entity.update(cx, |view, cx| view.shown(window, cx));
     }

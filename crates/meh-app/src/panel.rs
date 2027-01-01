@@ -45,7 +45,7 @@ use gpui_kit::{component::text::TextViewState, prelude::FluentBuilder as _, *};
 use meh_app_web::web::Web;
 use meh_client::{
     artifact_commands::RestoreArtifact,
-    cards::{CardId, MOST_LOADED, MOST_OPEN},
+    cards::{CardId, MOST_HIDDEN_PAGES, MOST_OPEN},
     link::needs_a_newer_mehd,
     outbox::is_starting,
     query::{LiveQueries, LiveQuery, Shows},
@@ -229,42 +229,24 @@ impl Side {
 
 impl Shell {
     pub fn card_webs(&self, cx: &App) -> Vec<(Rc<Web>, Region)> {
-        let mut webs: Vec<_> = self
-            .cards
+        self.cards
             .iter()
             .filter_map(|(_, card)| {
                 let surface = card.surface(cx)?;
                 Some((surface.web, surface.bounds))
             })
-            .collect();
-        if let Some((_, card)) = &self.standalone_artifact
-            && let Some(surface) = crate::cards::OpenCard::surface(card, cx)
-        {
-            webs.push((surface.web, surface.bounds));
-        }
-        webs
+            .collect()
     }
 
     pub fn card_names(&self, cx: &App) -> Vec<(InPage, Region, Option<String>)> {
-        let mut names: Vec<_> = self
-            .cards
+        self.cards
             .iter()
             .filter_map(|(_, card)| {
                 let surface = card.surface(cx)?;
                 let (names, label) = surface.names?;
                 Some((names, surface.bounds, label))
             })
-            .collect();
-        if let At::Artifact(active_id) = self.at
-            && !self.shows_trouble
-            && let Some((id, card)) = &self.standalone_artifact
-            && *id == active_id
-            && let Some(surface) = crate::cards::OpenCard::surface(card, cx)
-            && let Some((page_names, label)) = surface.names
-        {
-            names.push((page_names, surface.bounds, label));
-        }
-        names
+            .collect()
     }
 
     pub fn card_blocks(&self, cx: &App) -> Vec<Entity<Page>> {
@@ -293,9 +275,6 @@ impl Shell {
             .update(cx, |html, cx| html.set_covered(is_covered, cx));
         for (_, card) in self.cards.iter_mut() {
             card.set_covered(is_covered, cx);
-        }
-        if let Some((_, card)) = &mut self.standalone_artifact {
-            crate::cards::OpenCard::set_covered(card, is_covered, cx);
         }
     }
 
@@ -403,6 +382,9 @@ impl Shell {
         if !self.window_can_show_cards(window, cx) {
             return vec![];
         }
+        if let At::Artifact(artifact) = self.at {
+            return vec![CardId::standalone(Key::Artifact(artifact))];
+        }
         let keys = self.shown_keys(window).into_iter();
         keys.filter_map(|key| self.card_id(Some(key))).collect()
     }
@@ -414,16 +396,12 @@ impl Shell {
         }
         let mut ctx = CardCtx { window, cx };
         self.cards.sync_visible(&visible, &mut ctx);
-        self.cards.trim(MOST_LOADED, MOST_OPEN, &ctx);
-        self.sync_standalone_artifact(window, cx);
+        self.cards.trim(MOST_HIDDEN_PAGES, MOST_OPEN, &ctx);
     }
 
     pub fn pause_all_cards(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut ctx = CardCtx { window, cx };
         self.cards.sync_visible(&[], &mut ctx);
-        if let Some((_, card)) = &mut self.standalone_artifact {
-            crate::cards::OpenCard::hidden(card, window, cx);
-        }
     }
 
     pub(crate) fn ensure_card(
@@ -450,6 +428,7 @@ impl Shell {
             return true;
         }
         let saved = self.cards.take_saved(id);
+        let kept = saved.clone();
         let file_meta = match &id.key {
             Key::File(path) | Key::Picture(path) => self.side.file_meta.get(path).cloned(),
             _ => None,
@@ -474,6 +453,7 @@ impl Shell {
             quiet,
         };
         let Some(card) = cards::open(id, args, window, cx) else {
+            self.cards.put_saved(id.clone(), kept.unwrap_or_default());
             return false;
         };
         let has_block_page = card.block_page(cx).is_some();
@@ -875,9 +855,8 @@ impl Shell {
                 .filter(|(id, _)| {
                     all_workers
                         || worker.is_some_and(|worker| {
-                            threads
-                                .get(&id.thread)
-                                .is_some_and(|listed| listed.worker == worker)
+                            let listed = id.thread.and_then(|thread| threads.get(&thread));
+                            listed.is_some_and(|listed| listed.worker == worker)
                         })
                 })
                 .map(|(id, _)| id.clone())
@@ -887,9 +866,6 @@ impl Shell {
             if let Some(card) = self.cards.get_mut(&id) {
                 card.reconnected(window, cx);
             }
-        }
-        if all_workers && let Some((_, card)) = &mut self.standalone_artifact {
-            crate::cards::OpenCard::reconnected(card, window, cx);
         }
     }
 
@@ -901,7 +877,7 @@ impl Shell {
             let gone: Vec<ThreadId> = self
                 .cards
                 .iter()
-                .map(|(id, _)| id.thread)
+                .filter_map(|(id, _)| id.thread)
                 .filter(|thread| !hub_threads.contains(thread))
                 .collect::<BTreeSet<_>>()
                 .into_iter()
@@ -922,8 +898,8 @@ impl Shell {
         });
         if online_now && self.side.lost_gateway && self.side.thread.is_none() {
             self.side.lost_gateway = false;
-            if let Some((_, card)) = &mut self.standalone_artifact {
-                crate::cards::OpenCard::reconnected(card, window, cx);
+            for (_, card) in self.cards.iter_mut() {
+                card.reconnected(window, cx);
             }
         }
         let Some(thread) = self.side.thread else {
@@ -1200,7 +1176,7 @@ impl Shell {
                 .cards
                 .iter()
                 .filter(|(id, _)| {
-                    id.thread == thread
+                    id.thread == Some(thread)
                         && matches!(
                             &id.key,
                             Key::Screen { by, id: screen_id }
@@ -1532,12 +1508,12 @@ impl Shell {
             }
             hub.read(cx).index.state.icon_of_screens(by)
         };
+        let ambient = self.cards.get(id).and_then(|card| card.ambient_reply(cx));
         let ambient_suppressed = is_expanded
-            && self
-                .cards
-                .get(id)
-                .and_then(|card| card.ambient_reply(cx))
-                .is_some_and(|reply| self.is_ambient_suppressed(id.thread, &reply.to));
+            && id
+                .thread
+                .zip(ambient)
+                .is_some_and(|(thread, reply)| self.is_ambient_suppressed(thread, &reply.to));
         let ctx = RenderCardCtx {
             width,
             is_expanded,
@@ -2004,47 +1980,6 @@ impl Shell {
         self.go(At::Artifact(artifact), window, cx);
     }
 
-    pub fn sync_standalone_artifact(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let At::Artifact(artifact) = self.at {
-            let matches_existing = self
-                .standalone_artifact
-                .as_ref()
-                .is_some_and(|(id, _)| *id == artifact);
-            if !matches_existing {
-                if let Some((_, mut prev)) = self.standalone_artifact.take() {
-                    crate::cards::OpenCard::hidden(&mut prev, window, cx);
-                }
-                let args = OpenCardArgs {
-                    hub: self.hub.clone(),
-                    main_page: self.page.clone(),
-                    holes: self.holes.clone(),
-                    spots: self.spots.clone(),
-                    tab: None,
-                    file_meta: None,
-                    on_screen: &[],
-                    total_things: 0,
-                    saved: None,
-                    initial_at: None,
-                    quiet: false,
-                };
-                let card = crate::cards::artifact::ArtifactCard::open_standalone(
-                    artifact, args, window, cx,
-                );
-                self.standalone_artifact = Some((artifact, card));
-            }
-            let can_show = self.window_can_show_cards(window, cx);
-            if let Some((_, card)) = &mut self.standalone_artifact {
-                if can_show {
-                    crate::cards::OpenCard::shown(card, window, cx);
-                } else {
-                    crate::cards::OpenCard::hidden(card, window, cx);
-                }
-            }
-        } else if let Some((_, card)) = &mut self.standalone_artifact {
-            crate::cards::OpenCard::hidden(card, window, cx);
-        }
-    }
-
     pub fn open_artifact_parent(
         &mut self,
         artifact: meh_proto::id::ArtifactId,
@@ -2103,10 +2038,9 @@ impl Shell {
             icon_of_screens: &icon_of_screens,
         };
         let actions = self
-            .standalone_artifact
-            .as_ref()
-            .filter(|(id, _)| *id == artifact)
-            .and_then(|(_, card)| crate::cards::OpenCard::header_action(card, &ctx, cx));
+            .cards
+            .get(&CardId::standalone(Key::Artifact(artifact)))
+            .and_then(|card| card.header_action(&ctx, cx));
         let open_parent = open_parent_meta.map(|(open_label, open_tooltip)| {
             ui::toolbar_button(
                 "standalone-open-parent",
@@ -2173,10 +2107,9 @@ impl Shell {
             icon_of_screens: &icon_of_screens,
         };
         let body = self
-            .standalone_artifact
-            .as_mut()
-            .filter(|(id, _)| *id == artifact)
-            .map(|(_, card)| crate::cards::OpenCard::render(card, &ctx, window, cx))
+            .cards
+            .get_mut(&CardId::standalone(Key::Artifact(artifact)))
+            .map(|card| card.render(&ctx, window, cx))
             .unwrap_or_else(|| {
                 ui::quiet("Artifact not found.", cx)
                     .p(px(24.))

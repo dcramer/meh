@@ -20,6 +20,7 @@ use meh_link::{
 use meh_proto::id::ThreadId;
 use serde_json::{Value, json};
 use std::{
+    cell::Cell,
     rc::Rc,
     sync::{Arc, Mutex},
 };
@@ -38,6 +39,7 @@ struct PageView {
     hub: Entity<AppState>,
     url: String,
     web: Rc<Web>,
+    has_crashed: Rc<Cell<bool>>,
     bounds: Region,
     field: Entity<InputState>,
     trouble: Option<String>,
@@ -71,13 +73,21 @@ impl PageView {
         hub: Entity<AppState>,
         thread: ThreadId,
         url: String,
-        only_leads_out: bool,
+        saved: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let lives_in = hub.read(cx).index.thread_habitat(thread);
+        let only_leads_out = lives_in != Some(HabitatKind::Worktree);
         let web = Rc::<Web>::default();
-        let (making, first) = (Rc::downgrade(&web), inside(&url));
+        let making = Rc::downgrade(&web);
         let port = local_port(&url);
+        let first = saved
+            .map(|saved| inside(&saved))
+            .filter(|saved| is_page(saved, port, only_leads_out))
+            .unwrap_or_else(|| inside(&url));
+        let has_crashed = Rc::<Cell<bool>>::default();
+        let crashes = has_crashed.clone();
         let loading: Loading = Arc::new(Mutex::new(Some(LoadTrace::of(Screen::Page))));
         let serves = loading.clone();
         cx.spawn_in(window, async move |view, cx| {
@@ -97,12 +107,14 @@ impl PageView {
                 ),
                 None => builder,
             };
+            let recovered = crashes.clone();
             let loaded = move || {
+                recovered.set(false);
                 if let Some(opening) = loading.lock().ok().and_then(|mut it| it.take()) {
                     opening.shown();
                 }
             };
-            let made = Web::make(&making, cx, builder, loaded, || {});
+            let made = Web::make(&making, cx, builder, loaded, move || crashes.set(true));
             #[cfg(target_os = "linux")]
             if let Some(web) = making.upgrade() {
                 let (view, cx) = (view.clone(), cx.clone());
@@ -138,10 +150,16 @@ impl PageView {
             hub,
             url,
             web,
+            has_crashed,
             bounds: Rc::default(),
             field,
             trouble: None,
         }
+    }
+
+    fn address_now(&self) -> String {
+        let now = self.web.url().unwrap_or_default();
+        outside(&now, local_port(&self.url)).unwrap_or_else(|| self.url.clone())
     }
 
     fn go(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -220,10 +238,11 @@ impl PageCard {
         cx: &mut Context<Shell>,
     ) -> Option<Self> {
         let live = args.hub.read(cx).live()?;
-        let lives_in = args.hub.read(cx).index.thread_habitat(thread);
-        let only_leads_out = lives_in != Some(HabitatKind::Worktree);
-        let entity =
-            cx.new(|cx| PageView::new(live, args.hub, thread, url, only_leads_out, window, cx));
+        let saved = args.saved.and_then(|saved| {
+            let url = saved.get("url")?.as_str()?;
+            Some(url.to_owned())
+        });
+        let entity = cx.new(|cx| PageView::new(live, args.hub, thread, url, saved, window, cx));
         let _watching = watch(&entity, window, cx);
         Some(Self { entity, _watching })
     }
@@ -231,7 +250,7 @@ impl PageCard {
 
 impl OpenCard for PageCard {
     fn state(&self, cx: &App) -> Value {
-        json!({ "url": self.entity.read(cx).url })
+        json!({ "url": self.entity.read(cx).address_now() })
     }
 
     fn can_reopen(&self, _cx: &App) -> bool {
@@ -240,6 +259,13 @@ impl OpenCard for PageCard {
 
     fn memory_bytes(&self, _cx: &App) -> usize {
         HEAVY_BYTES
+    }
+
+    fn shown(&mut self, _window: &mut Window, cx: &mut App) {
+        let view = self.entity.read(cx);
+        if view.has_crashed.take() {
+            view.web.reload();
+        }
     }
 
     fn render(
@@ -261,13 +287,9 @@ impl OpenCard for PageCard {
     }
 
     fn open_at(&mut self, at: Value, window: &mut Window, cx: &mut App) {
-        match at.as_str() {
-            Some(url) => {
-                let url = url.to_owned();
-                self.entity.update(cx, |view, cx| view.go(url, window, cx));
-            }
-            None if at.is_null() => self.entity.read(cx).web.reload(),
-            None => {}
+        if let Some(url) = at.as_str() {
+            let url = url.to_owned();
+            self.entity.update(cx, |view, cx| view.go(url, window, cx));
         }
     }
 }
@@ -280,6 +302,20 @@ fn inside(url: &str) -> String {
     let path = &rest[rest.find(['/', '?', '#']).unwrap_or(rest.len())..];
     let slash = if path.starts_with('/') { "" } else { "/" };
     format!("{}{slash}{path}", page_origin(port, BY_HTTP))
+}
+
+fn outside(now: &str, port: Option<u16>) -> Option<String> {
+    let own = port.and_then(|port| Some((port, now.strip_prefix(&page_origin(port, BY_HTTP))?)));
+    match own {
+        Some((port, path)) => path
+            .starts_with('/')
+            .then(|| format!("http://localhost:{port}{path}")),
+        None => {
+            let is_web = now.starts_with("http://") || now.starts_with("https://");
+            let is_another_port = now.starts_with(&format!("http://{SCHEME}."));
+            (is_web && !is_another_port).then(|| now.to_owned())
+        }
+    }
 }
 
 fn page_origin(port: u16, by_http: bool) -> String {
@@ -415,6 +451,21 @@ mod tests {
             inside("http://localhost.evil.dev/"),
             "http://localhost.evil.dev/"
         );
+    }
+
+    #[test]
+    fn a_page_opens_again_where_somebody_went_in_it() {
+        let own = Some(5173);
+        for path in ["/", "/orders/42?filter=open#details"] {
+            let address = format!("http://localhost:5173{path}");
+            assert_eq!(outside(&inside(&address), own), Some(address));
+        }
+        let elsewhere = "https://example.com/a?b";
+        assert_eq!(outside(elsewhere, own).as_deref(), Some(elsewhere));
+        assert_eq!(outside(elsewhere, None).as_deref(), Some(elsewhere));
+        for nowhere in ["", "about:blank", &inside("http://localhost:51730/")] {
+            assert_eq!(outside(nowhere, own), None, "{nowhere}");
+        }
     }
 
     #[test]

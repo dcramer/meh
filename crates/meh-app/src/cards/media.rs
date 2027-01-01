@@ -93,13 +93,19 @@ impl MediaView {
 
     fn shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.is_shown = true;
+        if let Some(large) = &self.large {
+            large.update(cx, |large, cx| large.resume(cx));
+        }
         self.ensure_loaded(window, cx);
         self.follow_thread(window, cx);
     }
 
-    fn hidden(&mut self) {
+    fn hidden(&mut self, cx: &mut Context<Self>) {
         self.is_shown = false;
         self.pending_refresh = None;
+        if let Some(large) = &self.large {
+            large.update(cx, |large, cx| large.pause(cx));
+        }
     }
 
     fn reconnected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -375,7 +381,7 @@ impl OpenCard for MediaCard {
     }
 
     fn hidden(&mut self, _window: &mut Window, cx: &mut App) {
-        self.entity.update(cx, |view, _| view.hidden());
+        self.entity.update(cx, |view, cx| view.hidden(cx));
     }
 
     fn reconnected(&mut self, window: &mut Window, cx: &mut App) {
@@ -647,7 +653,7 @@ mod tests {
                 });
 
                 cx.update(|cx| {
-                    file_view.update(cx, |view, _| view.hidden());
+                    file_view.update(cx, |view, cx| view.hidden(cx));
                     assert!(file_view.read(cx).pending_refresh.is_none());
                 });
 

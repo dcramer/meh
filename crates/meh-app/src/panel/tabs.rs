@@ -1,13 +1,14 @@
 use super::{Side, TERMINAL};
 use crate::{
     app_state::{AppState, Status},
+    cards::{CardCtx, OpenCard},
     overlays::Overlay,
     shell::{At, Shell, TabFocus},
     ui::sentence,
 };
-use gpui_kit::*;
+use gpui_kit::{component::Root, *};
 use meh_client::{
-    cards::CardId,
+    cards::{Card as _, CardId, Cards},
     overview::icon_or_puzzle,
     query::{Fresh, LiveQuery, Shows},
     tabs::{
@@ -65,6 +66,11 @@ fn is_cross_thread_shared_key(key: &Key) -> bool {
     }
 }
 
+fn is_in_use(cards: &Cards<Box<dyn OpenCard>>, id: &CardId, cx: &App) -> bool {
+    let card = cards.get(id);
+    card.is_some_and(|card| !card.as_ref().can_reopen(cx))
+}
+
 impl Shell {
     pub(crate) fn tabs_of_thread<'a>(
         &'a self,
@@ -96,7 +102,13 @@ impl Shell {
         self.side.last_kept_tabs = stored.clone();
         let mut next = stored.unwrap_or_default().restored();
         next.absorb_legacy_side();
+        let before: Vec<Key> = self.side.tabs.all().map(|tab| tab.key.clone()).collect();
         let shows_another = self.side.tabs.take_from_another_window(next);
+        for key in before {
+            if !self.side.tabs.has_tab(&key) {
+                self.end_page(&key, window, cx);
+            }
+        }
         self.side.narrow_pane_open &= self.side.tabs.has_split();
         if shows_another {
             self.side.covers_main = self.is_conversation_covered(window);
@@ -620,6 +632,20 @@ impl Shell {
         }
     }
 
+    fn end_page(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.card_id(Some(key)) else {
+            return;
+        };
+        let ctx = CardCtx { window, cx };
+        if self
+            .cards
+            .get(&id)
+            .is_some_and(|card| card.memory_bytes(&ctx) > 0)
+        {
+            self.cards.evict(&id, &ctx);
+        }
+    }
+
     pub fn close_tab(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(thread) = self.side.thread {
             self.clear_suppressed_ambient_for_tab(thread, key, cx);
@@ -628,6 +654,7 @@ impl Shell {
         if self.side.tabs.close_tab(key).is_none() {
             return;
         }
+        self.end_page(key, window, cx);
         if *key == Key::Overview {
             self.keep(cx, |kept| kept.overview_hidden = true);
         }
@@ -1020,6 +1047,17 @@ impl Shell {
         cx.notify();
     }
 
+    pub(crate) fn is_in_use_in_another_window(id: &CardId, cx: &App) -> bool {
+        let roots = cx
+            .windows()
+            .into_iter()
+            .filter_map(|it| it.downcast::<Root>());
+        roots.filter_map(|root| root.read(cx).ok()).any(|root| {
+            let shell = root.view().clone().downcast::<Shell>();
+            shell.is_ok_and(|shell| is_in_use(&shell.read(cx).cards, id, cx))
+        })
+    }
+
     pub(super) fn things_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(thread) = self.side.thread else {
             return;
@@ -1035,17 +1073,14 @@ impl Shell {
             return;
         };
         self.side.things = things;
-        for shown_again in self.side.tabs.arrive(&self.side.things.items) {
-            let id = CardId::new(thread, shown_again.clone());
-            if matches!(shown_again, Key::Page(_)) {
-                if let Some(existing) = self.cards.find_same(&id)
-                    && let Some(card) = self.cards.get_mut(&existing)
-                {
-                    card.open_at(Value::Null, window, cx);
-                }
-            } else {
-                self.cards.forget(&id);
-            }
+        let cards = &self.cards;
+        let is_in_use = |key: &Key| {
+            let id = CardId::new(thread, key.clone());
+            is_in_use(cards, &id, cx) || Self::is_in_use_in_another_window(&id, cx)
+        };
+        let replaced = self.side.tabs.arrive(&self.side.things.items, is_in_use);
+        for replaced in replaced {
+            self.cards.forget(&CardId::new(thread, replaced));
         }
         self.keep_tabs(cx);
         self.show_tab(window, cx);
@@ -1113,7 +1148,7 @@ impl Shell {
             let mut gone: Vec<Key> = self
                 .cards
                 .iter()
-                .filter(|(id, _)| id.thread == thread)
+                .filter(|(id, _)| id.thread == Some(thread))
                 .filter_map(|(id, _)| {
                     let tool = id.key.tool()?;
                     is_gone(&hub.index, &tried, tabs.map(|it| &**it), (thread, tool))
