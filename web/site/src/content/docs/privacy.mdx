@@ -3,12 +3,15 @@ title: Privacy
 description: We don't have your data, just the little that reaches us.
 ---
 
-*From January 1, 2027. It covers meh's apps, the iPhone app included, mehd, and meh.tools. “We” is Functional Software, Inc.
-dba Sentry, which makes meh.*
+*From January 1, 2027. It covers meh's apps, the iPhone app included, mehd, meh.tools, id.meh.tools, and
+mehusercontent.com. “We” is Functional Software, Inc. dba Sentry, which makes meh.*
 
 meh runs on your devices. It needs no account with us, and your threads, code, prompts and keys never pass through a
 server of ours in a form we can read, unless you choose to send them to a service of ours, such as
-[Sentry](/docs/extensions/sentry/). There are no ads, and we don't sell anything about you.
+[Sentry](/docs/extensions/sentry/), or to share an artifact publicly. There are no ads, and we don't sell anything about you.
+
+When you share an artifact publicly, we host that page, so we can read it. You sign in with GitHub first, so that we know who
+shared it.
 
 ## What reaches us
 
@@ -18,13 +21,17 @@ server of ours in a form we can read, unless you choose to send them to a servic
 | **Basic telemetry** | A random ID of your install, meh's version, and whether it's a release, a nightly or a development build | When your gateway starts, and every hour, unless you set **Share with the meh team** to **Off** in **Settings > General** |
 | **Looking for updates** | The request, which shows your IP address. There's no ID in it | Every 15 minutes, or every 6 hours with 0.1.0, from the desktop app and your gateway. Not from the iPhone app |
 | **Ringing a locked iPhone** | The notification, encrypted so that only your phone can read it, a random ID of the thread, which iPhone it's for, and your gateway's IP address. We pass it on to Apple and keep none of it | When your gateway notifies your iPhone while the app isn't open. Not if you don't allow notifications |
+| **Signing in to share publicly** | Your GitHub account's number and name, when you signed in, what you signed in for, such as mehusercontent.com, and the IP address of your browser and your gateway. GitHub also gives us a key that can only read your public profile, and we don't keep it. id.meh.tools sets one cookie, which ends after 10 minutes | Only if you sign in to share an artifact |
+| **What you share publicly** | The page with its title, the data in it if you include that, your GitHub account, and when you shared it. Anyone with the link can open the page. It doesn't say who shared it | When you publish or update a link, or an agent does after you agree |
+| **Opening a shared page** | Your IP address, your browser and the page | When you open a link on mehusercontent.com. It has no analytics, and sets no cookies |
+| **Reporting a shared page** | What you write, the link, and your email address if you give it. Our server passes it on to Sentry, without your IP address | When you choose **Report** on a shared page |
 | **Visiting meh.tools** | Your IP address, your browser and the page | When you visit. The site has no analytics, and sets no cookies |
 | **What Apple tells us** | Crashes and how often the iPhone app is used, without your name | If you share analytics with app developers on your iPhone |
 | **Testing with TestFlight** | The same, your feedback, and maybe your name and email address, [from Apple](https://www.apple.com/legal/privacy/data/en/test-flight/) | While you test the iPhone app |
 | **Writing to us** | Your address and what you send | When you do |
 
 We use diagnostics and what Apple tells us to fix meh, basic telemetry to see how new versions roll out, and what you write to answer you.
-Nothing else.
+We use your GitHub account to limit how much one person can share, and to act on reports about what was shared. Nothing else.
 
 ## The iPhone app
 
@@ -43,11 +50,16 @@ register your Apple push token and gateway public key with our push relay so you
 
 ## Who else gets something
 
-**Our own Sentry** stores diagnostics and basic telemetry, in the United States. Sending a report shows it your IP address. It
-works out a rough location from that, such as your city, and doesn't keep the address.
+**Our own Sentry** stores diagnostics, basic telemetry and reports of shared pages, in the United States. Sending diagnostics or
+telemetry shows it your IP address. It works out a rough location from that, such as your city, and doesn't keep the address.
 
 **Companies that work for us.** They may only use what they get to do that work, and have to protect it as well as we
-say here. [Vercel](https://vercel.com/legal/privacy-policy) hosts meh.tools.
+say here:
+
+- [Vercel](https://vercel.com/legal/privacy-policy) hosts meh.tools, id.meh.tools, and mehusercontent.com with the pages people
+  share there.
+- [Neon](https://neon.com/privacy-policy), part of Databricks, runs the databases behind id.meh.tools and mehusercontent.com, in
+  the United States.
 
 **GitHub** hosts the downloads and our issues, under
 [its own privacy policy](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
@@ -59,7 +71,7 @@ policies apply:
   messages, and the code and files the agent reads. That includes what you type on an iPhone.
 - **Hugging Face,** if you turn on [speech to text](/docs/speech/). The app downloads a model there, which shows it your
   IP address. What you say stays on your device.
-- **GitHub,** if you sign in to it, and any [connector](/docs/mcp/) you add.
+- **GitHub,** if you sign in to it, also to share an artifact publicly, and any [connector](/docs/mcp/) you add.
 - **Sentry,** if you sign in to it or [export your threads](/docs/extensions/sentry/#your-threads-as-traces) there. That's our own
   service, and [Sentry's privacy policy](https://sentry.io/privacy/) covers what you send to it.
 - **Whatever an agent visits or sends to.** [Security](/docs/security/#what-goes-online) has the rest.
@@ -81,6 +93,11 @@ We'd also hand over what we have if the law made us. It isn't much.
 - **Basic telemetry:** Sentry deletes it within 30 days. To stop, choose **Off** in the same place.
 - **What Apple tells us** is kept by Apple. To stop it, turn off **Share With App Developers** in the iPhone's
   **Settings > Privacy & Security > Analytics & Improvements**. With TestFlight you can't, except by not testing.
+- **What you share publicly:** for 30 days after you last published or updated it, or until you unpublish it. The page is then deleted
+  within a day or so. Who shared it, and when, is kept for another 90 days, so that we can still act on a report.
+- **Reports of a shared page:** Sentry deletes them within 90 days. Our server keeps which link was reported, and when, for up to two days.
+- **Your sign-in for sharing:** until 180 days after meh last used it. Signing out ends it. If we had to block an account, we keep
+  its number, its name and the reason.
 - **What you write to us:** until you ask us to delete it.
 - **Everything else** is on your devices, and yours to delete. [Removing meh](/docs/repair/#remove-meh) says how.
 
