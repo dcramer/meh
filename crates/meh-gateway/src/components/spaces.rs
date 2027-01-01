@@ -18,7 +18,7 @@ use crate::{Result, Step, View};
 use meh_daemon_common::{icon_drawing::Drawn, keyed_lock::KeyedLock};
 use meh_link::{
     api::{
-        News, SpaceSummary,
+        Index, News, SpaceSummary,
         spaces::{can_link, valid_links},
     },
     placement,
@@ -66,6 +66,12 @@ pub fn find_editable(view: &View, space: SpaceId) -> Result<SpaceSummary> {
         true => Err(RpcError::from(BEING_DELETED).into()),
         false => Ok(found),
     }
+}
+
+pub fn not_begun(index: &Index, thread: ThreadId) -> Option<(SpaceId, &SpaceSummary)> {
+    let mut all = index.spaces.iter();
+    let (space, its) = all.find(|(_, its)| its.thread_id == thread)?;
+    (!its.has_begun && !its.deleting).then_some((*space, its))
 }
 
 pub fn can_own(settings: &Settings, device: DeviceId, group: &Option<String>) -> Result<()> {

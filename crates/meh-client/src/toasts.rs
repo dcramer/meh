@@ -26,6 +26,7 @@ pub struct Toast<A = ()> {
     pub offers: Option<A>,
     pub left: Duration,
     pub leaving: bool,
+    expires_unseen: bool,
 }
 
 pub struct Toasts<A = ()> {
@@ -114,15 +115,33 @@ impl<A> Toasts<A> {
             words,
             offers,
             leaving: false,
+            expires_unseen: false,
         });
         id
     }
 
+    pub fn expires_in(&mut self, id: u64, time: Duration) {
+        for toast in self.all.iter_mut().filter(|toast| toast.id == id) {
+            (toast.left, toast.expires_unseen) = (time, true);
+        }
+    }
+
+    fn is_passing(&self, toast: &Toast<A>) -> bool {
+        let is_read = self.is_front && self.is_pointed_at;
+        toast.leaving || !is_read && (self.is_front || toast.expires_unseen)
+    }
+
+    pub fn shows(&self, id: u64) -> bool {
+        self.all
+            .iter()
+            .any(|toast| toast.id == id && !toast.leaving)
+    }
+
     pub fn pass(&mut self, time: Duration, leaving: Duration) -> bool {
         let before: Vec<_> = self.all.iter().map(|t| (t.id, t.leaving)).collect();
-        let is_seen = self.is_front && !self.is_pointed_at;
-        for toast in &mut self.all {
-            if toast.leaving || is_seen {
+        let passing: Vec<_> = self.all.iter().map(|it| self.is_passing(it)).collect();
+        for (toast, is_passing) in self.all.iter_mut().zip(passing) {
+            if is_passing {
                 toast.left = toast.left.saturating_sub(time);
             }
         }
@@ -140,10 +159,9 @@ impl<A> Toasts<A> {
     }
 
     pub fn next_expiry(&self) -> Option<Duration> {
-        let is_seen = self.is_front && !self.is_pointed_at;
         self.all
             .iter()
-            .filter(|toast| toast.leaving || is_seen)
+            .filter(|toast| self.is_passing(toast))
             .map(|toast| toast.left)
             .min()
     }
@@ -228,6 +246,23 @@ mod tests {
         assert!(toasts.all()[0].leaving);
         assert!(toasts.pass(SECOND, SECOND));
         assert!(toasts.is_empty());
+    }
+
+    #[test]
+    fn one_with_a_deadline_expires_also_while_nobody_sees_it() {
+        let mut toasts = toasts(&[(Kind::Done, "Copied the link")]);
+        let id = toasts.add(Kind::Done, Words::of("Moved to Launch"), None);
+        toasts.expires_in(id, 8 * SECOND);
+        toasts.is_pointed_at = true;
+        toasts.pass(60 * SECOND, SECOND);
+        (toasts.is_front, toasts.is_pointed_at) = (false, false);
+        toasts.pass(7 * SECOND, SECOND);
+        assert!(toasts.shows(id));
+        assert_eq!(toasts.next_expiry(), Some(SECOND));
+        toasts.pass(SECOND, SECOND);
+        assert!(!toasts.shows(id), "it's leaving");
+        toasts.pass(SECOND, SECOND);
+        assert_eq!(says(&toasts), ["Copied the link"]);
     }
 
     #[test]

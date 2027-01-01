@@ -24,7 +24,10 @@ use meh_client::{
     },
     tabs::{SpacePanel, Tab},
 };
-use meh_link::api::spaces::{DeleteSpace, DeleteSpaceWithArtifacts, SpaceChange, UpdateSpace};
+use meh_link::api::{
+    spaces::{DeleteSpace, DeleteSpaceWithArtifacts, SpaceChange, UpdateSpace},
+    threads::AdoptThread,
+};
 use meh_proto::id::{SpaceId, ThreadId};
 
 pub struct Creating {
@@ -171,6 +174,24 @@ impl Shell {
         content.push(says.into_any_element());
         content.push(self.foot(None, vec![create], cx));
         (title.to_owned(), content)
+    }
+
+    pub(crate) fn move_thread_to_space(
+        &mut self,
+        thread: ThreadId,
+        space: ThreadId,
+        cx: &mut Context<Self>,
+    ) {
+        let threads = &self.hub.read(cx).index.threads;
+        let Some(name) = threads.get(&space).map(|its| its.summary.title.clone()) else {
+            return;
+        };
+        let asked = AdoptThread {
+            thread,
+            parent: space,
+            was: None,
+        };
+        self.tell_unless_undone(format!("Moved to {name}"), asked, cx);
     }
 
     pub fn show_space_settings(

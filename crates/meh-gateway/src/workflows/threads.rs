@@ -87,6 +87,7 @@ pub fn routes() -> Routes {
         .on(rename_thread)
         .on(suggest_title)
         .on(detach_thread)
+        .on(reparent::move_below)
         .on(choose_model)
         .on(mark_unread)
         .on(archive_thread)

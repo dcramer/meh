@@ -1217,6 +1217,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.send_held(cx);
         self.confirm_with(title, text, commands, button, run, window, cx);
         if let Some(Overlay::Dialog(dialog)) = &mut self.over {
             dialog.removes = true;

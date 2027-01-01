@@ -8,7 +8,7 @@ use crate::{
     icon_tiles,
     overlays::{Line as MenuLine, Sits},
     shell::{At, Shell},
-    tab_drag::{DragKind, DragScope, DropTarget},
+    tab_drag::{DragFrom, DragKind, DragScope, DropTarget},
     theme::{button_ground, look},
     ui,
     ui_inspector::Named as _,
@@ -521,7 +521,8 @@ impl Shell {
             .children(more)
             .child(close);
         let rects = self.tab_drag_rects.clone();
-        let drag = self.make_dragged_subthread(thread, title.clone(), mark, window, cx);
+        let from = DragFrom::TopTab;
+        let drag = self.make_dragged_subthread(thread, title.clone(), mark, from, window, cx);
         tab_shell(
             ("thread-tab", place),
             TabShell {

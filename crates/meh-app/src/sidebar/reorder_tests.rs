@@ -1,6 +1,7 @@
 use super::row_id;
 use crate::{
     linux::mock_shell::{draws, runs_in_a_window, until},
+    overlays::Then,
     shell::Shell,
     tab_drag::DropTarget,
 };
@@ -191,6 +192,16 @@ impl Its<'_> {
         draws(3, self.window, self.cx).await;
     }
 
+    async fn undoes(&mut self) {
+        let undo = self.does(|shell, _, _| shell.undo_for_test());
+        self.clicks(&undo).await;
+    }
+
+    async fn clicks(&mut self, offer: &Then) {
+        self.does(|shell, window, cx| offer(shell, window, cx));
+        draws(2, self.window, self.cx).await;
+    }
+
     async fn focuses(&mut self, thread: ThreadId) {
         let position = self.at(Spot::Middle(thread));
         self.gets(PlatformInput::MouseDown(MouseDownEvent {
@@ -335,9 +346,6 @@ fn a_space_only_moves_among_spaces() {
             assert_eq!(its.rows(Group::Spaces), spaces);
             assert_eq!(its.rows(Group::Pinned), [pinned]);
         }
-        its.drops(pinned, Spot::Top(first)).await;
-        assert_eq!(its.rows(Group::Spaces), spaces);
-        assert_eq!(its.rows(Group::Pinned), [pinned]);
         its.drops(second, Spot::Top(first)).await;
         its.is_settled().await;
         assert_eq!(its.rows(Group::Spaces)[..2], [second, first]);
@@ -524,6 +532,66 @@ fn an_artifact_is_dropped_on_a_thread_in_a_scrolled_list() {
             (index.artifacts.get(&artifact)?.owner == target).then_some(())
         })
         .await;
+    });
+}
+
+const ADOPTS: &str = "sidebar::reorder_tests::a_thread_dropped_on_a_space_goes_there_unless_undone";
+
+#[test]
+fn a_thread_dropped_on_a_space_goes_there_unless_undone() {
+    runs(ADOPTS, async |its| {
+        let [space, other] = its.rows(Group::Spaces)[..2] else {
+            panic!("it has more spaces");
+        };
+        let recent = its.rows(Group::Recent);
+        let (thread, second) = (recent[0], recent[1]);
+        let parents = |its: &mut Its| {
+            its.does(|shell, _, cx| {
+                shell.hub.update(cx, |hub, _| {
+                    let parent = |index: &Index| index.threads[&thread].summary.parent;
+                    (
+                        parent(&hub.board.index),
+                        hub.board.index.beneath(|it| parent(it)),
+                    )
+                })
+            })
+        };
+        let spaces_at = its.at(Spot::Middle(space));
+        its.drags(thread, Spot::Middle(space)).await;
+        let over = its.does(|shell, _, cx| shell.tab_drag_target(cx));
+        assert_eq!(over, Some(DropTarget::SidebarThread(space)));
+        assert!(its.shows_slot_to_pin());
+        assert_eq!(its.at(Spot::Middle(space)), spaces_at, "nothing moved down");
+        its.lets_go().await;
+        assert_eq!(parents(its), (Some(space), None), "the gateway hears later");
+        assert!(!its.rows(Group::Recent).contains(&thread));
+        its.undoes().await;
+        assert_eq!(parents(its), (None, None));
+        assert_eq!(its.rows(Group::Recent), recent);
+
+        its.drops(thread, Spot::Middle(space)).await;
+        assert_eq!(parents(its), (Some(space), None));
+        let older = its.does(|shell, _, _| shell.undo_for_test());
+        its.drops(second, Spot::Middle(other)).await;
+        its.clicks(&older).await;
+        let shell = its.shell.clone();
+        until(its.cx, "the first move", |cx| {
+            shell.update(cx, |shell, cx| {
+                shell.hub.update(cx, |hub, _| {
+                    let index = &mut hub.board.index;
+                    let parent = index.beneath(|it| it.threads[&thread].summary.parent);
+                    (parent == Some(space)).then_some(())
+                })
+            })
+        })
+        .await;
+        its.undoes().await;
+        assert!(its.rows(Group::Recent).contains(&second));
+        assert_eq!(
+            parents(its),
+            (Some(space), Some(space)),
+            "only the last is undone"
+        );
     });
 }
 

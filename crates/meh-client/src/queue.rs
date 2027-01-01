@@ -92,6 +92,11 @@ impl Waiting {
         }
     }
 
+    pub fn has_waited(mut self) -> Self {
+        self.has_waited = true;
+        self
+    }
+
     fn may_go_again(&self, error: &ClientError) -> bool {
         if self.change.waits() {
             return true;
@@ -287,6 +292,11 @@ impl Queue {
     pub fn is_back(&mut self) {
         self.goes_on();
         self.is_older = false;
+    }
+
+    #[cfg(test)]
+    pub fn changes(&self) -> Vec<&Change> {
+        self.all.iter().map(|waiting| &waiting.change).collect()
     }
 
     pub fn is_waiting(&self) -> bool {

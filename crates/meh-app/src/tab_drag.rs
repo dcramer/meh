@@ -114,6 +114,7 @@ impl DraggedTab {
         has_room_for_both
             && current_thread.is_some()
             && matches!(self.kind, DragKind::Subthread { .. })
+            && self.from == DragFrom::TopTab
     }
 
     pub fn can_drop_main_bar(
@@ -154,6 +155,16 @@ impl DraggedTab {
         has_room_for_both
             && current_thread.is_some()
             && self.target_owner(current_thread) == current_thread
+    }
+
+    pub fn moved_thread(&self) -> Option<ThreadId> {
+        match &self.kind {
+            DragKind::Subthread { subthread, .. } => Some(*subthread),
+            DragKind::SidebarRow { thread, item, .. } => {
+                matches!(item, SidebarItem::Thread(_)).then_some(*thread)
+            }
+            DragKind::Tab { .. } | DragKind::Artifact { .. } => None,
+        }
     }
 
     pub fn artifact_id(&self) -> Option<ArtifactId> {
@@ -408,6 +419,12 @@ impl Shell {
     fn move_targets_of_drag(&self, drag: &DraggedTab, cx: &App) -> BTreeSet<ThreadId> {
         let hub = self.hub.read(cx);
         let index = &hub.index;
+        if let Some(thread) = drag.moved_thread() {
+            return match hub.may(Scope::Operate) {
+                true => meh_client::spaces::adopters(index, thread),
+                false => BTreeSet::new(),
+            };
+        }
         drag.artifact_id()
             .filter(|_| hub.may(Scope::Operate))
             .and_then(|id| index.artifacts.get(&id))
@@ -585,6 +602,7 @@ impl Shell {
         sub: ThreadId,
         title: String,
         mark: Option<State>,
+        from: DragFrom,
         window: &Window,
         cx: &App,
     ) -> Option<DraggedTab> {
@@ -601,7 +619,7 @@ impl Shell {
                 subthread: sub,
                 mark,
             },
-            from: DragFrom::TopTab,
+            from,
             initial_at: None,
             draft_name: title.clone(),
             title,
@@ -803,9 +821,10 @@ impl Shell {
                     && root_of(&hub.index, *thread) == *root
                     && hub.index.threads.contains_key(subthread)
                     && root_of(&hub.index, *subthread) == *root
-                    && self
-                        .tabs_of_thread(*root, hub)
-                        .is_some_and(|tabs| tabs.has_subthread(*subthread))
+                    && (drag.from == DragFrom::Overview
+                        || self
+                            .tabs_of_thread(*root, hub)
+                            .is_some_and(|tabs| tabs.has_subthread(*subthread)))
             }
             DragKind::Tab {
                 root,
@@ -887,6 +906,10 @@ impl Shell {
         cx: &App,
     ) -> Option<DropTarget> {
         if let DragKind::SidebarRow { item, .. } = drag.kind {
+            let rects = self.sidebar_thread_rects.borrow();
+            if let Some((space, _)) = rects.iter().find(|(_, row)| row.contains(&pos)) {
+                return Some(DropTarget::SidebarThread(*space));
+            }
             return self.row_drop_at(item, pos, cx).map(DropTarget::SidebarRow);
         }
         let narrow = self.is_narrow_workspace(window);
@@ -1091,6 +1114,8 @@ impl Shell {
             DropTarget::SidebarThread(thread) => {
                 if let Some(id) = drag.artifact_id() {
                     self.move_artifact(id, thread, cx);
+                } else if let Some(moved) = drag.moved_thread() {
+                    self.move_thread_to_space(moved, thread, cx);
                 }
             }
             DropTarget::SidebarRow(drop) => {

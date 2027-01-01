@@ -1,11 +1,11 @@
 use super::*;
 use crate::workflows::{
     for_agents::{self, AgentGateway},
-    threads::{archive_thread, detach_thread},
+    threads::{archive_thread, detach_thread, reparent::move_below},
 };
 use meh_link::api::{
     Finished, WorkerRequest,
-    threads::{ArchiveThread, DetachThread},
+    threads::{AdoptThread, ArchiveThread, DetachThread, PreviousParent},
     worker_rpc,
 };
 use meh_proto::{
@@ -106,6 +106,21 @@ impl Adopting {
         self.asks(near, thread, Some(coordinator())).await
     }
 
+    fn moves(
+        &self,
+        thread: ThreadId,
+        parent: ThreadId,
+        was: Option<PreviousParent>,
+    ) -> std::result::Result<(), String> {
+        let asked = AdoptThread {
+            thread,
+            parent,
+            was,
+        };
+        let gateway = self.home.gateway.clone();
+        at_once(move_below(gateway, self.home.someone(), asked)).map_err(|why| why.to_string())
+    }
+
     fn detaches(&self, thread: ThreadId, was: ThreadId) -> Result<()> {
         let was = Some(was);
         let asked = DetachThread { thread, was };
@@ -151,6 +166,36 @@ async fn an_adopted_thread_is_below_at_once_and_its_device_hears_it_once_its_bac
     let told = is_told(set_parent(Some(coordinator())));
     let order = its.home.far.is_asked(told).await;
     its.home.far.answers(&gateway, order, &());
+}
+
+#[tokio::test]
+async fn a_person_moves_a_thread_from_one_parent_to_another() {
+    let mut its = Adopting::new();
+    its.home.works();
+    let other = id_of(14);
+    its.far_has(other, |_| {});
+    let top_level = Some(PreviousParent::TopLevel);
+    its.moves(adopted(), coordinator(), top_level).unwrap();
+    assert_eq!(its.parent_of(adopted()), Some(coordinator()));
+    let title = its.home.its().title;
+    let is_told = is_told(ThreadCommand::SetParent {
+        parent: Some(Sender {
+            thread: coordinator(),
+            title,
+        }),
+    });
+    its.home.far.is_asked(is_told).await;
+
+    let refused = its.moves(adopted(), other, top_level).unwrap_err();
+    assert_eq!(refused, "it was moved since");
+    its.moves(adopted(), coordinator(), top_level).unwrap();
+    let below = Some(PreviousParent::Thread(coordinator()));
+    its.moves(adopted(), other, below).unwrap();
+    assert_eq!(its.parent_of(adopted()), Some(other));
+    its.moves(adopted(), coordinator(), None).unwrap();
+    assert_eq!(its.parent_of(adopted()), Some(coordinator()));
+    let refused = its.moves(coordinator(), adopted(), None).unwrap_err();
+    assert_eq!(refused, "a thread can't adopt itself or one above it");
 }
 
 #[tokio::test]

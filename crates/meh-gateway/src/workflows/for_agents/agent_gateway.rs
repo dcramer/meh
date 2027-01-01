@@ -1,7 +1,7 @@
 use crate::{
     Gateway, GatewayError, Keep, Result, View, While,
     components::{
-        artifacts, connectors, exports, github, skills,
+        artifacts, connectors, exports, github, skills, spaces,
         threads::{self, has_heard_from_all},
         usage,
     },
@@ -256,12 +256,15 @@ impl AgentGateway {
         let Self { gateway, .. } = self;
         let device = gateway.with(|core| {
             let view = core.view();
-            where_it_runs(&view, thread).map_err(|gone| match has_heard_from_all(view.index()) {
-                true => gone.into(),
-                false => RpcError::new(
-                    RpcErrorKind::Unreachable,
-                    "a device that may have that thread hasn't linked yet",
-                ),
+            where_it_runs(&view, thread).map_err(|gone| {
+                let why = if spaces::not_begun(view.index(), thread).is_some() {
+                    "nobody has written to that space yet"
+                } else if !has_heard_from_all(view.index()) {
+                    "a device that may have that thread hasn't linked yet"
+                } else {
+                    return gone.into();
+                };
+                RpcError::new(RpcErrorKind::Unreachable, why)
             })
         })?;
         let told = gateway.ask_device(None, device, None, what.into(), GIVES_UP_AFTER);

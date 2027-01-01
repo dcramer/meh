@@ -167,6 +167,12 @@ pub struct ClientState {
     news_seq: u64,
     all_news_seq: u64,
     space_news_seq: BTreeMap<SpaceId, u64>,
+    held: Option<HeldChange>,
+}
+
+struct HeldChange {
+    shown: u64,
+    told: ToThread,
 }
 
 pub struct Happened(What);
@@ -320,6 +326,7 @@ impl ClientState {
             news_seq: 0,
             all_news_seq: 0,
             space_news_seq: BTreeMap::new(),
+            held: None,
         };
         (board, happened)
     }
@@ -368,11 +375,18 @@ impl ClientState {
     }
 
     fn waits(&mut self, change: Change, by: By, hears: Option<oneshot::Sender<Ended>>) {
-        self.has_changed = true;
+        if by == By::Someone && !change.is_quiet() {
+            self.send_held();
+        }
         let failed = change.didnt_happen(&self.index);
-        let mut waiting = Waiting::new(change.clone(), by, failed, now_ms());
-        waiting.shown = self.index.add(change, waiting.at_ms);
+        let mut waiting = Waiting::new(change, by, failed, now_ms());
         waiting.hears = hears;
+        self.show_and_send(waiting);
+    }
+
+    fn show_and_send(&mut self, mut waiting: Waiting) {
+        self.has_changed = true;
+        waiting.shown = self.index.add(waiting.change.clone(), waiting.at_ms);
         self.queue.add(waiting);
         self.send_what_waits();
     }
@@ -523,6 +537,47 @@ impl ClientState {
             None => told,
         };
         self.waits(Change::Thread(told), By::Someone, hears);
+    }
+
+    pub fn hold(&mut self, told: impl Into<ToThread>) -> Option<u64> {
+        self.link.as_ref()?;
+        self.send_held();
+        let told = told.into();
+        let listed = self.index.threads.get(&told.thread())?;
+        let told = told.seen_in(&listed.summary);
+        let shown = self.index.add(Change::Thread(told.clone()), now_ms())?;
+        self.held = Some(HeldChange { shown, told });
+        self.has_changed = true;
+        Some(shown)
+    }
+
+    pub fn is_held(&self, change: u64) -> bool {
+        self.held.as_ref().is_some_and(|held| held.shown == change)
+    }
+
+    pub fn take_back(&mut self, change: u64) -> bool {
+        let is_held = self.is_held(change);
+        if is_held {
+            self.take_back_held();
+        }
+        is_held
+    }
+
+    fn take_back_held(&mut self) {
+        if let Some(held) = self.held.take() {
+            self.index.forget(held.shown);
+            self.has_changed = true;
+        }
+    }
+
+    pub fn send_held(&mut self) {
+        if let Some(HeldChange { shown, told }) = self.held.take() {
+            self.index.forget(shown);
+            let change = Change::Thread(told);
+            let failed = change.didnt_happen(&self.index);
+            let waiting = Waiting::new(change, By::Someone, failed, now_ms());
+            self.show_and_send(waiting.has_waited());
+        }
     }
 
     pub fn change_artifact(&mut self, asked: ArtifactCommand) -> Option<Receipt> {
@@ -1189,6 +1244,7 @@ impl ClientState {
     }
 
     pub fn was_refused(&mut self) {
+        self.take_back_held();
         self.is_not_there();
         self.leaves_what_its_doing();
         self.queue.forget_all();
@@ -1196,6 +1252,7 @@ impl ClientState {
     }
 
     pub fn starts_over(&mut self) {
+        self.take_back_held();
         self.index.start_over();
         self.received_settings();
         self.heard_ms = 0;
@@ -1235,6 +1292,7 @@ impl ClientState {
     }
 
     pub fn swap_stores(&mut self, stores: Stores) {
+        self.take_back_held();
         self.is_not_there();
         self.leaves_what_its_doing();
         self.link = None;
@@ -1422,6 +1480,7 @@ impl ClientState {
 
     pub fn write(&mut self, thread: ThreadId, written: impl Into<Written>) -> Option<MessageId> {
         let gateway = self.link.as_ref()?.paired().gateway;
+        self.send_held();
         let listed = self.index.threads.get(&thread)?;
         let written = written.into();
         let origin = written.origin.clone();
@@ -1892,7 +1951,7 @@ pub(crate) mod tests {
         api::{
             HeldAnswer, ScreenRef, SidebarOrder, There,
             devices::GetLoad,
-            threads::{DeleteThread, PinThread},
+            threads::{AdoptThread, DeleteThread, PinThread, PreviousParent, ReadThread},
             updates::{UpdateState, Updating},
         },
         client::Paired,
@@ -2014,6 +2073,81 @@ pub(crate) mod tests {
         assert_eq!(left, [Of::New]);
         board.forgets();
         assert_eq!(board.drafts().iter().count(), 0);
+    }
+
+    fn held_move() -> (ClientState, UnboundedReceiver<Happened>, [ThreadId; 2], u64) {
+        let mut bench = Bench::new();
+        let (_, space) = bench.space("Launch");
+        let thread = bench.thread("Fix the race", |its| its.unread = Some(3));
+        let (mut board, happened) = board(bench);
+        let asked = AdoptThread {
+            thread,
+            parent: space,
+            was: None,
+        };
+        let held = board.hold(asked).unwrap();
+        (board, happened, [thread, space], held)
+    }
+
+    fn summary_of(board: &ClientState, thread: ThreadId) -> (Option<ThreadId>, Option<u64>) {
+        let summary = &board.index.threads[&thread].summary;
+        (summary.parent, summary.unread)
+    }
+
+    #[tokio::test]
+    async fn a_held_change_shows_and_leaves_no_trace_once_taken_back() {
+        let (mut board, _happened, [thread, space], held) = held_move();
+        assert_eq!(summary_of(&board, thread), (Some(space), None));
+        assert!(board.queue.changes().is_empty());
+        assert!(board.take_back(held));
+        assert_eq!(summary_of(&board, thread), (None, Some(3)));
+        board.send_held();
+        assert!(board.queue.changes().is_empty());
+        assert!(!board.take_back(held));
+    }
+
+    #[tokio::test]
+    async fn a_held_change_goes_with_what_it_was_based_on() {
+        let (mut board, _happened, [thread, space], held) = held_move();
+        board.index.beneath(|index| {
+            let listed = index.threads.get_mut(&thread).unwrap();
+            listed.summary.title = "Renamed elsewhere".into();
+        });
+        board.send_held();
+        assert_eq!(summary_of(&board, thread).0, Some(space));
+        assert!(!board.take_back(held), "it's too late");
+        let asked = AdoptThread {
+            thread,
+            parent: space,
+            was: Some(PreviousParent::TopLevel),
+        };
+        let change = Change::Thread(asked.into());
+        assert_eq!(board.queue.changes(), [&change]);
+        let going = board.queue.next(true, true, |_, _| false);
+        assert!(going.iter().all(|(_, going)| *going == change));
+    }
+
+    #[tokio::test]
+    async fn a_held_change_goes_before_anything_else_someone_does() {
+        let (mut board, _happened, [thread, space], held) = held_move();
+        let read = ReadThread { thread, upto: 3 };
+        board.tell(read);
+        assert!(board.is_held(held), "that's the app, not someone");
+        board.write(space, vec![Block::text("Look at it")]).unwrap();
+        assert!(!board.is_held(held));
+
+        let (mut board, _happened, [thread, _], held) = held_move();
+        board.tell(pin(thread));
+        assert!(!board.is_held(held));
+        let is_move = |change: &Change| matches!(change, Change::Thread(ToThread::AdoptThread(_)));
+        assert!(
+            board
+                .queue
+                .changes()
+                .into_iter()
+                .next()
+                .is_some_and(is_move)
+        );
     }
 
     #[tokio::test]

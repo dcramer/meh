@@ -1165,6 +1165,25 @@ impl AppState {
         cx.notify();
     }
 
+    pub fn hold(&mut self, told: impl Into<ToThread>, cx: &mut Context<Self>) -> Option<u64> {
+        let held = self.board.hold(told);
+        cx.notify();
+        held
+    }
+
+    pub fn take_back(&mut self, change: u64, cx: &mut Context<Self>) -> bool {
+        let is_undone = self.board.take_back(change);
+        cx.notify();
+        is_undone
+    }
+
+    pub fn send_held(&mut self, change: u64, cx: &mut Context<Self>) {
+        if self.board.is_held(change) {
+            self.board.send_held();
+            cx.notify();
+        }
+    }
+
     pub fn change_artifact(
         &mut self,
         asked: ArtifactCommand,

@@ -5,6 +5,7 @@ use super::{
 };
 use crate::{
     shell::Shell,
+    tab_drag::DragFrom,
     theme::look,
     ui::{self, Ring as _, RingGroup},
     ui_inspector,
@@ -14,6 +15,7 @@ use gpui_kit::{
         input::{InputEvent, InputState},
         scroll::ScrollableElement as _,
     },
+    prelude::FluentBuilder as _,
     *,
 };
 use meh_client::{
@@ -109,7 +111,11 @@ impl Shell {
         cx.notify();
     }
 
-    pub(super) fn render_subthreads(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_subthreads(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let thread = self.side.thread?;
         let hub = self.hub.read(cx);
         let its = subthreads::section(&hub.index, thread, &hub.not_sent(), now_ms())?;
@@ -122,7 +128,7 @@ impl Shell {
             let turn = is_turning(row).then(|| turns.next()).flatten();
             let turn = turn.map(|at| (at, turning));
             let id = SharedString::from(format!("subthread-{}", row.thread));
-            self.render_subthread_row(id, row, turn, None, connected, cx)
+            self.render_subthread_row(id, row, turn, None, window, cx)
         });
         let rows = rows.collect();
         let all = its.all.map(|says| {
@@ -213,7 +219,7 @@ impl Shell {
         let count = entries_rc.len();
         let rows = list(
             self.side.subthreads.list.clone(),
-            cx.processor(move |shell: &mut Self, at, _, cx| {
+            cx.processor(move |shell: &mut Self, at, window, cx| {
                 let Some(entry) = entries_rc.get(at) else {
                     return div().into_any_element();
                 };
@@ -246,7 +252,7 @@ impl Shell {
                                 row,
                                 None,
                                 Some(&rings),
-                                connected,
+                                window,
                                 cx,
                             ))
                             .into_any_element()
@@ -292,10 +298,10 @@ impl Shell {
         row: &Row,
         turn: Option<(usize, usize)>,
         rings: Option<&RingGroup>,
-        connected: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let look = look(cx);
+        let (look, connected) = (look(cx), !self.is_disconnected(cx));
         let thread = row.thread;
         let id = id.into();
         let mark = match (thread_dot(row.state, cx), rings) {
@@ -356,12 +362,17 @@ impl Shell {
             Some(asks) => drawn.below(asks),
             None => drawn,
         };
+        let (title, from) = (row.title.clone(), DragFrom::Overview);
+        let drag = self.make_dragged_subthread(thread, title, None, from, window, cx);
         drawn
             .pressable(cx)
             .group(group)
             .relative()
             .child(self.spots.record(menu_spot.into()))
             .children(spot)
+            .when_some(drag, |row, drag| {
+                row.on_drag(drag, self.tab_drag_constructor(cx))
+            })
             .on_click(cx.listener(move |shell, _, window, cx| {
                 shell.go(crate::shell::At::Thread(thread), window, cx);
             }))

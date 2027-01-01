@@ -16,12 +16,15 @@ use crate::{
         for_agents::{self, AgentGateway},
         index_stream::get_index,
         sidebar::move_sidebar_item,
-        threads::{archive_thread, pin_thread, rename_thread, searches, suggest_title},
+        threads::{
+            archive_thread, pin_thread, rename_thread, reparent::move_below, searches,
+            suggest_title,
+        },
     },
 };
 use meh_link::{
     api::{
-        GatewayRequest, Index, Report, Scope, SidebarItem, SidebarSection, SpaceSummary,
+        Finished, GatewayRequest, Index, Report, Scope, SidebarItem, SidebarSection, SpaceSummary,
         StartThread, ThreadCommand, ThreadRequest, WorkerInfo, WorkerRequest,
         devices::GetIndex,
         gateway_rpc,
@@ -34,7 +37,10 @@ use meh_link::{
             GetSpaceMemory, PutSpaceBrief, PutSpaceFile, PutSpaceMemory, SendToSpace, SentToSpace,
             SetSpaceIcon, SpaceChange, SpaceInputs, SpaceMemory, SpaceMemorySnapshot, UpdateSpace,
         },
-        threads::{ArchiveThread, PinThread, RenameThread, SearchThreads, SuggestTitle},
+        threads::{
+            AdoptThread, ArchiveThread, PinThread, PreviousParent, RenameThread, SearchThreads,
+            SuggestTitle,
+        },
         worker_commands::{DeleteSpaceFolder, WorkerCommand},
         worker_rpc,
     },
@@ -46,7 +52,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
-    event::{Archived, ModelChoice},
+    event::{Archived, ModelChoice, Sender},
     id::{DeviceId, MessageId, ProfileId, ProjectId, SpaceId, ThreadId},
     profile::{Account, Harness},
     thread::{Summary, ThreadTarget},
@@ -948,6 +954,87 @@ async fn a_space_cant_be_pinned() {
         .rename_thread(office.is().thread_id, "Other".into(), from)
         .await;
     assert_eq!(why(agent_renamed).1, "rename the space instead");
+}
+
+#[tokio::test]
+async fn a_space_nobody_wrote_to_yet_takes_threads_and_hears_from_them_once_it_begins() {
+    let mut office = Office::with_a_space().await;
+    office.works();
+    let (child, space) = (ThreadId::made_at(50), office.is().thread_id);
+    office.lists(
+        &office.far,
+        child,
+        office.api.into(),
+        summary(office.profile),
+    );
+    let asked = AdoptThread {
+        thread: child,
+        parent: space,
+        was: Some(PreviousParent::TopLevel),
+    };
+    at_once(move_below(office.gateway.clone(), office.someone(), asked)).unwrap();
+    let parent = || office.gateway.index().threads[&child].summary.parent;
+    assert_eq!(parent(), Some(space));
+    let is_below_launch = |command: &ThreadCommand| {
+        let named = Sender {
+            thread: space,
+            title: "Launch".into(),
+        };
+        matches!(command, ThreadCommand::SetParent { parent: Some(its) } if *its == named)
+    };
+    office.far.is_asked(told(child, is_below_launch)).await;
+
+    office.says_hello(&office.near, &[]);
+    assert!(office.is().unavailable, "and it's still below that Space");
+    let other = ThreadId::made_at(51);
+    office.lists(
+        &office.near,
+        other,
+        office.api.into(),
+        summary(office.profile),
+    );
+    let near = AgentGateway::new(office.gateway.clone(), office.near.id);
+    let takes_it = Sender {
+        thread: other,
+        title: "Other".into(),
+    };
+    let refused = near.adopt_thread(child, takes_it);
+    assert_eq!(
+        why(refused).1,
+        "another thread coordinates that one already"
+    );
+
+    let far = AgentGateway::new(office.gateway.clone(), office.far.id);
+    let finished = Finished {
+        from_chat: None,
+        thread: child,
+        parent: space,
+        title: "Child".into(),
+        summary: "Done".into(),
+        end: Default::default(),
+        waits_for_you: false,
+        line: Some(5),
+        question: None,
+        from_project: Some(office.api),
+        from_space: None,
+        shown: None,
+    };
+    let tells = || {
+        let finished = finished.clone();
+        for_agents::answers(&far, gateway_rpc::Finished { finished }.into())
+    };
+    let too_early = soon(tells()).await.unwrap_err();
+    assert_eq!(too_early.kind, RpcErrorKind::Unreachable, "it asks again");
+    office.says_hello(&office.near, &[office.space]);
+    office.lists_space(|_| {});
+    let gateway = office.gateway.clone();
+    let hears = async {
+        let is_news = |what: &GatewayRequest| matches!(what, GatewayRequest::Finished(_));
+        let order = office.near.is_asked(is_news).await;
+        office.near.answers(&gateway, order, &());
+    };
+    let (told, ()) = tokio::join!(soon(tells()), hears);
+    told.unwrap();
 }
 
 #[tokio::test]

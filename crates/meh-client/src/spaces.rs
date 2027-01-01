@@ -123,6 +123,32 @@ pub fn can_adopt(threads: &Threads, root: ThreadId) -> bool {
     levels_below(threads, root) < MOST_LEVELS_BELOW
 }
 
+pub fn adopters(index: &Index, thread: ThreadId) -> BTreeSet<ThreadId> {
+    let Some(listed) = index.threads.get(&thread) else {
+        return BTreeSet::new();
+    };
+    let can_move = listed.target.space().is_none()
+        && listed.summary.archived.is_none()
+        && !listed.summary.has_expired()
+        && !listed.is_hidden_automation()
+        && can_adopt(&index.threads, thread);
+    if !can_move {
+        return BTreeSet::new();
+    }
+    let takes_it = |(id, space): (&SpaceId, &SpaceSummary)| {
+        let target = ThreadTarget::Space(*id);
+        let root = index.threads.get(&space.thread_id)?;
+        let can_take = !space.deleting
+            && !space.unavailable
+            && is_shown(index, target)
+            && root.summary.archived.is_none()
+            && listed.summary.parent != Some(space.thread_id)
+            && placement::shares_a_group(&index.state, target, listed.target);
+        can_take.then_some(space.thread_id)
+    };
+    index.spaces.iter().filter_map(takes_it).collect()
+}
+
 pub fn promoted_new_space(
     index: &Index,
     thread: ThreadId,
@@ -1324,5 +1350,41 @@ mod tests {
                 .can_adopt,
             "archived grandchildren still count toward MOST_LEVELS_BELOW in gateway may_adopt"
         );
+    }
+
+    #[test]
+    fn a_thread_can_be_dropped_on_each_space_that_could_adopt_it() {
+        let mut bench = crate::sidebar::tests::Bench::new();
+        let (_, launch) = bench.space("Launch");
+        let (support_id, support) = bench.space("Support");
+        let thread = bench.thread("Fix the race", |_| {});
+        let below = bench.thread("Write the test", |its| its.parent = Some(launch));
+        let archived = bench.thread("Old", |its| {
+            its.archived = Some(meh_proto::event::Archived::ByHand);
+        });
+        let index = &mut bench.index;
+        assert_eq!(adopters(index, thread), [launch, support].into());
+        assert_eq!(adopters(index, below), [support].into(), "not where it is");
+        assert!(adopters(index, archived).is_empty());
+        assert!(
+            adopters(index, launch).is_empty(),
+            "a space stays top-level"
+        );
+
+        let space = index.spaces.get_mut(&support_id).unwrap();
+        space.unavailable = true;
+        assert_eq!(adopters(index, thread), [launch].into());
+        let space = index.spaces.get_mut(&support_id).unwrap();
+        (space.unavailable, space.deleting) = (false, true);
+        assert_eq!(adopters(index, thread), [launch].into());
+        for parent in [thread, below] {
+            let child = index.threads[&below].clone();
+            let id = ThreadId::made_at(900 + u64::from(parent == below));
+            index.threads.insert(id, child);
+            index.threads.get_mut(&id).unwrap().summary.parent = Some(parent);
+        }
+        assert_eq!(adopters(index, thread), [launch].into());
+        index.threads.get_mut(&below).unwrap().summary.parent = Some(thread);
+        assert!(adopters(index, thread).is_empty(), "too deep");
     }
 }

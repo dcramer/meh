@@ -53,7 +53,7 @@ Steps, in order:
   click:Continue           by name, once it's there. It scrolls to what's further down, and gives up
                            once nothing new was there for 5 seconds. For what takes longer, wait: first.
                            Also right: and hover:
-  drag:One>Another
+  drag:One>Another         carry:One>Another holds it there, and letgo drops it
   type:text     key:ctrl+k
   hold:Hold to talk        keep the mouse down there, or keys with holdkey:ctrl+i. letgo ends it
   scroll:3                 down, where the mouse is, so hover first. -3 is up
@@ -364,7 +364,7 @@ async function inside({ app, mehd, size, wsl, many, reach: whoConnects, github: 
     click: async (name) => mouse('mousemove', ...(await reach(name)), 'sleep', '0.05', 'click', '1'),
     right: async (name) => mouse('mousemove', ...(await reach(name)), 'sleep', '0.05', 'click', '3'),
     hover: async (name) => mouse('mousemove', ...(await reach(name))),
-    async drag(names) {
+    async carry(names) {
       const [from, to] = names.split('>');
       const [start, end] = [await reach(from), await find(to)];
       mouse('mousemove', ...start, 'mousedown', '1');
@@ -372,7 +372,11 @@ async function inside({ app, mehd, size, wsl, many, reach: whoConnects, github: 
         const between = start.map((side, at) => Math.round(+side + ((end[at] - side) * part) / 10));
         mouse('mousemove', ...between, 'sleep', '0.03');
       }
-      mouse('mouseup', '1');
+      held = ['mouseup', '1'];
+    },
+    async drag(names) {
+      await steps.carry(names);
+      steps.letgo();
     },
     type: (words) => mouse('type', '--delay', '15', '--', words),
     key: (keys) => mouse('key', named(keys)),

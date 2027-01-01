@@ -944,7 +944,7 @@ pub(crate) mod tests {
             Line, News, SidebarOrder, SpaceSummary, WorkerInfo,
             permissions::{PermissionRequest, PermissionState},
         },
-        shared::{ChatRoom, Project},
+        shared::{ChatRoom, Project, SpaceRef},
     };
     use meh_proto::pr::display::Tone;
     use meh_proto::{
@@ -1039,6 +1039,8 @@ pub(crate) mod tests {
             let listed = Listed::new(self.worker, id, summary(name));
             self.index.threads.insert(thread, listed);
             self.index.spaces.insert(id, its);
+            let shared = &mut self.index.state.spaces;
+            shared.insert(id, SpaceRef::default());
             (id, thread)
         }
 

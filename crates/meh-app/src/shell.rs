@@ -491,6 +491,7 @@ impl Shell {
         }
         let its_window = window.window_handle().window_id();
         watching.push(cx.on_release(move |shell, cx| {
+            shell.take_back_held(cx);
             shell.hub.update(cx, |hub, cx| {
                 hub.has_open(its_window, BTreeSet::new(), cx);
             });
@@ -1376,6 +1377,7 @@ impl Shell {
         self.setup = None;
         self.settling = None;
         self.pairing_from_shut_out = false;
+        self.take_back_held(cx);
         self.toasts = Toasts::default();
         self.leave_for_switch(window, cx);
     }

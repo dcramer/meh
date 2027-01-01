@@ -137,7 +137,7 @@ impl Shell {
         let space_docs = self.render_space_documents(window, cx);
         let with_glance = self.panels_with_glance(changes.as_ref(), cx);
         let blocks = OverviewBlocks {
-            subthreads: self.render_subthreads(cx),
+            subthreads: self.render_subthreads(window, cx),
             work: self.render_work(changes.as_deref(), window, cx),
             running: self.render_running(&up, &new_items, window, cx),
             space_docs,

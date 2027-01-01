@@ -1,6 +1,6 @@
 use crate::{
     motion,
-    overlays::Then,
+    overlays::{Then, then},
     shell::Shell,
     theme::{AppTheme, look},
     ui::{self, Weight},
@@ -8,10 +8,15 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 pub use meh_client::toasts::MOST;
-use meh_client::toasts::{Kind, Toast as ClientToast, Toasts as ClientToasts, Words};
+use meh_client::{
+    artifact_commands::CANT_UNDO,
+    thread_commands::ToThread,
+    toasts::{Kind, Toast as ClientToast, Toasts as ClientToasts, Words},
+};
 use std::time::Duration;
 
 const LOOKS_EVERY: Duration = Duration::from_millis(200);
+const TIME_TO_UNDO: Duration = Duration::from_secs(8);
 const STAYS_COPIED: Duration = Duration::from_millis(1600);
 
 #[derive(Clone)]
@@ -22,10 +27,17 @@ struct Offer {
 
 type Toast = ClientToast<Offer>;
 
+#[derive(Clone, Copy)]
+struct HeldByToast {
+    toast: u64,
+    change: u64,
+}
+
 #[derive(Default)]
 pub struct Toasts {
     queue: ClientToasts<Offer>,
     counts: Option<Task<()>>,
+    held: Option<HeldByToast>,
     copied: Option<(SharedString, Task<()>)>,
 }
 
@@ -132,17 +144,82 @@ impl Shell {
         self.show_toast(Kind::Done, words, offers, cx);
     }
 
+    pub fn tell_unless_undone(
+        &mut self,
+        says: String,
+        told: impl Into<ToThread>,
+        cx: &mut Context<Self>,
+    ) {
+        self.send_held(cx);
+        let held = self.hub.update(cx, |hub, cx| hub.hold(told, cx));
+        let Some(change) = held else {
+            return;
+        };
+        let undo = then(move |shell, _, cx| {
+            shell.toasts.held.take_if(|held| held.change == change);
+            if !shell.hub.update(cx, |hub, cx| hub.take_back(change, cx)) {
+                shell.cant(CANT_UNDO, cx);
+            }
+        });
+        let words = Words {
+            what: says,
+            more: None,
+        };
+        let offers = Some(Offer {
+            label: "Undo",
+            does: undo,
+        });
+        let toast = self.show_toast(Kind::Done, words, offers, cx);
+        self.toasts.queue.expires_in(toast, TIME_TO_UNDO);
+        self.toasts.held = Some(HeldByToast { toast, change });
+    }
+
+    pub fn send_held(&mut self, cx: &mut Context<Self>) {
+        let Some(HeldByToast { toast, change }) = self.toasts.held.take() else {
+            return;
+        };
+        let leaving = motion::paced(motion::QUICK, cx);
+        self.toasts.queue.close(toast, leaving);
+        self.hub.update(cx, |hub, cx| hub.send_held(change, cx));
+        cx.notify();
+    }
+
+    fn send_held_once_settled(&mut self, cx: &mut Context<Self>) {
+        let Some(HeldByToast { toast, change }) = self.toasts.held else {
+            return;
+        };
+        let can_undo = self.toasts.queue.shows(toast) && self.hub.read(cx).is_held(change);
+        if !can_undo {
+            self.send_held(cx);
+        }
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn undo_for_test(&self) -> Then {
+        let held = self.toasts.held.expect("there's something to undo");
+        let mut all = self.toasts.queue.all().iter();
+        let toast = all.find(|toast| toast.id == held.toast).unwrap();
+        toast.offers.clone().unwrap().does
+    }
+
+    pub fn take_back_held(&mut self, cx: &mut App) {
+        if let Some(held) = self.toasts.held.take() {
+            self.hub
+                .update(cx, |hub, cx| hub.take_back(held.change, cx));
+        }
+    }
+
     fn show_toast(
         &mut self,
         kind: Kind,
         words: Words,
         offers: Option<Offer>,
         cx: &mut Context<Self>,
-    ) {
-        self.toasts.queue.add(kind, words, offers);
+    ) -> u64 {
+        let toast = self.toasts.queue.add(kind, words, offers);
         cx.notify();
         if self.toasts.counts.is_some() {
-            return;
+            return toast;
         }
         self.toasts.counts = Some(cx.spawn(async move |shell, cx| {
             loop {
@@ -152,6 +229,7 @@ impl Shell {
                     if shell.toasts.queue.pass(LOOKS_EVERY, leaving) {
                         cx.notify();
                     }
+                    shell.send_held_once_settled(cx);
                     if shell.toasts.queue.is_empty() {
                         shell.toasts.counts = None;
                     }
@@ -162,6 +240,7 @@ impl Shell {
                 }
             }
         }));
+        toast
     }
 
     pub fn render_toasts(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {

@@ -74,8 +74,8 @@ use meh_link::{
         skills::{GetChatSkills, GetProjectSkills, GetThreadSkills},
         terminals::TerminalNews,
         threads::{
-            ActOnSuggestion, AnswerQuestion, ArchiveThread, AsksAThread as _, BeginEdit,
-            CancelWait, ChooseModel, ClearGoal, CountExpiring, DeleteThread,
+            ActOnSuggestion, AdoptThread, AnswerQuestion, ArchiveThread, AsksAThread as _,
+            BeginEdit, CancelWait, ChooseModel, ClearGoal, CountExpiring, DeleteThread,
             DeleteThreadWithArtifacts, DeleteThreads, DeleteThreadsWithArtifacts, DetachThread,
             DismissQuestion, DontResume, EditGoal, EditMessage, EventList, ExpireThreads, Expiring,
             GetBlob, GetThread, GetVersion, GiveSecret, InterruptThread, KeepNote, KeepThread,
@@ -105,7 +105,7 @@ use meh_link::{
 use meh_proto::{
     compact_events::{Turn, outline},
     content::{Block, words},
-    event::{Archived, BackgroundTask, Event, EventKind, TurnEnd, Usage},
+    event::{Archived, BackgroundTask, Event, EventKind, Sender, TurnEnd, Usage},
     excerpt, goal,
     id::{ArtifactId, BlobId, DeviceId, MessageId, ThreadId},
     pr::{PrCard, PrId},
@@ -1047,6 +1047,20 @@ impl Mock {
                 let asked: RenameThread = parse(body)?;
                 drop(world);
                 self.append_event(asked.thread, EventKind::Renamed { title: asked.title });
+                reply(&())
+            }
+            AdoptThread::NAME => {
+                let asked: AdoptThread = parse(body)?;
+                let parent = world.index.threads.get(&asked.parent);
+                let parent = Sender {
+                    thread: asked.parent,
+                    title: parent
+                        .map(|its| its.summary.title.clone())
+                        .unwrap_or_default(),
+                };
+                drop(world);
+                let parent = Some(parent);
+                self.append_event(asked.thread, EventKind::ParentChanged { parent });
                 reply(&())
             }
             DetachThread::NAME => {

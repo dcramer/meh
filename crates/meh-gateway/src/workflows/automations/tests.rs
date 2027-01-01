@@ -1138,6 +1138,23 @@ fn review_fixes_dismiss_inflight_hidden_spaces_adopt_guard_and_promoted_completi
         .unwrap_err();
     assert!(adopt_err.to_string().contains("unpromoted"), "{adopt_err}");
 
+    let plain = ThreadId::made_at(77);
+    let report = meh_link::api::Report::Thread {
+        thread: plain,
+        target: ThreadTarget::Project(project),
+        summary: Box::new(crate::test_harness::summary(profile)),
+    };
+    gw.report(worker, link, vec![report]).unwrap();
+    let hidden = meh_proto::event::Sender {
+        thread: tid,
+        title: "Run".into(),
+    };
+    let refused = gw.with(|core| {
+        crate::workflows::threads::reparent::adopt_thread(core, desktop_a, plain, hidden)
+    });
+    let why = refused.unwrap_err().to_string();
+    assert!(why.contains("can't coordinate"), "{why}");
+
     gw.with(|core| promote_automation_if_needed(core, desktop_a, tid, false))
         .unwrap();
     let promoted_run = gw

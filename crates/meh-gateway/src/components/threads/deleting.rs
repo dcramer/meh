@@ -32,17 +32,26 @@ fn with_those_starting(view: &View) -> Placed {
     listed.chain(starting).collect()
 }
 
+fn with_spaces(view: &View) -> Placed {
+    let mut all = with_those_starting(view);
+    for its in view.index().spaces.values() {
+        let top_level = (its.owner_device_id, None);
+        all.entry(its.thread_id).or_insert(top_level);
+    }
+    all
+}
+
 fn above(all: &Placed, thread: ThreadId) -> impl Iterator<Item = ThreadId> {
     let parent = |id| all.get(&id)?.1.filter(|parent| all.contains_key(parent));
     ancestors(thread, parent)
 }
 
 pub fn levels_above(view: &View, thread: ThreadId) -> Vec<ThreadId> {
-    above(&with_those_starting(view), thread).collect()
+    above(&with_spaces(view), thread).collect()
 }
 
 pub fn levels_below(view: &View, thread: ThreadId) -> usize {
-    let all = with_those_starting(view);
+    let all = with_spaces(view);
     let levels = all.keys().filter_map(|id| {
         let at = above(&all, *id).position(|above| above == thread)?;
         Some(at + 1)

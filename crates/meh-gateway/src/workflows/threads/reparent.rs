@@ -5,7 +5,7 @@ use super::{
 use crate::{
     Core, Gateway, Keep, Result, View, While,
     components::{
-        automations,
+        automations, spaces,
         threads::{self, Changed, levels_above, levels_below},
     },
     log_error, now_ms,
@@ -16,8 +16,8 @@ use crate::{
 };
 use meh_link::{
     api::{
-        ThreadCommand, gateway_rpc,
-        threads::{DetachThread, MOST_LEVELS_BELOW},
+        Index, ThreadCommand, gateway_rpc,
+        threads::{AdoptThread, DetachThread, MOST_LEVELS_BELOW},
     },
     placement,
     rpc::RpcError,
@@ -25,6 +25,7 @@ use meh_link::{
 use meh_proto::{
     event::Sender,
     id::{DeviceId, ThreadId},
+    thread::ThreadTarget,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -45,6 +46,8 @@ enum CantAdopt {
     TooDeep,
     #[error("an unpromoted automation run can't be adopted until someone replies to or pins it")]
     UnpromotedAutomation,
+    #[error("an unpromoted automation run can't coordinate threads")]
+    UnpromotedCoordinator,
 }
 
 impl From<CantAdopt> for RpcError {
@@ -67,6 +70,33 @@ pub fn adopt_thread(
     isnt_expired(&view, thread)?;
     may_adopt(&view, coordinator.thread, thread).map_err(RpcError::from)?;
     sets_parent(core, by, thread, Some(coordinator))
+}
+
+pub async fn move_below(gateway: Gateway, caller: Caller, asked: AdoptThread) -> Result<()> {
+    let AdoptThread {
+        thread,
+        parent,
+        was,
+    } = asked;
+    gateway.with(|core| {
+        let view = core.view();
+        where_it_runs(&view, thread)?;
+        if view.index().threads[&thread].summary.parent == Some(parent) {
+            return Ok(());
+        }
+        isnt_expired(&view, thread)?;
+        isnt_expired(&view, parent)?;
+        isnt_decided_since(&view, thread, "moved", |now| {
+            was.is_some_and(|was| was != now.parent.into())
+        })?;
+        may_be_below(&view, parent, thread).map_err(RpcError::from)?;
+        let title = Coordinator::find(view.index(), parent).map(|its| its.title.to_owned());
+        let parent = Sender {
+            thread: parent,
+            title: title.unwrap_or_default(),
+        };
+        sets_parent(core, caller.device(), thread, Some(parent))
+    })
 }
 
 pub async fn detach_thread(gateway: Gateway, caller: Caller, asked: DetachThread) -> Result<()> {
@@ -143,31 +173,74 @@ pub fn promote_automation_if_needed(
     Ok(())
 }
 
+struct Coordinator<'a> {
+    title: &'a str,
+    target: ThreadTarget,
+    device: DeviceId,
+    is_sandboxed: bool,
+    is_hidden_automation: bool,
+}
+
+impl<'a> Coordinator<'a> {
+    fn find(index: &'a Index, thread: ThreadId) -> Option<Self> {
+        if let Some(its) = index.threads.get(&thread) {
+            return Some(Self {
+                title: &its.summary.title,
+                target: its.target,
+                device: its.worker,
+                is_sandboxed: its.summary.is_sandboxed,
+                is_hidden_automation: its.is_hidden_automation(),
+            });
+        }
+        let (space, its) = spaces::not_begun(index, thread)?;
+        Some(Self {
+            title: &its.name,
+            target: space.into(),
+            device: its.owner_device_id,
+            is_sandboxed: false,
+            is_hidden_automation: false,
+        })
+    }
+}
+
 fn may_adopt(
     view: &View,
     coordinator: ThreadId,
     thread: ThreadId,
 ) -> std::result::Result<(), CantAdopt> {
+    may_be_below(view, coordinator, thread)?;
     let index = view.index();
-    let (Some(own), Some(its)) = (index.threads.get(&coordinator), index.threads.get(&thread))
-    else {
+    let parent = index
+        .threads
+        .get(&thread)
+        .and_then(|its| its.summary.parent);
+    match parent.is_some_and(|parent| Coordinator::find(index, parent).is_some()) {
+        true => Err(CantAdopt::HasAParent),
+        false => Ok(()),
+    }
+}
+
+fn may_be_below(
+    view: &View,
+    coordinator: ThreadId,
+    thread: ThreadId,
+) -> std::result::Result<(), CantAdopt> {
+    let index = view.index();
+    let own = Coordinator::find(index, coordinator);
+    let (Some(own), Some(its)) = (own, index.threads.get(&thread)) else {
         return Err(CantAdopt::NotBeside);
     };
     let is_in_its_project = own.target == its.target;
     let is_in_its_sandbox =
-        its.summary.is_sandboxed && is_in_its_project && own.worker == its.worker;
+        its.summary.is_sandboxed && is_in_its_project && own.device == its.worker;
     let above = levels_above(view, coordinator);
-    let has_a_parent = its.summary.parent;
     let refused = [
         (its.summary.archived.is_some(), CantAdopt::Archived),
         (its.is_hidden_automation(), CantAdopt::UnpromotedAutomation),
+        (own.is_hidden_automation, CantAdopt::UnpromotedCoordinator),
         (
             coordinator == thread || above.contains(&thread),
             CantAdopt::IsAbove,
-        ),
-        (
-            has_a_parent.is_some_and(|parent| index.threads.contains_key(&parent)),
-            CantAdopt::HasAParent,
         ),
         (its.target.space().is_some(), CantAdopt::IsASpace),
         (
@@ -175,7 +248,7 @@ fn may_adopt(
             CantAdopt::NotBeside,
         ),
         (
-            own.summary.is_sandboxed && !is_in_its_sandbox,
+            own.is_sandboxed && !is_in_its_sandbox,
             CantAdopt::OutsideTheSandbox,
         ),
         (

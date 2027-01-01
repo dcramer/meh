@@ -946,6 +946,34 @@ asks_a_thread!(
 );
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PreviousParent {
+    TopLevel,
+    Thread(ThreadId),
+}
+
+impl From<Option<ThreadId>> for PreviousParent {
+    fn from(parent: Option<ThreadId>) -> Self {
+        parent.map_or(Self::TopLevel, Self::Thread)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdoptThread {
+    pub thread: ThreadId,
+    pub parent: ThreadId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<PreviousParent>,
+}
+
+asks_a_thread!(
+    AdoptThread: POST "/v2/threads/{thread}/adopt" (thread), Operate => (),
+    ThreadCommand: |it| ThreadCommand::SetParent {
+        parent: Some(Sender { thread: it.parent, title: String::new() }),
+    }
+);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PinThread {
     pub thread: ThreadId,
     pub pinned: bool,

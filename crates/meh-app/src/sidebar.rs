@@ -223,7 +223,7 @@ impl Shell {
         let has_pages = pages.is_some();
         list = list.children(pages);
         let is_first_pin = !has_pinned && self.can_drop_row_on(Group::Pinned, cx);
-        if is_first_pin || self.is_dragging_pinnable_artifact(cx) {
+        if self.is_dragging_pinnable_artifact(cx) {
             let drop = div().child(self.render_drop_to_pin(cx));
             list = list.child(self.places.label("drop", drop, cx));
         }
@@ -233,9 +233,14 @@ impl Shell {
                     .on_click(cx.listener(|shell, _, window, cx| shell.add_project(window, cx))),
             );
         }
-        let mut prev_pinned = false;
+        let (mut prev_pinned, mut pins_first) = (false, is_first_pin);
         for (index, section) in sections.into_iter().enumerate() {
             let first = index == 0 && !has_pages && !empty;
+            if pins_first && section.group != Group::Spaces {
+                pins_first = false;
+                let drop = div().pt(px(12.)).child(self.render_drop_to_pin(cx));
+                list = list.child(self.places.label("drop", drop, cx));
+            }
             let is_pinned = section.group == Group::Pinned;
             list = list.child(self.render_section(section, first, prev_pinned, window, cx));
             prev_pinned = is_pinned;

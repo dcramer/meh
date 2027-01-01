@@ -2,11 +2,11 @@ use crate::link::{Asked, Link};
 use meh_link::api::{
     panel_unseen::MarkPanelSeen,
     threads::{
-        ActOnSuggestion, AnswerQuestion, ArchiveThread, BeginEdit, CancelWait, ChooseModel,
-        ClearGoal, DeleteThread, DeleteThreadWithArtifacts, DetachThread, DismissQuestion,
-        DontResume, EditGoal, EditMessage, InterruptThread, KeepNote, KeepThread, LeaveEdit,
-        LetTrialRun, MarkUnread, MoveMessage, PinThread, ReadThread, RemoveMessage, RenameThread,
-        RestoreThread, ResumeGoal, SendPaused, StopTask, StopThread, StopTrial,
+        ActOnSuggestion, AdoptThread, AnswerQuestion, ArchiveThread, BeginEdit, CancelWait,
+        ChooseModel, ClearGoal, DeleteThread, DeleteThreadWithArtifacts, DetachThread,
+        DismissQuestion, DontResume, EditGoal, EditMessage, InterruptThread, KeepNote, KeepThread,
+        LeaveEdit, LetTrialRun, MarkUnread, MoveMessage, PinThread, ReadThread, RemoveMessage,
+        RenameThread, RestoreThread, ResumeGoal, SendPaused, StopTask, StopThread, StopTrial,
     },
 };
 use meh_proto::{id::ThreadId, thread::Summary};
@@ -70,6 +70,7 @@ to_thread!(
     ChooseModel,
     RenameThread,
     DetachThread,
+    AdoptThread,
     PinThread,
     KeepThread,
     DontResume,
@@ -92,6 +93,7 @@ impl ToThread {
             Self::ChooseModel(_)
             | Self::RenameThread(_)
             | Self::DetachThread(_)
+            | Self::AdoptThread(_)
             | Self::PinThread(_)
             | Self::KeepThread(_)
             | Self::ReadThread(_)
@@ -130,6 +132,7 @@ impl ToThread {
             Self::ChooseModel(_)
             | Self::RenameThread(_)
             | Self::DetachThread(_)
+            | Self::AdoptThread(_)
             | Self::PinThread(_)
             | Self::KeepThread(_)
             | Self::ReadThread(_)
@@ -171,6 +174,11 @@ impl ToThread {
                 ..asked
             }
             .into(),
+            Self::AdoptThread(asked) => AdoptThread {
+                was: Some(summary.parent.into()),
+                ..asked
+            }
+            .into(),
             Self::ChooseModel(asked) => ChooseModel {
                 was: Some(summary.choice.clone()),
                 ..asked
@@ -185,6 +193,7 @@ impl ToThread {
         match self {
             Self::RenameThread(asked) => RenameThread { was: None, ..asked }.into(),
             Self::DetachThread(asked) => DetachThread { was: None, ..asked }.into(),
+            Self::AdoptThread(asked) => AdoptThread { was: None, ..asked }.into(),
             Self::ChooseModel(asked) => ChooseModel { was: None, ..asked }.into(),
             other => other,
         }

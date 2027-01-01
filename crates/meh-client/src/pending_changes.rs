@@ -665,6 +665,7 @@ fn means(told: &ToThread, summary: &Summary) -> Option<EventKind> {
         ToThread::PinThread(asked) => asked.command().changes(summary),
         ToThread::RenameThread(asked) => asked.clone().command().changes(summary),
         ToThread::DetachThread(asked) => asked.command().changes(summary),
+        ToThread::AdoptThread(asked) => asked.command().changes(summary),
         ToThread::ChooseModel(asked) => asked.clone().command().changes(summary),
         ToThread::MarkUnread(asked) => asked.command().changes(summary),
         ToThread::LetTrialRun(asked) => {
@@ -743,6 +744,7 @@ impl Change {
             }
             ToThread::RenameThread(_) => format!("rename {it}"),
             ToThread::DetachThread(_) => format!("make {it} top-level"),
+            ToThread::AdoptThread(_) => format!("move {it}"),
             ToThread::PinThread(PinThread { pinned: true, .. }) => format!("pin {it}"),
             ToThread::PinThread(PinThread { pinned: false, .. }) => format!("unpin {it}"),
             ToThread::ReadThread(_) => format!("mark {it} as read"),
