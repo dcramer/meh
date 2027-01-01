@@ -97,7 +97,7 @@ final class RowMenuView: UIView, UIContextMenuInteractionDelegate, UIGestureReco
         _ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
         highlightPreviewForItemWithIdentifier identifier: any NSCopying
     ) -> UITargetedPreview? {
-        (content.menu.highlighted, presented) = (row?.id, configuration)
+        (content.menu.highlighted, presented) = (interaction.menuAppearance == .compact ? nil : row?.id, configuration)
         return preview()
     }
 
