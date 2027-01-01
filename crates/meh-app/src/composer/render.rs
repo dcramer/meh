@@ -159,7 +159,7 @@ impl Shell {
                 .as_ref()
                 .and_then(|(name, room)| limits::thread_notice(name, room, now)),
         };
-        let on_tab = pane == Pane::Main && self.is_split_expanded();
+        let on_tab = pane == Pane::Main && self.is_conversation_covered(window);
         let column = self.column(pane);
         let level = self.column_to_level_with(pane);
         let widest = px(Column::READING);

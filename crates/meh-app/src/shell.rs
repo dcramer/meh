@@ -2654,7 +2654,7 @@ impl Shell {
 
     fn shows_page_strip(&self, window: &Window) -> bool {
         let is_beside_alone = self.beside.thread.is_some() && self.is_split_alone(window);
-        !is_beside_alone && (self.is_split_expanded() || self.is_on_main_tab(window))
+        !is_beside_alone && self.is_conversation_covered(window)
     }
 
     fn room_for_new_thread_face(&self, window: &Window, cx: &App) -> f32 {
