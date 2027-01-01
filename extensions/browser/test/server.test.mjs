@@ -75,12 +75,15 @@ const OTHER = `<!doctype html><body style="margin: 0"><button>Elsewhere</button>
 const from = (endpoint) => {
   const sends = async (id, method, params) => {
     const socket = new WebSocket(`${endpoint.replace("http", "ws")}/devtools/page/${id}`);
-    await new Promise((done) => (socket.onopen = done));
+    const closed = new Promise((_, failed) => (socket.onclose = () => failed(new Error(`${method}: the page closed`))));
+    await Promise.race([new Promise((done) => (socket.onopen = done)), closed]);
     const answered = new Promise((done) => (socket.onmessage = done));
     socket.send(JSON.stringify({ id: 1, method, params }));
-    const { data } = await answered;
+    const { data } = await Promise.race([answered, closed]);
     socket.close();
-    return JSON.parse(data).result;
+    const { result, error } = JSON.parse(data);
+    if (error) throw new Error(`${method}: ${error.message}`);
+    return result;
   };
   const touch = async ({ id, y }) => {
     const at = { x: 30, y, button: "left", clickCount: 1 };
@@ -94,6 +97,12 @@ const pretendTools = (endpoint) => {
   let letsGo;
   const ask = async (path, method) => (await fetch(`${endpoint}/json/${path}`, { method })).text();
   const { sends, touch } = from(endpoint);
+  const openLoaded = async (url) => {
+    const { id } = JSON.parse(await ask("new?about:blank", "PUT"));
+    const { errorText } = await sends(id, "Page.navigate", { url });
+    if (errorText) throw new Error(`${url}: ${errorText}`);
+    return id;
+  };
   const does = {
     touch,
     never: () => new Promise(() => {}),
@@ -104,16 +113,13 @@ const pretendTools = (endpoint) => {
     },
     endpoint: () => endpoint,
     mail: async ({ url }) => {
-      const { id } = JSON.parse(await ask(`new?${url}`, "PUT"));
-      const expression = `new Promise((done) => {
-        location.href = "mailto:x@example.invalid";
-        setTimeout(done, 1500);
-      })`;
-      await sends(id, "Runtime.evaluate", { expression, awaitPromise: true, userGesture: true });
-      return "asked";
+      const id = await openLoaded(url);
+      await sends(id, "Runtime.evaluate", { expression: `location.href = "mailto:x@example.invalid"`, userGesture: true });
+      const address = async () => (await sends(id, "Runtime.evaluate", { expression: "location.href" })).result.value;
+      return comes(address, { is: (shown) => shown !== url });
     },
     identity: async ({ url }) => {
-      const { id } = JSON.parse(await ask(`new?${url}`, "PUT"));
+      const id = await openLoaded(url);
       const expression = `new Promise((done) => document.readyState === "complete" ? done() : addEventListener("load", done)).then(async () => {
         const permission = await Notification.requestPermission();
         print();
@@ -158,8 +164,11 @@ const pretendTools = (endpoint) => {
   createInterface({ input: process.stdin }).on("line", async (line) => {
     const { id, method, params } = JSON.parse(line);
     if (method !== "tools/call") return;
-    const text = await does[params.name](params.arguments);
-    process.stdout.write(`${JSON.stringify({ id, result: { content: [{ text }] } })}\n`);
+    const result = await Promise.resolve(params.arguments).then(does[params.name]).then(
+      (text) => ({ content: [{ text }] }),
+      ({ message }) => ({ content: [{ text: message }], isError: true }),
+    );
+    process.stdout.write(`${JSON.stringify({ id, result })}\n`);
   });
 };
 
@@ -169,6 +178,25 @@ const installed = () => {
   const inPath = program.flatMap((name) => process.env.PATH.split(delimiter).map((folder) => join(folder, name)));
   const apps = app.map((name) => `/Applications/${name}.app/Contents/MacOS/${name}`);
   return { name: program[0], path: [...inPath, ...apps].find((path) => existsSync(path)) };
+};
+
+const answerBeforeExit = (server, name, answered) => {
+  const ended = () => new Error(`the server ended before it answered ${name}`);
+  if (server.exitCode !== null || server.signalCode !== null) throw ended();
+  return new Promise((done, failed) => {
+    const fail = () => failed(ended());
+    server.once("exit", fail);
+    answered.then((answer) => {
+      server.off("exit", fail);
+      done(answer);
+    });
+  });
+};
+
+const textOf = ({ content, isError }) => {
+  const text = content.map(({ text }) => text).join("\n");
+  if (isError) throw new Error(text);
+  return text;
 };
 
 const tests = ({ name, path }) => {
@@ -246,8 +274,7 @@ const tests = ({ name, path }) => {
     last += 1;
     const answered = new Promise((done) => answers.set(last, done));
     server.stdin.write(`${JSON.stringify({ id: last, method: "tools/call", params: { name, arguments: its } })}\n`);
-    const { content } = await answered;
-    return content.map(({ text }) => text).join("\n");
+    return textOf(await answerBeforeExit(server, name, answered));
   };
   const until = (what, is) => comes(what, { is });
   const onScreen = () => said.findLast((it) => it.open)?.open ?? [];
@@ -428,7 +455,7 @@ const tests = ({ name, path }) => {
 
   test("a call that was given up on isn't the agent at work", async () => {
     const page = await open("points");
-    call("never");
+    call("never").catch(() => {});
     const endpoint = await call("endpoint");
     server.stdin.write(`${JSON.stringify({ method: "notifications/cancelled", params: { requestId: last - 1 } })}\n`);
     await call("list");
@@ -599,7 +626,7 @@ const tests = ({ name, path }) => {
     await call("browser_close");
     await lists((all) => all.length === 0);
     looksAt = undefined;
-    call("browser_drag");
+    call("browser_drag").catch(() => {});
     server.stdin.write(`${JSON.stringify({ method: "notifications/cancelled", params: { requestId: last } })}\n`);
     await open("points");
     use({ do: "wheel", x: 20, y: 700, dx: 0, dy: 2000, held: {} });
@@ -642,7 +669,7 @@ const startsWith = async (it, { name, path }, withGpu, xvfb, desktop) => {
   const call = async (name, its = {}) => {
     const answered = new Promise((done) => answers.once("line", done));
     server.stdin.write(`${JSON.stringify({ id: 1, method: "tools/call", params: { name, arguments: its } })}\n`);
-    return JSON.parse(await answered).result.content[0].text;
+    return textOf(JSON.parse(await answerBeforeExit(server, name, answered)).result);
   };
   const starts = () => {
     if (!existsSync(log)) return [];
@@ -711,7 +738,7 @@ const testsGpu = (browser) => {
     test(`${how}, it never reaches the desktop of who uses the computer`, { skip: !xvfb && !hasDisplay && "needs Xvfb" }, async (it) => {
       const desktop = { DISPLAY: ":its-desktop", WAYLAND_DISPLAY: "its-desktop", DBUS_SESSION_BUS_ADDRESS: "unix:path=/its-desktop" };
       const { call, launchedWith, opensApp } = await startsWith(it, browser, ":", xvfb, desktop);
-      await call("mail", { url: "data:text/html,hi" });
+      assert.match(await call("mail", { url: "data:text/html,hi" }), /^chrome-error:/);
       assert.ok(!opensApp());
       const { env, args } = launchedWith();
       assert.ok(!env.some((it) => it.includes("its-desktop")));
@@ -723,7 +750,7 @@ const testsGpu = (browser) => {
 
   test("ending it while Chrome starts leaves no Chrome", async (it) => {
     const { call, end, starts } = await startsWith(it, browser, "exec sleep 60");
-    call("list");
+    call("list").catch(() => {});
     await comes(starts, { is: (all) => all.length === 1 });
     await end();
     assert.equal(starts().length, 1);
