@@ -73,21 +73,6 @@ impl ProgramMatch {
             leaf => vec![leaf.clone()],
         }
     }
-
-    pub fn for_older_runner(self) -> Self {
-        match self {
-            Self::Any(all) => {
-                let leaves: Vec<_> = all.into_iter().flat_map(|one| one.flatten()).collect();
-                leaves
-                    .iter()
-                    .find(|one| matches!(one, Self::Prefix(_)))
-                    .cloned()
-                    .or_else(|| leaves.into_iter().next())
-                    .unwrap_or_else(|| Self::Exact(PathBuf::new()))
-            }
-            leaf => leaf,
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,7 +90,6 @@ pub enum StartOutcome {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CloseWhen {
     Idle,
-    MakeWay,
     Always,
 }
 
@@ -296,8 +280,6 @@ pub struct SessionInventory {
     pub session_ids: Vec<String>,
     #[serde(default, with = "version")]
     pub program_version: Option<Version>,
-    #[serde(default)]
-    pub program_match: Option<ProgramMatch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paid_with: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -559,8 +541,6 @@ pub enum RunnerRequest {
     PrepareDetach,
     StartSession {
         spec: Box<StartSession>,
-        #[serde(default)]
-        program_match: Option<ProgramMatch>,
     },
     Send {
         run_id: RunId,
@@ -601,14 +581,6 @@ pub enum RunnerRequest {
     Close {
         run_id: RunId,
         when: CloseWhen,
-    },
-    End {
-        run_id: RunId,
-        interrupt_if_read: bool,
-        has_unread: bool,
-        stop_all: bool,
-        #[serde(default)]
-        program_match: Option<ProgramMatch>,
     },
     Ack {
         run_id: RunId,
@@ -981,10 +953,6 @@ mod tests {
                 ProgramMatch::Exact(PathBuf::from("/usr/local/bin/acme")),
             ]
         );
-        assert_eq!(
-            dual.for_older_runner(),
-            ProgramMatch::Prefix(PathBuf::from("/opt/acme-"))
-        );
 
         let minimal_script: StartScript = serde_json::from_value(json!({
             "thread": ThreadId::made_at(9),
@@ -1120,7 +1088,7 @@ mod tests {
         );
         assert_wire_json(r#"{"op":"prepare_detach"}"#, &RunnerRequest::PrepareDetach);
         assert_wire_json(
-            r#"{"op":"start_session","spec":{"thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","profile":"01ARZ3NDEKTSV4RRFFQ69G5FAV","harness":"claude_code","program":{"path":"/opt/claude","version":"2.1.0"},"sidecar":{"node":"/opt/node","script":"/opt/sidecar.mjs"},"sign_in":{"home":"/acc","api_key":"k","plan":{"name":"p","api":"https://a"},"cloud":{"project":"pr","location":"us"},"as_it_is":false,"on_plan":true},"folder":"/work","title":"Fix","resume":"s1","counted":{"input":1,"output":2,"cache_read":0,"cache_write":0},"has_no_plans":false,"choice":{"model":"sonnet"},"port":4100,"path":"/usr/bin","instructions":"Hi","tools":[],"servers":["gh"],"skills":["/sk"]},"program_match":{"Prefix":"/opt/claude-"}}"#,
+            r#"{"op":"start_session","spec":{"thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","profile":"01ARZ3NDEKTSV4RRFFQ69G5FAV","harness":"claude_code","program":{"path":"/opt/claude","version":"2.1.0"},"sidecar":{"node":"/opt/node","script":"/opt/sidecar.mjs"},"sign_in":{"home":"/acc","api_key":"k","plan":{"name":"p","api":"https://a"},"cloud":{"project":"pr","location":"us"},"as_it_is":false,"on_plan":true},"folder":"/work","title":"Fix","resume":"s1","counted":{"input":1,"output":2,"cache_read":0,"cache_write":0},"has_no_plans":false,"choice":{"model":"sonnet"},"port":4100,"path":"/usr/bin","instructions":"Hi","tools":[],"servers":["gh"],"skills":["/sk"]}}"#,
             &RunnerRequest::StartSession {
                 spec: Box::new(StartSession {
                     adapter: None,
@@ -1180,7 +1148,6 @@ mod tests {
                     servers: vec!["gh".to_owned()],
                     skills: vec![PathBuf::from("/sk")],
                 }),
-                program_match: Some(ProgramMatch::Prefix(PathBuf::from("/opt/claude-"))),
             },
         );
         assert_wire_json(
@@ -1255,20 +1222,10 @@ mod tests {
             },
         );
         assert_wire_json(
-            r#"{"op":"close","run_id":"r1","when":"MakeWay"}"#,
+            r#"{"op":"close","run_id":"r1","when":"Idle"}"#,
             &RunnerRequest::Close {
                 run_id: "r1".to_owned(),
-                when: CloseWhen::MakeWay,
-            },
-        );
-        assert_wire_json(
-            r#"{"op":"end","run_id":"r1","interrupt_if_read":true,"has_unread":false,"stop_all":false,"program_match":{"Exact":"/bin/a"}}"#,
-            &RunnerRequest::End {
-                run_id: "r1".to_owned(),
-                interrupt_if_read: true,
-                has_unread: false,
-                stop_all: false,
-                program_match: Some(ProgramMatch::Exact(PathBuf::from("/bin/a"))),
+                when: CloseWhen::Idle,
             },
         );
         assert_wire_json(
@@ -1548,7 +1505,7 @@ mod tests {
             &uses(Some([(thread, 3)].into())),
         );
         assert_wire_json(
-            r#"{"reply":"inventory","protocol_version":1,"runner_id":"r0","version":"1.2.0","started_at_ms":100,"pid":42,"using_paths":["/opt/claude"],"sessions":[{"run_id":"run1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","harness":"codex","session_id":"s1","profile":"01ARZ3NDEKTSV4RRFFQ69G5FAV","session_ids":["s0","s1"],"program_version":"0.150.0","program_match":null,"capabilities":{"steer":true,"steers_at_once":false,"names_threads":false,"says_when_blocked":false},"in_turn":true,"ended":false,"pending_question":"01ARZ3NDEKTSV4RRFFQ69G5FAW","in_flight":["h1"],"sent":["h0"],"last_seq":5,"acked":3}],"scripts":[{"script_id":"sc1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","kind":"Setup","finished":{"Ok":null}}],"servers":[{"slot":"s1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","config_hash":"h","era":"e1","hello":{"serverInfo":{"name":"gh"}},"tools_changed":true,"is_closed":false,"has_screen":true}],"screens":[{"thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","open":{"at":2,"all":[]}}],"terminals":[{"id":"t1","end":12}],"succeeded_terminals":["t0"],"pending_calls":[{"call_id":"c1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","run_id":"run1","after_seq":5}]}"#,
+            r#"{"reply":"inventory","protocol_version":1,"runner_id":"r0","version":"1.2.0","started_at_ms":100,"pid":42,"using_paths":["/opt/claude"],"sessions":[{"run_id":"run1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","harness":"codex","session_id":"s1","profile":"01ARZ3NDEKTSV4RRFFQ69G5FAV","session_ids":["s0","s1"],"program_version":"0.150.0","capabilities":{"steer":true,"steers_at_once":false,"names_threads":false,"says_when_blocked":false},"in_turn":true,"ended":false,"pending_question":"01ARZ3NDEKTSV4RRFFQ69G5FAW","in_flight":["h1"],"sent":["h0"],"last_seq":5,"acked":3}],"scripts":[{"script_id":"sc1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","kind":"Setup","finished":{"Ok":null}}],"servers":[{"slot":"s1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","config_hash":"h","era":"e1","hello":{"serverInfo":{"name":"gh"}},"tools_changed":true,"is_closed":false,"has_screen":true}],"screens":[{"thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","open":{"at":2,"all":[]}}],"terminals":[{"id":"t1","end":12}],"succeeded_terminals":["t0"],"pending_calls":[{"call_id":"c1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","run_id":"run1","after_seq":5}]}"#,
             &RunnerReply::Inventory(Box::new(Inventory {
                 protocol_version: 1,
                 runner_id: "r0".to_owned(),
@@ -1564,7 +1521,6 @@ mod tests {
                     profile: Some(profile),
                     session_ids: vec!["s0".to_owned(), "s1".to_owned()],
                     program_version: Some(Version::new(0, 150, 0)),
-                    program_match: None,
                     paid_with: None,
                     env_hash: None,
                     capabilities: Capabilities {

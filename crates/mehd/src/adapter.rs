@@ -6,7 +6,7 @@ use crate::{
     install::{self, Program},
     local_device::SessionPlace,
     processes::Environment,
-    runner::{PlanSpec, ProgramMatch, SignInSpec, StartSession},
+    runner::{PlanSpec, SignInSpec, StartSession},
 };
 pub use meh_daemon_common::mcp::Refusal;
 pub use meh_harness::{
@@ -42,7 +42,6 @@ pub struct Launch {
 pub enum Prepared {
     Ready {
         spec: Box<StartSession>,
-        program_match: Option<ProgramMatch>,
         hold: Option<Program>,
     },
     NotSignedIn,

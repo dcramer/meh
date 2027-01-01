@@ -19,7 +19,7 @@ use crate::{
     },
     local_device::SessionPlace,
     log_error, now_ms, repository,
-    runner::{Attached, RunId, Runtime, ScriptKind},
+    runner::{Attached, CloseWhen, RunId, Runtime, ScriptKind},
     store::{
         Local, Reader, Reads, SavedOutcome, SavedToolCall, Store, StoreError,
         connector_names::Names,
@@ -825,11 +825,12 @@ impl Worker {
             }
             actors.push((thread, actor));
         }
-        for (_, session) in attached.sessions {
-            let program_match = session.program_match;
+        for (thread, session) in attached.sessions {
+            let runtime = runtime.clone();
             let live = session.session;
             tokio::spawn(async move {
-                let _ = live.end(false, false, true, program_match).await;
+                let _ = live.close(CloseWhen::Always).await;
+                let _ = runtime.stop_processes(&[thread], None).await;
             });
         }
         for (_, script) in attached.scripts {

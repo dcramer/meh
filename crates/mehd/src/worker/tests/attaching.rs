@@ -140,7 +140,6 @@ async fn attach_claims_slot_reconciles_and_delivers_already_answered_native_ques
             session_ids: vec![session_id.clone()],
             session_id,
             program_version: None,
-            program_match: None,
             paid_with: None,
             env_hash: None,
             capabilities: Capabilities::default(),
@@ -214,7 +213,6 @@ async fn one_that_was_told_and_hasnt_begun_keeps_its_place_across_a_restart() {
             session_ids: vec![script.session.clone()],
             session_id: script.session.clone(),
             program_version: None,
-            program_match: None,
             paid_with: None,
             env_hash: None,
             capabilities: Capabilities::default(),
@@ -307,7 +305,6 @@ fn attaches_again(bench: &mut Bench, thread: ThreadId, is_as: impl FnOnce(&mut A
             session_ids: vec![script.session.clone()],
             session_id: script.session.clone(),
             program_version: None,
-            program_match: None,
             paid_with: None,
             env_hash: None,
             capabilities: Capabilities::default(),
@@ -356,17 +353,17 @@ async fn attach_rejects_a_surviving_agent_of_another_profile() {
         session.profile = Some(other_profile);
     });
     bench.is_settled().await;
+    meh_testing::until(
+        || async { bench.fake.0.lock().unwrap().ended.contains(&run_id) },
+        |ended| *ended,
+    )
+    .await;
 
-    assert_eq!(bench.fake.heard(), ["send one"]);
-    {
-        let script = bench.fake.0.lock().unwrap();
-        assert!(script.ended.contains(&run_id));
-        assert_eq!(script.end_requests, [(false, None)]);
-    }
+    assert_eq!(bench.fake.heard(), ["send one", "close "]);
     bench.say_as_a_person(thread, "two").await;
     bench.started().await;
     assert_eq!(bench.launches(), [None, Some("session-1".into())]);
-    assert_eq!(bench.fake.heard(), ["send one", "send two"]);
+    assert_eq!(bench.fake.heard(), ["send one", "close ", "send two"]);
 }
 
 #[tokio::test]
@@ -380,13 +377,13 @@ async fn attach_rejects_a_surviving_agent_of_another_session() {
         session.session_ids = vec!["another-session".into()];
     });
     bench.is_settled().await;
+    meh_testing::until(
+        || async { bench.fake.0.lock().unwrap().ended.contains(&run_id) },
+        |ended| *ended,
+    )
+    .await;
 
-    assert_eq!(bench.fake.heard(), ["send one"]);
-    {
-        let script = bench.fake.0.lock().unwrap();
-        assert!(script.ended.contains(&run_id));
-        assert_eq!(script.end_requests, [(false, None)]);
-    }
+    assert_eq!(bench.fake.heard(), ["send one", "close "]);
     bench.say_as_a_person(thread, "two").await;
     bench.started().await;
     assert_eq!(bench.launches(), [None, Some("session-1".into())]);
@@ -503,24 +500,24 @@ async fn attach_waits_to_start_until_the_rejected_agent_has_ended() {
     let thread = bench.idle_thread().await;
     let run_id = bench.fake.0.lock().unwrap().run_id.clone();
     bench.worker.detach().await;
-    bench.fake.0.lock().unwrap().ends_after = Some(Arc::new(tokio::sync::Notify::new()));
-    let program_match = ProgramMatch::Exact("/bin/agent".into());
-    let expected_match = program_match.clone();
-    attaches_again(&mut bench, thread, move |session| {
+    bench.fake.0.lock().unwrap().closes_after = Some(Arc::new(tokio::sync::Notify::new()));
+    attaches_again(&mut bench, thread, |session| {
         session.session_id = "another-session".into();
         session.session_ids = vec!["another-session".into()];
-        session.program_match = Some(program_match);
     });
     meh_testing::until(
-        || async { bench.fake.0.lock().unwrap().end_requests.len() },
+        || async {
+            let script = bench.fake.0.lock().unwrap();
+            script
+                .heard
+                .iter()
+                .filter(|heard| *heard == "close ")
+                .count()
+        },
         |count| *count == 1,
     )
     .await;
-    {
-        let script = bench.fake.0.lock().unwrap();
-        assert!(!script.ended.contains(&run_id));
-        assert_eq!(script.end_requests, [(false, Some(expected_match))]);
-    }
+    assert!(!bench.fake.0.lock().unwrap().ended.contains(&run_id));
     bench.say_as_a_person(thread, "two").await;
     bench.fake.say(EventKind::AgentMessage {
         id: MessageId::made_at(1),
@@ -533,8 +530,8 @@ async fn attach_waits_to_start_until_the_rejected_agent_has_ended() {
         "no new agent starts while the old one is ending"
     );
     assert!(!bench.fake.heard().iter().any(|heard| heard == "send two"));
-    let ends_after = bench.fake.0.lock().unwrap().ends_after.clone().unwrap();
-    ends_after.notify_one();
+    let closes_after = bench.fake.0.lock().unwrap().closes_after.clone().unwrap();
+    closes_after.notify_one();
     meh_testing::until(
         || async { bench.fake.0.lock().unwrap().ended.contains(&run_id) },
         |ended| *ended,
@@ -559,7 +556,7 @@ async fn attach_goes_on_when_the_runner_is_gone() {
     bench.worker.detach().await;
     {
         let mut script = bench.fake.0.lock().unwrap();
-        script.end_answers = vec![Err(crate::runner::transport::CONNECTION_CLOSED.to_owned())];
+        script.close_answers = vec![Err(crate::runner::transport::CONNECTION_CLOSED.to_owned())];
     }
     attaches_again(&mut bench, thread, |session| {
         session.session_id = "another-session".into();
@@ -568,7 +565,15 @@ async fn attach_goes_on_when_the_runner_is_gone() {
     bench.is_settled().await;
     meh_testing::passes(Duration::from_millis(30)).await;
     assert_eq!(
-        bench.fake.0.lock().unwrap().end_requests.len(),
+        bench
+            .fake
+            .0
+            .lock()
+            .unwrap()
+            .heard
+            .iter()
+            .filter(|heard| *heard == "close ")
+            .count(),
         1,
         "a gone runner is not retried"
     );
@@ -586,7 +591,6 @@ async fn attach_rejects_a_running_agent_and_the_turn_recovers_once() {
     bench.runs("cargo test").await;
     let run_id = bench.fake.0.lock().unwrap().run_id.clone();
     bench.worker.detach().await;
-    bench.fake.0.lock().unwrap().closes_after = Some(Arc::new(tokio::sync::Notify::new()));
     attaches_again(&mut bench, thread, |session| {
         session.session_id = "another-session".into();
         session.session_ids = vec!["another-session".into()];
@@ -595,11 +599,14 @@ async fn attach_rejects_a_running_agent_and_the_turn_recovers_once() {
     {
         let script = bench.fake.0.lock().unwrap();
         assert!(script.ended.contains(&run_id));
-        assert_eq!(script.end_requests.len(), 1);
         assert!(!script.had_two_agents, "the old agent ended first");
     }
     let heard = bench.fake.heard();
-    assert!(!heard.iter().any(|heard| heard == "close "), "{heard:?}");
+    assert_eq!(
+        heard.iter().filter(|heard| *heard == "close ").count(),
+        1,
+        "{heard:?}"
+    );
     let started_again = heard
         .iter()
         .filter(|heard| heard.starts_with("send "))
@@ -893,19 +900,8 @@ async fn attach_ends_sessions_whose_threads_are_gone() {
             &self,
             _: crate::runner::CloseWhen,
         ) -> crate::adapter::Reply<'_, crate::runner::CloseOutcome> {
+            self.ended.store(true, Ordering::SeqCst);
             Box::pin(async { Ok(crate::runner::CloseOutcome::Closed) })
-        }
-        fn end(
-            &self,
-            _: bool,
-            _: bool,
-            stop_all: bool,
-            _: Option<crate::runner::ProgramMatch>,
-        ) -> crate::adapter::Reply<'_, ()> {
-            if stop_all {
-                self.ended.store(true, Ordering::SeqCst);
-            }
-            Box::pin(async { Ok(()) })
         }
     }
 
@@ -914,6 +910,7 @@ async fn attach_ends_sessions_whose_threads_are_gone() {
     let gone = ThreadId::made_at(999_999);
     assert_ne!(existing, gone);
     bench.worker.detach().await;
+    let mut server = bench.dev_server(gone);
 
     let store = Store::open(&bench.dir.join("threads.db")).unwrap();
     let (_say, outputs) = mpsc::unbounded_channel();
@@ -932,7 +929,6 @@ async fn attach_ends_sessions_whose_threads_are_gone() {
             session_ids: vec!["orphan-sess".to_owned()],
             session_id: "orphan-sess".to_owned(),
             program_version: None,
-            program_match: None,
             paid_with: None,
             env_hash: None,
             capabilities: Capabilities::default(),
@@ -951,4 +947,5 @@ async fn attach_ends_sessions_whose_threads_are_gone() {
         Worker::start_with_attached(store, both.clone(), both, Limits::default(), attached)
             .unwrap();
     meh_testing::until(|| async { ended.load(Ordering::SeqCst) }, |done| *done).await;
+    server.ends().await;
 }

@@ -498,7 +498,7 @@ impl<'a> Place<'a> {
             spec = sandbox.clone().prepare_session(spec).await.unwrap();
             assert!(!format!("{:?}", spec.sign_in).contains(REAL));
         }
-        self.runners.start_session(spec, None).await.unwrap()
+        self.runners.start_session(spec).await.unwrap()
     }
 
     async fn probes(&self) -> Probing {

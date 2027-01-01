@@ -35,14 +35,14 @@ impl Drop for Checkout {
     }
 }
 
-struct DevServer(std::process::Child);
+pub(super) struct DevServer(std::process::Child);
 
 impl DevServer {
     fn is_running(&mut self) -> bool {
         self.0.try_wait().unwrap().is_none()
     }
 
-    async fn ends(&mut self) {
+    pub(super) async fn ends(&mut self) {
         meh_testing::until(async || self.is_running(), |runs| !runs).await;
     }
 }
@@ -62,7 +62,7 @@ impl Bench {
         (thread, folder)
     }
 
-    fn dev_server(&self, thread: ThreadId) -> DevServer {
+    pub(super) fn dev_server(&self, thread: ThreadId) -> DevServer {
         let environment = crate::processes::environment(thread, None);
         let mut server = Process::new("sleep");
         server.arg("600").envs(&environment).process_group(0);
@@ -97,7 +97,7 @@ async fn stop_gets_an_answer_while_a_worktree_comes_back() {
     checkout.goes_on();
     bench.is_settled().await;
     assert!(folder.exists() && !bench.worker.local(thread).unwrap().removed);
-    assert_eq!(bench.fake.heard(), ["send one"]);
+    assert_eq!(bench.fake.heard(), ["send one", "close "]);
 
     bench.say_as_a_person(thread, "three").await;
     bench.started().await;
@@ -126,7 +126,7 @@ async fn a_restored_thread_answers_while_its_worktree_comes_back() {
     }
     bench.started().await;
     assert!(folder.exists());
-    assert_eq!(bench.fake.heard(), ["send one", "send two"]);
+    assert_eq!(bench.fake.heard(), ["send one", "close ", "send two"]);
 }
 
 #[tokio::test]
@@ -301,6 +301,74 @@ async fn stop_ends_a_turn_its_tasks_and_what_it_left_running() {
 }
 
 #[tokio::test]
+async fn stopping_everything_after_a_close_stops_the_programs() {
+    let mut bench = Bench::new();
+    let thread = leaves_tests_running(&mut bench).await;
+    let _server = bench.dev_server(thread);
+    bench.fake.0.lock().unwrap().close_answers = vec![Ok(CloseOutcome::Closed)];
+    bench.worker.stop_turn(thread).await.unwrap();
+    let stopped = bench.fake.0.lock().unwrap().stopped.clone();
+    assert!(
+        stopped
+            .iter()
+            .any(|(threads, matcher)| threads == &[thread] && matcher.is_none()),
+        "{stopped:?}"
+    );
+}
+
+#[tokio::test]
+async fn stopping_everything_when_the_agent_is_already_gone_stops_the_programs() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.finish().await;
+    bench.is_settled().await;
+    let mut server = bench.dev_server(thread);
+    bench.fake.0.lock().unwrap().say = None;
+    meh_testing::until(
+        || async {
+            bench
+                .fake
+                .0
+                .lock()
+                .unwrap()
+                .heard
+                .iter()
+                .any(|heard| heard == "close ")
+        },
+        |closed| *closed,
+    )
+    .await;
+    bench
+        .worker
+        .archive(thread, Archived::ByHand)
+        .await
+        .unwrap();
+    server.ends().await;
+    let stopped = bench.fake.0.lock().unwrap().stopped.clone();
+    assert!(
+        stopped
+            .iter()
+            .any(|(threads, matcher)| threads == &[thread] && matcher.is_none()),
+        "{stopped:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_mid_turn_stop_interrupts_once() {
+    let mut bench = Bench::new();
+    bench.fake.0.lock().unwrap().must_end = true;
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.say_as_a_person(thread, "two").await;
+    bench.worker.stop_turn(thread).await.unwrap();
+    bench.is_settled().await;
+    assert_eq!(bench.fake.0.lock().unwrap().interrupts, 1);
+    let summary = bench.worker.summary(thread).unwrap();
+    assert_eq!(summary.waits_for_you, Some(YouStoppedIt));
+}
+
+#[tokio::test]
 async fn a_thread_thats_done_can_be_stopped_while_it_left_something_running() {
     let mut bench = Bench::new();
     let thread = bench.idle_thread().await;
@@ -343,7 +411,7 @@ async fn a_thread_archived_again_while_its_worktree_comes_back_stays_archived() 
     bench.is_settled().await;
     let summary = bench.worker.summary(thread).unwrap();
     assert_eq!(summary.archived, Some(Archived::ByHand));
-    assert_eq!(bench.fake.heard(), ["send one"]);
+    assert_eq!(bench.fake.heard(), ["send one", "close "]);
 }
 
 #[tokio::test]

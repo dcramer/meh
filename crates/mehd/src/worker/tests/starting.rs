@@ -352,7 +352,7 @@ async fn deleting_a_thread_whose_agent_starts_ends_it() {
 async fn an_agent_that_refused_its_first_message_has_ended_before_the_next_starts() {
     let mut bench = Bench::new();
     let ends = Arc::new(Notify::new());
-    bench.fake.0.lock().unwrap().ends_after = Some(ends.clone());
+    bench.fake.0.lock().unwrap().closes_after = Some(ends.clone());
     bench.wont_listen(Some(refused()));
     let thread = bench.thread("one").await;
     bench.until(is_over).await;

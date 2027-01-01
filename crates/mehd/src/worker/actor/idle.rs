@@ -103,7 +103,7 @@ impl Actor {
             && self
                 .process
                 .wants_replacement(self.local.renewal.is_due, env_now, catalog, runtime);
-        is_outdated.then_some(CloseWhen::MakeWay)
+        is_outdated.then_some(CloseWhen::Idle)
     }
 
     pub(super) async fn close_agent(&mut self, when: CloseWhen) -> CloseOutcome {

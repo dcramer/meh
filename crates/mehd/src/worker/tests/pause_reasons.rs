@@ -438,8 +438,12 @@ async fn a_turn_a_stopped_thread_began_by_itself_goes_on_and_what_waits_stays() 
         }
         bench.is_settled().await;
         let heard = bench.fake.heard();
-        assert_eq!(heard.len(), 2, "{heard:#?}");
-        assert!(heard[1].contains("arry on"), "{heard:#?}");
+        let sends: Vec<_> = heard
+            .iter()
+            .filter(|said| said.starts_with("send"))
+            .collect();
+        assert_eq!(sends.len(), 2, "{heard:#?}");
+        assert!(sends[1].contains("arry on"), "{heard:#?}");
         bench.finish().await;
         bench.is_settled().await;
         assert_eq!(bench.how_often_it_heard("from a thread"), 0);
@@ -478,7 +482,12 @@ async fn a_turn_a_stopped_thread_began_by_itself_gives_up_after_too_many_cut_off
     }
     bench.fake.0.lock().unwrap().say = None;
     bench.is_settled().await;
-    assert_eq!(bench.fake.heard().len(), 1 + MAX_INTERRUPTION_RETRIES);
+    let heard = bench.fake.heard();
+    assert_eq!(
+        heard.iter().filter(|said| said.starts_with("send")).count(),
+        1 + MAX_INTERRUPTION_RETRIES,
+        "{heard:#?}"
+    );
     let summary = bench.worker.summary(thread).unwrap();
     assert!(!summary.as_stored().running && !summary.as_stored().due);
 }

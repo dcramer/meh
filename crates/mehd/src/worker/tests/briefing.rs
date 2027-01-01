@@ -178,7 +178,6 @@ fn surviving_agent(
         session_ids: vec!["session-2".into()],
         session_id: "session-2".into(),
         program_version: None,
-        program_match: None,
         paid_with: None,
         env_hash: None,
         capabilities: Capabilities::default(),
@@ -382,8 +381,15 @@ async fn a_refused_first_send_keeps_the_briefing_due_for_the_next_one() {
     bench.until(is_over).await;
     bench.fake.0.lock().unwrap().wont_listen = None;
     bench.say_as_a_person(thread, "And the fence.").await;
-    meh_testing::until(async || bench.fake.heard(), |heard| !heard.is_empty()).await;
-    let heard = take_heard(&bench.fake).remove(0);
+    meh_testing::until(
+        async || bench.fake.heard(),
+        |heard| heard.iter().any(|said| said.starts_with("send")),
+    )
+    .await;
+    let heard = take_heard(&bench.fake)
+        .into_iter()
+        .find(|said| said.starts_with("send"))
+        .unwrap();
     assert!(
         heard.contains("You worked on this thread before"),
         "{heard}"

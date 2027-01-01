@@ -112,7 +112,7 @@ async fn an_archived_thread_stays_until_its_agent_has_stopped() {
     {
         let mut script = bench.fake.0.lock().unwrap();
         script.say = Some(say);
-        script.ends_after = Some(ends.clone());
+        script.closes_after = Some(ends.clone());
         let (run_id, session_id) = (script.run_id.clone(), script.session.clone());
         let session = AttachedSession {
             run_id: run_id.clone(),
@@ -127,7 +127,6 @@ async fn an_archived_thread_stays_until_its_agent_has_stopped() {
             session_ids: vec![session_id.clone()],
             session_id,
             program_version: None,
-            program_match: None,
             paid_with: None,
             env_hash: None,
             capabilities: Capabilities::default(),

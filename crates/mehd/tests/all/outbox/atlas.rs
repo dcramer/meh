@@ -106,7 +106,7 @@ impl Catalog for Echoes {
 }
 
 impl Runtime for Echoes {
-    fn start_session(&self, _: StartSession, _: Option<ProgramMatch>) -> Reply<'_, StartResult> {
+    fn start_session(&self, _: StartSession) -> Reply<'_, StartResult> {
         Box::pin(async { Ok(fake_session::started(Says::new(), answers)) })
     }
     fn start_script(&self, spec: StartScript) -> Reply<'_, RunningScript> {

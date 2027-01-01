@@ -1,6 +1,6 @@
 use super::{
-    DurableOutput, EphemeralOutput, NumberedOutput, ProgramMatch, RunId, ScriptId, SessionOutput,
-    StartOutcome, StartSession, scripts,
+    DurableOutput, EphemeralOutput, NumberedOutput, RunId, ScriptId, SessionOutput, StartOutcome,
+    StartSession, scripts,
     server::Leaves,
     services::{LocalServices, ServiceCallbacks},
     transport::Connection,
@@ -128,7 +128,6 @@ struct SessionEntry {
     harness: Harness,
     profile: Option<ProfileId>,
     program_version: Option<Version>,
-    program_match: Option<ProgramMatch>,
     paid_with: Option<String>,
     env_hash: Option<String>,
     using_paths: Vec<PathBuf>,
@@ -653,10 +652,7 @@ impl Engine {
                 }
                 RunnerReply::Ok
             }
-            RunnerRequest::StartSession {
-                spec,
-                program_match,
-            } => self.start_session(conn_id, *spec, program_match).await,
+            RunnerRequest::StartSession { spec } => self.start_session(conn_id, *spec).await,
             RunnerRequest::Send {
                 run_id,
                 handover,
@@ -690,22 +686,6 @@ impl Engine {
             }
             RunnerRequest::StopTask { run_id, task } => self.stop_task(&run_id, &task).await,
             RunnerRequest::Close { run_id, when } => self.close_session(&run_id, when).await,
-            RunnerRequest::End {
-                run_id,
-                interrupt_if_read,
-                has_unread,
-                stop_all,
-                program_match,
-            } => {
-                self.end_session(
-                    &run_id,
-                    interrupt_if_read,
-                    has_unread,
-                    stop_all,
-                    program_match,
-                )
-                .await
-            }
             RunnerRequest::Ack { run_id, seq } => {
                 self.ack(&run_id, seq);
                 RunnerReply::Ok
@@ -1141,7 +1121,6 @@ impl Engine {
                         profile: entry.profile,
                         session_ids: state.session_ids.clone(),
                         program_version: entry.program_version,
-                        program_match: entry.program_match.clone(),
                         paid_with: entry.paid_with.clone(),
                         env_hash: entry.env_hash.clone(),
                         capabilities: state.capabilities,
@@ -1424,12 +1403,7 @@ impl Engine {
         }
     }
 
-    async fn start_session(
-        self: &Arc<Self>,
-        asked_by: u64,
-        mut spec: StartSession,
-        program_match: Option<ProgramMatch>,
-    ) -> RunnerReply {
+    async fn start_session(self: &Arc<Self>, asked_by: u64, mut spec: StartSession) -> RunnerReply {
         self.starting.fetch_add(1, Ordering::SeqCst);
         let _guard = StartingGuard(self.clone());
         let run_id = format!("{:032x}", rand::random::<u128>());
@@ -1532,7 +1506,6 @@ impl Engine {
                     harness,
                     profile,
                     program_version,
-                    program_match,
                     paid_with,
                     env_hash,
                     using_paths,
@@ -2067,7 +2040,7 @@ impl Engine {
             };
         };
         let allowed = match when {
-            CloseWhen::Idle | CloseWhen::MakeWay => entry.agent.can_rest(),
+            CloseWhen::Idle => entry.agent.can_rest(),
             CloseWhen::Always => true,
         };
         if !allowed {
@@ -2082,33 +2055,6 @@ impl Engine {
             },
             Err(message) => RunnerReply::Error { message },
         }
-    }
-
-    async fn end_session(
-        &self,
-        run_id: &str,
-        interrupt_if_read: bool,
-        has_unread: bool,
-        stop_all: bool,
-        program_match: Option<ProgramMatch>,
-    ) -> RunnerReply {
-        let Some(entry) = self.sessions.lock().unwrap().get(run_id).cloned() else {
-            return RunnerReply::Ok;
-        };
-        processes::remember_whose_is_what().await;
-        if interrupt_if_read && !(has_unread && entry.agent.may_begin_what_it_hasnt_read()) {
-            let _ = timeout(ENDS_WITHIN, entry.agent.interrupt()).await;
-        }
-        let _ = self.close_and_dismiss(&entry).await;
-        if stop_all {
-            scripts::stop_processes(&[entry.thread], None).await;
-        } else {
-            let matcher = program_match.or_else(|| entry.program_match.clone());
-            if matcher.is_some() {
-                scripts::stop_processes(&[entry.thread], matcher).await;
-            }
-        }
-        RunnerReply::Ok
     }
 
     fn ack(&self, run_id: &str, seq: u64) {
@@ -2436,7 +2382,6 @@ mod tests {
                 harness: Harness::ClaudeCode,
                 profile: None,
                 program_version: None,
-                program_match: None,
                 paid_with: None,
                 env_hash: None,
                 using_paths: vec![],
@@ -2611,7 +2556,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_last_message_reaches_mehd_before_the_runner_forgets_the_session() {
-        for ending in [true, false] {
+        for error in [None, Some("Agent stopped".to_owned())] {
             let bench = Bench::new();
             let closed = Arc::new(Notify::new());
             let say = bench.runs("run", Agent::Closes(closed.clone()));
@@ -2624,23 +2569,14 @@ mod tests {
                 id: MessageId::made_at(2),
                 content: vec![Block::text("Almost done.")],
             };
-            let error = (!ending).then(|| "Agent stopped".to_owned());
             let finish = async {
-                if ending {
-                    let reply = bench
-                        .engine
-                        .end_session("run", true, false, false, None)
-                        .await;
-                    assert!(matches!(reply, RunnerReply::Ok));
-                } else {
-                    let reply = bench.engine.close_session("run", CloseWhen::Always).await;
-                    assert!(matches!(
-                        reply,
-                        RunnerReply::Close {
-                            outcome: CloseOutcome::Closed
-                        }
-                    ));
-                }
+                let reply = bench.engine.close_session("run", CloseWhen::Always).await;
+                assert!(matches!(
+                    reply,
+                    RunnerReply::Close {
+                        outcome: CloseOutcome::Closed
+                    }
+                ));
             };
             let flush = async {
                 closed.notified().await;
@@ -3094,7 +3030,7 @@ mod tests {
                 bench._folder.to_path_buf(),
             )
         };
-        let reply = bench.engine.start_session(1, spec, None).await;
+        let reply = bench.engine.start_session(1, spec).await;
         assert!(
             matches!(
                 reply,
