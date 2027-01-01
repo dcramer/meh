@@ -36,6 +36,7 @@ export type Awaited =
   | { "what": "review", pr?: string }
   | { "what": "build", of: Watched }
   | { "what": "time" }
+  | { "what": "event", connector: string, event: string, subscription: Id }
   | { "what": "unknown" };
 
 export type AwaitedSignInKind = "sign_in" | "key";
@@ -186,7 +187,7 @@ export type EventKind =
   | { "kind": "plan", items: Array<PlanItem> }
   | { "kind": "compacted" }
   | { "kind": "waiting" } & Wait
-  | { "kind": "wait_over", id: Id, end: WaitEnd, note: string }
+  | { "kind": "wait_over", id: Id, end: WaitEnd, note: string, taken?: unknown }
   | { "kind": "step" } & Step
   | { "kind": "responded" } & Response
   | { "kind": "context_used" } & ContextUsed
@@ -670,7 +671,7 @@ export type WaitingItem = {
   is_timer: boolean;
 };
 
-export type WaitingKind = "pr" | "build" | "timer" | "thread";
+export type WaitingKind = "pr" | "build" | "timer" | "thread" | "event";
 
 export type WakeUp = { id: string, text?: string, at_ms?: number };
 

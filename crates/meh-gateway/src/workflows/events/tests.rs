@@ -1,20 +1,26 @@
-use super::{polling::poll, *};
+use super::{delivery, polling::poll, *};
 use crate::{
     Gateway, Keep, While,
     base::{secrets::SecretId, work::Next},
     components::events::{self, Book},
-    test_harness::{Adds, Bench, Worker, allow, connector, project, summary},
+    test_harness::{Adds, Bench, Worker, allow, connector, hello, project, summary},
 };
 use meh_link::{
     api::{
-        Report,
-        events::{EventOutcome, JoinedSubscription},
+        GatewayRequest, Report, ThreadRequest, WorkerInfo,
+        background_jobs::{JobKey, JobKind},
+        events::{EventOutcome, EventReceipt, JoinedSubscription},
         settings::Change,
+        thread_rpc::EventHappened,
         worker_rpc::SubscribeToEvent,
     },
+    rpc::{RpcError, RpcErrorKind},
     shared::{LegacyScope, McpServer, ProjectScope, State},
 };
-use meh_proto::id::{EventSubscriptionId, ProfileId, ProjectId, ThreadId, WaitId};
+use meh_proto::{
+    event::{Awaited, Wait},
+    id::{EventSubscriptionId, ProfileId, ProjectId, ThreadId, WaitId},
+};
 use meh_testing::{EventServer, PollFailure, polled_event};
 use serde_json::{Value, json};
 
@@ -111,6 +117,64 @@ impl Office {
 
     async fn polls(&self, id: EventSubscriptionId) -> Next {
         polls(&self.gateway, id).await
+    }
+
+    fn shows(&self, at: usize, waits: Vec<Wait>) {
+        let mut its = summary(ProfileId::made_at(1));
+        its.waits = waits;
+        let report = Report::Thread {
+            thread: self.threads[at],
+            target: self.projects[at].into(),
+            summary: its.into(),
+        };
+        self.worker.reports(&self.gateway, report);
+    }
+
+    async fn waits_and_shows(&self, at: usize) -> (EventSubscriptionId, Wait) {
+        let asked = self.asked(at, json!({}));
+        let (id, until_ms) = (asked.wait, asked.until_ms);
+        let joined = self.asks(asked).await.unwrap();
+        let wait = Wait {
+            id,
+            what: Awaited::Event {
+                connector: joined.connector,
+                event: joined.event,
+                subscription: joined.subscription,
+            },
+            text: "ticket.created from Tracker".into(),
+            until_ms,
+            has_deadline: false,
+            is_automatic: false,
+            auto_track: Default::default(),
+        };
+        self.shows(at, vec![wait.clone()]);
+        (joined.subscription, wait)
+    }
+
+    fn says_hello(&self, gateway: &Gateway, waits: Vec<Wait>) {
+        let mut first = summary(ProfileId::made_at(1));
+        first.waits = waits;
+        let second = summary(ProfileId::made_at(1));
+        let threads = [
+            (self.threads[0], (self.projects[0], first)),
+            (self.threads[1], (self.projects[1], second)),
+        ];
+        let info = WorkerInfo {
+            online: true,
+            ..WorkerInfo::default()
+        };
+        self.worker.reports(gateway, hello(info, threads));
+    }
+
+    async fn is_sent(&mut self) -> (u64, EventHappened) {
+        loop {
+            let order = self.worker.next_order().await;
+            if let GatewayRequest::Thread(its) = order.what
+                && let ThreadRequest::EventHappened(its) = its.command
+            {
+                return (order.id, its);
+            }
+        }
     }
 
     fn outcome(&self, at: usize) -> EventOutcome {
@@ -429,4 +493,102 @@ async fn a_deleted_thread_leaves_no_subscription() {
         .reports(&office.gateway, Report::ThreadGone { thread });
     assert_eq!(book(&office.gateway), Book::default());
     assert_eq!(book(&office.bench.opened_again()), Book::default());
+}
+
+fn receipt(sent: &EventHappened) -> EventReceipt {
+    EventReceipt {
+        is_over: true,
+        taken: Some(sent.outcome.taken()),
+    }
+}
+
+#[tokio::test]
+async fn an_event_is_sent_to_the_thread_that_waits_until_it_has_it() {
+    let mut office = Office::new().await;
+    drop(tokio::spawn(office.gateway.clone().works()));
+    office.says_hello(&office.gateway, vec![]);
+    let (id, wait) = office.waits_and_shows(0).await;
+    office.server.fire(CREATED, json!({}));
+    office.polls(id).await;
+    let (_, sent) = office.is_sent().await;
+    assert_eq!((sent.wait, heard(&sent.outcome)), (wait.id, vec!["e1"]));
+    office.gateway.unlink(office.worker.id, office.worker.link);
+    office.worker.comes_back(&office.gateway);
+    office.says_hello(&office.gateway, vec![]);
+    let (order, again) = office.is_sent().await;
+    assert_eq!(again, sent, "nobody said that the thread has it");
+    office
+        .worker
+        .answers(&office.gateway, order, &receipt(&again));
+    let its = async || office.outcome(0);
+    meh_testing::until(its, EventOutcome::is_empty).await;
+    office.shows(0, vec![]);
+    let was_asked = |what: &GatewayRequest| {
+        matches!(what, GatewayRequest::Thread(its)
+            if matches!(its.command, ThreadRequest::EventHappened(_)))
+    };
+    meh_testing::comes_to_rest().await;
+    assert!(office.worker.wasnt_asked(was_asked));
+}
+
+#[tokio::test]
+async fn an_event_that_came_before_a_restart_is_sent_after_it() {
+    let mut office = Office::new().await;
+    let (id, wait) = office.waits_and_shows(0).await;
+    office.server.fire(CREATED, json!({}));
+    office.polls(id).await;
+    let again = office.bench.opened_again();
+    drop(tokio::spawn(again.clone().works()));
+    office.worker.comes_back(&again);
+    office.says_hello(&again, vec![wait.clone()]);
+    let (_, sent) = office.is_sent().await;
+    assert_eq!((sent.wait, heard(&sent.outcome)), (wait.id, vec!["e1"]));
+}
+
+#[tokio::test]
+async fn an_older_device_keeps_its_wait_and_the_gateway_the_event() {
+    let mut office = Office::new().await;
+    drop(tokio::spawn(office.gateway.clone().works()));
+    office.says_hello(&office.gateway, vec![]);
+    let (id, _) = office.waits_and_shows(0).await;
+    office.server.fire(CREATED, json!({}));
+    office.polls(id).await;
+    let (order, _) = office.is_sent().await;
+    let why = RpcError::new(RpcErrorKind::TooOld, "what?");
+    office.worker.refuses(&office.gateway, order, why);
+    meh_testing::comes_to_rest().await;
+    assert_eq!(heard(&office.outcome(0)), ["e1"]);
+}
+
+#[tokio::test]
+async fn a_wait_the_gateway_knows_nothing_of_ends() {
+    let mut office = Office::new().await;
+    drop(tokio::spawn(office.gateway.clone().works()));
+    let (_, wait) = office.waits_and_shows(0).await;
+    let thread = office.threads[0];
+    change(&office.gateway, |book| book.forget_thread(thread));
+    office.says_hello(&office.gateway, vec![wait.clone()]);
+    let (_, sent) = office.is_sent().await;
+    assert_eq!(sent.wait, wait.id);
+    assert!(sent.outcome.ended.unwrap().contains("lost track"));
+}
+
+#[tokio::test]
+async fn a_wait_its_device_never_saved_is_looked_for_while_it_stays_online() {
+    let office = Office::new().await;
+    office.says_hello(&office.gateway, vec![]);
+    let thread = office.threads[0];
+    let key = JobKey::new(JobKind::EventDeliveries, thread.to_string());
+    let before_ms = crate::now_ms();
+    office.waits(0).await;
+    let begun = office.gateway.with(|core| {
+        let now_ms = crate::now_ms();
+        core.view().work(|work| work.begin(&office.gateway, now_ms))
+    });
+    assert!(begun.iter().any(|its| its.key == key));
+    let next = delivery::deliver(office.gateway.clone(), thread).await;
+    let Next::At(at_ms) = next.unwrap() else {
+        panic!("it looks again");
+    };
+    assert!(at_ms >= before_ms + 2 * 60 * 1000);
 }

@@ -7,6 +7,7 @@ pub(crate) mod clones;
 mod commands;
 mod device_info;
 mod event_loop;
+pub mod events;
 mod extension_trials;
 pub mod extensions;
 mod file_serving;

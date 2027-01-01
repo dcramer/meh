@@ -25,6 +25,7 @@ fn wait(now_ms: u64) -> EventWait {
         id: WaitId::made_at(now_ms),
         asked_ms: now_ms,
         until_ms: now_ms + HOUR,
+        was_shown: false,
     }
 }
 
@@ -341,4 +342,62 @@ fn only_fifty_are_polled_for() {
     }
     assert!(book.is_full(START));
     assert!(!book.is_full(START + 2 * HOUR));
+}
+
+#[test]
+fn what_was_taken_isnt_told_again_and_what_came_meanwhile_is() {
+    let mut desk = Desk::new();
+    let of_it = desk.book.listeners[&(desk.id, thread(1))].waits[0].id;
+    desk.book.show(thread(1), &[of_it].into(), START);
+    desk.polls(page(Some("1"), [event("a", START)]), START);
+    let (sent, outcome) = desk.book.undelivered(thread(1), &[].into()).unwrap();
+    assert_eq!((sent, outcome.events.len()), (of_it, 1));
+    desk.polls(page(Some("2"), [event("b", START)]), START + 1);
+    desk.book.show(thread(1), &[].into(), START + 2);
+    assert!(
+        desk.book.undelivered(thread(1), &[].into()).is_some(),
+        "its receipt is missing"
+    );
+    let taken = outcome.taken();
+    desk.book.settle(thread(1), of_it, Some(&taken), START + 3);
+    assert_eq!(desk.heard(1), ["b"]);
+    assert_eq!(desk.book.undelivered(thread(1), &[].into()), None);
+    desk.joins(1, START + 4);
+    assert_eq!(desk.heard(1), ["b"]);
+}
+
+#[test]
+fn a_wait_that_was_over_before_its_event_came_leaves_it_for_the_next() {
+    let mut desk = Desk::new();
+    let of_it = desk.book.listeners[&(desk.id, thread(1))].waits[0].id;
+    desk.polls(page(Some("1"), [event("a", START)]), START);
+    desk.book.settle(thread(1), of_it, None, START);
+    assert_eq!(desk.heard(1), ["a"]);
+}
+
+#[test]
+fn a_wait_no_device_shows_is_dropped_once_it_had_time_to() {
+    let mut desk = Desk::new();
+    let online = START + MINUTE;
+    assert_eq!(desk.book.orphaned_ms(thread(1), None), None, "it's away");
+    let at = desk.book.orphaned_ms(thread(1), Some(online));
+    assert_eq!(at, Some(online + 2 * MINUTE));
+    desk.book
+        .drop_orphans(thread(1), Some(online), online + 2 * MINUTE - 1);
+    assert!(desk.book.is_active(desk.id, online));
+    desk.book
+        .drop_orphans(thread(1), Some(online), online + 2 * MINUTE);
+    assert!(!desk.book.is_active(desk.id, online));
+}
+
+#[test]
+fn a_shown_wait_goes_when_its_cancelled_and_not_before() {
+    let mut desk = Desk::new();
+    let of_it = desk.book.listeners[&(desk.id, thread(1))].waits[0].id;
+    desk.book.show(thread(1), &[].into(), START);
+    assert!(desk.book.is_active(desk.id, START), "it isn't saved yet");
+    desk.book.show(thread(1), &[of_it].into(), START);
+    assert_eq!(desk.book.orphaned_ms(thread(1), Some(START)), None);
+    desk.book.show(thread(1), &[].into(), START);
+    assert!(!desk.book.is_active(desk.id, START));
 }

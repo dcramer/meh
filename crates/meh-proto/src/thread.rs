@@ -1621,6 +1621,7 @@ mod tests {
             id: wait.id,
             end: WaitEnd::Happened,
             note: String::new(),
+            taken: None,
         };
         assert_eq!(log.push(over(&checks)), Mark::Waiting);
         assert_eq!(log.push(over(&other)), Mark::Idle);
@@ -1787,6 +1788,7 @@ mod tests {
             id: wait,
             end: WaitEnd::Happened,
             note: String::new(),
+            taken: None,
         };
         let sign_in = EventKind::SignInNeeded {
             text: "Sign in".into(),

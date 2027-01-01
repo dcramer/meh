@@ -68,6 +68,7 @@ fn most(of: JobKind) -> Option<usize> {
         | JobKind::ExpiringThreads
         | JobKind::TurnedOff
         | JobKind::Permissions
+        | JobKind::EventDeliveries
         | JobKind::PermissionOutcomes => None,
     }
 }

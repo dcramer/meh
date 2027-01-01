@@ -6,7 +6,7 @@ pub use store::TABLES;
 
 use crate::{Result, Step, View, base::Tx};
 use meh_link::shared::ToolOwner;
-use meh_proto::id::{EventSubscriptionId, ThreadId};
+use meh_proto::id::{DeviceId, EventSubscriptionId, ThreadId};
 use std::collections::BTreeMap;
 
 const MOST_POLLS_OF_ONE_OWNER: usize = 2;
@@ -16,11 +16,20 @@ pub struct State {
     book: Book,
     polling: BTreeMap<EventSubscriptionId, (ToolOwner, u64)>,
     rate_limited_until: BTreeMap<ToolOwner, u64>,
+    online_since: BTreeMap<DeviceId, u64>,
 }
 
 impl State {
     pub fn book(&self) -> &Book {
         &self.book
+    }
+
+    pub fn come_online(&mut self, device: DeviceId, now_ms: u64) {
+        self.online_since.insert(device, now_ms);
+    }
+
+    pub fn online_since(&self, device: DeviceId) -> Option<u64> {
+        self.online_since.get(&device).copied()
     }
 
     pub fn has_room(&self, owner: ToolOwner, now_ms: u64) -> bool {

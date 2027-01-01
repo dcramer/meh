@@ -1,4 +1,7 @@
-use super::polling::{arrived, has_access, request, schedule};
+use super::{
+    delivery,
+    polling::{arrived, has_access, request, schedule},
+};
 use crate::{
     Gateway, Keep, Result, View, While,
     components::{
@@ -132,6 +135,7 @@ fn join(
             id: asked.wait,
             asked_ms: now_ms,
             until_ms: asked.until_ms,
+            was_shown: false,
         };
         let id = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
             events::edit(step, |book| {
@@ -143,6 +147,7 @@ fn join(
             })
         })?;
         schedule(&mut core.view(), id);
+        delivery::schedule(&mut core.view(), thread);
         Ok(id)
     })
 }

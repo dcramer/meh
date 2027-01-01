@@ -1,3 +1,4 @@
+use super::delivery;
 use crate::{
     Core, Gateway, Keep, Result, View, While,
     base::work::{Did, Every, Job, Next},
@@ -82,10 +83,20 @@ pub fn follow(view: &mut View) {
     view.work(|work| work.keep_only(JobKind::EventPolls, &keys));
 }
 
-fn edit(core: &mut Core, change: impl FnOnce(&mut events::Book)) -> Result<()> {
+pub(super) fn edit(core: &mut Core, change: impl FnOnce(&mut events::Book)) -> Result<()> {
     core.save(While::ItsTheGateway, Keep::ForSure, |step| {
         events::edit(step, change)
     })
+}
+
+fn settle(
+    core: &mut Core,
+    id: EventSubscriptionId,
+    change: impl FnOnce(&mut events::Book),
+) -> Result<()> {
+    edit(core, change)?;
+    delivery::schedule_ready(&mut core.view(), id);
+    Ok(())
 }
 
 fn threads_with_access(view: &View, id: EventSubscriptionId) -> BTreeSet<ThreadId> {
@@ -127,9 +138,9 @@ fn end_without_access(core: &mut Core, id: EventSubscriptionId, now_ms: u64) -> 
     let allowed = threads_with_access(&view, id);
     if book.has_waiting(id, now_ms, |thread| !allowed.contains(&thread)) {
         let is_out = |thread| !allowed.contains(&thread);
-        edit(core, |book| book.end(id, NO_ACCESS, is_out))
+        settle(core, id, |book| book.end(id, NO_ACCESS, is_out))
     } else if book.is_active(id, now_ms) && connectors::is_signed_out(&view, its.owner) {
-        edit(core, |book| book.end(id, SIGNED_OUT, |_| true))
+        settle(core, id, |book| book.end(id, SIGNED_OUT, |_| true))
     } else {
         Ok(())
     }
@@ -181,7 +192,7 @@ fn receive(
         }
         let allowed = threads_with_access(&view, id);
         let arrived = arrived(poll, page);
-        edit(core, |book| {
+        settle(core, id, |book| {
             let has_access = |thread| allowed.contains(&thread);
             book.receive(id, arrived, now_ms(), has_access);
         })
@@ -207,7 +218,7 @@ fn back_off(gateway: &Gateway, id: EventSubscriptionId, poll: &Poll, why: Refusa
 }
 
 fn end(gateway: &Gateway, id: EventSubscriptionId, why: &str) -> Result<()> {
-    gateway.with(|core| edit(core, |book| book.end(id, why, |_| true)))
+    gateway.with(|core| settle(core, id, |book| book.end(id, why, |_| true)))
 }
 
 async fn resubscribe(
@@ -268,4 +279,18 @@ pub(super) async fn poll(gateway: Gateway, id: EventSubscriptionId) -> Did {
         polled?;
     }
     Ok(gateway.with(|core| next(&core.view(), id)))
+}
+
+#[cfg(any(test, feature = "test"))]
+pub fn poll_now(gateway: &Gateway) {
+    let polls = gateway.with(|core| {
+        edit(core, |book| {
+            for its in book.subscriptions.values_mut() {
+                its.progress.next_ms = 0;
+            }
+        })?;
+        follow(&mut core.view());
+        Ok::<_, crate::GatewayError>(())
+    });
+    polls.unwrap();
 }

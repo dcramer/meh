@@ -6,8 +6,8 @@ use crate::{
     formatting,
     goal::{GoalEnd, StuckBy},
     id::{
-        DeviceId, MessageId, PermissionId, ProfileId, ProjectId, QuestionId, SecretRequestId,
-        SuggestionId, THREAD_LINK, ThreadId, WaitId,
+        DeviceId, EventSubscriptionId, MessageId, PermissionId, ProfileId, ProjectId, QuestionId,
+        SecretRequestId, SuggestionId, THREAD_LINK, ThreadId, WaitId,
     },
     pr::{FIND_OUT_WHY, ONLY_ITS_OWN, PrId, READ_THE_REVIEWS, RESOLVE},
     remote::are_at_one_site,
@@ -18,9 +18,11 @@ use serde::{Deserialize, Serialize};
 use std::{cmp::Ordering, collections::BTreeMap};
 use workflow::Workflow;
 
+mod outcome;
 mod reply;
 pub mod workflow;
 
+pub use outcome::{EventOutcome, ReceivedEvent, TakenOutcome};
 pub use reply::*;
 
 pub const SETUP_STEP: &str = "setup";
@@ -623,6 +625,11 @@ pub enum Awaited {
         of: WatchTarget,
     },
     Time,
+    Event {
+        connector: String,
+        event: String,
+        subscription: EventSubscriptionId,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -680,6 +687,9 @@ impl Awaited {
             }
             Self::Checks { .. } | Self::Review { .. } | Self::Build { .. } | Self::Time => {
                 self == other
+            }
+            Self::Event { subscription, .. } => {
+                matches!(other, Self::Event { subscription: its, .. } if its == subscription)
             }
             Self::Unknown => false,
         }
@@ -1030,6 +1040,9 @@ pub enum EventKind {
         id: WaitId,
         end: WaitEnd,
         note: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "typescript", ts(optional, type = "unknown"))]
+        taken: Option<TakenOutcome>,
     },
     Step(Step),
     Responded(Response),
@@ -1501,6 +1514,29 @@ mod tests {
         assert_eq!(live.unwrap(), Live::Unknown);
         let what = serde_json::from_str::<Awaited>(r#"{"what": "rain", "where": "here"}"#);
         assert_eq!(what.unwrap(), Awaited::Unknown);
+    }
+
+    #[test]
+    fn a_wait_for_an_event_is_one_an_older_release_skips() {
+        #[derive(Debug, PartialEq, Deserialize)]
+        #[serde(tag = "what", rename_all = "snake_case")]
+        enum OlderAwaited {
+            Time,
+            #[serde(other)]
+            Unknown,
+        }
+        let event = Awaited::Event {
+            connector: "Tracker".into(),
+            event: "ticket.created".into(),
+            subscription: EventSubscriptionId::made_at(1),
+        };
+        let wire = serde_json::to_string(&event).unwrap();
+        let read = serde_json::from_str::<OlderAwaited>(&wire).unwrap();
+        assert_eq!(read, OlderAwaited::Unknown);
+        let over = r#"{"kind": "wait_over", "id": "ID", "end": "happened", "note": ""}"#;
+        let over = over.replace("ID", &WaitId::made_at(1).to_string());
+        let over: EventKind = serde_json::from_str(&over).unwrap();
+        assert!(matches!(over, EventKind::WaitOver { taken: None, .. }));
     }
 
     #[test]

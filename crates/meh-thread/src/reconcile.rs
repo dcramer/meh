@@ -6,7 +6,7 @@ use crate::{
 };
 use meh_proto::{
     ci_watch::BuildStatus,
-    event::{Awaited, EventKind, PullRequest, Wait},
+    event::{Awaited, EventKind, EventOutcome, PullRequest, Wait},
     id::{ThreadId, WaitId},
     pr::PrDetail,
     thread::Summary,
@@ -18,6 +18,7 @@ pub enum ExternalUpdate {
     Others { waits: Vec<WaitId>, are: Others },
     Built { at_ms: u64, is: Box<BuildStatus> },
     GitHubIsOff,
+    EventHappened { wait: WaitId, outcome: EventOutcome },
     AutoFixIsOff,
 }
 

@@ -11,6 +11,7 @@ const ICONS: Record<WaitingKind, IconName | "later"> = {
   build: "run",
   timer: "wait",
   thread: "later",
+  event: "zap",
 };
 
 function appendLinkedTitles(into: HTMLElement, links: readonly WaitLink[], send: ViewContext["send"]) {

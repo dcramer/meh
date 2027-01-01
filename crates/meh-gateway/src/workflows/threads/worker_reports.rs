@@ -189,6 +189,8 @@ pub fn have_changed(core: &mut Core, all: &[Turned]) {
     dispatch_due_alerts(core, now_ms());
     agents::threads_changed(&mut core.view(), all);
     crate::workflows::automations::threads_changed(core, all);
+    let changed = crate::workflows::events::threads_changed(core, all);
+    log_error("couldn't save what threads wait for", changed);
     let mut view = core.view();
     for its in all {
         let Some(its) = has_stopped(view.index(), its.before.as_ref(), &its.now) else {

@@ -98,6 +98,12 @@ impl LocalDevice {
                 })
                 .await
             }
+            ThreadRequest::EventHappened(its) => {
+                answer(its, async |its| {
+                    fine(self.take_event(thread, its.wait, its.outcome).await?)
+                })
+                .await
+            }
             ThreadRequest::WatchFolder(watch) => {
                 answer(watch, |its| self.watch_folder(thread, its.watched)).await
             }

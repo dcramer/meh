@@ -891,6 +891,7 @@ mod tests {
             id: WaitId::made_at(1),
             end: WaitEnd::Happened,
             note: "60 minutes passed.".into(),
+            taken: None,
         };
         for (first, said) in [
             (&asked, "Nothing for you."),

@@ -1,3 +1,5 @@
+pub use meh_proto::event::{EventOutcome, ReceivedEvent, TakenOutcome};
+
 use meh_proto::id::EventSubscriptionId;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -21,34 +23,9 @@ pub struct JoinedSubscription {
     pub event: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReceivedEvent {
-    pub id: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub timestamp: String,
-    pub data: String,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub is_truncated: bool,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct EventOutcome {
-    pub events: Vec<ReceivedEvent>,
-    #[serde(skip_serializing_if = "is_zero")]
-    pub omitted: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub missed_since_ms: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ended: Option<String>,
-}
-
-impl EventOutcome {
-    pub fn is_empty(&self) -> bool {
-        *self == Self::default()
-    }
-}
-
-fn is_zero(count: &u64) -> bool {
-    *count == 0
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EventReceipt {
+    pub is_over: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taken: Option<TakenOutcome>,
 }

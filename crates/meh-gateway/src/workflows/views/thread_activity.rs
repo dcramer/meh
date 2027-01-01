@@ -289,9 +289,11 @@ fn waiting_on(index: &Index, listed: &Listed, included: &BTreeSet<ThreadId>) -> 
         }
         Awaited::Checks { .. } => Some(WaitingOn::Checks),
         Awaited::Review { .. } => Some(WaitingOn::Review),
-        Awaited::Build { .. } | Awaited::Time => wait.reason().map(|text| WaitingOn::Other {
-            text: truncate(text, MAX_TITLE_CHARS),
-        }),
+        Awaited::Build { .. } | Awaited::Time | Awaited::Event { .. } => {
+            wait.reason().map(|text| WaitingOn::Other {
+                text: truncate(text, MAX_TITLE_CHARS),
+            })
+        }
         Awaited::Unknown => None,
     });
     let first = match listed.status.does {

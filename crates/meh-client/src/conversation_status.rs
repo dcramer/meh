@@ -29,6 +29,7 @@ pub enum WaitingKind {
     Build,
     Timer,
     Thread,
+    Event,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -321,6 +322,17 @@ fn waiting_from(
                 is_timer: true,
             })
         }
+        Awaited::Event { .. } => Some(WaitingItem {
+            ids: vec![wait.id],
+            kind: WaitingKind::Event,
+            label: wait.text.clone(),
+            text: wait.text.clone(),
+            target: None,
+            links: None,
+            at_ms: Some(wait.until_ms),
+            show_time: wait.has_deadline,
+            is_timer: false,
+        }),
         Awaited::Unknown => Some(WaitingItem {
             ids: vec![wait.id],
             kind: WaitingKind::Timer,
@@ -374,6 +386,7 @@ mod tests {
     use meh_proto::{
         ci_watch::WatchTarget,
         event::{Checks, PrState, PrStatus},
+        id::EventSubscriptionId,
     };
 
     fn wait(id: u64, what: Awaited, text: &str, until_ms: u64, has_deadline: bool) -> Wait {
@@ -542,6 +555,19 @@ mod tests {
 
         assert_eq!(items[1].label, "Review of #482");
         assert!(items[1].show_time);
+
+        let event = Awaited::Event {
+            connector: "Tracker".into(),
+            event: "ticket.created".into(),
+            subscription: EventSubscriptionId::made_at(1),
+        };
+        let text = "ticket.created from Tracker";
+        s.waits = vec![wait(5, event, text, 100, false)];
+        s.wake_ups.clear();
+        let awaited = waiting_items(&s, &BTreeMap::new());
+        assert_eq!(awaited[0].kind, WaitingKind::Event);
+        assert_eq!((&*awaited[0].label, &*awaited[0].text), (text, text));
+        assert!(!awaited[0].show_time && awaited[0].target.is_none());
 
         assert_eq!(items[2].kind, WaitingKind::Build);
         assert_eq!(items[2].target, Some(WaitTarget::Url { url: run.url() }));

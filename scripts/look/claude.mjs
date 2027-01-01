@@ -235,6 +235,14 @@ async function turn(run, words, handover) {
       message({ type: 'rate_limit_event', rate_limit_info: { status, rateLimitType: 'five_hour', resetsAt: soon, unifiedWindows } });
       return what === 'out' ? end({ is_error: true, result: 'Limit reached' }) : end();
     }
+    if (what === 'wait' && /\bticket\b/i.test(words)) {
+      const listed = await tool('event_list', { name: 'ticket.created' });
+      const event = JSON.parse(listed.content[0].text).events?.[0];
+      if (!event) return end({ is_error: true, result: 'No connector has ticket.created' });
+      await tool('wait', { event: { connector: event.connector, name: event.name, arguments: { project: 'web' } } });
+      await say("I'll carry on when there's a ticket.");
+      return end();
+    }
     if (what === 'wait') {
       await tool('wait', { for: 'time', minutes: /\bshort\b/i.test(words) ? 0.1 : 40 });
       await say("I'll carry on when it's over.");

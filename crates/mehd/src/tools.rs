@@ -465,6 +465,10 @@ impl Tools {
                 let _: Empty = read(arguments)?;
                 profiles::list(local_device, thread, target).await
             }
+            "event_list" => {
+                let listed = local_device.list_events(thread, read(arguments)?).await;
+                Ok(listed.map_err(failure_problem)?.to_string())
+            }
             "device_list" => {
                 let DeviceArgs { tag } = read(arguments)?;
                 devices::list(local_device, target, tag.as_deref()).await

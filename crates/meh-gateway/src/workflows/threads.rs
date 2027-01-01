@@ -142,6 +142,7 @@ fn catches_up(view: &mut View, device: DeviceId) {
     super::artifacts::reconcile_device(view, device);
     permissions::delivers_there(view, device);
     super::automations::worker_online(view);
+    super::events::device_is_back(view, device);
 }
 
 pub fn follow(view: &mut View) {

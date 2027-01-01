@@ -44,6 +44,7 @@ pub enum JobKind {
     ArtifactDeletions,
     Automations,
     EventPolls,
+    EventDeliveries,
     #[strum(serialize = "")]
     Unknown,
 }

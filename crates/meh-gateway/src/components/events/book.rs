@@ -1,7 +1,7 @@
 use jiff::Timestamp;
 use meh_daemon_common::mcp::events::{EventOccurrence, PollResult};
 use meh_link::{
-    api::events::{EventOutcome, ReceivedEvent},
+    api::events::{EventOutcome, ReceivedEvent, TakenOutcome},
     shared::ToolOwner,
 };
 use meh_proto::{
@@ -10,7 +10,7 @@ use meh_proto::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 const SECOND_MS: u64 = 1000;
 const MINUTE_MS: u64 = 60 * SECOND_MS;
@@ -57,6 +57,8 @@ pub struct EventWait {
     pub id: WaitId,
     pub asked_ms: u64,
     pub until_ms: u64,
+    #[serde(default)]
+    pub was_shown: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -100,7 +102,22 @@ pub struct Arrived {
     pub page: PollResult,
 }
 
+impl EventWait {
+    fn orphaned_ms(&self, online_ms: Option<u64>) -> Option<u64> {
+        let online_ms = online_ms.filter(|_| !self.was_shown)?;
+        Some(self.asked_ms.max(online_ms) + GRACE_MS)
+    }
+}
+
 impl Listener {
+    fn drop_waits(&mut self, now_ms: u64, is_over: impl Fn(&EventWait) -> bool) {
+        let before = self.waits.len();
+        self.waits.retain(|wait| !is_over(wait));
+        if self.waits.len() < before && self.waits.is_empty() {
+            self.over_ms = Some(now_ms);
+        }
+    }
+
     fn is_waiting(&self, now_ms: u64) -> bool {
         let mut waits = self.waits.iter();
         self.outcome.is_empty() && waits.any(|wait| now_ms < wait.until_ms + GRACE_MS)
@@ -165,6 +182,71 @@ impl Book {
             *its == thread && listener.waits.iter().any(|it| it.id == wait)
         });
         found.map(|((id, _), _)| *id)
+    }
+
+    fn of_thread(&self, thread: ThreadId) -> impl Iterator<Item = &Listener> {
+        let all = self.listeners.iter();
+        let its = all.filter(move |((_, its), _)| *its == thread);
+        its.map(|(_, listener)| listener)
+    }
+
+    fn of_thread_mut(&mut self, thread: ThreadId) -> impl Iterator<Item = &mut Listener> {
+        let all = self.listeners.iter_mut();
+        let its = all.filter(move |((_, its), _)| *its == thread);
+        its.map(|(_, listener)| listener)
+    }
+
+    pub fn orphaned_ms(&self, thread: ThreadId, online_ms: Option<u64>) -> Option<u64> {
+        let waits = self.of_thread(thread).flat_map(|its| &its.waits);
+        waits.filter_map(|wait| wait.orphaned_ms(online_ms)).min()
+    }
+
+    pub fn drop_orphans(&mut self, thread: ThreadId, online_ms: Option<u64>, now_ms: u64) {
+        for listener in self.of_thread_mut(thread) {
+            listener.drop_waits(now_ms, |wait| {
+                wait.orphaned_ms(online_ms).is_some_and(|at| now_ms >= at)
+            });
+        }
+    }
+
+    pub fn show(&mut self, thread: ThreadId, shown: &BTreeSet<WaitId>, now_ms: u64) {
+        for listener in self.of_thread_mut(thread) {
+            if listener.outcome.is_empty() {
+                listener.drop_waits(now_ms, |wait| wait.was_shown && !shown.contains(&wait.id));
+            }
+            for wait in &mut listener.waits {
+                wait.was_shown |= shown.contains(&wait.id);
+            }
+        }
+    }
+
+    pub fn undelivered(
+        &self,
+        thread: ThreadId,
+        sent: &BTreeSet<WaitId>,
+    ) -> Option<(WaitId, EventOutcome)> {
+        let all = self.of_thread(thread).filter(|its| !its.outcome.is_empty());
+        let mut waits = all.flat_map(|its| its.waits.iter().map(|wait| (wait, &its.outcome)));
+        let found = waits.find(|(wait, _)| wait.was_shown && !sent.contains(&wait.id));
+        found.map(|(wait, outcome)| (wait.id, outcome.clone()))
+    }
+
+    pub fn settle(
+        &mut self,
+        thread: ThreadId,
+        wait: WaitId,
+        taken: Option<&TakenOutcome>,
+        now_ms: u64,
+    ) {
+        for listener in self.of_thread_mut(thread) {
+            if listener.waits.iter().all(|its| its.id != wait) {
+                continue;
+            }
+            if let Some(taken) = taken {
+                listener.outcome.remove(taken);
+            }
+            listener.drop_waits(now_ms, |its| its.id == wait);
+        }
     }
 
     pub fn has_thread(&self, thread: ThreadId) -> bool {

@@ -675,9 +675,9 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "wait",
-        about: "Pause until CI checks, a PR review, a GitHub run/PR/commit URL, an unrelated \
-                thread, or a duration completes. Own subthreads wake you automatically. Returns \
-                immediately; end your turn instead of polling.",
+        about: "Pause until CI checks, a PR review, a GitHub URL, a connector's event, an \
+                unrelated thread, or a duration completes. Own subthreads wake you \
+                automatically. Returns immediately; end your turn instead of polling.",
         arguments: &[
             argument(
                 "on",
@@ -686,10 +686,16 @@ pub const TOOLS: &[Tool] = &[
                  unrelated thread branch/link/ID. Omit for a timer",
             )
             .min_items(1),
+            argument(
+                "event",
+                Kind::Object,
+                "A connector's event from event_list: {\"connector\": \"…\", \"name\": \"…\", \
+                 \"arguments\": {…}}, with arguments as its input_schema says",
+            ),
             text(
                 "why",
                 "Short label for a timer or single GitHub URL wait (e.g. \"Apple to notarize\"). \
-                 Ignored for checks/review/thread waits",
+                 Ignored for checks/review/thread/event waits",
             )
             .max_length(120),
             text(
@@ -702,6 +708,21 @@ pub const TOOLS: &[Tool] = &[
         loading: ToolLoading::Eager,
         annotations: Annotations::NON_DESTRUCTIVE,
         unattended: Unattended::Refused,
+        replay: Replay::RunsAgain,
+    },
+    Tool {
+        name: "event_list",
+        about: "List events of this thread's connectors that wait can wait for, such as a new \
+                comment, each with the arguments it takes. Use one with wait's event instead of \
+                polling a connector's tools.",
+        arguments: &[
+            text("connector", "Only this connector's events"),
+            text("name", "Only the event with this name"),
+        ],
+        before: &[],
+        loading: ToolLoading::Default,
+        annotations: Annotations::READ_ONLY,
+        unattended: Unattended::Allowed,
         replay: Replay::RunsAgain,
     },
     Tool {
@@ -1520,7 +1541,7 @@ mod tests {
         let wait = &named("wait")["inputSchema"]["properties"];
         assert_eq!(wait["on"]["type"], "array");
         assert_eq!(wait["on"]["minItems"], json!(1));
-        assert_eq!(wait.as_object().unwrap().len(), 3);
+        assert_eq!(wait.as_object().unwrap().len(), 4);
         let pr_open = named("pr_open");
         assert_eq!(
             pr_open["inputSchema"]["properties"]["draft"]["default"],

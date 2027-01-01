@@ -27,6 +27,8 @@ pub use meh_link::cli_error;
 #[cfg(test)]
 mod consistent_status_tests;
 #[cfg(test)]
+mod event_end_to_end_tests;
+#[cfg(test)]
 mod permission_end_to_end_tests;
 mod program_lookup;
 mod proxied;
