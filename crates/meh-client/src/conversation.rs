@@ -2361,7 +2361,7 @@ impl<V: View> Conversation<V> {
                 if !self.shown {
                     self.load();
                 }
-                self.finds = None;
+                self.finds.take_if(|_| self.ready);
                 if let Some((_, until)) = pending {
                     self.bring_older(until);
                 }
@@ -2377,7 +2377,7 @@ impl<V: View> Conversation<V> {
                 if !self.shown {
                     self.opening_failed("offline");
                 }
-                self.finds = None;
+                self.finds.take_if(|_| self.ready);
             }
             ThreadNews::Gone => {
                 self.live_status = None;

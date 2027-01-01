@@ -975,6 +975,28 @@ async fn event_at_need_older_until_stale_older_and_find_across_reload() {
 }
 
 #[tokio::test]
+async fn what_to_find_waits_for_a_web_view_that_starts_after_the_thread_has_loaded() {
+    let mut threads = Threads::new();
+    let thread = threads.thread("The Holdouts", |_| {});
+    let mut bench = bench(threads);
+    bench.page.open(&bench.board, thread, None);
+    bench.page.find(thread, 1, vec!["token".into()]);
+    let event = Event {
+        seq: 1,
+        at_ms: 1,
+        kind: EventKind::note("The token ran out"),
+    };
+    let page = bench.page_of(thread, vec![event], None);
+    bench.comes(What::News(ThreadNews::Turns { page: page.into() }));
+    bench.comes(What::News(ThreadNews::CaughtUp));
+    bench.ready();
+    let found = bench.told("find");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0]["seq"], 1);
+    assert!(bench.page.finds.is_none());
+}
+
+#[tokio::test]
 async fn need_turn_expands_cached_raw_turn_locally_and_offline_clears_finds() {
     use meh_proto::event::{Step, StepKind, StepStatus, TurnEnd, Usage};
 
