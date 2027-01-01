@@ -25,7 +25,6 @@ use crate::{
 use gpui_kit::*;
 use meh_client::actions::LooksForUpdates;
 use meh_client::{
-    compose,
     device_alerts::{self, About, Answer, Ask},
     devices::{self, Act, Shows, Sign},
     formatting::{self, capital},
@@ -54,7 +53,6 @@ use std::{collections::BTreeSet, time::Instant};
 
 pub use threads::Manages;
 
-const UNINSTALL: &str = "meh setup uninstall";
 const DAY: u64 = 24 * 60 * 60;
 
 const CANT_UPDATE: &str = "Can't update";
@@ -1011,35 +1009,18 @@ impl Shell {
         let Some(device) = hub.index.state.devices.get(&id) else {
             return;
         };
-        let has_another = hub.index.may_answer.iter().any(|app| *app != id);
-        let is_only_one = !has_another && !hub.hosted_here;
-        let needs_a_code = format!(
-            "This app forgets your threads and has to be set up again. The threads carry on. It's your only app, so you'll need a link from {}. Run this there:",
-            hub.gateway_name()
+        let removal = devices::Removal::of(
+            &hub.index,
+            hub.device,
+            id,
+            hub.hosted_here,
+            &hub.gateway_name(),
         );
-        let is_worker = devices::is_worker(&hub.index, id);
-        let what = if id == hub.device && is_only_one {
-            &needs_a_code
-        } else if id == hub.device {
-            "This app forgets your threads and has to be set up again. The threads carry on."
-        } else if !is_worker {
-            "It will disconnect immediately. You can add it again later."
-        } else {
-            "It's cut off right away, and forgets the keys your gateway lent it. You can add it again later. meh stays on it, with its threads and its own sign-ins. To sign out and remove meh there too, run these on it, in this order:"
-        };
-        let mut sign_outs = vec![];
-        if id == hub.device && is_only_one {
-            sign_outs.push(("meh".to_owned(), "meh setup code".to_owned()));
-        }
-        if is_worker {
-            sign_outs = compose::sign_outs_on(&hub.index, id);
-            sign_outs.push(("meh".to_owned(), UNINSTALL.to_owned()));
-        }
         let is_own = id == hub.device;
         self.confirm_removal(
             format!("Remove {}?", device.name),
-            what,
-            sign_outs,
+            removal.says,
+            removal.commands,
             "Remove device",
             then(move |shell, window, cx| {
                 if is_own {

@@ -355,7 +355,7 @@ struct DeviceScreen: View {
                     }
                 }
                 .sheet(isPresented: $removing) {
-                    RemoveDeviceDialog(name: device.name) {
+                    RemoveDeviceDialog(device: device.id) {
                         gateway.removeDevice(device.id)
                         back()
                     }
@@ -790,7 +790,7 @@ private struct NeedRow: View {
             }
         }
         .sheet(isPresented: Binding(get: { confirmRemove != nil }, set: { if !$0 { confirmRemove = nil } })) {
-            RemoveDeviceDialog {
+            RemoveDeviceDialog(device: confirmRemove?.device) {
                 if let confirmRemove { gateway.deviceAction(confirmRemove) }
             }
         }

@@ -1,4 +1,7 @@
-use crate::formatting::{self, capital};
+use crate::{
+    compose,
+    formatting::{self, capital},
+};
 use meh_link::pairing::DeviceKind;
 use meh_link::{
     api::{
@@ -240,6 +243,53 @@ pub fn can_manage_device(
         && index.state.devices.get(&target).is_some_and(|device| {
             gateway.map_or_else(|| device.gateway.is_none(), |gw| gw != target)
         })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Removal {
+    pub says: String,
+    pub commands: Vec<(String, String)>,
+}
+
+impl Removal {
+    pub fn of(
+        index: &Index,
+        own: DeviceId,
+        id: DeviceId,
+        hosted_here: bool,
+        gateway_name: &str,
+    ) -> Self {
+        let meh = |command: &str| ("meh".to_owned(), command.to_owned());
+        if is_worker(index, id) {
+            let mut commands = compose::sign_outs_on(index, id);
+            commands.push(meh("meh setup uninstall"));
+            return Self {
+                says: "It's cut off right away, and forgets the keys your gateway lent it. You can add it again later. meh stays on it, with its threads and its own sign-ins. To sign out and remove meh there too, run these on it, in this order:".to_owned(),
+                commands,
+            };
+        }
+        if id != own {
+            return Self {
+                says: "It will disconnect immediately. You can add it again later.".to_owned(),
+                commands: vec![],
+            };
+        }
+        let forgets =
+            "This app forgets your threads and has to be set up again. The threads carry on.";
+        let has_another = index.may_answer.iter().any(|app| *app != id);
+        if has_another || hosted_here {
+            return Self {
+                says: forgets.to_owned(),
+                commands: vec![],
+            };
+        }
+        Self {
+            says: format!(
+                "{forgets} No other app of yours can add it back, so you'll need a link from {gateway_name}. Run this there:"
+            ),
+            commands: vec![meh("meh setup code")],
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

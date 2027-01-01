@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -596,27 +597,25 @@ private fun DeviceScreen(
         "rename" -> NameDialog("Rename device", "Rename", "Name", name, { dialog = null }) {
             gateway.renameDevice(id, it)
         }
-        "remove" -> ConfirmAction("Remove $name?", "Remove device", { dialog = null }, {
+        "remove" -> RemoveDeviceDialog(gateway, id, { dialog = null }) {
             gateway.removeDevice(id)
             back()
-        }, removes = true) {
-            Text(
-                "It will disconnect immediately. You can add it again later.",
-                style = Type.reading,
-                color = look.quiet
-            )
         }
     }
 }
 
 @Composable
-internal fun RemoveDeviceDialog(dismiss: () -> Unit, remove: () -> Unit) {
-    ConfirmAction("Remove this device?", "Remove device", dismiss, remove, removes = true) {
-        Text(
-            "It will disconnect immediately. You can add it again later.",
-            style = Type.control,
-            color = LocalLook.current.quiet
-        )
+internal fun RemoveDeviceDialog(gateway: Gateway, device: String, dismiss: () -> Unit, remove: () -> Unit) {
+    val look = LocalLook.current
+    val its = gateway.state.rows("devices").find { it.str("id") == device }
+    val name = its?.str("name") ?: "this device"
+    val removal = its?.obj("removal")
+    val commands = removal?.strings("commands").orEmpty()
+    ConfirmAction("Remove $name?", "Remove device", dismiss, remove, removes = true) {
+        if (removal != null) Text(removal.str("says"), style = Type.control, color = look.quiet)
+        if (commands.isNotEmpty()) SelectionContainer {
+            Text(commands.joinToString("\n"), style = Type.mono(Size.label), color = look.text)
+        }
     }
 }
 
@@ -626,7 +625,7 @@ private fun NeedRow(gateway: Gateway, need: JSONObject, isOld: Boolean) {
     val actions = need.rows("actions")
     var confirmRemove by remember { mutableStateOf<JSONObject?>(null) }
     confirmRemove?.let { pending ->
-        RemoveDeviceDialog({ confirmRemove = null }) {
+        RemoveDeviceDialog(gateway, pending.str("device"), { confirmRemove = null }) {
             gateway.deviceAction(pending)
             confirmRemove = null
         }

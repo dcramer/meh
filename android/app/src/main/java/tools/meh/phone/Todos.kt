@@ -21,7 +21,7 @@ internal fun TodoRow(gateway: Gateway, row: JSONObject, isFirst: Boolean, isLast
     val proof = row.rows("proof")
     var confirmRemove by remember { mutableStateOf<JSONObject?>(null) }
     confirmRemove?.let { pending ->
-        RemoveDeviceDialog({ confirmRemove = null }) {
+        RemoveDeviceDialog(gateway, pending.str("device"), { confirmRemove = null }) {
             gateway.deviceAction(pending)
             confirmRemove = null
         }

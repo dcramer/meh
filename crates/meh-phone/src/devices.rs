@@ -226,13 +226,23 @@ fn activity(index: &Index, id: DeviceId, device: &Device) -> String {
     }
 }
 
-pub fn list(index: &Index, own: DeviceId, gateway: Option<DeviceId>, now: u64) -> Vec<Value> {
+pub fn list(
+    index: &Index,
+    own: DeviceId,
+    gateway: Option<DeviceId>,
+    gateway_name: &str,
+    now: u64,
+) -> Vec<Value> {
     let mut all: Vec<_> = index
         .state
         .devices
         .iter()
         .map(|(id, device)| {
-            let value = one(index, *id, device, own, gateway, now);
+            let mut value = one(index, *id, device, own, gateway, now);
+            let removal = devices::Removal::of(index, own, *id, false, gateway_name);
+            let commands = removal.commands.into_iter().map(|(_, command)| command);
+            value["removal"] =
+                json!({"says": removal.says, "commands": commands.collect::<Vec<_>>()});
             let needs_you = value["mark"] == "needs_you";
             (
                 !needs_you,
@@ -395,9 +405,39 @@ mod tests {
     }
 
     fn its(bench: &Bench, id: DeviceId) -> Value {
-        let all = list(&bench.index, bench.phone, None, NOW);
+        let all = list(&bench.index, bench.phone, None, "MacBook", NOW);
         let its = all.into_iter().find(|it| it["id"] == json!(id));
         its.expect("it's listed")
+    }
+
+    #[test]
+    fn a_device_says_what_removing_it_does() {
+        let bench = bench();
+        let removal = |id| its(&bench, id)["removal"].clone();
+        let worker = removal(bench.laptop);
+        assert!(
+            worker["says"]
+                .as_str()
+                .unwrap()
+                .contains("forgets the keys")
+        );
+        assert_eq!(worker["commands"], json!(["meh setup uninstall"]));
+        let app = removal(bench.app);
+        assert!(
+            app["says"]
+                .as_str()
+                .unwrap()
+                .starts_with("It will disconnect")
+        );
+        assert_eq!(app["commands"], json!([]));
+        let own = removal(bench.phone);
+        assert!(
+            own["says"]
+                .as_str()
+                .unwrap()
+                .contains("a link from MacBook")
+        );
+        assert_eq!(own["commands"], json!(["meh setup code"]));
     }
 
     #[test]
@@ -427,7 +467,7 @@ mod tests {
         let mock = Mock::new(Scenario::SignIns, Pacing::Instant);
         let link = mock.link(tokio::runtime::Handle::current());
         let index = link.index().await.unwrap();
-        let all = list(&index, DeviceId::made_at(9), None, NOW);
+        let all = list(&index, DeviceId::made_at(9), None, "MacBook", NOW);
         let studio = all.iter().find(|its| its["name"] == "studio").unwrap();
         assert_eq!(studio["mark"], "needs_you");
         assert_eq!(studio["says"], "Work Claude is signed out");
@@ -586,7 +626,7 @@ mod tests {
             only_lead_out: vec![],
             certificate: meh_link::pairing::Bytes(vec![0; 32]),
         });
-        let all = list(&bench.index, bench.phone, None, NOW);
+        let all = list(&bench.index, bench.phone, None, "MacBook", NOW);
         let names: Vec<_> = all.iter().map(|its| its["name"].clone()).collect();
         assert_eq!(names, ["zeus", "ci", "iPhone", "MacBook"]);
     }

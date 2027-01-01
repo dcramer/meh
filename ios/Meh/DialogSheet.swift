@@ -313,13 +313,27 @@ struct ChooseAction: View {
 }
 
 struct RemoveDeviceDialog: View {
-    var name = "this device"
+    let device: String?
     let remove: () -> Void
+    @Environment(Gateway.self) private var gateway
+    @Environment(\.look) private var look
 
     var body: some View {
+        let its = gateway.devices.first { $0.id == device }
         ConfirmAction(
-            title: "Remove \(name)?", button: "Remove device",
-            says: "It will disconnect immediately. You can add it again later.", removes: true, confirm: remove)
+            title: "Remove \(its?.name ?? "this device")?", button: "Remove device", removes: true, confirm: remove
+        ) {
+            if let removal = its?.removal {
+                DialogText(words: removal.says)
+                if !removal.commands.isEmpty {
+                    Text(removal.commands.joined(separator: "\n"))
+                        .font(.code)
+                        .foregroundStyle(look.text)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
     }
 }
 

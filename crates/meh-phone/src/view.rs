@@ -564,7 +564,7 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
     let agent_choices = profiles::agent_choices(&index.state);
     let todos = todos::view(index, own, in_browser, history, now);
     let gateway = board.link.as_ref().map(|link| link.paired().gateway);
-    let devices = crate::devices::list(index, own, gateway, now);
+    let devices = crate::devices::list(index, own, gateway, &board.gateway_name(), now);
     let conversation_view = last.conversation_view();
     let was_here = last.left().is_some() && board.knows_a_list();
     let last = was_here.then(|| {

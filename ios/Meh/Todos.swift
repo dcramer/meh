@@ -22,7 +22,7 @@ struct TodoRow: View {
     var body: some View {
         its
             .sheet(isPresented: Binding(get: { confirmRemove != nil }, set: { if !$0 { confirmRemove = nil } })) {
-                RemoveDeviceDialog {
+                RemoveDeviceDialog(device: confirmRemove?.device) {
                     if let confirmRemove { gateway.deviceAction(confirmRemove) }
                 }
             }

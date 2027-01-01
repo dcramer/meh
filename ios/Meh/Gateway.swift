@@ -247,6 +247,11 @@ struct DeviceAction: Codable, Hashable, Sendable {
     let danger: Bool?
 }
 
+struct DeviceRemoval: Codable, Equatable, Sendable {
+    let says: String
+    let commands: [String]
+}
+
 struct DeviceInfo: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let name: String
@@ -263,6 +268,7 @@ struct DeviceInfo: Codable, Identifiable, Equatable, Sendable {
     let canChangeScopes: Bool?
     let canRename: Bool?
     let canManage: Bool?
+    let removal: DeviceRemoval?
     let online: Bool
     let suspended: Bool?
     let worker: Bool
