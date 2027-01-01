@@ -139,9 +139,11 @@ impl Remote {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_gets_snake_case_names_and_an_older_one_keeps_using_the_servers_own() {
+    const LONG: &str = "who-is-it-that-answers-when-somebody-asks-once-again";
     let remote = remote().await;
     remote.ready().await;
-    let toy = include_str!("toy.mjs").replace("  who: ", "  \"who-is-it\": ");
+    let who = format!("  \"{LONG}\": () => String(process.pid),\n  \"who-is-it\": ");
+    let toy = include_str!("toy.mjs").replace("  who: ", &who);
     let mut toy = package(&toy);
     let its = json!({"command": "node", "args": ["${PLUGIN_ROOT}/toy.mjs"]});
     let servers = json!({"mcpServers": {"toy-box": its}}).to_string();
@@ -160,18 +162,28 @@ async fn an_agent_gets_snake_case_names_and_an_older_one_keeps_using_the_servers
     };
     let listed = ask("toy_box", "tools/list", json!({})).await.unwrap();
     let listed = listed["tools"].as_array().unwrap();
-    let is_listed = |name: &str| listed.iter().any(|tool| tool["name"] == name);
-    assert!(is_listed("who_is_it") && !is_listed("who-is-it"));
+    let listed: Vec<_> = listed.iter().filter_map(|it| it["name"].as_str()).collect();
+    assert!(listed.contains(&"who_is_it") && !listed.contains(&"who-is-it"));
+    let mut short = listed.iter().filter(|name| name.starts_with("who_is_it_"));
+    let short = *short.next().unwrap();
+    assert!(format!("mcp__toy_box__{short}").len() <= 64, "{short}");
 
-    let mut answers = vec![];
-    for (server, tool) in [("toy_box", "who_is_it"), ("toy-box", "who-is-it")] {
+    let mut answers = BTreeSet::new();
+    let unshortened = LONG.replace('-', "_");
+    for (server, tool, its) in [
+        ("toy_box", "who_is_it", "who-is-it"),
+        ("toy-box", "who-is-it", "who-is-it"),
+        ("toy_box", short, LONG),
+        ("toy_box", &unshortened, LONG),
+        ("toy-box", LONG, LONG),
+    ] {
         let answer = ask(server, "tools/call", json!({"name": tool})).await;
-        answers.push(answer.unwrap()["content"][0]["text"].clone());
+        answers.insert(answer.unwrap()["content"][0]["text"].to_string());
         let found = mcp_proxy.resolve_tool_source(&remote.local_device, thread, server, tool);
         let (source, own) = found.unwrap();
-        assert_eq!((source.extension(), &*own), (Some(TOY), "who-is-it"));
+        assert_eq!((source.extension(), &*own), (Some(TOY), its));
     }
-    assert_eq!(answers[0], answers[1], "one server answers both");
+    assert_eq!(answers.len(), 1, "one server answers all");
 }
 
 #[tokio::test(flavor = "multi_thread")]
