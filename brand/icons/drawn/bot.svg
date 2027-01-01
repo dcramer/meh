@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <rect class="flat" x="4" y="8.4" width="16" height="12" rx="2.8"/>
+  <path d="M12 8.2V4.6" data-ends="1 1"/>
+  <circle class="solid" cx="12" cy="3.8" r="1.5"/>
+  <path d="M9.2 13V15.2" data-ends="1 1"/>
+  <path d="M14.8 13V15.2" data-ends="1 1"/>
+  <path d="M1.8 13V16" data-ends="1 1"/>
+  <path d="M22.2 13V16" data-ends="1 1"/>
+</svg>

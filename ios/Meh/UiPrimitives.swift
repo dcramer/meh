@@ -340,7 +340,7 @@ struct ProjectIconView: View {
                         .fill(tint.bg)
                         .overlay {
                             if let glyph = icon.glyph {
-                                Icon(name: glyph, size: size * 0.58).foregroundStyle(tint.fg)
+                                Icon(name: glyph, size: size * 0.72).foregroundStyle(tint.fg)
                             } else {
                                 Text(label)
                                     .font(.sans(fontSize, .semibold))
@@ -353,7 +353,7 @@ struct ProjectIconView: View {
                 shape
                     .fill(look.raise2)
                     .overlay {
-                        Icon(name: Icons.chat, size: size * 0.58)
+                        Icon(name: Icons.chat, size: size * 0.72)
                             .foregroundStyle(look.quiet)
                     }
             }

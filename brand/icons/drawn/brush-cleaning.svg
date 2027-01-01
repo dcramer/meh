@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <path d="M20.4 3.6L13.4 10.6" data-weight="1.15" data-ends="1 1"/>
+  <path class="flat" d="M9.6 8.6L15.4 14.4L13.6 17.6C12 20.2 9.2 21.4 3 21C2.6 14.8 3.8 12 6.4 10.4Z"/>
+  <path d="M9.6 20.2L11 16.6" data-weight="0.7"/>
+  <path d="M5.8 20.4L8.2 14.4" data-weight="0.7"/>
+</svg>

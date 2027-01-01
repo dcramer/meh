@@ -574,6 +574,11 @@ impl Shell {
                 let menu_lines = menu_lines_from(lines);
                 self.show_menu_of(title, *at, menu_lines, window, cx);
             }
+            CardEvent::PickIcon {
+                opener,
+                current,
+                pick,
+            } => self.open_icon_picker(*opener, *current, pick.clone(), window, cx),
             CardEvent::Confirm {
                 question,
                 button,

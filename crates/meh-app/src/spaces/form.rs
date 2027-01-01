@@ -2,9 +2,10 @@ use crate::{
     app_state::AppState,
     cards::{CardEvent, CardMenuLine, MenuRun},
     groups::line_of_new,
-    icon_tiles,
+    icon_picker, icon_tiles,
+    shell::Shell,
     theme::look,
-    ui::{self, Holes, Spots, Unavailable as _, Weight},
+    ui::{self, Spots, Unavailable as _, Weight},
     ui_inspector,
 };
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -19,9 +20,10 @@ use meh_client::{
 use meh_link::{
     api::{
         SpaceSummary,
-        spaces::{CreateSpace, GLYPHS, SetSpaceIcon, SpaceIconOverride, UpdateSpace, valid_name},
+        spaces::{CreateSpace, SetSpaceIcon, UpdateSpace, valid_name},
     },
     copy::sentence,
+    icons::IconOverride,
     pairing::Bytes,
 };
 use meh_proto::id::{DeviceId, ProjectId, SpaceId};
@@ -29,6 +31,7 @@ use std::rc::Rc;
 
 const EXAMPLE_NAME: &str = "Home";
 const PREVIEW: Pixels = px(40.);
+const ICON: &str = "space-icon";
 const MOST_LETTERS: usize = 2;
 
 pub struct Submitted;
@@ -45,7 +48,6 @@ struct Existing {
 pub struct SpaceForm {
     hub: Entity<AppState>,
     spots: Spots,
-    holes: Holes,
     its: NewSpace,
     existing: Option<Existing>,
     name: Entity<InputState>,
@@ -67,17 +69,10 @@ fn as_letters(typed: &str) -> Option<String> {
     (!letters.is_empty()).then_some(letters)
 }
 
-fn glyph_name(glyph: &str) -> String {
-    let first = glyph.split('-').next().unwrap_or(glyph);
-    let mut letters = first.chars();
-    let start = letters.next().map(|it| it.to_ascii_uppercase());
-    start.into_iter().chain(letters).collect()
-}
-
 impl SpaceForm {
     pub fn to_create(
         its: NewSpace,
-        around: (Entity<AppState>, Spots, Holes),
+        around: (Entity<AppState>, Spots),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -87,7 +82,7 @@ impl SpaceForm {
     pub fn to_change(
         space: SpaceId,
         its: &SpaceSummary,
-        around: (Entity<AppState>, Spots, Holes),
+        around: (Entity<AppState>, Spots),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -106,11 +101,11 @@ impl SpaceForm {
     fn new(
         its: NewSpace,
         existing: Option<Existing>,
-        (hub, spots, holes): (Entity<AppState>, Spots, Holes),
+        (hub, spots): (Entity<AppState>, Spots),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (name, label) = (its.name.clone(), its.icon.base.label.clone());
+        let (name, label) = (its.name.clone(), its.icon.label.clone());
         let name = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(EXAMPLE_NAME)
@@ -140,7 +135,6 @@ impl SpaceForm {
         Self {
             hub,
             spots,
-            holes,
             its,
             existing,
             name,
@@ -285,14 +279,13 @@ impl SpaceForm {
             self.name
                 .update(cx, |field, cx| field.set_value(name, window, cx));
         }
-        let clears_letters = its.icon.base.label.is_none()
-            && its.icon.base.image.is_some()
+        let clears_letters = its.icon.label.is_none()
+            && its.icon.image.is_some()
             && !self.letters.read(cx).value().is_empty();
         if clears_letters
-            || (its.icon.base.label != self.its.icon.base.label
-                && !is_typing(&self.letters, window, cx))
+            || (its.icon.label != self.its.icon.label && !is_typing(&self.letters, window, cx))
         {
-            let label = its.icon.base.label.clone().unwrap_or_default();
+            let label = its.icon.label.clone().unwrap_or_default();
             self.letters
                 .update(cx, |field, cx| field.set_value(label, window, cx));
         }
@@ -346,13 +339,13 @@ impl SpaceForm {
             self.its.icon.glyph = None;
             self.drops_image();
         }
-        self.its.icon.base.label = letters;
+        self.its.icon.label = letters;
         self.trouble = None;
         cx.notify();
     }
 
     fn letters_done(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let label = self.its.icon.base.label.clone().unwrap_or_default();
+        let label = self.its.icon.label.clone().unwrap_or_default();
         self.letters.update(cx, |field, cx| {
             if field.value() != label.as_str() {
                 field.set_value(label, window, cx);
@@ -368,7 +361,7 @@ impl SpaceForm {
 
     fn drops_image(&mut self) {
         self.next_icon_rev();
-        self.its.icon.base.image = None;
+        self.its.icon.image = None;
         if let Some(existing) = &mut self.existing {
             existing.next_image = None;
         }
@@ -376,7 +369,7 @@ impl SpaceForm {
 
     fn picks(
         &mut self,
-        change: impl FnOnce(&mut SpaceIconOverride),
+        change: impl FnOnce(&mut IconOverride),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -514,7 +507,7 @@ impl SpaceForm {
                     && let Some(existing) = &mut form.existing
                 {
                     let now = SpaceSummary {
-                        icon: Some(SpaceIconOverride::from_image((**icon).clone())),
+                        icon: Some(IconOverride::from_image((**icon).clone())),
                         ..existing.seen.clone()
                     };
                     existing.seen_before_saving = existing.seen.clone();
@@ -621,6 +614,26 @@ impl SpaceForm {
         cx.notify();
     }
 
+    fn offers_icons(&self, current: Option<&'static str>, cx: &mut Context<Self>) {
+        let form = cx.weak_entity();
+        let pick = Rc::new(
+            move |_: &mut Shell,
+                  glyph: Option<&'static str>,
+                  window: &mut Window,
+                  cx: &mut Context<Shell>| {
+                let glyph = glyph.map(str::to_owned);
+                let _ = form.update(cx, |form, cx| {
+                    form.picks(|icon| icon.glyph = glyph, window, cx)
+                });
+            },
+        );
+        cx.emit(CardEvent::PickIcon {
+            opener: ICON,
+            current,
+            pick,
+        });
+    }
+
     fn offers(
         &self,
         title: &'static str,
@@ -644,22 +657,14 @@ impl SpaceForm {
             let on = !has_image && shown.tint == tint;
             ui::icon_colour_dot(("space-tint", usize::from(tint)), tint, on, false, cx).on_click(
                 cx.listener(move |form, _, window, cx| {
-                    form.picks(|icon| icon.base.tint = Some(tint), window, cx)
+                    form.picks(|icon| icon.tint = Some(tint), window, cx)
                 }),
             )
         });
         let swatches: Vec<_> = swatches.collect();
-        let glyphs = GLYPHS.into_iter().map(|glyph| {
-            let on = !has_image && shown.glyph == Some(glyph);
-            let id = SharedString::from(format!("space-glyph-{glyph}"));
-            ui::icon_toggle(id, glyph, glyph_name(glyph), on, &self.holes, cx).on_click(
-                cx.listener(move |form, _, window, cx| {
-                    let glyph = (!on).then(|| glyph.to_owned());
-                    form.picks(|icon| icon.glyph = glyph, window, cx)
-                }),
-            )
-        });
-        let glyphs: Vec<_> = glyphs.collect();
+        let current = shown.glyph.filter(|_| !has_image);
+        let icon = icon_picker::opener(ICON, &self.spots, cx)
+            .on_click(cx.listener(move |form, _, _, cx| form.offers_icons(current, cx)));
         let letters = ui::input(&self.letters).aria_label("Icon letters");
         let letters = div()
             .w(px(52.))
@@ -676,7 +681,7 @@ impl SpaceForm {
                 .on_click(cx.listener(|form, _, window, cx| {
                     form.letters
                         .update(cx, |field, cx| field.set_value("", window, cx));
-                    form.picks(|icon| *icon = SpaceIconOverride::default(), window, cx)
+                    form.picks(|icon| *icon = IconOverride::default(), window, cx)
                 }))
         });
         Some(
@@ -703,13 +708,12 @@ impl SpaceForm {
                         )
                         .child(
                             div()
-                                .ml(px(-6.))
                                 .flex()
-                                .flex_wrap()
-                                .gap(px(2.))
-                                .children(glyphs),
-                        )
-                        .child(div().flex().gap(px(4.)).child(image).children(reset)),
+                                .gap(px(4.))
+                                .child(icon)
+                                .child(image)
+                                .children(reset),
+                        ),
                 )
                 .into_any_element(),
         )
@@ -867,12 +871,6 @@ mod tests {
         assert_eq!(as_letters(" h 1").as_deref(), Some("H"));
         assert_eq!(as_letters("42"), None);
     }
-
-    #[test]
-    fn every_glyph_has_a_name_people_can_read() {
-        assert_eq!(glyph_name("flask-conical"), "Flask");
-        assert_eq!(glyph_name("house"), "House");
-    }
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -898,7 +896,7 @@ mod window_tests {
             let (space, its) = cx.update(|cx| named(cx));
             let form = window.update(cx, |_, window, cx| {
                 cx.new(|cx| {
-                    let around = (hub.clone(), Spots::default(), Holes::default());
+                    let around = (hub.clone(), Spots::default());
                     let form = SpaceForm::to_change(space, &its, around, window, cx);
                     form.focus_name(window, cx);
                     form
@@ -975,7 +973,7 @@ mod window_tests {
             let form = window
                 .update(cx, |_, window, cx| {
                     cx.new(|cx| {
-                        let around = (hub.clone(), Spots::default(), Holes::default());
+                        let around = (hub.clone(), Spots::default());
                         SpaceForm::to_change(space, &its, around, window, cx)
                     })
                 })
@@ -1005,7 +1003,7 @@ mod window_tests {
                     form.update(cx, |form, cx| {
                         form.picks(
                             |icon| {
-                                icon.base.tint = Some(4);
+                                icon.tint = Some(4);
                                 icon.glyph = Some("rocket".into());
                             },
                             window,
@@ -1059,7 +1057,6 @@ mod window_tests {
                     .read(cx)
                     .its
                     .icon
-                    .base
                     .image
                     .as_ref()
                     .is_some_and(|img| img.sum == red_sum)
@@ -1135,7 +1132,7 @@ mod window_tests {
             window
                 .update(cx, |_, window, cx| {
                     form.update(cx, |form, cx| {
-                        form.picks(|icon| *icon = SpaceIconOverride::default(), window, cx);
+                        form.picks(|icon| *icon = IconOverride::default(), window, cx);
                     });
                 })
                 .unwrap();
@@ -1154,14 +1151,14 @@ mod window_tests {
                         let mut sent = form.its.clone();
                         sent.name = "Failed rename".to_owned();
                         form.its.name = "Failed rename".to_owned();
-                        form.its.icon.base.tint = Some(2);
+                        form.its.icon.tint = Some(2);
                         form.goes_back(&sent, window, cx);
                         assert_eq!(
                             form.its.name, before_name,
                             "the failed field reverts to server state"
                         );
                         assert_eq!(
-                            form.its.icon.base.tint,
+                            form.its.icon.tint,
                             Some(2),
                             "queued edit made while failed save was in flight must survive goes_back()"
                         );

@@ -15,7 +15,7 @@ pub mod vocabulary;
 use crate::{
     api::{Scope, extensions::DeviceScope},
     habitat::HabitatKind,
-    icons::sum_of,
+    icons::{IconOverride, sum_of},
     keys::PublicKey,
     pairing::{Bytes, DeviceKind, Fingerprint, Introduction},
     release::Channel,
@@ -673,23 +673,6 @@ pub struct Gateway {
     pub certificate: Bytes,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ProjectIconOverride {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub label: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tint: Option<u8>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub image: Option<crate::icons::Icon>,
-}
-
-impl ProjectIconOverride {
-    pub fn is_empty(&self) -> bool {
-        self.label.is_none() && self.tint.is_none() && self.image.is_none()
-    }
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Project {
     pub name: String,
@@ -709,7 +692,7 @@ pub struct Project {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub habitat: Option<HabitatKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub icon: Option<ProjectIconOverride>,
+    pub icon: Option<IconOverride>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

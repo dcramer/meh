@@ -19,15 +19,14 @@ use meh_link::{
         },
         gateway_rpc,
         mismatches::{Mismatch, NumberedMismatch, Was},
-        spaces::{
-            SpaceFiles, SpaceIconChange, SpaceIconOverride, SpaceMemory, SpaceMemorySnapshot,
-        },
+        spaces::{SpaceFiles, SpaceIconChange, SpaceMemory, SpaceMemorySnapshot},
         thread_rpc,
         threads::{SearchThreads, UsePanel},
         usage::{Ended, TurnUsed},
         worker_commands::WorkerCommand,
         worker_rpc,
     },
+    icons::IconOverride,
     pairing::Bytes,
     shared::{AskedFor, Export, ExportTo, McpServer, SkillOrigin, State, Where},
     system_load::SystemLoad,
@@ -465,9 +464,9 @@ fn next(
             link_projects: [project].into(),
             unlink_projects: Default::default(),
             icon: Some(SpaceIconChange::Set {
-                icon: SpaceIconOverride {
+                icon: IconOverride {
                     glyph: Some("rocket".into()),
-                    ..SpaceIconOverride::default()
+                    ..IconOverride::default()
                 },
             }),
         }

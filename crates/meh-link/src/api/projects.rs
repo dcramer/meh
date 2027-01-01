@@ -3,10 +3,10 @@ use super::{
     endpoint::{Means, endpoint},
 };
 use crate::{
-    icons::Icon,
+    icons::{Icon, IconOverride},
     pairing::Bytes,
     shared::{
-        ProjectIconOverride, State,
+        State,
         setting::{CantSet, Setting},
     },
 };
@@ -181,7 +181,7 @@ endpoint!(SetProjectIcon: PUT "/v2/projects/{project}/icon" (project), Admin => 
 pub struct DiscoverProjectIcon {
     pub project: ProjectId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expected: Option<ProjectIconOverride>,
+    pub expected: Option<IconOverride>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

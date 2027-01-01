@@ -20,9 +20,9 @@ use meh_link::{
         },
         settings::Change,
     },
+    icons::IconOverride,
     pairing::Bytes,
     rpc::{RpcError, RpcErrorKind},
-    shared::ProjectIconOverride,
 };
 
 const RED_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4" fill="#dc281e"/></svg>"##;
@@ -212,10 +212,10 @@ async fn discovery_tries_next_worker_on_none_and_does_not_overwrite_newer_choice
         .gateway
         .set(Change::ProjectIcon {
             project,
-            icon: Some(ProjectIconOverride {
+            icon: Some(IconOverride {
                 label: Some("AP".into()),
                 tint: Some(2),
-                image: None,
+                ..IconOverride::default()
             }),
         })
         .unwrap();
@@ -517,10 +517,10 @@ async fn background_discovery_clears_not_found_and_respects_manual_overrides_and
         .gateway
         .set(Change::ProjectIcon {
             project: monogram,
-            icon: Some(ProjectIconOverride {
+            icon: Some(IconOverride {
                 label: Some("MO".into()),
                 tint: Some(1),
-                image: None,
+                ..IconOverride::default()
             }),
         })
         .unwrap();

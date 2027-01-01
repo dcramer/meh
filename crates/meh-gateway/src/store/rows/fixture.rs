@@ -164,14 +164,13 @@ fn settings(db: &Connection, its: &Those) {
     );
     let project = Project {
         name: its.named("api"),
-        icon: Some(meh_link::shared::ProjectIconOverride {
-            label: None,
-            tint: None,
+        icon: Some(meh_link::icons::IconOverride {
             image: Some(meh_link::icons::Icon {
                 sum: "a".into(),
                 fades_on_dark: false,
                 fades_on_light: false,
             }),
+            ..meh_link::icons::IconOverride::default()
         }),
         ..Project::default()
     };

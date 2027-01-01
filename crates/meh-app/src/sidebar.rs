@@ -280,7 +280,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         if !has_more {
-            return line("new", "square-pen", "New thread", "", new, cx)
+            return line("new", "new-thread", "New thread", "", new, cx)
                 .on_click(cx.listener(|shell, _, window, cx| shell.new_thread(window, cx)))
                 .into_any_element();
         }
@@ -312,7 +312,7 @@ impl Shell {
             )
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|shell, _, window, cx| shell.toggle_new_menu(window, cx)));
-        line("new", "square-pen", "New thread", "", new, cx)
+        line("new", "new-thread", "New thread", "", new, cx)
             .relative()
             .when(menu_open && !new, |row| row.bg(look.hover))
             .child(self.spots.record(NEW_MENU.into()))
@@ -333,7 +333,7 @@ impl Shell {
         let can_create_a_space = spaces::can_create(index);
         let automations_on = meh_client::automations::is_enabled(index);
         let mut lines = vec![Line {
-            icon: Some("square-pen"),
+            icon: Some("new-thread"),
             right: crate::keys::that(&crate::NewThread),
             ..Line::new("New thread", |shell, window, cx| {
                 shell.new_thread(window, cx)

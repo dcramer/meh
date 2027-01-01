@@ -7,11 +7,7 @@ use crate::{
     },
 };
 use meh_daemon_common::icon_drawing::Drawn;
-use meh_link::{
-    icons::Icon,
-    pairing::Bytes,
-    shared::{ProjectIconOverride, setting::CantSet},
-};
+use meh_link::{icons::Icon, icons::IconOverride, pairing::Bytes, shared::setting::CantSet};
 use meh_proto::id::{DeviceId, ProjectId};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -94,10 +90,9 @@ pub(super) fn apply_icon(step: &mut Step, project: ProjectId, drawn: Drawn) -> R
             .projects
             .get_mut(&project)
             .ok_or(CantSet::Gone("project"))?;
-        its.icon = Some(ProjectIconOverride {
-            label: None,
-            tint: None,
+        its.icon = Some(IconOverride {
             image: Some(icon.clone()),
+            ..IconOverride::default()
         });
         Ok(())
     })?;

@@ -63,8 +63,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let hub = self.hub.clone();
-        let (spots, holes) = (self.spots.clone(), self.holes.clone());
-        let form = cx.new(|cx| SpaceForm::to_create(new, (hub, spots, holes), window, cx));
+        let spots = self.spots.clone();
+        let form = cx.new(|cx| SpaceForm::to_create(new, (hub, spots), window, cx));
         let [events, changed] = cards::watch(&form, window, cx);
         let submitted = cx.subscribe_in(&form, window, |shell, _, _: &Submitted, window, cx| {
             shell.prompt_enter_guard.arm(std::time::Instant::now());

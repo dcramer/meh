@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <circle cx="12" cy="12" r="6.4"/>
+  <circle class="solid" cx="12" cy="12" r="1.8"/>
+  <path d="M12 2.4V5.4" data-ends="1 1"/>
+  <path d="M12 18.6V21.6" data-ends="1 1"/>
+  <path d="M2.4 12H5.4" data-ends="1 1"/>
+  <path d="M18.6 12H21.6" data-ends="1 1"/>
+</svg>

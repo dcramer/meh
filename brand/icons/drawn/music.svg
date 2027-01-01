@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <circle class="ball" cx="6.6" cy="17.6" r="3.2"/>
+  <circle class="ball" cx="17.4" cy="15.4" r="3.2"/>
+  <path d="M9.8 17.4V6.2L20.6 3.6V15.2" data-ends="1 1"/>
+</svg>

@@ -374,26 +374,13 @@ pub unsafe extern "C" fn meh_phone_credits(asked: *const c_char, hear: Hear, con
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{collections::HashSet, process::Command, sync::LazyLock};
+    use std::path::Path;
 
     pub(super) fn assert_drawing(icon: &str) {
-        static ICONS: LazyLock<HashSet<String>> = LazyLock::new(|| {
-            let output = Command::new("node")
-                .args(["../../scripts/phone-icons.mjs", "list"])
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            String::from_utf8(output.stdout)
-                .unwrap()
-                .lines()
-                .map(str::to_owned)
-                .collect()
-        });
-        assert!(ICONS.contains(icon), "{icon} isn't in the phone's icons");
+        let engraved = format!("../../brand/icons/engraved/{icon}.svg");
+        let logo = format!("../../ios/Meh/Assets.xcassets/Icons/{icon}.imageset");
+        let is_ours = Path::new(&engraved).exists() || Path::new(&logo).exists();
+        assert!(is_ours, "{icon} isn't one of meh's icons");
     }
 
     #[test]

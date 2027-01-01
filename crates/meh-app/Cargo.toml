@@ -29,6 +29,7 @@ gpui-kit = "1"
 image.workspace = true
 rand.workspace = true
 raw-window-handle = "0.6"
+rust-embed = { version = "8", features = ["debug-embed"] }
 serde.workspace = true
 serde_json.workspace = true
 smallvec = "1"
@@ -47,7 +48,6 @@ embed-resource = "3"
 meh-version.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-rust-embed = { version = "8", features = ["debug-embed"] }
 tray-icon = { version = "0.28", default-features = false }
 windows = { version = "0.62", features = ["Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
 

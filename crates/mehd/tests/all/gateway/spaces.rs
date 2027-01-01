@@ -1284,7 +1284,7 @@ async fn meh_spaces_mcp_server_is_only_registered_on_space_threads_and_updates_e
     let gateway_icon = gateway_index.spaces[&s.space]
         .icon
         .as_ref()
-        .and_then(|icon| icon.base.image.as_ref());
+        .and_then(|icon| icon.image.as_ref());
     assert_eq!(gateway_icon.map(|icon| icon.sum.as_str()), Some(sum));
 
     let same_brief = soon(tools.ask_server(

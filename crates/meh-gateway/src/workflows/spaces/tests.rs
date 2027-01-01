@@ -32,17 +32,17 @@ use meh_link::{
         spaces::{
             CreateSpace, DeleteSpace, DeleteSpaceFile, GetSpaceBrief, GetSpaceFiles,
             GetSpaceMemory, PutSpaceBrief, PutSpaceFile, PutSpaceMemory, SendToSpace, SentToSpace,
-            SetSpaceIcon, SpaceChange, SpaceIconOverride, SpaceInputs, SpaceMemory,
-            SpaceMemorySnapshot, UpdateSpace,
+            SetSpaceIcon, SpaceChange, SpaceInputs, SpaceMemory, SpaceMemorySnapshot, UpdateSpace,
         },
         threads::{ArchiveThread, PinThread, RenameThread, SearchThreads, SuggestTitle},
         worker_commands::{DeleteSpaceFolder, WorkerCommand},
         worker_rpc,
     },
+    icons::IconOverride,
     pairing::Bytes,
     rpc::{RpcError, RpcErrorKind},
     search::Results,
-    shared::{Profile, Project, ProjectIconOverride, Where},
+    shared::{Profile, Project, Where},
 };
 use meh_proto::{
     content::Block,
@@ -416,9 +416,9 @@ async fn a_space_is_only_made_as_it_can_be() {
         ..office.asked()
     };
     let glyph = |glyph: &str| {
-        Some(SpaceIconOverride {
+        Some(IconOverride {
             glyph: Some(glyph.into()),
-            ..SpaceIconOverride::default()
+            ..IconOverride::default()
         })
     };
     let refused = [
@@ -527,9 +527,9 @@ async fn a_folder_goes_if_nobody_heard_that_it_was_made() {
 #[tokio::test]
 async fn only_what_the_agent_reads_makes_its_instructions_newer() {
     let office = Office::with_a_space().await;
-    let icon = SpaceIconOverride {
+    let icon = IconOverride {
         glyph: Some("rocket".into()),
-        ..SpaceIconOverride::default()
+        ..IconOverride::default()
     };
     let icon = Some(icon);
     let its = office.updates(SpaceChange::Icon { icon }).await.unwrap();
@@ -1202,17 +1202,14 @@ async fn an_icon_you_gave_a_space_is_there_until_you_take_it_away() {
         gateway.with(|core| super::spaces::icon_png(&core.view(), &icon.sum).is_some())
     };
     assert!(png(&office.gateway) && png(&office.bench.opened_again()));
-    let kept = SpaceIconOverride {
-        base: ProjectIconOverride {
-            image: Some(icon.clone()),
-            label: Some("La".into()),
-            ..ProjectIconOverride::default()
-        },
-        glyph: None,
+    let kept = IconOverride {
+        image: Some(icon.clone()),
+        label: Some("La".into()),
+        ..IconOverride::default()
     };
     let icon_change = |icon| SpaceChange::Icon { icon };
     let its = office.updates(icon_change(Some(kept))).await.unwrap();
-    assert_eq!(its.icon.unwrap().base.image, Some(icon.clone()));
+    assert_eq!(its.icon.unwrap().image, Some(icon.clone()));
     assert!(png(&office.gateway));
     let its = office.updates(icon_change(None)).await.unwrap();
     assert_eq!(its.icon, None);
@@ -1256,7 +1253,7 @@ async fn space_icon_changes_broadcast_news_and_serve_latest_png() {
     .unwrap();
     let seen = next_space_news(&mut news);
     assert_eq!(
-        seen.icon.as_ref().and_then(|it| it.base.image.as_ref()),
+        seen.icon.as_ref().and_then(|it| it.image.as_ref()),
         Some(&first)
     );
     assert!(png(&first.sum).is_some());
@@ -1274,18 +1271,16 @@ async fn space_icon_changes_broadcast_news_and_serve_latest_png() {
     assert_ne!(first.sum, second.sum);
     let seen = next_space_news(&mut news);
     assert_eq!(
-        seen.icon.as_ref().and_then(|it| it.base.image.as_ref()),
+        seen.icon.as_ref().and_then(|it| it.image.as_ref()),
         Some(&second)
     );
     assert!(png(&second.sum).is_some());
     assert!(png(&first.sum).is_none());
 
-    let tinted = SpaceIconOverride {
-        base: ProjectIconOverride {
-            tint: Some(3),
-            ..ProjectIconOverride::default()
-        },
+    let tinted = IconOverride {
+        tint: Some(3),
         glyph: Some("rocket".into()),
+        ..IconOverride::default()
     };
     office
         .updates(SpaceChange::Icon {
@@ -1297,13 +1292,10 @@ async fn space_icon_changes_broadcast_news_and_serve_latest_png() {
     assert_eq!(seen.icon.as_ref(), Some(&tinted));
     assert!(png(&second.sum).is_none());
 
-    let monogram = SpaceIconOverride {
-        base: ProjectIconOverride {
-            label: Some("HL".into()),
-            tint: Some(4),
-            image: None,
-        },
-        glyph: None,
+    let monogram = IconOverride {
+        label: Some("HL".into()),
+        tint: Some(4),
+        ..IconOverride::default()
     };
     office
         .updates(SpaceChange::Icon {
@@ -1571,12 +1563,10 @@ async fn an_agent_in_a_space_updates_only_its_own_space_with_same_group_projects
                 link_projects: [web].into(),
                 unlink_projects: [office.api].into(),
                 icon: Some(SpaceIconChange::Set {
-                    icon: SpaceIconOverride {
-                        base: ProjectIconOverride {
-                            tint: Some(2),
-                            label: Some("ql".into()),
-                            image: None,
-                        },
+                    icon: IconOverride {
+                        tint: Some(2),
+                        label: Some("ql".into()),
+                        image: None,
                         glyph: Some("rocket".into()),
                     },
                 }),
@@ -1593,12 +1583,10 @@ async fn an_agent_in_a_space_updates_only_its_own_space_with_same_group_projects
     assert!(updated.summary.inputs_rev > 1);
     assert_eq!(
         updated.summary.icon,
-        Some(SpaceIconOverride {
-            base: ProjectIconOverride {
-                tint: Some(2),
-                label: Some("QL".into()),
-                image: None,
-            },
+        Some(IconOverride {
+            tint: Some(2),
+            label: Some("QL".into()),
+            image: None,
             glyph: Some("rocket".into()),
         })
     );
@@ -1627,7 +1615,7 @@ async fn an_agent_in_a_space_updates_only_its_own_space_with_same_group_projects
         .summary
         .icon
         .as_ref()
-        .and_then(|icon| icon.base.image.as_ref())
+        .and_then(|icon| icon.image.as_ref())
         .map(|image| image.sum.clone())
         .expect("uploaded icon image metadata");
     assert_eq!(uploaded.summary.inputs_rev, rev_before);

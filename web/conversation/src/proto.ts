@@ -402,7 +402,9 @@ export type Printed = {
 
 export type ProfileName = { agent: string, name: string, has_key: boolean };
 
-export type ProjectIcon = { "kind": "monogram", label: string, tint: number, image?: ProjectIconImage } | { "kind": "chat" };
+export type ProjectIcon =
+  | { "kind": "monogram", label: string, tint: number, image?: ProjectIconImage, glyph?: string }
+  | { "kind": "chat" };
 
 export type ProjectIconImage = { sum: string, fades_on_dark: boolean, fades_on_light: boolean };
 

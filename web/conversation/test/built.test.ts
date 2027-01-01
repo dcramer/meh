@@ -41,9 +41,10 @@ test("what goes before a page of an extension is up to date", async () => {
 });
 
 test("what goes before a page of an extension stays small", async () => {
-  const withoutFonts = (await readFile(VIEW, "utf8")).replaceAll(/@font-face\{[^}]*\}/g, "");
-  const size = Buffer.byteLength(withoutFonts);
-  assert.ok(size <= MAX_VIEW_CODE_BYTES, `crates/meh-pages/view.html without fonts is ${size} bytes (max ${MAX_VIEW_CODE_BYTES})`);
+  const view = (await readFile(VIEW, "utf8")).replaceAll(/@font-face\{[^}]*\}/g, "");
+  const code = Object.values(ICONS).reduce((text, drawing) => text.replace(drawing, ""), view);
+  const size = Buffer.byteLength(code);
+  assert.ok(size <= MAX_VIEW_CODE_BYTES, `crates/meh-pages/view.html without fonts and icons is ${size} bytes (max ${MAX_VIEW_CODE_BYTES})`);
 });
 
 test("IconName in meh.d.ts matches the bundled extension icons", async () => {

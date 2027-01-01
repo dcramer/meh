@@ -1,6 +1,6 @@
 use crate::{
     groups::Grouped,
-    icon_tiles,
+    icon_picker, icon_tiles,
     settings::{
         ProjectIconBusy,
         connectors::{ADD_CONNECTOR, row_layout::name_and_host},
@@ -9,7 +9,7 @@ use crate::{
     shell::{At, Shell},
     theme::{button_ground, look},
     ui::{
-        self, Weight, mono,
+        self, Unavailable, Weight, mono,
         rows::{Head, Row, failed, group, needs_you, panel, section, section_of},
     },
 };
@@ -31,14 +31,17 @@ use meh_link::{
         projects::{DiscoverProjectIcon, SetProjectIcon},
         settings::{Change, SetupPart},
     },
+    icons::IconOverride,
     pairing::Bytes,
-    shared::{ProjectIconOverride, Setup, ToolOwner},
+    shared::{Setup, ToolOwner},
 };
 use meh_proto::id::ProjectId;
+use std::rc::Rc;
 
 pub const ITS_SKILLS: &str = "a project's skills";
 pub const ITS_CONNECTORS: &str = "a project's connectors";
 const IN_A_THREAD: &str = "in-a-thread";
+const ICON: &str = "icon-drawn";
 const LEAST_NAME: f32 = 118.;
 const MOST_NAME: f32 = 220.;
 const UNDER: Pixels = px(32.);
@@ -88,7 +91,7 @@ impl Shell {
     fn project_icon_of(
         &self,
         id: ProjectId,
-        current_override: &Option<ProjectIconOverride>,
+        current_override: &Option<IconOverride>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -99,9 +102,14 @@ impl Shell {
             .get(&id)
             .cloned()
             .unwrap_or_else(|| ProjectIcon::fallback(""));
-        let (label, tint, has_image) = match &current_icon {
-            ProjectIcon::Monogram { label, tint, image } => (label.clone(), *tint, image.is_some()),
-            ProjectIcon::Chat => ("?".to_owned(), 0, false),
+        let (label, tint, has_image, glyph) = match &current_icon {
+            ProjectIcon::Monogram {
+                label,
+                tint,
+                image,
+                glyph,
+            } => (label.clone(), *tint, image.is_some(), *glyph),
+            ProjectIcon::Chat => ("?".to_owned(), 0, false, None),
         };
         let preview =
             icon_tiles::project_tile(&current_icon, px(26.), px(6.), px(13.), px(11.), hub, cx);
@@ -173,6 +181,7 @@ impl Shell {
                     let trimmed = typed.trim();
                     let mut next = current.clone().unwrap_or_default();
                     next.image = None;
+                    next.glyph = None;
                     let had_custom_label = current
                         .as_ref()
                         .and_then(|it| it.label.as_deref())
@@ -190,6 +199,29 @@ impl Shell {
                 window,
                 cx,
             );
+        }));
+        let current_for_icon = current_override.clone();
+        let current_glyph = glyph.filter(|_| !has_image);
+        let icon =
+            icon_picker::opener(ICON, &self.spots, cx).unavailable(is_busy, Weight::Plain, cx);
+        let icon = icon.on_click(cx.listener(move |shell, _, window, cx| {
+            let current = current_for_icon.clone();
+            let pick = Rc::new(
+                move |shell: &mut Self,
+                      glyph: Option<&'static str>,
+                      _: &mut Window,
+                      cx: &mut Context<Self>| {
+                    shell.fields.project_icons.remove(&id);
+                    let next = IconOverride {
+                        glyph: glyph.map(str::to_owned),
+                        image: None,
+                        ..current.clone().unwrap_or_default()
+                    };
+                    let icon = (!next.is_empty()).then_some(next);
+                    shell.change(Change::ProjectIcon { project: id, icon }, cx);
+                },
+            );
+            shell.open_icon_picker(ICON, current_glyph, pick, window, cx);
         }));
         let image_width = steady_button_width(&["Image…", "Replace…"], &["Saving…"], window);
         let find_width = steady_button_width(&["Find in repo"], &["Looking…"], window);
@@ -275,6 +307,7 @@ impl Shell {
                     .children(swatches),
             )
             .child(letters)
+            .child(icon)
             .child(separator)
             .child(image_btn)
             .child(find_btn)
@@ -411,7 +444,7 @@ impl Shell {
     fn discover_project_icon(
         &mut self,
         project: ProjectId,
-        expected: Option<ProjectIconOverride>,
+        expected: Option<IconOverride>,
         cx: &mut Context<Self>,
     ) {
         if self

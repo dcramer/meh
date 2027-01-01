@@ -19,6 +19,7 @@ val lucide by tasks.registering(Exec::class) {
     val script = repo.resolve("scripts/phone-icons.mjs")
     inputs.files(script, repo.resolve("Cargo.lock"))
     inputs.dir(drawings)
+    inputs.dir(repo.resolve("brand/icons/engraved"))
     outputs.dir(icons)
     commandLine("node", script, "android", icons.get().asFile.parentFile)
 }

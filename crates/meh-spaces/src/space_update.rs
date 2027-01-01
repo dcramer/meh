@@ -1,11 +1,9 @@
 use crate::{SpaceHost, SpaceIconPatch, SpaceUpdatePatch};
-use meh_link::{
-    api::{
-        spaces::{GLYPHS, MAX_BRIEF_BYTES, SpaceIconOverride, valid_name},
-        worker_rpc::ProjectBeside,
-    },
-    shared::ProjectIconOverride,
+use meh_link::api::{
+    spaces::{MAX_BRIEF_BYTES, valid_name},
+    worker_rpc::ProjectBeside,
 };
+use meh_link::icons::{GLYPHS, IconOverride};
 use meh_proto::id::ProjectId;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -127,7 +125,7 @@ struct UpdateReply {
     group: Option<String>,
     linked_projects: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    icon: Option<SpaceIconOverride>,
+    icon: Option<IconOverride>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     brief_updated: bool,
     inputs_rev: u64,
@@ -174,12 +172,10 @@ fn parse_icon(icon: Option<Option<IconInput>>) -> Result<Option<SpaceIconPatch>,
                 .to_owned(),
         );
     }
-    let raw = SpaceIconOverride {
-        base: ProjectIconOverride {
-            label,
-            tint,
-            image: None,
-        },
+    let raw = IconOverride {
+        label,
+        tint,
+        image: None,
         glyph,
     };
     let normalized = raw.normalized().map_err(|error| error.to_string())?;

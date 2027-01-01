@@ -37,7 +37,7 @@ use meh_link::{
         skills::CheckSkills,
         spaces::{
             CreateSpace, DeleteSpace, DeleteSpaceWithArtifacts, GetSpaceBrief, GetSpaceMemory,
-            PutSpaceBrief, PutSpaceMemory, SetSpaceIcon, SpaceIconOverride, UpdateSpace,
+            PutSpaceBrief, PutSpaceMemory, SetSpaceIcon, UpdateSpace,
         },
         threads::{
             DeleteThreads, DeleteThreadsWithArtifacts, ExpireThreads, LeftAlone, ListArchived,
@@ -50,6 +50,7 @@ use meh_link::{
     },
     client::ClientError,
     copy::sentence,
+    icons::IconOverride,
     shared::ToolOwner,
 };
 use meh_proto::id::{DeviceId, SpaceId, ThreadId};
@@ -250,7 +251,7 @@ acts! {
         replaces it.space,
         updates space it.space => |icon| {
             let mut summary = index.spaces.get(&it.space)?.clone();
-            summary.icon = Some(SpaceIconOverride::from_image(icon.clone()));
+            summary.icon = Some(IconOverride::from_image(icon.clone()));
             Some(summary)
         };
     SetUpExtension: |it, index| "set up that extension";

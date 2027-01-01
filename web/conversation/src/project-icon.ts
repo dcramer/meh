@@ -27,7 +27,7 @@ function loadIconImage(tile: HTMLElement, image: ProjectIconImage) {
 export function projectIconKey(icon: ProjectIcon): string {
   if (icon.kind === "chat") return "c";
   const image = icon.image ? `:${icon.image.sum}:${icon.image.fades_on_dark ? 1 : 0}:${icon.image.fades_on_light ? 1 : 0}` : "";
-  return `m:${icon.label}:${icon.tint}${image}`;
+  return `m:${icon.label}:${icon.tint}:${icon.glyph ?? ""}${image}`;
 }
 
 export function projectTile(icon: ProjectIcon): HTMLElement {
@@ -37,10 +37,10 @@ export function projectTile(icon: ProjectIcon): HTMLElement {
     return tile;
   }
   const classes = ["project-tile"];
-  if (icon.label.length > 1) classes.push("is-pair");
+  if (!icon.glyph && icon.label.length > 1) classes.push("is-pair");
   if (icon.image?.fades_on_dark) classes.push("fades-dark");
   if (icon.image?.fades_on_light) classes.push("fades-light");
-  const tile = el("span", { class: classes.join(" ") }, el("span", { class: "project-tile-label" }, icon.label));
+  const tile = el("span", { class: classes.join(" ") }, el("span", { class: "project-tile-label" }, icon.glyph ? badgeIcon(icon.glyph) : icon.label));
   const tint = ((icon.tint % 6) + 6) % 6;
   tile.style.setProperty("--tile-bg", `var(--project-${tint}-bg)`);
   tile.style.setProperty("--tile-fg", `var(--project-${tint}-fg)`);

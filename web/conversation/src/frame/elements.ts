@@ -7,9 +7,9 @@ const SHEET = new CSSStyleSheet();
 SHEET.replaceSync(
   ":host{display:inline-flex;align-items:center;justify-content:center;width:1em;height:1em;vertical-align:-.125em;flex:none}" +
     ":host([hidden]){display:none!important}" +
-    "svg{display:block;width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}" +
+    "svg{display:block;width:100%;height:100%;fill:currentColor}" +
     ".dot{display:block;width:75%;height:75%;border-radius:50%;background:currentColor}" +
-    ".ring{stroke-width:3.2}" +
+    ".ring{fill:none;stroke:currentColor;stroke-width:3.2}" +
     ".working{animation:flash 2.4s ease-in-out infinite alternate}" +
     ".later{stroke-dasharray:.1 .0667;stroke-dashoffset:.05;stroke-linecap:butt}" +
     "@keyframes flash{to{opacity:.3}}" +

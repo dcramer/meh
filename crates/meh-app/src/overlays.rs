@@ -750,6 +750,7 @@ pub enum Overlay {
     Skill(SkillDialog),
     Notifications(notifications::Popover),
     Overview(crate::panel::overview::OverviewPopover),
+    Icons(crate::icon_picker::IconPicker),
 }
 
 impl Overlay {
@@ -910,7 +911,13 @@ impl Shell {
                 self.choose(first);
             }
             Some(Overlay::Dialog(dialog)) => dialog.confirmation.trouble = None,
-            Some(Overlay::Skill(_) | Overlay::Notifications(_) | Overlay::Overview(_)) | None => {}
+            Some(
+                Overlay::Skill(_)
+                | Overlay::Notifications(_)
+                | Overlay::Overview(_)
+                | Overlay::Icons(_),
+            )
+            | None => {}
         }
         cx.notify();
     }
@@ -1067,6 +1074,9 @@ impl Shell {
     }
 
     pub fn go_in(&mut self, cx: &mut Context<Self>) {
+        if self.step_icon(0, 1, cx) {
+            return;
+        }
         let Some(list) = self.list_by_arrows(cx) else {
             return cx.propagate();
         };
@@ -1089,6 +1099,9 @@ impl Shell {
     }
 
     pub fn go_out(&mut self, cx: &mut Context<Self>) {
+        if self.step_icon(0, -1, cx) {
+            return;
+        }
         if self.list_by_arrows(cx).is_none() {
             return cx.propagate();
         }
@@ -1474,6 +1487,9 @@ impl Shell {
             self.list_focus.focus(window, cx);
             return self.step_notification(by, cx);
         }
+        if self.step_icon(by, 0, cx) {
+            return;
+        }
         let lines = self.lines(cx);
         let Some(Overlay::List(list)) = &mut self.over else {
             return;
@@ -1559,7 +1575,15 @@ impl Shell {
             Some(Overlay::Notifications(_)) if self.list_focus.is_focused(window) => {
                 self.take_notification(window, cx);
             }
-            Some(Overlay::Skill(_) | Overlay::Notifications(_) | Overlay::Overview(_)) => {
+            Some(Overlay::Icons(_)) if self.list_focus.is_focused(window) => {
+                self.take_icon(window, cx);
+            }
+            Some(
+                Overlay::Skill(_)
+                | Overlay::Notifications(_)
+                | Overlay::Overview(_)
+                | Overlay::Icons(_),
+            ) => {
                 cx.propagate();
             }
             None => {}
@@ -1674,6 +1698,7 @@ impl Shell {
             Overlay::Dialog(dialog) => self.render_dialog(dialog, window, cx),
             Overlay::Skill(dialog) => self.render_skill_dialog(dialog, window, cx),
             Overlay::Notifications(popover) => self.render_unread(popover, window, cx),
+            Overlay::Icons(picker) => self.render_icon_picker(picker, cx),
             Overlay::Overview(_) => return None,
         };
         Some(deferred(element).with_priority(10).into_any_element())

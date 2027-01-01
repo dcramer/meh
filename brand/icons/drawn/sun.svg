@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <circle class="ball" cx="12" cy="12" r="4.6"/>
+  <path d="M12 2V4.4" data-ends="1 1"/>
+  <path d="M12 19.6V22" data-ends="1 1"/>
+  <path d="M2 12H4.4" data-ends="1 1"/>
+  <path d="M19.6 12H22" data-ends="1 1"/>
+  <path d="M4.9 4.9L6.6 6.6" data-ends="1 1"/>
+  <path d="M17.4 17.4L19.1 19.1" data-ends="1 1"/>
+  <path d="M4.9 19.1L6.6 17.4" data-ends="1 1"/>
+  <path d="M17.4 6.6L19.1 4.9" data-ends="1 1"/>
+</svg>

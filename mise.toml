@@ -100,7 +100,7 @@ run = "cargo clippy --locked --workspace --all-targets"
 description = "Write what the page and the apps around it share, from Rust"
 run = [
   "MEH_WRITE_TYPES=1 cargo nextest run --locked --workspace -E 'package(meh-client) & test(page_types)'",
-  "node scripts/extension-icons.mjs",
+  "node scripts/draw-icons.mjs",
   "scripts/pages.sh --shown",
   "MEH_WRITE_TYPES=1 cargo nextest run --locked --workspace -E 'package(mehd) & (test(/(cli|tool)_docs_metadata/) | test(steps_that_shipped_stay_as_they_were) | test(the_list_has_each_request_with_its_scope)) | package(meh-extensions) & (test(schemas) | test(sample_pages))'",
 ]

@@ -7,13 +7,12 @@ use meh_link::{
     api::{
         SpaceSummary,
         spaces::{
-            DEFAULT_SPACE_READ_BYTES, GLYPHS, MAX_BRIEF_BYTES, MAX_SPACE_READ_BYTES, SpaceContext,
-            SpaceEntry, SpaceFileText, SpaceIconOverride, SpaceLinkedProject, slice_utf8,
+            DEFAULT_SPACE_READ_BYTES, MAX_BRIEF_BYTES, MAX_SPACE_READ_BYTES, SpaceContext,
+            SpaceEntry, SpaceFileText, SpaceLinkedProject, slice_utf8,
         },
         worker_rpc::ProjectBeside,
     },
-    icons::Icon,
-    shared::ProjectIconOverride,
+    icons::{GLYPHS, Icon, IconOverride},
 };
 use meh_proto::id::{DeviceId, ProjectId, SpaceId, ThreadId};
 use serde_json::{Map, Value, json};
@@ -252,7 +251,7 @@ impl SpaceHost for FakeHost {
             match &patch.icon {
                 Some(SpaceIconPatch::Set(icon)) => state.summary.icon = Some(icon.clone()),
                 Some(SpaceIconPatch::ImagePath(_)) => {
-                    state.summary.icon = Some(SpaceIconOverride::from_image(Icon {
+                    state.summary.icon = Some(IconOverride::from_image(Icon {
                         sum: "uploaded-sum".into(),
                         fades_on_dark: false,
                         fades_on_light: false,
@@ -775,12 +774,10 @@ async fn space_update_dispatches_valid_updates_and_returns_summary() {
         assert_eq!(patches[0].unlink_projects, [host.projects[0].id].into());
         assert_eq!(
             patches[0].icon,
-            Some(SpaceIconPatch::Set(SpaceIconOverride {
-                base: ProjectIconOverride {
-                    label: Some("QL".into()),
-                    tint: Some(3),
-                    image: None,
-                },
+            Some(SpaceIconPatch::Set(IconOverride {
+                label: Some("QL".into()),
+                tint: Some(3),
+                image: None,
                 glyph: Some("rocket".into()),
             }))
         );

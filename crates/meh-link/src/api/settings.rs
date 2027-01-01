@@ -4,9 +4,10 @@ use super::{
 };
 use crate::{
     habitat::HabitatKind,
+    icons::IconOverride,
     placement,
     shared::{
-        ProjectIconOverride, ProjectScope, SignInUse, State, Telemetry, ToolOwner,
+        ProjectScope, SignInUse, State, Telemetry, ToolOwner,
         limits::{Expiry, LimitChange},
         project_scope::group_named,
         setting::{CantSet, Setting, has_room, named, put_in, there},
@@ -229,7 +230,7 @@ pub enum Change {
     },
     ProjectIcon {
         project: ProjectId,
-        icon: Option<ProjectIconOverride>,
+        icon: Option<IconOverride>,
     },
     DeviceHabitat {
         device: DeviceId,
@@ -277,43 +278,6 @@ fn known_one(habitat: HabitatKind) -> Result<HabitatKind, CantSet> {
         HabitatKind::Unknown => Err(CantSet::because("this gateway has to update first")),
         habitat => Ok(habitat),
     }
-}
-
-pub(super) fn normalize_icon_override(
-    raw: &ProjectIconOverride,
-) -> Result<Option<ProjectIconOverride>, CantSet> {
-    if raw.image.is_some() {
-        return Err(CantSet::because("upload project icons directly"));
-    }
-    let label = match &raw.label {
-        Some(text) => {
-            let trimmed = text.trim();
-            if trimmed.is_empty() {
-                None
-            } else {
-                if !trimmed.chars().all(char::is_alphabetic) {
-                    return Err(CantSet::because("icon letters can only contain letters"));
-                }
-                let upper: String = trimmed.chars().flat_map(char::to_uppercase).collect();
-                if upper.chars().count() > 2 {
-                    return Err(CantSet::because("icon letters can be at most 2 characters"));
-                }
-                Some(upper)
-            }
-        }
-        None => None,
-    };
-    if let Some(tint) = raw.tint
-        && tint >= 6
-    {
-        return Err(CantSet::because("icon colour must be between 0 and 5"));
-    }
-    let next = ProjectIconOverride {
-        label,
-        tint: raw.tint,
-        image: None,
-    };
-    Ok((!next.is_empty()).then_some(next))
 }
 
 fn not_for_chats(state: &State, project: ProjectId) -> Result<(), CantSet> {
@@ -560,7 +524,7 @@ impl Setting for Change {
                 not_for_chats(state, *project)?;
                 let normalized = icon
                     .as_ref()
-                    .map(normalize_icon_override)
+                    .map(IconOverride::normalized)
                     .transpose()?
                     .flatten();
                 there(&mut state.projects, project, "project")?.icon = normalized;

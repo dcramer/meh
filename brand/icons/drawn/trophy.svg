@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <path class="ball" d="M7 3.4H17V9.6A5 5 0 0 1 7 9.6Z"/>
+  <path d="M6.8 5.2H3.6V6.8A3.6 3.6 0 0 0 7.2 10.4" data-ends="1 1"/>
+  <path d="M17.2 5.2H20.4V6.8A3.6 3.6 0 0 1 16.8 10.4" data-ends="1 1"/>
+  <path d="M12 14.8V20.4" data-ends="1 1"/>
+  <path d="M7.6 20.6H16.4"/>
+</svg>

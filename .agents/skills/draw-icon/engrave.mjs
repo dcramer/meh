@@ -150,16 +150,17 @@ function read(svg) {
     const kind = get("class") ?? "line";
     if (!KINDS.includes(kind)) throw new Error(`class="${kind}" isn't one of ${KINDS.join(", ")}`);
     const isRound = tag === "circle" || tag === "ellipse";
-    if (kind === "solid" || kind === "mark") {
-      const fill = tag === "path" ? /(?:fill|clip)-rule=["']evenodd/.test(svg) : false;
-      const d = isRound ? drawn(roundOf(get)) : pathOf(tag, get);
-      shapes.push({ kind, parts: [], filled: `<path ${fill ? 'fill-rule="evenodd" ' : ""}d="${d}"/>` });
-    } else shapes.push({ kind, parts: isRound ? [{ points: roundOf(get), closed: true }] : parts(pathOf(tag, get)) });
+    const own = (name, otherwise) => (get(`data-${name}`)?.split(" ") ?? otherwise).map(Number);
+    const hand = { weight: own("weight", [1])[0], ends: own("ends", []), shadeAfter: own("shade-after", [0, 0]) };
+    if (kind === "mark") {
+      const rule = /(?:fill|clip)-rule=["']evenodd/.test(svg) ? 'fill-rule="evenodd" ' : "";
+      shapes.push({ kind, hand, parts: [], filled: `<path ${rule}d="${isRound ? drawn(roundOf(get)) : pathOf(tag, get)}"/>` });
+    } else shapes.push({ kind, hand, parts: isRound ? [{ points: roundOf(get), closed: true }] : parts(pathOf(tag, get)) });
   }
   if (!shapes.length) throw new Error("there's no shape in it");
   return shapes;
 }
-function simplify(points, near = 0.012) {
+function simplify(points, near = 0.03) {
   const keep = new Set([0, points.length - 1]);
   const todo = [[0, points.length - 1]];
   while (todo.length) {
@@ -179,22 +180,38 @@ function simplify(points, near = 0.012) {
   }
   return points.filter((_, i) => keep.has(i));
 }
-const drawn = (points) => `M${simplify(points).map((p) => p.map(round).join(" ")).join("L")}Z`;
+const twiceArea = (points) =>
+  points.reduce((sum, [x, y], i) => {
+    const [u, v] = points[(i + 1) % points.length];
+    return sum + x * v - u * y;
+  }, 0);
+const filled = (points) => drawn(twiceArea(points) < 0 ? points.toReversed() : points);
+const hole = (points) => drawn(twiceArea(points) > 0 ? points.toReversed() : points);
+const disc = ([x, y], r) => `M${round(x - r)} ${round(y)}a${round(r)} ${round(r)} 0 1 1 ${round(2 * r)} 0a${round(r)} ${round(r)} 0 1 1 ${round(-2 * r)} 0Z`;
+const list = (numbers) => numbers.map((n) => String(n).replace(/^(-?)0\./, "$1.")).join(" ").replaceAll(" -", "-");
+function drawn(points) {
+  const [start, ...rest] = simplify(points).map((p) => p.map((n) => Math.round(n * 100)));
+  let at = start;
+  const steps = rest.flatMap((p) => {
+    const step = [(p[0] - at[0]) / 100, (p[1] - at[1]) / 100];
+    at = p;
+    return step;
+  });
+  return `M${list(start.map((n) => n / 100))}l${list(steps)}Z`;
+}
 
 const extent = (points) => [0, 1].map((i) => [Math.min(...points.map((p) => p[i])), Math.max(...points.map((p) => p[i]))]);
 const isShaded = (points) => extent(points).every(([from, to]) => to - from > SMALLEST_SHADED);
 
-function outline({ points, closed }, cut) {
+function outline({ points, closed }, cut, { weight, ends }) {
   const n = points.length;
-  const twiceArea = points.reduce((sum, [x, y], i) => {
-    const [u, v] = points[(i + 1) % n];
-    return sum + x * v - u * y;
-  }, 0);
-  const outward = !closed || twiceArea > 0 ? 1 : -1;
+  const outward = !closed || twiceArea(points) > 0 ? 1 : -1;
+  const [start, end] = ends.length ? ends : [cut.end, cut.end];
+  const isEven = Math.min(start, end) === 1;
   const along = [0];
   for (let i = 1; i < n; i++) along.push(along[i - 1] + distance(points[i - 1], points[i]));
   const taper = Math.min(cut.taper, along.at(-1) / 2.2);
-  const toEnd = (d) => cut.end + (1 - cut.end) * Math.sin((Math.min(1, d / taper) * Math.PI) / 2);
+  const towards = (tip, d) => tip + (1 - tip) * Math.sin((Math.min(1, d / taper) * Math.PI) / 2);
   const [outer, inner] = [[], []];
   points.forEach((p, i) => {
     const a = points[closed ? (i + n - 1) % n : Math.max(0, i - 1)];
@@ -207,17 +224,18 @@ function outline({ points, closed }, cut) {
       width = cut.lightest + (cut.heaviest - cut.lightest) * smooth(-0.45, 0.9, -(nx * LIGHT_FROM_UPPER_LEFT[0] + ny * LIGHT_FROM_UPPER_LEFT[1]));
       if (!isShaded(points)) width *= 0.88;
     } else {
-      width = cut.line * Math.min(toEnd(along[i]), toEnd(along.at(-1) - along[i]));
-      width *= 0.76 + 0.5 * Math.abs(tx * LIGHT_FROM_UPPER_LEFT[1] - ty * LIGHT_FROM_UPPER_LEFT[0]);
+      width = cut.line * Math.min(towards(start, along[i]), towards(end, along.at(-1) - along[i]));
+      if (!isEven) width *= 0.76 + 0.5 * Math.abs(tx * LIGHT_FROM_UPPER_LEFT[1] - ty * LIGHT_FROM_UPPER_LEFT[0]);
     }
+    width *= weight;
     outer.push([p[0] + (nx * width) / 2, p[1] + (ny * width) / 2]);
     inner.push([p[0] - (nx * width) / 2, p[1] - (ny * width) / 2]);
   });
-  if (closed) return `<path fill-rule="evenodd" d="${drawn(outer)}${drawn(inner)}"/>`;
-  const cap = (i) => `<circle cx="${round(points.at(i)[0])}" cy="${round(points.at(i)[1])}" r="${round(distance(outer.at(i), inner.at(i)) / 2)}"/>`;
-  return `<path d="${drawn([...outer, ...inner.toReversed()])}"/>${cap(0)}${cap(-1)}`;
+  if (closed) return filled(outer) + hole(inner);
+  const cap = (i) => disc(points.at(i), distance(outer.at(i), inner.at(i)) / 2);
+  return filled([...outer, ...inner.toReversed()]) + cap(0) + cap(-1);
 }
-function shading(points, kind, cut, others) {
+function shading(points, kind, cut, others, [fromX, fromY]) {
   const [[x0, x1], [y0, y1]] = extent(points);
   const dark = (x, y) => {
     if (kind === "flat") return smooth(0.5, 1.12, ((x - x0) / (x1 - x0)) * 0.72 + ((y - y0) / (y1 - y0)) * 0.42);
@@ -226,7 +244,7 @@ function shading(points, kind, cut, others) {
     return 1 - smooth(-0.12, 0.72, u * -0.5 + v * -0.52 + towards * 0.69);
   };
   const isCovered = (x, y) => others.some((p) => distance(p, [x, y]) < cut.line / 2 + 0.75);
-  const [top, bottom] = [y0 + 1.2, y1 - 1.75];
+  const [top, bottom] = [Math.max(y0, fromY) + 1.2, y1 - 1.75];
   const rows = Math.max(1, Math.round((bottom - top) / cut.pitch));
   let d = "";
   for (let row = 0; row <= rows; row++) {
@@ -239,10 +257,10 @@ function shading(points, kind, cut, others) {
     for (let i = 0; i + 1 < crossings.length; i += 2) {
       let [above, below] = [[], []];
       const flush = () => {
-        if (above.length > 2) d += drawn([...above, ...below.reverse()]);
+        if (above.length > 2) d += filled([...above, ...below.reverse()]);
         [above, below] = [[], []];
       };
-      for (let x = crossings[i] + 0.7; x <= crossings[i + 1]; x += 0.3) {
+      for (let x = Math.max(crossings[i] + 0.7, fromX && fromX + 0.6); x <= crossings[i + 1]; x += 0.3) {
         const half = dark(x, y) * cut.pitch * cut.weight;
         if (half < 0.05 || isCovered(x, y)) flush();
         else {
@@ -253,9 +271,9 @@ function shading(points, kind, cut, others) {
       flush();
     }
   }
-  return d && `<path d="${d}"/>`;
+  return d;
 }
-function lit(filled, isLarge) {
+function lit(marks, isLarge) {
   const [pitch, most, until] = isLarge ? [1.5, 0.62, 0.42] : [2.9, 0.86, 0.02];
   let lines = "";
   for (let y = 1.2; y < 23; y += pitch) {
@@ -268,22 +286,21 @@ function lit(filled, isLarge) {
     }
     if (above.length > 1) lines += drawn([...above, ...below.reverse()]);
   }
-  return `<clipPath id="light"><path clip-rule="evenodd" d="M0 0H24V24H0Z${lines}"/></clipPath><g clip-path="url(#light)">${filled}</g>`;
+  return `<clipPath id="light"><path clip-rule="evenodd" d="M0 0H24V24H0Z${lines}"/></clipPath><g clip-path="url(#light)">${marks}</g>`;
 }
 
 export function engrave(svg, isLarge = false) {
   const cut = isLarge ? LARGE : SMALL;
   const shapes = read(svg);
-  const marks = shapes.filter((s) => s.kind === "mark");
-  const body = shapes.map(({ kind, parts, filled }, i) => {
-    if (kind === "mark") return filled === marks[0].filled ? lit(marks.map((m) => m.filled).join(""), isLarge) : "";
-    if (kind === "solid") return filled;
+  const marks = shapes.filter((s) => s.kind === "mark").map((s) => s.filled);
+  const d = shapes.map(({ kind, hand, parts }, i) => {
+    if (kind === "solid") return parts.map((part) => filled(part.points)).join("");
     const over = shapes.slice(i + 1).flatMap((s) => s.parts.flatMap((p) => p.points));
-    return parts
-      .map((part) => (kind !== "line" && part.closed && isShaded(part.points) ? shading(part.points, kind, cut, over) : "") + outline(part, cut))
-      .join("");
+    const isShape = (part) => kind !== "line" && part.closed && isShaded(part.points);
+    return parts.map((part) => (isShape(part) ? shading(part.points, kind, cut, over, hand.shadeAfter) : "") + outline(part, cut, hand)).join("");
   });
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor">${body.join("")}</svg>\n`;
+  const body = (marks.length ? lit(marks.join(""), isLarge) : "") + (d.join("") && `<path d="${d.join("")}"/>`);
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor">${body}</svg>\n`;
 }
 
 if (import.meta.main) {

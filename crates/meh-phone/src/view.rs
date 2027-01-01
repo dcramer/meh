@@ -132,11 +132,17 @@ fn place(index: Option<&Index>, of: sidebar::Place, can_operate: bool) -> Option
 
 pub(crate) fn project_icon_json(icon: &ProjectIcon) -> Value {
     match icon {
-        ProjectIcon::Monogram { label, tint, image } => {
+        ProjectIcon::Monogram {
+            label,
+            tint,
+            image,
+            glyph,
+        } => {
             let mut obj = json!({
                 "kind": "monogram",
                 "label": label,
                 "tint": tint,
+                "glyph": glyph,
             });
             if let Some(image) = image {
                 obj["image_sum"] = json!(image.sum);
@@ -1071,7 +1077,7 @@ mod tests {
             .chain(systems)
             .chain(devices)
             .chain(pull_requests)
-            .chain(meh_link::api::spaces::GLYPHS)
+            .chain(meh_link::icons::GLYPHS.iter().copied())
             .chain(meh_link::api::permissions::ICONS)
             .chain([SpacePanel::Brief, SpacePanel::Memory, SpacePanel::Files].map(SpacePanel::icon))
             .chain(agents.iter().map(String::as_str))

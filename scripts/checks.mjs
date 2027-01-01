@@ -24,7 +24,8 @@ const ALSO_READ_BY = [
   { files: /^brand\/greetings\//, crates: [APP] },
   { files: /^web\/conversation\//, crates: [APP, PAGES], browser: true },
   { files: /^web\/conversation\/(src\/proto\.ts|src\/frame\/limits\.ts|src\/frame\/tokens\.css|src\/frame\/pr-status\.ts|src\/pr-status\.ts|src\/live-status\.ts|src\/column\.css|src\/corners\.css|src\/buttons\.css|dev\/looks\.ts|test\/from-rust\.ts)$/, crates: ['meh-client'] },
-  { files: /^scripts\/(pages\.sh|packages\.sh|packages-to-install\.mjs|extension-icons\.mjs)$/, crates: [PAGES] },
+  { files: /^scripts\/(pages\.sh|packages\.sh|packages-to-install\.mjs)$/, crates: [PAGES] },
+  { files: /^brand\/icons\/engraved\//, crates: [APP, 'meh-phone'] },
   { files: /^crates\/meh-extensions\/(meh\.d\.ts|thread_activity\.d\.ts|plugin\.schema\.json|starter\/|examples\/)/, crates: ['mehd'] },
   { files: /^crates\/meh-extensions\/parts\.json$/, crates: [APP, 'meh-client-mock', 'meh-phone'] },
   { files: /^crates\/meh-extensions\/pages\.json$/, crates: ['meh-client-mock', 'meh-phone'], browser: true },
@@ -216,9 +217,9 @@ const together = async (jobs) => {
 
 const FULL_FORMAT = /(^|\/)Cargo\.toml$|^rust-toolchain\.toml$|^\.?rustfmt\.toml$/;
 const FULL_RULES = /^sgconfig\.yml$|^rules\//;
-const CONVERSATION_CHECK = /^(web\/conversation\/|crates\/meh-pages\/(view|shown)\.html$|crates\/meh-extensions\/meh\.d\.ts$|crates\/meh-proto\/(src|tests)\/cards\.json$|scripts\/(pages|packages)\.sh$|scripts\/packages-to-install\.mjs$|scripts\/extension-icons\.mjs$)/;
+const CONVERSATION_CHECK = /^(web\/conversation\/|crates\/meh-pages\/(view|shown)\.html$|crates\/meh-extensions\/meh\.d\.ts$|crates\/meh-proto\/(src|tests)\/cards\.json$|scripts\/(pages|packages)\.sh$|scripts\/packages-to-install\.mjs$)/;
 const EXTENSION_TYPES_CHECK = /^(crates\/meh-extensions\/(tsconfig.*\.json|meh\.d\.ts|thread_activity\.d\.ts|types\.test\.ts|starter\/|examples\/|api\/)|extensions\/.*\.ts$|web\/conversation\/package(-lock)?\.json$)/;
-const EXTENSION_ICONS_CHECK = /^(scripts\/extension-icons\.mjs$|web\/conversation\/src\/frame\/icons\.ts$|Cargo\.lock$)/;
+const ICONS_CHECK = /^(scripts\/draw-icons\.mjs$|\.agents\/skills\/draw-icon\/engrave\.mjs$|brand\/icons\/|web\/conversation\/src\/(frame\/)?icons\.ts$)/;
 const SITE_CHECK = /^(web\/site\/|DESIGN\.md$|brand\/|ios\/(Meh\/Sizes\.swift|project\.yml)$|crates\/meh-app\/src\/(theme|motion)\.rs$|crates\/meh-client\/src\/empty_states\.rs$|web\/conversation\/dev\/looks\.ts$|scripts\/package\.sh$)/;
 const PUBLIC_ARTIFACTS_CHECK = /^meh-public-artifacts\//;
 const LICENSES_CHECK = /(^|\/)(Cargo\.(toml|lock)|package(-lock)?\.json|Package\.resolved|build\.gradle(\.kts)?|libs\.versions\.toml|.*\.lockfile)$|^ios\/project\.yml$|^crates\/meh-client\/assets\/licenses\.json$|^scripts\/licenses\//;
@@ -254,7 +255,7 @@ export function scriptTestsFor(changes) {
   if (changes.some((file) => /^(crates\/meh-extensions\/|extensions\/)/.test(file))) tests.push('scripts/interface.test.mjs');
   if (changes.some((file) => /^crates\/meh-extensions\//.test(file))) tests.push('scripts/asserts.test.mjs');
   if (changes.some((file) => /^(ios\/|android\/|crates\/meh-phone\/)/.test(file))) tests.push('scripts/phone-asks.test.mjs');
-  if (changes.some((file) => /^(ios\/|android\/)/.test(file))) tests.push('scripts/phone-icons.test.mjs');
+  if (changes.some((file) => /^(ios\/|android\/|brand\/icons\/)/.test(file))) tests.push('scripts/phone-icons.test.mjs');
   if (changes.some((file) => /^ios\/project\.yml$/.test(file))) tests.push('scripts/mac-release.test.mjs');
   return tests;
 }
@@ -274,7 +275,7 @@ export function quickCheckSpecs(changes, hasFile = isRegularFile) {
       ['extension types', ['web/conversation/node_modules/.bin/tsc', '-p', 'crates/meh-extensions']],
       ['extension sandbox types', ['web/conversation/node_modules/.bin/tsc', '-p', 'crates/meh-extensions/tsconfig.main.json']],
     ] : []),
-    ...(any(EXTENSION_ICONS_CHECK) ? [['extension icons', ['node', 'scripts/extension-icons.mjs', '--check']]] : []),
+    ...(any(ICONS_CHECK) ? [['icons', ['node', 'scripts/draw-icons.mjs', '--check']]] : []),
     ...(any(CONVERSATION_CHECK) ? [['conversation', ['npm', '--prefix', 'web/conversation', 'test']]] : []),
     ...(checkSite ? [['site', ['npm', '--prefix', 'web/site', 'test']]] : []),
     ...(any(PUBLIC_ARTIFACTS_CHECK) ? [['public artifacts', ['sh', '-ec', 'scripts/packages.sh meh-public-artifacts; npm --prefix meh-public-artifacts run check; npm --prefix meh-public-artifacts test']]] : []),

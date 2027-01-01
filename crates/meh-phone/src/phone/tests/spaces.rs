@@ -3,10 +3,10 @@ use meh_client::{files::LARGEST_WORDS, link::stub_gateway::Says};
 use meh_link::{
     api::{
         ErrorCode, Index,
-        spaces::{SpaceEntry, SpaceFiles, SpaceIconOverride},
+        spaces::{SpaceEntry, SpaceFiles},
     },
     client::ClientError,
-    shared::ProjectIconOverride,
+    icons::IconOverride,
 };
 
 const BRIEF: &str = "space/brief";
@@ -328,13 +328,10 @@ fn a_space_icon_is_an_image_a_known_glyph_or_a_monogram_in_one_of_six_tints() {
             fades_on_dark: true,
             fades_on_light: false,
         });
-        let base = ProjectIconOverride {
-            image,
-            ..ProjectIconOverride::default()
-        };
-        let icon = SpaceIconOverride {
+        let icon = IconOverride {
             glyph: glyph.map(str::to_owned),
-            base,
+            image,
+            ..IconOverride::default()
         };
         let mut index = its.index.clone();
         let mut all = index.spaces.values_mut();
@@ -342,7 +339,7 @@ fn a_space_icon_is_an_image_a_known_glyph_or_a_monogram_in_one_of_six_tints() {
         its.told(index);
         its.row("Home")["project_icon"].clone()
     };
-    for glyph in meh_link::api::spaces::GLYPHS {
+    for glyph in meh_link::icons::GLYPHS.iter().copied() {
         let icon = is(Some(glyph), None);
         assert_eq!(icon["glyph"], glyph);
         assert!(icon["tint"].as_u64().expect("a tint") < 6);

@@ -71,7 +71,7 @@ struct SideButtons: View {
             }
             if hasNewThread {
                 group {
-                    button("square-pen", "New thread") { act(.go(.newThread)) }
+                    button("new-thread", "New thread") { act(.go(.newThread)) }
                         .contentShape(.contextMenuPreview, Self.shape)
                         .contextMenu {
                             if gateway.canCreateSpace {
@@ -79,7 +79,7 @@ struct SideButtons: View {
                                     act(.go(.newThread))
                                 } label: {
                                     Text("New thread")
-                                    Drawings.shared.inMenu("square-pen")
+                                    Drawings.shared.inMenu("new-thread")
                                 }
                                 .named("New thread")
                                 Button {

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <rect x="5.4" y="5.4" width="13.2" height="13.2" rx="2.2"/>
+  <rect x="9.2" y="9.2" width="5.6" height="5.6" rx="1"/>
+  <path d="M9 2.6V5" data-ends="1 1"/>
+  <path d="M9 19V21.4" data-ends="1 1"/>
+  <path d="M2.6 9H5" data-ends="1 1"/>
+  <path d="M19 9H21.4" data-ends="1 1"/>
+  <path d="M15 2.6V5" data-ends="1 1"/>
+  <path d="M15 19V21.4" data-ends="1 1"/>
+  <path d="M2.6 15H5" data-ends="1 1"/>
+  <path d="M19 15H21.4" data-ends="1 1"/>
+</svg>

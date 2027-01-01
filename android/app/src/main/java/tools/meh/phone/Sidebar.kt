@@ -504,10 +504,10 @@ fun Sidebar(
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon("square-pen", Size.iconAlone, look.ink)
+                            Icon("new-thread", Size.iconAlone, look.ink)
                         }
                         Menu(newMenu && gateway.canCreateSpace, { newMenu = false }, 200.dp) {
-                            MenuChoice("New thread", icon = { Icon("square-pen", 16.dp) }) {
+                            MenuChoice("New thread", icon = { Icon("new-thread", 16.dp) }) {
                                 newMenu = false
                                 go(Place.New)
                             }

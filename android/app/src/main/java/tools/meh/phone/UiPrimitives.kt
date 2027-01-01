@@ -250,7 +250,7 @@ fun ProjectIconView(icon: JSONObject?, size: Dp = Size.projectTile, onInverted: 
                     contentAlignment = Alignment.Center
                 ) {
                     val glyph = icon.str("glyph")
-                    if (glyph.isNotEmpty()) Icon(glyph, size * 0.58f, fg) else Text(
+                    if (glyph.isNotEmpty()) Icon(glyph, size * 0.72f, fg) else Text(
                         label,
                         color = fg,
                         style = Type.sans(fontSize, FontWeight.SemiBold),
@@ -263,7 +263,7 @@ fun ProjectIconView(icon: JSONObject?, size: Dp = Size.projectTile, onInverted: 
                 Modifier.fillMaxSize().background(look.raise2, shape),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.chat, size * 0.58f, look.quiet)
+                Icon(Icons.chat, size * 0.72f, look.quiet)
             }
         }
     }

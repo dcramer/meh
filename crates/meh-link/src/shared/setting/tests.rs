@@ -9,11 +9,12 @@ use crate::{
         settings::{Change, ChangeSettings, Grouped, Named, SetupPart},
     },
     habitat::HabitatKind,
+    icons::IconOverride,
     keys::DeviceKey,
     pairing::DeviceKind,
     shared::{
         Destination, Device, LegacyScope, MAX_PROMPT_PROJECTS, McpServer, Profile, Project,
-        ProjectIconOverride, ProjectScope, PromptSource, Setup, SignedIn, Telemetry,
+        ProjectScope, PromptSource, Setup, SignedIn, Telemetry,
         limits::{LimitChange, TemporaryLimit},
     },
     trust_alert::TrustAlert,
@@ -369,10 +370,20 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
         (
             Change::ProjectIcon {
                 project,
-                icon: Some(ProjectIconOverride {
+                icon: Some(IconOverride {
                     label: Some("si".into()),
                     tint: Some(2),
-                    image: None,
+                    ..IconOverride::default()
+                }),
+            },
+            "changed the icon of site",
+        ),
+        (
+            Change::ProjectIcon {
+                project,
+                icon: Some(IconOverride {
+                    glyph: Some("rocket".into()),
+                    ..IconOverride::default()
                 }),
             },
             "changed the icon of site",
@@ -407,34 +418,33 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
     assert_eq!((its.name.as_str(), &its.group), ("big one", &None));
     assert!(all.state.no_updates && all.state.diagnostics.is_on());
     for bad in [
-        ProjectIconOverride {
+        IconOverride {
             label: Some("!!".into()),
-            tint: None,
-            image: None,
+            ..IconOverride::default()
         },
-        ProjectIconOverride {
+        IconOverride {
             label: Some("12".into()),
-            tint: None,
-            image: None,
+            ..IconOverride::default()
         },
-        ProjectIconOverride {
+        IconOverride {
             label: Some("ABC".into()),
-            tint: None,
-            image: None,
+            ..IconOverride::default()
         },
-        ProjectIconOverride {
-            label: None,
+        IconOverride {
             tint: Some(6),
-            image: None,
+            ..IconOverride::default()
         },
-        ProjectIconOverride {
-            label: None,
-            tint: None,
+        IconOverride {
             image: Some(crate::icons::Icon {
                 sum: "abc".into(),
                 fades_on_dark: false,
                 fades_on_light: false,
             }),
+            ..IconOverride::default()
+        },
+        IconOverride {
+            glyph: Some("skull".into()),
+            ..IconOverride::default()
         },
     ] {
         let change = Change::ProjectIcon {

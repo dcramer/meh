@@ -9,7 +9,7 @@ use meh_client::{
 pub const IN_A_ROW: Pixels = px(28.);
 pub const ON_ITS_OWN: Pixels = px(32.);
 const INSIDE_A_TILE: f32 = 0.72;
-const GLYPH_IN_A_TILE: f32 = 0.6;
+const GLYPH_IN_A_TILE: f32 = 0.72;
 
 pub fn tile_radius(size: Pixels) -> Pixels {
     px((f32::from(size) * 0.25).clamp(3., 8.))
@@ -78,11 +78,19 @@ pub fn project_tile(
 ) -> Div {
     let look = look(cx);
     match icon {
-        ProjectIcon::Monogram { label, tint, image } => {
+        ProjectIcon::Monogram {
+            label,
+            tint,
+            image,
+            glyph,
+        } => {
             if let Some(picture) = image.as_ref().and_then(|it| hub.icon_by_sum(&it.sum)) {
                 return drawn_with_radius(&picture, size, radius, cx);
             }
             let (bg, fg) = look.project_tint(*tint);
+            if let Some(glyph) = glyph {
+                return glyph_tile(glyph, (bg, fg), size, radius);
+            }
             let font_size = if label.chars().count() == 1 {
                 single_font
             } else {
@@ -92,7 +100,7 @@ pub fn project_tile(
         }
         ProjectIcon::Chat => space(size).rounded(radius).bg(look.raise_2).child(
             ui::icon(meh_client::icons::CHAT)
-                .size(size * 0.6)
+                .size(size * GLYPH_IN_A_TILE)
                 .text_color(look.quiet),
         ),
     }
@@ -113,10 +121,7 @@ pub fn space_tile_without_image(icon: &SpaceIcon, size: Pixels, cx: &App) -> Div
     let radius = tile_radius(size);
     let base = space(size).rounded(radius).bg(ground).text_color(ink);
     match icon.mark_without_image() {
-        Mark::Glyph(name) => {
-            let glyph = ui::icon(name).size(size * GLYPH_IN_A_TILE);
-            base.child(glyph.text_color(ink))
-        }
+        Mark::Glyph(name) => glyph_tile(name, (ground, ink), size, radius),
         Mark::Image(_) => base,
         Mark::Monogram(label) => {
             let px_size = f32::from(size);
@@ -128,6 +133,11 @@ pub fn space_tile_without_image(icon: &SpaceIcon, size: Pixels, cx: &App) -> Div
             monogram_tile(label.to_owned(), (ground, ink), size, radius, font_size)
         }
     }
+}
+
+fn glyph_tile(name: &str, (bg, fg): (Rgba, Rgba), size: Pixels, radius: Pixels) -> Div {
+    let glyph = ui::icon(name).size(size * GLYPH_IN_A_TILE).text_color(fg);
+    space(size).rounded(radius).bg(bg).child(glyph)
 }
 
 fn monogram_tile(
@@ -171,9 +181,9 @@ fn corner(size: Pixels) -> Pixels {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::logos;
     use meh_client::tabs::SpacePanel;
-    use meh_link::api::spaces::GLYPHS;
+    use meh_link::icons::GLYPHS;
     use std::prelude::v1::test;
 
     #[test]
@@ -184,8 +194,8 @@ mod tests {
             SpacePanel::Files,
             SpacePanel::Settings,
         ];
-        let icons = GLYPHS.into_iter().chain(panels.map(SpacePanel::icon));
-        let missing: Vec<_> = icons.filter(|name| !ui::has_icon(name)).collect();
+        let icons = GLYPHS.iter().copied().chain(panels.map(SpacePanel::icon));
+        let missing: Vec<_> = icons.filter(|name| !logos::is_ours(name)).collect();
         assert!(missing.is_empty(), "{missing:?}");
     }
 }

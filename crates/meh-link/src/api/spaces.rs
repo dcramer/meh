@@ -3,10 +3,10 @@ use super::{
     endpoint::{Means, endpoint},
 };
 use crate::{
-    icons::Icon,
+    icons::{Icon, IconOverride},
     pairing::Bytes,
     shared::{
-        ProjectIconOverride, SpaceRef, State,
+        SpaceRef, State,
         project_scope::group_named,
         setting::{CantSet, named},
     },
@@ -19,20 +19,6 @@ use meh_proto::{
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const GLYPHS: [&str; 12] = [
-    "house",
-    "flask-conical",
-    "smartphone",
-    "rocket",
-    "shield",
-    "compass",
-    "pen",
-    "globe",
-    "layers",
-    "cpu",
-    "book",
-    "sparkles",
-];
 pub const SPACE_IS_RUNNING: &str =
     "the memory can't be changed while the space is working. Try again once it's done";
 pub const MAX_BRIEF_BYTES: usize = 64 * 1024;
@@ -48,45 +34,6 @@ const MAX_FILE_BODY: usize = MAX_FILE_BYTES / 3 * 4 + 16 * 1024;
 const MAX_DELETE_BODY: usize = 1024 * 1024;
 const MAX_MESSAGE_BODY: usize = 64 * 1024 * 1024;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct SpaceIconOverride {
-    #[serde(flatten)]
-    pub base: ProjectIconOverride,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub glyph: Option<String>,
-}
-
-impl SpaceIconOverride {
-    pub fn from_image(image: Icon) -> Self {
-        Self {
-            base: ProjectIconOverride {
-                image: Some(image),
-                ..ProjectIconOverride::default()
-            },
-            glyph: None,
-        }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.base.is_empty() && self.glyph.is_none()
-    }
-
-    pub fn normalized(&self) -> Result<Option<Self>, CantSet> {
-        if let Some(glyph) = &self.glyph
-            && !GLYPHS.contains(&glyph.as_str())
-        {
-            return Err(CantSet::because("that icon isn't one of meh's"));
-        }
-        let base = super::settings::normalize_icon_override(&self.base)?;
-        let icon = Self {
-            base: base.unwrap_or_default(),
-            glyph: self.glyph.clone(),
-        };
-        Ok((!icon.is_empty()).then_some(icon))
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpaceSummary {
     pub thread_id: ThreadId,
@@ -95,7 +42,7 @@ pub struct SpaceSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub icon: Option<SpaceIconOverride>,
+    pub icon: Option<IconOverride>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub linked_projects: BTreeSet<ProjectId>,
     #[serde(default)]
@@ -172,7 +119,7 @@ pub struct CreateSpace {
     #[serde(default)]
     pub linked_projects: BTreeSet<ProjectId>,
     #[serde(default)]
-    pub icon: Option<SpaceIconOverride>,
+    pub icon: Option<IconOverride>,
     #[serde(default)]
     pub brief: Option<String>,
 }
@@ -189,7 +136,7 @@ pub enum SpaceChange {
         name: String,
     },
     Icon {
-        icon: Option<SpaceIconOverride>,
+        icon: Option<IconOverride>,
     },
     LinkedProjects {
         linked_projects: BTreeSet<ProjectId>,
@@ -202,7 +149,7 @@ pub enum SpaceChange {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "change", rename_all = "snake_case")]
 pub enum SpaceIconChange {
-    Set { icon: SpaceIconOverride },
+    Set { icon: IconOverride },
     Upload { bytes: Bytes },
     Reset,
 }

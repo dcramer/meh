@@ -654,7 +654,7 @@ struct Sidebar: View {
                 Button {
                     go(.newThread)
                 } label: {
-                    Icon(name: "square-pen", size: Size.iconAlone)
+                    Icon(name: "new-thread", size: Size.iconAlone)
                         .foregroundStyle(look.ink)
                         .frame(width: barHeight, height: barHeight)
                         .background(look.main, in: Circle())
@@ -668,7 +668,7 @@ struct Sidebar: View {
                             go(.newThread)
                         } label: {
                             Text("New thread")
-                            Drawings.shared.inMenu("square-pen")
+                            Drawings.shared.inMenu("new-thread")
                         }
                         .named("New thread")
                         Button {

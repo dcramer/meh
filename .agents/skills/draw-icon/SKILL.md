@@ -19,7 +19,8 @@ node .agents/skills/draw-icon/engrave.mjs plain.svg big.svg --large   # 32 px an
 - **Someone else's logo,** such as a device's system, an agent or a service: leave it as its maker made it, in one colour. Many
   brand rules forbid changes, and people have to recognise it.
 
-First look for the idea in the set. Extensions name an icon in `plugin.json` and never need a drawing of their own for a panel, a
+First look for the idea in `brand/icons/drawn`. To add one to the set, put its plain shapes there and run
+`node scripts/draw-icons.mjs`, which engraves it for every app. Extensions name an icon in `plugin.json` and never need a drawing of their own for a panel, a
 page or a button. Only `icon.svg` is theirs.
 
 ## Draw the plain shapes
@@ -45,8 +46,9 @@ A 24 by 24 SVG with `path`, `circle`, `ellipse`, `rect`, `line`, `polyline` and 
 - **Draw one thing people know,** from the front, and not a scene. Six shapes are plenty.
 - **Keep 2 units free around it,** and as much between two lines. Closer lines run together at 18 px.
 - **Shade one shape, two at most.** Shapes drawn later stay clear of the shading, so put the detail last.
-- **Never draw the shading or a line's thickness yourself.** If all icons should change, change the numbers at the top of
-  `engrave.mjs`.
+- **Don't draw the shading or a line's thickness yourself.** If all icons should change, change the numbers at the top of
+  `engrave.mjs`. If one icon needs it, a shape can say `data-weight="1.2"` for a heavier line, `data-ends="start end"` for how thick each end
+  is, and `data-shade-after="x y"` for where its shading begins.
 
 ## Look at it
 

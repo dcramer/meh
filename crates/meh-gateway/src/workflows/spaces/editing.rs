@@ -9,32 +9,32 @@ use meh_link::{
     api::{
         Scope, SpaceSummary,
         spaces::{
-            MAX_BRIEF_BYTES, SetSpaceIcon, SpaceChange, SpaceIconChange, SpaceIconOverride,
-            SpaceInputs, UpdateSpace, UpdatedSpace, valid_group, valid_links, valid_name,
+            MAX_BRIEF_BYTES, SetSpaceIcon, SpaceChange, SpaceIconChange, SpaceInputs, UpdateSpace,
+            UpdatedSpace, valid_group, valid_links, valid_name,
         },
         worker_rpc,
     },
-    icons::Icon,
+    icons::{Icon, IconOverride},
     rpc::RpcError,
     shared::State as Settings,
 };
 use meh_proto::id::DeviceId;
 
 fn new_icon(
-    before: Option<&SpaceIconOverride>,
-    asked: Option<SpaceIconOverride>,
-) -> Result<Option<SpaceIconOverride>> {
+    before: Option<&IconOverride>,
+    asked: Option<IconOverride>,
+) -> Result<Option<IconOverride>> {
     let Some(mut icon) = asked else {
         return Ok(None);
     };
-    let kept = before.and_then(|before| before.base.image.as_ref());
-    let image = icon.base.image.take_if(|image| Some(&*image) == kept);
+    let kept = before.and_then(|before| before.image.as_ref());
+    let image = icon.image.take_if(|image| Some(&*image) == kept);
     let icon = icon.normalized()?;
     let Some(image) = image else {
         return Ok(icon);
     };
     let mut icon = icon.unwrap_or_default();
-    icon.base.image = Some(image);
+    icon.image = Some(image);
     Ok(Some(icon))
 }
 
@@ -65,9 +65,7 @@ fn apply(settings: &Settings, its: &mut SpaceSummary, change: SpaceChange) -> Re
 }
 
 fn has_image(its: &SpaceSummary) -> bool {
-    its.icon
-        .as_ref()
-        .is_some_and(|icon| icon.base.image.is_some())
+    its.icon.as_ref().is_some_and(|icon| icon.image.is_some())
 }
 
 pub(super) async fn update_space(
@@ -173,7 +171,7 @@ pub async fn update_space_for_agent(
                 }
             }
             let uploaded = if let Some(drawn) = drawn_icon {
-                next.icon = Some(SpaceIconOverride::from_image(drawn.icon.clone()));
+                next.icon = Some(IconOverride::from_image(drawn.icon.clone()));
                 spaces::set_icon(step, space, Some(drawn))?;
                 step.log(format!("changed the icon of the space {}", next.name));
                 true
@@ -259,7 +257,7 @@ pub(super) async fn set_space_icon(
         let before = spaces::find_editable(&core.view(), space)?;
         core.act(&caller, Keep::ForSure, |step| {
             let next = SpaceSummary {
-                icon: Some(SpaceIconOverride::from_image(icon.clone())),
+                icon: Some(IconOverride::from_image(icon.clone())),
                 ..before.clone()
             };
             spaces::set_icon(step, space, Some(drawn))?;

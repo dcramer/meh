@@ -237,7 +237,7 @@ impl Overlay {
         match self {
             Self::Dialog(dialog) => Some(dialog.confirmation),
             Self::Skill(dialog) => Some(dialog.confirmation),
-            Self::List(_) | Self::Notifications(_) | Self::Overview(_) => None,
+            Self::List(_) | Self::Notifications(_) | Self::Overview(_) | Self::Icons(_) => None,
         }
     }
 }
@@ -422,7 +422,10 @@ impl Shell {
         let is_all_there = match over {
             Overlay::Dialog(dialog) => dialog.question.is_some(),
             Overlay::Skill(dialog) => dialog.has_been_read(),
-            Overlay::List(_) | Overlay::Notifications(_) | Overlay::Overview(_) => false,
+            Overlay::List(_)
+            | Overlay::Notifications(_)
+            | Overlay::Overview(_)
+            | Overlay::Icons(_) => false,
         };
         let Some(its) = over.confirmation_mut() else {
             return;

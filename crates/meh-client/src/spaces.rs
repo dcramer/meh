@@ -12,10 +12,11 @@ use meh_link::{
         family,
         spaces::{
             CreateSpace, GetSpaceMemory, MAX_BRIEF_BYTES, MAX_MEMORY_BYTES, SpaceChange,
-            SpaceEntry, SpaceIconOverride, SpaceMemory, can_link, valid_name,
+            SpaceEntry, SpaceMemory, can_link, valid_name,
         },
         threads::MOST_LEVELS_BELOW,
     },
+    icons::IconOverride,
     placement, text_sanitize,
 };
 use meh_proto::{
@@ -319,7 +320,7 @@ pub struct NewSpace {
     pub device: Option<DeviceId>,
     pub group: Option<String>,
     pub linked_projects: BTreeSet<ProjectId>,
-    pub icon: SpaceIconOverride,
+    pub icon: IconOverride,
     pub brief: String,
 }
 
@@ -337,7 +338,7 @@ impl NewSpace {
             device: None,
             group: None,
             linked_projects: BTreeSet::new(),
-            icon: SpaceIconOverride::default(),
+            icon: IconOverride::default(),
             brief: String::new(),
         };
         new.follows(index);
@@ -809,7 +810,7 @@ mod tests {
         let (space, _) = bench.space("Home lab");
         let before = bench.index.spaces[&space].clone();
         let mut mine = NewSpace::of(space, &before);
-        mine.icon.base.tint = Some(2);
+        mine.icon.tint = Some(2);
         let sent = mine.clone();
         assert_eq!(changes(&before, &mine).len(), 1);
         mine.icon.glyph = Some("house".into());

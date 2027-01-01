@@ -293,6 +293,7 @@ impl Icons {
                 label: its.label,
                 tint: its.tint,
                 image: its.image,
+                glyph: its.glyph,
             })
         };
         let project = project.cloned().or_else(of_space);
@@ -867,7 +868,7 @@ impl Place {
                 return None;
             }
             Self::Project(_) => crate::icons::PROJECT,
-            Self::NewThread => "square-pen",
+            Self::NewThread => "new-thread",
             Self::NewChat => crate::icons::CHAT,
             Self::NewSpace => crate::icons::SPACE,
             Self::Notifications => crate::icons::NOTIFICATIONS,

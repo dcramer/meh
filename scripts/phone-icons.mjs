@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
 const drawings = join(root, 'ios/Meh/Assets.xcassets/Icons');
+const engraved = join(root, 'brand/icons/engraved');
 const ours = readdirSync(drawings)
   .filter((set) => set.endsWith('.imageset'))
   .map((set) => set.slice(0, -'.imageset'.length));
@@ -39,10 +40,11 @@ const output = join(destination ?? join(root, 'target'), ios ? 'Lucide.xcassets'
 const stamp = join(output, '.inputs');
 const lock = readFileSync(join(root, 'Cargo.lock'), 'utf8');
 const pack = lock.split('[[package]]').filter((pkg) => /^name = "gpui-kit-assets"$/m.test(pkg));
+const engravings = new Map(readdirSync(engraved).map((file) => [file.slice(0, -4), readFileSync(join(engraved, file), 'utf8')]));
 const hash = createHash('sha256')
   .update(pack.length === 1 ? pack[0] : lock)
   .update(readFileSync(import.meta.filename))
-  .update(JSON.stringify(ours))
+  .update(JSON.stringify([ours, ...engravings]))
   .digest('hex');
 if (ios && existsSync(stamp) && readFileSync(stamp, 'utf8') === hash) process.exit(0);
 const list = join(root, 'target/phone-icons', hash);
@@ -54,10 +56,10 @@ if (platform === 'list' && existsSync(list)) {
 
 function generate() {
   const source = lucide();
-  const icons = readdirSync(source)
+  const pack = readdirSync(source)
     .filter((file) => file.endsWith('.svg'))
-    .map((file) => file.slice(0, -4))
-    .filter((name) => !ours.includes(name));
+    .map((file) => file.slice(0, -4));
+  const icons = [...new Set([...engravings.keys(), ...pack])].filter((name) => !ours.includes(name));
   if (!icons.includes('puzzle')) throw new Error('Missing Lucide fallback icon');
   const names = [...icons, ...ours].join('\n') + '\n';
   mkdirSync(dirname(list), { recursive: true });
@@ -78,8 +80,8 @@ function generate() {
       const images = [{ filename, idiom: 'universal' }];
       writeFileSync(join(folder, 'Contents.json'), JSON.stringify({ images, info, properties }));
     }
-    const svg = readFileSync(join(source, filename), 'utf8');
-    writeFileSync(join(folder, filename), separateArcFlags(svg).replaceAll('currentColor', '#000'));
+    const svg = engravings.get(name) ?? separateArcFlags(readFileSync(join(source, filename), 'utf8'));
+    writeFileSync(join(folder, filename), svg.replaceAll('currentColor', '#000'));
   }
   if (ios) {
     writeFileSync(join(output, 'Contents.json'), JSON.stringify({ info }));

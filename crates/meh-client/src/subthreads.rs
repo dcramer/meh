@@ -693,7 +693,7 @@ mod tests {
         assert!(of(&bench.index, other).is_empty());
 
         bench.index.state.projects.get_mut(&web).unwrap().icon =
-            Some(meh_link::shared::ProjectIconOverride {
+            Some(meh_link::icons::IconOverride {
                 label: Some("wb".into()),
                 tint: Some(2),
                 image: Some(meh_link::icons::Icon {
@@ -701,6 +701,7 @@ mod tests {
                     fades_on_dark: true,
                     fades_on_light: false,
                 }),
+                ..Default::default()
             });
         let with_icon = of(&bench.index, parent);
         assert_eq!(

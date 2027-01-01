@@ -1,6 +1,6 @@
 use meh_link::{
-    icons::Icon,
-    shared::{Project, ProjectIconOverride},
+    icons::{GLYPHS, Icon, IconOverride},
+    shared::Project,
 };
 use meh_proto::{id::ProjectId, thread::ThreadTarget};
 use serde::Serialize;
@@ -18,6 +18,9 @@ pub enum ProjectIcon {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(test, ts(optional))]
         image: Option<Icon>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        glyph: Option<&'static str>,
     },
     Chat,
 }
@@ -28,23 +31,37 @@ impl ProjectIcon {
             label: "?".to_owned(),
             tint: tint_of(name),
             image: None,
+            glyph: None,
+        }
+    }
+
+    fn monogram(label: String, project: &Project) -> Self {
+        let icon = project.icon.as_ref();
+        Self::Monogram {
+            label,
+            tint: tint(icon, &project.name),
+            image: icon.and_then(|it| it.image.clone()),
+            glyph: glyph(icon),
         }
     }
 
     pub fn for_project(project: &Project) -> Self {
         let tokens = tokenize(&project.name);
         let label = custom_label(project).unwrap_or_else(|| primary_label(&tokens, &project.name));
-        let tint = tint(project.icon.as_ref(), &project.name);
-        let image = project.icon.as_ref().and_then(|it| it.image.clone());
-        Self::Monogram { label, tint, image }
+        Self::monogram(label, project)
     }
+}
+
+pub(crate) fn glyph(icon: Option<&IconOverride>) -> Option<&'static str> {
+    let named = icon?.glyph.as_deref()?;
+    GLYPHS.iter().copied().find(|its| *its == named)
 }
 
 fn custom_label(project: &Project) -> Option<String> {
     own_label(project.icon.as_ref()?)
 }
 
-pub(crate) fn own_label(icon: &ProjectIconOverride) -> Option<String> {
+pub(crate) fn own_label(icon: &IconOverride) -> Option<String> {
     let raw = icon.label.as_deref()?.trim();
     if raw.is_empty() {
         return None;
@@ -79,9 +96,7 @@ pub fn all(projects: &BTreeMap<ProjectId, Project>) -> BTreeMap<ProjectId, Proje
     let mut labels = labels(named);
     let icon = |(id, project): (&ProjectId, &Project)| {
         let label = labels.remove(id).unwrap_or_default();
-        let tint = tint(project.icon.as_ref(), &project.name);
-        let image = project.icon.as_ref().and_then(|it| it.image.clone());
-        (*id, ProjectIcon::Monogram { label, tint, image })
+        (*id, ProjectIcon::monogram(label, project))
     };
     projects.iter().map(icon).collect()
 }
@@ -109,7 +124,7 @@ pub(crate) fn labels<'a, K: Ord>(
     named.into_iter().map(label).collect()
 }
 
-pub(crate) fn tint(icon: Option<&ProjectIconOverride>, name: &str) -> u8 {
+pub(crate) fn tint(icon: Option<&IconOverride>, name: &str) -> u8 {
     let picked = icon.and_then(|it| it.tint);
     picked.map_or_else(|| tint_of(name), |tint| tint % PROJECT_TINT_COUNT)
 }
@@ -235,6 +250,23 @@ mod tests {
     }
 
     #[test]
+    fn a_glyph_this_version_has_is_drawn_and_any_other_leaves_the_letters() {
+        let drawn = |glyph: &str| {
+            let icon = Some(IconOverride {
+                glyph: Some(glyph.into()),
+                ..IconOverride::default()
+            });
+            let its = project("meh");
+            match ProjectIcon::for_project(&Project { icon, ..its }) {
+                ProjectIcon::Monogram { label, glyph, .. } => (label, glyph),
+                ProjectIcon::Chat => panic!("unexpected chat"),
+            }
+        };
+        assert_eq!(drawn("rocket"), ("M".to_owned(), Some("rocket")));
+        assert_eq!(drawn("skull"), ("M".to_owned(), None));
+    }
+
+    #[test]
     fn tint_is_deterministic_and_in_range() {
         for name in [
             "meh",
@@ -258,10 +290,10 @@ mod tests {
             p2,
             Project {
                 name: "other".into(),
-                icon: Some(meh_link::shared::ProjectIconOverride {
+                icon: Some(meh_link::icons::IconOverride {
                     label: Some("m".into()),
                     tint: Some(4),
-                    image: None,
+                    ..IconOverride::default()
                 }),
                 ..Project::default()
             },
@@ -273,6 +305,7 @@ mod tests {
                 label: "M".into(),
                 tint: 4,
                 image: None,
+                glyph: None
             }
         );
         assert_eq!(
@@ -281,6 +314,7 @@ mod tests {
                 label: "ME".into(),
                 tint: tint_of("metrics"),
                 image: None,
+                glyph: None
             }
         );
     }

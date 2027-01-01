@@ -11,7 +11,7 @@ fn project_and_space_icon_refs(index: &Index) -> impl Iterator<Item = &Icon> {
         .spaces
         .iter()
         .filter(|(id, _)| crate::spaces::is_shown(index, (**id).into()))
-        .filter_map(|(_, space)| space.icon.as_ref()?.base.image.as_ref());
+        .filter_map(|(_, space)| space.icon.as_ref()?.image.as_ref());
     projects.chain(spaces)
 }
 
@@ -192,10 +192,7 @@ impl<T> IconLoader<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::{
-        api::{SpaceSummary, spaces::SpaceIconOverride},
-        shared::{Project, ProjectIconOverride},
-    };
+    use meh_link::{api::SpaceSummary, icons::IconOverride, shared::Project};
     use meh_proto::id::{DeviceId, ProjectId, SpaceId, ThreadId};
 
     fn sums(items: &[&str]) -> BTreeSet<String> {
@@ -322,9 +319,9 @@ mod tests {
         let mut index = Index::default();
         let project = Project {
             name: "api".into(),
-            icon: Some(ProjectIconOverride {
+            icon: Some(IconOverride {
                 image: Some(icon("proj-sum")),
-                ..ProjectIconOverride::default()
+                ..IconOverride::default()
             }),
             ..Project::default()
         };
@@ -339,7 +336,7 @@ mod tests {
                 owner_device_id: DeviceId::made_at(4),
                 name: "Home".into(),
                 group: None,
-                icon: Some(SpaceIconOverride::from_image(icon("space-sum"))),
+                icon: Some(IconOverride::from_image(icon("space-sum"))),
                 linked_projects: BTreeSet::new(),
                 inputs_rev: 1,
                 has_begun: true,

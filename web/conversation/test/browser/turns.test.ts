@@ -400,6 +400,16 @@ test("the subthread that needs you says what it asks, beside others still going,
   assert.deepEqual(await rows(), ["Running Install on macOS AI 7m", "Goes on later Install on Linux AI 7m"]);
 });
 
+test("a subthread in a project with one of our icons shows it instead of letters", async () => {
+  const { tab, scene } = await host.open("needsYou");
+  const id = "01JTHREADINSTALLMACOS00000";
+  const project = { name: "acme-installer", icon: { kind: "monogram", label: "AI", tint: 1, glyph: "rocket" } };
+  const next = { ...scene.subthreads, [id]: { ...scene.subthreads![id], project } };
+  await tab.run(`meh.hear({ tell: "subthreads", thread: ${JSON.stringify(scene.thread)}, now: ${JSON.stringify(next)} }); ${frame}`);
+  const drawn = await tab.run<[string, boolean]>("const tile = document.querySelector('.going .project-tile'); return [tile.textContent, tile.querySelector('.icon.is-rocket path').getBBox().width > 12]");
+  assert.deepEqual(drawn, ["", true]);
+});
+
 test("subthread cards render custom project icon images with fade contrast and fall back to monogram on error", async () => {
   const { tab, scene } = await host.open("needsYou");
   const next = {

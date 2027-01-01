@@ -11,13 +11,12 @@ use meh_link::{
             CreateSpace, DeleteSpace, DeleteSpaceFile, DeleteSpaceWithArtifacts, GetSpaceBrief,
             GetSpaceFiles, GetSpaceMemory, PutSpaceBrief, PutSpaceFile, PutSpaceMemory,
             SendToSpace, SentToSpace, SetSpaceIcon, SpaceBrief, SpaceChange, SpaceEntry,
-            SpaceFiles, SpaceIconOverride, SpaceMemory, UpdateSpace,
+            SpaceFiles, SpaceMemory, UpdateSpace,
         },
     },
     client::ClientError,
-    icons::{Icon, sum_of},
+    icons::{Icon, IconOverride, sum_of},
     pairing::Bytes,
-    shared::ProjectIconOverride,
 };
 use meh_proto::{
     content::Block,
@@ -89,9 +88,9 @@ pub fn threads(
     let mut threads = vec![];
     let space = |n: u64, name: &str, owner, glyph: Option<&str>, links: &[ProjectId]| {
         let at_ms = now.saturating_sub((100 - n) * MINUTE);
-        let icon = glyph.map(|glyph| SpaceIconOverride {
+        let icon = glyph.map(|glyph| IconOverride {
             glyph: Some(glyph.to_owned()),
-            base: ProjectIconOverride::default(),
+            ..IconOverride::default()
         });
         let its = SpaceSummary {
             thread_id: ThreadId::made_at(at_ms),
@@ -392,10 +391,7 @@ impl Mock {
                         }
                     }
                 }
-                let has_image = its
-                    .icon
-                    .as_ref()
-                    .is_some_and(|icon| icon.base.image.is_some());
+                let has_image = its.icon.as_ref().is_some_and(|icon| icon.image.is_some());
                 if !has_image {
                     world.spaces.icons.remove(&space);
                 }
@@ -413,7 +409,7 @@ impl Mock {
                     fades_on_light: false,
                 };
                 world.spaces.icons.insert(space, (sum, bytes.0));
-                its.icon = Some(SpaceIconOverride::from_image(icon.clone()));
+                its.icon = Some(IconOverride::from_image(icon.clone()));
                 world.says_space(space, Some(its));
                 reply(&icon)
             }

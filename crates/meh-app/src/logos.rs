@@ -25,7 +25,12 @@ macro_rules! logos {
     };
 }
 
-const LOGOS: [(&str, &[u8]); 18] = logos![
+#[derive(rust_embed::RustEmbed)]
+#[folder = "../../brand/icons/engraved"]
+#[prefix = "icons/"]
+struct Engraved;
+
+const LOGOS: [(&str, &[u8]); 14] = logos![
     "agent-antigravity" from "antigravity",
     "agent-claude" from "claude",
     "agent-codex" from "codex",
@@ -33,17 +38,13 @@ const LOGOS: [(&str, &[u8]); 18] = logos![
     "github" from "github",
     "meh-face",
     "meh-face-asleep",
-    "pinned",
     "ring",
     "ring-later",
-    "stop",
     "system-linux",
     "system-mac",
     "system-windows",
     "system-wsl",
     "updating",
-    "view-summary",
-    "view-transcript",
 ];
 
 const PUZZLE: &str = "icons/puzzle.svg";
@@ -73,7 +74,9 @@ pub fn brought(name: &str) -> Option<Arc<[u8]>> {
 fn in_the_app(path: &str) -> Option<Cow<'static, [u8]>> {
     match LOGOS.into_iter().find(|(name, _)| *name == path) {
         Some((_, logo)) => Some(Cow::Borrowed(logo)),
-        None => AllAssets.load(path).ok().flatten(),
+        None => Engraved::get(path)
+            .map(|icon| icon.data)
+            .or_else(|| AllAssets.load(path).ok().flatten()),
     }
 }
 
@@ -143,6 +146,12 @@ pub fn device(hub: &AppState, id: DeviceId) -> &'static str {
 }
 
 #[cfg(test)]
+pub(crate) fn is_ours(name: &str) -> bool {
+    let path = format!("icons/{name}.svg");
+    LOGOS.into_iter().any(|(logo, _)| logo == path) || Engraved::get(&path).is_some()
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use meh_client::harness::agent_icon;
@@ -161,7 +170,7 @@ mod tests {
             .iter()
             .chain(meh_client::icons::DESKTOP_ONLY)
         {
-            assert!(is_in_the_app(name), "{name}");
+            assert!(is_ours(name), "{name}");
         }
     }
 

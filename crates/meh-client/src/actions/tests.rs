@@ -11,6 +11,7 @@ use meh_link::{
         notifications::SayHere,
         profiles::{EndAgentSignIn, FinishChatGptSignIn, SendAgentSignInCode},
     },
+    icons::IconOverride,
     shared::ExportTo,
 };
 use meh_proto::id::{DeviceId, ProfileId};
@@ -490,11 +491,10 @@ async fn space_updates_and_icon_uploads_apply_immediately_without_clobbering_new
     use meh_link::{
         api::{
             News,
-            spaces::{SetSpaceIcon, SpaceChange, SpaceIconOverride, UpdateSpace},
+            spaces::{SetSpaceIcon, SpaceChange, UpdateSpace},
         },
         icons::Icon,
         pairing::Bytes,
-        shared::ProjectIconOverride,
     };
 
     let says = Arc::<Says>::default();
@@ -510,12 +510,10 @@ async fn space_updates_and_icon_uploads_apply_immediately_without_clobbering_new
         index: Box::new(index),
     });
 
-    let tinted = SpaceIconOverride {
-        base: ProjectIconOverride {
-            tint: Some(3),
-            ..ProjectIconOverride::default()
-        },
+    let tinted = IconOverride {
+        tint: Some(3),
         glyph: Some("rocket".into()),
+        ..IconOverride::default()
     };
     let updated = SpaceSummary {
         icon: Some(tinted.clone()),
@@ -558,7 +556,7 @@ async fn space_updates_and_icon_uploads_apply_immediately_without_clobbering_new
         board.index.spaces[&space]
             .icon
             .as_ref()
-            .and_then(|it| it.base.image.as_ref()),
+            .and_then(|it| it.image.as_ref()),
         Some(&uploaded)
     );
     assert_eq!(
@@ -571,12 +569,9 @@ async fn space_updates_and_icon_uploads_apply_immediately_without_clobbering_new
 
     says.holds(<UpdateSpace as Endpoint>::NAME);
     let stale_reply = SpaceSummary {
-        icon: Some(SpaceIconOverride {
-            base: ProjectIconOverride {
-                tint: Some(1),
-                ..ProjectIconOverride::default()
-            },
-            glyph: None,
+        icon: Some(IconOverride {
+            tint: Some(1),
+            ..IconOverride::default()
         }),
         ..initial.clone()
     };
@@ -587,12 +582,10 @@ async fn space_updates_and_icon_uploads_apply_immediately_without_clobbering_new
         }],
     });
     let newer = SpaceSummary {
-        icon: Some(SpaceIconOverride {
-            base: ProjectIconOverride {
-                tint: Some(5),
-                ..ProjectIconOverride::default()
-            },
+        icon: Some(IconOverride {
+            tint: Some(5),
             glyph: Some("sparkles".into()),
+            ..IconOverride::default()
         }),
         ..initial
     };
@@ -648,7 +641,7 @@ async fn space_updates_and_icon_uploads_apply_immediately_without_clobbering_new
     assert!(notices.contains(&Notice::SpacesChanged));
     assert_eq!(
         board.index.spaces[&space].icon,
-        Some(SpaceIconOverride::from_image(blue.clone()))
+        Some(IconOverride::from_image(blue.clone()))
     );
 
     says.will_say_to(
@@ -667,7 +660,7 @@ async fn space_updates_and_icon_uploads_apply_immediately_without_clobbering_new
     );
     assert_eq!(
         board.index.spaces[&space].icon,
-        Some(SpaceIconOverride::from_image(blue))
+        Some(IconOverride::from_image(blue))
     );
 }
 

@@ -109,7 +109,7 @@ impl Overlay {
         match self {
             Self::Dialog(dialog) => Some(&dialog.confirmation),
             Self::Skill(dialog) => Some(&dialog.confirmation),
-            Self::List(_) | Self::Notifications(_) | Self::Overview(_) => None,
+            Self::List(_) | Self::Notifications(_) | Self::Overview(_) | Self::Icons(_) => None,
         }
     }
 
@@ -117,7 +117,7 @@ impl Overlay {
         match self {
             Self::Dialog(dialog) => Some(&mut dialog.confirmation),
             Self::Skill(dialog) => Some(&mut dialog.confirmation),
-            Self::List(_) | Self::Notifications(_) | Self::Overview(_) => None,
+            Self::List(_) | Self::Notifications(_) | Self::Overview(_) | Self::Icons(_) => None,
         }
     }
 
@@ -125,7 +125,7 @@ impl Overlay {
         match self {
             Self::Dialog(dialog) => dialog.scroll.set_offset(Point::default()),
             Self::Skill(dialog) => dialog.text.set_offset(Point::default()),
-            Self::List(_) | Self::Notifications(_) | Self::Overview(_) => {}
+            Self::List(_) | Self::Notifications(_) | Self::Overview(_) | Self::Icons(_) => {}
         }
         if let Some(confirmation) = self.confirmation_mut() {
             confirmation.starts_reading();

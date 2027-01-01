@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <rect x="3.4" y="4" width="6.4" height="6.4" rx="1.5"/>
+  <rect x="3.4" y="13.6" width="6.4" height="6.4" rx="1.5"/>
+  <path d="M13.6 5.8H20.6"/>
+  <path d="M13.6 9H18.4" data-weight="0.85"/>
+  <path d="M13.6 15.4H20.6"/>
+  <path d="M13.6 18.6H18.4" data-weight="0.85"/>
+</svg>

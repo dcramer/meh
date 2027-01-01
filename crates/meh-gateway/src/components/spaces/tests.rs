@@ -138,7 +138,7 @@ fn a_memory_comes_only_from_the_spaces_own_device() {
 fn a_space_is_there_after_a_restart() {
     let its = Memories::new();
     let glyph = SpaceSummary {
-        icon: Some(meh_link::api::spaces::SpaceIconOverride {
+        icon: Some(meh_link::icons::IconOverride {
             glyph: Some("rocket".into()),
             ..Default::default()
         }),

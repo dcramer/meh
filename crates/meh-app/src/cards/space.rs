@@ -40,7 +40,6 @@ impl SpaceCard {
     ) -> Option<Self> {
         let OpenCardArgs {
             hub,
-            holes,
             spots,
             saved,
             initial_at,
@@ -83,8 +82,7 @@ impl SpaceCard {
                 (watch(&view, window, cx), View::Files(view))
             }
             SpacePanel::Settings => {
-                let form =
-                    cx.new(|cx| SpaceForm::to_change(space, &its, (hub, spots, holes), window, cx));
+                let form = cx.new(|cx| SpaceForm::to_change(space, &its, (hub, spots), window, cx));
                 let scroll = ScrollHandle::new();
                 (watch(&form, window, cx), View::Settings { form, scroll })
             }

@@ -213,6 +213,11 @@ pub enum CardEvent {
         at: Point<Pixels>,
         lines: Vec<CardMenuLine>,
     },
+    PickIcon {
+        opener: &'static str,
+        current: Option<&'static str>,
+        pick: crate::icon_picker::PickIcon,
+    },
     Confirm {
         question: String,
         button: String,

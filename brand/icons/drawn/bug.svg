@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <path class="ball" d="M12 7.4C15 7.4 17 9.6 17 13.2C17 17.6 15 20.6 12 20.6C9 20.6 7 17.6 7 13.2C7 9.6 9 7.4 12 7.4Z"/>
+  <path d="M8.8 7.6A3.3 3.3 0 0 1 15.2 7.6" data-ends="1 1"/>
+  <path d="M12 9.6V20" data-weight="0.65" data-ends="1 1"/>
+  <path d="M7 12.4H2.8"/>
+  <path d="M21.2 12.4H17"/>
+  <path d="M7.6 8.8L4 6.2"/>
+  <path d="M16.4 8.8L20 6.2"/>
+  <path d="M7.8 16.6L4 19.8"/>
+  <path d="M16.2 16.6L20 19.8"/>
+</svg>

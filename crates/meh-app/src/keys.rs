@@ -172,7 +172,7 @@ macro_rules! shortcuts {
             all.push(KeyBinding::new(pressed!(main "enter"), NoAction, Some("Terminal")));
             all.push(KeyBinding::new("down", Down, Some("Servers > Input")));
             all.push(KeyBinding::new("tab", Complete, Some("Naming > Input")));
-            for context in ["Menu", "Searched > Input"] {
+            for context in ["Menu", "Searched > Input", "IconGrid"] {
                 all.push(KeyBinding::new("right", GoIn, Some(context)));
                 all.push(KeyBinding::new("left", GoOut, Some(context)));
             }

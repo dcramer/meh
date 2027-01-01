@@ -106,7 +106,7 @@ the same screen size.
 | Colours | [`meh-client`](crates/meh-client/src/theme.rs) | The same, which `mise types` writes |
 | Type and parts | [`ui`](crates/meh-app/src/ui) | [`Typography.swift`](ios/Meh/Typography.swift), [`UiPrimitives.swift`](ios/Meh/UiPrimitives.swift), [`Typography.kt`](android/app/src/main/java/tools/meh/phone/Typography.kt), [`UiPrimitives.kt`](android/app/src/main/java/tools/meh/phone/UiPrimitives.kt) |
 | Sizes, corners | [`sizes.rs`](crates/meh-client/src/sizes.rs) and [`corners.rs`](crates/meh-client/src/corners.rs) | The same, with their own values, which `mise types` writes |
-| Icons | Lucide, and [`logos`](crates/meh-app/logos) | The same Lucide pack, and meh's drawings in [`Icons`](ios/Meh/Assets.xcassets/Icons). An extension brings its own as `icon.svg` |
+| Icons | Our own in [`brand/icons`](brand/icons), which the skill `draw-icon` adds to, and other companies' [`logos`](crates/meh-app/logos) | The same, and the logos in [`Icons`](ios/Meh/Assets.xcassets/Icons). An extension brings its own as `icon.svg` |
 
 ## Colors
 

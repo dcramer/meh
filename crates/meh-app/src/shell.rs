@@ -1600,7 +1600,12 @@ impl Shell {
             }
             Some(Overlay::List(list)) => list.field.clone(),
             Some(Overlay::Dialog(dialog)) => dialog.field.clone(),
-            Some(Overlay::Skill(_) | Overlay::Notifications(_) | Overlay::Overview(_)) => None,
+            Some(
+                Overlay::Skill(_)
+                | Overlay::Notifications(_)
+                | Overlay::Overview(_)
+                | Overlay::Icons(_),
+            ) => None,
         };
         match field {
             Some(field) => field.update(cx, |field, cx| field.focus(window, cx)),

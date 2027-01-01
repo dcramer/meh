@@ -1,10 +1,7 @@
-use crate::project_icon::{labels, own_label, tint};
+use crate::project_icon::{glyph, labels, own_label, tint};
 use meh_link::{
-    api::{
-        SpaceSummary, Spaces,
-        spaces::{GLYPHS, SpaceIconOverride},
-    },
-    icons::Icon,
+    api::{SpaceSummary, Spaces},
+    icons::{Icon, IconOverride},
 };
 use meh_proto::id::SpaceId;
 use serde::Serialize;
@@ -28,18 +25,17 @@ pub enum Mark<'a> {
 }
 
 impl SpaceIcon {
-    fn new(icon: Option<&SpaceIconOverride>, name: &str, label: String) -> Self {
-        let glyph = icon.and_then(|it| it.glyph.as_deref());
+    fn new(icon: Option<&IconOverride>, name: &str, label: String) -> Self {
         Self {
             label,
-            tint: tint(icon.map(|it| &it.base), name),
-            glyph: glyph.and_then(|named| GLYPHS.into_iter().find(|its| *its == named)),
-            image: icon.and_then(|it| it.base.image.clone()),
+            tint: tint(icon, name),
+            glyph: glyph(icon),
+            image: icon.and_then(|it| it.image.clone()),
         }
     }
 
-    pub fn preview(name: &str, icon: Option<&SpaceIconOverride>) -> Self {
-        let own = icon.and_then(|it| own_label(&it.base));
+    pub fn preview(name: &str, icon: Option<&IconOverride>) -> Self {
+        let own = icon.and_then(own_label);
         let label = labels([((), name, own)]).remove(&());
         Self::new(icon, name, label.unwrap_or_default())
     }
@@ -64,7 +60,7 @@ pub fn of(spaces: &Spaces, id: SpaceId) -> Option<SpaceIcon> {
 }
 
 pub fn all(spaces: &Spaces) -> BTreeMap<SpaceId, SpaceIcon> {
-    let own = |its: &SpaceSummary| own_label(&its.icon.as_ref()?.base);
+    let own = |its: &SpaceSummary| own_label(its.icon.as_ref()?);
     let named = spaces
         .iter()
         .map(|(id, its)| (*id, its.name.as_str(), own(its)));
@@ -80,7 +76,7 @@ pub fn all(spaces: &Spaces) -> BTreeMap<SpaceId, SpaceIcon> {
 pub(crate) mod tests {
     use super::*;
     use crate::project_icon::{self, ProjectIcon, tint_of};
-    use meh_link::shared::{Project, ProjectIconOverride};
+    use meh_link::shared::Project;
     use meh_proto::id::{DeviceId, ProjectId, ThreadId};
 
     pub fn space(n: u64, name: &str) -> SpaceSummary {
@@ -110,18 +106,16 @@ pub(crate) mod tests {
 
     #[test]
     fn a_picture_wins_over_a_glyph_and_a_glyph_over_letters() {
-        let mut icon = SpaceIconOverride {
-            base: ProjectIconOverride {
-                label: Some("zz".into()),
-                tint: Some(4),
-                image: Some(picture()),
-            },
+        let mut icon = IconOverride {
+            label: Some("zz".into()),
+            tint: Some(4),
+            image: Some(picture()),
             glyph: Some("rocket".into()),
         };
         let shown = SpaceIcon::preview("Home lab", Some(&icon));
         assert_eq!(shown.mark(), Mark::Image(&picture()));
         assert_eq!(shown.mark_without_image(), Mark::Glyph("rocket"));
-        icon.base.image = None;
+        icon.image = None;
         let shown = SpaceIcon::preview("Home lab", Some(&icon));
         assert_eq!((shown.mark(), shown.tint), (Mark::Glyph("rocket"), 4));
         icon.glyph = Some("from-a-newer-gateway".into());

@@ -4,13 +4,14 @@ mod space_file_read;
 mod space_update;
 
 pub use mcp::{McpError, handle_request, tools_list};
+use meh_link::icons::IconOverride;
 pub use space_context::TOOL_NAME as SPACE_CONTEXT_TOOL;
 pub use space_file_read::TOOL_NAME as SPACE_FILE_READ_TOOL;
 pub use space_update::TOOL_NAME as SPACE_UPDATE_TOOL;
 
 use meh_link::api::{
     SpaceSummary,
-    spaces::{SpaceContext, SpaceFileText, SpaceIconOverride},
+    spaces::{SpaceContext, SpaceFileText},
     worker_rpc::ProjectBeside,
 };
 use meh_proto::id::{ProjectId, SpaceId};
@@ -42,7 +43,7 @@ pub type Work<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SpaceIconPatch {
-    Set(SpaceIconOverride),
+    Set(IconOverride),
     ImagePath(String),
     Reset,
 }

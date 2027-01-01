@@ -19,6 +19,7 @@ mod file_download;
 mod gallery;
 mod groups;
 mod html_page;
+mod icon_picker;
 mod icon_tiles;
 mod icons;
 mod keys;
