@@ -7,6 +7,7 @@ use crate::{
         overview::Listing,
     },
     profiles::create,
+    services::ServiceAct,
     sign_ins::{BackFromChatGpt, ToAnAgent},
     skills,
     spaces::SpaceFormUpdate,
@@ -491,8 +492,13 @@ pub enum Ask {
     SignIn {
         to: String,
     },
-    SignInService {
+    ActOnService {
         owner: ToolOwner,
+        act: ServiceAct,
+    },
+    LookAtService {
+        #[serde(default)]
+        owner: Option<ToolOwner>,
     },
     StopSignIn,
     PutOff {
@@ -629,6 +635,7 @@ impl Ask {
                 | Self::Detach { .. }
                 | Self::ClearReply { .. }
                 | Self::ClearArtifactOrigin { .. }
+                | Self::LookAtService { owner: None }
                 | Self::CloseSpaceForm
         )
     }
@@ -664,6 +671,7 @@ impl Ask {
                 | Self::Detach { .. }
                 | Self::ClearReply { .. }
                 | Self::ClearArtifactOrigin { .. }
+                | Self::LookAtService { .. }
                 | Self::CloseSpaceForm
         )
     }
@@ -754,6 +762,7 @@ impl Ask {
             | Self::Usage { .. }
             | Self::DeviceLoad { .. }
             | Self::LookAtKey { .. }
+            | Self::LookAtService { .. }
             | Self::History { .. }
             | Self::OlderHistory
             | Self::TurnSecurity { .. }
@@ -802,7 +811,7 @@ impl Ask {
             | Self::TurnSkillOn { .. }
             | Self::LeaveSkillOff { .. }
             | Self::SetSkill { .. }
-            | Self::SignInService { .. }
+            | Self::ActOnService { .. }
             | Self::NotifyFinished { .. }
             | Self::RenameProfile { .. }
             | Self::SuggestTitle { .. }

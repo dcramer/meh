@@ -63,6 +63,32 @@ impl WayIn {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct KeyShown {
+    pub name: String,
+    pub shown_as: String,
+    pub is_set: bool,
+}
+
+pub(super) fn key_named(state: Option<&ConnectorState>, name: &str) -> KeyShown {
+    let (shown_as, is_set) = match state.map(|state| &state.way_in) {
+        Some(api::WayIn::Keys { each }) => {
+            let key = each.iter().find(|key| key.name == name);
+            (key.map(|key| &key.shown_as), key.is_some())
+        }
+        Some(api::WayIn::WantsKey {
+            name: its,
+            shown_as,
+        }) => ((its == name).then_some(shown_as), false),
+        _ => (None, false),
+    };
+    KeyShown {
+        name: name.to_owned(),
+        shown_as: servers::quoted(shown_as.map_or(name, |its| its)),
+        is_set,
+    }
+}
+
 pub(super) fn in_the_menu(state: &ConnectorState, way: &WayIn) -> Vec<Act> {
     let keys = state.can.iter();
     let keys = keys.filter(|act| matches!(act, api::Act::SetKey { .. }));

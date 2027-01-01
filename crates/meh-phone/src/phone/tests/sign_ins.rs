@@ -290,6 +290,176 @@ fn a_gateway_restart_fails_an_open_provider_oauth_sign_in() {
     assert_eq!(failed[0]["why"], "That sign-in isn't open any more");
 }
 
+fn a_service(is_admin: bool) -> (Bench, meh_link::shared::ToolOwner) {
+    use meh_link::{
+        api::connectors::{Act, ConnectorState, WayIn},
+        shared::{Connector, McpServer, ProjectScope},
+    };
+    let mut bench = bench();
+    let id = meh_proto::id::ConnectorId::made_at(7);
+    turns_admin(&mut bench, is_admin);
+    bench.actor.board.index.beneath(|index| {
+        let acme = Connector {
+            name: "Acme".into(),
+            server: McpServer::Http {
+                url: "https://mcp.acme.dev/mcp".into(),
+                secrets: Default::default(),
+                sign_in: true,
+            },
+            used_in: ProjectScope::default(),
+        };
+        index.state.connectors.insert(id, acme);
+        let state = ConnectorState {
+            way_in: WayIn::SignedIn {
+                who: None,
+                since_ms: None,
+            },
+            can: vec![Act::SignOut, Act::SwitchAccount],
+            ..ConnectorState::default()
+        };
+        index.connectors.insert(id, state);
+    });
+    bench.heard();
+    (bench, id.into())
+}
+
+fn acts(bench: &mut Bench, owner: meh_link::shared::ToolOwner, kind: &str) {
+    bench.ask(json!({"ask": "act_on_service", "owner": owner, "act": {"kind": kind}}));
+}
+
+#[test]
+fn a_phone_signs_out_checks_and_switches_through_its_gateway() {
+    use meh_link::api::connectors::{SignOut, TryConnector};
+    let (mut bench, owner) = a_service(true);
+    let checks = |bench: &Bench| {
+        let board = &bench.actor.board;
+        board.is_doing(|its: &TryConnector| its.connector == owner)
+    };
+    let leaves = |bench: &Bench| {
+        let board = &bench.actor.board;
+        board.is_doing(|its: &SignOut| its.connector == owner)
+    };
+    acts(&mut bench, owner, "check");
+    assert!(checks(&bench));
+    acts(&mut bench, owner, "switch_account");
+    assert!(!checks(&bench), "signing in stops the check");
+    assert_eq!(bench.actor.sign_ins.in_browser(), Some(owner));
+    acts(&mut bench, owner, "sign_out");
+    assert!(!leaves(&bench), "not while the browser is open");
+
+    bench.ask(json!({"ask": "stop_sign_in"}));
+    acts(&mut bench, owner, "check");
+    acts(&mut bench, owner, "sign_out");
+    assert!(leaves(&bench) && !checks(&bench));
+    acts(&mut bench, owner, "add_key");
+    let heard = bench.heard();
+    assert!(
+        !heard.iter().any(|said| said["heard"] == "permission_sheet"),
+        "the gateway doesn't offer it"
+    );
+}
+
+#[test]
+fn a_phone_without_admin_only_switches_the_account() {
+    use meh_link::api::connectors::{SignOut, TryConnector};
+    let (mut bench, owner) = a_service(false);
+    for kind in ["sign_out", "check", "add_key"] {
+        acts(&mut bench, owner, kind);
+        assert_eq!(
+            bench.trouble(),
+            DOESNT_MANAGE.trim_end_matches('.'),
+            "{kind}"
+        );
+    }
+    let board = &bench.actor.board;
+    assert!(!board.is_doing(|_: &SignOut| true) && !board.is_doing(|_: &TryConnector| true));
+    acts(&mut bench, owner, "switch_account");
+    assert_eq!(bench.actor.sign_ins.in_browser(), Some(owner));
+}
+
+fn turns_admin(bench: &mut Bench, on: bool) {
+    let own = bench.actor.own().expect("paired");
+    bench.actor.board.index.beneath(|index| {
+        let kind = meh_link::pairing::DeviceKind::Phone;
+        let key = DeviceKey::generate().public();
+        let mut phone = meh_link::shared::Device::new("phone".into(), kind, key);
+        phone.turn(meh_link::api::Scope::Admin, on);
+        index.state.devices.insert(own, phone);
+    });
+}
+
+fn service_pages(bench: &mut Bench) -> Vec<Value> {
+    bench.actor.flush();
+    bench.actor.settle();
+    let heard = bench.heard().into_iter();
+    heard.filter(|said| said["heard"] == "service").collect()
+}
+
+fn service_page_with(bench: &mut Bench, is_it: impl Fn(&Value) -> bool) -> Value {
+    loop {
+        if let Some(page) = service_pages(bench).into_iter().rfind(&is_it) {
+            return page;
+        }
+        bench.happens();
+    }
+}
+
+#[test]
+fn a_phone_shows_scopes_and_tools_only_while_it_has_admin_and_gets_in() {
+    use meh_client::link::stub_gateway::Says;
+    use meh_link::api::{connectors::ConnectorPage, tools::ConnectorTools};
+    let (mut bench, owner) = a_service(true);
+    bench.actor.board.index.beneath(|index| {
+        for its in index.connectors.values_mut() {
+            (its.page, its.has_answered) = ("1".into(), true);
+        }
+    });
+    let says = Says::with(|name, _| match name {
+        "GetConnector" => Ok(json!(ConnectorPage {
+            page: "1".into(),
+            tools: vec!["find".into()],
+            scopes: vec!["read".into()],
+            ..ConnectorPage::default()
+        })),
+        "GetConnectorTools" => Ok(json!(ConnectorTools::default())),
+        _ => Ok(Value::Null),
+    });
+    let runtime = bench.actor.runtime.clone();
+    let within = runtime.enter();
+    bench.actor.board.connects(says.link());
+    drop(within);
+    turns_admin(&mut bench, true);
+    let index = Box::new(bench.actor.board.index.clone());
+    bench.actor.board.hears(News::All { index });
+    bench.ask(json!({"ask": "in_front"}));
+    let look = json!({"ask": "look_at_service", "owner": owner});
+    bench.ask(look.clone());
+    let has_scopes = |page: &Value| page["access"]["brief"] == "read";
+    let page = service_page_with(&mut bench, has_scopes);
+    assert_eq!(page["tools"]["all"][0]["name"], "find");
+
+    let is_empty = |page: &Value| page["access"].is_null() && page["tools"].is_null();
+    turns_admin(&mut bench, false);
+    let pages = service_pages(&mut bench);
+    assert!(pages.len() == 1 && is_empty(&pages[0]), "{pages:?}");
+    turns_admin(&mut bench, true);
+    service_page_with(&mut bench, has_scopes);
+
+    bench.actor.told(Told::Suspended);
+    let pages = service_pages(&mut bench);
+    assert!(pages.len() == 1 && is_empty(&pages[0]), "{pages:?}");
+    bench.ask(json!({"ask": "look_at_service"}));
+    bench.ask(look);
+    assert_eq!(service_pages(&mut bench), [Value::Null; 0], "still blocked");
+    let index = Box::new(bench.actor.board.index.clone());
+    bench.actor.told(Told::News(News::All { index }));
+    service_page_with(&mut bench, has_scopes);
+
+    bench.ask(json!({"ask": "look_at_service"}));
+    turns_admin(&mut bench, false);
+    assert_eq!(service_pages(&mut bench), [Value::Null; 0], "it's closed");
+}
+
 const AUTHORIZE: &str = "https://acme.dev/oauth/authorize?state=b";
 
 fn provider_stages(bench: &Bench) -> Vec<Value> {

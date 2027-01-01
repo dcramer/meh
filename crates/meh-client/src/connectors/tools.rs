@@ -79,6 +79,14 @@ impl Tools {
         all.filter(|tool| tool.is(Only::Changes)).count()
     }
 
+    pub fn how_many_can_change(&self) -> Option<String> {
+        match self.that_can_change() {
+            0 => None,
+            1 => Some("1 says it can change things".to_owned()),
+            its => Some(format!("{its} say they can change things")),
+        }
+    }
+
     pub fn kinds(&self) -> Vec<Only> {
         let kinds = [Only::Reads, Only::Changes, Only::Unsaid];
         let has = |kind: &Only| self.all.iter().any(|tool| tool.is(*kind));

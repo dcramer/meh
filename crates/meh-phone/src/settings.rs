@@ -1,4 +1,8 @@
-use crate::{profiles, skills};
+use crate::{
+    profiles,
+    services::{self, Doing, Services},
+    skills,
+};
 use meh_client::{
     connectors::{self, Act, Row as ConnectorRow},
     extensions::Pages,
@@ -10,7 +14,7 @@ use meh_client::{
 };
 use meh_link::{
     api::{
-        Index,
+        Index, Scope,
         extensions::SetupIs,
         skill_sources::{SetSkills, SkillIsNow},
         views::Inside,
@@ -26,6 +30,8 @@ use std::{
     io,
     path::{Path, PathBuf},
 };
+
+const IN_BROWSER: &str = "Finish in your browser";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -81,18 +87,6 @@ impl Prefs {
     }
 }
 
-pub fn mobile_oauth_action(row: &ConnectorRow) -> Option<&'static str> {
-    row.way_in
-        .acts
-        .iter()
-        .chain(row.in_the_menu.iter())
-        .find_map(|act| match act {
-            Act::SignIn => Some("Sign in"),
-            Act::SignInAgain => Some("Sign in again"),
-            _ => None,
-        })
-}
-
 pub fn set_skill_request(
     index: &Index,
     source: &SkillOrigin,
@@ -131,35 +125,35 @@ pub fn set_skill_request(
     })
 }
 
-fn account_view(
-    row: &ConnectorRow,
-    in_browser: Option<ToolOwner>,
-    manages: bool,
-    stale: bool,
-) -> Value {
-    let raw_action = mobile_oauth_action(row);
-    let action = raw_action.filter(|_| manages && !stale);
+fn account_view(row: &ConnectorRow, its: &Services) -> Value {
+    let acts = its.offers(row);
+    let in_browser = its.in_browser == Some(row.id);
+    let is_switching = row.way_in.acts.contains(&Act::SwitchAccount);
+    let (words, about) = match (in_browser, is_switching) {
+        (true, true) => (row.way_in.words.as_str(), IN_BROWSER),
+        (true, false) => (IN_BROWSER, ""),
+        (false, _) => (row.way_in.words.as_str(), row.way_in.about.as_str()),
+    };
     let wants_key = row.way_in.needs_you
-        && row
-            .way_in
-            .acts
-            .iter()
-            .any(|act| matches!(act, Act::SetKey(_) | Act::ChangeKey(_)));
-    let desktop_note = if wants_key {
+        && (row.way_in.acts.iter()).any(|act| matches!(act, Act::SetKey(_) | Act::ChangeKey(_)));
+    let desktop_note = if wants_key && !its.may(Scope::Admin) {
         Some("Set the key in the desktop app.")
-    } else if raw_action.is_some() && !manages {
+    } else if services::signs_in(row) && !its.may(Scope::Manage) {
         Some("Sign in from the desktop app.")
     } else {
         None
     };
     json!({
         "owner": row.id,
-        "words": row.way_in.words,
-        "about": row.way_in.about,
+        "words": words,
+        "about": about,
         "needs_you": row.way_in.needs_you,
-        "action": action,
+        "main": acts.main,
+        "more": acts.more,
+        "doing": (its.doing)(row.id).filter(|doing| *doing == Doing::SigningOut).map(Doing::words),
+        "is_checking": its.is_checking(row),
         "desktop_note": desktop_note,
-        "in_browser": in_browser == Some(row.id),
+        "in_browser": in_browser,
     })
 }
 
@@ -172,12 +166,8 @@ fn linked_skills(index: &Index, whose: ToolOwner, manages: bool, stale: bool) ->
     }))
 }
 
-pub fn connectors(
-    index: &Index,
-    in_browser: Option<ToolOwner>,
-    manages: bool,
-    stale: bool,
-) -> Vec<Value> {
+pub fn connectors(index: &Index, its: &Services) -> Vec<Value> {
+    let (manages, stale) = (its.may(Scope::Manage), its.stale);
     let rows = connectors::rows(index);
     rows.into_iter()
         .map(|row| {
@@ -185,12 +175,12 @@ pub fn connectors(
                 ToolOwner::Connector(id) => id.to_string(),
                 ToolOwner::Extension(id) => id.to_string(),
             };
-            let oauth_action = mobile_oauth_action(&row);
+            let problems = its.problems(&row);
             let needs_you = row.waits_for_a_sign_in() && !stale;
-            let action_needs_you = needs_you && manages && oauth_action.is_some();
+            let action_needs_you = needs_you && manages && services::signs_in(&row);
             let mark = if needs_you {
                 Some("needs_you")
-            } else if !row.problems.is_empty() && !stale {
+            } else if !problems.is_empty() && !stale {
                 Some("failed")
             } else {
                 None
@@ -201,7 +191,7 @@ pub fn connectors(
                     Some(host) => format!("{status} · {host}"),
                     None => status.to_owned(),
                 }
-            } else if let Some(problem) = row.problems.first() {
+            } else if let Some(problem) = problems.first() {
                 problem.clone()
             } else if let Some(host) = &row.host {
                 host.clone()
@@ -224,7 +214,7 @@ pub fn connectors(
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
             .join(", ");
-            let account = account_view(&row, in_browser, manages, stale);
+            let account = account_view(&row, its);
             let skills = linked_skills(index, row.id, manages, stale);
             json!({
                 "id": id,
@@ -240,7 +230,7 @@ pub fn connectors(
                 "mark": mark,
                 "needs_you": action_needs_you,
                 "account": account,
-                "problems": row.problems,
+                "problems": problems,
                 "skills": skills,
                 "aloud": aloud,
             })
@@ -371,12 +361,8 @@ fn extension_kind(index: &Index, id: &str, about: &ExtensionSummary) -> &'static
     }
 }
 
-pub fn extensions(
-    index: &Index,
-    in_browser: Option<ToolOwner>,
-    manages: bool,
-    stale: bool,
-) -> Vec<Value> {
+pub fn extensions(index: &Index, its: &Services) -> Vec<Value> {
+    let (manages, stale) = (its.may(Scope::Manage), its.stale);
     let all_pages = Pages::of(index, None);
     let mut rows: Vec<(bool, bool, String, Value)> = index
         .state
@@ -391,15 +377,13 @@ pub fn extensions(
             let kind = extension_kind(index, id, &about);
             let mut problems = connector_row
                 .as_ref()
-                .map(|row| row.problems.clone())
+                .map(|row| its.problems(row).to_vec())
                 .unwrap_or_default();
             if let Some(why) = &ext_state.works_nowhere {
                 problems.push(sentence(why));
             }
-            let account = connector_row
-                .as_ref()
-                .map(|row| account_view(row, in_browser, manages, stale));
-            let oauth_action = connector_row.as_ref().and_then(mobile_oauth_action);
+            let account = connector_row.as_ref().map(|row| account_view(row, its));
+            let signs_in = connector_row.as_ref().is_some_and(services::signs_in);
             let cant_sign_in = about
                 .account
                 .as_ref()
@@ -418,8 +402,7 @@ pub fn extensions(
                         .is_some_and(|setup| setup.is == SetupIs::Working)
                 });
             let needs_setup = ext_state.needs_setup && !is_setting_up;
-            let sign_in_actionable =
-                sign_in_needs_attention && manages && !stale && oauth_action.is_some();
+            let sign_in_actionable = sign_in_needs_attention && manages && !stale && signs_in;
             let needs_you = !stale && (sign_in_actionable || needs_setup);
             let mark = if !stale && (sign_in_needs_attention || needs_setup) {
                 Some("needs_you")
@@ -607,7 +590,7 @@ mod tests {
         let link = mock.link(tokio::runtime::Handle::current());
         let index = link.index().await.unwrap();
 
-        let with_manage = connectors(&index, None, true, false);
+        let with_manage = connectors(&index, &Services::for_a_phone());
         assert!(!with_manage.is_empty());
         let linear = with_manage
             .iter()
@@ -615,15 +598,15 @@ mod tests {
             .expect("Linear connector");
         assert_eq!(linear["mark"], "needs_you");
         assert_eq!(linear["needs_you"], true);
-        assert_eq!(linear["account"]["action"], "Sign in again");
+        assert_eq!(linear["account"]["main"]["words"], "Sign in again");
 
-        let without_manage = connectors(&index, None, false, false);
+        let without_manage = connectors(&index, &Services::that_only_reads());
         let linear_ro = without_manage
             .iter()
             .find(|c| c["name"] == "Linear")
             .expect("Linear connector");
         assert_eq!(linear_ro["needs_you"], false);
-        assert_eq!(linear_ro["account"]["action"], Value::Null);
+        assert_eq!(linear_ro["account"]["main"], Value::Null);
         assert_eq!(
             linear_ro["account"]["desktop_note"],
             "Sign in from the desktop app."
@@ -757,7 +740,7 @@ mod tests {
     }
 
     #[test]
-    fn mobile_oauth_action_includes_menu_sign_in_and_connectors_show_problems() {
+    fn a_sign_in_thats_only_in_the_desktops_menu_is_the_main_button_and_connectors_show_problems() {
         use meh_link::{
             api::connectors::{Act as ApiAct, ConnectorState, Trouble, WayIn as ApiWayIn},
             shared::{Connector, McpServer, ProjectScope},
@@ -813,9 +796,9 @@ mod tests {
             },
         );
 
-        let rows = connectors(&index, None, true, false);
+        let rows = connectors(&index, &Services::for_a_phone());
         let docs = rows.iter().find(|r| r["name"] == "Docs").unwrap();
-        assert_eq!(docs["account"]["action"], "Sign in");
+        assert_eq!(docs["account"]["main"]["words"], "Sign in");
 
         let broken = rows.iter().find(|r| r["name"] == "Broken").unwrap();
         assert_eq!(broken["mark"], "failed");
@@ -890,7 +873,7 @@ mod tests {
         );
         index.states = Some(derived);
 
-        let rows = extensions(&index, None, true, false);
+        let rows = extensions(&index, &Services::for_a_phone());
         let acme = rows.iter().find(|r| r["id"] == "acme").unwrap();
         assert_eq!(acme["kind"], "Service");
         assert_eq!(
@@ -902,7 +885,7 @@ mod tests {
         assert_eq!(acme["subtitle"], "Not signed in");
 
         index.services.get_mut("acme").unwrap().has_answered = true;
-        let rows_after = extensions(&index, None, true, false);
+        let rows_after = extensions(&index, &Services::for_a_phone());
         let acme_after = rows_after.iter().find(|r| r["id"] == "acme").unwrap();
         assert_eq!(acme_after["mark"], "needs_you");
         assert_eq!(acme_after["needs_you"], true);

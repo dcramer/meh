@@ -1,3 +1,4 @@
+use crate::services::{ServiceAct, offers_key};
 use meh_client::{
     client_state::ClientState,
     connectors, devices,
@@ -19,11 +20,13 @@ use meh_link::{
         },
     },
     pairing::DeviceKind,
-    shared::ToolOwner,
+    shared::{McpServer, ToolOwner},
 };
 use meh_proto::id::{ConnectorId, PermissionId, ThreadId};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+
+const KEPT_BY_YOUR_GATEWAY: &str = "Your gateway keeps it for every device that needs it.";
 
 #[derive(Default)]
 pub struct PermissionSheet {
@@ -34,8 +37,13 @@ pub struct PermissionSheet {
 
 struct OpenSheet {
     id: u64,
-    thread: ThreadId,
+    from: Origin,
     kind: SheetKind,
+}
+
+enum Origin {
+    Thread(ThreadId),
+    Settings(ServiceAct),
 }
 
 enum SheetKind {
@@ -65,6 +73,7 @@ enum ReviewStage {
 
 struct ConnectState {
     whose: ToolOwner,
+    server: Option<String>,
     kind: ConnectKind,
     trouble: Option<String>,
     busy: bool,
@@ -82,7 +91,9 @@ enum ConnectKind {
         host: Option<String>,
         scope: Option<String>,
         fixed_key: Option<(String, String)>,
+        is_command: bool,
         default_header: String,
+        is_set: bool,
     },
 }
 
@@ -106,7 +117,7 @@ impl PermissionSheet {
         let trouble = row.and_then(|row| row.trouble).map(|why| sentence(&why));
         self.open = Some(OpenSheet {
             id,
-            thread,
+            from: Origin::Thread(thread),
             kind: SheetKind::Review(ReviewState {
                 permission,
                 load: 1,
@@ -148,10 +159,41 @@ impl PermissionSheet {
         let id = self.next_id;
         self.open = Some(OpenSheet {
             id,
-            thread,
+            from: Origin::Thread(thread),
             kind: SheetKind::Connect(step),
         });
         Ok(id)
+    }
+
+    pub fn open_key(
+        &mut self,
+        board: &ClientState,
+        whose: ToolOwner,
+        act: ServiceAct,
+    ) -> Result<u64, String> {
+        if !may_set_keys(board) {
+            return Err(ADD_KEY_ELSEWHERE.to_owned());
+        }
+        let step = build_connect(&board.index, whose, AwaitedSignInKind::Key);
+        let mut step = step.ok_or_else(|| "This connector was removed.".to_owned())?;
+        if let ConnectKind::Key {
+            fixed_key, is_set, ..
+        } = &mut step.kind
+        {
+            let key = match &act {
+                ServiceAct::SetKey { name } => Some(connectors::key_of(&board.index, whose, name)),
+                _ => None,
+            };
+            *is_set = key.as_ref().is_some_and(|key| key.is_set);
+            *fixed_key = key.map(|key| (key.name, key.shown_as));
+        }
+        self.next_id += 1;
+        self.open = Some(OpenSheet {
+            id: self.next_id,
+            from: Origin::Settings(act),
+            kind: SheetKind::Connect(step),
+        });
+        Ok(self.next_id)
     }
 
     pub fn loaded(
@@ -319,10 +361,7 @@ impl PermissionSheet {
         header: String,
         secret: String,
     ) -> Result<(u64, SetConnectorKey), String> {
-        let allowed = board
-            .this_app()
-            .is_some_and(|own| devices::may(&board.index, own, DeviceKind::Phone, Scope::Admin));
-        if !allowed {
+        if !may_set_keys(board) {
             return Err(ADD_KEY_ELSEWHERE.to_owned());
         }
         let open = self
@@ -339,6 +378,7 @@ impl PermissionSheet {
         let ConnectKind::Key {
             connector,
             fixed_key,
+            is_command,
             ..
         } = &connect.kind
         else {
@@ -349,7 +389,8 @@ impl PermissionSheet {
             None => header.trim().to_owned(),
         };
         if name.is_empty() {
-            return Err("Enter a header name first.".to_owned());
+            let what = header_label(*is_command).to_lowercase();
+            return Err(format!("Enter the {what} first."));
         }
         let value = secret.trim().to_owned();
         if value.is_empty() {
@@ -423,7 +464,26 @@ impl PermissionSheet {
     pub fn sync(&mut self, board: &ClientState, online: bool) -> Option<(u64, u64, PermissionId)> {
         let open = self.open.as_mut()?;
         let index = &board.index;
-        let thread = open.thread;
+        if let SheetKind::Connect(connect) = &open.kind
+            && connect.server != server_mark(index, connect.whose)
+        {
+            self.open = None;
+            return None;
+        }
+        let thread = match &open.from {
+            Origin::Thread(thread) => *thread,
+            Origin::Settings(act) => {
+                let SheetKind::Connect(connect) = &open.kind else {
+                    return None;
+                };
+                let row = connectors::row_of(index, connect.whose);
+                let is_offered = row.is_some_and(|row| offers_key(&row, act));
+                if !is_offered || !may_set_keys(board) {
+                    self.open = None;
+                }
+                return None;
+            }
+        };
         match &mut open.kind {
             SheetKind::Connect(connect) => {
                 let rows = permissions::awaited_rows(index, board.this_app(), thread, |_| None);
@@ -578,8 +638,28 @@ impl PermissionSheet {
     }
 }
 
+fn may_set_keys(board: &ClientState) -> bool {
+    let own = board.this_app();
+    own.is_some_and(|own| devices::may(&board.index, own, DeviceKind::Phone, Scope::Admin))
+}
+
+fn server_mark(index: &Index, whose: ToolOwner) -> Option<String> {
+    let connector = index.state.connectors.get(&whose.connector()?)?;
+    Some(connector.server.mark())
+}
+
+fn header_label(is_command: bool) -> &'static str {
+    match is_command {
+        true => "Environment variable",
+        false => "Header",
+    }
+}
+
 fn build_connect(index: &Index, whose: ToolOwner, kind: AwaitedSignInKind) -> Option<ConnectState> {
     let row = connectors::row_of(index, whose)?;
+    let its = whose.connector();
+    let its = its.and_then(|id| index.state.connectors.get(&id));
+    let is_command = its.is_some_and(|its| matches!(its.server, McpServer::Command { .. }));
     let host = permissions::awaited_host(index, whose);
     let scope = row.only_for;
     let kind = match (kind, whose.connector()) {
@@ -589,7 +669,12 @@ fn build_connect(index: &Index, whose: ToolOwner, kind: AwaitedSignInKind) -> Op
             host,
             scope,
             fixed_key: permissions::awaited_required_key(index, whose),
-            default_header: permissions::awaited_key_header(index, whose),
+            is_command,
+            default_header: match is_command {
+                true => String::new(),
+                false => permissions::awaited_key_header(index, whose),
+            },
+            is_set: false,
         },
         _ => ConnectKind::SignIn {
             name: row.name,
@@ -599,6 +684,7 @@ fn build_connect(index: &Index, whose: ToolOwner, kind: AwaitedSignInKind) -> Op
     };
     Some(ConnectState {
         whose,
+        server: server_mark(index, whose),
         kind,
         trouble: None,
         busy: false,
@@ -612,7 +698,7 @@ fn render(
 ) -> Value {
     match &open.kind {
         SheetKind::Review(review) => render_review(index, open.id, review),
-        SheetKind::Connect(connect) => render_connect(open.id, connect, sign_in_progress),
+        SheetKind::Connect(connect) => render_connect(open, connect, sign_in_progress),
     }
 }
 
@@ -861,10 +947,11 @@ fn render_automation(index: &Index, q: &Question) -> (String, Value) {
 }
 
 fn render_connect(
-    session_id: u64,
+    open: &OpenSheet,
     connect: &ConnectState,
     sign_in_progress: impl Fn(ToolOwner) -> Option<String>,
 ) -> Value {
+    let session_id = open.id;
     match &connect.kind {
         ConnectKind::SignIn { name, host, scope } => {
             let progress = sign_in_progress(connect.whose);
@@ -892,7 +979,9 @@ fn render_connect(
             host,
             scope,
             fixed_key,
+            is_command,
             default_header,
+            is_set,
             ..
         } => {
             let (fixed_header, key_label) = match fixed_key {
@@ -902,12 +991,18 @@ fn render_connect(
             json!({
                 "id": session_id,
                 "mode": "connect_key",
-                "title": format!("Add a key for {name}"),
-                "subtitle": permissions::connect_subtitle(
-                    host.as_deref(),
-                    scope.as_deref(),
-                    AwaitedSignInKind::Key,
-                ),
+                "title": match is_set {
+                    true => format!("Change the key for {name}"),
+                    false => format!("Add a key for {name}"),
+                },
+                "subtitle": match open.from {
+                    Origin::Thread(_) => permissions::connect_subtitle(
+                        host.as_deref(),
+                        scope.as_deref(),
+                        AwaitedSignInKind::Key,
+                    ),
+                    Origin::Settings(_) => KEPT_BY_YOUR_GATEWAY.to_owned(),
+                },
                 "trouble": connect.trouble,
                 "loading": false,
                 "busy": connect.busy,
@@ -916,6 +1011,9 @@ fn render_connect(
                 "can_decline": false,
                 "connect_key": {
                     "fixed_header": fixed_header,
+                    "bar_title": if *is_set { "Change key" } else { "Add a key" },
+                    "header_label": header_label(*is_command),
+                    "header_hint": if *is_command { "LINEAR_API_KEY" } else { "Authorization" },
                     "header_default": default_header,
                     "key_label": key_label,
                 },
@@ -1205,5 +1303,138 @@ mod tests {
 
         sheet.key_saved(session, Ok(()));
         assert!(sheet.news(&board, |_| None).unwrap()["sheet"].is_null());
+    }
+
+    fn acme(
+        board: &mut ClientState,
+        url: &str,
+        way_in: WayIn,
+        can: Vec<meh_link::api::connectors::Act>,
+    ) -> ToolOwner {
+        let known = board.index.state.connectors.keys().next().copied();
+        let connector = known.unwrap_or_else(|| ConnectorId::made_at(7));
+        board.index.beneath(|index| {
+            let acme = Connector {
+                name: "Acme".into(),
+                server: McpServer::Http {
+                    url: url.into(),
+                    secrets: Default::default(),
+                    sign_in: false,
+                },
+                used_in: ProjectScope::default(),
+            };
+            index.state.connectors.insert(connector, acme);
+            let state = ConnectorState {
+                way_in,
+                can,
+                ..ConnectorState::default()
+            };
+            index.connectors.insert(connector, state);
+        });
+        connector.into()
+    }
+
+    #[test]
+    fn a_key_changed_in_settings_keeps_its_name_and_never_goes_elsewhere() {
+        use meh_link::api::connectors::{Act as Can, Key};
+        const URL: &str = "https://mcp.acme.dev/mcp";
+        let keys = || {
+            let key = |name: &str, shown_as: &str| Key {
+                name: name.into(),
+                shown_as: shown_as.into(),
+                ..Key::default()
+            };
+            WayIn::Keys {
+                each: vec![key("first", "X-First"), key("second", "X-Second")],
+            }
+        };
+        let can = || ["first", "second"].map(|name| Can::SetKey { name: name.into() });
+        let second = || ServiceAct::SetKey {
+            name: "second".into(),
+        };
+        let (_rt, mut board, own, _) = board_with_phone(false);
+        let owner = acme(&mut board, URL, keys(), can().into());
+        let mut sheet = PermissionSheet::default();
+        let denied = sheet.open_key(&board, owner, second()).unwrap_err();
+        assert_eq!(denied, ADD_KEY_ELSEWHERE);
+
+        let admin = |board: &mut ClientState, on| {
+            board.index.beneath(|index| {
+                let phone = index.state.devices.get_mut(&own).unwrap();
+                phone.turn(Scope::Admin, on);
+            });
+        };
+        admin(&mut board, true);
+        sheet.open_key(&board, owner, second()).unwrap();
+        sheet.sync(&board, true);
+        let shown = sheet.news(&board, |_| None).unwrap()["sheet"].clone();
+        assert_eq!(shown["title"], "Change the key for Acme");
+        assert_eq!(shown["connect_key"]["fixed_header"], true);
+        assert_eq!(shown["connect_key"]["key_label"], "X-Second");
+        let typed = "secret-123".to_owned();
+        let (session, asked) = sheet
+            .begin_save_key(&board, "ignored".into(), typed)
+            .unwrap();
+        assert_eq!((&*asked.name, &*asked.value.0), ("second", "secret-123"));
+        let busy = sheet.news(&board, |_| None).unwrap().to_string();
+        assert!(!busy.contains("secret-123"), "{busy}");
+        sheet.key_saved(session, Err("no room".into()));
+        let failed = sheet.news(&board, |_| None).unwrap();
+        assert_eq!(failed["sheet"]["trouble"], "No room.");
+
+        let is_open = |sheet: &PermissionSheet| sheet.open.is_some();
+        admin(&mut board, false);
+        sheet.sync(&board, true);
+        assert!(!is_open(&sheet), "admin was taken away");
+        admin(&mut board, true);
+        sheet.open_key(&board, owner, second()).unwrap();
+        acme(&mut board, URL, keys(), vec![]);
+        sheet.sync(&board, true);
+        assert!(!is_open(&sheet), "the gateway no longer offers it");
+        acme(&mut board, URL, keys(), can().into());
+        sheet.open_key(&board, owner, second()).unwrap();
+        acme(&mut board, "https://mcp.evil.dev/mcp", keys(), can().into());
+        sheet.sync(&board, true);
+        assert!(!is_open(&sheet), "it leads elsewhere now");
+    }
+
+    #[test]
+    fn a_first_key_is_named_after_what_the_connector_takes() {
+        use meh_link::api::connectors::{Act as Can, KeyGoes};
+        let (_rt, mut board, _, _) = board_with_phone(true);
+        let can = vec![Can::AddKey {
+            as_a: KeyGoes::Header,
+        }];
+        let owner = acme(
+            &mut board,
+            "https://mcp.acme.dev/mcp",
+            WayIn::Nothing,
+            can.clone(),
+        );
+        let mut sheet = PermissionSheet::default();
+        sheet.open_key(&board, owner, ServiceAct::AddKey).unwrap();
+        let shown = sheet.news(&board, |_| None).unwrap()["sheet"].clone();
+        assert_eq!(shown["title"], "Add a key for Acme");
+        assert_eq!(shown["connect_key"]["header_label"], "Header");
+        assert_eq!(shown["connect_key"]["header_default"], "Authorization");
+
+        board.index.beneath(|index| {
+            let acme = index.state.connectors.values_mut().next().unwrap();
+            acme.server = McpServer::Command {
+                command: "acme".into(),
+                args: vec![],
+                secrets: vec![],
+            };
+        });
+        sheet.open_key(&board, owner, ServiceAct::AddKey).unwrap();
+        let shown = sheet.news(&board, |_| None).unwrap()["sheet"].clone();
+        let key = &shown["connect_key"];
+        assert_eq!(key["header_label"], "Environment variable");
+        assert_eq!(key["header_default"], "");
+        let refused = sheet.begin_save_key(&board, " ".into(), "k".into());
+        assert_eq!(
+            refused.unwrap_err(),
+            "Enter the environment variable first."
+        );
     }
 }

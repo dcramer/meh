@@ -35,7 +35,10 @@ struct ServiceAccount: Codable, Equatable, Sendable {
     let words: String
     let about: String
     let needsYou: Bool
-    let action: String?
+    let main: ServiceAct?
+    let more: [ServiceAct]
+    let doing: String?
+    let isChecking: Bool
     let desktopNote: String?
     let inBrowser: Bool
 }
@@ -244,10 +247,16 @@ struct ConnectorScreen: View {
         gateway.connectors.first { $0.id == id }
     }
 
+    private var tools: ServiceTools? {
+        connector.flatMap { gateway.servicePage(of: $0.account.owner)?.tools }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if let connector {
-                TopBar(title: connector.name, note: connector.host, back: back) { EmptyView() }
+                TopBar(title: connector.name, note: connector.host, back: back) {
+                    ServiceMenu(account: connector.account)
+                }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {
                         ServiceAccountCard(account: connector.account)
@@ -259,6 +268,7 @@ struct ConnectorScreen: View {
                             }
                             .outlinedGroup()
                         }
+                        if let tools { ServiceToolsGroup(tools: tools) }
                         if let skills = connector.skills {
                             VStack(spacing: 1) {
                                 HubRow(
@@ -291,6 +301,7 @@ struct ConnectorScreen: View {
             }
         }
         .background(look.ink)
+        .looksAtService(connector?.account.owner)
     }
 
     private func facts(of connector: ConnectorInfo) -> [(label: String, value: String)] {
@@ -763,10 +774,16 @@ struct ExtensionScreen: View {
         gateway.extensions.first { $0.id == id }
     }
 
+    private var tools: ServiceTools? {
+        item?.account.flatMap { gateway.servicePage(of: $0.owner)?.tools }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if let item {
-                TopBar(title: item.name, note: item.host, back: back) { EmptyView() }
+                TopBar(title: item.name, note: item.host, back: back) {
+                    ServiceMenu(account: item.account)
+                }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {
                         if let account = item.account {
@@ -811,6 +828,7 @@ struct ExtensionScreen: View {
                                 }
                             }
                         }
+                        if let tools { ServiceToolsGroup(tools: tools) }
                         if let skills = item.skills {
                             VStack(spacing: 1) {
                                 HubRow(
@@ -849,6 +867,7 @@ struct ExtensionScreen: View {
             }
         }
         .background(look.ink)
+        .looksAtService(item?.account?.owner)
     }
 }
 
@@ -859,32 +878,42 @@ private struct ServiceAccountCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Panel {
-                HStack(spacing: 12) {
-                    if account.needsYou {
-                        StateMark(state: .needsYou)
-                    }
-                    BesideOrBelow(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(account.inBrowser ? "Finish in your browser" : account.words)
-                                .font(.sans(Size.control, .medium))
-                                .foregroundStyle(look.text)
-                                .fixedSize(horizontal: false, vertical: true)
-                            if !account.about.isEmpty, !account.inBrowser {
-                                Text(account.about)
-                                    .font(.control)
-                                    .foregroundStyle(look.quiet)
+            VStack(spacing: 1) {
+                Panel {
+                    HStack(spacing: 12) {
+                        if account.needsYou {
+                            StateMark(state: .needsYou)
+                        }
+                        BesideOrBelow(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(account.words)
+                                    .font(.sans(Size.control, .medium))
+                                    .foregroundStyle(look.text)
                                     .fixedSize(horizontal: false, vertical: true)
+                                if !account.about.isEmpty {
+                                    Text(account.about)
+                                        .font(.control)
+                                        .foregroundStyle(look.quiet)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            .multilineTextAlignment(.leading)
+                        } second: {
+                            if account.inBrowser {
+                                PlainButton(words: "Cancel") { gateway.stopSignIn() }
+                            } else if let doing = account.doing {
+                                waiting(doing)
+                            } else if let main = account.main {
+                                PlainButton(words: main.words) { gateway.act(main, on: account.owner) }
                             }
                         }
-                        .multilineTextAlignment(.leading)
-                    } second: {
-                        if account.inBrowser {
-                            PlainButton(words: "Cancel") { gateway.stopSignIn() }
-                        } else if let action = account.action {
-                            PlainButton(words: action) { gateway.signInService(account.owner) }
-                        }
                     }
+                }
+                if account.isChecking {
+                    Panel(isSlim: true) { waiting("Checking") }
+                }
+                if let access = gateway.servicePage(of: account.owner)?.access {
+                    ServiceAccessRow(access: access)
                 }
             }
             .outlinedGroup()
@@ -895,6 +924,16 @@ private struct ServiceAccountCard: View {
                     .padding(.horizontal, 16)
             }
         }
+    }
+
+    private func waiting(_ words: String) -> some View {
+        HStack(spacing: 10) {
+            Spinner(size: Size.icon)
+            Text(words)
+                .font(.control)
+                .foregroundStyle(look.quiet)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
