@@ -5,12 +5,12 @@ use crate::{
 };
 use meh_link::{
     api::gateway_rpc,
-    shared::{Profile, Project, State},
+    shared::{Connector, LegacyScope, McpServer, Profile, Project, SpaceRef, State},
 };
 use meh_proto::{
     content::Block,
     event::{Archived, Event, ModelChoice},
-    id::{MessageId, ProfileId},
+    id::{ConnectorId, MessageId, ProfileId},
     profile::{Account, Harness},
 };
 use std::fs;
@@ -149,6 +149,63 @@ async fn its_instructions_name_linked_projects_with_their_repositories() {
     let text = bench.agents_md();
     let linked = "## Linked projects\n\n- notes\n- web (acme/web)\n";
     assert!(text.contains(linked), "{text}");
+}
+
+#[tokio::test]
+async fn it_has_the_tools_of_its_linked_projects_connectors_while_theyre_linked() {
+    let bench = Bench::new().await;
+    let thread = bench.starts().await;
+    let [web, api, calc] = [1, 2, 3].map(ProjectId::made_at);
+    let mut state = bench.device.state();
+    for (id, group) in [(web, None), (api, None), (calc, Some("Work".to_owned()))] {
+        let project = Project {
+            group,
+            ..Project::default()
+        };
+        state.projects.insert(id, project);
+    }
+    let service = |name: &str| McpServer::Http {
+        url: format!("https://{name}.example/mcp"),
+        secrets: BTreeMap::new(),
+        sign_in: false,
+    };
+    let program = McpServer::Command {
+        command: "node".into(),
+        args: vec![],
+        secrets: vec![],
+    };
+    let connectors = [
+        ("web", web, service("web")),
+        ("api", api, service("api")),
+        ("calc", calc, service("calc")),
+        ("program", web, program),
+    ];
+    for (at, (name, project, server)) in (1..).zip(connectors) {
+        let connector = Connector {
+            name: name.into(),
+            server,
+            used_in: LegacyScope::Project(project).into(),
+        };
+        state.connectors.insert(ConnectorId::made_at(at), connector);
+    }
+    for (linked, expected) in [
+        (&[][..], &[][..]),
+        (&[web], &["web"]),
+        (&[web, api, calc], &["web", "api"]),
+        (&[api], &["api"]),
+        (&[], &[]),
+    ] {
+        let space = SpaceRef {
+            linked_projects: linked.iter().copied().collect(),
+            ..SpaceRef::default()
+        };
+        state.spaces.insert(bench.space, space);
+        bench.device.set_state(state.clone());
+        let servers = bench.device.servers(thread).into_iter();
+        let names: BTreeSet<_> = servers.map(|its| its.name).collect();
+        let expected: BTreeSet<_> = expected.iter().map(|its| (*its).to_owned()).collect();
+        assert_eq!(names, expected, "{linked:?}");
+    }
 }
 
 #[tokio::test]

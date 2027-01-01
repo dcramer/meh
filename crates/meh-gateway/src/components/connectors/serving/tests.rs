@@ -3,6 +3,7 @@ mod services;
 use super::*;
 use crate::{
     base::secrets::SecretId,
+    components::spaces::tests::{keep_space, owned_by},
     test_harness::{Adds, Bench, Worker, connector, project, summary},
 };
 use axum::{
@@ -13,12 +14,12 @@ use axum::{
     routing::post,
 };
 use meh_link::api::{
-    Report, WorkerInfo,
+    Report, SpaceSummary, WorkerInfo,
     connectors::{Act, ConnectorState, GetConnector, RemoveConnector},
     settings::{Change, Grouped},
 };
 use meh_link::shared::{LegacyScope, ProjectScope};
-use meh_proto::id::{ConnectorId, ProfileId, ProjectId};
+use meh_proto::id::{ConnectorId, ProfileId, ProjectId, SpaceId};
 use std::{
     pin::Pin,
     task::{Context, Poll},
@@ -421,6 +422,64 @@ async fn only_a_thread_there_whose_project_has_it_gets_to_a_service() {
     let refused = office.asks(0, office.thread, "logging/setLevel", json!({}));
     assert_eq!(refused.await.unwrap_err().code, rpc::NO_METHOD);
     assert!(office.service.called().is_empty());
+}
+
+#[tokio::test]
+async fn a_space_calls_a_connector_only_while_a_linked_project_of_its_group_has_it() {
+    let office = Office::new().await;
+    let gateway = &office.bench.gateway;
+    let index = gateway.index();
+    let project_of = |thread| index.threads[&thread].target.project().unwrap();
+    let [api, private] = [office.thread, office.elsewhere].map(project_of);
+    let uses = |state: &mut Settings, used_in: LegacyScope| {
+        state.connectors.get_mut(&connector()).unwrap().used_in = used_in.into();
+    };
+    office
+        .bench
+        .edits(|state| uses(state, LegacyScope::Project(api)))
+        .unwrap();
+    let (space, thread) = (SpaceId::made_at(1), ThreadId::made_at(3));
+    let links = |group: Option<&str>, linked: &[ProjectId]| {
+        let its = SpaceSummary {
+            thread_id: thread,
+            group: group.map(str::to_owned),
+            linked_projects: linked.iter().copied().collect(),
+            ..owned_by(office.workers[0].id)
+        };
+        keep_space(gateway, space, &its);
+    };
+    links(Some("Work"), &[]);
+    let report = Report::Thread {
+        thread,
+        target: space.into(),
+        summary: summary(ProfileId::made_at(1)).into(),
+    };
+    office.workers[0].reports(gateway, report);
+    let find = || json!({"name": "find", "arguments": {}});
+    let calls = async |by| office.asks(by, thread, "tools/call", find()).await;
+    assert_eq!(why(calls(0).await), NOT_THERE, "nothing is linked");
+
+    links(Some("Work"), &[api]);
+    calls(0).await.unwrap();
+    let another_device = why(calls(1).await);
+    assert_eq!(another_device, "this device doesn't run that thread");
+    links(Some("Work"), &[]);
+    assert_eq!(why(calls(0).await), NOT_THERE, "it was unlinked");
+
+    links(None, &[private]);
+    office
+        .bench
+        .edits(|state| uses(state, LegacyScope::Project(private)))
+        .unwrap();
+    calls(0).await.unwrap();
+    office
+        .bench
+        .edits(|state| state.projects.get_mut(&private).unwrap().group = Some("Work".into()))
+        .unwrap();
+    assert_eq!(why(calls(0).await), NOT_THERE, "its project left the group");
+    let kept = gateway.index().spaces[&space].linked_projects.clone();
+    assert!(kept.is_empty(), "the link went too");
+    assert_eq!(office.service.called(), ["find", "find"]);
 }
 
 #[tokio::test]

@@ -5,7 +5,7 @@ use crate::{
         projects::RemoveProject,
         settings::{Change, Grouped, Named},
     },
-    shared::{ChatRoom, McpServer, setting::Setting},
+    shared::{ChatRoom, McpServer, SpaceRef, setting::Setting},
 };
 use Which::{Chats, Group, In, Projects};
 use meh_proto::{
@@ -762,4 +762,123 @@ fn one_that_is_only_elsewhere_isnt_told_from_one_that_isnt_there() {
             "{used_in:?}"
         );
     }
+}
+
+fn space() -> SpaceId {
+    format!("{:026}", 1).parse().unwrap()
+}
+
+fn service() -> McpServer {
+    McpServer::Http {
+        url: "https://tracker.example/mcp".to_owned(),
+        secrets: BTreeMap::new(),
+        sign_in: false,
+    }
+}
+
+impl All {
+    fn links(&mut self, group: Option<&str>, projects: &[&str]) {
+        let its = SpaceRef {
+            name: "Launch".to_owned(),
+            group: group.map(str::to_owned),
+            thread_id: None,
+            linked_projects: projects.iter().map(|name| project(name)).collect(),
+        };
+        self.state.spaces.insert(space(), its);
+    }
+
+    fn adds_service(&mut self, at: u64, name: &str, is_for: LegacyScope) -> ConnectorId {
+        let id = self.adds(at, name, is_for).unwrap();
+        self.state.connectors.get_mut(&id).unwrap().server = service();
+        id
+    }
+
+    fn of_space(&self) -> Vec<ConnectorId> {
+        let its = self.state.connectors_for(space().into());
+        for id in self.state.connectors.keys() {
+            let access = self.state.connector_access(*id, space().into());
+            assert_eq!(access == ProjectAccess::On, its.contains(id));
+        }
+        its.into_iter().collect()
+    }
+
+    fn conflicts(&self) -> Vec<(ConnectorId, ConnectorConflict)> {
+        let all = self.state.connector_conflicts(space());
+        all.into_iter().collect()
+    }
+}
+
+#[test]
+fn a_space_has_the_connectors_of_every_linked_project_until_its_unlinked() {
+    let mut all = All::new();
+    let group = all.adds_service(1, "Mail", work());
+    let web = all.adds_service(2, "Linear", only(WEB));
+    let api = all.adds_service(3, "Sentry", only(API));
+    let both = all.adds_service(4, "Notion", only(WEB));
+    all.turns(both, In(API), true).unwrap();
+
+    all.links(Some("Work"), &[]);
+    assert_eq!(all.of_space(), [group]);
+    all.links(Some("Work"), &[WEB]);
+    assert_eq!(all.of_space(), [group, web, both]);
+    all.links(Some("Work"), &[WEB, API]);
+    assert_eq!(all.of_space(), [group, web, api, both]);
+    all.links(Some("Work"), &[API]);
+    assert_eq!(all.of_space(), [group, api, both]);
+    all.links(Some("Work"), &[]);
+    assert_eq!(all.of_space(), [group]);
+    assert_eq!(all.conflicts(), []);
+
+    all.turns(group, In(WEB), false).unwrap();
+    all.links(Some("Work"), &[WEB]);
+    assert_eq!(all.of_space(), [group, web, both], "the group still has it");
+}
+
+#[test]
+fn a_link_to_another_group_gives_a_space_nothing() {
+    let mut all = All::new();
+    let web = all.adds_service(1, "Linear", only(WEB));
+    let calc = all.adds_service(2, "Sentry", only(CALC));
+    let used_in = all.state.connectors[&web].used_in.clone();
+    for (group, expected) in [(Some("Work"), vec![web]), (None, vec![calc])] {
+        all.links(group, &[WEB, CALC]);
+        assert_eq!(all.of_space(), expected);
+        assert_eq!(all.conflicts(), []);
+        let has_web = all.state.includes_target(&used_in, space().into());
+        assert_eq!(has_web, group.is_some());
+    }
+    all.links(Some("Home"), &[WEB, CALC]);
+    assert_eq!(all.of_space(), []);
+
+    all.links(Some("Work"), &[WEB]);
+    all.put_in(Grouped::Project(project(WEB)), Some("Home"))
+        .unwrap();
+    assert_eq!(all.of_space(), [], "the project left the group");
+}
+
+#[test]
+fn a_space_never_guesses_between_connectors_of_the_same_name() {
+    use ConnectorConflict::{AmbiguousName, NeedsCheckout, OverriddenByGroup};
+
+    let mut all = All::new();
+    let web = all.adds_service(1, "Tracker", only(WEB));
+    let api = all.adds(2, "tracker", only(API)).unwrap();
+    all.links(Some("Work"), &[WEB, API]);
+    assert_eq!(all.of_space(), []);
+    assert_eq!(
+        all.conflicts(),
+        [(web, AmbiguousName), (api, AmbiguousName)]
+    );
+    all.links(Some("Work"), &[API]);
+    assert_eq!(all.of_space(), [], "its program belongs in the checkout");
+    assert_eq!(all.conflicts(), [(api, NeedsCheckout)]);
+    all.links(Some("Work"), &[WEB]);
+    assert_eq!(all.of_space(), [web]);
+    assert_eq!(all.conflicts(), []);
+
+    let group = all.adds(3, "Tracker", work()).unwrap();
+    all.links(Some("Work"), &[WEB, API]);
+    assert_eq!(all.of_space(), [group]);
+    let overridden = [(web, OverriddenByGroup), (api, OverriddenByGroup)];
+    assert_eq!(all.conflicts(), overridden);
 }

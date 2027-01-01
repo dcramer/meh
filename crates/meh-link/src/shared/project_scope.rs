@@ -11,7 +11,7 @@ use crate::{
     servers::as_agents_know,
 };
 use meh_proto::{
-    id::{ConnectorId, DeviceId, ProjectId},
+    id::{ConnectorId, DeviceId, ProjectId, SpaceId},
     thread::ThreadTarget,
 };
 use serde::{Deserialize, Serialize};
@@ -76,6 +76,19 @@ pub enum ProjectAccess {
     On,
     Off,
     Elsewhere,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConnectorConflict {
+    OverriddenByGroup,
+    AmbiguousName,
+    NeedsCheckout,
+}
+
+#[derive(Default)]
+struct SpaceConnectors {
+    served: BTreeSet<ConnectorId>,
+    conflicts: BTreeMap<ConnectorId, ConnectorConflict>,
 }
 
 enum Shared<'a> {
@@ -811,11 +824,9 @@ impl State {
                 let its = self.spaces.get(&id);
                 its.is_some_and(|its| {
                     used_in.has_projects_in(its.group.as_ref())
-                        || its.linked_projects.iter().any(|project| {
-                            self.projects
-                                .get(project)
-                                .is_some_and(|proj| used_in.includes(*project, proj))
-                        })
+                        || self
+                            .linked_projects(id)
+                            .any(|(project, its)| used_in.includes(project, its))
                 })
             }
             ThreadTarget::Chat(id) => {
@@ -837,13 +848,71 @@ impl State {
             }
             ThreadTarget::Space(id) => id,
         };
-        let Some(space) = self.spaces.get(&space) else {
-            return BTreeSet::new();
+        self.space_connectors(space).served
+    }
+
+    pub fn linked_projects(&self, space: SpaceId) -> impl Iterator<Item = (ProjectId, &Project)> {
+        let space = self.spaces.get(&space);
+        let all = space.into_iter().flat_map(|space| {
+            let links = space.linked_projects.iter();
+            links.map(move |id| (*id, &space.group))
+        });
+        all.filter_map(|(id, group)| {
+            let its = self.projects.get(&id)?;
+            (its.group == *group).then_some((id, its))
+        })
+    }
+
+    pub fn connector_conflicts(&self, space: SpaceId) -> BTreeMap<ConnectorId, ConnectorConflict> {
+        self.space_connectors(space).conflicts
+    }
+
+    fn space_connectors(&self, space: SpaceId) -> SpaceConnectors {
+        let Some(its) = self.spaces.get(&space) else {
+            return SpaceConnectors::default();
         };
-        let group = space.group.as_ref();
-        let its = self.connectors.iter();
-        let its = its.filter(|(_, it)| it.used_in.has_projects_in(group));
-        narrowest(its.map(|(id, it)| (*id, it, (false, it.used_in.names_projects_in(group)))))
+        let group = its.group.as_ref();
+        let (in_group, others): (Vec<_>, Vec<_>) = self
+            .connectors
+            .iter()
+            .partition(|(_, it)| it.used_in.has_projects_in(group));
+        let in_group = in_group.into_iter();
+        let served = narrowest(
+            in_group.map(|(id, it)| (*id, it, (false, it.used_in.names_projects_in(group)))),
+        );
+        let names = served
+            .iter()
+            .map(|id| as_agents_know(&self.connectors[id].name));
+        let group_names: BTreeSet<_> = names.collect();
+        let mut linked: BTreeMap<String, Vec<(ConnectorId, &Connector)>> = BTreeMap::new();
+        for (id, it) in others {
+            let mut projects = self.linked_projects(space);
+            if projects.any(|(project, its)| it.used_in.includes(project, its)) {
+                let same_name = linked.entry(as_agents_know(&it.name)).or_default();
+                same_name.push((*id, it));
+            }
+        }
+        let mut all = SpaceConnectors {
+            served,
+            conflicts: BTreeMap::new(),
+        };
+        for (name, same_name) in linked {
+            let is_ambiguous = same_name.len() > 1;
+            for (id, it) in same_name {
+                let conflict = if group_names.contains(&name) {
+                    ConnectorConflict::OverriddenByGroup
+                } else if is_ambiguous {
+                    ConnectorConflict::AmbiguousName
+                } else if it.server.is_on_the_device() {
+                    ConnectorConflict::NeedsCheckout
+                } else {
+                    all.served.insert(id);
+                    continue;
+                };
+                all.conflicts.insert(id, conflict);
+            }
+        }
+        all
     }
 
     pub fn is_used_on(&self, device: DeviceId, extension: &str) -> bool {
