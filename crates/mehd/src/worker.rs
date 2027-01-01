@@ -798,6 +798,7 @@ impl Worker {
             }
             let mut actor = worker.shared.actor(thread)?;
             let mut handled = false;
+            let mut rejected = false;
             if let Some(session) = attached.sessions.remove(&thread) {
                 let already_ended =
                     session.ended && actor.is_already_ended(&session.run_id, session.last_seq);
@@ -805,6 +806,8 @@ impl Worker {
                     runtime.ack(&session.run_id, session.last_seq);
                 } else if actor.attach_session(session) {
                     handled = true;
+                } else {
+                    rejected = true;
                 }
             }
             if let Some(script) = attached.scripts.remove(&thread) {
@@ -817,7 +820,7 @@ impl Worker {
                     runtime.ack_script(&script.script_id);
                 }
             }
-            if !handled && !actor.is_closing_session() {
+            if rejected || !handled {
                 actor.recover_after_disconnect(CutOff::Meh, None);
             }
             actors.push((thread, actor));

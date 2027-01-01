@@ -498,17 +498,12 @@ async fn attach_acknowledges_a_rejected_agent_that_already_ended() {
 }
 
 #[tokio::test]
-async fn attach_keeps_the_thread_held_until_ending_a_rejected_agent_succeeds() {
+async fn attach_waits_to_start_until_the_rejected_agent_has_ended() {
     let mut bench = Bench::new();
     let thread = bench.idle_thread().await;
     let run_id = bench.fake.0.lock().unwrap().run_id.clone();
     bench.worker.detach().await;
-    let ends_after = Arc::new(tokio::sync::Notify::new());
-    {
-        let mut script = bench.fake.0.lock().unwrap();
-        script.end_answers = vec![Err("it won't end".to_owned())];
-        script.ends_after = Some(ends_after.clone());
-    }
+    bench.fake.0.lock().unwrap().ends_after = Some(Arc::new(tokio::sync::Notify::new()));
     let program_match = ProgramMatch::Exact("/bin/agent".into());
     let expected_match = program_match.clone();
     attaches_again(&mut bench, thread, move |session| {
@@ -518,34 +513,42 @@ async fn attach_keeps_the_thread_held_until_ending_a_rejected_agent_succeeds() {
     });
     meh_testing::until(
         || async { bench.fake.0.lock().unwrap().end_requests.len() },
-        |count| *count >= 2,
+        |count| *count == 1,
     )
     .await;
-    assert_eq!(
-        bench.launches(),
-        [None],
-        "no new agent starts while the old one may be alive"
-    );
     {
         let script = bench.fake.0.lock().unwrap();
         assert!(!script.ended.contains(&run_id));
-        assert_eq!(script.end_requests.len(), 2);
-        for (stop_all, matcher) in &script.end_requests {
-            assert!(!stop_all, "only the rejected agent's program is stopped");
-            assert_eq!(matcher, &Some(expected_match.clone()));
-        }
+        assert_eq!(script.end_requests, [(false, Some(expected_match))]);
     }
+    bench.say_as_a_person(thread, "two").await;
+    bench.fake.say(EventKind::AgentMessage {
+        id: MessageId::made_at(1),
+        content: vec![Block::text("from the rejected agent")],
+    });
+    meh_testing::passes(Duration::from_millis(30)).await;
+    assert_eq!(
+        bench.launches(),
+        [None],
+        "no new agent starts while the old one is ending"
+    );
+    assert!(!bench.fake.heard().iter().any(|heard| heard == "send two"));
+    let ends_after = bench.fake.0.lock().unwrap().ends_after.clone().unwrap();
     ends_after.notify_one();
     meh_testing::until(
         || async { bench.fake.0.lock().unwrap().ended.contains(&run_id) },
         |ended| *ended,
     )
     .await;
-    bench.is_settled().await;
-    assert!(!bench.fake.heard().iter().any(|heard| heard == "send two"));
-    bench.say_as_a_person(thread, "two").await;
     bench.started().await;
     assert_eq!(bench.launches(), [None, Some("session-1".into())]);
+    assert_eq!(bench.fake.heard().last().unwrap(), "send two");
+    let log = bench.worker.after(thread, 0, 1000).unwrap();
+    assert!(
+        !log.iter()
+            .any(|event| format!("{event:?}").contains("from the rejected agent")),
+        "the rejected agent's output is not saved: {log:#?}"
+    );
 }
 
 #[tokio::test]

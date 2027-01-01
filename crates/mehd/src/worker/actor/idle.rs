@@ -27,7 +27,6 @@ impl Actor {
         let is_at_it = self.process.is_running()
             || self.process.is_starting()
             || self.process.is_leaving()
-            || self.closing.is_some()
             || self.looks.is_some()
             || self.setup.is_some()
             || self.unpacking.is_some()
