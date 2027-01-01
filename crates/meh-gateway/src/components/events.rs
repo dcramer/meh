@@ -2,7 +2,7 @@ mod book;
 mod store;
 
 pub use book::{Arrived, Book, EventWait, MOST_EVENTS, Poll, Subscribed};
-pub use store::TABLES;
+pub use store::{AUTOMATION_TABLES, TABLES};
 
 use crate::{Result, Step, View, base::Tx};
 use meh_link::shared::ToolOwner;

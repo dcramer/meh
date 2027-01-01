@@ -1,19 +1,23 @@
 use super::actions::execution_target;
 use crate::{
-    Core, Gateway, Keep, Result, View, While,
+    Core, Gateway, GatewayError, Keep, Result, Step, View, While,
     base::work::{Did, Every, Job, Next},
     components::{automations, threads},
     now_ms,
     shared::threads::Turned,
     workflows::threads::delete_with,
 };
-use meh_automations::schedule::{MissDecision, compute_next_run_ms, evaluate_miss_policy};
+use meh_automations::{
+    events::{describe_events, has_happened},
+    schedule::{MissDecision, compute_next_run_ms, evaluate_miss_policy, event_run_due_ms},
+};
 use meh_link::{
     api::{
         GatewayRequest, Index, ListedAutomation, News, StartThread, ThreadCommand, Why, agents,
         automations::{
-            AutomationDetail, AutomationRun, AutomationRunContext, MAX_CONSECUTIVE_FAILURES,
-            PausedReason, RUN_TIMEOUT_MS, ReportMode, RunLifecycle, RunStatus,
+            AutomationDetail, AutomationRun, AutomationRunContext, AutomationSchedule,
+            MAX_CONSECUTIVE_FAILURES, MAX_EVENT_RUNS_PER_DAY, PausedReason, RUN_TIMEOUT_MS,
+            ReportMode, RunLifecycle, RunStatus,
         },
         background_jobs::{JobKey, JobKind},
         gateway_rpc,
@@ -42,6 +46,8 @@ const RESERVED_RETRY_MS: u64 = 15_000;
 const DEFAULT_QUOTA_RETRY_MS: u64 = 15 * 60 * 1000;
 const RESERVED_STALE_MS: u64 = 60_000;
 const RESERVED_GIVE_UP_MS: u64 = 3 * RESERVED_STALE_MS;
+const EVENT_RETRY_MS: u64 = 1_000;
+const EVENT_RUNS_COUNT_FOR_MS: u64 = 24 * 60 * 60 * 1000;
 const KEEP_RUNS_PER_AUTOMATION: usize = 200;
 
 fn job_key(id: AutomationId) -> JobKey {
@@ -176,7 +182,110 @@ pub async fn run_now(gateway: &Gateway, id: AutomationId) -> Result<AutomationRu
     }
 }
 
-async fn tick_one(gateway: Gateway, id: AutomationId) -> Did {
+enum EventPlan {
+    Nothing,
+    WaitUntil(u64),
+    Dispatch {
+        detail: Box<AutomationDetail>,
+        ready: Box<ReadyDispatch>,
+    },
+}
+
+fn has_run_too_often(
+    view: &View,
+    detail: &AutomationDetail,
+    now: u64,
+) -> Result<Option<Vec<ThreadId>>> {
+    let since_ms = now.saturating_sub(EVENT_RUNS_COUNT_FOR_MS);
+    let since_ms = since_ms.max(detail.progress.resumed_at_ms.unwrap_or_default());
+    let most = MAX_EVENT_RUNS_PER_DAY;
+    let runs = view.read(|db| automations::runs_since(db, detail.id, since_ms, most))?;
+    let threads = || runs.iter().filter_map(|(_, thread)| *thread).collect();
+    Ok((runs.len() >= most).then(threads))
+}
+
+fn pause_after_too_many_runs(
+    core: &mut Core,
+    mut detail: AutomationDetail,
+    threads: &[ThreadId],
+) -> Result<()> {
+    let view = core.view();
+    let listed = &view.index().threads;
+    let latest = threads.iter().copied().find(|its| listed.contains_key(its));
+    let name = detail.definition.name.clone();
+    detail.definition.enabled = false;
+    detail.definition.paused_reason = Some(PausedReason::TooManyRuns);
+    detail.definition.paused_error = None;
+    detail.definition_rev = detail.definition_rev.saturating_add(1);
+    core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+        automations::update_automation(step, &detail)?;
+        if let Some(thread) = latest {
+            step.show(News::Alert {
+                thread,
+                why: Why::Failed,
+                text: format!(
+                    "Automation \"{name}\" paused after {MAX_EVENT_RUNS_PER_DAY} runs in a day"
+                ),
+                threads: vec![],
+            });
+        }
+        Ok(())
+    })
+}
+
+fn plan_event_run(core: &mut Core, detail: AutomationDetail, now: u64) -> Result<EventPlan> {
+    let view = core.view();
+    let waiting = view.read(|db| automations::waiting_events(db, detail.id))?;
+    let Some(waiting) = waiting.filter(|its| has_happened(&its.outcome)) else {
+        return Ok(EventPlan::Nothing);
+    };
+    let due_ms = event_run_due_ms(
+        waiting.arrived_ms.min(now),
+        detail.definition.active_hours.as_ref(),
+        &detail.definition.envelope,
+        detail.progress.last_started_at_ms,
+        now,
+    );
+    let Some(due_ms) = due_ms.ok() else {
+        return Ok(EventPlan::Nothing);
+    };
+    if now < due_ms {
+        return Ok(EventPlan::WaitUntil(due_ms));
+    }
+    if let Some(threads) = has_run_too_often(&view, &detail, now)? {
+        pause_after_too_many_runs(core, detail, &threads)?;
+        return Ok(EventPlan::Nothing);
+    }
+    Ok(match pick_dispatch_plan(&view, &detail, now)? {
+        DispatchPlan::Ready(ready) => EventPlan::Dispatch {
+            detail: Box::new(detail),
+            ready: Box::new(ready),
+        },
+        DispatchPlan::Quota { retry_at_ms, .. } => EventPlan::WaitUntil(retry_at_ms),
+        DispatchPlan::Offline(_) => EventPlan::WaitUntil(now.saturating_add(OFFLINE_RETRY_MS)),
+        DispatchPlan::Drift(why) => {
+            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                automations::pause_with_drift(step, detail, now, why)
+            })?;
+            EventPlan::Nothing
+        }
+    })
+}
+
+fn next_after_failure(gateway: &Gateway, id: AutomationId) -> Next {
+    let loaded = gateway.with(|core| core.view().read(|db| automations::load_one(db, id)));
+    let its = loaded.ok().flatten().filter(|its| its.definition.enabled);
+    match its {
+        Some(its) if its.definition.schedule.is_event() => {
+            Next::At(now_ms().saturating_add(EVENT_RETRY_MS))
+        }
+        its => its
+            .and_then(|its| its.next_run_ms)
+            .map_or(Next::Usual, Next::At),
+    }
+}
+
+pub(super) async fn tick_one(gateway: Gateway, id: AutomationId) -> Did {
     let now = now_ms();
     enum Action {
         Idle,
@@ -204,6 +313,7 @@ async fn tick_one(gateway: Gateway, id: AutomationId) -> Did {
             return Action::Idle;
         }
         match detail.next_run_ms {
+            _ if detail.definition.schedule.is_event() => Action::WaitUntil(now),
             Some(at) => Action::WaitUntil(at),
             None => Action::Idle,
         }
@@ -232,7 +342,8 @@ async fn tick_one(gateway: Gateway, id: AutomationId) -> Did {
                         })?;
                         return Ok(Action::WaitUntil(now.saturating_add(RUN_TIMEOUT_MS)));
                     }
-                    let stale_at = run.scheduled_for_ms.saturating_add(RESERVED_STALE_MS);
+                    let reserved_ms = run.id.created_ms();
+                    let stale_at = reserved_ms.saturating_add(RESERVED_STALE_MS);
                     if now < stale_at {
                         return Ok(Action::WaitUntil(stale_at));
                     }
@@ -249,7 +360,7 @@ async fn tick_one(gateway: Gateway, id: AutomationId) -> Did {
                         return Ok(next_action(&detail));
                     };
                     if !index.state.devices.contains_key(&original_worker)
-                        || now >= run.scheduled_for_ms.saturating_add(RUN_TIMEOUT_MS)
+                        || now >= reserved_ms.saturating_add(RUN_TIMEOUT_MS)
                     {
                         finish_run_in_core(
                             core,
@@ -265,7 +376,7 @@ async fn tick_one(gateway: Gateway, id: AutomationId) -> Did {
                     if !view.has_said_hello(original_worker) {
                         return Ok(Action::WaitUntil(now.saturating_add(OFFLINE_RETRY_MS)));
                     }
-                    if now >= run.scheduled_for_ms.saturating_add(RESERVED_GIVE_UP_MS) {
+                    if now >= reserved_ms.saturating_add(RESERVED_GIVE_UP_MS) {
                         finish_run_in_core(
                             core,
                             &mut detail,
@@ -296,7 +407,7 @@ async fn tick_one(gateway: Gateway, id: AutomationId) -> Did {
                 }
                 RunLifecycle::Running => {
                     if let Some(thread) = run.thread_id {
-                        let started = run.started_at_ms.unwrap_or(run.scheduled_for_ms);
+                        let started = run.started_at_ms.unwrap_or(run.id.created_ms());
                         match is_thread_completely_over(&index, thread) {
                             Some(true) => {
                                 let (status, error) =
@@ -410,6 +521,17 @@ async fn tick_one(gateway: Gateway, id: AutomationId) -> Did {
         if !detail.definition.enabled {
             return Ok(Action::Idle);
         }
+        if detail.definition.schedule.is_event() {
+            return Ok(match plan_event_run(core, detail, now)? {
+                EventPlan::Nothing => Action::Idle,
+                EventPlan::WaitUntil(at_ms) => Action::WaitUntil(at_ms),
+                EventPlan::Dispatch { detail, ready } => Action::Dispatch {
+                    detail,
+                    ready,
+                    scheduled_for_ms: now,
+                },
+            });
+        }
         let Some(scheduled_for_ms) = detail.next_run_ms else {
             let next = compute_next_run_ms(
                 &detail.definition.schedule,
@@ -436,9 +558,7 @@ async fn tick_one(gateway: Gateway, id: AutomationId) -> Did {
 
         if let Some(last_start) = detail.progress.last_started_at_ms {
             let base_start = match detail.definition.schedule {
-                meh_link::api::automations::AutomationSchedule::Cron { .. } => {
-                    last_start - (last_start % 60_000)
-                }
+                AutomationSchedule::Cron { .. } => last_start - (last_start % 60_000),
                 _ => last_start,
             };
             let earliest = base_start.saturating_add(detail.definition.envelope.min_interval_ms);
@@ -478,19 +598,9 @@ async fn tick_one(gateway: Gateway, id: AutomationId) -> Did {
                 scheduled_for_ms,
             }),
             DispatchPlan::Drift(why) => {
-                detail.definition.enabled = false;
-                detail.definition.paused_reason = Some(PausedReason::Drift);
-                detail.definition.paused_error = Some(why.clone());
-                detail.next_run_ms = None;
-                detail.definition_rev = detail.definition_rev.saturating_add(1);
-                record_skip(
-                    core,
-                    &mut detail,
-                    scheduled_for_ms,
-                    RunStatus::SkippedDrift,
-                    Some(why),
-                    now,
-                )?;
+                core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                    automations::pause_with_drift(step, detail, scheduled_for_ms, why)
+                })?;
                 Ok(Action::Idle)
             }
             DispatchPlan::Quota { retry_at_ms, why } => {
@@ -550,16 +660,7 @@ async fn tick_one(gateway: Gateway, id: AutomationId) -> Did {
                 Ok(Next::At(now_ms().saturating_add(RESERVED_RETRY_MS)))
             }
             Ok(_) => Ok(Next::At(now_ms().saturating_add(RUN_TIMEOUT_MS))),
-            Err(_) => {
-                let load = |core: &mut Core| core.view().read(|db| automations::load_one(db, id));
-                let loaded = gateway.with(load);
-                let next = loaded
-                    .ok()
-                    .flatten()
-                    .filter(|d| d.definition.enabled)
-                    .and_then(|d| d.next_run_ms);
-                Ok(next.map_or(Next::Usual, Next::At))
-            }
+            Err(_) => Ok(next_after_failure(&gateway, id)),
         },
         Action::RetryReserved { detail, run, ready } => {
             match send_start_for_reserved(&gateway, *detail, run, *ready).await {
@@ -567,17 +668,7 @@ async fn tick_one(gateway: Gateway, id: AutomationId) -> Did {
                     Ok(Next::At(now_ms().saturating_add(RESERVED_RETRY_MS)))
                 }
                 Ok(_) => Ok(Next::At(now_ms().saturating_add(RUN_TIMEOUT_MS))),
-                Err(_) => {
-                    let load =
-                        |core: &mut Core| core.view().read(|db| automations::load_one(db, id));
-                    let loaded = gateway.with(load);
-                    let next = loaded
-                        .ok()
-                        .flatten()
-                        .filter(|d| d.definition.enabled)
-                        .and_then(|d| d.next_run_ms);
-                    Ok(next.map_or(Next::Usual, Next::At))
-                }
+                Err(_) => Ok(next_after_failure(&gateway, id)),
             }
         }
     }
@@ -630,6 +721,20 @@ pub(super) fn finish_run_in_core(
     error: Option<String>,
     finished_at_ms: u64,
 ) -> Result<()> {
+    core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+        finish_run(step, detail, run, status, summary, error, finished_at_ms)
+    })
+}
+
+fn finish_run(
+    step: &mut Step,
+    detail: &mut AutomationDetail,
+    run: &AutomationRun,
+    status: RunStatus,
+    summary: Option<String>,
+    error: Option<String>,
+    finished_at_ms: u64,
+) -> Result<()> {
     detail.active_run = None;
     detail.progress.last_finished_at_ms = Some(finished_at_ms);
     detail.progress.last_status = Some(status);
@@ -656,40 +761,21 @@ pub(super) fn finish_run_in_core(
         detail.progress.consecutive_failures = 0;
     }
 
-    if detail.definition.enabled {
-        let already_future = detail.next_run_ms.is_some_and(|next| next > finished_at_ms);
-        if !already_future {
-            detail.next_run_ms = compute_next_run_ms(
-                &detail.definition.schedule,
-                detail.definition.active_hours.as_ref(),
-                &detail.definition.envelope,
-                detail.progress.last_started_at_ms,
-                finished_at_ms,
-            )
-            .ok()
-            .flatten();
-            if detail.next_run_ms.is_none() {
-                detail.definition.enabled = false;
-                detail.definition.paused_reason = Some(PausedReason::Completed);
-            }
-        }
-    }
+    automations::plan_next_run(detail, finished_at_ms);
 
-    core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-        automations::finish_run(step, run.id, status, summary, error, finished_at_ms, detail)?;
-        if auto_failed_alert && let Some(thread) = run.thread_id {
-            step.show(News::Alert {
-                thread,
-                why: Why::Failed,
-                text: format!(
-                    "Automation \"{}\" paused after {} consecutive failures",
-                    detail.definition.name, MAX_CONSECUTIVE_FAILURES
-                ),
-                threads: vec![],
-            });
-        }
-        Ok(())
-    })
+    automations::finish_run(step, run.id, status, summary, error, finished_at_ms, detail)?;
+    if auto_failed_alert && let Some(thread) = run.thread_id {
+        step.show(News::Alert {
+            thread,
+            why: Why::Failed,
+            text: format!(
+                "Automation \"{}\" paused after {} consecutive failures",
+                detail.definition.name, MAX_CONSECUTIVE_FAILURES
+            ),
+            threads: vec![],
+        });
+    }
+    Ok(())
 }
 
 fn record_skip(
@@ -717,21 +803,8 @@ fn record_skip(
     };
     detail.progress.last_status = Some(status);
     detail.progress.updated_at_ms = now;
-    if detail.definition.enabled {
-        detail.next_run_ms = compute_next_run_ms(
-            &detail.definition.schedule,
-            detail.definition.active_hours.as_ref(),
-            &detail.definition.envelope,
-            detail.progress.last_started_at_ms,
-            now,
-        )
-        .ok()
-        .flatten();
-        if detail.next_run_ms.is_none() {
-            detail.definition.enabled = false;
-            detail.definition.paused_reason = Some(PausedReason::Completed);
-            detail.definition_rev = detail.definition_rev.saturating_add(1);
-        }
+    if automations::plan_next_run(detail, now) {
+        detail.definition_rev = detail.definition_rev.saturating_add(1);
     }
     core.save(While::ItsTheGateway, Keep::ForSure, |step| {
         automations::insert_finished_skip_run(step, &run, detail)
@@ -1039,7 +1112,7 @@ pub(super) fn pick_dispatch_plan(
     })))
 }
 
-fn build_run_prompt(detail: &AutomationDetail) -> String {
+fn build_run_prompt(detail: &AutomationDetail, events: Option<&str>) -> String {
     let mut prompt = format!(
         "[Automation: {}]\n\n{}",
         detail.definition.name, detail.definition.prompt
@@ -1055,16 +1128,34 @@ fn build_run_prompt(detail: &AutomationDetail) -> String {
         prompt.push_str(&pretty);
         prompt.push_str("\n```");
     }
+    if let Some(events) = events {
+        prompt.push_str("\n\n---\n");
+        prompt.push_str(events);
+    }
     prompt.push_str(
-        "\n\n---\nThis is an unattended scheduled automation run. Do not ask the user questions. \
+        "\n\n---\nThis is an unattended automation run. Do not ask the user questions. \
          When finished, call `automation_report` with outcome `quiet` or `report`.",
     );
     prompt
 }
 
+fn events_for_prompt(
+    view: &View,
+    detail: &AutomationDetail,
+    run: &AutomationRun,
+) -> Result<Option<String>> {
+    let AutomationSchedule::Event { whose, name, .. } = &detail.definition.schedule else {
+        return Ok(None);
+    };
+    let claimed = view.read(|db| automations::events_of_run(db, run))?;
+    let outcome = claimed.map(|its| its.outcome).unwrap_or_default();
+    let connector = view.index().state.tool_owner_name(*whose);
+    Ok(Some(describe_events(name, &connector, &outcome)))
+}
+
 async fn dispatch_run(
     gateway: &Gateway,
-    mut detail: AutomationDetail,
+    detail: AutomationDetail,
     ready: ReadyDispatch,
     scheduled_for_ms: u64,
     is_manual: bool,
@@ -1089,22 +1180,6 @@ async fn dispatch_run(
         promoted_at_ms: None,
     };
 
-    detail.active_run = Some(run_id);
-    detail.progress.last_started_at_ms = Some(now);
-    detail.progress.last_status = Some(RunStatus::Starting);
-    detail.progress.updated_at_ms = now;
-    if !is_manual && detail.definition.enabled {
-        detail.next_run_ms = compute_next_run_ms(
-            &detail.definition.schedule,
-            detail.definition.active_hours.as_ref(),
-            &detail.definition.envelope,
-            Some(now),
-            now,
-        )
-        .ok()
-        .flatten();
-    }
-
     let listed_automation = ListedAutomation {
         id: detail.id,
         run: run_id,
@@ -1114,21 +1189,40 @@ async fn dispatch_run(
 
     let reserved = gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            let ok = automations::reserve_run(step, &run, &detail)?;
-            if !ok {
-                return Ok(false);
+            let latest = automations::load_one(step.tx(), detail.id)?;
+            let latest = latest.filter(|its| its.definition_rev == detail.definition_rev);
+            let Some(mut detail) = latest else {
+                return Err(RpcError::from("the automation just changed").into());
+            };
+            detail.active_run = Some(run_id);
+            detail.progress.last_started_at_ms = Some(now);
+            detail.progress.last_status = Some(RunStatus::Starting);
+            detail.progress.updated_at_ms = now;
+            if !is_manual && detail.definition.enabled {
+                detail.next_run_ms = compute_next_run_ms(
+                    &detail.definition.schedule,
+                    detail.definition.active_hours.as_ref(),
+                    &detail.definition.envelope,
+                    Some(now),
+                    now,
+                )
+                .ok()
+                .flatten();
+            }
+            if !automations::reserve_run(step, &run, &detail)? {
+                return Err(RpcError::from("automation already has an active run").into());
+            }
+            let has_events = automations::claim_events(step, detail.id, run_id)?;
+            if detail.definition.schedule.is_event() && !is_manual && !has_events {
+                return Err(RpcError::from("its events are gone").into());
             }
             threads::goes_to(step, thread_id, ready.device, (None, ready.habitat))?;
             threads::set_automation(step, thread_id, listed_automation)?;
-            Ok(true)
+            Ok(detail)
         })
     })?;
 
-    if !reserved {
-        return Err(RpcError::from("automation already has an active run").into());
-    }
-
-    send_start_for_reserved(gateway, detail, run, ready).await
+    send_start_for_reserved(gateway, reserved, run, ready).await
 }
 
 async fn send_start_for_reserved(
@@ -1140,13 +1234,14 @@ async fn send_start_for_reserved(
     let thread_id = run
         .thread_id
         .ok_or_else(|| RpcError::from("reserved run missing thread_id"))?;
+    let events = gateway.with(|core| events_for_prompt(&core.view(), &detail, &run))?;
     let start_thread = StartThread {
         id: thread_id,
         on: Where::Computer { id: ready.device },
         target: ready.exec_target,
         profile: ready.profile,
         choice: ready.choice,
-        content: vec![Block::text(build_run_prompt(&detail))],
+        content: vec![Block::text(build_run_prompt(&detail, events.as_deref()))],
         parent: None,
         sender: None,
         artifact: None,
@@ -1209,6 +1304,7 @@ async fn send_start_for_reserved(
         Err(err) => {
             let finished_at = now_ms();
             let err_msg = err.to_string();
+            let was_refused = matches!(err, GatewayError::Worker(_));
             gateway.with(|core| {
                 let view = core.view();
                 let Some(mut fresh_detail) =
@@ -1222,15 +1318,20 @@ async fn send_start_for_reserved(
                 if fresh_run.lifecycle == RunLifecycle::Finished {
                     return Result::Ok(());
                 }
-                finish_run_in_core(
-                    core,
-                    &mut fresh_detail,
-                    &fresh_run,
-                    RunStatus::Failed,
-                    None,
-                    Some(err_msg.clone()),
-                    finished_at,
-                )
+                core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                    if was_refused && fresh_run.lifecycle == RunLifecycle::Reserved {
+                        automations::return_events(step, &fresh_run)?;
+                    }
+                    finish_run(
+                        step,
+                        &mut fresh_detail,
+                        &fresh_run,
+                        RunStatus::Failed,
+                        None,
+                        Some(err_msg.clone()),
+                        finished_at,
+                    )
+                })
             })?;
             Err(err)
         }

@@ -3,6 +3,7 @@ mod automation_list;
 mod automation_report;
 mod automation_update;
 pub mod envelope;
+pub mod events;
 mod mcp;
 pub mod schedule;
 pub mod validation;

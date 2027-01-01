@@ -1,6 +1,7 @@
 use super::{
     actions::validate_definition_against_view,
     dispatch::{prune_jobs, run_now, wake},
+    worker_api::{check_create, check_update},
 };
 use crate::{
     Gateway, Keep, Result,
@@ -39,6 +40,7 @@ async fn create_automation(
     caller: Caller,
     asked: CreateAutomation,
 ) -> Result<AutomationDetail> {
+    check_create(&gateway, &asked.input).await?;
     gateway.with(|core| {
         let now = now_ms();
         let def = build_definition_from_create(&asked.input, CreatedBy::User, now)
@@ -99,6 +101,7 @@ async fn update_automation(
     caller: Caller,
     asked: UpdateAutomation,
 ) -> Result<AutomationDetail> {
+    check_update(&gateway, asked.automation, &asked.patch).await?;
     gateway.with(|core| {
         let now = now_ms();
         let view = core.view();

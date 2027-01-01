@@ -211,12 +211,18 @@ pub async fn answers(agent: &AgentGateway, what: WorkerRequest) -> RpcResult {
         WorkerRequest::ListAutomations(asked) => {
             answer_now(asked, |its| agent.list_automations(its.owner))
         }
-        WorkerRequest::ProposeCreateAutomation(asked) => answer_now(asked, |its| {
-            agent.propose_create_automation(its.thread, its.call, *its.request)
-        }),
-        WorkerRequest::ProposeUpdateAutomation(asked) => answer_now(asked, |its| {
-            agent.propose_update_automation(its.thread, its.call, its.automation, *its.patch)
-        }),
+        WorkerRequest::ProposeCreateAutomation(asked) => {
+            answer(asked, |its| {
+                agent.propose_create_automation(its.thread, its.call, *its.request)
+            })
+            .await
+        }
+        WorkerRequest::ProposeUpdateAutomation(asked) => {
+            answer(asked, |its| {
+                agent.propose_update_automation(its.thread, its.call, its.automation, *its.patch)
+            })
+            .await
+        }
         WorkerRequest::ReportAutomationRun(asked) => answer_now(asked, |its| {
             agent.report_automation_run(its.thread, its.automation, its.run, *its.report)
         }),

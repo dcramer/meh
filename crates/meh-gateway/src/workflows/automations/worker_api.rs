@@ -1,20 +1,28 @@
 use super::{
-    actions::{CreateAutomationAction, UpdateAutomationAction, validate_definition_against_view},
+    actions::{
+        CreateAutomationAction, UpdateAutomationAction, execution_target,
+        validate_definition_against_view,
+    },
     dispatch::wake,
 };
 use crate::{
-    Core, Keep, Result, While, components::automations, now_ms, shared::permissions::AnyAction,
-    workflows::permissions,
+    Core, Gateway, Keep, Result, While,
+    components::automations,
+    now_ms,
+    shared::permissions::AnyAction,
+    workflows::{events::check_event, permissions},
 };
 use meh_automations::{
-    envelope::{UpdateCheck, build_definition_from_create, classify_agent_update},
+    envelope::{
+        UpdateCheck, apply_user_update, build_definition_from_create, classify_agent_update,
+    },
     schedule::{compute_next_run_ms, compute_override_next_run_ms},
     validation::{validate_state_json, validate_summary},
 };
 use meh_link::{
     api::{
         automations::{
-            AutomationDetail, AutomationReportInput, AutomationReportOutcome,
+            AutomationDefinition, AutomationDetail, AutomationReportInput, AutomationReportOutcome,
             AutomationReportReply, AutomationUpdateOutcome, CreateAutomationInput, CreatedBy,
             PausedReason, ReportMode, RunLifecycle, RunStatus, UpdateAutomationPatch,
         },
@@ -33,6 +41,43 @@ pub fn list_for_agent(core: &mut Core, owner: ThreadTarget) -> Result<Vec<Automa
         return Err(RpcError::from("automations are turned off").into());
     }
     view.read(|db| automations::load_by_owner(db, owner))
+}
+
+pub(super) async fn check_definition(
+    gateway: &Gateway,
+    owner: ThreadTarget,
+    definition: &AutomationDefinition,
+) -> Result<()> {
+    if !definition.enabled || !definition.schedule.is_event() {
+        return Ok(());
+    }
+    let target = gateway.with(|core| {
+        let view = core.view();
+        validate_definition_against_view(&view, owner, definition)?;
+        execution_target(&view.index().state, owner, definition)
+    })?;
+    check_event(gateway, target, &definition.schedule).await
+}
+
+pub async fn check_create(gateway: &Gateway, input: &CreateAutomationInput) -> Result<()> {
+    let definition = build_definition_from_create(input, CreatedBy::Agent, now_ms());
+    check_definition(gateway, input.owner, &definition.map_err(RpcError::from)?).await
+}
+
+pub async fn check_update(
+    gateway: &Gateway,
+    automation: AutomationId,
+    patch: &UpdateAutomationPatch,
+) -> Result<()> {
+    let existing = gateway.with(|core| {
+        let view = core.view();
+        view.read(|db| automations::load_one(db, automation))
+    })?;
+    let Some(existing) = existing else {
+        return Ok(());
+    };
+    let updated = apply_user_update(&existing.definition, patch, now_ms());
+    check_definition(gateway, existing.owner, &updated.map_err(RpcError::from)?).await
 }
 
 pub fn propose_create_for_agent(
@@ -167,6 +212,13 @@ pub fn report_run_for_agent(
             next_run_ms: detail.next_run_ms,
             paused_reason: detail.definition.paused_reason,
         });
+    }
+
+    if input.next_run_in_ms.is_some() && detail.definition.schedule.is_event() {
+        return Err(RpcError::from(
+            "this automation starts when its event happens, so leave `next_run_in_ms` out",
+        )
+        .into());
     }
 
     let effective_status = match input.outcome {

@@ -29,6 +29,8 @@ use meh_link::cli_error;
 use shared::access::{Authenticated, WorkerCaller};
 pub use shared::streams::hand_on as hand_on_stream;
 pub use shared::{access::Caller, api::Routes};
+#[cfg(any(test, feature = "test"))]
+pub use workflows::events::poll_now as poll_events_now;
 pub use workflows::extension_tools::ask as ask_connector;
 #[cfg(any(test, feature = "test"))]
 pub const OLD_GATEWAY_SQL: &str = include_str!("store/migrate_changes/old.sql");

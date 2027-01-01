@@ -447,24 +447,26 @@ impl AgentGateway {
             .with(|core| crate::workflows::automations::list_for_agent(core, owner))
     }
 
-    pub fn propose_create_automation(
+    pub async fn propose_create_automation(
         &self,
         thread: ThreadId,
         call: String,
         input: meh_link::api::automations::CreateAutomationInput,
     ) -> Result<meh_link::api::permissions::PermissionAnswer> {
+        crate::workflows::automations::check_create(&self.gateway, &input).await?;
         self.gateway.with(|core| {
             crate::workflows::automations::propose_create_for_agent(core, thread, call, input)
         })
     }
 
-    pub fn propose_update_automation(
+    pub async fn propose_update_automation(
         &self,
         thread: ThreadId,
         call: String,
         automation: meh_proto::id::AutomationId,
         patch: meh_link::api::automations::UpdateAutomationPatch,
     ) -> Result<meh_link::api::automations::AutomationUpdateOutcome> {
+        crate::workflows::automations::check_update(&self.gateway, automation, &patch).await?;
         self.gateway.with(|core| {
             crate::workflows::automations::propose_update_for_agent(
                 core, thread, call, automation, patch,

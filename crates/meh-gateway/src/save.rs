@@ -708,6 +708,21 @@ impl Core {
                 _ => None,
             })
             .collect();
+        let are_event_automations = news.iter().any(|news| match news {
+            News::Automation {
+                automation,
+                summary,
+            } => {
+                let listens = |its: &meh_link::api::AutomationSummary| {
+                    its.schedule
+                        .is_event()
+                        .then_some((its.enabled, its.definition_rev))
+                };
+                let before = self.index.automations.get(automation).and_then(listens);
+                before != summary.as_deref().and_then(listens)
+            }
+            _ => false,
+        });
         self.index.publish_all(news);
         if are_requests {
             skills::requests_changed(&mut self.view());
@@ -728,6 +743,9 @@ impl Core {
                     crate::workflows::automations::wake(&mut view, id);
                 }
             }
+        }
+        if are_event_automations {
+            crate::workflows::events::schedule_automations(&mut self.view());
         }
         if are_new_settings || are_new_spaces {
             sync::settings(&mut self.view());

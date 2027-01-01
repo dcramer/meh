@@ -1,6 +1,6 @@
 use crate::{
     Result, Step, View,
-    components::automations,
+    components::{automations, connectors},
     now_ms,
     shared::permissions::{Approval, GuardedAction, Look, Moot, Outcome, Prompt},
 };
@@ -17,7 +17,8 @@ use meh_link::{
         Scope,
         automations::{
             AutomationApprovalEdit, AutomationDefinition, AutomationDetail, AutomationFieldDiff,
-            AutomationProgress, AutomationQuestion, AutomationQuestionKind, MAX_EVENT_RUNS_PER_DAY,
+            AutomationProgress, AutomationQuestion, AutomationQuestionKind, AutomationSchedule,
+            MAX_EVENT_RUNS_PER_DAY,
         },
         permissions::{ApprovePermission, Question},
     },
@@ -121,6 +122,14 @@ pub fn validate_definition_against_view(
     }
 
     let exec_target = execution_target(state, owner, def)?;
+    if let AutomationSchedule::Event { whose, .. } = def.schedule
+        && !connectors::serves_in(state, exec_target, whose)
+    {
+        let connector = state.tool_owner_name(whose);
+        return Err(
+            RpcError::from(format!("{connector} isn't used where this automation runs")).into(),
+        );
+    }
     if let Some(profile_id) = def.envelope.profile {
         if !state.profiles.contains_key(&profile_id) {
             return Err(RpcError::from("selected profile does not exist").into());

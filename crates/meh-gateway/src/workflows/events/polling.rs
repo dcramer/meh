@@ -1,12 +1,13 @@
-use super::delivery;
+use super::{automations as listening, delivery};
 use crate::{
     Core, Gateway, Keep, Result, View, While,
     base::work::{Did, Every, Job, Next},
     components::{
-        connectors,
-        events::{self, Arrived, MOST_EVENTS, Poll, State},
+        automations, connectors,
+        events::{self, Arrived, MOST_EVENTS, Poll, State, Subscribed},
     },
     now_ms,
+    workflows::automations::wake,
 };
 use meh_daemon_common::mcp::{
     Refusal,
@@ -27,6 +28,7 @@ const POLL_LIMIT_MS: u64 = 5 * 60 * 1000;
 const NO_ROOM_MS: u64 = 2 * 1000;
 const LONGEST_REASON: usize = 500;
 const NO_ACCESS: &str = "this thread can't use that connector any more";
+const NOT_USED_THERE: &str = "the connector isn't used where this automation runs any more";
 const SIGNED_OUT: &str = "meh is signed out of that connector";
 const NOT_LET_IN: &str = "the connector doesn't let this account receive that event any more";
 const EVENT_IS_GONE: &str = "the connector doesn't offer that event any more";
@@ -101,6 +103,16 @@ fn settle(
     Ok(())
 }
 
+fn end(core: &mut Core, id: EventSubscriptionId, why: &str) -> Result<()> {
+    let all: Vec<_> = events::of(&core.view()).automations_of(id).collect();
+    core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+        events::edit(step, |book| book.end(id, why, |_| true))?;
+        listening::pause(step, &all, why)
+    })?;
+    delivery::schedule_ready(&mut core.view(), id);
+    Ok(())
+}
+
 fn threads_with_access(view: &View, id: EventSubscriptionId) -> BTreeSet<ThreadId> {
     let book = events::of(view);
     let Some(owner) = book.subscriptions.get(&id).map(|its| its.owner) else {
@@ -137,12 +149,18 @@ fn end_without_access(core: &mut Core, id: EventSubscriptionId, now_ms: u64) -> 
     let Some(its) = book.subscriptions.get(&id) else {
         return Ok(());
     };
+    let paused = listening::without_access(&view, id)?;
+    if !paused.is_empty() {
+        return core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            listening::pause(step, &paused, NOT_USED_THERE)
+        });
+    }
     let allowed = threads_with_access(&view, id);
     if book.has_waiting(id, now_ms, |thread| !allowed.contains(&thread)) {
         let is_out = |thread| !allowed.contains(&thread);
         settle(core, id, |book| book.end(id, NO_ACCESS, is_out))
     } else if book.is_active(id, now_ms) && connectors::is_signed_out(&view, its.owner) {
-        settle(core, id, |book| book.end(id, SIGNED_OUT, |_| true))
+        end(core, id, SIGNED_OUT)
     } else {
         Ok(())
     }
@@ -194,11 +212,34 @@ fn receive(
             return Ok(());
         }
         let allowed = threads_with_access(&view, id);
+        let out = listening::without_access(&view, id)?;
         let arrived = arrived(poll, page);
-        settle(core, id, |book| {
-            let has_access = |thread| allowed.contains(&thread);
-            book.receive(id, arrived, now_ms(), has_access);
-        })
+        let subscribed = Subscribed {
+            owner: poll.owner,
+            name: poll.name.clone(),
+            arguments: poll.arguments.clone(),
+        };
+        let woken = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            let received = events::edit(step, |book| {
+                let has_access = |thread| allowed.contains(&thread);
+                book.receive(id, arrived, now_ms(), has_access)
+            })?;
+            let mut woken = vec![];
+            for (automation, outcome) in received {
+                let is_in = !out.contains(&automation);
+                if is_in && listening::listens(step, automation, &subscribed)? {
+                    automations::receive_events(step, automation, outcome)?;
+                    woken.push(automation);
+                }
+            }
+            Ok(woken)
+        })?;
+        let mut view = core.view();
+        delivery::schedule_ready(&mut view, id);
+        for automation in woken {
+            wake(&mut view, automation);
+        }
+        Ok(())
     })
 }
 
@@ -229,20 +270,17 @@ fn back_off(gateway: &Gateway, id: EventSubscriptionId, poll: &Poll, why: Refusa
     })
 }
 
-fn end(gateway: &Gateway, id: EventSubscriptionId, why: &str) -> Result<()> {
-    gateway.with(|core| settle(core, id, |book| book.end(id, why, |_| true)))
-}
-
 fn end_if_still_not_found(gateway: &Gateway, id: EventSubscriptionId, why: &Refusal) -> Result<()> {
     warn_of(why);
     let said = truncate_utf8_bytes(why.message.trim(), LONGEST_REASON);
     let reason = format!("the connector can't find what it was asked to watch: {said}");
     gateway.with(|core| {
-        settle(core, id, |book| {
-            if book.fail_as_not_found(id, now_ms()) {
-                book.end(id, &reason, |_| true);
-            }
-        })
+        let mut is_over = false;
+        edit(core, |book| is_over = book.fail_as_not_found(id, now_ms()))?;
+        match is_over {
+            true => end(core, id, &reason),
+            false => Ok(()),
+        }
     })
 }
 
@@ -259,7 +297,7 @@ async fn resubscribe(
     };
     let event = listed.iter().find(|its| its.name == poll.name);
     if !event.is_some_and(|its| its.can_be_polled()) {
-        return end(gateway, id, EVENT_IS_GONE);
+        return gateway.with(|core| end(core, id, EVENT_IS_GONE));
     }
     if why.code == NOT_FOUND {
         return end_if_still_not_found(gateway, id, &why);
@@ -276,9 +314,9 @@ async fn resubscribe(
         Ok(page) => receive(gateway, id, &anew, page),
         Err(why) => match PollError::of(&why) {
             PollError::Temporary => back_off(gateway, id, &anew, why),
-            PollError::AccessLost => end(gateway, id, NOT_LET_IN),
-            PollError::EventGone => end(gateway, id, EVENT_IS_GONE),
-            PollError::ContractChanged => end(gateway, id, EVENT_CHANGED),
+            PollError::AccessLost => gateway.with(|core| end(core, id, NOT_LET_IN)),
+            PollError::EventGone => gateway.with(|core| end(core, id, EVENT_IS_GONE)),
+            PollError::ContractChanged => gateway.with(|core| end(core, id, EVENT_CHANGED)),
         },
     }
 }
@@ -288,7 +326,7 @@ async fn poll_page(gateway: &Gateway, id: EventSubscriptionId, poll: Poll) -> Re
         Ok(page) => receive(gateway, id, &poll, page),
         Err(why) => match PollError::of(&why) {
             PollError::Temporary => back_off(gateway, id, &poll, why),
-            PollError::AccessLost => end(gateway, id, NOT_LET_IN),
+            PollError::AccessLost => gateway.with(|core| end(core, id, NOT_LET_IN)),
             PollError::EventGone | PollError::ContractChanged => {
                 resubscribe(gateway, id, poll, why).await
             }
@@ -296,7 +334,7 @@ async fn poll_page(gateway: &Gateway, id: EventSubscriptionId, poll: Poll) -> Re
     }
 }
 
-pub(super) async fn poll(gateway: Gateway, id: EventSubscriptionId) -> Did {
+pub(in crate::workflows) async fn poll(gateway: Gateway, id: EventSubscriptionId) -> Did {
     let poll = match gateway.with(|core| take_turn(core, id))? {
         Turn::Poll(poll) => poll,
         Turn::Rest(next) => return Ok(next),

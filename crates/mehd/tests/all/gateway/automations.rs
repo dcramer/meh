@@ -464,3 +464,61 @@ async fn claude_automation_run_marks_automation_report_always_load() {
         json!({"anthropic/alwaysLoad": true})
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_event_of_a_connector_starts_an_automation() {
+    let remote = remote().await;
+    remote.net.works();
+    remote.ready().await;
+    tokio::spawn(remote.local_device.clone().follow());
+    let server = meh_testing::EventServer::start().await;
+    let tracker = ConnectorId::made_at(1);
+    let limit = LimitChange::Automations(true);
+    let on = Asks::Set(Change::Advanced { limit, from: None });
+    let connector = Asks::Connector {
+        id: tracker,
+        name: "Tracker".into(),
+        server: McpServer::Http {
+            url: format!("http://0.0.0.0:{}/mcp", server.port),
+            secrets: [].into(),
+            sign_in: false,
+        },
+    };
+    change(&remote.app, [on, connector]).await;
+    let input = json!({
+        "owner": {"project": remote.project},
+        "name": "Triage",
+        "prompt": "Triage the ticket",
+        "schedule": {"kind": "event", "whose": tracker, "name": "ticket.created"},
+        "profile": remote.profile,
+        "model": "m",
+    });
+    let input = serde_json::from_value(input).unwrap();
+    let automation = remote.app.ask(CreateAutomation { input }).await.unwrap().id;
+    let polls = async || server.polls().len();
+    meh_testing::until(polls, |polls| *polls > 1).await;
+
+    server.fire("ticket.created", json!({"title": "It broke"}));
+    meh_gateway::poll_events_now(&remote.net.gateway);
+    let runs = async || {
+        let asked = ListAutomationRuns {
+            automation,
+            include_quiet: true,
+            before: None,
+            limit: None,
+        };
+        remote.app.ask(asked).await.unwrap().runs
+    };
+    let is_over = |runs: &Vec<meh_link::api::automations::AutomationRun>| {
+        runs.iter().any(|run| run.finished_at_ms.is_some())
+    };
+    let runs = meh_testing::until(runs, is_over).await;
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    let log = remote.local_device.worker();
+    let log = log.after(runs[0].thread_id.unwrap(), 0, 1000).unwrap();
+    let told = serde_json::to_string(&log).unwrap();
+    assert!(told.contains("It broke") && told.contains("data from outside"));
+    let asked = GetAutomation { automation };
+    let its = remote.app.ask(asked).await.unwrap();
+    assert!(its.definition.enabled && its.next_run_ms.is_none());
+}

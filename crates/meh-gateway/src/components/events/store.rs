@@ -1,10 +1,10 @@
-use super::book::{Book, Listener, Subscription};
+use super::book::{Book, Listener, Membership, Subscription};
 use crate::base::{
     Tx,
     db::{Stored, id, json, parse, those_read},
 };
 use meh_link::shared::ToolOwner;
-use meh_proto::id::{EventSubscriptionId, ThreadId};
+use meh_proto::id::{AutomationId, EventSubscriptionId, ThreadId};
 use rusqlite::params;
 use std::collections::BTreeMap;
 
@@ -24,6 +24,13 @@ CREATE TABLE event_listeners (
     PRIMARY KEY (subscription, thread)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX event_listeners_by_thread ON event_listeners (thread);";
+
+pub const AUTOMATION_TABLES: &str = "\
+CREATE TABLE event_automations (
+    automation TEXT PRIMARY KEY,
+    subscription TEXT NOT NULL,
+    membership TEXT NOT NULL
+) STRICT, WITHOUT ROWID;";
 
 type SubscriptionRow = (String, String, String, String, String);
 
@@ -45,6 +52,13 @@ fn read_listener(
     Ok(((id(&subscription)?, id(&thread)?), parse(&listener)?))
 }
 
+fn read_automation(
+    (automation, subscription, membership): (String, String, String),
+) -> Stored<(AutomationId, (EventSubscriptionId, Membership))> {
+    let joined = (id(&subscription)?, parse(&membership)?);
+    Ok((id(&automation)?, joined))
+}
+
 pub fn load(tx: &Tx) -> Stored<Book> {
     let all = "SELECT id, owner, name, arguments, progress FROM event_subscriptions";
     let subscriptions: BTreeMap<_, _> =
@@ -52,9 +66,14 @@ pub fn load(tx: &Tx) -> Stored<Book> {
     let all = "SELECT subscription, thread, listener FROM event_listeners";
     let mut listeners: BTreeMap<_, _> = those_read(tx, "event_listeners", all, [], read_listener)?;
     listeners.retain(|(subscription, _), _| subscriptions.contains_key(subscription));
+    let all = "SELECT automation, subscription, membership FROM event_automations";
+    let mut automations: BTreeMap<_, _> =
+        those_read(tx, "event_automations", all, [], read_automation)?;
+    automations.retain(|_, (subscription, _)| subscriptions.contains_key(subscription));
     Ok(Book {
         subscriptions,
         listeners,
+        automations,
     })
 }
 
@@ -73,6 +92,25 @@ pub fn save(tx: &Tx, before: &Book, now: &Book) -> Stored<()> {
         if !now.listeners.contains_key(&(*subscription, *thread)) {
             let delete = "DELETE FROM event_listeners WHERE subscription = ?1 AND thread = ?2";
             tx.execute(delete, [subscription.to_string(), thread.to_string()])?;
+        }
+    }
+    for automation in before.automations.keys() {
+        if !now.automations.contains_key(automation) {
+            let delete = "DELETE FROM event_automations WHERE automation = ?1";
+            tx.execute(delete, [automation.to_string()])?;
+        }
+    }
+    for (automation, its) in &now.automations {
+        if before.automations.get(automation) != Some(its) {
+            let (subscription, membership) = its;
+            let save = "INSERT OR REPLACE INTO event_automations
+                        (automation, subscription, membership) VALUES (?1, ?2, ?3)";
+            let row = [
+                automation.to_string(),
+                subscription.to_string(),
+                json(membership),
+            ];
+            tx.execute(save, row)?;
         }
     }
     for id in before.subscriptions.keys() {

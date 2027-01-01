@@ -6,7 +6,7 @@ use meh_link::{
 };
 use meh_proto::{
     artifact::truncate_utf8_bytes,
-    id::{EventSubscriptionId, ThreadId, WaitId},
+    id::{AutomationId, EventSubscriptionId, ThreadId, WaitId},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -69,10 +69,17 @@ pub struct EventWait {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Listener {
+pub struct Membership {
     pub joined_ms: u64,
-    pub waits: Vec<EventWait>,
     pub has_caught_up: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Listener {
+    #[serde(flatten)]
+    pub membership: Membership,
+    pub waits: Vec<EventWait>,
     pub over_ms: Option<u64>,
     pub outcome: EventOutcome,
 }
@@ -81,6 +88,7 @@ pub struct Listener {
 pub struct Book {
     pub subscriptions: BTreeMap<EventSubscriptionId, Subscription>,
     pub listeners: BTreeMap<(EventSubscriptionId, ThreadId), Listener>,
+    pub automations: BTreeMap<AutomationId, (EventSubscriptionId, Membership)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -115,6 +123,55 @@ impl EventWait {
     }
 }
 
+struct News {
+    events: Vec<(Option<u64>, ReceivedEvent)>,
+    unread: u64,
+    missed_since_ms: Option<u64>,
+    has_more: bool,
+}
+
+impl Membership {
+    fn joins_at(now_ms: u64) -> Self {
+        Self {
+            joined_ms: now_ms,
+            has_caught_up: false,
+        }
+    }
+
+    fn was_listening(&self, now_ms: u64) -> bool {
+        self.has_caught_up || now_ms > self.joined_ms + LATE_AFTER_MS
+    }
+
+    fn wants(&self, occurred_ms: Option<u64>) -> bool {
+        self.has_caught_up || occurred_ms.is_none_or(|at| at + CLOCKS_DIFFER_MS >= self.joined_ms)
+    }
+
+    fn receives(
+        &mut self,
+        news: &News,
+        outcome: &mut EventOutcome,
+        now_ms: u64,
+        has_room: impl Fn(&EventOutcome, &ReceivedEvent) -> bool,
+    ) {
+        if let Some(since_ms) = news.missed_since_ms.filter(|_| self.was_listening(now_ms)) {
+            let since_ms = since_ms.max(self.joined_ms);
+            let missed = &mut outcome.missed_since_ms;
+            *missed = Some(missed.map_or(since_ms, |its| its.min(since_ms)));
+        }
+        for (occurred_ms, event) in &news.events {
+            if !self.wants(*occurred_ms) {
+                continue;
+            }
+            match has_room(outcome, event) {
+                true => outcome.events.push(event.clone()),
+                false => outcome.omitted += 1,
+            }
+        }
+        outcome.omitted += news.unread;
+        self.has_caught_up |= !news.has_more;
+    }
+}
+
 impl Listener {
     fn drop_waits(&mut self, now_ms: u64, is_over: impl Fn(&EventWait) -> bool) {
         let before = self.waits.len();
@@ -132,32 +189,14 @@ impl Listener {
     fn forgotten_ms(&self) -> u64 {
         match self.waits.iter().map(|wait| wait.until_ms).max() {
             Some(until_ms) => until_ms + UNDELIVERED_FOR_MS,
-            None => self.over_ms.unwrap_or(self.joined_ms) + UNUSED_FOR_MS,
+            None => self.over_ms.unwrap_or(self.membership.joined_ms) + UNUSED_FOR_MS,
         }
     }
+}
 
-    fn was_listening(&self, now_ms: u64) -> bool {
-        self.has_caught_up || now_ms > self.joined_ms + LATE_AFTER_MS
-    }
-
-    fn wants(&self, occurred_ms: Option<u64>) -> bool {
-        self.has_caught_up || occurred_ms.is_none_or(|at| at + CLOCKS_DIFFER_MS >= self.joined_ms)
-    }
-
-    fn receives(&mut self, event: &ReceivedEvent) {
-        let size = |its: &ReceivedEvent| its.id.len() + its.timestamp.len() + its.data.len();
-        let all = self.outcome.events.iter().map(size);
-        match all.sum::<usize>() + size(event) > LARGEST_OUTCOME {
-            true => self.outcome.omitted += 1,
-            false => self.outcome.events.push(event.clone()),
-        }
-    }
-
-    fn may_have_missed(&mut self, since_ms: u64) {
-        let since_ms = since_ms.max(self.joined_ms);
-        let missed = &mut self.outcome.missed_since_ms;
-        *missed = Some(missed.map_or(since_ms, |its| its.min(since_ms)));
-    }
+fn fits_a_wait(outcome: &EventOutcome, event: &ReceivedEvent) -> bool {
+    let size = |its: &ReceivedEvent| its.id.len() + its.timestamp.len() + its.data.len();
+    outcome.events.iter().map(size).sum::<usize>() + size(event) <= LARGEST_OUTCOME
 }
 
 fn received(event: EventOccurrence) -> (Option<u64>, ReceivedEvent) {
@@ -275,8 +314,15 @@ impl Book {
         its.map(|((_, thread), listener)| (*thread, listener))
     }
 
+    pub fn automations_of(&self, id: EventSubscriptionId) -> impl Iterator<Item = AutomationId> {
+        let all = self.automations.iter();
+        let its = all.filter(move |(_, (subscription, _))| *subscription == id);
+        its.map(|(automation, _)| *automation)
+    }
+
     pub fn is_active(&self, id: EventSubscriptionId, now_ms: u64) -> bool {
         self.listeners_of(id).any(|(_, its)| its.is_waiting(now_ms))
+            || self.automations_of(id).next().is_some()
     }
 
     pub fn is_full(&self, now_ms: u64) -> bool {
@@ -303,13 +349,7 @@ impl Book {
         all.map(|(_, its)| its.forgotten_ms()).min()
     }
 
-    pub fn subscribe(
-        &mut self,
-        asked: Subscribed,
-        thread: ThreadId,
-        wait: EventWait,
-        now_ms: u64,
-    ) -> EventSubscriptionId {
+    fn open(&mut self, asked: Subscribed, now_ms: u64) -> EventSubscriptionId {
         let id = self.find(&asked).unwrap_or_else(|| {
             let id = EventSubscriptionId::made_at(now_ms);
             let subscription = Subscription {
@@ -330,10 +370,33 @@ impl Book {
         if !was_active && progress.cursor.is_none() {
             progress.polled_ms = None;
         }
+        id
+    }
+
+    pub fn join(&mut self, asked: Subscribed, automation: AutomationId, now_ms: u64) {
+        let id = self.open(asked, now_ms);
+        let joined = self.automations.get(&automation);
+        if joined.is_none_or(|(its, _)| *its != id) {
+            let membership = Membership::joins_at(now_ms);
+            self.automations.insert(automation, (id, membership));
+        }
+    }
+
+    pub fn leave(&mut self, automation: AutomationId) {
+        self.automations.remove(&automation);
+    }
+
+    pub fn subscribe(
+        &mut self,
+        asked: Subscribed,
+        thread: ThreadId,
+        wait: EventWait,
+        now_ms: u64,
+    ) -> EventSubscriptionId {
+        let id = self.open(asked, now_ms);
         let listener = self.listeners.entry((id, thread)).or_default();
-        if listener.joined_ms == 0 || listener.outcome.ended.take().is_some() {
-            listener.joined_ms = now_ms;
-            listener.has_caught_up = false;
+        if listener.membership.joined_ms == 0 || listener.outcome.ended.take().is_some() {
+            listener.membership = Membership::joins_at(now_ms);
         }
         listener.over_ms = None;
         if listener.waits.iter().all(|its| its.id != wait.id) {
@@ -365,9 +428,9 @@ impl Book {
         arrived: Arrived,
         now_ms: u64,
         has_access: impl Fn(ThreadId) -> bool,
-    ) {
+    ) -> Vec<(AutomationId, EventOutcome)> {
         let Some(subscription) = self.subscriptions.get_mut(&id) else {
-            return;
+            return vec![];
         };
         let (progress, page) = (&mut subscription.progress, arrived.page);
         let is_late = !arrived.sent_cursor && now_ms > progress.expected_ms + LATE_AFTER_MS;
@@ -411,21 +474,32 @@ impl Book {
             was_not_found: false,
             recent: std::mem::take(&mut progress.recent),
         };
+        let news = News {
+            events: new,
+            unread,
+            missed_since_ms,
+            has_more,
+        };
         for (thread, listener) in self.listeners_of_mut(id) {
-            if !has_access(thread) {
-                continue;
+            if has_access(thread) {
+                let Listener {
+                    membership,
+                    outcome,
+                    ..
+                } = listener;
+                membership.receives(&news, outcome, now_ms, fits_a_wait);
             }
-            if let Some(since_ms) = missed_since_ms.filter(|_| listener.was_listening(now_ms)) {
-                listener.may_have_missed(since_ms);
-            }
-            for (occurred_ms, event) in &new {
-                if listener.wants(*occurred_ms) {
-                    listener.receives(event);
-                }
-            }
-            listener.outcome.omitted += unread;
-            listener.has_caught_up |= !has_more;
         }
+        let mut received = vec![];
+        for (automation, (subscription, membership)) in &mut self.automations {
+            if *subscription == id {
+                let mut outcome = EventOutcome::default();
+                membership.receives(&news, &mut outcome, now_ms, |_, _| true);
+                received.push((*automation, outcome));
+            }
+        }
+        received.retain(|(_, outcome)| !outcome.is_empty());
+        received
     }
 
     pub fn fail(&mut self, id: EventSubscriptionId, retry_after_ms: Option<u64>, now_ms: u64) {
@@ -466,8 +540,9 @@ impl Book {
             let is_told = its.waits.is_empty() && its.outcome.says_only_that_it_ended();
             !is_told && now_ms < its.forgotten_ms()
         });
-        let listeners = &self.listeners;
-        self.subscriptions
-            .retain(|id, _| listeners.keys().any(|(its, _)| its == id));
+        let threads = self.listeners.keys().map(|(id, _)| *id);
+        let automations = self.automations.values().map(|(id, _)| *id);
+        let used: BTreeSet<_> = threads.chain(automations).collect();
+        self.subscriptions.retain(|id, _| used.contains(id));
     }
 }
