@@ -366,9 +366,9 @@ export function engraver(c, { kind, ground, ink, light = LIGHTS[kind], isLit = k
   return { measure, look, face, star };
 }
 
-export function draw(canvas, { kind, ground, ink, place, stars }) {
+export function draw(canvas, { kind, ground, ink, place, stars, fine }) {
   const c = canvas.getContext("2d");
-  const engraved = engraver(c, { kind, ground, ink });
+  const engraved = engraver(c, { kind, ground, ink, fine });
   let w, h, r, middle;
   let gaze = AHEAD;
   let open = 0;

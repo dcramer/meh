@@ -76,11 +76,11 @@ const page = `
 ${face}
 const blank = (width, height = width) => Object.assign(document.createElement("canvas"), { width, height });
 const read = (canvas) => canvas.toDataURL("image/png").split(",")[1];
-async function engrave(width, height, place, stars) {
+async function engrave(width, height, place, { stars, fine } = {}) {
   const canvas = document.createElement("canvas");
   canvas.style = \`position:fixed;left:0;top:0;width:\${width}px;height:\${height}px\`;
   document.body.append(canvas);
-  const drawn = draw(canvas, { ...${JSON.stringify(NIGHT)}, place: () => place, stars: stars && (() => stars) });
+  const drawn = draw(canvas, { ...${JSON.stringify(NIGHT)}, place: () => place, stars: stars && (() => stars), fine });
   await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
   drawn.stop();
   canvas.remove();
@@ -99,7 +99,7 @@ function shrink(canvas, size) {
   c.drawImage(shrunk, 0, 0, size, size);
   return small;
 }
-const moon = async (size, r = 400) => shrink(await engrave(1024, 1024, [512, 512, r]), size);
+const moon = async (size, r = 400) => shrink(await engrave(1024, 1024, [512, 512, r], { fine: Math.min(18, 3790 / size) }), size);
 window.tile = async (size, inset, simple) => {
   const scale = simple ? 8 : 1;
   const canvas = blank(size * scale);
@@ -136,7 +136,7 @@ window.banner = async (width, height) => {
   c.fillStyle = "${INK}";
   c.fillRect(0, 0, width, height);
   const r = height * 0.41;
-  c.drawImage(await engrave(width, height, [width - r - height * 0.13, height / 2, r], ${JSON.stringify(STARS)}), 0, 0);
+  c.drawImage(await engrave(width, height, [width - r - height * 0.13, height / 2, r], { stars: ${JSON.stringify(STARS)} }), 0, 0);
   const scale = (width * 0.36) / ${word.width};
   c.translate(width * 0.075, (height - ${word.height} * scale) / 2);
   c.scale(scale, scale);
