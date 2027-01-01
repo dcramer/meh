@@ -19,6 +19,7 @@ pub mod rows;
 mod scroll;
 pub mod segments;
 mod select;
+mod separator;
 mod spots;
 mod status;
 mod switch;
@@ -62,6 +63,7 @@ pub use pressable::{
 };
 pub use scroll::vertical_scroll;
 pub use select::{choice, choice_on, choice_tile, select};
+pub use separator::vertical_separator;
 pub use spots::{Holes, Spots};
 pub use status::{busy, done, failed, get_tailscale, nothing_found, sign, trouble_line};
 pub use switch::switch;

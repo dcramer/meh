@@ -9,7 +9,8 @@ pub const HEADER: f32 = 48.;
 const GROUND: f32 = 28.;
 const EACH: f32 = 34.;
 const TO_THE_CORNER: f32 = (HEADER - EACH) / 2.;
-const BEFORE_THEM: f32 = 8.;
+const BEFORE_SEPARATOR: f32 = 8.;
+const BEFORE_THEM: f32 = BEFORE_SEPARATOR * 2. + 1. - (EACH - GROUND) / 2.;
 const ROOM: f32 = BEFORE_THEM + EACH * 3. + TO_THE_CORNER;
 const POINTED_AT: f32 = 0.14;
 
@@ -130,6 +131,19 @@ pub fn drag_strip(grip: &Grip, window: &Window) -> Option<Div> {
                 }
             })
             .child(canvas(|_, _, _| {}, move |_, (), window, _| listens.listen(window)).size_0())
+    })
+}
+
+pub fn separator(window: &Window, cx: &App) -> Option<Div> {
+    is_ours(window).then(|| {
+        div()
+            .absolute()
+            .top_0()
+            .right(px(ROOM - BEFORE_SEPARATOR - 1.))
+            .h(px(HEADER))
+            .flex()
+            .items_center()
+            .child(ui::vertical_separator(cx))
     })
 }
 
@@ -292,5 +306,7 @@ mod tests {
         let close_inset = (EACH - GROUND) / 2. + TO_THE_CORNER;
         let vertical_inset = (HEADER - GROUND) / 2.;
         assert_eq!(close_inset, vertical_inset);
+        let after_separator = BEFORE_THEM - BEFORE_SEPARATOR - 1. + (EACH - GROUND) / 2.;
+        assert_eq!(after_separator, BEFORE_SEPARATOR);
     }
 }

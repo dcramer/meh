@@ -95,7 +95,6 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let look = look(cx);
         let hub = self.hub.read(cx);
         let icons = project_icon::all(&hub.index.state.projects);
         let current_icon = icons
@@ -299,7 +298,7 @@ impl Shell {
                 .h(px(28.))
                 .into_any_element()
         };
-        let separator = div().flex_none().w(px(1.)).h(px(16.)).bg(look.line);
+        let separator = ui::vertical_separator(cx);
         let controls = div()
             .w_full()
             .flex()

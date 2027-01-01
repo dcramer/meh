@@ -464,6 +464,7 @@ impl Shell {
             (_, true) if has_overview => render_main(false, cx).0,
             (main, _) => main,
         };
+        let has_controls = show_content && matches!(self.at, At::Thread(_) | At::Artifact(_));
         div()
             .id("top-row")
             .relative()
@@ -475,6 +476,7 @@ impl Shell {
             .child(self.render_sidebar_segment(layout, refused, window, cx))
             .child(main)
             .children(split)
+            .children(titlebar::separator(window, cx).filter(|_| has_controls))
             .into_any_element()
     }
 
@@ -1075,7 +1077,7 @@ mod tests {
             windows.side_toggle_right_x(1200.),
             1200. - windows.right_pad
         );
-        assert_eq!(windows.right_pad, 117.);
+        assert_eq!(windows.right_pad, 123.);
         assert_eq!(mac.right_pad, ROW_RIGHT);
     }
 

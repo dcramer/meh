@@ -992,7 +992,7 @@ impl Shell {
                     .child(format!("From {label}"))
             });
         let divider = (back.is_some() && (trail_row.is_some() || from_row.is_some()))
-            .then(|| div().w(px(1.)).h(px(14.)).bg(look.line).flex_none());
+            .then(|| ui::vertical_separator(cx));
         let (leading_whose, trailing_whose) = match has_crumb {
             true => (None, whose),
             false => (whose, None),
