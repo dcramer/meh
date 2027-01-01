@@ -93,7 +93,8 @@ impl Shell {
             _ => None,
         };
         let sets_up = self.sets_up_extensions();
-        let shows_extensions = at.page() == Some(Page::Extensions) || sets_up;
+        let shows_extensions =
+            matches!(at.page(), Some(Page::Extensions | Page::Skills)) || sets_up;
         let extension = match at {
             At::ExtensionSettings(id) => Some(id),
             _ => None,

@@ -33,6 +33,8 @@ pub struct Repository {
     pub name: String,
     pub url: String,
     pub about: String,
+    pub extensions: u64,
+    pub skills: u64,
     pub says: Option<StatusBadge>,
     pub remove: Option<Button>,
 }

@@ -298,6 +298,7 @@ async fn whats_in_a_repository_is_listed_and_nothing_is_on() {
     let its = home.repositories().await.remove(0);
     assert_eq!((&*its.name, &its.says), ("Acme/tools", &None));
     assert!(its.about.starts_with("3 extensions"), "{}", its.about);
+    assert_eq!(its.extensions, 3);
 
     let removes = Change::RemoveSkills {
         repository: ITS.to_owned(),
@@ -307,6 +308,15 @@ async fn whats_in_a_repository_is_listed_and_nothing_is_on() {
         .await;
     assert!(!home.gateway().index().state.skills.contains_key(ITS));
     assert_eq!(names(&home.to_add().await), ["TOY"]);
+
+    let again = AddRepository {
+        repository: ITS.to_owned(),
+    };
+    add_repository(home.gateway().clone(), home.caller(), again)
+        .await
+        .unwrap();
+    let state = home.gateway().index().state;
+    assert!(state.skills.contains_key(ITS), "adding it brings them back");
 }
 
 #[tokio::test]

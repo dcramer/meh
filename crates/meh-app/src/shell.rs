@@ -102,7 +102,6 @@ pub enum At {
     Project(ProjectId),
     Extension(ProjectId, ExtensionId, Option<meh_proto::extension::PageId>),
     ExtensionSettings(ExtensionId),
-    ExtensionRepositories,
     PageOfAccount(ExtensionId, Option<meh_proto::extension::PageId>),
     Artifact(ArtifactId),
     Notifications,
@@ -156,9 +155,9 @@ impl At {
             Self::Settings(page) => Some(page),
             Self::Profile(_) | Self::KeyModels(_) => Some(Page::Profiles),
             Self::Project(_) | Self::AddConnector(_) => Some(Page::Projects),
-            Self::ExtensionRepositories
-            | Self::ExtensionSettings(_)
-            | Self::ConnectorTools(ToolOwner::Extension(_)) => Some(Page::Extensions),
+            Self::ExtensionSettings(_) | Self::ConnectorTools(ToolOwner::Extension(_)) => {
+                Some(Page::Extensions)
+            }
             Self::Connector(_) | Self::ConnectorTools(_) | Self::FoundConnectors => {
                 Some(Page::Connectors)
             }

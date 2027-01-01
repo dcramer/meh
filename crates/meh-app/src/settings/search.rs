@@ -63,6 +63,19 @@ impl Shell {
         self.search_field(page.name(), words.into(), true, window, cx)
     }
 
+    pub(super) fn search_extensions(
+        &mut self,
+        typed: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let _ = self.search_in_heading(Page::Extensions, window, cx);
+        if let Some(field) = self.fields.searches.get(Page::Extensions.name()) {
+            let typed = typed.to_owned();
+            field.update(cx, |field, cx| field.set_value(typed, window, cx));
+        }
+    }
+
     fn search_field(
         &mut self,
         what: &'static str,

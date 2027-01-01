@@ -17,7 +17,7 @@ mod virtual_list;
 mod breadcrumbs;
 mod projects;
 mod queries;
-mod repository;
+mod repositories;
 mod scope_controls;
 mod search;
 mod skills;
@@ -138,6 +138,9 @@ impl Fields {
 
 impl Shell {
     pub fn arrive_at_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.at.page() != Some(Page::Extensions) {
+            self.fields.searches.remove(Page::Extensions.name());
+        }
         match self.at {
             At::KeyModels(_) => {
                 self.fields.searches.remove(profiles::SEARCH);
@@ -287,7 +290,6 @@ impl Shell {
             At::Settings(Page::Projects) => self.render_projects(window, cx),
             At::Settings(Page::Connectors) => self.render_connectors(window, cx),
             At::Connector(id) => self.render_connector(id, cx),
-            At::ExtensionRepositories => self.render_repositories(cx),
             At::ExtensionSettings(id) => self.render_extension_page(id, window, cx),
             At::FoundConnectors => self.render_found_connectors(window, cx),
             At::AddConnector(project) => self.render_add_connector_for(project, window, cx),

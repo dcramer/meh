@@ -126,14 +126,14 @@ fn folder_of(index: &Index, space: SpaceId) -> impl Serialize {
 }
 
 fn repositories(index: &Index) -> impl Serialize {
-    let is_one = |key: &JobKey| matches!(key.of, JobKind::ExtensionRepositories);
+    let is_one = |key: &JobKey| matches!(key.of, JobKind::ExtensionRepositories | JobKind::Skills);
     let work = index.work.iter().filter(|(key, _)| is_one(key));
-    let troubles = work.filter_map(|(key, its)| Some((key.clone(), its.trouble.clone()?)));
+    let looks = work.map(|(key, its)| (key.clone(), its.trouble.clone(), its.last_ms.is_some()));
     let sources = index.skill_sources.iter();
     let skills = sources.map(|its| (its.name.clone(), its.skills.len()));
     (
         index.extension_catalogs.clone(),
-        troubles.collect::<Vec<_>>(),
+        looks.collect::<Vec<_>>(),
         skills.collect::<Vec<_>>(),
     )
 }

@@ -5,6 +5,7 @@ use super::{
     status_text, truncate_single_line,
 };
 use meh_link::api::{
+    background_jobs::{JobKey, JobKind},
     extensions::{
         RemoveRepository,
         view_model::{Button, ExtensionAction, ExtensionRow, Repository, StatusBadge, Tone},
@@ -118,11 +119,20 @@ impl ExtensionViewModel {
             .flatten()
             .collect();
             let name = catalog.map_or(repository, |catalog| &catalog.name);
+            let for_skills = JobKey::new(JobKind::Skills, repository);
+            let for_skills = self.work.get(&for_skills);
             let error = trouble(&self.work, repository);
+            let error = error.or_else(|| for_skills?.trouble.as_ref());
+            let has_skills_to_read = self.index.state.skills.contains_key(repository)
+                && for_skills.is_none_or(|its| its.last_ms.is_none());
+            let is_found = !contents.is_empty() || !has_skills_to_read;
+            let catalog = catalog.filter(|_| is_found);
             Repository {
                 repository: repository.clone(),
                 name: name.clone(),
                 url: repository_url(name),
+                extensions: entries as u64,
+                skills: *skills as u64,
                 says: match (error, catalog) {
                     (Some(why), _) => Some(status_text(Tone::NeedsYou, sentence(why))),
                     (None, None) => Some(status_text(Tone::Working, "Looking")),
@@ -183,7 +193,34 @@ impl ExtensionViewModel {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{super::super::repositories::Catalog, *};
+    use meh_link::api::{Index, background_jobs::JobStatus};
+    use std::sync::Arc;
+
+    #[test]
+    fn a_repository_says_why_its_skills_cant_be_read() {
+        let mut model = ExtensionViewModel::with_offers(Index::default(), vec![], vec![], false);
+        model.skills.insert("acme/big".into(), 0);
+        let catalog = Arc::new(Catalog::default());
+        model.catalogs.insert("acme/big".into(), catalog);
+        let says = |model: &ExtensionViewModel| model.repository_items().remove(0).says;
+        assert_eq!(says(&model), None);
+        let listed = meh_link::shared::Skills::default();
+        model.index.state.skills.insert("acme/big".into(), listed);
+        let looking = status_text(Tone::Working, "Looking");
+        assert_eq!(says(&model), Some(looking), "its skills aren't read yet");
+        model.skills.insert("acme/big".into(), 2);
+        assert_eq!(says(&model), None);
+        assert_eq!(model.repository_items()[0].skills, 2);
+        let why = JobStatus {
+            trouble: Some("its skills are bigger than 32 MB".into()),
+            ..JobStatus::default()
+        };
+        let key = JobKey::new(JobKind::Skills, "acme/big");
+        model.work.insert(key, why);
+        let words = "Its skills are bigger than 32 MB.";
+        assert_eq!(says(&model), Some(status_text(Tone::NeedsYou, words)));
+    }
 
     #[test]
     fn unreadable_repository_takes_priority_over_loading_in_summary() {

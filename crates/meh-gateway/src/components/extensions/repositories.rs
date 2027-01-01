@@ -446,6 +446,11 @@ pub fn add_listed(step: &mut Step, asked: &AddRepository) -> Result<bool> {
     let is_listed = all_listed(step.settings()).contains(repository);
     let before = step.settings().sign_in_use(repository);
     step.set(asked)?;
+    let catalog = step.mine::<State>().catalogs.get(repository);
+    if let Some(catalog) = catalog.filter(|its| its.had_skills) {
+        let group = catalog.skills_group.clone();
+        add_its_skills(step, repository, group)?;
+    }
     shared_repositories::accept_manual_add(step, repository, is_listed, before, true)
 }
 

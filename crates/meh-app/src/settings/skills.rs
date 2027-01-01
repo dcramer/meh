@@ -2,8 +2,7 @@ use super::search::Search;
 use crate::{
     groups::Grouped,
     icon_tiles,
-    overlays::{Line, then},
-    setup::RepositoryFor,
+    overlays::Line,
     shell::{At, Shell},
     switch_list::SwitchList,
     theme::{button_ground, look},
@@ -24,7 +23,6 @@ use meh_client::{
 };
 use meh_link::{
     api::{
-        settings::Change,
         skill_sources::{SetSource, SkillIsNow, SourceSkill},
         skills::CheckSkills,
     },
@@ -47,15 +45,11 @@ impl Shell {
         let all = skills::sources(&self.hub.read(cx).index);
         let is_empty = all.is_empty();
         let mut head = Head::new("Skills");
-        if can_admin {
-            if !is_empty {
-                head = head.action(self.check_all_button(&all, cx));
-            }
-            let add =
-                ui::button("add-skills", "Add repository", Weight::Main, cx).on_click(cx.listener(
-                    |shell, _, window, cx| shell.add_repository(RepositoryFor::Skills, window, cx),
-                ));
-            head = head.action(add);
+        if can_admin && !is_empty {
+            head = head.action(self.check_all_button(&all, cx));
+        }
+        if let Some(repositories) = self.repositories_button(Weight::Main, cx) {
+            head = head.action(repositories);
         }
         let count = all.iter().map(|it| it.is.skills.len().max(1)).sum();
         let search = self.search_page(Page::Skills, count, window, cx);
@@ -341,8 +335,11 @@ impl Shell {
         content
     }
 
-    fn action_of_source(&self, it: &Source, cx: &mut Context<Self>) -> Stateful<Div> {
-        match it.is.from {
+    fn action_of_source(&self, it: &Source, cx: &mut Context<Self>) -> AnyElement {
+        match &it.is.from {
+            SkillOrigin::Repository(its) if self.is_removing_repository(its, cx) => {
+                ui::busy("Removing", cx)
+            }
             SkillOrigin::Repository(_) => {
                 let mark = it.source_mark();
                 ui::more("skills", &self.spots, &self.holes, cx)
@@ -351,17 +348,19 @@ impl Shell {
                         let at = shell.spots.menu("skills");
                         shell.show_skills_menu(mark, at, window, cx)
                     }))
+                    .into_any_element()
             }
             SkillOrigin::Connector(whose) => {
+                let whose = *whose;
                 let words = match whose {
                     ToolOwner::Connector(_) => "Open connector",
                     ToolOwner::Extension(_) => "Open extension",
                 };
-                ui::button("open-its-page", words, Weight::Plain, cx).on_click(cx.listener(
-                    move |shell, _, window, cx| {
+                ui::button("open-its-page", words, Weight::Plain, cx)
+                    .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.go(At::of(whose), window, cx);
-                    },
-                ))
+                    }))
+                    .into_any_element()
             }
         }
     }
@@ -483,27 +482,16 @@ impl Shell {
         let (Some(page), Some(repository)) = (it.page(), it.repository().map(str::to_owned)) else {
             return;
         };
-        let name = it.is.name;
         let open = Line::new("Open on GitHub", move |_, _, cx| cx.open_url(&page));
-        let remove = Line {
-            danger: true,
-            ..Line::new("Remove…", move |shell, window, cx| {
-                let repository = repository.clone();
-                shell.confirm_removal(
-                    format!("Remove {name}?"),
-                    "New threads won't have its skills, on any of your devices.",
-                    vec![],
-                    "Remove repository",
-                    then(move |shell, window, cx| {
-                        let repository = repository.clone();
-                        shell.change(Change::RemoveSkills { repository }, cx);
-                        shell.leave_removed(Page::Skills, window, cx);
-                    }),
-                    window,
-                    cx,
-                );
-            })
-        };
-        self.show_menu(at, vec![open, remove], window, cx);
+        let mut lines = vec![open];
+        if self.can_remove_repository(&repository) {
+            lines.push(Line {
+                danger: true,
+                ..Line::new("Remove…", move |shell, window, cx| {
+                    shell.ask_to_remove_repository(&repository, window, cx)
+                })
+            });
+        }
+        self.show_menu(at, lines, window, cx);
     }
 }

@@ -1,7 +1,6 @@
 mod buttons;
 mod dialog;
 mod page;
-mod repositories;
 mod runs_on;
 
 pub use buttons::{State as Shown, Take};
@@ -38,7 +37,7 @@ fn is_there(state: &State, row: &Listed) -> bool {
     is_kept || !row.opens
 }
 
-fn why_not<T>(shown: &Shows<T>, cx: &App) -> Option<AnyElement> {
+pub(super) fn why_not<T>(shown: &Shows<T>, cx: &App) -> Option<AnyElement> {
     if matches!(shown, Shows::NotYet { is_slow: true }) {
         return Some(ui::busy("Loading", cx));
     }
@@ -107,10 +106,10 @@ impl Shell {
         if all.can_add_repository {
             head = head.action(self.check_extensions(cx));
         }
-        let mut content = vec![head.render()];
-        if all.can_add_repository || !all.repositories.is_empty() {
-            content.push(self.repositories_row(all, cx));
+        if let Some(repositories) = self.repositories_button(Weight::Plain, cx) {
+            head = head.action(repositories);
         }
+        let mut content = vec![head.render()];
         let search = self.search_in_heading(Page::Extensions, window, cx);
         let columns = Columns::new(self.room_on_a_page(window));
         let mut added = Vec::new();

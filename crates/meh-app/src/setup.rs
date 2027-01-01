@@ -146,13 +146,9 @@ pub enum Step {
     },
     Profile(Box<Adding>),
     Connector,
-    Repository(RepositoryFor),
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum RepositoryFor {
-    Skills,
-    Extensions,
+    Repositories {
+        filters: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -411,18 +407,6 @@ impl Setup {
 
     pub fn connector(window: &mut Window, cx: &mut Context<Shell>) -> Self {
         Self::new(Step::Connector, "https://mcp.example.com", window, cx)
-    }
-
-    pub fn repository(
-        for_what: RepositoryFor,
-        window: &mut Window,
-        cx: &mut Context<Shell>,
-    ) -> Self {
-        let example = match for_what {
-            RepositoryFor::Skills => "getsentry/skills",
-            RepositoryFor::Extensions => "acme/tools",
-        };
-        Self::new(Step::Repository(for_what), example, window, cx)
     }
 
     pub fn hub_changed(&mut self, hub: &Entity<AppState>, cx: &App) -> Moved {
@@ -933,10 +917,7 @@ impl Shell {
             }
             Step::Profile(_) => self.profile_next(window, cx),
             Step::Connector => self.connector_next(&typed, window, cx),
-            Step::Repository(for_what) => {
-                let for_what = *for_what;
-                self.repository_next(for_what, &typed, window, cx);
-            }
+            Step::Repositories { .. } => self.repository_next(&typed, window, cx),
         }
         cx.notify();
     }
@@ -1426,14 +1407,16 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let setup = self.setup.as_ref().filter(|setup| setup.is_dialog())?;
+        if let Step::Repositories { filters } = setup.step {
+            let dialog = self.render_repositories(setup, filters, window, cx);
+            return Some(deferred(dialog).with_priority(5).into_any_element());
+        }
         let is_too_soon = matches!(&setup.step, Step::Profile(it) if it.is_getting_a_page());
-        let in_foot = matches!(setup.step, Step::Repository(_));
-        let trouble = setup.trouble.as_ref().filter(|_| !is_too_soon && !in_foot);
+        let trouble = setup.trouble.as_ref().filter(|_| !is_too_soon);
         let trouble = trouble.map(|trouble| trouble_line(trouble, cx));
         let leaves = setup.leaves_when_you_click_away();
         let (title, mut content) = match &setup.step {
             Step::Connector => self.render_add_connector(setup, cx),
-            Step::Repository(for_what) => self.render_add_repository(*for_what, setup, cx),
             Step::Computer(_) => self.render_add_device(window, cx),
             Step::Joined { worker, agents } => self.render_joined(*worker, agents, cx),
             Step::Bring(bring) => self.render_bring(bring, cx),
@@ -1492,6 +1475,7 @@ impl Shell {
         let cancel = closable.then(|| {
             let words = match self.setup.as_ref().map(|setup| &setup.step) {
                 Some(Step::Profile(adding)) => adding.leaves_with(),
+                Some(Step::Repositories { .. }) => "Done",
                 _ => "Cancel",
             };
             ui::button("close-setup", words, Weight::Plain, cx)
@@ -1518,10 +1502,7 @@ impl Shell {
         let button = ui::button("next", label, Weight::Main, cx)
             .unavailable(waiting || !ready, Weight::Main, cx)
             .when(waiting && is_its_own, |button| {
-                if matches!(
-                    setup.map(|it| &it.step),
-                    Some(Step::Repository(RepositoryFor::Extensions))
-                ) {
+                if matches!(setup.map(|it| &it.step), Some(Step::Repositories { .. })) {
                     ui::button_progress(button, cx)
                 } else {
                     button.children(working(true, cx))

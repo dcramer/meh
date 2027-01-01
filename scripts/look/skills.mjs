@@ -1,8 +1,9 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 
 const FEW = {
   'pr-writer': 'Create or refresh reviewer-facing PR titles and descriptions. Use when opening a PR, updating its title or body, or preparing branch changes for review.',
@@ -23,7 +24,12 @@ const MORE = {
 };
 const TOO_BIG = 33 * 1024 * 1024;
 const SLOW_MS = 8_000;
-const repositories = { 'acme/skills': FEW, 'acme/runbooks': MANY, 'dana/dotfiles': null, 'acme/monorepo': null, 'acme/slow': FEW, 'acme/hidden': HIDES };
+const TOOLS = {
+  'release-notes': 'Writes the release notes from what was merged since the last tag.',
+  triage: 'Sorts new issues, and finds duplicates.',
+};
+const examples = new URL('../../crates/meh-extensions/examples/', import.meta.url);
+const repositories = { 'acme/tools': TOOLS, 'acme/skills': FEW, 'acme/runbooks': MANY, 'dana/dotfiles': null, 'acme/monorepo': null, 'acme/slow': FEW, 'acme/hidden': HIDES };
 const WHO = 'T <t@example.com> 1700000000 +0000';
 const STRIP = ['GIT_DIR', 'GIT_INDEX_FILE', 'GIT_PREFIX', 'GIT_WORK_TREE'];
 
@@ -74,8 +80,14 @@ function commitStream(ref, mark, files) {
   ]);
 }
 
+function extensionFiles(name) {
+  const folder = fileURLToPath(new URL(name, examples));
+  const files = readdirSync(folder, { recursive: true, withFileTypes: true }).filter((its) => its.isFile());
+  return files.map((its) => join(its.parentPath, its.name)).map((path) => [`extensions/${name}/${relative(folder, path)}`, readFileSync(path)]);
+}
+
 function skillFiles(skills, version) {
-  const files = [['README.md', 'Hello.\n']];
+  const files = [['README.md', 'Hello.\n'], ...(skills === TOOLS ? ['coverage', 'progress'].flatMap(extensionFiles) : [])];
   for (const [name, about] of Object.entries(skills ?? {})) {
     const changes = name === 'write-tests' ? 1 : version;
     files.push([`skills/${name}/SKILL.md`, `---\nname: ${name}\ndescription: ${about}\n---\nVersion ${changes}.\n`]);
