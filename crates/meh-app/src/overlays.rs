@@ -345,7 +345,6 @@ pub enum Kind {
     Mentions,
     Servers,
     Pages(Point<Pixels>),
-    Panels(Point<Pixels>),
 }
 
 pub struct List {
@@ -757,6 +756,7 @@ pub enum Overlay {
     Dialog(Dialog),
     Skill(SkillDialog),
     Notifications(notifications::Popover),
+    Overview(crate::panel::overview::OverviewPopover),
 }
 
 impl Overlay {
@@ -917,7 +917,7 @@ impl Shell {
                 self.choose(first);
             }
             Some(Overlay::Dialog(dialog)) => dialog.confirmation.trouble = None,
-            Some(Overlay::Skill(_) | Overlay::Notifications(_)) | None => {}
+            Some(Overlay::Skill(_) | Overlay::Notifications(_) | Overlay::Overview(_)) | None => {}
         }
         cx.notify();
     }
@@ -1444,13 +1444,7 @@ impl Shell {
             return lines;
         }
         let mut lines = match typed.trim() {
-            "" if matches!(
-                list.kind,
-                Kind::Picker(_) | Kind::Pages(_) | Kind::Panels(_)
-            ) =>
-            {
-                lines
-            }
+            "" if matches!(list.kind, Kind::Picker(_) | Kind::Pages(_)) => lines,
             "" => only_likely(lines),
             typed => found(lines, typed),
         };
@@ -1479,7 +1473,6 @@ impl Shell {
             Kind::Mentions => self.mention_lines(cx),
             Kind::Servers => self.server_lines(cx),
             Kind::Pages(_) => self.page_lines(cx),
-            Kind::Panels(_) => self.panel_lines(cx),
         }
     }
 
@@ -1573,7 +1566,9 @@ impl Shell {
             Some(Overlay::Notifications(_)) if self.list_focus.is_focused(window) => {
                 self.take_notification(window, cx);
             }
-            Some(Overlay::Skill(_) | Overlay::Notifications(_)) => cx.propagate(),
+            Some(Overlay::Skill(_) | Overlay::Notifications(_) | Overlay::Overview(_)) => {
+                cx.propagate();
+            }
             None => {}
         }
     }
@@ -1686,6 +1681,7 @@ impl Shell {
             Overlay::Dialog(dialog) => self.render_dialog(dialog, window, cx),
             Overlay::Skill(dialog) => self.render_skill_dialog(dialog, window, cx),
             Overlay::Notifications(popover) => self.render_unread(popover, window, cx),
+            Overlay::Overview(_) => return None,
         };
         Some(deferred(element).with_priority(10).into_any_element())
     }
@@ -1751,7 +1747,7 @@ impl Shell {
             Kind::Profiles | Kind::Device => (px(320.), px(420.)),
             Kind::Devices => (devices::WIDTH, px(420.)),
             Kind::Projects | Kind::Computers => (px(340.), px(420.)),
-            Kind::Choices | Kind::Pages(_) | Kind::Panels(_) => (px(300.), px(420.)),
+            Kind::Choices | Kind::Pages(_) => (px(300.), px(420.)),
             Kind::Listeners => (px(380.), px(420.)),
             Kind::Habitats(_) | Kind::Channels => (px(310.), px(420.)),
             Kind::Themes => (themes::WIDTH, px(420.)),
@@ -1955,7 +1951,7 @@ impl Shell {
                 .snap_to_window_with_margin(px(8.))
                 .child(box_)
                 .into_any_element(),
-            Kind::Pages(at) | Kind::Panels(at) => anchored()
+            Kind::Pages(at) => anchored()
                 .position(*at)
                 .snap_to_window_with_margin(px(8.))
                 .child(box_)
@@ -2700,7 +2696,6 @@ impl Kind {
             Self::Profiles => "profiles",
             Self::Themes => "themes",
             Self::Pages(_) => "pages",
-            Self::Panels(_) => "panels",
             Self::Menu { of, .. } => (*of)?,
             Self::Picker(its) => return its.searches(),
             Self::Device

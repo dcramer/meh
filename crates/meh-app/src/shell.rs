@@ -4,8 +4,8 @@ mod thread_header;
 mod top_row;
 
 use crate::{
-    CloseTabOrWindow, CloseWindow, Complete, Confirm, Dismiss, Down, FindFile, FullScreen, GoIn,
-    GoOut, Jump, Minimize, MoveTab, NewThread, NextTab, NextThread, NextWaiting, OpenNth,
+    CloseTabOrWindow, CloseWindow, Complete, Confirm, Dismiss, Down, ExpandPane, FindFile,
+    FullScreen, GoIn, GoOut, Jump, Minimize, NewThread, NextTab, NextThread, NextWaiting, OpenNth,
     OpenSettings, Pick, PreviousTab, PreviousThread, ShowKeys, Talk as TalkAction, ThreadAbove,
     ThreadBelow, ToggleConversationView, ToggleSidePanel, ToggleSidebar, ToggleTerminal, Up,
     ZoomWindow,
@@ -22,7 +22,7 @@ use crate::{
     page::{self, PageEvent},
     page_keys::KeySource,
     pairing_approval::PairingApproval,
-    pane_resize::Held,
+    pane_resize::{HANDLE, Held, ResizeEdge},
     panel::{InProjects, Region, Side},
     row_transitions::RowTransitions,
     settings::Fields,
@@ -56,7 +56,7 @@ use meh_client::{
     empty_states::{Moment, say},
     link::{Asked, Link},
     sidebar::{self, Direction, Page, Showing},
-    skills, spaces, stale_prompts,
+    skills, stale_prompts,
     tabs::{Key, local_port, root_of},
     thread_commands::ToThread,
     webview_inbound,
@@ -114,10 +114,6 @@ pub enum At {
 }
 
 impl At {
-    fn has_tab_strip(self) -> bool {
-        matches!(self, Self::Thread(_) | Self::Artifact(_))
-    }
-
     pub fn offers_connectors(self) -> bool {
         matches!(
             self,
@@ -210,8 +206,6 @@ pub(crate) enum TabFocus {
     Conversation,
     Tab(Key),
 }
-
-pub const GAP: f32 = 8.;
 
 pub struct Shell {
     pub hub: Entity<AppState>,
@@ -498,7 +492,7 @@ impl Shell {
                 hub.has_open(its_window, BTreeSet::new(), cx);
             });
         }));
-        let page = page::Page::new(hub.clone(), hub.read(cx).copies.clone(), false, window, cx);
+        let page = page::Page::new(hub.clone(), hub.read(cx).copies.clone(), window, cx);
         watching.push(cx.observe(&page, |_, _, cx| cx.notify()));
         watching.push(cx.subscribe_in(
             &page,
@@ -1044,7 +1038,7 @@ impl Shell {
     pub fn thread_on_screen(&self, cx: &App) -> Option<ThreadId> {
         let is_hidden = self.shows_trouble
             || self.is_covered(cx)
-            || self.has_active_tab()
+            || self.is_split_expanded()
             || self.side.covers_main;
         self.at.thread().filter(|_| !is_hidden)
     }
@@ -1191,7 +1185,7 @@ impl Shell {
         &mut self,
         thread: ThreadId,
         tab: meh_client::tabs::Tab,
-        in_tab: bool,
+        expanded: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1200,14 +1194,16 @@ impl Shell {
         }
         let at = At::Thread(thread);
         self.chooses(at, cx);
-        if self.at == at {
-            self.open_tab_in(thread, tab, in_tab, window, cx);
-            return;
-        }
-        self.moves_to_resolved(at, Some((tab, in_tab)), TabFocus::Conversation, window, cx);
+        self.moves_to_resolved(
+            at,
+            Some((tab, expanded)),
+            TabFocus::Conversation,
+            window,
+            cx,
+        );
     }
 
-    pub(crate) fn go_with_main_key(
+    pub(crate) fn go_to_split_tab(
         &mut self,
         thread: ThreadId,
         key: Key,
@@ -1219,10 +1215,6 @@ impl Shell {
         }
         let at = At::Thread(thread);
         self.chooses(at, cx);
-        if self.at == at {
-            self.select_tab(Some(key), window, cx);
-            return;
-        }
         self.moves_to_resolved(at, None, TabFocus::Tab(key), window, cx);
     }
 
@@ -1233,29 +1225,29 @@ impl Shell {
     fn moves_to_with(
         &mut self,
         at: At,
-        open_in_tab: Option<(meh_client::tabs::Tab, bool)>,
+        opens: Option<(meh_client::tabs::Tab, bool)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.moves_to_resolved(at, open_in_tab, TabFocus::Conversation, window, cx);
+        self.moves_to_resolved(at, opens, TabFocus::Conversation, window, cx);
     }
 
     fn moves_to_with_focus(
         &mut self,
         at: At,
-        open_in_tab: Option<(meh_client::tabs::Tab, bool)>,
+        opens: Option<(meh_client::tabs::Tab, bool)>,
         focus: TabFocus,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let (at, focus) = self.resolve_thread_target(at, focus, cx);
-        self.moves_to_resolved(at, open_in_tab, focus, window, cx);
+        self.moves_to_resolved(at, opens, focus, window, cx);
     }
 
     fn moves_to_resolved(
         &mut self,
         at: At,
-        open_in_tab: Option<(meh_client::tabs::Tab, bool)>,
+        opens: Option<(meh_client::tabs::Tab, bool)>,
         focus: TabFocus,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1266,23 +1258,20 @@ impl Shell {
         self.coming = None;
         if self.at == at {
             if matches!(at, At::Thread(_)) {
-                if let Some((tab, in_tab)) = open_in_tab {
+                if let Some((tab, expanded)) = opens {
                     if let At::Thread(thread) = at {
-                        self.open_tab_in(thread, tab, in_tab, window, cx);
+                        self.open_tab_in(thread, tab, expanded, window, cx);
                     }
                     return;
                 }
                 match focus {
                     TabFocus::Tab(key) => {
-                        self.select_tab(Some(key), window, cx);
+                        self.select_split_tab(&key, window, cx);
                         return;
                     }
                     TabFocus::Conversation => {
-                        if self.has_active_tab() {
-                            self.select_tab(None, window, cx);
-                        }
                         if self.is_side_alone(window) {
-                            self.show_narrow_chat(window, cx);
+                            self.show_conversation(window, cx);
                         }
                     }
                     TabFocus::Restore => {}
@@ -1300,15 +1289,15 @@ impl Shell {
             && !self.is_there(at, cx)
         {
             self.waits_for(thread, By::Someone, focus, window, cx);
-            if let (Some(coming), Some((tab, in_tab))) = (&mut self.coming, open_in_tab) {
-                coming.set_opens(tab, in_tab);
+            if let (Some(coming), Some((tab, expanded))) = (&mut self.coming, opens) {
+                coming.set_opens(tab, expanded);
             }
             return;
         }
         if self.at != At::Nothing {
             self.back.push(self.at);
         }
-        self.arrive_with_focus(at, open_in_tab, focus, window, cx);
+        self.arrive_with_focus(at, opens, focus, window, cx);
     }
 
     pub fn leave_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1439,7 +1428,7 @@ impl Shell {
     fn arrive_with_focus(
         &mut self,
         at: At,
-        open_in_tab: Option<(meh_client::tabs::Tab, bool)>,
+        opens: Option<(meh_client::tabs::Tab, bool)>,
         focus: TabFocus,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1503,9 +1492,10 @@ impl Shell {
         self.activity
             .update(cx, |view, cx| view.set_active(at == At::Activity, cx));
         self.arrive_at_settings(window, cx);
+        self.close_overview_popover(window, cx);
         self.side_opened_at(focus, window, cx);
-        if let (At::Thread(thread), Some((tab, in_tab))) = (at, open_in_tab) {
-            self.open_tab_in(thread, tab, in_tab, window, cx);
+        if let (At::Thread(thread), Some((tab, expanded))) = (at, opens) {
+            self.open_tab_in(thread, tab, expanded, window, cx);
         }
         self.side.covers_main = self.is_side_alone(window);
         self.sync_standalone_artifact(window, cx);
@@ -1611,7 +1601,7 @@ impl Shell {
             }
             Some(Overlay::List(list)) => list.field.clone(),
             Some(Overlay::Dialog(dialog)) => dialog.field.clone(),
-            Some(Overlay::Skill(_) | Overlay::Notifications(_)) => None,
+            Some(Overlay::Skill(_) | Overlay::Notifications(_) | Overlay::Overview(_)) => None,
         };
         match field {
             Some(field) => field.update(cx, |field, cx| field.focus(window, cx)),
@@ -1806,7 +1796,7 @@ impl Shell {
                 at,
                 title,
                 kind,
-                in_tab,
+                in_tab: expanded,
             } => {
                 let thing = meh_proto::shown_item::ShownItem {
                     at: meh_proto::shown_item::ShownItemRef {
@@ -1822,7 +1812,7 @@ impl Shell {
                 self.go_and_open(
                     *thread,
                     meh_client::tabs::Tab::thing(&thing),
-                    *in_tab,
+                    *expanded,
                     window,
                     cx,
                 );
@@ -1833,13 +1823,17 @@ impl Shell {
                     cx.open_url(url);
                 }
             }
-            Wants::Panel(name, detail, in_tab) => {
-                self.open_from_page(*name, detail, *in_tab, window, cx);
+            Wants::Panel(name, detail, expanded) => {
+                self.open_from_page(*name, detail, *expanded, window, cx);
             }
-            Wants::Gallery { items, at, in_tab } => {
-                self.open_gallery(items.clone(), *at, *in_tab, window, cx);
+            Wants::Gallery {
+                items,
+                at,
+                in_tab: expanded,
+            } => {
+                self.open_gallery(items.clone(), *at, *expanded, window, cx);
             }
-            Wants::Screen(screen, in_tab) => self.open_screen(screen, *in_tab, window, cx),
+            Wants::Screen(screen, expanded) => self.open_screen(screen, *expanded, window, cx),
             Wants::SignIn => {
                 let threads = &self.hub.read(cx).index.threads;
                 if let Some(profile) = threads.get(&thread).map(|it| it.summary.profile) {
@@ -2138,12 +2132,6 @@ impl Shell {
             }))
     }
 
-    fn place_in_titlebar(&self, thread: ThreadId, window: &Window, cx: &App) -> bool {
-        !self.is_narrow_workspace(window)
-            && !self.is_side_alone(window)
-            && !spaces::is_main_thread(&self.hub.read(cx).index, thread)
-    }
-
     fn render_pane_info(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.shows_trouble
             || matches!(
@@ -2159,10 +2147,10 @@ impl Shell {
             _ => return None,
         };
         let look = look(cx);
-        if self.place_in_titlebar(thread, window, cx) {
+        let place = self.render_place(thread, window, cx)?;
+        if self.fits_in_top_row(&place, window, cx) {
             return None;
         }
-        let (place, _) = self.render_place(thread, window, cx)?;
         Some(
             div()
                 .id("pane-info")
@@ -2174,7 +2162,7 @@ impl Shell {
                 .pb(px(9.))
                 .border_b_1()
                 .border_color(look.line)
-                .child(div().flex_1().min_w_0().child(place))
+                .child(div().flex_1().min_w_0().child(place.line))
                 .into_any_element(),
         )
     }
@@ -2192,14 +2180,13 @@ impl Shell {
 
     pub(super) fn is_conversation_in_sight(&self, window: &Window, cx: &App) -> bool {
         matches!(self.at, At::Thread(_))
-            && self.over.is_none()
             && !self.is_covered(cx)
             && !self.shows_trouble
             && !self.is_side_alone(window)
     }
 
     pub(crate) fn toggle_conversation_view(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.is_conversation_in_sight(window, cx) {
+        if self.over.is_none() && self.is_conversation_in_sight(window, cx) {
             let shows_transcript = self.hub.read(cx).prefs.shows_transcript;
             self.set_shows_transcript(!shows_transcript, cx);
         }
@@ -2577,10 +2564,10 @@ impl Shell {
             Status::Refused(_) | Status::Suspended | Status::TooOld
         );
         let on_tab = self.is_side_alone(window);
-        let on_main_tab = self.is_on_main_tab();
+        let is_expanded = self.is_split_expanded();
         let (content, composer) = match self.at {
             _ if refused || self.shows_trouble => (self.render_nothing(cx), false),
-            At::Thread(_) if on_tab => (self.render_main_tab(window, cx), true),
+            At::Thread(_) if on_tab => (self.render_split_alone(window, cx), true),
             At::Thread(thread) => (self.render_thread(thread, cx), true),
             At::New(_) => (div().into_any_element(), true),
             At::Licenses => (self.render_licenses(), false),
@@ -2599,7 +2586,7 @@ impl Shell {
         };
         let room = self.room.clone();
         let is_centred = composer && matches!(self.at, At::New(_));
-        let strip_height = (on_main_tab && self.is_page_shown(cx) && self.expired(cx).is_none())
+        let strip_height = (is_expanded && self.is_page_shown(cx) && self.expired(cx).is_none())
             .then(|| {
                 let max_strip = (f32::from(window.viewport_size().height) * 0.45).max(160.);
                 self.page.read(cx).strip_height().min(max_strip)
@@ -2608,11 +2595,6 @@ impl Shell {
         let pane_info = self.render_pane_info(window, cx);
         let note = self.render_note(cx);
         let unavailable = self.why_unavailable(cx).map(|why| render_banner(why, cx));
-        let web_below_top_corners = pane_info.is_none()
-            && note.is_none()
-            && unavailable.is_none()
-            && !on_tab
-            && self.is_page_shown(cx);
         div()
             .flex_1()
             .min_w_0()
@@ -2632,7 +2614,6 @@ impl Shell {
             .children(pane_info)
             .children(unavailable)
             .children(note)
-            .when(web_below_top_corners, |main| main.pt(ui::corner::FRAME))
             .child(
                 div()
                     .relative()
@@ -2739,6 +2720,7 @@ impl Render for Shell {
             bounds.set(None);
         }
         self.hide_sidebar_when_narrow_again(window);
+        self.sync_overview(window, cx);
         let hidden = self.is_sidebar_hidden(window);
         let alone = self.is_side_alone(window);
         if std::mem::replace(&mut self.side.covers_main, alone) != alone {
@@ -2837,21 +2819,18 @@ impl Render for Shell {
                 )
                 .into_any_element();
         }
-        let square_tl = self.has_joined_tab_at_pane_edge(window, cx);
         let body = if self.is_covered(cx) {
             self.render_setup(window, cx)
         } else {
             let right_pane = self.render_right_pane(window, cx);
+            let overview = self.render_docked_overview(window, cx);
             div()
                 .flex_1()
                 .min_h_0()
                 .flex()
-                .pb(px(GAP))
-                .pr(px(GAP))
                 .on_drag_move(
                     cx.listener(|shell, event, window, cx| shell.drag_edge(event, window, cx)),
                 )
-                .when(hidden, |row| row.pl(px(GAP)))
                 .when(!hidden, |row| row.child(self.render_sidebar(window, cx)))
                 .child(
                     div()
@@ -2860,26 +2839,39 @@ impl Render for Shell {
                         .min_w_0()
                         .h_full()
                         .flex()
-                        .bg(look.ink)
-                        .rounded_b(ui::corner::FRAME)
-                        .when(self.at.has_tab_strip(), |pane| {
-                            pane.rounded_tr(ui::corner::FRAME)
-                                .when(!square_tl, |pane| pane.rounded_tl(ui::corner::FRAME))
-                        })
                         .overflow_hidden()
-                        .child(self.render_main(window, cx))
+                        .child(
+                            div()
+                                .relative()
+                                .flex()
+                                .flex_1()
+                                .min_w_0()
+                                .h_full()
+                                .when(right_pane.is_some(), |main| {
+                                    main.pr(px(HANDLE))
+                                        .child(self.render_edge(ResizeEdge::Split, cx))
+                                })
+                                .child(self.render_main(window, cx)),
+                        )
                         .children(right_pane)
+                        .children(overview)
                         .children(self.render_split_drop_preview(window, cx)),
                 )
                 .into_any_element()
         };
-        let side_beside_main = !alone && self.is_right_pane_visible(window);
+        let widths = self.widths(window);
+        let window_width = f32::from(window.viewport_size().width);
+        let overview_left =
+            (widths.docked_overview() > 0.).then(|| window_width - widths.docked_overview());
+        let split_left = self
+            .is_right_pane_visible(window)
+            .then(|| overview_left.unwrap_or(window_width) - widths.right_pane());
         let place = {
             let (region, holes) = (self.region.clone(), self.holes.clone());
             let (page, under) = (self.page.clone(), self.under.clone());
             let shell_weak = cx.weak_entity();
             let can_join = self.can_join;
-            let strip_on = self.is_on_main_tab();
+            let strip_on = self.is_split_expanded();
             let webs = self
                 .card_webs(cx)
                 .into_iter()
@@ -2892,7 +2884,6 @@ impl Render for Shell {
                     let (scale, zoom) = (window.scale_factor(), zoom::zoom(cx));
                     page.update(cx, |page, _| {
                         page.set_inset(under.get().into(), can_join);
-                        page.set_bottom_corners(true, !side_beside_main);
                         if strip_on {
                             page.set_strip(true);
                         }
@@ -2967,7 +2958,11 @@ impl Render for Shell {
             .size_full()
             .flex()
             .flex_col()
-            .bg(look.rail)
+            .bg(if self.is_covered(cx) {
+                look.rail
+            } else {
+                look.ink
+            })
             .text_color(look.text)
             .font_family(crate::theme::SANS)
             .text_size(ui::text::CONTROL)
@@ -3004,7 +2999,9 @@ impl Render for Shell {
                     shell.toggle_conversation_view(window, cx)
                 }),
             )
-            .on_action(cx.listener(|shell, _: &MoveTab, window, cx| shell.move_tab(window, cx)))
+            .on_action(
+                cx.listener(|shell, _: &ExpandPane, window, cx| shell.toggle_expanded(window, cx)),
+            )
             .on_action(
                 cx.listener(|shell, _: &NextWaiting, window, cx| shell.next_waiting(window, cx)),
             )
@@ -3120,11 +3117,36 @@ impl Render for Shell {
                 } else {
                     self.widths(window).sidebar()
                 };
-                shell.child(crate::sidebar::sky::render_stars(
-                    sidebar_w,
-                    titlebar::HEADER,
-                    look,
-                ))
+                let line_at = |left: f32| {
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(px(left - ui::OUTLINE))
+                        .w(px(ui::OUTLINE))
+                        .bg(look.line)
+                };
+                shell
+                    .when(!hidden, |shell| {
+                        shell
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .left_0()
+                                    .w(px(sidebar_w))
+                                    .bg(look.rail)
+                                    .child(crate::sidebar::sky::render_stars(look)),
+                            )
+                            .child(line_at(sidebar_w))
+                    })
+                    .children(
+                        [split_left, overview_left.map(|left| left + ui::OUTLINE)]
+                            .into_iter()
+                            .flatten()
+                            .map(line_at),
+                    )
             })
             .children(titlebar::drag_strip(&self.grip, window))
             .when(self.is_covered(cx) && !is_first_run, |shell| {
@@ -3138,6 +3160,7 @@ impl Render for Shell {
             .children(self.render_extension_dialog(window, cx))
             .children(self.render_artifact_extension_dialog(window, cx))
             .children(self.render_over(window, cx))
+            .children(self.render_overview_popover(window, cx))
             .children(self.render_toasts(window, cx))
             .children(titlebar::render_buttons(sky, window, cx))
             .child(deferred(canvas(place, watch).absolute().size_0()).with_priority(100))
@@ -3235,22 +3258,6 @@ mod tests {
     use super::*;
     use meh_proto::extension::InstalledExtension;
     use std::prelude::v1::test;
-
-    #[test]
-    fn only_threads_and_draggable_artifacts_have_tabs() {
-        for page in [
-            At::New(None),
-            At::Settings(Page::General),
-            At::Activity,
-            At::Notifications,
-            At::Automations,
-            At::PageOfAccount("files".parse().unwrap(), None),
-        ] {
-            assert!(!page.has_tab_strip(), "{page:?}");
-        }
-        assert!(At::Thread(ThreadId::made_at(1)).has_tab_strip());
-        assert!(At::Artifact(ArtifactId::made_at(1)).has_tab_strip());
-    }
 
     #[test]
     fn the_pages_of_an_extension_are_there_until_its_removed() {

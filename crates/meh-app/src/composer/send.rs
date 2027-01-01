@@ -98,7 +98,7 @@ impl Shell {
             if !self.can_write_to(thread, window, cx) {
                 return;
             }
-            let on_tab = self.has_active_tab();
+            let on_tab = self.is_split_expanded();
             let draft_origin = self
                 .hub
                 .read(cx)
@@ -262,7 +262,7 @@ impl Shell {
         written: Written,
         cx: &mut Context<Self>,
     ) -> Option<MessageId> {
-        let on_tab = self.has_active_tab();
+        let on_tab = self.is_split_expanded();
         self.page.update(cx, |page, cx| {
             page.with_board(cx, |conversation, board| {
                 if on_tab {

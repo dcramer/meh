@@ -227,7 +227,7 @@ export class Home {
 
   async showsConversation(guest) {
     const [left, bottom, width] = this.where(guest, 'Message');
-    const [, header, , tall] = this.where(guest, 'Show the side panel');
+    const [, header, , tall] = this.where(guest, 'Open a tab');
     const top = header + tall + 52;
     await this.isDrawn(guest, 'the conversation', [left, top, width, bottom - 40 - top]);
   }

@@ -234,12 +234,12 @@ class ArtifactCardControls {
     this.#openBtn.title = tip;
     if (this.#openBtn !== this.el) this.#openBtn.setAttribute("aria-label", name);
     if (this.#sideBtn) {
-      const label = `Open ${name} in side panel`;
+      const label = `Open ${name} in split`;
       this.#sideBtn.title = label;
       this.#sideBtn.setAttribute("aria-label", label);
     }
     if (this.#tabBtn) {
-      const label = `Open ${name} in new tab`;
+      const label = `Open ${name} expanded`;
       this.#tabBtn.title = label;
       this.#tabBtn.setAttribute("aria-label", label);
     }

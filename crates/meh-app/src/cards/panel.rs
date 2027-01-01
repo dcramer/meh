@@ -151,7 +151,6 @@ pub(super) struct PanelView {
     files_to_come: VecDeque<String>,
     html: Option<(Entity<HtmlView>, [Subscription; 2])>,
     pub(super) is_shown: bool,
-    pub(super) in_tab: bool,
 }
 
 impl EventEmitter<CardEvent> for PanelView {}
@@ -217,13 +216,7 @@ impl PanelView {
             files_to_come: VecDeque::new(),
             html: None,
             is_shown: false,
-            in_tab: args.in_tab,
         }
-    }
-
-    pub(super) fn surface_look(&self, cx: &App) -> crate::theme::AppTheme {
-        let look = look(cx);
-        if self.in_tab { look } else { look.on_panel() }
     }
 
     pub(super) fn view(&self) -> Option<&View> {
@@ -470,7 +463,6 @@ impl PanelView {
                     link: &link,
                     thread: self.thread,
                     hub: &self.hub,
-                    on_panel: !self.in_tab,
                 };
                 let large = BlockViewer::new_file(path.clone(), mime, 0, host, window, cx);
                 let events = cx.subscribe_in(&large, window, |this, _, event, _, cx| match event {
@@ -589,8 +581,6 @@ impl PanelView {
             self.html_refresh_failed(GATEWAY_IS_AWAY, cx);
         }
         let html_entity = self.ensure_html(window, cx);
-        let on_panel = !self.in_tab;
-        html_entity.update(cx, |html, cx| html.set_on_panel(on_panel, cx));
         if html_entity
             .read(cx)
             .is_the_same(&looked, None, location, &at)
@@ -865,19 +855,6 @@ impl PanelView {
         )
     }
 
-    fn set_in_tab(&mut self, in_tab: bool, cx: &mut Context<Self>) {
-        self.in_tab = in_tab;
-        let on_panel = !in_tab;
-        if let Some((_, large, _)) = &self.file_view {
-            let large = large.clone();
-            large.update(cx, |large, cx| large.set_on_panel(on_panel, cx));
-        }
-        if let Some((html, _)) = &self.html {
-            let html = html.clone();
-            html.update(cx, |html, cx| html.set_on_panel(on_panel, cx));
-        }
-    }
-
     fn subbar_parts(&self, cx: &App) -> (Option<Vec<Step>>, Option<Option<Value>>, bool) {
         let up = self.around.up.as_ref();
         let in_html = self.html_back(up, cx);
@@ -931,11 +908,7 @@ impl PanelView {
             && shown == path
         {
             let body = large.read(cx).render(cx);
-            return if self.in_tab {
-                body
-            } else {
-                div().size_full().pb(px(8.)).child(body).into_any_element()
-            };
+            return div().size_full().pb(px(8.)).child(body).into_any_element();
         }
         match self.files.get(path) {
             Some(Ok(picture)) => in_the_middle(picture),
@@ -1087,13 +1060,12 @@ impl PanelView {
         if let Some(look) = &self.look {
             look.now();
         }
-        self.set_in_tab(ctx.in_tab, cx);
         self.sync_html(window, cx);
         self.marks_whats_chosen(window, cx);
         let look = look(cx);
         let up = self.around.up.clone();
         let (trail, in_html, leads_back) = self.subbar_parts(cx);
-        let mut save = (ctx.in_tab || trail.is_some() || leads_back)
+        let mut save = (trail.is_some() || leads_back)
             .then(|| self.save_button(ctx, cx))
             .flatten();
         let find = self.render_find(cx);
@@ -1133,7 +1105,7 @@ impl PanelView {
             .map(str::to_owned)
             .or_else(|| self.trouble.clone());
         let key = self.panel.clone();
-        CardFrame::new(ctx.host())
+        CardFrame::default()
             .control_some(find)
             .raw_control_some(way)
             .raw_control_some(up_bar)
@@ -1298,10 +1270,6 @@ impl ViewHost for PanelViewHost<'_> {
 
     fn waits_in_view(&self, cx: &App) -> bool {
         self.panel.is_waits(cx)
-    }
-
-    fn on_panel_ground(&self) -> bool {
-        !self.panel.in_tab
     }
 
     fn inputs_in_view(&mut self) -> &mut InputsInView {
@@ -1539,7 +1507,7 @@ impl ViewHost for PanelViewHost<'_> {
         key: &str,
         cx: &App,
     ) -> Option<AnyElement> {
-        let look = self.panel.surface_look(cx);
+        let look = look(cx);
         let wrap = !self.panel.diff_nowrap;
         let limit = self.panel.diff_limit_for(key);
         let expand_key = key.to_owned();
@@ -1849,22 +1817,17 @@ impl OpenCard for PanelCard {
         self.entity.update(cx, |view, cx| view.hidden(cx));
     }
 
-    fn set_in_tab(&mut self, in_tab: bool, cx: &mut App) {
-        self.entity
-            .update(cx, |view, cx| view.set_in_tab(in_tab, cx));
-    }
-
-    fn render(&mut self, ctx: &RenderCardCtx<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
-        self.entity
-            .update(cx, |view, cx| view.render_body(ctx, window, cx))
-    }
-
     fn header_action(&self, ctx: &RenderCardCtx<'_>, cx: &mut App) -> Option<AnyElement> {
         self.entity.update(cx, |view, cx| {
             (!view.has_subbar(cx))
                 .then(|| view.save_button(ctx, cx))
                 .flatten()
         })
+    }
+
+    fn render(&mut self, ctx: &RenderCardCtx<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
+        self.entity
+            .update(cx, |view, cx| view.render_body(ctx, window, cx))
     }
 
     fn set_covered(&mut self, is_covered: bool, cx: &mut App) {

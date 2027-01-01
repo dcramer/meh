@@ -81,7 +81,6 @@ impl Page {
     pub fn new(
         hub: Entity<AppState>,
         copies: ThreadCache,
-        on_panel: bool,
         window: &Window,
         cx: &mut App,
     ) -> Entity<Self> {
@@ -137,7 +136,6 @@ impl Page {
             names: hears_names,
             key: page.read(cx).view().key.clone(),
             post,
-            on_panel,
         };
         let hears = page.downgrade();
         window
@@ -196,19 +194,9 @@ impl Page {
         self.sync_background(cx);
     }
 
-    pub fn set_on_panel(&mut self, on_panel: bool, cx: &App) {
-        self.conversation.set_on_panel(on_panel);
-        self.sync_background(cx);
-    }
-
     fn sync_background(&self, cx: &App) {
         let colours = crate::theme::look(cx).its.colours;
-        let background = if self.conversation.on_panel() {
-            colours.panel
-        } else {
-            colours.ink
-        };
-        self.web().set_background(colour_rgba(background));
+        self.web().set_background(colour_rgba(colours.ink));
     }
 
     pub fn shows(&mut self, cx: &App) {
@@ -263,7 +251,6 @@ pub struct Closed {
     pub names: InPage,
     pub key: String,
     pub post: UnboundedSender<WebMessage>,
-    pub on_panel: bool,
 }
 
 impl Closed {
@@ -271,14 +258,7 @@ impl Closed {
         let address = address(&self.key);
         let crashes = self.post.clone();
         let crashed = move || drop(crashes.send(WebMessage::Crashed));
-        let background = cx.update(|_, cx| {
-            let colours = crate::theme::look(cx).its.colours;
-            if self.on_panel {
-                colours.panel
-            } else {
-                colours.ink
-            }
-        })?;
+        let background = cx.update(|_, cx| crate::theme::look(cx).its.colours.ink)?;
         let mut context = None;
         let webview_sandbox::Inside {
             builder,
@@ -336,7 +316,6 @@ pub struct SandboxedFrame {
     pub key: String,
     pub names: InPage,
     pub frame: Serve,
-    pub on_panel: bool,
 }
 
 impl SandboxedFrame {
@@ -356,7 +335,6 @@ impl SandboxedFrame {
             names: self.names,
             key: self.key,
             post,
-            on_panel: self.on_panel,
         };
         let web = self.web;
         window

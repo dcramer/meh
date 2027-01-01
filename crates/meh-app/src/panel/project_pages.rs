@@ -1255,7 +1255,7 @@ impl Shell {
                     .top(px(12.))
                     .right(px(PAGE_SIDES))
                     .max_w(px(320.))
-                    .bg(look.panel)
+                    .bg(look.ink)
                     .border_1()
                     .border_color(look.line)
                     .rounded_full()

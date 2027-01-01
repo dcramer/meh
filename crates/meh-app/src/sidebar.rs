@@ -64,7 +64,6 @@ fn compute_space_artifact_highlight(
     shows_trouble: bool,
     standalone_artifact: Option<meh_proto::id::ArtifactId>,
     parent_selected: bool,
-    main_key: Option<&meh_client::tabs::Key>,
     split_visible: bool,
     split_key: Option<&meh_client::tabs::Key>,
 ) -> SidebarArtifactHighlight {
@@ -76,9 +75,6 @@ fn compute_space_artifact_highlight(
     }
     if !parent_selected {
         return SidebarArtifactHighlight::None;
-    }
-    if matches!(main_key, Some(meh_client::tabs::Key::Artifact(id)) if *id == art_id) {
-        return SidebarArtifactHighlight::Main;
     }
     if split_visible
         && matches!(split_key, Some(meh_client::tabs::Key::Artifact(id)) if *id == art_id)
@@ -92,7 +88,7 @@ fn row_id(thread: ThreadId) -> SharedString {
     format!("thread-{thread}").into()
 }
 
-fn stays_full_screen_on_thread_artifact(
+fn stays_expanded_on_thread_artifact(
     index: &meh_link::api::Index,
     shows_trouble: bool,
     current_thread: Option<ThreadId>,
@@ -772,8 +768,9 @@ impl Shell {
                 .is_artifacts_expanded(thread, is_space_row, artifacts_active);
         let on_visible_row_artifact = selected
             && artifacts_expanded
+            && self.is_split_expanded()
             && matches!(
-                self.side.tabs.main_current().map(|tab| &tab.key),
+                self.side.tabs.split_active_key(),
                 Some(meh_client::tabs::Key::Artifact(id))
                     if row.artifacts.iter().any(|art| art.id == *id)
             );
@@ -1006,14 +1003,12 @@ impl Shell {
             At::Artifact(id) => Some(id),
             _ => None,
         };
-        let split_visible =
-            self.is_right_pane_visible(window) || self.is_narrow_showing_panel(window);
+        let split_visible = self.is_right_pane_visible(window) || self.is_side_alone(window);
         compute_space_artifact_highlight(
             art_id,
             self.shows_trouble,
             standalone,
             parent_selected,
-            self.side.tabs.main_current().map(|tab| &tab.key),
             split_visible,
             self.side.tabs.split_active().map(|tab| &tab.key),
         )
@@ -1126,8 +1121,8 @@ impl Shell {
                         ),
                 )
                 .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
-                    let in_tab = event.modifiers().secondary(cx) || event.modifiers().control;
-                    shell.open_sidebar_artifact(thread, art_id, in_tab, window, cx);
+                    let expanded = event.modifiers().secondary(cx) || event.modifiers().control;
+                    shell.open_sidebar_artifact(thread, art_id, expanded, window, cx);
                 }))
                 .on_mouse_down(
                     MouseButton::Right,
@@ -1162,7 +1157,7 @@ impl Shell {
                     .text_size(ui::text::NOTE)
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.go_to_conversation(thread, window, cx);
-                        shell.open_overview(window, cx);
+                        shell.show_overview(window, cx);
                     }))
                     .child(label),
                 )
@@ -1173,32 +1168,28 @@ impl Shell {
         &mut self,
         thread: ThreadId,
         artifact: meh_proto::id::ArtifactId,
-        in_tab: bool,
+        expanded: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(summary) = self.hub.read(cx).index.artifacts.get(&artifact).cloned() else {
             return;
         };
-        let stay_full_screen = self.is_viewing_space_artifact_full_screen(thread, cx);
+        let stays_expanded = self.is_space_artifact_expanded(thread, cx);
         let tab = meh_client::tabs::Tab::artifact(&summary);
-        if in_tab || stay_full_screen {
-            self.go_and_open(thread, tab, true, window, cx);
-        } else {
-            self.go_and_open_in_split(thread, tab, window, cx);
-        }
+        self.go_and_open_split_tab(thread, tab, expanded || stays_expanded, window, cx);
     }
 
-    fn is_viewing_space_artifact_full_screen(&self, owner_thread: ThreadId, cx: &App) -> bool {
-        if !self.is_on_main_tab() {
+    fn is_space_artifact_expanded(&self, owner_thread: ThreadId, cx: &App) -> bool {
+        if !self.is_split_expanded() {
             return false;
         }
-        stays_full_screen_on_thread_artifact(
+        stays_expanded_on_thread_artifact(
             &self.hub.read(cx).index,
             self.shows_trouble,
             self.at.thread(),
             owner_thread,
-            self.side.tabs.main_current().map(|tab| &tab.key),
+            self.side.tabs.split_active_key(),
         )
     }
 
@@ -1239,6 +1230,17 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.show_thread_menu_inner(thread, false, at, window, cx);
+    }
+
+    pub fn show_open_thread_menu(
+        &mut self,
+        closes_tab: bool,
+        thread: ThreadId,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_thread_menu_inner(thread, closes_tab, at, window, cx);
     }
 
     pub fn show_subthread_tab_menu(
@@ -1399,7 +1401,7 @@ impl Shell {
             navigation.push(Line {
                 icon: Some("x"),
                 ..Line::new("Close tab", move |shell, window, cx| {
-                    shell.close_row_tab(&meh_client::tabs::RowTab::Thread(thread), window, cx);
+                    shell.close_subthread_tab(thread, window, cx);
                 })
             });
         }
@@ -1711,58 +1713,44 @@ mod unit_tests {
     }
 
     #[test]
-    fn space_artifact_highlight_distinguishes_main_split_and_hidden() {
+    fn space_artifact_highlight_distinguishes_open_split_and_hidden() {
         let art_a = ArtifactId::made_at(1);
         let art_b = ArtifactId::made_at(2);
         let key_a = Key::Artifact(art_a);
-        let key_b = Key::Artifact(art_b);
 
         assert_eq!(
-            compute_space_artifact_highlight(art_a, false, None, true, None, true, Some(&key_a)),
+            compute_space_artifact_highlight(art_a, false, None, true, true, Some(&key_a)),
             SidebarArtifactHighlight::Split,
             "active split artifact gets subtle Split highlight while Space row stays lit"
         );
         assert_eq!(
-            compute_space_artifact_highlight(art_b, false, None, true, None, true, Some(&key_a)),
+            compute_space_artifact_highlight(art_b, false, None, true, true, Some(&key_a)),
             SidebarArtifactHighlight::None
         );
         assert_eq!(
-            compute_space_artifact_highlight(art_a, false, None, true, None, false, Some(&key_a)),
+            compute_space_artifact_highlight(art_a, false, None, true, false, Some(&key_a)),
             SidebarArtifactHighlight::None,
             "hidden split pane does not highlight the artifact row"
         );
         assert_eq!(
-            compute_space_artifact_highlight(
-                art_a,
-                false,
-                None,
-                true,
-                Some(&key_a),
-                false,
-                Some(&key_b),
-            ),
-            SidebarArtifactHighlight::Main,
-            "full-screen main tab gets primary Main highlight"
-        );
-        assert_eq!(
-            compute_space_artifact_highlight(art_a, false, Some(art_a), false, None, false, None),
+            compute_space_artifact_highlight(art_a, false, Some(art_a), false, false, None),
             SidebarArtifactHighlight::Main,
             "standalone pinned At::Artifact gets Main highlight"
         );
         assert_eq!(
-            compute_space_artifact_highlight(art_a, true, None, true, Some(&key_a), true, None),
+            compute_space_artifact_highlight(art_a, true, None, true, true, Some(&key_a)),
             SidebarArtifactHighlight::None,
             "trouble screen suppresses all sidebar artifact highlights"
         );
         assert_eq!(
-            compute_space_artifact_highlight(art_a, false, None, false, None, true, Some(&key_a)),
+            compute_space_artifact_highlight(art_a, false, None, false, true, Some(&key_a)),
             SidebarArtifactHighlight::None,
             "unselected parent Space never highlights split artifacts"
         );
     }
 
     #[test]
-    fn sibling_click_stays_full_screen_only_for_same_owner_artifact_main_tab() {
+    fn sibling_click_stays_expanded_only_for_same_owner_artifact() {
         let (mut index, _launch_id, launch_thread, launch_sub, _home_id, home_thread) =
             make_space_index();
         let launch_art = insert_art(&mut index, 100, launch_thread);
@@ -1775,57 +1763,57 @@ mod unit_tests {
         let key_brief = Key::Space(SpacePanel::Brief);
 
         assert!(
-            stays_full_screen_on_thread_artifact(
+            stays_expanded_on_thread_artifact(
                 &index,
                 false,
                 Some(launch_thread),
                 launch_thread,
                 Some(&key_launch),
             ),
-            "viewing a Launch artifact full-screen keeps sibling clicks in Launch full-screen"
+            "viewing a Launch artifact expanded keeps sibling clicks in Launch expanded"
         );
         assert!(
-            stays_full_screen_on_thread_artifact(
+            stays_expanded_on_thread_artifact(
                 &index,
                 false,
                 Some(launch_sub),
                 launch_thread,
                 Some(&key_launch),
             ),
-            "viewing a Launch artifact full-screen on a Launch subthread stays full-screen"
+            "viewing a Launch artifact expanded on a Launch subthread stays expanded"
         );
         assert!(
-            !stays_full_screen_on_thread_artifact(
+            !stays_expanded_on_thread_artifact(
                 &index,
                 false,
                 Some(launch_thread),
                 home_thread,
                 Some(&key_launch),
             ),
-            "clicking an artifact in another Space opens in split rather than staying full-screen"
+            "clicking an artifact in another Space opens in split rather than staying expanded"
         );
         assert!(
-            !stays_full_screen_on_thread_artifact(
+            !stays_expanded_on_thread_artifact(
                 &index,
                 false,
                 Some(launch_thread),
                 launch_thread,
                 Some(&key_brief),
             ),
-            "viewing a non-artifact main tab (Brief) does not force artifact clicks into main"
+            "viewing a non-artifact (Brief) does not force artifact clicks to expand"
         );
         assert!(
-            !stays_full_screen_on_thread_artifact(
+            !stays_expanded_on_thread_artifact(
                 &index,
                 false,
                 Some(launch_thread),
                 launch_thread,
                 Some(&key_other),
             ),
-            "viewing another thread's artifact in main does not count as a sibling artifact"
+            "viewing another thread's artifact expanded does not count as a sibling artifact"
         );
         assert!(
-            !stays_full_screen_on_thread_artifact(
+            !stays_expanded_on_thread_artifact(
                 &index,
                 false,
                 Some(launch_thread),
@@ -1835,23 +1823,17 @@ mod unit_tests {
             "viewing Space conversation opens sidebar artifacts in split"
         );
         assert!(
-            !stays_full_screen_on_thread_artifact(
+            !stays_expanded_on_thread_artifact(
                 &index,
                 true,
                 Some(launch_thread),
                 launch_thread,
                 Some(&key_launch),
             ),
-            "trouble screen does not stay full-screen"
+            "trouble screen does not stay expanded"
         );
         assert!(
-            !stays_full_screen_on_thread_artifact(
-                &index,
-                false,
-                None,
-                home_thread,
-                Some(&key_home),
-            ),
+            !stays_expanded_on_thread_artifact(&index, false, None, home_thread, Some(&key_home),),
             "non-thread view (e.g. standalone At::Artifact) opens Space artifacts in split"
         );
     }
@@ -2186,35 +2168,9 @@ mod tests {
                 );
                 draws(3, window, cx).await;
 
-                let (pin_bounds, top_row) = window
-                    .update(cx, |_, _, cx| {
-                        let s = shell.read(cx);
-                        (
-                            s.sidebar_pin_bounds
-                                .get()
-                                .expect("Drop here to pin bounds are recorded"),
-                            s.tab_drag_row.get().expect("top row bounds are recorded"),
-                        )
-                    })
-                    .unwrap();
-                dispatch(
-                    PlatformInput::MouseMove(MouseMoveEvent {
-                        position: top_row.center(),
-                        pressed_button: Some(MouseButton::Left),
-                        modifiers: Modifiers::none(),
-                    }),
-                    cx,
-                );
-                draws(2, window, cx).await;
-                assert!(
-                    matches!(
-                        window
-                            .update(cx, |_, _, cx| shell.read(cx).tab_drag_target(cx))
-                            .unwrap(),
-                        Some(DropTarget::Row(_))
-                    ),
-                    "sidebar artifact can also target the active thread's top tab row"
-                );
+                let pin_bounds = cx
+                    .update(|cx| shell.read(cx).sidebar_pin_bounds.get())
+                    .expect("Drop here to pin bounds are recorded");
                 dispatch(
                     PlatformInput::MouseMove(MouseMoveEvent {
                         position: side_point,
@@ -2394,7 +2350,7 @@ mod tests {
     fn left_sidebar_space_artifact_option_b_plus_routing_and_toggle() {
         use crate::linux::mock_shell::until;
         use meh_client::{
-            tabs::{Key, RowTab, Tab},
+            tabs::{Key, Tab},
             webview_inbound::Opens,
         };
         use meh_link::api::family;
@@ -2523,7 +2479,7 @@ mod tests {
                         let s = shell.read(cx);
                         (
                             s.at,
-                            s.is_on_main_tab(),
+                            s.is_split_expanded(),
                             s.is_right_pane_visible(window),
                             s.side.tabs.split_active_key().cloned(),
                             s.space_artifact_highlight(art_a, true, window),
@@ -2532,7 +2488,7 @@ mod tests {
                     })
                     .unwrap();
                 assert_eq!(state.0, At::Thread(launch_thread));
-                assert!(!state.1, "plain click opens in split, not main tab");
+                assert!(!state.1, "plain click opens in split, not expanded");
                 assert!(state.2, "right split panel is visible beside chat");
                 assert_eq!(state.3, Some(Key::Artifact(art_a)));
                 assert_eq!(state.4, SidebarArtifactHighlight::Split);
@@ -2574,7 +2530,7 @@ mod tests {
 
                 window
                     .update(cx, |_, window, cx| {
-                        shell.update(cx, |shell, cx| shell.close_right_pane(window, cx));
+                        shell.update(cx, |shell, cx| shell.show_split(false, window, cx));
                     })
                     .unwrap();
                 draws(2, window, cx).await;
@@ -2610,34 +2566,32 @@ mod tests {
                 );
 
                 let promote_pos =
-                    cx.update(|cx| shell.read(cx).spots.bounds_of("split-promote").center());
+                    cx.update(|cx| shell.read(cx).spots.bounds_of("expand-split").center());
                 click_at(promote_pos, window, cx).await;
-                let (on_main, main_at, right_visible, hl_a) = window
+                let (expanded, active, right_visible, hl_a) = window
                     .update(cx, |_, window, cx| {
                         let s = shell.read(cx);
                         (
-                            s.is_on_main_tab(),
-                            s.side.tabs.main_at.clone(),
+                            s.is_split_expanded(),
+                            s.side.tabs.split_active_key().cloned(),
                             s.is_right_pane_visible(window),
                             s.space_artifact_highlight(art_a, true, window),
                         )
                     })
                     .unwrap();
-                assert!(
-                    on_main,
-                    "split-promote maximizes artifact to full-screen main tab"
-                );
-                assert_eq!(main_at, Some(Key::Artifact(art_a)));
+                assert!(expanded, "split-promote maximizes artifact to expanded");
+                assert_eq!(active, Some(Key::Artifact(art_a)));
                 assert!(!right_visible);
-                assert_eq!(hl_a, SidebarArtifactHighlight::Main);
+                assert_eq!(hl_a, SidebarArtifactHighlight::Split);
 
-                let dock_pos = cx.update(|cx| shell.read(cx).spots.bounds_of("dock-tab").center());
+                let dock_pos =
+                    cx.update(|cx| shell.read(cx).spots.bounds_of("expand-split").center());
                 click_at(dock_pos, window, cx).await;
-                let (on_main, split_active, right_visible, hl_a) = window
+                let (expanded, split_active, right_visible, hl_a) = window
                     .update(cx, |_, window, cx| {
                         let s = shell.read(cx);
                         (
-                            s.is_on_main_tab(),
+                            s.is_split_expanded(),
                             s.side.tabs.split_active_key().cloned(),
                             s.is_right_pane_visible(window),
                             s.space_artifact_highlight(art_a, true, window),
@@ -2645,7 +2599,7 @@ mod tests {
                     })
                     .unwrap();
                 assert!(
-                    !on_main,
+                    !expanded,
                     "dock-tab restores main tab back to right split panel"
                 );
                 assert_eq!(split_active, Some(Key::Artifact(art_a)));
@@ -2655,100 +2609,100 @@ mod tests {
                 let art_a_pos =
                     cx.update(|cx| shell.read(cx).spots.bounds_of(art_a_spot.clone()).center());
                 click_with(art_a_pos, Modifiers::control(), window, cx).await;
-                let (on_main, main_at, has_split_a, narrow_open) = cx.update(|cx| {
+                let (expanded, active, has_split_a, narrow_open) = cx.update(|cx| {
                     let s = shell.read(cx);
                     (
-                        s.is_on_main_tab(),
-                        s.side.tabs.main_at.clone(),
+                        s.is_split_expanded(),
+                        s.side.tabs.split_active_key().cloned(),
                         s.side.tabs.has_split_key(&Key::Artifact(art_a)),
                         s.side.narrow_pane_open,
                     )
                 });
-                assert!(
-                    on_main,
-                    "Cmd/Ctrl+Click opens artifact in full-screen main tab"
-                );
-                assert_eq!(main_at, Some(Key::Artifact(art_a)));
-                assert!(!has_split_a);
+                assert!(expanded, "Cmd/Ctrl+Click opens artifact in expanded");
+                assert_eq!(active, Some(Key::Artifact(art_a)));
+                assert!(has_split_a, "it's the same tab, only wider");
                 assert!(!narrow_open);
 
                 let art_b_pos =
                     cx.update(|cx| shell.read(cx).spots.bounds_of(art_b_spot.clone()).center());
                 click_at(art_b_pos, window, cx).await;
-                let (on_main, main_at, right_visible, hl_b) = window
+                let (expanded, active, right_visible, hl_b) = window
                     .update(cx, |_, window, cx| {
                         let s = shell.read(cx);
                         (
-                            s.is_on_main_tab(),
-                            s.side.tabs.main_at.clone(),
+                            s.is_split_expanded(),
+                            s.side.tabs.split_active_key().cloned(),
                             s.is_right_pane_visible(window),
                             s.space_artifact_highlight(art_b, true, window),
                         )
                     })
                     .unwrap();
                 assert!(
-                    on_main,
-                    "clicking a sibling Space artifact while viewing one full-screen stays full-screen"
+                    expanded,
+                    "clicking a sibling Space artifact while viewing one expanded stays expanded"
                 );
-                assert_eq!(main_at, Some(Key::Artifact(art_b)));
+                assert_eq!(active, Some(Key::Artifact(art_b)));
                 assert!(!right_visible);
-                assert_eq!(hl_b, SidebarArtifactHighlight::Main);
+                assert_eq!(hl_b, SidebarArtifactHighlight::Split);
 
                 let art_b_pos =
                     cx.update(|cx| shell.read(cx).spots.bounds_of(art_b_spot.clone()).center());
                 click_at(art_b_pos, window, cx).await;
-                assert!(cx.update(|cx| shell.read(cx).is_on_main_tab()));
+                assert!(cx.update(|cx| shell.read(cx).is_split_expanded()));
                 assert_eq!(
-                    cx.update(|cx| shell.read(cx).side.tabs.main_at.clone()),
+                    cx.update(|cx| shell.read(cx).side.tabs.split_active_key().cloned()),
                     Some(Key::Artifact(art_b))
                 );
 
                 let launch_pos =
                     cx.update(|cx| shell.read(cx).spots.bounds_of(launch_spot.clone()).center());
                 click_at(launch_pos, window, cx).await;
-                let (at, on_main, still_in_top_bar) = cx.update(|cx| {
+                let (at, expanded, still_open) = cx.update(|cx| {
                     let s = shell.read(cx);
                     (
                         s.at,
-                        s.is_on_main_tab(),
-                        s.side.tabs.has_main(&Key::Artifact(art_b)),
+                        s.is_split_expanded(),
+                        s.side.tabs.has_split_key(&Key::Artifact(art_b)),
                     )
                 });
                 assert_eq!(at, At::Thread(launch_thread));
                 assert!(
-                    !on_main,
+                    !expanded,
                     "clicking parent Space row returns to Space conversation"
                 );
-                assert!(still_in_top_bar, "artifact remains open in top tab bar");
+                assert!(still_open, "artifact stays open as a tab");
 
                 let art_b_pos =
                     cx.update(|cx| shell.read(cx).spots.bounds_of(art_b_spot.clone()).center());
                 click_with(art_b_pos, Modifiers::control(), window, cx).await;
-                assert!(cx.update(|cx| shell.read(cx).is_on_main_tab()));
+                assert!(cx.update(|cx| shell.read(cx).is_split_expanded()));
                 window
                     .update(cx, |_, window, cx| {
                         shell.update(cx, |shell, cx| {
-                            shell.select_row_tab(RowTab::Thread(launch_thread), window, cx);
+                            shell.select_thread_tab(launch_thread, window, cx);
                         });
                     })
                     .unwrap();
                 draws(2, window, cx).await;
-                assert!(!cx.update(|cx| shell.read(cx).is_on_main_tab()));
+                assert!(!cx.update(|cx| shell.read(cx).is_split_expanded()));
 
                 let art_b_pos =
                     cx.update(|cx| shell.read(cx).spots.bounds_of(art_b_spot.clone()).center());
                 click_at(art_b_pos, window, cx).await;
-                let (on_main, split_active) = cx.update(|cx| {
+                let (expanded, split_active) = cx.update(|cx| {
                     let s = shell.read(cx);
-                    (s.is_on_main_tab(), s.side.tabs.split_active_key().cloned())
+                    (
+                        s.is_split_expanded(),
+                        s.side.tabs.split_active_key().cloned(),
+                    )
                 });
-                assert!(!on_main);
+                assert!(!expanded);
                 assert_eq!(split_active, Some(Key::Artifact(art_b)));
 
                 let art_b_pos =
                     cx.update(|cx| shell.read(cx).spots.bounds_of(art_b_spot.clone()).center());
                 click_with(art_b_pos, Modifiers::control(), window, cx).await;
-                assert!(cx.update(|cx| shell.read(cx).is_on_main_tab()));
+                assert!(cx.update(|cx| shell.read(cx).is_split_expanded()));
                 let home_art_pos = cx.update(|cx| {
                     shell
                         .read(cx)
@@ -2757,12 +2711,12 @@ mod tests {
                         .center()
                 });
                 click_at(home_art_pos, window, cx).await;
-                let (at, on_main, split_active, right_visible) = window
+                let (at, expanded, split_active, right_visible) = window
                     .update(cx, |_, window, cx| {
                         let s = shell.read(cx);
                         (
                             s.at,
-                            s.is_on_main_tab(),
+                            s.is_split_expanded(),
                             s.side.tabs.split_active_key().cloned(),
                             s.is_right_pane_visible(window),
                         )
@@ -2770,7 +2724,7 @@ mod tests {
                     .unwrap();
                 assert_eq!(at, At::Thread(home_thread));
                 assert!(
-                    !on_main,
+                    !expanded,
                     "cross-Space click opens in right split even when previous Space was maximized"
                 );
                 assert_eq!(split_active, Some(Key::Artifact(home_art)));
@@ -2779,19 +2733,19 @@ mod tests {
                 let art_a_pos =
                     cx.update(|cx| shell.read(cx).spots.bounds_of(art_a_spot.clone()).center());
                 click_at(art_a_pos, window, cx).await;
-                let (at, on_main, split_active, right_visible) = window
+                let (at, expanded, split_active, right_visible) = window
                     .update(cx, |_, window, cx| {
                         let s = shell.read(cx);
                         (
                             s.at,
-                            s.is_on_main_tab(),
+                            s.is_split_expanded(),
                             s.side.tabs.split_active_key().cloned(),
                             s.is_right_pane_visible(window),
                         )
                     })
                     .unwrap();
                 assert_eq!(at, At::Thread(launch_thread));
-                assert!(!on_main);
+                assert!(!expanded);
                 assert_eq!(split_active, Some(Key::Artifact(art_a)));
                 assert!(right_visible);
 
@@ -2811,15 +2765,15 @@ mod tests {
                     })
                     .unwrap();
                 draws(2, window, cx).await;
-                let (on_main, split_active, right_open) = cx.update(|cx| {
+                let (expanded, split_active, right_open) = cx.update(|cx| {
                     let s = shell.read(cx);
                     (
-                        s.is_on_main_tab(),
+                        s.is_split_expanded(),
                         s.side.tabs.split_active_key().cloned(),
                         s.is_right_pane_open(),
                     )
                 });
-                assert!(!on_main, "timeline click opens in split, not main tab");
+                assert!(!expanded, "timeline click opens in split, not expanded");
                 assert_eq!(split_active, Some(Key::Artifact(art_a)));
                 assert!(right_open);
 
@@ -2838,15 +2792,15 @@ mod tests {
                     })
                     .unwrap();
                 draws(2, window, cx).await;
-                let (on_main, split_active, right_open) = cx.update(|cx| {
+                let (expanded, split_active, right_open) = cx.update(|cx| {
                     let s = shell.read(cx);
                     (
-                        s.is_on_main_tab(),
+                        s.is_split_expanded(),
                         s.side.tabs.split_active_key().cloned(),
                         s.is_right_pane_open(),
                     )
                 });
-                assert!(!on_main, "Overview click opens in split, not main tab");
+                assert!(!expanded, "Overview click opens in split, not expanded");
                 assert_eq!(split_active, Some(Key::Artifact(art_a)));
                 assert!(right_open);
 
@@ -2866,7 +2820,7 @@ mod tests {
                     .unwrap();
                 draws(2, window, cx).await;
                 assert_eq!(cx.update(|cx| shell.read(cx).at), At::Thread(launch_sub));
-                assert!(!cx.update(|cx| shell.read(cx).is_on_main_tab()));
+                assert!(!cx.update(|cx| shell.read(cx).is_split_expanded()));
 
                 window
                     .update(cx, |_, _, cx| {
@@ -2879,11 +2833,11 @@ mod tests {
                 let art_a_pos =
                     cx.update(|cx| shell.read(cx).spots.bounds_of(art_a_spot.clone()).center());
                 click_at(art_a_pos, window, cx).await;
-                let (at, on_main, split_active, root_still_unread) = cx.update(|cx| {
+                let (at, expanded, split_active, root_still_unread) = cx.update(|cx| {
                     let s = shell.read(cx);
                     (
                         s.at,
-                        s.is_on_main_tab(),
+                        s.is_split_expanded(),
                         s.side.tabs.split_active_key().cloned(),
                         s.hub.read(cx).index.threads[&launch_thread]
                             .summary
@@ -2892,40 +2846,65 @@ mod tests {
                     )
                 });
                 assert_eq!(at, At::Thread(launch_sub));
-                assert!(!on_main);
+                assert!(!expanded);
                 assert_eq!(split_active, Some(Key::Artifact(art_a)));
                 assert!(
                     root_still_unread,
                     "refocusing a subthread split artifact must not bounce through or mark the Space root read"
                 );
 
+                let is_unread = |cx: &mut AsyncApp| {
+                    cx.update(|cx| {
+                        let index = &shell.read(cx).hub.read(cx).index;
+                        index.threads[&launch_thread].summary.unread.is_some()
+                    })
+                };
+                window
+                    .update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            shell.go(At::New(None), window, cx);
+                            let tab = Tab::space(meh_client::tabs::SpacePanel::Brief);
+                            shell.go_and_open_split_tab(launch_thread, tab, true, window, cx);
+                        });
+                    })
+                    .unwrap();
+                draws(2, window, cx).await;
+                assert_eq!(cx.update(|cx| shell.read(cx).at), At::Thread(launch_thread));
+                assert!(cx.update(|cx| shell.read(cx).is_split_expanded()));
+                assert!(is_unread(cx), "nobody saw the conversation behind the tab");
+
                 let art_a_pos =
                     cx.update(|cx| shell.read(cx).spots.bounds_of(art_a_spot.clone()).center());
                 click_with(art_a_pos, Modifiers::control(), window, cx).await;
-                let (on_main, main_at, sub_has_split) = cx.update(|cx| {
+                let (expanded, active, sub_has_split) = cx.update(|cx| {
                     let s = shell.read(cx);
                     let hub = s.hub.read(cx);
                     let sub_split = s
                         .tabs_of_thread(launch_sub, hub)
                         .is_some_and(|t| t.has_split_key(&Key::Artifact(art_a)));
-                    (s.is_on_main_tab(), s.side.tabs.main_at.clone(), sub_split)
+                    (
+                        s.is_split_expanded(),
+                        s.side.tabs.split_active_key().cloned(),
+                        sub_split,
+                    )
                 });
                 assert!(
-                    on_main,
-                    "Cmd/Ctrl+Click opens full-screen even when open in subthread split"
+                    expanded,
+                    "Cmd/Ctrl+Click opens expanded even when open in subthread split"
                 );
-                assert_eq!(main_at, Some(Key::Artifact(art_a)));
+                assert_eq!(active, Some(Key::Artifact(art_a)));
                 assert!(
-                    !sub_has_split,
-                    "sibling split tab is promoted to main without leaving a split copy"
+                    sub_has_split,
+                    "the subthread's tab is expanded where it is, without a second copy"
                 );
 
                 window
                     .update(cx, |_, window, cx| {
                         shell.update(cx, |shell, cx| {
-                            shell.go_and_open_in_split(
+                            shell.go_and_open_split_tab(
                                 launch_thread,
                                 Tab::artifact(&summary_a),
+                                false,
                                 window,
                                 cx,
                             );
@@ -2933,13 +2912,16 @@ mod tests {
                     })
                     .unwrap();
                 draws(2, window, cx).await;
-                let (on_main, split_active) = cx.update(|cx| {
+                let (expanded, split_active) = cx.update(|cx| {
                     let s = shell.read(cx);
-                    (s.is_on_main_tab(), s.side.tabs.split_active_key().cloned())
+                    (
+                        s.is_split_expanded(),
+                        s.side.tabs.split_active_key().cloned(),
+                    )
                 });
                 assert!(
-                    !on_main,
-                    "Open in split moves a sibling-owned main tab back to split"
+                    !expanded,
+                    "Open in split brings an expanded tab back beside the thread"
                 );
                 assert_eq!(split_active, Some(Key::Artifact(art_a)));
 

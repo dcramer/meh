@@ -1,6 +1,6 @@
 use super::{
     has_new_key,
-    parts::{OverviewRow, OverviewSection, dot, section_action, section_toggle},
+    parts::{OverviewRow, OverviewSection, dot, list, section_action, section_toggle},
     tab_id,
 };
 use crate::{
@@ -8,7 +8,7 @@ use crate::{
     shell::Shell,
     tab_drag::{DragFrom, DraggedTab},
     theme::{MONO, look},
-    ui::{self, Unavailable as _, Weight, rows},
+    ui::{self, Unavailable as _, Weight},
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
@@ -346,12 +346,16 @@ impl Shell {
         let changed = changed.filter(|plugin| plugin.glance.is_some());
         let Some(prs) = prs else {
             let row = self.render_changes(changed?, next, window, cx);
-            return Some(rows::group([row]));
+            return Some(list([row.into_any_element()]).into_any_element());
         };
         let (mut rows, all) = self.render_pull_requests(&prs, next, window, cx);
         rows.extend(changed.map(|plugin| self.render_changes(plugin, None, window, cx)));
+        let rows = rows
+            .into_iter()
+            .map(IntoElement::into_any_element)
+            .collect();
         let section = OverviewSection::new("Pull requests").count(prs.each.len());
-        Some(section.action(all).card(rows).render(cx))
+        Some(section.action(all).rows(rows).render(cx))
     }
 
     fn render_changes(
@@ -372,7 +376,7 @@ impl Shell {
             Some(next) => row.below(self.render_next(next, cx)),
             None => row,
         };
-        self.opens_tool(row.in_card().pressable(cx), plugin, window, cx)
+        self.opens_tool(row.pressable(cx), plugin, window, cx)
     }
 
     fn drag_for_pull_request(
@@ -449,11 +453,10 @@ impl Shell {
             };
             let drag = self.drag_for_pull_request(pr, leading, has_several, window, cx);
             let url = pr.url.clone();
-            row.in_card()
-                .pressable(cx)
+            row.pressable(cx)
                 .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
-                    let in_tab = event.modifiers().secondary(cx);
-                    shell.open_pull_request_where(&url, in_tab, window, cx);
+                    let expanded = event.modifiers().secondary(cx);
+                    shell.open_pull_request_where(&url, expanded, window, cx);
                 }))
                 .when_some(drag, |row, drag| {
                     row.on_drag(drag, self.tab_drag_constructor(cx))

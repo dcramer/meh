@@ -28,7 +28,7 @@ use std::{
 pub struct Window {
     pub sidebar_hidden: bool,
     pub sidebar_width: Option<f32>,
-    pub panel_open: bool,
+    pub overview_hidden: bool,
     pub panel_width: Option<f32>,
     pub split_ratio: Option<f32>,
     pub details_open: bool,

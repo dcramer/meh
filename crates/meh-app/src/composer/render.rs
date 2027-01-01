@@ -134,7 +134,7 @@ impl Shell {
                 .as_ref()
                 .and_then(|(name, room)| limits::thread_notice(name, room, now)),
         };
-        let on_tab = self.has_active_tab();
+        let on_tab = self.is_split_expanded();
         let column = self.column();
         let bleed = px(column.bleed);
         let margin = px(column.beside_ground());

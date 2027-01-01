@@ -91,10 +91,6 @@ impl ViewHost for ArtifactExtensionHost<'_> {
         self.shell.spots.clone()
     }
 
-    fn on_panel_ground(&self) -> bool {
-        true
-    }
-
     fn meter_scope(&self) -> String {
         let Some(dialog) = &self.shell.artifact_extension else {
             return String::new();

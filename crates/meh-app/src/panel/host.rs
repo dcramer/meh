@@ -54,9 +54,6 @@ pub(crate) trait ViewHost {
     fn is_slow_in_view(&self) -> bool {
         false
     }
-    fn on_panel_ground(&self) -> bool {
-        false
-    }
     fn inputs_in_view(&mut self) -> &mut InputsInView;
     fn draft_of_typed(&self, _typed: &Typed) -> Option<Of> {
         None

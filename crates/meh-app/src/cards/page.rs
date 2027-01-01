@@ -155,7 +155,7 @@ impl PageView {
 
     fn render_body(&self, ctx: &RenderCardCtx<'_>, cx: &mut Context<Self>) -> AnyElement {
         if let Some(trouble) = ctx.gateway_trouble.or(self.trouble.as_deref()) {
-            return crate::panel::layout::message(ctx.host(), ui::quiet(trouble.to_owned(), cx));
+            return crate::panel::layout::message(ui::quiet(trouble.to_owned(), cx));
         }
         let hub = self.hub.read(cx);
         let worker = hub
@@ -181,7 +181,6 @@ impl PageView {
             .items_center()
             .gap(px(4.))
             .px(px(10.))
-            .pt(if ctx.in_tab { px(8.) } else { px(0.) })
             .pb(px(8.))
             .child(back)
             .child(reload)

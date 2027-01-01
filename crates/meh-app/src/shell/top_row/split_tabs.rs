@@ -1,0 +1,376 @@
+use super::{
+    CHAR_WIDTH, DIMMED_OPACITY, MoreLabel, SLOT_WIDTH, TAB_GAP, TAB_PADDING, TITLE_MIN, TabRow,
+    TabShell, hidden_until_hover, render_tab_slot, tab_shell,
+};
+use crate::{
+    overlays::{Line as MenuLine, Sits},
+    shell::Shell,
+    tab_drag::{DragFrom, DragScope, DropTarget},
+    theme::look,
+    ui,
+    ui_inspector::Named as _,
+};
+use gpui_kit::{prelude::FluentBuilder as _, *};
+use meh_client::tabs::{Key, Tab, is_same_key, layout_tabs};
+use meh_proto::{id::ThreadId, thread::State};
+
+const SPLIT_TAB_MAX: f32 = 180.;
+const READABLE_THREAD_TAB: f32 = 100.;
+const ICON: f32 = 14.;
+const AROUND_TITLE: f32 = ICON + 7. + 24.;
+pub(super) const MIN_SPLIT_TAB: f32 = TAB_PADDING + AROUND_TITLE;
+
+pub(super) struct OtherThread {
+    pub thread: ThreadId,
+    pub title: String,
+    pub mark: Option<State>,
+}
+
+#[derive(Default)]
+pub(super) struct SplitStrip {
+    pub available: f32,
+    pub thread_width: f32,
+    pub drag_room: f32,
+    pub other_threads: Vec<OtherThread>,
+    pub adds_from_more: bool,
+    pub hides_tabs: bool,
+}
+
+struct SplitTabItem<'a> {
+    idx: usize,
+    tab: &'a Tab,
+    title: &'a str,
+    active: bool,
+    has_news: bool,
+    dimmed: bool,
+}
+
+pub(super) fn estimate_split_tab_width(title: &str) -> f32 {
+    (MIN_SPLIT_TAB + title.chars().count() as f32 * CHAR_WIDTH).clamp(72., SPLIT_TAB_MAX)
+}
+
+pub(super) fn more_label(tabs: usize, others: &[OtherThread]) -> MoreLabel {
+    let waiting = others
+        .iter()
+        .filter(|it| it.mark == Some(State::NeedsYou))
+        .count();
+    if waiting > 0 {
+        let verb = if waiting == 1 { "needs" } else { "need" };
+        return MoreLabel {
+            count: waiting,
+            words: format!("{waiting} {verb} you"),
+            mark: Some(State::NeedsYou),
+        };
+    }
+    let has_unread = others.iter().any(|it| it.mark == Some(State::Unread));
+    MoreLabel {
+        mark: has_unread.then_some(State::Unread),
+        ..MoreLabel::of(tabs + others.len())
+    }
+}
+
+impl Shell {
+    pub(super) fn render_split_tabs(
+        &self,
+        strip: SplitStrip,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> TabRow {
+        let SplitStrip {
+            available,
+            thread_width,
+            drag_room,
+            other_threads,
+            adds_from_more,
+            hides_tabs,
+        } = strip;
+        let tabs = &self.side.tabs.split;
+        let shown = self.shown_split_key(window);
+        let active_idx = shown.and_then(|at| tabs.iter().position(|it| is_same_key(&it.key, at)));
+        let current_thread = self.active_thread_for_drop();
+        let active_drag = self.active_tab_drag(cx).filter(|active| {
+            current_thread.is_some() && active.drag.target_owner(current_thread) == current_thread
+        });
+        let index_of_dragged = |active: &crate::tab_drag::ActiveTabDrag| {
+            let dragged = active.drag.tab()?;
+            tabs.iter()
+                .position(|it| is_same_key(&it.key, &dragged.key))
+        };
+        let slot = active_drag.and_then(|active| match active.target {
+            Some(DropTarget::SplitBar(slot)) => Some(slot),
+            Some(DropTarget::Side) if index_of_dragged(active).is_none() => Some(tabs.len()),
+            _ => None,
+        });
+        let dragged_idx = active_drag
+            .filter(|active| active.drag.from == DragFrom::SplitTab)
+            .and_then(index_of_dragged);
+        let remaining: Vec<usize> = (0..tabs.len())
+            .filter(|&idx| !(slot.is_some() && dragged_idx == Some(idx)))
+            .collect();
+        let titles: Vec<String> = tabs.iter().map(|tab| self.tab_title(tab, cx)).collect();
+        let widths: Vec<f32> = remaining
+            .iter()
+            .map(|&idx| estimate_split_tab_width(&titles[idx]))
+            .collect();
+        let active_in_remaining =
+            active_idx.and_then(|idx| remaining.iter().position(|&item| item == idx));
+        let for_slot = slot.map_or(0., |_| SLOT_WIDTH + TAB_GAP);
+        let hidden_at_most = tabs.len().saturating_sub(usize::from(active_idx.is_some()));
+        let widest_label = more_label(hidden_at_most, &other_threads);
+        let active_width = active_in_remaining
+            .map_or(0., |at| TAB_GAP + widths[at].min(MIN_SPLIT_TAB + TITLE_MIN));
+        let readable =
+            thread_width.min(READABLE_THREAD_TAB) + active_width + 2. * TAB_GAP + drag_room / 2.;
+        let is_compact = available - for_slot < readable + widest_label.width(false);
+        let more_width = widest_label.width(is_compact);
+        let for_others = match other_threads.is_empty() {
+            true => 0.,
+            false => more_width + TAB_GAP,
+        };
+        let mut placed = layout_tabs(
+            (available - for_slot - for_others).max(0.),
+            thread_width,
+            &widths,
+            active_in_remaining,
+            TAB_GAP,
+            (more_width - for_others).max(0.),
+            drag_room,
+        );
+        if hides_tabs {
+            placed.overflow = (0..remaining.len()).collect();
+            placed.visible.clear();
+        }
+        let news = self.side_news(cx);
+        let mut elements = Vec::with_capacity(placed.visible.len() + 2);
+        for (at, &rem_idx) in placed.visible.iter().enumerate() {
+            if slot == Some(at) {
+                elements.push(render_tab_slot(cx));
+            }
+            let idx = remaining[rem_idx];
+            let tab = &tabs[idx];
+            let active = active_idx == Some(idx);
+            let item = SplitTabItem {
+                idx,
+                tab,
+                title: &titles[idx],
+                active,
+                has_news: !active && news.iter().any(|item| is_same_key(&item.key, &tab.key)),
+                dimmed: slot.is_none() && dragged_idx == Some(idx),
+            };
+            elements.push(self.render_split_tab(item, window, cx));
+        }
+        if slot.is_some_and(|slot| slot >= placed.visible.len()) {
+            elements.push(render_tab_slot(cx));
+        }
+        let hidden: Vec<(Key, String, String)> = placed
+            .overflow
+            .iter()
+            .map(|&rem_idx| {
+                let idx = remaining[rem_idx];
+                let tab = &tabs[idx];
+                (tab.key.clone(), titles[idx].clone(), tab.icon.clone())
+            })
+            .collect();
+        let more = (!hidden.is_empty() || !other_threads.is_empty()).then(|| {
+            self.render_more_split_tabs(hidden, other_threads, is_compact, adds_from_more, cx)
+        });
+        TabRow {
+            tabs: elements,
+            more,
+        }
+    }
+
+    fn render_split_tab(
+        &self,
+        item: SplitTabItem<'_>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let SplitTabItem {
+            idx,
+            tab,
+            title,
+            active,
+            has_news,
+            dimmed,
+        } = item;
+        let look = look(cx);
+        let group = SharedString::from(format!("split-tab-group-{idx}"));
+        let icon = match self.pull_request_in(&tab.key, cx) {
+            Some((icon, tone)) => ui::pr(icon, tone, &look).size(px(ICON)).into_any_element(),
+            None => ui::icon(&tab.icon)
+                .size(px(ICON))
+                .text_color(if active { look.text } else { look.quiet })
+                .into_any_element(),
+        };
+        let (close_key, mid_key) = (tab.key.clone(), tab.key.clone());
+        let (select_key, right_key) = (tab.key.clone(), tab.key.clone());
+        let close = ui::close_tab_button(("split-close-tab", idx), title, &self.holes, cx)
+            .map(|close| hidden_until_hover(close, active, group.clone()))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                cx.stop_propagation();
+                shell.close_split_tab(&close_key, window, cx);
+            }));
+        let trailing = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(2.))
+            .children(has_news.then(|| ui::dot(look.news).size(px(6.)).flex_none()))
+            .child(close);
+        let drag = self.make_dragged_tab(
+            tab.clone(),
+            DragFrom::SplitTab,
+            None,
+            Some(title.to_owned()),
+            window,
+            cx,
+        );
+        let rects = self.tab_drag_rects.clone();
+        let thread = self.side.thread;
+        tab_shell(
+            ("split-tab", idx),
+            TabShell {
+                active,
+                max_width: SPLIT_TAB_MAX,
+                group: Some(group),
+                leading: Some(icon),
+                title: title.to_owned(),
+                title_min: 0.,
+                around_title: AROUND_TITLE + if has_news { 8. } else { 0. },
+                italic: self.side.tabs.is_preview(&tab.key),
+                trailing: Some(trailing.into_any_element()),
+            },
+            &self.holes,
+            cx,
+        )
+        .named(title.to_owned())
+        .when(dimmed, |el| el.opacity(DIMMED_OPACITY))
+        .child(
+            canvas(
+                move |bounds, _, _| {
+                    if let Some(thread) = thread {
+                        let scope = DragScope::Split(thread);
+                        rects.borrow_mut().push((scope, idx, bounds));
+                    }
+                },
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
+        .on_click(cx.listener(
+            move |shell, event: &ClickEvent, window, cx| match event.click_count() >= 2 {
+                true => shell.pin_preview_tab(&select_key, cx),
+                false => shell.select_split_tab(&select_key, window, cx),
+            },
+        ))
+        .on_mouse_down(
+            MouseButton::Middle,
+            cx.listener(move |shell, _, window, cx| {
+                cx.stop_propagation();
+                shell.close_split_tab(&mid_key, window, cx);
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                shell.show_split_tab_menu(&right_key, event.position, window, cx);
+            }),
+        )
+        .when_some(drag, |el, drag| {
+            el.on_drag(drag, self.tab_drag_constructor(cx))
+        })
+        .into_any_element()
+    }
+
+    fn render_more_split_tabs(
+        &self,
+        tabs: Vec<(Key, String, String)>,
+        others: Vec<OtherThread>,
+        is_compact: bool,
+        adds: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        const ID: &str = "more-split-tabs";
+        let label = more_label(tabs.len(), &others);
+        self.more_tabs_button(ID, &label, is_compact, cx)
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                let threads = others.iter().map(|other| {
+                    let thread = other.thread;
+                    MenuLine {
+                        mark: other.mark,
+                        sits: Sits::First,
+                        ..MenuLine::new(other.title.clone(), move |shell, window, cx| {
+                            shell.select_thread_tab(thread, window, cx);
+                        })
+                    }
+                });
+                let mut lines: Vec<MenuLine> = threads.collect();
+                for (key, title, icon) in &tabs {
+                    let key = key.clone();
+                    let pr = shell.pull_request_in(&key, cx);
+                    lines.push(MenuLine {
+                        icon: pr.is_none().then(|| ui::known_icon(icon)),
+                        pr,
+                        sits: Sits::First,
+                        ..MenuLine::new(title.clone(), move |shell, window, cx| {
+                            shell.select_split_tab(&key, window, cx);
+                        })
+                    });
+                }
+                if adds {
+                    lines.extend(shell.tab_launcher_lines(cx));
+                }
+                let at = shell.spots.menu_from_the_left(ID);
+                shell.show_menu_of(ID, at, lines, window, cx);
+            }))
+            .into_any_element()
+    }
+
+    pub(super) fn render_add_tab(&self, cx: &mut Context<Self>) -> AnyElement {
+        const ID: &str = "split-add";
+        ui::icon_button(ID, "plus", "Open a tab", &self.holes, cx)
+            .occlude()
+            .relative()
+            .child(self.spots.record(ID.into()))
+            .on_click(cx.listener(|shell, _, window, cx| {
+                let at = shell.spots.menu_from_the_left(ID);
+                let lines = shell.tab_launcher_lines(cx);
+                shell.show_menu_of(ID, at, lines, window, cx);
+            }))
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    #[test]
+    fn what_needs_you_is_said_before_how_many_more_there_are() {
+        let thread = |mark| OtherThread {
+            thread: ThreadId::made_at(1),
+            title: "Cart page".to_owned(),
+            mark,
+        };
+        assert_eq!(more_label(3, &[]), MoreLabel::of(3));
+        let others = [thread(None), thread(Some(State::Unread))];
+        let unread = more_label(1, &others);
+        assert_eq!(unread.words, "3 more");
+        assert_eq!(unread.mark, Some(State::Unread));
+        assert!(unread.width(true) < unread.width(false));
+        let others = [thread(Some(State::NeedsYou)), thread(Some(State::Unread))];
+        assert_eq!(more_label(4, &others).words, "1 needs you");
+        let others = [thread(Some(State::NeedsYou)), thread(Some(State::NeedsYou))];
+        assert_eq!(more_label(0, &others).words, "2 need you");
+    }
+
+    #[test]
+    fn a_tab_is_never_wider_than_its_limit_or_too_small_to_read() {
+        assert_eq!(estimate_split_tab_width(&"b".repeat(200)), SPLIT_TAB_MAX);
+        assert!(estimate_split_tab_width("Hi") >= 72.);
+    }
+}

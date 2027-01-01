@@ -234,7 +234,6 @@ enum DiffListRow {
     },
     DiffEmpty {
         message: &'static str,
-        standalone: bool,
     },
     DiffHunkHeader {
         diff_idx: u32,
@@ -253,9 +252,7 @@ enum DiffListRow {
         is_first_in_hunk: bool,
         is_last_in_hunk: bool,
     },
-    DiffCardFooter {
-        standalone: bool,
-    },
+    DiffFileEnd,
     UnfoldedLoading {
         is_slow: bool,
     },
@@ -337,16 +334,7 @@ impl PartialEq for DiffListRow {
                     can_open_file: bof,
                 },
             ) => ak == bk && ap == bp && ac == bc && aw == bw && aof == bof,
-            (
-                Self::DiffEmpty {
-                    message: am,
-                    standalone: as_,
-                },
-                Self::DiffEmpty {
-                    message: bm,
-                    standalone: bs,
-                },
-            ) => am == bm && as_ == bs,
+            (Self::DiffEmpty { message: a }, Self::DiffEmpty { message: b }) => a == b,
             (
                 Self::DiffHunkHeader {
                     diff_ptr: ap,
@@ -393,9 +381,6 @@ impl PartialEq for DiffListRow {
                     && afirst == bfirst
                     && alast == blast
             }
-            (Self::DiffCardFooter { standalone: a }, Self::DiffCardFooter { standalone: b }) => {
-                a == b
-            }
             (Self::UnfoldedLoading { is_slow: a }, Self::UnfoldedLoading { is_slow: b }) => a == b,
             (
                 Self::UnfoldedError {
@@ -420,7 +405,9 @@ impl PartialEq for DiffListRow {
                 },
             ) => ak == bk && ao == bo && Arc::ptr_eq(al, bl),
             (Self::TopPad(a), Self::TopPad(b)) => a == b,
-            (Self::NoMatches, Self::NoMatches) | (Self::BottomPad, Self::BottomPad) => true,
+            (Self::DiffFileEnd, Self::DiffFileEnd)
+            | (Self::NoMatches, Self::NoMatches)
+            | (Self::BottomPad, Self::BottomPad) => true,
             _ => false,
         }
     }
@@ -559,7 +546,6 @@ impl DiffList {
             .map(|diff| {
                 diff.gutter_width()
                     + px(diff.max_line_chars as f32 * code::DIFF_MONO_CHAR_WIDTH + 24.)
-                    + px(AROUND * 2.)
             })
             .fold(px(0.), Pixels::max);
         self.scroll_x.set_content_width(max_width);
@@ -799,12 +785,10 @@ fn push_diff_rows(
     prepared: Rc<PreparedDiff>,
     file_id: u64,
     file_ordinal: usize,
-    standalone: bool,
 ) {
     if prepared.is_empty {
         rows.push(DiffListRow::DiffEmpty {
             message: prepared.empty_message(),
-            standalone,
         });
         return;
     }
@@ -837,7 +821,7 @@ fn push_diff_rows(
         }
     }
     diffs.push(prepared);
-    rows.push(DiffListRow::DiffCardFooter { standalone });
+    rows.push(DiffListRow::DiffFileEnd);
 }
 
 impl PanelView {
@@ -1048,7 +1032,7 @@ impl PanelView {
                     can_open_file,
                 });
                 let file_id = hash_u64(&(key, path));
-                push_diff_rows(&mut rows, &mut diffs, prepared, file_id, 1, true);
+                push_diff_rows(&mut rows, &mut diffs, prepared, file_id, 1);
                 rows.push(DiffListRow::BottomPad);
             } else {
                 let mut file_ordinal = 1_usize;
@@ -1403,14 +1387,7 @@ impl PanelView {
                                     text,
                                 );
                                 let file_id = hash_u64(&card_key);
-                                push_diff_rows(
-                                    rows,
-                                    diffs,
-                                    prepared,
-                                    file_id,
-                                    this_file_ordinal,
-                                    false,
-                                );
+                                push_diff_rows(rows, diffs, prepared, file_id, this_file_ordinal);
                             }
                             _ => {
                                 rows.push(DiffListRow::UnfoldedOther {
@@ -1464,7 +1441,7 @@ impl PanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let look = self.surface_look(cx);
+        let look = look(cx);
         let entity = cx.entity();
         match row {
             DiffListRow::TopPad(height) => div().w_full().h(px(*height as f32)).into_any_element(),
@@ -1635,18 +1612,11 @@ impl PanelView {
                         holes,
                     },
                     &look,
-                )
-                .map(|el| {
-                    if *is_open {
-                        el.rounded_t(ui::corner::CARD)
-                    } else {
-                        el.rounded(ui::corner::CARD)
-                    }
-                });
+                );
                 div()
                     .w_full()
-                    .px(px(AROUND))
-                    .when(!*is_open, |el| el.pb(px(8.)))
+                    .border_t_1()
+                    .border_color(look.line)
                     .child(head)
                     .into_any_element()
             }
@@ -1687,27 +1657,17 @@ impl PanelView {
                         holes,
                     },
                     &look,
-                )
-                .rounded_t(ui::corner::CARD);
-                div().w_full().px(px(AROUND)).child(head).into_any_element()
+                );
+                div().w_full().child(head).into_any_element()
             }
-            DiffListRow::DiffEmpty {
-                message,
-                standalone,
-            } => div()
+            DiffListRow::DiffEmpty { message } => div()
                 .w_full()
                 .px(px(AROUND))
-                .when(!*standalone, |el| el.pb(px(8.)))
-                .child(
-                    div()
-                        .px(px(12.))
-                        .py(px(10.))
-                        .bg(look.panel)
-                        .rounded_b(ui::corner::CARD)
-                        .text_size(ui::text::CONTROL)
-                        .text_color(look.quiet)
-                        .child(*message),
-                )
+                .pt(px(2.))
+                .pb(px(10.))
+                .text_size(ui::text::CONTROL)
+                .text_color(look.quiet)
+                .child(*message)
                 .into_any_element(),
             DiffListRow::DiffHunkHeader {
                 diff_idx,
@@ -1722,7 +1682,6 @@ impl PanelView {
                 let ctx_id = hunk_ctx_element_id(*file_id, *hunk_idx);
                 div()
                     .w_full()
-                    .px(px(AROUND))
                     .child(code::render_hunk_header(
                         diff,
                         *hunk_idx as usize,
@@ -1766,11 +1725,9 @@ impl PanelView {
                 let line_ix = *line_idx as usize;
                 div()
                     .w_full()
-                    .px(px(AROUND))
                     .child(
                         div()
                             .w_full()
-                            .bg(look.panel)
                             .when(*is_first_in_hunk, |el| el.pt(px(4.)))
                             .when(*is_last_in_hunk, |el| el.pb(px(4.)))
                             .child(line)
@@ -1822,39 +1779,20 @@ impl PanelView {
                     )
                     .into_any_element()
             }
-            DiffListRow::DiffCardFooter { standalone } => div()
-                .w_full()
-                .px(px(AROUND))
-                .when(!*standalone, |el| el.pb(px(8.)))
-                .child(div().h(px(4.)).bg(look.panel).rounded_b(ui::corner::CARD))
-                .into_any_element(),
+            DiffListRow::DiffFileEnd => div().w_full().h(px(4.)).into_any_element(),
             DiffListRow::UnfoldedLoading { is_slow } => div()
                 .w_full()
+                .h(px(36.))
                 .px(px(AROUND))
-                .pb(px(8.))
-                .child(if *is_slow {
-                    div()
-                        .px(px(12.))
-                        .py(px(10.))
-                        .bg(look.panel)
-                        .rounded_b(ui::corner::CARD)
-                        .text_size(ui::text::CONTROL)
-                        .text_color(look.quiet)
-                        .child(ui::busy("Loading", cx))
-                } else {
-                    div().h(px(36.)).bg(look.panel).rounded_b(ui::corner::CARD)
-                })
+                .pt(px(2.))
+                .text_size(ui::text::CONTROL)
+                .text_color(look.quiet)
+                .children(is_slow.then(|| ui::busy("Loading", cx)))
                 .into_any_element(),
             DiffListRow::UnfoldedError { card_key, why } => div()
                 .w_full()
                 .px(px(AROUND))
-                .pb(px(8.))
-                .child(
-                    div()
-                        .bg(look.panel)
-                        .rounded_b(ui::corner::CARD)
-                        .child(render_unfolded_error(entity, card_key, why, cx)),
-                )
+                .child(render_unfolded_error(entity, card_key, why, cx))
                 .into_any_element(),
             DiffListRow::UnfoldedOther {
                 card_key,
@@ -1878,14 +1816,9 @@ impl PanelView {
                 div()
                     .w_full()
                     .px(px(AROUND))
-                    .pb(px(8.))
-                    .child(
-                        div()
-                            .p(px(12.))
-                            .bg(look.panel)
-                            .rounded_b(ui::corner::CARD)
-                            .child(rendered),
-                    )
+                    .pt(px(2.))
+                    .pb(px(12.))
+                    .child(rendered)
                     .into_any_element()
             }
             DiffListRow::NoMatches => div()
@@ -1909,8 +1842,8 @@ fn render_unfolded_error(
         .flex()
         .items_center()
         .gap(px(10.))
-        .px(px(12.))
-        .py(px(10.))
+        .pt(px(2.))
+        .pb(px(10.))
         .text_size(ui::text::CONTROL)
         .child(
             div()
@@ -2070,14 +2003,7 @@ mod tests {
         let mut rows = Vec::new();
         let mut diffs = Vec::new();
         for file in 1..=10 {
-            push_diff_rows(
-                &mut rows,
-                &mut diffs,
-                prepared.clone(),
-                file as u64,
-                file,
-                false,
-            );
+            push_diff_rows(&mut rows, &mut diffs, prepared.clone(), file as u64, file);
         }
         let total_rows = rows.len();
         assert!(total_rows > 50_000);
@@ -2094,7 +2020,6 @@ mod tests {
                 prepared.clone(),
                 file as u64,
                 file,
-                false,
             );
         }
         let (old_range, new_range) = diff_row_slice(&rows, &rows_after_collapse);

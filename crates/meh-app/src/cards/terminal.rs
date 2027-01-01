@@ -173,7 +173,7 @@ impl TerminalView {
 
     fn render_body(&mut self, ctx: &RenderCardCtx<'_>, cx: &mut Context<Self>) -> AnyElement {
         if let Some(trouble) = ctx.gateway_trouble.or(self.trouble.as_deref()) {
-            return crate::panel::layout::message(ctx.host(), ui::quiet(trouble.to_owned(), cx));
+            return crate::panel::layout::message(ui::quiet(trouble.to_owned(), cx));
         }
         let Some(terminal) = self.terminal.clone() else {
             return div().into_any_element();

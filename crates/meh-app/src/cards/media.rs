@@ -30,7 +30,6 @@ struct MediaView {
     large: Option<Entity<BlockViewer>>,
     trouble: Option<String>,
     gallery_at: usize,
-    in_tab: bool,
     is_shown: bool,
     seen_version: Option<Version>,
     last_refresh_at: Option<Instant>,
@@ -78,7 +77,6 @@ impl MediaView {
             large: None,
             trouble: None,
             gallery_at,
-            in_tab: args.in_tab,
             is_shown: false,
             seen_version,
             last_refresh_at: None,
@@ -177,7 +175,6 @@ impl MediaView {
             link: &link,
             thread: self.thread,
             hub: &self.hub,
-            on_panel: !self.in_tab,
         };
         let large = match &self.key {
             Key::File(path) | Key::Picture(path) => {
@@ -319,55 +316,15 @@ impl MediaView {
         }
     }
 
-    fn set_in_tab(&mut self, in_tab: bool, cx: &mut Context<Self>) {
-        self.in_tab = in_tab;
-        if let Some(large) = self.large.clone() {
-            large.update(cx, |large, cx| large.set_on_panel(!in_tab, cx));
-        }
-    }
-
     fn render_body(&mut self, ctx: &RenderCardCtx<'_>, cx: &mut Context<Self>) -> AnyElement {
-        self.set_in_tab(ctx.in_tab, cx);
         if let Some(trouble) = ctx.gateway_trouble.or(self.trouble.as_deref()) {
-            return crate::panel::layout::message(ctx.host(), ui::quiet(trouble.to_owned(), cx));
+            return crate::panel::layout::message(ui::quiet(trouble.to_owned(), cx));
         }
-        let save = ctx
-            .in_tab
-            .then(|| self.save_button(ctx, cx))
-            .flatten()
-            .map(|button| {
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .pl(px(16.))
-                    .pr(px(10.))
-                    .pt(px(6.))
-                    .pb(px(6.))
-                    .child(div().flex_1())
-                    .child(button)
-            });
         let body = self.large.as_ref().map_or_else(
             || div().into_any_element(),
             |large| large.read(cx).render(cx),
         );
-        let body = if !ctx.in_tab {
-            div().size_full().pb(px(8.)).child(body).into_any_element()
-        } else if save.is_none() {
-            div().size_full().pt(px(10.)).child(body).into_any_element()
-        } else {
-            body
-        };
-        match save {
-            Some(save) => div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .child(save)
-                .child(div().flex_1().min_h_0().child(body))
-                .into_any_element(),
-            None => body,
-        }
+        div().size_full().pb(px(8.)).child(body).into_any_element()
     }
 }
 
@@ -424,11 +381,6 @@ impl OpenCard for MediaCard {
     fn reconnected(&mut self, window: &mut Window, cx: &mut App) {
         self.entity
             .update(cx, |view, cx| view.reconnected(window, cx));
-    }
-
-    fn set_in_tab(&mut self, in_tab: bool, cx: &mut App) {
-        self.entity
-            .update(cx, |view, cx| view.set_in_tab(in_tab, cx));
     }
 
     fn render(
@@ -630,7 +582,6 @@ mod tests {
                                     saved: None,
                                     initial_at: None,
                                     quiet: false,
-                                    in_tab: true,
                                 };
                                 let mut view = MediaView::new(thread, key, args, window, cx);
                                 view.shown(window, cx);

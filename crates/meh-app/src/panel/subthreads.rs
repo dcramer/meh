@@ -1,6 +1,6 @@
 use super::{
     AROUND,
-    layout::{CardFrame, CardHost},
+    layout::CardFrame,
     overview::{OverviewRow, OverviewSection, Tone, section_action, thread_dot},
 };
 use crate::{
@@ -61,6 +61,32 @@ impl Default for AllSubthreads {
 }
 
 impl Shell {
+    fn render_back_to_overview(&self, cx: &mut Context<Self>) -> Div {
+        let back = ui::icon_button(
+            "overview",
+            "chevron-left",
+            "Back to Overview",
+            &self.holes,
+            cx,
+        )
+        .on_click(cx.listener(|shell, _, _, cx| {
+            shell.side.subthreads = AllSubthreads::default();
+            cx.notify();
+        }));
+        div()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .ml(px(-6.))
+            .child(back)
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(look(cx).text)
+                    .child("Subthreads"),
+            )
+    }
+
     pub(super) fn open_all_subthreads(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.side.clicked = None;
         self.side.subthreads = AllSubthreads {
@@ -110,7 +136,6 @@ impl Shell {
 
     pub(super) fn render_all_subthreads(
         &mut self,
-        host: CardHost,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -238,23 +263,27 @@ impl Shell {
                 .justify_center()
                 .child(ui::quiet(says, cx))
         });
-        CardFrame::new(host).control_some(field).finish(
-            div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .children((count > 0).then(|| {
-                    div()
-                        .relative()
-                        .flex_1()
-                        .min_h_0()
-                        .pb(px(14.))
-                        .child(self.spots.record(ALL_SUBTHREADS_LIST.into()))
-                        .child(rows.size_full())
-                        .vertical_scrollbar(&self.side.subthreads.list)
-                }))
-                .children(empty),
-        )
+        let back = self.render_back_to_overview(cx);
+        CardFrame::default()
+            .control(back)
+            .control_some(field)
+            .finish(
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .children((count > 0).then(|| {
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_h_0()
+                            .pb(px(14.))
+                            .child(self.spots.record(ALL_SUBTHREADS_LIST.into()))
+                            .child(rows.size_full())
+                            .vertical_scrollbar(&self.side.subthreads.list)
+                    }))
+                    .children(empty),
+            )
     }
 
     fn render_subthread_row(

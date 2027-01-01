@@ -83,7 +83,7 @@ actions!(
         ToggleSidebar,
         ToggleSidePanel,
         ToggleConversationView,
-        MoveTab,
+        ExpandPane,
         Dismiss,
         NextWaiting,
         NextThread,

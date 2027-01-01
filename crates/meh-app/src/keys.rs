@@ -1,8 +1,8 @@
 #[cfg(not(target_os = "macos"))]
 use crate::CloseWindow;
 use crate::{
-    ActualSize, ClearTerminal, CloseTabOrWindow, Complete, Confirm, Dismiss, Down, FindFile,
-    FullScreen, GoIn, GoOut, Jump, MoveTab, NewThread, NextTab, NextThread, NextWaiting, OpenNth,
+    ActualSize, ClearTerminal, CloseTabOrWindow, Complete, Confirm, Dismiss, Down, ExpandPane,
+    FindFile, FullScreen, GoIn, GoOut, Jump, NewThread, NextTab, NextThread, NextWaiting, OpenNth,
     OpenSettings, Pick, PreviousTab, PreviousThread, Quit, ShowKeys, SubmitDialog, Talk,
     ThreadAbove, ThreadBelow, ToggleConversationView, ToggleSidePanel, ToggleSidebar,
     ToggleTerminal, Up, ZoomIn, ZoomOut,
@@ -200,9 +200,9 @@ shortcuts! {
     alone "escape" => Dismiss, "Close whatever's open. Press twice to stop the agent";
     ctrl "`" => ToggleTerminal, "Show or hide the terminal";
     main "b" => ToggleSidebar, "Show or hide the sidebar";
-    anywhere "shift-b" => ToggleSidePanel, "Show or hide overview";
+    anywhere "shift-b" => ToggleSidePanel, "Show or hide the right pane";
     anywhere "shift-o" => ToggleConversationView, "Switch between summary and transcript";
-    anywhere "shift-m" => MoveTab, "Move tab between right pane and top bar";
+    anywhere "shift-m" => ExpandPane, "Expand or collapse the right pane";
     anywhere "+" => ZoomIn, "Zoom in";
     anywhere "-" => ZoomOut, "Zoom out";
     anywhere "0" => ActualSize, "Actual size";
@@ -236,7 +236,7 @@ pub fn is_allowed_from_extensions(action: &dyn Action) -> bool {
         &ToggleSidebar,
         &ToggleSidePanel,
         &ToggleConversationView,
-        &MoveTab,
+        &ExpandPane,
         &ZoomIn,
         &ZoomOut,
         &ActualSize,
@@ -465,7 +465,7 @@ mod tests {
             let toggle = runs(pressed!(main "shift-b"), inside);
             assert_eq!(toggle[0], "meh::ToggleSidePanel", "{inside:?}");
             let moves = runs(pressed!(main "shift-m"), inside);
-            assert_eq!(moves[0], "meh::MoveTab", "{inside:?}");
+            assert_eq!(moves[0], "meh::ExpandPane", "{inside:?}");
         }
     }
 

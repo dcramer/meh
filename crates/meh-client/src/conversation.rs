@@ -738,8 +738,6 @@ pub struct Conversation<V> {
     inset: (f32, bool),
     strip: bool,
     strip_height: f32,
-    bottom_corners: (bool, bool),
-    on_panel: bool,
     conversation_view: ConversationView,
     number: Option<usize>,
     closable: bool,
@@ -869,8 +867,6 @@ impl<V: View> Conversation<V> {
             inset: (0., false),
             strip: false,
             strip_height: 0.,
-            bottom_corners: (true, true),
-            on_panel: false,
             conversation_view: ConversationView::Summary,
             number: None,
             closable: false,
@@ -987,25 +983,6 @@ impl<V: View> Conversation<V> {
         }
     }
 
-    pub fn set_bottom_corners(&mut self, left: bool, right: bool) {
-        let next = (left, right);
-        if self.bottom_corners != next {
-            self.bottom_corners = next;
-            self.tell_bottom_corners();
-        }
-    }
-
-    pub fn on_panel(&self) -> bool {
-        self.on_panel
-    }
-
-    pub fn set_on_panel(&mut self, on: bool) {
-        if self.on_panel != on {
-            self.on_panel = on;
-            self.tell_on_panel();
-        }
-    }
-
     pub fn conversation_view(&self) -> ConversationView {
         self.conversation_view
     }
@@ -1071,14 +1048,10 @@ impl<V: View> Conversation<V> {
             look,
             pace: *pace,
             names,
-            on_panel: self.on_panel,
         });
         self.tell_inset();
         if self.strip {
             self.tell_strip();
-        }
-        if self.bottom_corners != (true, true) {
-            self.tell_bottom_corners();
         }
         self.tell_computer();
         self.tell_number();
@@ -1108,18 +1081,6 @@ impl<V: View> Conversation<V> {
 
     fn tell_strip(&self) {
         self.tell(&WebviewMessage::Strip { on: self.strip });
-    }
-
-    fn tell_bottom_corners(&self) {
-        let (bottom_left, bottom_right) = self.bottom_corners;
-        self.tell(&WebviewMessage::Corners {
-            bottom_left,
-            bottom_right,
-        });
-    }
-
-    fn tell_on_panel(&self) {
-        self.tell(&WebviewMessage::OnPanel { on: self.on_panel });
     }
 
     fn names_the_computer(&mut self, board: &ClientState) {

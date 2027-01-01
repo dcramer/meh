@@ -1,11 +1,7 @@
 use crate::{
     app_state::AppState,
     cards::CardEvent,
-    panel::{
-        AROUND, image_format,
-        layout::{self, CardHost},
-        reply_menu,
-    },
+    panel::{AROUND, image_format, layout, reply_menu},
     theme::{MONO, look},
     ui,
 };
@@ -459,12 +455,7 @@ impl FilesView {
         }
     }
 
-    pub(super) fn render_body(
-        &mut self,
-        host: CardHost,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn render_body(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let now = self.live.as_ref().map(LiveQuery::now);
         let mut lines = vec![];
         lines.extend(self.render_up(cx));
@@ -511,7 +502,7 @@ impl FilesView {
             .flex()
             .flex_col()
             .px(px(AROUND - ui::LIST_ROW_SIDES))
-            .pt(host.top_inset())
+            .pt(px(layout::TOP_INSET))
             .pb(px(AROUND))
             .text_size(ui::text::CONTROL)
             .children(lines);
@@ -705,7 +696,7 @@ mod tests {
                     window
                         .update(cx, |_, window, cx| {
                             view.update(cx, |view, cx| {
-                                let _ = view.render_body(CardHost::SplitPane, window, cx);
+                                let _ = view.render_body(window, cx);
                                 view.picture.clone()
                             })
                         })
@@ -738,7 +729,7 @@ mod tests {
                     window
                         .update(cx, |_, window, cx| {
                             view.update(cx, |view, cx| {
-                                let _ = view.render_body(CardHost::SplitPane, window, cx);
+                                let _ = view.render_body(window, cx);
                                 view.picture
                                     .clone()
                                     .filter(|(sum, _)| *sum != first_picture.0)

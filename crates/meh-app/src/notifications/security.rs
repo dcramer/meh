@@ -67,7 +67,7 @@ fn file(proof: &Proof, ends: Ends, cx: &App) -> Div {
         div()
             .py(px(6.))
             .when(ends.is_last, |text| text.rounded_b(CORNER))
-            .bg(if look.dark { look.deep } else { look.panel })
+            .bg(if look.dark { look.deep } else { look.ink })
             .children(proof.text.iter().map(|line| text_line(line, cx)))
     });
     let head = head(proof, cx)

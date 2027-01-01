@@ -39,11 +39,6 @@ pub(crate) fn render_view<H: ViewHost>(
     cx: &mut App,
 ) -> AnyElement {
     let look = look(cx);
-    let card_look = if host.on_panel_ground() {
-        look.on_panel()
-    } else {
-        look
-    };
     match view {
         View::Column { children } => {
             let children = render_each(host, children, &key, window, cx);
@@ -152,7 +147,7 @@ pub(crate) fn render_view<H: ViewHost>(
                     on_reply: host.reply_menu_handler(),
                     holes: &holes,
                 },
-                &card_look,
+                &look,
             )
         }
         View::Code {
@@ -168,7 +163,7 @@ pub(crate) fn render_view<H: ViewHost>(
                 line,
                 &key,
                 host.reply_menu_handler(),
-                &card_look,
+                &look,
             )
         }
         View::Buttons { buttons } => div()

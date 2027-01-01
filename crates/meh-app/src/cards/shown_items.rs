@@ -238,7 +238,7 @@ impl ThingsView {
                         .on_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
                             cx.emit(CardEvent::OpenTab {
                                 tab: tab.clone(),
-                                in_tab: event.modifiers().secondary(cx),
+                                expanded: event.modifiers().secondary(cx),
                             });
                         }));
                     div().w_full().child(item)
@@ -256,7 +256,7 @@ impl ThingsView {
             .size_full()
             .px(px(AROUND - ui::LIST_ROW_SIDES))
             .track_scroll(&self.scroll);
-        CardFrame::new(ctx.host()).control(field).finish(
+        CardFrame::default().control(field).finish(
             div()
                 .size_full()
                 .flex()

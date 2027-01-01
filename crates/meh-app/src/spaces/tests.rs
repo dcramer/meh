@@ -283,7 +283,7 @@ fn overview_follows_space_documents_and_opens_settings_from_menu_path() {
     runs_in_a_window(name, Scenario::Spaces, async |shell, window, cx| {
         let its = Its { shell, window };
         let (home_space, home_thread) = its.opens("Home", cx).await;
-        its.does(cx, |shell, window, cx| shell.show_side(window, cx));
+        its.does(cx, |shell, window, cx| shell.show_overview(window, cx));
         its.waits("space brief and memory on overview", cx, |shell, _| {
             let has_brief = shell
                 .side
@@ -349,14 +349,7 @@ fn overview_follows_space_documents_and_opens_settings_from_menu_path() {
                 memory_id
             );
         });
-        let open_key = |shell: &Shell| {
-            shell
-                .side
-                .tabs
-                .split_at
-                .clone()
-                .or_else(|| shell.side.tabs.main_at.clone())
-        };
+        let open_key = |shell: &Shell| shell.side.tabs.split_active_key().cloned();
         its.does(cx, |shell, window, cx| {
             shell.open_space_document(SpacePanel::Memory, false, false, window, cx);
         });
@@ -398,7 +391,7 @@ fn space_overview_opens_files_panel_and_navigates_linked_projects() {
 
         let (research_space, research_thread) = its.opens("Research", cx).await;
         its.does(cx, |shell, window, cx| {
-            shell.show_side(window, cx);
+            shell.show_overview(window, cx);
             let research = &shell.hub.read(cx).index.spaces[&research_space];
             assert!(!research.has_begun);
             assert!(spaces::panels(research).contains(&SpacePanel::Files));
@@ -412,17 +405,12 @@ fn space_overview_opens_files_panel_and_navigates_linked_projects() {
         });
         draws(2, window, cx).await;
         its.does(cx, |shell, _, _| {
-            let key = shell
-                .side
-                .tabs
-                .split_at
-                .clone()
-                .or_else(|| shell.side.tabs.main_at.clone());
+            let key = shell.side.tabs.split_active_key().cloned();
             assert_eq!(key, Some(Key::Space(SpacePanel::Files)));
         });
 
         let (launch_space, launch_thread) = its.opens("Launch", cx).await;
-        its.does(cx, |shell, window, cx| shell.show_side(window, cx));
+        its.does(cx, |shell, window, cx| shell.show_overview(window, cx));
         draws(2, window, cx).await;
         let first_project = its.does(cx, |shell, _, cx| {
             let index = &shell.hub.read(cx).index;
@@ -438,12 +426,7 @@ fn space_overview_opens_files_panel_and_navigates_linked_projects() {
         });
         draws(2, window, cx).await;
         its.does(cx, |shell, window, cx| {
-            let key = shell
-                .side
-                .tabs
-                .split_at
-                .clone()
-                .or_else(|| shell.side.tabs.main_at.clone());
+            let key = shell.side.tabs.split_active_key().cloned();
             assert_eq!(key, Some(Key::Space(SpacePanel::Files)));
             let card_id =
                 meh_client::cards::CardId::new(launch_thread, Key::Space(SpacePanel::Files));
@@ -479,7 +462,7 @@ fn space_overview_opens_files_panel_and_navigates_linked_projects() {
         });
         its.does(cx, |shell, window, cx| {
             shell.go(At::Thread(project_thread), window, cx);
-            shell.show_side(window, cx);
+            shell.show_overview(window, cx);
         });
         draws(2, window, cx).await;
         its.does(cx, |shell, _, _| {

@@ -57,7 +57,7 @@ pub use outline::{OUTLINE, Outlined};
 pub use path_step::path_step;
 pub use popup::{MENU, float, item, popup, shade, shade_colour, still};
 pub use pressable::{
-    clickable, fold_head, fold_head_in_list, highlighted_row, pane_tab, pressable_row,
+    TAB, clickable, fold_head, fold_head_in_list, highlighted_row, pane_tab, pressable_row,
     pressable_with_its_control, quiet_row, selectable_row, tab, text_link, underlined_link,
 };
 pub use scroll::vertical_scroll;

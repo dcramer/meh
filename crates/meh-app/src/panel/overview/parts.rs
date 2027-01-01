@@ -1,7 +1,7 @@
 use super::super::layout::SECTION_GAP;
 use crate::{
     theme::look,
-    ui::{self, Compact as _, Weight, rows},
+    ui::{self, Compact as _, Weight},
     ui_inspector::room,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
@@ -15,13 +15,8 @@ const TRAILING_SLOT: f32 = 24.;
 const LINE: f32 = 20.;
 const DOT: f32 = 7.;
 const RING: f32 = 1.;
-const TOOL_GAP: f32 = 8.;
-const LEAST_TOOL: f32 = 110.;
-const AROUND_TOOL_NAME: f32 = 14. + 6. + 2. * 12.;
-const NEWS_BESIDE_NAME: f32 = 6. + DOT;
 
-pub(super) const CARD_SIDES: Pixels = px(12. - ui::OUTLINE);
-pub(super) const CARD_PADDING: Pixels = px(12. - ui::OUTLINE - RING);
+pub(super) const ROW_SIDES: Pixels = px(ui::LIST_ROW_SIDES - RING);
 
 pub(super) fn dot(colour: Rgba) -> Div {
     ui::dot(colour).size(px(DOT)).flex_none()
@@ -122,12 +117,6 @@ impl OverviewSection {
         self
     }
 
-    pub fn card(mut self, rows: Vec<Stateful<Div>>) -> Self {
-        let has_some = !rows.is_empty();
-        self.content = has_some.then(|| rows::group(rows));
-        self
-    }
-
     pub fn render(self, cx: &App) -> AnyElement {
         div()
             .flex()
@@ -139,7 +128,7 @@ impl OverviewSection {
     }
 }
 
-fn list(rows: Vec<AnyElement>) -> Div {
+pub(super) fn list(rows: impl IntoIterator<Item = AnyElement>) -> Div {
     div()
         .flex()
         .flex_col()
@@ -176,7 +165,6 @@ pub(in crate::panel) struct OverviewRow {
     lines: Vec<AnyElement>,
     notes: Vec<AnyElement>,
     actions: Vec<AnyElement>,
-    is_in_card: bool,
     has_action_slot: bool,
 }
 
@@ -195,7 +183,6 @@ impl OverviewRow {
             lines: vec![],
             notes: vec![],
             actions: vec![],
-            is_in_card: false,
             has_action_slot: true,
         }
     }
@@ -303,11 +290,6 @@ impl OverviewRow {
         self
     }
 
-    pub fn in_card(mut self) -> Self {
-        self.is_in_card = true;
-        self
-    }
-
     pub fn pressable(self, cx: &App) -> Stateful<Div> {
         let says = self.says.clone();
         let row = self.still(cx);
@@ -367,17 +349,13 @@ impl OverviewRow {
                 .ml(px(-4.))
                 .children(self.actions)
         });
-        let (sides, above) = match self.is_in_card {
-            true => (CARD_PADDING, px(7.)),
-            false => (px(ui::LIST_ROW_SIDES - RING), px(5.)),
-        };
         let id = self.id;
         ui::list_row(id.clone())
             .relative()
             .children(room(SharedString::from(id.to_string())))
             .gap(px(MARK_GAP))
-            .px(sides)
-            .py(above)
+            .px(ROW_SIDES)
+            .py(px(5.))
             .border_1()
             .border_color(transparent_black())
             .map(|row| match is_tile {
@@ -398,64 +376,5 @@ pub(in crate::panel) fn thread_dot(state: State, cx: &App) -> Option<Div> {
         State::Failed => Some(dot(look.failed)),
         State::Unread => Some(dot(look.news)),
         State::Working | State::Later | State::Quiet => None,
-    }
-}
-
-pub(super) struct Tool {
-    pub button: Stateful<Div>,
-    pub name: String,
-    pub is_new: bool,
-}
-
-fn tool_columns(count: usize, width: f32, widest: f32) -> usize {
-    let fit = ((width + TOOL_GAP) / (widest + TOOL_GAP)).floor() as usize;
-    let fit = fit.clamp(1, count.max(1));
-    match count == fit + 1 && fit > 2 {
-        true => fit - 1,
-        false => fit,
-    }
-}
-
-pub(super) fn tool_grid(tools: Vec<Tool>, width: f32, window: &Window) -> Option<Div> {
-    let widths = tools.iter().map(|tool| {
-        let name = ui::width_of(&tool.name, ui::text::CONTROL, FontWeight::NORMAL, window);
-        let news = if tool.is_new { NEWS_BESIDE_NAME } else { 0. };
-        name + AROUND_TOOL_NAME + news
-    });
-    let widest = widths.fold(LEAST_TOOL, f32::max);
-    let columns = tool_columns(tools.len(), width, widest);
-    let is_alone = tools.len() == 1;
-    let buttons = tools.into_iter().map(|tool| tool.button.justify_center());
-    match is_alone {
-        true => Some(div().flex().children(buttons)),
-        false if buttons.len() == 0 => None,
-        false => Some(
-            div()
-                .grid()
-                .grid_cols(columns as u16)
-                .gap(px(TOOL_GAP))
-                .children(buttons),
-        ),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::prelude::v1::test;
-
-    #[test]
-    fn tools_are_in_equal_columns_that_fit_and_none_is_left_alone() {
-        assert_eq!(tool_columns(1, 328., 110.), 1);
-        assert_eq!(tool_columns(2, 328., 110.), 2);
-        assert_eq!(tool_columns(3, 350., 110.), 3);
-        assert_eq!(
-            tool_columns(4, 350., 110.),
-            2,
-            "two and two, not three and one"
-        );
-        assert_eq!(tool_columns(5, 350., 110.), 3);
-        assert_eq!(tool_columns(3, 100., 300.), 1, "a long name still fits");
-        assert_eq!(tool_columns(6, 1_200., 110.), 6);
     }
 }

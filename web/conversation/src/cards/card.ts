@@ -163,8 +163,8 @@ export type Opens = { icon: IconName; act: (inTab?: boolean, event?: MouseEvent)
 function openActionButtons(opens: Opens, name: string, hasPanel: boolean): HTMLButtonElement[] {
   if (hasPanel && opens.canTab) {
     return [
-      iconButton("panel", `Open ${name} in side panel`, (event) => opens.act(isNewTab(event), event)),
-      iconButton("tab", `Open ${name} in new tab`, () => opens.act(true)),
+      iconButton("panel", `Open ${name} in split`, (event) => opens.act(isNewTab(event), event)),
+      iconButton("tab", `Open ${name} expanded`, () => opens.act(true)),
     ];
   }
   return [iconButton(opens.icon, `Open ${name}`, (event) => opens.act(hasPanel && !!opens.canTab && isNewTab(event), event))];
@@ -177,8 +177,8 @@ export function cardThatOpens({ icon: shows, act, url, canTab }: Opens, hasPanel
     return card;
   }
   const open = el("button", { class: "card-open", label });
-  const side = iconButton("panel", `Open ${label} in side panel`, (event) => act(isNewTab(event), event));
-  const tab = iconButton("tab", `Open ${label} in new tab`, () => act(true));
+  const side = iconButton("panel", `Open ${label} in split`, (event) => act(isNewTab(event), event));
+  const tab = iconButton("tab", `Open ${label} expanded`, () => act(true));
   const card = el(
     "div",
     {

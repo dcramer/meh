@@ -13,7 +13,14 @@ const BEFORE_THEM: f32 = 8.;
 const ROOM: f32 = BEFORE_THEM + EACH * 3. + TO_THE_CORNER;
 const POINTED_AT: f32 = 0.14;
 
+#[cfg(test)]
+thread_local!(pub static DRAWS_BUTTONS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
 pub fn is_ours(window: &Window) -> bool {
+    #[cfg(test)]
+    if DRAWS_BUTTONS.get() {
+        return true;
+    }
     wsl::is_here() && !window.is_fullscreen()
 }
 

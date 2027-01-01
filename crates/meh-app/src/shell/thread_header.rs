@@ -18,9 +18,16 @@ const AROUND: f32 = 4.;
 const ICON: f32 = 12.;
 const PROJECT_ICON: f32 = 14.;
 const LABEL_GAP: f32 = 5.;
+const MIN_PART: f32 = 52.;
 const PART_GAP: f32 = 12. - 2. * AROUND;
 const OVERHANG: f32 = AROUND + 1.;
 const PULL_REQUESTS: &str = "pull-request-of";
+
+pub(super) struct ThreadPlace {
+    pub line: Div,
+    pub width: f32,
+    pub least: f32,
+}
 
 impl Shell {
     pub fn pull_requests(&self, thread: ThreadId, cx: &App) -> Option<Together> {
@@ -59,7 +66,7 @@ impl Shell {
         thread: ThreadId,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Option<(Div, f32)> {
+    ) -> Option<ThreadPlace> {
         let look = look(cx);
         let hub = self.hub.read(cx);
         let index = &hub.index;
@@ -78,9 +85,17 @@ impl Shell {
                 })
                 .unwrap_or_else(|| small(meh_client::target_icon(target)).into_any_element())
         };
-        let mut width = -PART_GAP - 2. * OVERHANG;
+        let mut width = -PART_GAP;
+        let mut least = -PART_GAP;
         let mut link = |id, icon: AnyElement, name: String, aloud: String| {
-            width += PART_GAP + part_width(&name, window);
+            let its = part_width(&name, window);
+            width += PART_GAP + its;
+            least += PART_GAP
+                + if id == PULL_REQUESTS {
+                    its
+                } else {
+                    its.min(MIN_PART)
+                };
             part(id, icon, name, aloud)
         };
         let (within, opens) = match meh_client::parent(index, thread) {
@@ -145,6 +160,7 @@ impl Shell {
         });
         if is_in_one {
             width += PART_GAP + ICON + 2. * AROUND;
+            least += PART_GAP + ICON + 2. * AROUND;
         }
         if within.is_none()
             && elsewhere.is_none()
@@ -182,6 +198,7 @@ impl Shell {
         });
         let line = div()
             .flex()
+            .min_w_0()
             .items_center()
             .gap(px(PART_GAP))
             .mx(px(-OVERHANG))
@@ -193,7 +210,7 @@ impl Shell {
             .children(room)
             .children(device)
             .children(pr);
-        Some((line, width))
+        Some(ThreadPlace { line, width, least })
     }
 
     fn render_place_of_space(
@@ -202,14 +219,14 @@ impl Shell {
         its: &SpaceSummary,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> (Div, f32) {
+    ) -> ThreadPlace {
         let look = look(cx);
         let hub = self.hub.read(cx);
         let device = logos::device(hub, its.owner_device_id);
         let device = ui::icon(device).size(px(ICON)).text_color(look.faint);
         let aloud = format!("{} settings", its.name);
         let where_it_is = spaces::where_it_is(&hub.index, its);
-        let width = part_width(&where_it_is, window) - 2. * OVERHANG;
+        let width = part_width(&where_it_is, window);
         let place = part("within", device.flex_none(), where_it_is, aloud);
         let place =
             self.lead(place, cx)
@@ -218,13 +235,15 @@ impl Shell {
                 }));
         let line = div()
             .flex()
+            .min_w_0()
             .items_center()
             .mx(px(-OVERHANG))
             .text_size(ui::text::NOTE)
             .line_height(px(16.))
             .text_color(look.quiet)
             .child(place);
-        (line, width)
+        let least = width.min(MIN_PART);
+        ThreadPlace { line, width, least }
     }
 
     pub(crate) fn render_whose_page(&self, at: At, cx: &mut Context<Self>) -> Option<Div> {

@@ -177,7 +177,7 @@ fn paint_range(
     hatches.paint(ox, oy, ink, window);
 }
 
-pub fn render_stars(sidebar_width: f32, top_height: f32, look: AppTheme) -> AnyElement {
+pub fn render_stars(look: AppTheme) -> AnyElement {
     if !look.dark {
         return Empty.into_any_element();
     }
@@ -194,30 +194,15 @@ pub fn render_stars(sidebar_width: f32, top_height: f32, look: AppTheme) -> AnyE
             let rows = (h / STAR_CELL).ceil() as u32;
             for row in 0..rows {
                 let base_y = row as f32 * STAR_CELL;
-                let in_top = base_y < top_height + 16.;
-                let max_col = if in_top {
-                    cols
-                } else {
-                    ((sidebar_width + STAR_CELL) / STAR_CELL).ceil() as u32
-                };
-                for col in 0..max_col.min(cols) {
+                for col in 0..cols {
                     let seed = row.wrapping_mul(73_856_093) ^ col.wrapping_mul(19_349_663);
                     let jx = unit(seed ^ 0x1357_9bdf);
                     let jy = unit(seed ^ 0x2468_ace0);
                     let x = col as f32 * STAR_CELL + jx * (STAR_CELL - 2.);
                     let y = base_y + jy * (STAR_CELL - 2.);
-                    if !in_top && x > sidebar_width {
-                        continue;
-                    }
                     let y_ratio = (y / h).clamp(0., 1.);
                     let bottom_pull = y_ratio * y_ratio;
-                    let in_sidebar = x <= sidebar_width;
-                    let threshold = if in_sidebar {
-                        0.26 + 0.56 * bottom_pull
-                    } else {
-                        0.22
-                    };
-                    if unit(seed ^ 0x9e37_79b9) > threshold {
+                    if unit(seed ^ 0x9e37_79b9) > 0.26 + 0.56 * bottom_pull {
                         continue;
                     }
                     let size_roll = unit(seed ^ 0x517c_c1b7);
@@ -229,11 +214,7 @@ pub fn render_stars(sidebar_width: f32, top_height: f32, look: AppTheme) -> AnyE
                         1.0
                     };
                     let brightness = unit(seed ^ 0x6a09_e667);
-                    let alpha = if in_sidebar {
-                        (0.06 + 0.14 * bottom_pull) * (0.65 + 0.6 * brightness)
-                    } else {
-                        0.06 * (0.6 + 0.7 * brightness)
-                    };
+                    let alpha = (0.06 + 0.14 * bottom_pull) * (0.65 + 0.6 * brightness);
                     let colour = Rgba {
                         a: alpha.min(0.32),
                         ..ink

@@ -35,11 +35,10 @@ impl OpenCard for AutomationCard {
         self.view.update(cx, |view, _| view.hidden());
     }
 
-    fn render(&mut self, ctx: &RenderCardCtx<'_>, _: &mut Window, _: &mut App) -> AnyElement {
+    fn render(&mut self, _: &RenderCardCtx<'_>, _: &mut Window, _: &mut App) -> AnyElement {
         layout::padded_scroll(
             "automation-card-scroll",
             &self.scroll,
-            ctx.host(),
             Some(px(560.)),
             self.view.clone(),
         )

@@ -25,8 +25,8 @@ pub(super) struct Coming {
 }
 
 impl Coming {
-    pub(super) fn set_opens(&mut self, tab: Tab, in_tab: bool) {
-        self.opens = Some((tab, in_tab));
+    pub(super) fn set_opens(&mut self, tab: Tab, expanded: bool) {
+        self.opens = Some((tab, expanded));
     }
 }
 
@@ -133,9 +133,11 @@ impl Shell {
             focus
         };
         match (by, opens) {
-            (By::Someone, Some((tab, in_tab))) => self.go_with_tab(thread, tab, in_tab, window, cx),
-            (By::Itself, Some((tab, in_tab))) => {
-                self.moves_to_with(At::Thread(thread), Some((tab, in_tab)), window, cx);
+            (By::Someone, Some((tab, expanded))) => {
+                self.go_with_tab(thread, tab, expanded, window, cx)
+            }
+            (By::Itself, Some((tab, expanded))) => {
+                self.moves_to_with(At::Thread(thread), Some((tab, expanded)), window, cx);
             }
             (By::Someone, None) => self.go_with_focus(At::Thread(thread), focus, window, cx),
             (By::Itself, None) => {
@@ -152,11 +154,11 @@ impl Shell {
         &mut self,
         thread: ThreadId,
         tab: Tab,
-        in_tab: bool,
+        expanded: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.go_with_tab(thread, tab, in_tab, window, cx);
+        self.go_with_tab(thread, tab, expanded, window, cx);
     }
 
     pub fn go_and_find(

@@ -47,7 +47,7 @@ impl Its {
     async fn opens(&self, thread: ThreadId, cx: &mut AsyncApp) {
         self.does(cx, |shell, window, cx| {
             shell.go(At::Thread(thread), window, cx);
-            shell.show_side(window, cx);
+            shell.show_overview(window, cx);
         });
         let shell = self.shell.clone();
         until(cx, "its panels", |cx| {
@@ -180,9 +180,9 @@ fn a_space_and_its_subthread_have_the_same_sections_but_for_its_documents() {
         assert_eq!(left("Subthreads"), left("Running"));
         assert_eq!(left("Subthreads"), left("Artifacts"));
         assert_eq!(
-            left("Subthreads") + px(crate::ui::OUTLINE),
-            left("Details"),
-            "the footer's line is on the same edge"
+            left("Details") + px(crate::panel::layout::AROUND),
+            left("Subthreads"),
+            "the footer's words are on the same edge"
         );
 
         its.does(cx, |shell, _, cx| {
@@ -293,5 +293,40 @@ fn a_stopped_task_shows_that_it_stops_until_its_gone() {
             "the next row keeps its id"
         );
         its.does(cx, |shell, _, _| assert!(shell.side.stopping.is_empty()));
+    });
+}
+
+#[test]
+fn closing_a_tab_closes_overview_before_the_window() {
+    let name = "panel::overview::window_tests::closing_a_tab_closes_overview_before_the_window";
+    runs_in_a_window(name, Scenario::Spaces, async |shell, window, cx| {
+        let its = Its { shell, window };
+        let root = its.does(cx, |shell, _, cx| {
+            let index = &shell.hub.read(cx).index;
+            let launch = index.spaces.values().find(|its| its.name == "Launch");
+            launch.unwrap().thread_id
+        });
+        for (width, is_docked) in [(1200., false), (1800., true)] {
+            its.does(cx, |_, window, _| {
+                window.resize(size(px(width), px(800.)));
+            });
+            draws(3, window, cx).await;
+            its.opens(root, cx).await;
+            its.does(cx, |shell, window, cx| {
+                assert_eq!(shell.is_overview_docked(window), is_docked);
+                assert!(shell.is_overview_open());
+                assert!(shell.close_active_tab(window, cx), "Overview closes first");
+            });
+            draws(3, window, cx).await;
+            its.does(cx, |shell, window, cx| {
+                assert!(!shell.is_overview_open());
+                assert!(!shell.close_active_tab(window, cx), "then the window may");
+                let closed = shell.last_tab_closed_at.take();
+                assert!(
+                    closed.is_some(),
+                    "a second press right after keeps the window"
+                );
+            });
+        }
     });
 }

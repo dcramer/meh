@@ -1805,7 +1805,7 @@ async fn linked_files_and_galleries_open_through_the_shared_viewer() {
 }
 
 #[tokio::test]
-async fn strip_mode_tracks_height_per_thread_and_toggles_bottom_corners() {
+async fn strip_mode_tracks_height_per_thread() {
     let mut threads = Threads::new();
     let first = threads.thread("first", |_| {});
     let second = threads.thread("second", |_| {});
@@ -1829,30 +1829,6 @@ async fn strip_mode_tracks_height_per_thread_and_toggles_bottom_corners() {
     bench.page.set_strip(false);
     assert_eq!(bench.told("strip").last().unwrap()["on"], false);
     assert_eq!(bench.page.strip_height(), 0.);
-
-    bench.page.set_bottom_corners(true, false);
-    let told = bench.told("corners");
-    let last = told.last().unwrap();
-    assert_eq!(last["bottomLeft"], true);
-    assert_eq!(last["bottomRight"], false);
-    bench.page.set_bottom_corners(false, false);
-    let told = bench.told("corners");
-    let last = told.last().unwrap();
-    assert_eq!(last["bottomLeft"], false);
-    assert_eq!(last["bottomRight"], false);
-    bench.page.set_bottom_corners(true, true);
-    let told = bench.told("corners");
-    let last = told.last().unwrap();
-    assert_eq!(last["bottomLeft"], true);
-    assert_eq!(last["bottomRight"], true);
-
-    bench.page.set_on_panel(true);
-    assert_eq!(bench.told("onPanel").last().unwrap()["on"], true);
-    bench.page.crashed();
-    bench.ready();
-    assert_eq!(bench.told("start").last().unwrap()["onPanel"], true);
-    bench.page.set_on_panel(false);
-    assert_eq!(bench.told("onPanel").last().unwrap()["on"], false);
 }
 
 #[tokio::test]

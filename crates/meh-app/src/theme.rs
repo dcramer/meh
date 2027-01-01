@@ -75,11 +75,6 @@ impl AppTheme {
     pub fn other_way_round(&self) -> Colours<Rgba> {
         self.its.other_way_round().each(drawn)
     }
-
-    pub fn on_panel(mut self) -> Self {
-        self.colours.panel = self.colours.ink;
-        self
-    }
 }
 
 const FAINT_ON_ANY_GROUND: f32 = 0.065;
@@ -201,7 +196,7 @@ mod tests {
         for theme in Theme::ALL {
             for system_is_dark in [false, true] {
                 let look = AppTheme::from(theme::ThemePalette::of(theme, system_is_dark));
-                let grounds = [look.ink, look.panel, look.raise, look.pop, look.raise_2];
+                let grounds = [look.ink, look.ink, look.raise, look.pop, look.raise_2];
                 let paper = look.other_way_round();
                 let all = grounds.map(|ground| (*look, ground));
                 for (its, ground) in all.into_iter().chain([(paper, paper.ink)]) {

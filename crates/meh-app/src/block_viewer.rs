@@ -31,7 +31,6 @@ pub struct BlockViewerHost<'a> {
     pub link: &'a Link,
     pub thread: ThreadId,
     pub hub: &'a Entity<AppState>,
-    pub on_panel: bool,
 }
 
 pub struct BlockViewer {
@@ -50,7 +49,7 @@ impl BlockViewer {
         cx: &mut App,
     ) -> Entity<Self> {
         let copies = host.hub.read(cx).copies.clone();
-        let page = Page::new(host.hub.clone(), copies, host.on_panel, window, cx);
+        let page = Page::new(host.hub.clone(), copies, window, cx);
         let known = main_page.read(cx);
         let known = known
             .event_at(at.seq)
@@ -58,7 +57,7 @@ impl BlockViewer {
         page.update(cx, |page, _| {
             page.open_only(host.link, host.thread, at, known)
         });
-        Self::setup(page, host.on_panel, window, cx)
+        Self::setup(page, window, cx)
     }
 
     pub fn new_file(
@@ -70,11 +69,11 @@ impl BlockViewer {
         cx: &mut App,
     ) -> Entity<Self> {
         let copies = host.hub.read(cx).copies.clone();
-        let page = Page::new(host.hub.clone(), copies, host.on_panel, window, cx);
+        let page = Page::new(host.hub.clone(), copies, window, cx);
         page.update(cx, |page, _| {
             page.open_file(host.link, host.thread, path, mime, size)
         });
-        Self::setup(page, host.on_panel, window, cx)
+        Self::setup(page, window, cx)
     }
 
     pub fn new_gallery(
@@ -86,7 +85,7 @@ impl BlockViewer {
         cx: &mut App,
     ) -> Entity<Self> {
         let copies = host.hub.read(cx).copies.clone();
-        let page = Page::new(host.hub.clone(), copies, host.on_panel, window, cx);
+        let page = Page::new(host.hub.clone(), copies, window, cx);
         let known = main_page.read(cx);
         let events = if known.thread() == Some(host.thread) {
             known.events_for_gallery(&items)
@@ -96,19 +95,10 @@ impl BlockViewer {
         page.update(cx, |page, _| {
             page.open_gallery(host.link, host.thread, items, at, events)
         });
-        Self::setup(page, host.on_panel, window, cx)
+        Self::setup(page, window, cx)
     }
 
-    fn setup(
-        page: Entity<Page>,
-        on_panel: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Entity<Self> {
-        page.update(cx, |page, cx| {
-            page.set_bottom_corners(false, false);
-            page.set_on_panel(on_panel, cx);
-        });
+    fn setup(page: Entity<Page>, window: &mut Window, cx: &mut App) -> Entity<Self> {
         cx.new(|cx: &mut Context<Self>| {
             cx.spawn(async move |large, cx| {
                 cx.background_executor().timer(SAYS_LOADING_AFTER).await;
@@ -143,11 +133,6 @@ impl BlockViewer {
 
     pub fn refresh_file(&self, cx: &mut Context<Self>) {
         self.page.update(cx, |page, _| page.refresh_file());
-    }
-
-    pub fn set_on_panel(&self, on_panel: bool, cx: &mut Context<Self>) {
-        self.page
-            .update(cx, |page, cx| page.set_on_panel(on_panel, cx));
     }
 
     pub fn web(&self, cx: &App) -> Rc<Web> {

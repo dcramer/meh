@@ -1,11 +1,5 @@
-use super::{super::layout::AROUND, parts::CARD_SIDES};
-use crate::{
-    settings::meters::bar,
-    shell::Shell,
-    theme::look,
-    ui::{self, Outlined as _},
-    ui_inspector::room,
-};
+use super::super::layout::AROUND;
+use crate::{settings::meters::bar, shell::Shell, theme::look, ui, ui_inspector::room};
 use gpui_kit::*;
 use meh_client::context_usage::of_thread;
 
@@ -32,13 +26,9 @@ impl Shell {
             .flex_col()
             .flex_none()
             .gap(px(6.))
-            .mx(px(AROUND))
-            .mb(px(AROUND))
-            .px(CARD_SIDES)
-            .pt(px(9.))
-            .pb(px(12.))
-            .rounded(ui::corner::CARD)
-            .outlined(&look)
+            .px(px(AROUND))
+            .pt(px(12.))
+            .pb(px(8.))
             .text_size(ui::text::CONTROL)
             .child(words)
             .children(used.share.map(|share| bar(share, level, cx)));

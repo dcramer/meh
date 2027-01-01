@@ -1,11 +1,19 @@
-use super::{At, GAP, Shell};
+mod split_tabs;
+mod thread_tabs;
+#[cfg(all(test, target_os = "linux"))]
+mod window_tests;
+
+use self::{
+    split_tabs::{MIN_SPLIT_TAB, SplitStrip},
+    thread_tabs::least_room_for_thread_tabs,
+};
+use super::{At, Shell, thread_header::ThreadPlace};
 use crate::{
     Jump, ToggleConversationView,
     app_state::Status,
-    icon_tiles, keys,
-    overlays::{Line as MenuLine, Sits},
-    tab_drag::{DragFrom, DragKind, DragScope, DraggedTab, DropTarget},
-    theme::{button_ground, look},
+    keys,
+    panel::{artifact_menu::ArtifactMenuPlace, overview::DOCKED_WIDTH},
+    theme::look,
     titlebar,
     ui::{self, Ring as _, Weight},
     ui_inspector::Named as _,
@@ -13,37 +21,32 @@ use crate::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::{
-    sidebar, space_icon, spaces,
-    tabs::{
-        Key, NarrowTab, RowTab, Tab, is_same_key, is_same_row_tab, layout_tabs, narrow_row_entries,
-        root_of,
-    },
-};
-use meh_proto::{id::ThreadId, thread::State};
+use meh_client::sidebar;
+use meh_proto::{id::ArtifactId, thread::State};
+use std::{cell::Cell, rc::Rc};
 
 const SEARCH_GAP: f32 = 2.;
 const HIDDEN_GAP: f32 = 12.;
 const HIDDEN_COMPACT_GAP: f32 = 10.;
 const MIN_RIGHT_FOR_SEARCH: f32 = 160.;
 const ICON_BUTTON: f32 = 28.;
-const ACTIVE_TAB_HEIGHT: f32 = 38.;
-const INACTIVE_TAB_HEIGHT: f32 = 32.;
-const ACTIVE_TAB_BOTTOM: f32 = titlebar::HEADER - ACTIVE_TAB_HEIGHT;
-const INACTIVE_TAB_BOTTOM: f32 = (titlebar::HEADER - INACTIVE_TAB_HEIGHT) / 2.;
-const TAB_LEFT: f32 = 15.;
-const TAB_RIGHT: f32 = 9.;
+const TAB_LEFT: f32 = 10.;
+const TAB_RIGHT: f32 = 6.;
 const TAB_PADDING: f32 = TAB_LEFT + TAB_RIGHT;
-const FOOT_OVERLAP: f32 = 1.;
-const FOOT_BEZIER: f32 = 0.552_284_8;
-const THREAD_TAB_MAX: f32 = 260.;
-const PAGE_TAB_MAX: f32 = 180.;
-const TAB_MORE: f32 = 22.;
+const PANE_LEFT: f32 = 12.;
+const PANE_RIGHT: f32 = 8.;
+const ROW_RIGHT: f32 = 10.;
+const OPEN_ARTIFACT_MAX: f32 = 260.;
 const TAB_GAP: f32 = 4.;
 const PLACE_PADDING: f32 = 10.;
-const SPACE_ICON: Pixels = px(18.);
-const MORE_BUTTON_WIDTH: f32 = 76.;
-const DRAG_RESERVE: f32 = 48.;
+const MORE_AROUND: f32 = 35.;
+const MARK_WIDTH: f32 = 14.;
+const DRAG_ROOM: f32 = 48.;
+const TITLE_MIN: f32 = 30.;
+const ROOM_FOR_WAITING_WORDS: f32 = 260.;
+const ROOM_BESIDE_ONE_TAB: f32 = 170.;
+const MIN_ROOM_FOR_TABS: f32 = 170.;
+const WHY_OLD_WIDTH: f32 = 26.;
 const CHAR_WIDTH: f32 = 7.4;
 const SLOT_WIDTH: f32 = 112.;
 const DIMMED_OPACITY: f32 = 0.45;
@@ -77,7 +80,7 @@ impl Layout {
         let has_lights = input.is_macos && !input.is_fullscreen;
         let sidebar_pad = crate::sidebar::icon_center() - ICON_BUTTON / 2.;
         let left_pad = zoom::room_for_lights_width(has_lights, sidebar_pad, input.zoom);
-        let right_pad = titlebar::room_width(input.has_window_buttons, GAP);
+        let right_pad = titlebar::room_width(input.has_window_buttons, ROW_RIGHT);
         let left_width = (!input.sidebar_hidden).then(|| {
             let max_left =
                 (input.window_width - right_pad - ICON_BUTTON - 4.).max(left_pad + ICON_BUTTON);
@@ -171,176 +174,51 @@ fn place_width(content: f32, available: f32) -> f32 {
     (content + 2. * PLACE_PADDING).min(available / 3.).min(240.)
 }
 
-fn estimate_thread_tab_width(title: &str, leading: f32) -> f32 {
-    (TAB_PADDING + leading + title.chars().count() as f32 * CHAR_WIDTH + 28.)
-        .clamp(80., THREAD_TAB_MAX)
-}
-
-fn estimate_item_tab_width(title: &str) -> f32 {
-    (TAB_PADDING + 14. + 7. + title.chars().count() as f32 * CHAR_WIDTH + 24.)
-        .clamp(72., PAGE_TAB_MAX)
-}
-
-fn estimate_subthread_tab_width(title: &str, has_mark: bool, active: bool) -> f32 {
-    let leading = if has_mark { 17. } else { 0. };
-    let trailing = if active {
-        7. + TAB_MORE + 2. + ui::CLOSE_TAB - 3.
-    } else {
-        7. + ui::CLOSE_TAB - 3.
-    };
-    (TAB_PADDING + leading + title.chars().count() as f32 * CHAR_WIDTH + trailing)
-        .clamp(72., THREAD_TAB_MAX)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TabLeadingState {
-    OnIcon(Option<State>),
-    Inline(Option<State>),
-}
-
-fn tab_leading_state(has_icon: bool, active: bool, state: State) -> TabLeadingState {
-    let mark = (state != State::Quiet).then_some(state);
-    if has_icon {
-        TabLeadingState::OnIcon(mark)
-    } else {
-        TabLeadingState::Inline((!active).then_some(mark).flatten())
-    }
-}
-
-fn tab_leading_width(state: TabLeadingState) -> f32 {
-    match state {
-        TabLeadingState::OnIcon(_) => f32::from(SPACE_ICON) + 8.,
-        TabLeadingState::Inline(Some(_)) => 17.,
-        TabLeadingState::Inline(None) => 0.,
-    }
-}
-
 struct TabShell {
     active: bool,
-    left_foot: bool,
-    right_foot: bool,
     max_width: f32,
     group: Option<SharedString>,
     leading: Option<AnyElement>,
     title: String,
-    tooltip: Option<String>,
+    title_min: f32,
+    around_title: f32,
     italic: bool,
     trailing: Option<AnyElement>,
 }
 
-#[derive(Clone, Copy)]
-enum FootSide {
-    Left,
-    Right,
+#[derive(Default)]
+struct TabRow {
+    tabs: Vec<AnyElement>,
+    more: Option<AnyElement>,
 }
 
-fn render_tab_foot(side: FootSide, color: Rgba) -> AnyElement {
-    let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
-        let r = ui::corner::POPUP;
-        let o = px(FOOT_OVERLAP);
-        let k = r * FOOT_BEZIER;
-        let mut path = PathBuilder::fill();
-        match side {
-            FootSide::Left => {
-                let (x, y) = (bounds.origin.x, bounds.origin.y);
-                path.move_to(point(x + r, y));
-                path.line_to(point(x + r + o, y));
-                path.line_to(point(x + r + o, y + r));
-                path.line_to(point(x, y + r));
-                path.cubic_bezier_to(point(x + r, y), point(x + k, y + r), point(x + r, y + k));
-            }
-            FootSide::Right => {
-                let x = bounds.origin.x + o;
-                let y = bounds.origin.y;
-                path.move_to(point(x - o, y));
-                path.line_to(point(x, y));
-                path.cubic_bezier_to(
-                    point(x + r, y + r),
-                    point(x, y + k),
-                    point(x + r - k, y + r),
-                );
-                path.line_to(point(x - o, y + r));
-                path.line_to(point(x - o, y));
-            }
-        }
-        if let Ok(built) = path.build() {
-            window.paint_path(built, color);
-        }
-    };
-    let radius = ui::corner::POPUP;
-    let foot = canvas(|_, _, _| {}, paint)
-        .absolute()
-        .bottom_0()
-        .w(radius + px(FOOT_OVERLAP))
-        .h(radius);
-    match side {
-        FootSide::Left => foot.left(-radius).into_any_element(),
-        FootSide::Right => foot.right(-radius).into_any_element(),
-    }
-}
-
-enum RestKind {
-    Subthread {
-        thread: ThreadId,
-        sub_idx: usize,
-        title: String,
-        mark: Option<State>,
-    },
-    Item {
-        owner: ThreadId,
-        owner_sub_idx: Option<usize>,
-        owner_title: String,
-        item_idx: usize,
-        tab: Tab,
-        title: String,
-    },
-}
-
-struct RestEntry {
-    row_tab: RowTab,
-    kind: RestKind,
-}
-
-fn entry_matches_drag(entry: &RestEntry, drag: &DraggedTab) -> bool {
-    match (&drag.kind, &entry.kind) {
-        (DragKind::Subthread { subthread, .. }, RestKind::Subthread { thread, .. }) => {
-            thread == subthread
-        }
-        (DragKind::Subthread { subthread, .. }, RestKind::Item { owner, .. }) => owner == subthread,
-        (
-            DragKind::Tab { owner, tab, .. },
-            RestKind::Item {
-                owner: o, tab: t, ..
-            },
-        ) if drag.from == DragFrom::TopTab => o == owner && is_same_key(&t.key, &tab.key),
-        _ => false,
-    }
-}
-
-struct ItemTab<'a> {
-    elem_idx: usize,
-    root: ThreadId,
-    owner: ThreadId,
-    owner_sub_idx: Option<usize>,
-    owner_title: String,
-    show_owner_in_tip: bool,
-    item_idx: usize,
-    tab: &'a Tab,
-    title: String,
-    active: bool,
-    dimmed: bool,
-}
-
-struct SubthreadTab {
-    elem_idx: usize,
-    root: ThreadId,
-    sub_idx: usize,
-    thread: ThreadId,
-    title: String,
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MoreLabel {
+    count: usize,
+    words: String,
     mark: Option<State>,
-    active: bool,
-    dimmed: bool,
-    group_gap: bool,
+}
+
+impl MoreLabel {
+    fn of(count: usize) -> Self {
+        Self {
+            count,
+            words: format!("{count} more"),
+            mark: None,
+        }
+    }
+
+    fn shown(&self, is_compact: bool) -> String {
+        match is_compact {
+            true => self.count.to_string(),
+            false => self.words.clone(),
+        }
+    }
+
+    fn width(&self, is_compact: bool) -> f32 {
+        let mark = self.mark.map_or(0., |_| MARK_WIDTH);
+        MORE_AROUND + mark + self.shown(is_compact).chars().count() as f32 * CHAR_WIDTH
+    }
 }
 
 fn render_tab_slot(cx: &App) -> AnyElement {
@@ -349,9 +227,8 @@ fn render_tab_slot(cx: &App) -> AnyElement {
         .id("tab-drop-slot")
         .flex_none()
         .w(px(SLOT_WIDTH))
-        .h(px(INACTIVE_TAB_HEIGHT))
-        .mb(px(INACTIVE_TAB_BOTTOM))
-        .rounded(ui::corner::CARD)
+        .h(px(ui::TAB))
+        .rounded(ui::corner::CONTROL)
         .bg(look.raise_2)
         .into_any_element()
 }
@@ -364,52 +241,33 @@ fn tab_shell(
 ) -> Stateful<Div> {
     let TabShell {
         active,
-        left_foot,
-        right_foot,
         max_width,
         group,
         leading,
         title,
-        tooltip,
+        title_min,
+        around_title,
         italic,
         trailing,
     } = spec;
     let look = look(cx);
-    let tip = tooltip.unwrap_or_else(|| title.clone());
-    ui::tab(div().id(id.into()), active, &look)
+    let title_min = (title.chars().count() as f32 * CHAR_WIDTH).min(title_min);
+    ui::pane_tab(div().id(id.into()), title.clone(), active, &look)
         .when_some(group, |tab, group| tab.group(group))
         .relative()
         .flex()
         .flex_shrink(1.)
-        .min_w_0()
+        .min_w(px(TAB_PADDING + around_title + title_min))
         .max_w(px(max_width))
         .pl(px(TAB_LEFT))
         .pr(px(TAB_RIGHT))
         .gap(px(7.))
         .items_center()
-        .when(active, |tab| {
-            tab.h(px(ACTIVE_TAB_HEIGHT))
-                .pb(px(ACTIVE_TAB_BOTTOM))
-                .rounded_t(ui::corner::POPUP)
-                .bg(look.ink)
-                .when(left_foot, |tab| {
-                    tab.child(render_tab_foot(FootSide::Left, look.ink))
-                })
-                .when(right_foot, |tab| {
-                    tab.child(render_tab_foot(FootSide::Right, look.ink))
-                })
-        })
-        .when(!active, |tab| {
-            tab.h(px(INACTIVE_TAB_HEIGHT))
-                .mb(px(INACTIVE_TAB_BOTTOM))
-                .rounded(ui::corner::CARD)
-        })
-        .text_size(ui::text::LABEL)
-        .tooltip(ui::tip(tip, holes))
+        .tooltip(ui::tip(title.clone(), holes))
         .children(leading.map(|leading| div().flex().flex_none().items_center().child(leading)))
         .child(
             div()
-                .min_w_0()
+                .min_w(px(title_min))
                 .truncate()
                 .when(italic, |el| el.italic())
                 .child(title),
@@ -417,30 +275,47 @@ fn tab_shell(
         .children(trailing.map(|trailing| div().flex_none().mr(px(-3.)).child(trailing)))
 }
 
-impl Shell {
-    pub(super) fn has_joined_tab_at_pane_edge(&self, window: &Window, cx: &App) -> bool {
-        if self.is_sidebar_hidden(window) {
-            return false;
-        }
-        let hub = self.hub.read(cx);
-        let refused = matches!(
-            hub.status,
-            Status::Refused(_) | Status::Suspended | Status::TooOld
-        );
-        if refused || self.shows_trouble {
-            return false;
-        }
-        if matches!(self.at, At::Thread(_)) && self.is_narrow_workspace(window) {
-            return !self.is_side_alone(window);
-        }
-        if let Some((root, _)) = self.row_tabs(cx) {
-            return self
-                .current_row_tab()
-                .is_some_and(|cur| is_same_row_tab(&cur, &RowTab::Thread(root)));
-        }
-        matches!(self.at, At::Artifact(_))
-    }
+fn hidden_until_hover(button: Stateful<Div>, is_shown: bool, group: SharedString) -> Stateful<Div> {
+    button.when(!is_shown, |button| {
+        button
+            .opacity(0.)
+            .group_hover(group, |style| style.opacity(1.))
+    })
+}
 
+fn centered(control: AnyElement) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .h_full()
+        .items_center()
+        .child(control)
+}
+
+fn clipped_tabs(tabs: Vec<AnyElement>) -> Div {
+    div()
+        .flex()
+        .min_w_0()
+        .h_full()
+        .items_center()
+        .gap(px(TAB_GAP))
+        .overflow_hidden()
+        .children(tabs)
+}
+
+fn record_bounds(into: Rc<Cell<Option<Bounds<Pixels>>>>) -> impl IntoElement {
+    canvas(move |bounds, _, _| into.set(Some(bounds)), |_, (), _, _| {})
+        .absolute()
+        .inset_0()
+}
+
+struct Segments {
+    main: f32,
+    split: Option<f32>,
+    overview: bool,
+}
+
+impl Shell {
     fn render_view_toggle(&self, cx: &mut Context<Self>) -> AnyElement {
         let (words, icon) = match self.hub.read(cx).prefs.shows_transcript {
             true => ("Show summary", "view-summary"),
@@ -459,12 +334,45 @@ impl Shell {
             .into_any_element()
     }
 
-    pub(super) fn render_top_row(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let look = look(cx);
+    fn render_expand_button(
+        &self,
+        id: &'static str,
+        expands: Option<&str>,
+        cx: &mut Context<Self>,
+        run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> AnyElement {
+        let (icon, words) = match expands {
+            None => ("minimize-2", "Collapse".to_owned()),
+            Some(name) => ("maximize-2", format!("Expand {name}")),
+        };
+        ui::icon_button(id, icon, words, &self.holes, cx)
+            .occlude()
+            .relative()
+            .child(self.spots.record(id.into()))
+            .on_click(cx.listener(move |shell, _, window, cx| run(shell, window, cx)))
+            .into_any_element()
+    }
+
+    fn render_expand_main(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.is_narrow_workspace(window) || !self.side.tabs.has_split() {
+            return None;
+        }
+        Some(if self.is_split_expanded() {
+            self.render_expand_button("expand-split", None, cx, Self::restore_split)
+        } else {
+            let is_split = self.is_right_pane_visible(window);
+            let expands = is_split.then_some("conversation");
+            self.render_expand_button("expand-main", expands, cx, move |shell, window, cx| {
+                shell.show_split(!is_split, window, cx);
+            })
+        })
+    }
+
+    fn top_row_layout(&self, window: &Window, cx: &App) -> Layout {
         let widths = self.widths(window);
         let hidden = self.is_sidebar_hidden(window);
         let window_width = f32::from(window.viewport_size().width);
-        let layout = Layout::compute(LayoutInput {
+        Layout::compute(LayoutInput {
             is_macos: cfg!(target_os = "macos"),
             is_fullscreen: window.is_fullscreen(),
             has_window_buttons: titlebar::is_ours(window),
@@ -473,161 +381,93 @@ impl Shell {
             sidebar_width: widths.sidebar(),
             sidebar_hidden: hidden,
             is_narrow: widths.is_narrow(),
-        });
-        let hub = self.hub.read(cx);
+        })
+    }
+
+    pub(super) fn fits_in_top_row(&self, place: &ThreadPlace, window: &Window, cx: &App) -> bool {
+        if self.is_narrow_workspace(window) || self.is_side_alone(window) {
+            return false;
+        }
+        let layout = self.top_row_layout(window, cx);
+        let widths = self.widths(window);
+        let split = self.is_right_pane_visible(window);
+        let beside = widths.docked_overview() + if split { widths.right_pane() } else { 0. };
+        let main = f32::from(window.viewport_size().width) - layout.left_used() - beside;
+        let right_pad = if beside > 0. {
+            PANE_RIGHT
+        } else {
+            layout.right_pad
+        };
+        let hidden = self.is_sidebar_hidden(window);
+        let waits = if hidden { 1. } else { 0. };
+        let trouble = self.connection_status(cx).filter(|_| hidden);
+        let trouble = trouble.map_or(0., |it| it.estimated_width(layout.compact_trouble));
+        let expands = self.side.tabs.has_split();
+        let buttons = waits + 3. + f32::from(u8::from(expands && !split));
+        let threads = self.thread_row(cx).map_or(1, |(_, threads)| threads.len());
+        let taken = PANE_LEFT
+            + right_pad
+            + trouble
+            + buttons * (ICON_BUTTON + TAB_GAP)
+            + least_room_for_thread_tabs(threads)
+            + place.least
+            + 2. * PLACE_PADDING
+            + TAB_GAP;
+        taken <= main
+    }
+
+    pub(super) fn render_top_row(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let layout = self.top_row_layout(window, cx);
+        let widths = self.widths(window);
+        let window_width = f32::from(window.viewport_size().width);
         let refused = matches!(
-            hub.status,
+            self.hub.read(cx).status,
             Status::Refused(_) | Status::Suspended | Status::TooOld
         );
         let show_content = !refused && !self.shows_trouble;
-        let thread = match self.at {
-            At::Thread(thread) if show_content => Some(thread),
-            _ => None,
+        let split =
+            (show_content && self.is_right_pane_visible(window)).then(|| widths.right_pane());
+        let overview = show_content && self.is_overview_docked(window);
+        let beside = split.unwrap_or(0.) + if overview { DOCKED_WIDTH } else { 0. };
+        let segments = Segments {
+            main: window_width - layout.left_used() - beside,
+            split,
+            overview,
         };
-        let index = &hub.index;
-        let unread = || {
-            let unread = sidebar::unread(index);
-            let others = unread.iter().filter(|it| Some(**it) != thread).count();
-            (others > 0).then(|| (State::Unread, format!("{others} unread")))
-        };
-        let waits_info = sidebar::need_you(index, thread)
-            .map(|words| (State::NeedsYou, words))
-            .or_else(unread)
-            .filter(|_| hidden);
-        let waits_width = waits_info
-            .as_ref()
-            .map_or(0., |(_, words)| 28. + words.len() as f32 * 7. + TAB_GAP);
-        let centered = |control: AnyElement| div().flex().h_full().items_center().child(control);
-        let waits = waits_info.map(|(state, words)| {
-            ui::button("waiting", words, Weight::Quiet, cx)
-                .occlude()
-                .flex_row_reverse()
-                .text_color(look.quiet)
-                .child(ui::mark(state, false, &look, cx))
-                .on_click(cx.listener(|shell, _, window, cx| shell.next_waiting(window, cx)))
-        });
-        let trouble_status = hidden.then(|| self.connection_status(cx)).flatten();
-        let trouble_width = trouble_status.as_ref().map_or(0., |status| {
-            let text_w = if layout.compact_trouble {
-                status.unsent.as_ref().map_or(0., |u| u.len() as f32 * 7.)
-            } else {
-                status.words.len() as f32 * 7.5
-                    + status
-                        .unsent
-                        .as_ref()
-                        .or(status.since.as_ref())
-                        .map_or(0., |r| 10. + r.len() as f32 * 7.)
-            };
-            34. + text_w + TAB_GAP
-        });
-        let trouble = hidden
-            .then(|| self.render_top_trouble(layout.compact_trouble, cx))
-            .flatten()
-            .map(|el| centered(el).flex_none());
-        let narrow_ws = self.is_narrow_workspace(window);
-        let artifact_top_actions = match self.at {
-            At::Artifact(id) if show_content => self
-                .render_standalone_artifact_top_actions(id, cx)
-                .map(|el| centered(el).min_w_0()),
-            _ => None,
-        };
-        let side_toggle = self
-            .render_side_toggle(window, cx)
-            .map(|el| centered(el).flex_none());
-        let side_toggle_width = if side_toggle.is_some() {
-            if self.is_on_main_tab() {
-                ICON_BUTTON * 2. + TAB_GAP * 2.
-            } else {
-                ICON_BUTTON + TAB_GAP
-            }
+        let main = self.render_main_segment(&segments, layout, show_content, window, cx);
+        let split_right = if overview {
+            PANE_RIGHT
         } else {
-            0.
+            layout.right_pad
         };
-        let view_toggle = (show_content && self.is_conversation_in_sight(window, cx))
-            .then(|| centered(self.render_view_toggle(cx)).flex_none());
-        let view_toggle_width = view_toggle.as_ref().map_or(0., |_| ICON_BUTTON + TAB_GAP);
-        let right_reserved =
-            layout.right_pad + waits_width + trouble_width + view_toggle_width + side_toggle_width;
-        let available = (window_width - layout.left_used() - right_reserved).max(0.);
-        let place = thread
-            .filter(|&id| self.place_in_titlebar(id, window, cx))
-            .and_then(|id| self.render_place(id, window, cx))
-            .map(|(line, width)| (line, place_width(width, available)));
-        let tabs_available = available - place.as_ref().map_or(0., |(_, width)| width + TAB_GAP);
-        let row_tabs = show_content.then(|| self.row_tabs(cx)).flatten();
-        let has_extra_tabs = row_tabs
-            .as_ref()
-            .is_some_and(|(_, entries)| entries.len() > 1)
-            || (narrow_ws && thread.is_some());
-        let tabs: Vec<AnyElement> = if let Some(current_thread) = thread.filter(|_| narrow_ws) {
-            self.render_narrow_top_tabs(current_thread, tabs_available, hidden, cx)
-        } else if let Some((root, entries)) = row_tabs {
-            self.render_thread_tabs(root, &entries, tabs_available, hidden, window, cx)
-        } else if let At::Artifact(artifact_id) = self.at
-            && show_content
-        {
-            let summary = self.hub.read(cx).index.artifacts.get(&artifact_id);
-            let icon = summary
-                .and_then(|s| s.icon.as_deref())
-                .map(ui::known_icon)
-                .unwrap_or("layout-grid");
-            let name = summary
-                .map(|s| s.name.clone())
-                .unwrap_or_else(|| "Artifact".to_owned());
-            let leading = ui::icon(icon)
-                .size(px(14.))
-                .text_color(look.quiet)
-                .into_any_element();
-            let drag = self
-                .can_pin_artifact(artifact_id, cx)
-                .then(|| self.make_artifact_drag(artifact_id, window, cx))
-                .flatten();
-            vec![
-                tab_shell(
-                    "open-tab",
-                    TabShell {
-                        active: true,
-                        left_foot: hidden,
-                        right_foot: true,
-                        max_width: THREAD_TAB_MAX,
-                        group: None,
-                        leading: Some(leading),
-                        title: name,
-                        tooltip: None,
-                        italic: false,
-                        trailing: None,
-                    },
-                    &self.holes,
-                    cx,
-                )
-                .occlude()
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
-                        shell.show_artifact_menu(
-                            artifact_id,
-                            crate::panel::artifact_menu::ArtifactMenuPlace::Standalone,
-                            event.position,
-                            window,
-                            cx,
-                        );
-                    }),
-                )
-                .when_some(drag, |el, drag| {
-                    el.occlude().on_drag(drag, self.tab_drag_constructor(cx))
-                })
-                .into_any_element(),
-            ]
-        } else {
-            vec![]
-        };
-        let back_to_threads = self.at.page().filter(|_| hidden).map(|_| {
-            ui::button("threads-again", "Back to threads", Weight::Quiet, cx)
-                .occlude()
-                .text_color(look.quiet)
-                .on_click(cx.listener(|shell, _, window, cx| shell.leave_settings(window, cx)))
-        });
+        let split = segments
+            .split
+            .map(|width| self.render_split_segment(width, split_right, window, cx));
+        let overview = segments
+            .overview
+            .then(|| self.render_overview_segment(layout.right_pad, cx));
+        div()
+            .id("top-row")
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .w_full()
+            .h(px(titlebar::HEADER))
+            .child(self.render_sidebar_segment(layout, refused, window, cx))
+            .child(main)
+            .children(split)
+            .children(overview)
+            .into_any_element()
+    }
+
+    fn render_sidebar_segment(
+        &self,
+        layout: Layout,
+        refused: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let jump = format!("Jump to anything, {}", keys::that(&Jump));
         let make_search = |cx: &mut Context<Self>| {
             ui::icon_button("jump", "search", jump.clone(), &self.holes, cx)
@@ -637,7 +477,7 @@ impl Shell {
         let pages = (layout.show_pages && self.setup.is_none() && !refused)
             .then(|| self.render_pages_button(cx))
             .flatten();
-        let left = div()
+        div()
             .flex()
             .flex_none()
             .items_center()
@@ -655,32 +495,170 @@ impl Shell {
                         row.child(div().pr(px(SEARCH_GAP)).child(pages))
                     })
                     .child(make_search(cx))
-            });
-        let min_drag = if has_extra_tabs { px(24.) } else { px(8.) };
-        let row_bounds = self.tab_drag_row.clone();
-        let right = div()
+            })
+    }
+
+    fn render_main_segment(
+        &mut self,
+        segments: &Segments,
+        layout: Layout,
+        show_content: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let look = look(cx);
+        let hidden = self.is_sidebar_hidden(window);
+        let thread = match self.at {
+            At::Thread(thread) if show_content => Some(thread),
+            _ => None,
+        };
+        let has_panels = thread.is_some() && self.side.thread == thread;
+        let is_one_row = self.is_split_expanded() || self.is_narrow_workspace(window);
+        let card_action = (has_panels && is_one_row)
+            .then(|| self.render_card_action(window, cx))
+            .flatten();
+        let index = &self.hub.read(cx).index;
+        let unread = || {
+            let unread = sidebar::unread(index);
+            let others = unread.iter().filter(|it| Some(**it) != thread).count();
+            (others > 0).then(|| (State::Unread, format!("{others} unread")))
+        };
+        let waits_info = sidebar::need_you(index, thread)
+            .map(|words| (State::NeedsYou, words))
+            .or_else(unread)
+            .filter(|_| hidden);
+        let trouble_width = hidden
+            .then(|| self.connection_status(cx))
+            .flatten()
+            .map_or(0., |status| status.estimated_width(layout.compact_trouble));
+        let trouble = hidden
+            .then(|| self.render_top_trouble(layout.compact_trouble, cx))
+            .flatten();
+        let artifact_actions = match self.at {
+            At::Artifact(id) if show_content => self.render_standalone_artifact_top_actions(id, cx),
+            _ => None,
+        };
+        let is_split = segments.split.is_some();
+        let mut buttons: Vec<AnyElement> = vec![];
+        let mut buttons_width = 0.;
+        if show_content && self.is_conversation_in_sight(window, cx) {
+            buttons.push(self.render_view_toggle(cx));
+        }
+        if has_panels {
+            buttons.push(self.render_overview_button(window, cx));
+        }
+        let expand = has_panels
+            .then(|| self.render_expand_main(window, cx))
+            .flatten();
+        let icon_buttons = buttons.len() + usize::from(expand.is_some());
+        buttons_width += icon_buttons as f32 * (ICON_BUTTON + TAB_GAP);
+        if let Some((action, width)) = card_action {
+            buttons.insert(0, action);
+            buttons_width += width + TAB_GAP;
+        }
+        let right_pad = match is_split || segments.overview {
+            true => PANE_RIGHT,
+            false => layout.right_pad,
+        };
+        let has_one_row_of_tabs = is_one_row && self.side.tabs.has_split();
+        let adds = has_panels && !is_split;
+        let add_width = if adds { ICON_BUTTON + TAB_GAP } else { 0. };
+        let without_add = PANE_LEFT + right_pad + trouble_width + buttons_width;
+        let adds_from_more = adds
+            && has_one_row_of_tabs
+            && segments.main - without_add - add_width < MIN_ROOM_FOR_TABS;
+        let reserved = without_add + if adds_from_more { 0. } else { add_width };
+        let threads = self.thread_row(cx).map_or(1, |(_, threads)| threads.len());
+        let has_several_tabs = threads > 1 || has_one_row_of_tabs;
+        let place = thread
+            .and_then(|id| self.render_place(id, window, cx))
+            .filter(|place| self.fits_in_top_row(place, window, cx));
+        let place_least = place
+            .as_ref()
+            .map_or(0., |place| place.least + 2. * PLACE_PADDING);
+        let waits = waits_info.map(|(state, words)| {
+            let wide = 28. + words.len() as f32 * 7. + TAB_GAP;
+            let room = segments.main - reserved - place_least - wide;
+            let is_compact = match has_several_tabs {
+                true => room < ROOM_FOR_WAITING_WORDS,
+                false => is_split && room < ROOM_BESIDE_ONE_TAB,
+            };
+            let (label, width) = match is_compact {
+                true => (String::new(), ICON_BUTTON + TAB_GAP),
+                false => (words.clone(), wide),
+            };
+            let button = ui::button_named("waiting", words.clone(), label, Weight::Quiet, cx)
+                .occlude()
+                .when(is_compact, |button| {
+                    button
+                        .w(px(ICON_BUTTON))
+                        .px_0()
+                        .gap_0()
+                        .justify_center()
+                        .tooltip(ui::tip(words, &self.holes))
+                })
+                .flex_row_reverse()
+                .text_color(look.quiet)
+                .child(ui::mark(state, false, &look, cx))
+                .on_click(cx.listener(|shell, _, window, cx| shell.next_waiting(window, cx)));
+            (button, width)
+        });
+        let waits_width = waits.as_ref().map_or(0., |(_, width)| *width);
+        let available = (segments.main - reserved - waits_width).max(0.);
+        let place = place.map(|place| {
+            let width = place_width(place.width, available).max(place_least);
+            (place.line, width)
+        });
+        let tabs_available = available - place.as_ref().map_or(0., |(_, width)| width + TAB_GAP);
+        let add = (adds && !adds_from_more).then(|| self.render_add_tab(cx));
+        let row = match self.at {
+            At::Thread(current) if show_content && is_one_row => {
+                self.render_one_row_tabs(current, tabs_available, adds_from_more, window, cx)
+            }
+            At::Thread(_) if show_content => self
+                .thread_row(cx)
+                .map(|(root, threads)| {
+                    self.render_thread_tabs((root, &threads), tabs_available, window, cx)
+                })
+                .unwrap_or_default(),
+            At::Artifact(artifact) if show_content => {
+                let tabs = vec![self.render_open_artifact_tab(artifact, window, cx)];
+                TabRow { tabs, more: None }
+            }
+            _ => TabRow::default(),
+        };
+        let back_to_threads = self.at.page().filter(|_| hidden).map(|_| {
+            ui::button("threads-again", "Back to threads", Weight::Quiet, cx)
+                .occlude()
+                .text_color(look.quiet)
+                .on_click(cx.listener(|shell, _, window, cx| shell.leave_settings(window, cx)))
+        });
+        let is_lone = row.more.is_none() && row.tabs.len() <= 1;
+        let min_drag = if is_lone { 8. } else { 0. };
+        let row_bounds = match self.is_split_expanded() {
+            true => self.split_drag_row.clone(),
+            false => self.tab_drag_row.clone(),
+        };
+        div()
             .relative()
             .flex_1()
             .min_w_0()
             .h_full()
             .flex()
-            .items_end()
+            .items_center()
             .gap(px(TAB_GAP))
-            .pr(px(layout.right_pad))
-            .child(
-                canvas(
-                    move |bounds, _, _| row_bounds.set(Some(bounds)),
-                    |_, (), _, _| {},
-                )
-                .absolute()
-                .inset_0(),
-            )
+            .pl(px(PANE_LEFT))
+            .pr(px(right_pad))
+            .child(record_bounds(row_bounds))
             .children(back_to_threads.map(|button| centered(button.into_any_element())))
-            .children(tabs)
-            .child(div().flex_1().min_w(min_drag))
-            .children(waits.map(|button| centered(button.into_any_element())))
-            .children(trouble)
-            .children(artifact_top_actions)
+            .when(!row.tabs.is_empty(), |line| {
+                line.child(clipped_tabs(row.tabs))
+            })
+            .children(row.more.map(centered))
+            .child(div().flex_1().min_w(px(min_drag)))
+            .children(waits.map(|(button, _)| centered(button.into_any_element())))
+            .children(trouble.map(centered))
+            .children(artifact_actions.map(|actions| centered(actions).min_w_0()))
             .when_some(place, |row, (place, width)| {
                 row.child(
                     centered(place.into_any_element())
@@ -689,1052 +667,125 @@ impl Shell {
                         .px(px(PLACE_PADDING)),
                 )
             })
-            .children(view_toggle)
-            .children(side_toggle);
+            .children(buttons.into_iter().map(centered))
+            .children(add.map(centered))
+            .children(expand.map(centered))
+    }
+
+    fn render_split_segment(
+        &mut self,
+        width: f32,
+        right_pad: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let card_action = self.render_card_action(window, cx);
+        let why_old = self.split_why_old(cx);
+        let action_width = card_action.as_ref().map_or(0., |(_, width)| *width);
+        let old_width = if why_old.is_some() { WHY_OLD_WIDTH } else { 0. };
+        let controls = 2. * (ICON_BUTTON + TAB_GAP) + action_width + old_width;
+        let available = (width - PANE_RIGHT - right_pad - controls).max(0.);
+        let hidden = self.side.tabs.split.len().saturating_sub(1);
+        let needed = MIN_SPLIT_TAB + TAB_GAP + MoreLabel::of(hidden).width(true);
+        let adds_from_more = hidden > 0 && available < needed;
+        let strip = SplitStrip {
+            available: available
+                + if adds_from_more {
+                    ICON_BUTTON + TAB_GAP
+                } else {
+                    0.
+                },
+            adds_from_more,
+            ..SplitStrip::default()
+        };
+        let row = self.render_split_tabs(strip, window, cx);
+        let shown = self.side.tabs.split_active();
+        let name = shown.map_or_else(|| "tab".to_owned(), |tab| self.tab_title(tab, cx));
+        let expand =
+            self.render_expand_button("expand-split", Some(&name), cx, |shell, window, cx| {
+                shell.expand_split(window, cx);
+            });
         div()
-            .id("top-row")
             .relative()
-            .when(!self.at.has_tab_strip(), |bar| {
-                bar.child(
-                    div()
-                        .absolute()
-                        .top(px(GAP))
-                        .bottom_0()
-                        .left(px(if hidden { GAP } else { widths.sidebar() }))
-                        .right(px(GAP))
-                        .rounded_t(ui::corner::FRAME)
-                        .bg(look.ink),
-                )
-            })
             .flex()
             .flex_none()
             .items_center()
-            .w_full()
-            .h(px(titlebar::HEADER))
-            .child(left)
-            .child(right)
-            .into_any_element()
+            .w(px(width))
+            .h_full()
+            .gap(px(TAB_GAP))
+            .pl(px(PANE_RIGHT))
+            .pr(px(right_pad))
+            .child(record_bounds(self.split_drag_row.clone()))
+            .child(clipped_tabs(row.tabs))
+            .children(row.more)
+            .child(div().flex_1())
+            .children(why_old.map(|why| ui::why_old(why, &self.holes, cx)))
+            .children(card_action.map(|(action, _)| action))
+            .children((!adds_from_more).then(|| self.render_add_tab(cx)))
+            .child(expand)
     }
 
-    fn render_root_tab_leading(
-        &self,
-        root: ThreadId,
-        thread: ThreadId,
-        active: bool,
-        state: State,
-        group: SharedString,
-        cx: &App,
-    ) -> (Option<AnyElement>, f32) {
-        let look = look(cx);
-        let connected = !self.is_disconnected(cx);
-        let hub = self.hub.read(cx);
-        let space_icon = spaces::of_thread(&hub.index, root)
-            .and_then(|(id, _)| space_icon::of(&hub.index.spaces, id));
-        let leading_state = tab_leading_state(space_icon.is_some(), active, state);
-        let width = tab_leading_width(leading_state);
-        let element = match (space_icon, leading_state) {
-            (Some(icon), TabLeadingState::OnIcon(badge_state)) => {
-                let tile = icon_tiles::space_tile(&icon, SPACE_ICON, hub, cx);
-                let ground = if active { look.ink } else { look.rail };
-                let hover = (!active).then(|| (group, button_ground(&look)));
-                Some(
-                    ui::tile_with_corner_mark(
-                        tile,
-                        SPACE_ICON,
-                        ui::CornerBadge {
-                            state: badge_state.unwrap_or(State::Quiet),
-                            is_live: connected,
-                            id: SharedString::from(format!("tab-mark-{thread}")),
-                            news: Some(&self.news),
-                            ground,
-                            hover,
-                        },
-                        &look,
-                        cx,
-                    )
-                    .mr(px(1.))
-                    .into_any_element(),
-                )
-            }
-            (None, TabLeadingState::Inline(Some(state))) => {
-                Some(ui::mark(state, connected, &look, cx).into_any_element())
-            }
-            _ => None,
-        };
-        (element, width)
-    }
-
-    fn render_narrow_top_tabs(
-        &self,
-        current: ThreadId,
-        available: f32,
-        sidebar_hidden: bool,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let look = look(cx);
-        let (root, current_title, current_state, narrow, other_threads_info) = {
-            let hub = self.hub.read(cx);
-            let index = &hub.index;
-            let root = root_of(index, current);
-            let current_listed = index.threads.get(&current);
-            let current_title = current_listed
-                .map(|listed| listed.summary.title.clone())
-                .unwrap_or_default();
-            let current_state = current_listed
-                .map(|listed| self.showing.state(current, listed))
-                .unwrap_or(State::Quiet);
-            let empty = meh_client::tabs::Tabs::default();
-            let root_tabs = self.tabs_of_thread(root, hub).unwrap_or(&empty);
-            let narrow = narrow_row_entries(root, current, root_tabs, &self.side.tabs, |id| {
-                index.threads.contains_key(&id) && root_of(index, id) == root
-            });
-            let other_threads_info: Vec<(ThreadId, String, Option<State>)> = narrow
-                .other_threads
-                .iter()
-                .filter_map(|&id| {
-                    let listed = index.threads.get(&id)?;
-                    let state = self.showing.state(id, listed);
-                    let mark = (state != State::Quiet).then_some(state);
-                    Some((id, listed.summary.title.clone(), mark))
-                })
-                .collect();
-            (
-                root,
-                current_title,
-                current_state,
-                narrow,
-                other_threads_info,
+    fn render_overview_segment(&self, right_pad: f32, cx: &App) -> Div {
+        let why_old = self.side_why_old();
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(TAB_GAP))
+            .w(px(DOCKED_WIDTH))
+            .h_full()
+            .pl(px(crate::panel::AROUND))
+            .pr(px(right_pad))
+            .child(
+                div()
+                    .text_size(ui::text::LABEL)
+                    .font_weight(FontWeight::MEDIUM)
+                    .child("Overview"),
             )
-        };
-        let chat_active = !self.is_on_main_tab() && !self.side.narrow_pane_open;
-        let overview_active = !self.is_on_main_tab() && self.is_narrow_overview();
-        let tab_group = SharedString::from("open-tab");
-        let (leading, leading_width) = self.render_root_tab_leading(
-            root,
-            current,
-            chat_active,
-            current_state,
-            tab_group.clone(),
-            cx,
-        );
-        let more = chat_active.then(|| {
-            ui::more("open-thread", &self.spots, &self.holes, cx)
-                .size(px(TAB_MORE))
-                .occlude()
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    let at = shell.spots.menu_from_the_left("open-thread");
-                    shell.show_thread_menu(current, at, window, cx);
-                }))
-                .into_any_element()
-        });
-        let mut thread_tab = tab_shell(
-            "open-tab",
-            TabShell {
-                active: chat_active,
-                left_foot: chat_active && sidebar_hidden,
-                right_foot: chat_active,
-                max_width: 170.,
-                group: Some(tab_group),
-                leading,
-                title: current_title.clone(),
-                tooltip: None,
-                italic: false,
-                trailing: more,
-            },
-            &self.holes,
-            cx,
-        )
-        .occlude()
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
-                cx.stop_propagation();
-                shell.show_thread_menu(current, event.position, window, cx);
-            }),
-        );
-        if !chat_active {
-            thread_tab = thread_tab
-                .role(Role::Button)
-                .named(current_title.clone())
-                .on_click(cx.listener(|shell, _, window, cx| {
-                    shell.show_narrow_chat(window, cx);
-                }));
-        }
-
-        let overview_has_news = !overview_active && self.has_unopened_news(cx);
-        let overview_tab = ui::tab(
-            div()
-                .id("narrow-overview-tab")
-                .role(Role::Button)
-                .named("Overview"),
-            overview_active,
-            &look,
-        )
-        .relative()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .w(px(34.))
-        .when(overview_active, |tab| {
-            tab.h(px(ACTIVE_TAB_HEIGHT))
-                .pb(px(ACTIVE_TAB_BOTTOM))
-                .rounded_t(ui::corner::POPUP)
-                .bg(look.ink)
-                .child(render_tab_foot(FootSide::Left, look.ink))
-                .child(render_tab_foot(FootSide::Right, look.ink))
-        })
-        .when(!overview_active, |tab| {
-            tab.h(px(INACTIVE_TAB_HEIGHT))
-                .mb(px(INACTIVE_TAB_BOTTOM))
-                .rounded(ui::corner::CARD)
-        })
-        .tooltip(ui::tip("Overview", &self.holes))
-        .child(
-            ui::icon("layout-grid")
-                .size(px(14.))
-                .text_color(if overview_active {
-                    look.text
-                } else {
-                    look.quiet
-                }),
-        )
-        .when(overview_has_news, |tab| {
-            tab.child(
-                ui::dot(look.news)
-                    .size(px(6.))
-                    .absolute()
-                    .top(px(5.))
-                    .right(px(5.)),
-            )
-        })
-        .on_click(cx.listener(|shell, _, window, cx| {
-            shell.select_overview(window, cx);
-        }))
-        .into_any_element();
-
-        let items: Vec<(bool, Tab, String)> = narrow
-            .tabs
-            .iter()
-            .skip(2)
-            .filter_map(|entry| match entry {
-                NarrowTab::SplitItem(key) => {
-                    let tab = self
-                        .side
-                        .tabs
-                        .split
-                        .iter()
-                        .find(|t| is_same_key(&t.key, key))?
-                        .clone();
-                    let title = self.tab_title(&tab, cx);
-                    Some((true, tab, title))
-                }
-                NarrowTab::MainItem(key) => {
-                    let tab = self
-                        .side
-                        .tabs
-                        .main
-                        .iter()
-                        .find(|t| is_same_key(&t.key, key))?
-                        .clone();
-                    let title = self.tab_title(&tab, cx);
-                    Some((false, tab, title))
-                }
-                NarrowTab::Thread(_) | NarrowTab::Overview => None,
-            })
-            .collect();
-
-        let active_item_idx = items.iter().position(|(is_split, tab, _)| {
-            if *is_split {
-                !self.is_on_main_tab()
-                    && self
-                        .narrow_split_key()
-                        .is_some_and(|k| is_same_key(k, &tab.key))
-            } else {
-                self.side
-                    .tabs
-                    .main_at
-                    .as_ref()
-                    .is_some_and(|k| is_same_key(k, &tab.key))
-            }
-        });
-
-        let item_widths: Vec<f32> = items
-            .iter()
-            .map(|(_, _, title)| estimate_item_tab_width(title).min(130.))
-            .collect();
-        let reserved_for_others = if other_threads_info.is_empty() {
-            0.
-        } else {
-            MORE_BUTTON_WIDTH + TAB_GAP
-        };
-        let fixed_leading =
-            estimate_thread_tab_width(&current_title, leading_width).min(170.) + TAB_GAP + 34.;
-        let placed = layout_tabs(
-            (available - reserved_for_others).max(0.),
-            fixed_leading,
-            &item_widths,
-            active_item_idx,
-            TAB_GAP,
-            if other_threads_info.is_empty() {
-                MORE_BUTTON_WIDTH
-            } else {
-                0.
-            },
-            16.,
-        );
-
-        let mut elements = vec![thread_tab.into_any_element(), overview_tab];
-        for &idx in &placed.visible {
-            let (is_split, tab, title) = &items[idx];
-            let active = active_item_idx == Some(idx);
-            let is_preview = *is_split && self.side.tabs.is_preview(&tab.key);
-            let icon = match self.pull_request_in(&tab.key, cx) {
-                Some((icon, tone)) => ui::pr(icon, tone, &look).size(px(14.)).into_any_element(),
-                None => ui::icon(&tab.icon)
-                    .size(px(14.))
-                    .text_color(if active { look.text } else { look.quiet })
-                    .into_any_element(),
-            };
-            let close_key = tab.key.clone();
-            let close_is_split = *is_split;
-            let close = ui::close_tab_button(("narrow-close-tab", idx), title, &self.holes, cx)
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    cx.stop_propagation();
-                    if close_is_split {
-                        shell.close_split_tab(&close_key, window, cx);
-                    } else {
-                        shell.close_main_tab(&close_key, window, cx);
-                    }
-                }))
-                .into_any_element();
-            let select_key = tab.key.clone();
-            let select_is_split = *is_split;
-            let mid_key = tab.key.clone();
-            let mid_is_split = *is_split;
-            let right_key = tab.key.clone();
-            let right_is_split = *is_split;
-            elements.push(
-                tab_shell(
-                    ("narrow-item-tab", idx),
-                    TabShell {
-                        active,
-                        left_foot: active,
-                        right_foot: active,
-                        max_width: 130.,
-                        group: None,
-                        leading: Some(icon),
-                        title: title.clone(),
-                        tooltip: None,
-                        italic: is_preview,
-                        trailing: Some(close),
-                    },
-                    &self.holes,
-                    cx,
-                )
-                .role(Role::Button)
-                .named(title.clone())
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    if select_is_split {
-                        shell.select_split_tab(&select_key, window, cx);
-                    } else {
-                        shell.select_main_tab(Some(select_key.clone()), window, cx);
-                    }
-                }))
-                .on_mouse_down(
-                    MouseButton::Middle,
-                    cx.listener(move |shell, _, window, cx| {
-                        cx.stop_propagation();
-                        if mid_is_split {
-                            shell.close_split_tab(&mid_key, window, cx);
-                        } else {
-                            shell.close_main_tab(&mid_key, window, cx);
-                        }
-                    }),
-                )
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
-                        match &right_key {
-                            Key::Artifact(artifact_id) => {
-                                let place = if right_is_split {
-                                    crate::panel::artifact_menu::ArtifactMenuPlace::SplitTab {
-                                        thread: current,
-                                        on_tab: true,
-                                    }
-                                } else {
-                                    crate::panel::artifact_menu::ArtifactMenuPlace::MainTab {
-                                        thread: current,
-                                        on_tab: true,
-                                    }
-                                };
-                                shell.show_artifact_menu(
-                                    *artifact_id,
-                                    place,
-                                    event.position,
-                                    window,
-                                    cx,
-                                );
-                            }
-                            other => {
-                                shell.show_item_tab_menu(
-                                    current,
-                                    other.clone(),
-                                    right_is_split,
-                                    event.position,
-                                    window,
-                                    cx,
-                                );
-                            }
-                        }
-                    }),
-                )
-                .into_any_element(),
-            );
-        }
-
-        let hidden_count = other_threads_info.len() + placed.overflow.len();
-        if hidden_count > 0 {
-            let urgent_mark = other_threads_info
-                .iter()
-                .filter_map(|(_, _, mark)| *mark)
-                .find(|m| *m == State::NeedsYou)
-                .or_else(|| {
-                    other_threads_info
-                        .iter()
-                        .filter_map(|(_, _, mark)| *mark)
-                        .find(|m| *m == State::Unread)
-                });
-            let overflow_items: Vec<(bool, Key, String, String)> = placed
-                .overflow
-                .iter()
-                .filter_map(|&idx| {
-                    let (is_split, tab, title) = items.get(idx)?;
-                    Some((*is_split, tab.key.clone(), title.clone(), tab.icon.clone()))
-                })
-                .collect();
-            elements.push(
-                self.more_tabs_button(hidden_count, urgent_mark, cx)
-                    .on_click(cx.listener(move |shell, _, window, cx| {
-                        let at = shell.spots.menu_from_the_left("more-tabs");
-                        let mut lines: Vec<MenuLine> = other_threads_info
-                            .iter()
-                            .map(|(thread, title, mark)| {
-                                let thread = *thread;
-                                MenuLine {
-                                    mark: *mark,
-                                    sits: Sits::First,
-                                    ..MenuLine::new(title.clone(), move |shell, window, cx| {
-                                        shell.select_row_tab(RowTab::Thread(thread), window, cx);
-                                    })
-                                }
-                            })
-                            .collect();
-                        for (is_split, key, title, icon) in &overflow_items {
-                            let key = key.clone();
-                            let is_split = *is_split;
-                            let pr = shell.pull_request_in(&key, cx);
-                            lines.push(MenuLine {
-                                icon: pr.is_none().then(|| ui::known_icon(icon)),
-                                pr,
-                                sits: Sits::First,
-                                ..MenuLine::new(title.clone(), move |shell, window, cx| {
-                                    if is_split {
-                                        shell.select_split_tab(&key, window, cx);
-                                    } else {
-                                        shell.select_main_tab(Some(key.clone()), window, cx);
-                                    }
-                                })
-                            });
-                        }
-                        shell.show_menu_of("more-tabs", at, lines, window, cx);
-                    }))
-                    .into_any_element(),
-            );
-        }
-
-        elements
+            .children(why_old.map(|why| ui::why_old(why, &self.holes, cx)))
     }
 
-    fn render_thread_tabs(
+    fn render_open_artifact_tab(
         &self,
-        root: ThreadId,
-        entries: &[RowTab],
-        available: f32,
-        sidebar_hidden: bool,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let current = self.current_row_tab();
-        let (root_title, root_state, has_subthreads, rest) = {
-            let hub = self.hub.read(cx);
-            let index = &hub.index;
-            let root_listed = index.threads.get(&root);
-            let root_title = root_listed
-                .map(|listed| listed.summary.title.clone())
-                .unwrap_or_default();
-            let root_state = root_listed
-                .map(|listed| self.showing.state(root, listed))
-                .unwrap_or(State::Quiet);
-            let empty = meh_client::tabs::Tabs::default();
-            let root_tabs = self.tabs_of_thread(root, hub).unwrap_or(&empty);
-            let has_subthreads = entries
-                .iter()
-                .skip(1)
-                .any(|e| matches!(e, RowTab::Thread(_)));
-            let rest: Vec<RestEntry> = entries
-                .iter()
-                .skip(1)
-                .filter_map(|row_tab| match row_tab {
-                    RowTab::Thread(sub) => {
-                        let listed = index.threads.get(sub)?;
-                        let sub_idx = root_tabs
-                            .subthreads
-                            .iter()
-                            .position(|it| it.thread == *sub)?;
-                        let state = self.showing.state(*sub, listed);
-                        let mark = (state != State::Quiet).then_some(state);
-                        Some(RestEntry {
-                            row_tab: row_tab.clone(),
-                            kind: RestKind::Subthread {
-                                thread: *sub,
-                                sub_idx,
-                                title: listed.summary.title.clone(),
-                                mark,
-                            },
-                        })
-                    }
-                    RowTab::Item { owner, key } => {
-                        let tabs = self.tabs_of_thread(*owner, hub)?;
-                        let item_idx = tabs.main.iter().position(|t| is_same_key(&t.key, key))?;
-                        let tab = tabs.main[item_idx].clone();
-                        let owner_sub_idx = if *owner != root {
-                            Some(
-                                root_tabs
-                                    .subthreads
-                                    .iter()
-                                    .position(|it| it.thread == *owner)?,
-                            )
-                        } else {
-                            None
-                        };
-                        let owner_title = index
-                            .threads
-                            .get(owner)
-                            .map(|listed| listed.summary.title.clone())
-                            .unwrap_or_default();
-                        let title = if self.side.thread == Some(*owner) {
-                            self.tab_title(&tab, cx)
-                        } else if let Key::Artifact(id) = tab.key {
-                            index
-                                .artifacts
-                                .get(&id)
-                                .map_or_else(|| tab.name.clone(), |summary| summary.name.clone())
-                        } else {
-                            tab.name.clone()
-                        };
-                        Some(RestEntry {
-                            row_tab: row_tab.clone(),
-                            kind: RestKind::Item {
-                                owner: *owner,
-                                owner_sub_idx,
-                                owner_title,
-                                item_idx,
-                                tab,
-                                title,
-                            },
-                        })
-                    }
-                })
-                .collect();
-            (root_title, root_state, has_subthreads, rest)
-        };
-
-        let root_active = current
-            .as_ref()
-            .is_some_and(|cur| is_same_row_tab(cur, &RowTab::Thread(root)));
-        let tab_group = SharedString::from("open-tab");
-        let (leading, leading_width) = self.render_root_tab_leading(
-            root,
-            root,
-            root_active,
-            root_state,
-            tab_group.clone(),
-            cx,
-        );
-        let more = root_active.then(|| {
-            ui::more("open-thread", &self.spots, &self.holes, cx)
-                .size(px(TAB_MORE))
-                .occlude()
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    let at = shell.spots.menu_from_the_left("open-thread");
-                    shell.show_thread_menu(root, at, window, cx);
-                }))
-                .into_any_element()
-        });
-        let mut thread_tab = tab_shell(
-            "open-tab",
-            TabShell {
-                active: root_active,
-                left_foot: root_active && sidebar_hidden,
-                right_foot: root_active,
-                max_width: THREAD_TAB_MAX,
-                group: Some(tab_group),
-                leading,
-                title: root_title.clone(),
-                tooltip: None,
-                italic: false,
-                trailing: more,
-            },
-            &self.holes,
-            cx,
-        )
-        .occlude()
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
-                cx.stop_propagation();
-                shell.show_thread_menu(root, event.position, window, cx);
-            }),
-        );
-        if !root_active {
-            thread_tab = thread_tab
-                .role(Role::Button)
-                .named(root_title.clone())
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.select_row_tab(RowTab::Thread(root), window, cx);
-                }));
-        }
-
-        let active_drag = self.active_tab_drag(cx);
-        let row_slot = active_drag.and_then(|active| match active.target {
-            Some(DropTarget::Row(slot)) => Some(slot),
-            _ => None,
-        });
-        if rest.is_empty() {
-            let mut elements = vec![thread_tab.into_any_element()];
-            if row_slot.is_some() {
-                elements.push(render_tab_slot(cx));
-            }
-            return elements;
-        }
-        let drag_scope =
-            active_drag.and_then(|active| active.drag.row_scope(self.active_thread_for_drop()));
-        let drag_from_top = active_drag.is_some_and(|active| active.drag.from == DragFrom::TopTab);
-        let remaining: Vec<usize> = (0..rest.len())
-            .filter(|&idx| {
-                !(row_slot.is_some()
-                    && active_drag
-                        .is_some_and(|active| entry_matches_drag(&rest[idx], &active.drag)))
-            })
-            .collect();
-        let active_idx = current.as_ref().and_then(|cur| {
-            rest.iter()
-                .position(|entry| is_same_row_tab(&entry.row_tab, cur))
-        });
-        let tab_widths: Vec<f32> = remaining
-            .iter()
-            .map(|&idx| match &rest[idx].kind {
-                RestKind::Item { title, .. } => estimate_item_tab_width(title),
-                RestKind::Subthread { title, mark, .. } => {
-                    estimate_subthread_tab_width(title, mark.is_some(), active_idx == Some(idx))
-                        + 6.
-                }
-            })
-            .collect();
-        let active_in_remaining =
-            active_idx.and_then(|idx| remaining.iter().position(|&item| item == idx));
-        let layout_available = if row_slot.is_some() {
-            (available - SLOT_WIDTH - TAB_GAP).max(0.)
-        } else {
-            available
-        };
-        let placed = layout_tabs(
-            layout_available,
-            estimate_thread_tab_width(&root_title, leading_width),
-            &tab_widths,
-            active_in_remaining,
-            TAB_GAP,
-            MORE_BUTTON_WIDTH,
-            DRAG_RESERVE,
-        );
-        let mut elements = Vec::with_capacity(
-            1 + placed.visible.len()
-                + usize::from(row_slot.is_some())
-                + usize::from(!placed.overflow.is_empty()),
-        );
-        elements.push(thread_tab.into_any_element());
-
-        let render_entry =
-            |idx: usize, group_gap: bool, shell: &Self, window: &Window, cx: &mut Context<Self>| {
-                let entry = &rest[idx];
-                let dimmed = row_slot.is_none()
-                    && drag_from_top
-                    && active_drag.is_some_and(|active| entry_matches_drag(entry, &active.drag));
-                let active = active_idx == Some(idx);
-                match &entry.kind {
-                    RestKind::Subthread {
-                        thread,
-                        sub_idx,
-                        title,
-                        mark,
-                    } => shell.render_subthread_tab(
-                        SubthreadTab {
-                            elem_idx: idx,
-                            root,
-                            sub_idx: *sub_idx,
-                            thread: *thread,
-                            title: title.clone(),
-                            mark: *mark,
-                            active,
-                            dimmed,
-                            group_gap,
-                        },
-                        window,
-                        cx,
-                    ),
-                    RestKind::Item {
-                        owner,
-                        owner_sub_idx,
-                        owner_title,
-                        item_idx,
-                        tab,
-                        title,
-                    } => shell.render_item_tab(
-                        ItemTab {
-                            elem_idx: idx,
-                            root,
-                            owner: *owner,
-                            owner_sub_idx: *owner_sub_idx,
-                            owner_title: owner_title.clone(),
-                            show_owner_in_tip: has_subthreads,
-                            item_idx: *item_idx,
-                            tab,
-                            title: title.clone(),
-                            active,
-                            dimmed,
-                        },
-                        window,
-                        cx,
-                    ),
-                }
-            };
-
-        match (row_slot, drag_scope) {
-            (Some(slot), Some(DragScope::Subthreads(_))) => {
-                let mut seen_subs = 0usize;
-                let mut last_sub: Option<usize> = None;
-                let mut slot_emitted = false;
-                for &rem_idx in &placed.visible {
-                    let idx = remaining[rem_idx];
-                    match &rest[idx].kind {
-                        RestKind::Subthread { sub_idx, .. } => {
-                            if last_sub != Some(*sub_idx) {
-                                if !slot_emitted && slot == seen_subs {
-                                    elements.push(render_tab_slot(cx));
-                                    slot_emitted = true;
-                                }
-                                seen_subs += 1;
-                                last_sub = Some(*sub_idx);
-                            }
-                            elements.push(render_entry(idx, true, self, window, cx));
-                        }
-                        RestKind::Item { .. } => {
-                            elements.push(render_entry(idx, false, self, window, cx));
-                        }
-                    }
-                }
-                if !slot_emitted {
-                    elements.push(render_tab_slot(cx));
-                }
-            }
-            (Some(slot), Some(DragScope::MainTabs(target_owner))) => {
-                let mut seen_items = 0usize;
-                let mut in_owner = target_owner == root;
-                let mut slot_emitted = false;
-                for &rem_idx in &placed.visible {
-                    let idx = remaining[rem_idx];
-                    match &rest[idx].kind {
-                        RestKind::Subthread { thread, .. } => {
-                            if in_owner && !slot_emitted {
-                                elements.push(render_tab_slot(cx));
-                                slot_emitted = true;
-                                in_owner = false;
-                            }
-                            elements.push(render_entry(idx, true, self, window, cx));
-                            if *thread == target_owner {
-                                in_owner = true;
-                            }
-                        }
-                        RestKind::Item { owner, .. } if *owner == target_owner => {
-                            in_owner = true;
-                            if !slot_emitted && slot == seen_items {
-                                elements.push(render_tab_slot(cx));
-                                slot_emitted = true;
-                            }
-                            seen_items += 1;
-                            elements.push(render_entry(idx, false, self, window, cx));
-                        }
-                        RestKind::Item { .. } => {
-                            if in_owner && !slot_emitted {
-                                elements.push(render_tab_slot(cx));
-                                slot_emitted = true;
-                                in_owner = false;
-                            }
-                            elements.push(render_entry(idx, false, self, window, cx));
-                        }
-                    }
-                }
-                if !slot_emitted {
-                    elements.push(render_tab_slot(cx));
-                }
-            }
-            _ => {
-                for &rem_idx in &placed.visible {
-                    let idx = remaining[rem_idx];
-                    let is_sub = matches!(rest[idx].kind, RestKind::Subthread { .. });
-                    elements.push(render_entry(idx, is_sub, self, window, cx));
-                }
-            }
-        }
-
-        if !placed.overflow.is_empty() {
-            let overflow: Vec<usize> = placed
-                .overflow
-                .into_iter()
-                .map(|rem_idx| remaining[rem_idx])
-                .collect();
-            elements.push(self.render_more_tabs(&overflow, &rest, cx));
-        }
-        elements
-    }
-
-    fn render_subthread_tab(
-        &self,
-        sub: SubthreadTab,
+        artifact: ArtifactId,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let SubthreadTab {
-            elem_idx,
-            root,
-            sub_idx,
-            thread,
-            title,
-            mark,
-            active,
-            dimmed,
-            group_gap,
-        } = sub;
-        let look = look(cx);
-        let connected = !self.is_disconnected(cx);
-        let leading = mark.map(|state| ui::mark(state, connected, &look, cx).into_any_element());
-        let close = ui::close_tab_button(("close-tab", elem_idx), &title, &self.holes, cx)
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                cx.stop_propagation();
-                shell.close_row_tab(&RowTab::Thread(thread), window, cx);
-            }));
-        let trailing = if active {
-            let more = ui::more("open-thread", &self.spots, &self.holes, cx)
-                .size(px(TAB_MORE))
-                .occlude()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    cx.stop_propagation();
-                    let at = shell.spots.menu_from_the_left("open-thread");
-                    shell.show_subthread_tab_menu(thread, at, window, cx);
-                }));
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(2.))
-                .child(more)
-                .child(close)
-                .into_any_element()
-        } else {
-            close.into_any_element()
-        };
-        let rects = self.tab_drag_rects.clone();
-        let drag = self.make_dragged_subthread(thread, title.clone(), mark, window, cx);
-        tab_shell(
-            ("thread-tab", elem_idx),
-            TabShell {
-                active,
-                left_foot: active,
-                right_foot: active,
-                max_width: THREAD_TAB_MAX,
-                group: None,
-                leading,
-                title: title.clone(),
-                tooltip: None,
-                italic: false,
-                trailing: Some(trailing),
-            },
-            &self.holes,
-            cx,
-        )
-        .role(Role::Button)
-        .named(title.clone())
-        .when(group_gap, |el| el.ml(px(6.)))
-        .when(dimmed, |el| el.opacity(DIMMED_OPACITY))
-        .child(
-            canvas(
-                move |bounds, _, _| {
-                    rects
-                        .borrow_mut()
-                        .push((DragScope::Subthreads(root), sub_idx, bounds));
-                },
-                |_, (), _, _| {},
-            )
-            .absolute()
-            .inset_0(),
-        )
-        .on_click(cx.listener(move |shell, _, window, cx| {
-            shell.select_row_tab(RowTab::Thread(thread), window, cx);
-        }))
-        .on_mouse_down(
-            MouseButton::Middle,
-            cx.listener(move |shell, _, window, cx| {
-                cx.stop_propagation();
-                shell.close_row_tab(&RowTab::Thread(thread), window, cx);
-            }),
-        )
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
-                cx.stop_propagation();
-                shell.show_subthread_tab_menu(thread, event.position, window, cx);
-            }),
-        )
-        .when_some(drag, |el, drag| {
-            el.on_drag(drag, self.tab_drag_constructor(cx))
-        })
-        .into_any_element()
-    }
-
-    fn render_item_tab(
-        &self,
-        item: ItemTab<'_>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let ItemTab {
-            elem_idx,
-            root,
-            owner,
-            owner_sub_idx,
-            owner_title,
-            show_owner_in_tip,
-            item_idx,
-            tab,
-            title,
-            active,
-            dimmed,
-        } = item;
-        let look = look(cx);
-        let icon = match self.pull_request_of(owner, &tab.key, cx) {
-            Some((icon, tone)) => ui::pr(icon, tone, &look).size(px(14.)).into_any_element(),
-            None => ui::icon(&tab.icon)
-                .size(px(14.))
-                .text_color(look.quiet)
-                .into_any_element(),
-        };
-        let close_target = RowTab::Item {
-            owner,
-            key: tab.key.clone(),
-        };
-        let close = ui::close_tab_button(("close-tab", elem_idx), &title, &self.holes, cx)
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                cx.stop_propagation();
-                shell.close_row_tab(&close_target, window, cx);
-            }))
+        let summary = self.hub.read(cx).index.artifacts.get(&artifact);
+        let icon = summary
+            .and_then(|summary| summary.icon.as_deref())
+            .map_or("layout-grid", ui::known_icon);
+        let name = summary.map_or_else(|| "Artifact".to_owned(), |summary| summary.name.clone());
+        let leading = ui::icon(icon)
+            .size(px(14.))
+            .text_color(look(cx).quiet)
             .into_any_element();
-        let select_target = RowTab::Item {
-            owner,
-            key: tab.key.clone(),
-        };
-        let mid_target = select_target.clone();
-        let rects = self.tab_drag_rects.clone();
-        let drag = self.make_row_tab_drag(owner, tab.clone(), title.clone(), window, cx);
-        let tooltip = (show_owner_in_tip && !owner_title.is_empty())
-            .then(|| format!("{title} · {owner_title}"));
+        let drag = self
+            .can_pin_artifact(artifact, cx)
+            .then(|| self.make_artifact_drag(artifact, window, cx))
+            .flatten();
         tab_shell(
-            ("thread-tab", elem_idx),
+            "open-tab",
             TabShell {
-                active,
-                left_foot: active,
-                right_foot: active,
-                max_width: PAGE_TAB_MAX,
+                active: true,
+                max_width: OPEN_ARTIFACT_MAX,
                 group: None,
-                leading: Some(icon),
-                title: title.clone(),
-                tooltip,
+                leading: Some(leading),
+                title: name,
+                title_min: TITLE_MIN,
+                around_title: 14. + 7.,
                 italic: false,
-                trailing: Some(close),
+                trailing: None,
             },
             &self.holes,
             cx,
         )
-        .role(Role::Button)
-        .named(title.clone())
-        .when(dimmed, |el| el.opacity(DIMMED_OPACITY))
-        .child(
-            canvas(
-                move |bounds, _, _| {
-                    let mut rects = rects.borrow_mut();
-                    rects.push((DragScope::MainTabs(owner), item_idx, bounds));
-                    if let Some(sub_idx) = owner_sub_idx {
-                        rects.push((DragScope::Subthreads(root), sub_idx, bounds));
-                    }
-                },
-                |_, (), _, _| {},
-            )
-            .absolute()
-            .inset_0(),
-        )
-        .on_click(cx.listener(move |shell, _, window, cx| {
-            shell.select_row_tab(select_target.clone(), window, cx);
-        }))
-        .on_mouse_down(
-            MouseButton::Middle,
-            cx.listener(move |shell, _, window, cx| {
-                cx.stop_propagation();
-                shell.close_row_tab(&mid_target, window, cx);
-            }),
-        )
         .on_mouse_down(
             MouseButton::Right,
-            cx.listener({
-                let right_key = tab.key.clone();
-                move |shell, event: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    match &right_key {
-                        Key::Artifact(artifact_id) => {
-                            shell.show_artifact_menu(
-                                *artifact_id,
-                                crate::panel::artifact_menu::ArtifactMenuPlace::MainTab {
-                                    thread: owner,
-                                    on_tab: true,
-                                },
-                                event.position,
-                                window,
-                                cx,
-                            );
-                        }
-                        other => {
-                            shell.show_item_tab_menu(
-                                owner,
-                                other.clone(),
-                                false,
-                                event.position,
-                                window,
-                                cx,
-                            );
-                        }
-                    }
-                }
+            cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                let place = ArtifactMenuPlace::Standalone;
+                shell.show_artifact_menu(artifact, place, event.position, window, cx);
             }),
         )
         .when_some(drag, |el, drag| {
@@ -1743,15 +794,17 @@ impl Shell {
         .into_any_element()
     }
 
-    fn more_tabs_button(&self, count: usize, mark: Option<State>, cx: &App) -> Stateful<Div> {
+    fn more_tabs_button(
+        &self,
+        id: &'static str,
+        label: &MoreLabel,
+        is_compact: bool,
+        cx: &App,
+    ) -> Stateful<Div> {
         let look = look(cx);
         let connected = !self.is_disconnected(cx);
-        let label = format!("{count} more");
         ui::tab(
-            div()
-                .id("more-tabs")
-                .role(Role::Button)
-                .named(label.clone()),
+            div().id(id).role(Role::Button).named(label.words.clone()),
             false,
             &look,
         )
@@ -1762,108 +815,22 @@ impl Shell {
         .flex_none()
         .items_center()
         .gap(px(4.))
-        .h(px(INACTIVE_TAB_HEIGHT))
-        .mb(px(INACTIVE_TAB_BOTTOM))
+        .h(px(ui::TAB))
         .px(px(9.))
-        .rounded(ui::corner::CARD)
+        .rounded(ui::corner::CONTROL)
         .text_size(ui::text::LABEL)
-        .child(self.spots.record("more-tabs".into()))
-        .children(mark.map(|state| ui::mark(state, connected, &look, cx)))
-        .child(label)
+        .child(self.spots.record(id.into()))
+        .children(
+            label
+                .mark
+                .map(|state| ui::mark(state, connected, &look, cx)),
+        )
+        .child(label.shown(is_compact))
         .child(
             ui::icon("chevron-down")
                 .size(px(13.))
                 .text_color(look.quiet),
         )
-    }
-
-    fn render_more_tabs(
-        &self,
-        overflow: &[usize],
-        rest: &[RestEntry],
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        enum MoreEntry {
-            Subthread {
-                thread: ThreadId,
-                title: String,
-                mark: Option<State>,
-            },
-            Item {
-                owner: ThreadId,
-                key: Key,
-                title: String,
-                icon: String,
-            },
-        }
-        let entries: Vec<MoreEntry> = overflow
-            .iter()
-            .filter_map(|&idx| match &rest.get(idx)?.kind {
-                RestKind::Subthread {
-                    thread,
-                    title,
-                    mark,
-                    ..
-                } => Some(MoreEntry::Subthread {
-                    thread: *thread,
-                    title: title.clone(),
-                    mark: *mark,
-                }),
-                RestKind::Item {
-                    owner, tab, title, ..
-                } => Some(MoreEntry::Item {
-                    owner: *owner,
-                    key: tab.key.clone(),
-                    title: title.clone(),
-                    icon: tab.icon.clone(),
-                }),
-            })
-            .collect();
-        self.more_tabs_button(overflow.len(), None, cx)
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                let at = shell.spots.menu_from_the_left("more-tabs");
-                let lines = entries
-                    .iter()
-                    .map(|entry| match entry {
-                        MoreEntry::Subthread {
-                            thread,
-                            title,
-                            mark,
-                        } => {
-                            let thread = *thread;
-                            MenuLine {
-                                mark: *mark,
-                                sits: Sits::First,
-                                ..MenuLine::new(title.clone(), move |shell, window, cx| {
-                                    shell.select_row_tab(RowTab::Thread(thread), window, cx);
-                                })
-                            }
-                        }
-                        MoreEntry::Item {
-                            owner,
-                            key,
-                            title,
-                            icon,
-                        } => {
-                            let target = RowTab::Item {
-                                owner: *owner,
-                                key: key.clone(),
-                            };
-                            let pr = shell.pull_request_of(*owner, key, cx);
-                            MenuLine {
-                                icon: pr.is_none().then(|| ui::known_icon(icon)),
-                                pr,
-                                sits: Sits::First,
-                                ..MenuLine::new(title.clone(), move |shell, window, cx| {
-                                    shell.select_row_tab(target.clone(), window, cx);
-                                })
-                            }
-                        }
-                    })
-                    .collect();
-                shell.show_menu_of("more-tabs", at, lines, window, cx);
-            }))
-            .into_any_element()
     }
 
     fn render_top_trouble(&self, compact: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1927,6 +894,20 @@ pub(crate) struct ConnectionStatus {
     pub since: Option<String>,
 }
 
+impl ConnectionStatus {
+    fn estimated_width(&self, compact: bool) -> f32 {
+        let wide = |words: &String| words.len() as f32 * 7.;
+        let words = match compact {
+            true => self.unsent.as_ref().map_or(0., wide),
+            false => {
+                let right = self.unsent.as_ref().or(self.since.as_ref());
+                self.words.len() as f32 * 7.5 + right.map_or(0., |right| 10. + wide(right))
+            }
+        };
+        34. + words + TAB_GAP
+    }
+}
+
 impl Shell {
     pub(crate) fn connection_status(&self, cx: &App) -> Option<ConnectionStatus> {
         let hub = self.hub.read(cx);
@@ -1951,15 +932,6 @@ impl Shell {
 mod tests {
     use super::*;
     use std::prelude::v1::test;
-
-    #[test]
-    fn tabs_share_the_titlebar_centerline() {
-        assert_eq!(ACTIVE_TAB_HEIGHT + ACTIVE_TAB_BOTTOM, titlebar::HEADER);
-        assert_eq!(
-            INACTIVE_TAB_HEIGHT + 2. * INACTIVE_TAB_BOTTOM,
-            titlebar::HEADER
-        );
-    }
 
     #[test]
     fn sidebar_toggle_never_moves_when_toggled_on_any_platform() {
@@ -2080,7 +1052,7 @@ mod tests {
             1200. - windows.right_pad
         );
         assert_eq!(windows.right_pad, 117.);
-        assert_eq!(mac.right_pad, GAP);
+        assert_eq!(mac.right_pad, ROW_RIGHT);
     }
 
     #[test]
@@ -2127,195 +1099,8 @@ mod tests {
     }
 
     #[test]
-    fn a_short_project_name_leaves_room_for_the_last_tab() {
-        let available = 720.;
-        let tabs = layout_tabs(
-            available - place_width(40., available) - TAB_GAP,
-            THREAD_TAB_MAX,
-            &[160., 160.],
-            None,
-            TAB_GAP,
-            MORE_BUTTON_WIDTH,
-            DRAG_RESERVE,
-        );
-        assert!(tabs.overflow.is_empty());
+    fn a_project_name_takes_at_most_a_third() {
+        assert_eq!(place_width(40., 720.), 60.);
         assert_eq!(place_width(500., 600.), 200.);
-    }
-
-    #[test]
-    fn tab_width_estimates_respect_max_caps() {
-        assert_eq!(
-            estimate_thread_tab_width(&"a".repeat(200), 0.),
-            THREAD_TAB_MAX
-        );
-        assert_eq!(
-            estimate_subthread_tab_width(&"a".repeat(200), true, true),
-            THREAD_TAB_MAX
-        );
-        assert_eq!(
-            estimate_subthread_tab_width(&"a".repeat(200), false, false),
-            THREAD_TAB_MAX
-        );
-        assert_eq!(estimate_item_tab_width(&"b".repeat(200)), PAGE_TAB_MAX);
-        assert!(estimate_thread_tab_width("Hi", 0.) >= 80.);
-        assert!(estimate_subthread_tab_width("Hi", true, true) >= 72.);
-        assert!(estimate_item_tab_width("Hi") >= 72.);
-    }
-
-    #[test]
-    fn icon_tabs_badge_on_icon_and_keep_constant_width() {
-        let idle_width = tab_leading_width(tab_leading_state(true, true, State::Quiet));
-        assert_eq!(
-            tab_leading_state(true, true, State::Quiet),
-            TabLeadingState::OnIcon(None)
-        );
-        assert_eq!(
-            tab_leading_state(true, false, State::Quiet),
-            TabLeadingState::OnIcon(None)
-        );
-        for state in [
-            State::Working,
-            State::Later,
-            State::NeedsYou,
-            State::Failed,
-            State::Unread,
-        ] {
-            for active in [true, false] {
-                let leading = tab_leading_state(true, active, state);
-                assert_eq!(leading, TabLeadingState::OnIcon(Some(state)));
-                assert_eq!(
-                    tab_leading_width(leading),
-                    idle_width,
-                    "icon tab width must not shift for {state:?} (active={active})"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn iconless_tabs_only_show_inline_mark_when_inactive_and_non_quiet() {
-        assert_eq!(
-            tab_leading_state(false, true, State::Quiet),
-            TabLeadingState::Inline(None)
-        );
-        assert_eq!(
-            tab_leading_state(false, false, State::Quiet),
-            TabLeadingState::Inline(None)
-        );
-        assert_eq!(tab_leading_width(TabLeadingState::Inline(None)), 0.);
-        for state in [
-            State::Working,
-            State::Later,
-            State::NeedsYou,
-            State::Failed,
-            State::Unread,
-        ] {
-            assert_eq!(
-                tab_leading_state(false, true, state),
-                TabLeadingState::Inline(None)
-            );
-            assert_eq!(
-                tab_leading_state(false, false, state),
-                TabLeadingState::Inline(Some(state))
-            );
-            assert!(tab_leading_width(TabLeadingState::Inline(Some(state))) > 0.);
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn space_tab_renders_corner_badge_across_states_and_widths() {
-        use crate::linux::mock_shell::{draws, runs_in_a_window};
-        use meh_client::tabs::{SpacePanel, Tab};
-        use meh_client_mock::Scenario;
-
-        runs_in_a_window(
-            "shell::top_row::tests::space_tab_renders_corner_badge_across_states_and_widths",
-            Scenario::Spaces,
-            async move |shell, window, cx| {
-                draws(2, window, cx).await;
-                let space_thread = window
-                    .update(cx, |_, window, cx| {
-                        shell.update(cx, |shell, cx| {
-                            let thread = shell
-                                .hub
-                                .read(cx)
-                                .index
-                                .spaces
-                                .values()
-                                .find(|space| !space.unavailable)
-                                .expect("an available space")
-                                .thread_id;
-                            shell.go(At::Thread(thread), window, cx);
-                            thread
-                        })
-                    })
-                    .unwrap();
-                draws(2, window, cx).await;
-
-                window
-                    .update(cx, |_, window, cx| {
-                        shell.update(cx, |shell, cx| {
-                            shell.open_tab_in(
-                                space_thread,
-                                Tab::space(SpacePanel::Brief),
-                                true,
-                                window,
-                                cx,
-                            );
-                        });
-                    })
-                    .unwrap();
-                draws(2, window, cx).await;
-
-                window
-                    .update(cx, |_, _, cx| {
-                        shell.update(cx, |shell, cx| {
-                            shell.leave_unread(space_thread, cx);
-                        });
-                    })
-                    .unwrap();
-                draws(2, window, cx).await;
-
-                for state in [
-                    State::Quiet,
-                    State::Working,
-                    State::NeedsYou,
-                    State::Unread,
-                    State::Failed,
-                    State::Later,
-                ] {
-                    for active in [true, false] {
-                        let leading_width = window
-                            .update(cx, |_, _, cx| {
-                                let shell = shell.read(cx);
-                                let (el, width) = shell.render_root_tab_leading(
-                                    space_thread,
-                                    space_thread,
-                                    active,
-                                    state,
-                                    SharedString::from("open-tab"),
-                                    cx,
-                                );
-                                assert!(el.is_some(), "space tab always renders its icon tile");
-                                width
-                            })
-                            .unwrap();
-                        assert_eq!(leading_width, f32::from(SPACE_ICON) + 8.);
-                    }
-                }
-
-                window
-                    .update(cx, |_, window, cx| {
-                        window.resize(size(px(700.), px(640.)));
-                        shell.update(cx, |shell, cx| {
-                            shell.showing.unsent.insert(space_thread);
-                            cx.notify();
-                        });
-                    })
-                    .unwrap();
-                draws(2, window, cx).await;
-            },
-        );
     }
 }

@@ -132,7 +132,7 @@ impl Shell {
         let clicks = Clicks::in_panel(seen, String::new(), action);
         self.does_then(clicks, window, cx, move |shell, ended, window, cx| {
             if shell.side.thread == Some(thread) {
-                let is_done = matches!(ended, Some(Ok(_))) && shell.is_side_open();
+                let is_done = matches!(ended, Some(Ok(_))) && shell.is_overview_open();
                 shell.side.doing.take_if(|_| !is_done);
                 shell.side.doing.iter_mut().for_each(|it| it.is_done = true);
                 shell.side.panels.asks_again();

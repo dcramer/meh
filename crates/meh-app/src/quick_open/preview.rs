@@ -143,7 +143,7 @@ fn render_preview(about: Preview, connected: bool, cx: &App) -> Div {
         .px(px(16.))
         .py(px(14.))
         .rounded(ui::corner::CONTROL)
-        .bg(look.panel)
+        .bg(look.ink)
         .text_size(ui::text::NOTE)
         .line_height(px(18.))
         .child(title)

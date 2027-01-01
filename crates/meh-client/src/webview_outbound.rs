@@ -123,7 +123,6 @@ pub enum WebviewMessage<'a> {
         look: &'a ThemePalette,
         pace: f32,
         names: &'a Names,
-        on_panel: bool,
     },
     Load {
         thread: ThreadId,
@@ -269,13 +268,6 @@ pub enum WebviewMessage<'a> {
         joined: bool,
     },
     Strip {
-        on: bool,
-    },
-    Corners {
-        bottom_left: bool,
-        bottom_right: bool,
-    },
-    OnPanel {
         on: bool,
     },
     Refreshed,

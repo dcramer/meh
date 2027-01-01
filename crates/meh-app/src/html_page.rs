@@ -54,7 +54,7 @@ fn serve_pages(server: PageServer) -> Serve {
 }
 
 impl Frame {
-    fn new(on_panel: bool, window: &Window, cx: &mut App) -> Entity<Self> {
+    fn new(window: &Window, cx: &mut App) -> Entity<Self> {
         let host = PageHost::new(
             InWindow::default(),
             frame_origin(),
@@ -74,7 +74,6 @@ impl Frame {
             key,
             names,
             frame: serve,
-            on_panel,
         }
         .spawn(
             frame.downgrade(),
@@ -146,7 +145,6 @@ pub struct HtmlView {
     pub previous: Option<History>,
     takes_focus: bool,
     paused: bool,
-    on_panel: bool,
     unloading: Option<Task<()>>,
 }
 
@@ -284,24 +282,8 @@ impl HtmlView {
         self.frame()?.read(cx).key().cloned()
     }
 
-    fn page_look(&self, cx: &App) -> meh_client::theme::ThemePalette {
-        let look = crate::theme::look(cx).its;
-        if self.on_panel {
-            look.for_panel_page()
-        } else {
-            look
-        }
-    }
-
-    pub fn set_on_panel(&mut self, on_panel: bool, cx: &mut Context<Self>) {
-        if self.on_panel != on_panel {
-            self.on_panel = on_panel;
-            self.update_look(cx);
-        }
-    }
-
     pub fn update_look(&self, cx: &mut Context<Self>) {
-        let look = self.page_look(cx);
+        let look = crate::theme::look(cx).its;
         let background = crate::page::colour_rgba(look.colours.ink);
         self.with_host(cx, |host| {
             host.view().web.set_background(background);
@@ -358,10 +340,9 @@ impl HtmlView {
             return;
         }
         let paused = self.paused;
-        let on_panel = self.on_panel;
-        let look = self.page_look(cx);
+        let look = crate::theme::look(cx).its;
         let there = self.there.get_or_insert_with(|| {
-            let frame = Frame::new(on_panel, window, cx);
+            let frame = Frame::new(window, cx);
             let receiver =
                 cx.subscribe_in(&frame, window, |html, frame, event, _, cx| match event {
                     HostEvent::Action(action) => cx.emit(HtmlViewEvent::Action {

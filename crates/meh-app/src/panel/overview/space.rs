@@ -1,13 +1,13 @@
 use super::{
-    super::{MarkdownPreview, layout::CardHost},
-    parts::{CARD_PADDING, CARD_SIDES, OverviewRow, OverviewSection, dot, section_header},
+    super::MarkdownPreview,
+    parts::{OverviewRow, OverviewSection, ROW_SIDES, dot, list, section_header},
 };
 use crate::{
     icon_tiles,
     shell::{At, Shell},
     tab_drag::DragFrom,
     theme::look,
-    ui::{self, Compact as _, Weight, rows, sentence},
+    ui::{self, Compact as _, Weight, sentence},
 };
 use gpui_kit::{component::text::TextViewState, prelude::FluentBuilder as _, *};
 use meh_client::{
@@ -148,7 +148,6 @@ impl Shell {
 
     pub(super) fn render_space_documents(
         &mut self,
-        host: CardHost,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -169,7 +168,10 @@ impl Shell {
                 DocumentPreview::of_memory(memory.as_ref()),
             ),
         ];
-        let ground = host.ground(&look(cx));
+        let ground = match self.is_overview_popover_open() {
+            true => look(cx).pop,
+            false => look(cx).ink,
+        };
         let mut rows = vec![];
         for ((panel, preview), has_draft) in documents.into_iter().zip(has_draft) {
             let slot = match panel {
@@ -188,7 +190,8 @@ impl Shell {
             rows.push(self.render_document(panel, preview, markdown, has_draft, window, cx));
         }
         rows.extend(self.render_space_projects(&space, cx));
-        Some(rows::group(rows))
+        let rows = rows.into_iter().map(IntoElement::into_any_element);
+        Some(list(rows).gap(px(4.)).into_any_element())
     }
 
     fn render_document(
@@ -212,8 +215,8 @@ impl Shell {
             )
             .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
                 cx.stop_propagation();
-                let in_tab = event.modifiers().secondary(cx);
-                shell.open_space_document(panel, true, in_tab, window, cx);
+                let expanded = event.modifiers().secondary(cx);
+                shell.open_space_document(panel, true, expanded, window, cx);
             }))
             .into_any_element()
         });
@@ -268,14 +271,15 @@ impl Shell {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .p(CARD_PADDING);
+            .px(ROW_SIDES)
+            .py(px(6.));
         ui::pressable_row(row, name, &look)
             .child(section_header(name, None, actions, cx))
             .children(note)
             .children(body)
             .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
-                let in_tab = event.modifiers().secondary(cx);
-                shell.open_space_document(panel, false, in_tab, window, cx);
+                let expanded = event.modifiers().secondary(cx);
+                shell.open_space_document(panel, false, expanded, window, cx);
             }))
             .when_some(drag, |row, drag| {
                 row.on_drag(drag, self.tab_drag_constructor(cx))
@@ -316,7 +320,8 @@ impl Shell {
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .p(CARD_SIDES)
+                .px(px(ui::LIST_ROW_SIDES))
+                .py(px(6.))
                 .child(section_header("Projects", None, vec![], cx))
                 .child(div().flex().flex_wrap().gap(px(6.)).children(chips)),
         )
@@ -324,7 +329,6 @@ impl Shell {
 
     pub(super) fn render_space_automations(
         &self,
-        host: CardHost,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -335,19 +339,9 @@ impl Shell {
             .into_iter()
             .cloned()
             .collect();
-        let has_add_menu = host != CardHost::MainTab;
-        let adds = !has_add_menu && automations::is_shown_for_owner(index, owner);
-        if all.is_empty() && !adds {
+        if all.is_empty() {
             return None;
         }
-        let add = adds.then(|| {
-            let id = "new-space-automation".to_owned();
-            document_action(id, "New automation".to_owned(), "New", cx)
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.open_create_automation(Some(owner), window, cx);
-                }))
-                .into_any_element()
-        });
         let now = now_ms();
         let count = all.len();
         let rows = all.into_iter().map(|its| {
@@ -362,12 +356,8 @@ impl Shell {
                 .into_any_element()
         });
         let rows = rows.collect();
-        let section = OverviewSection::new("Automations");
-        let section = match count {
-            0 => section,
-            count => section.count(count),
-        };
-        Some(section.action(add).rows(rows).render(cx))
+        let section = OverviewSection::new("Automations").count(count);
+        Some(section.rows(rows).render(cx))
     }
 }
 

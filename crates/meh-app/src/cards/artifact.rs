@@ -80,7 +80,6 @@ struct ArtifactCardView {
     _view_sub: [Subscription; 2],
     is_shown: bool,
     shell_covered: bool,
-    in_tab: bool,
     loading: bool,
     deleted: bool,
     offline_device: Option<String>,
@@ -132,7 +131,7 @@ impl ArtifactCardView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let view = ArtifactView::new(!args.in_tab, cx);
+        let view = ArtifactView::new(cx);
         let view_events = cx.subscribe_in(&view, window, |this, _, event, window, cx| {
             let ArtifactViewEvent::Action { frame, action } = event;
             this.handle_action(frame.clone(), action.clone(), window, cx);
@@ -229,7 +228,6 @@ impl ArtifactCardView {
             _view_sub: [view_events, view_changed],
             is_shown: false,
             shell_covered: false,
-            in_tab: args.in_tab,
             loading: false,
             deleted: false,
             offline_device: None,
@@ -607,12 +605,7 @@ impl ArtifactCardView {
     }
 
     fn palette(&self, cx: &App) -> meh_client::theme::ThemePalette {
-        let look = look(cx);
-        if self.in_tab {
-            look.its
-        } else {
-            look.on_panel().its
-        }
+        look(cx).its
     }
 
     fn sync_theme(&mut self, cx: &mut Context<Self>) {
@@ -1901,11 +1894,11 @@ impl ArtifactCardView {
 
     fn trigger_header_ask(
         &self,
-        in_tab: bool,
+        is_expanded: bool,
         ambient_suppressed: bool,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.shows_header_ask(in_tab, ambient_suppressed, cx) {
+        if !self.shows_header_ask(is_expanded, ambient_suppressed, cx) {
             return false;
         }
         let name = self
@@ -1922,7 +1915,7 @@ impl ArtifactCardView {
         true
     }
 
-    fn shows_header_ask(&self, in_tab: bool, ambient_suppressed: bool, cx: &App) -> bool {
+    fn shows_header_ask(&self, is_expanded: bool, ambient_suppressed: bool, cx: &App) -> bool {
         if self.deleted || !self.hub.read(cx).may(meh_link::api::Scope::Operate) {
             return false;
         }
@@ -1933,7 +1926,7 @@ impl ArtifactCardView {
                     thread,
                 ) =>
             {
-                !in_tab || ambient_suppressed
+                !is_expanded || ambient_suppressed
             }
             _ => true,
         }
@@ -1949,7 +1942,7 @@ impl ArtifactCardView {
         let colours = look_now.its.colours;
         let updating = self.loading && self.loaded_version.is_some() && self.preview.is_none();
         let ext_items = self.ext_glance_items(cx);
-        let in_tab = ctx.in_tab;
+        let is_expanded = ctx.is_expanded;
         let header_ext_btns: Vec<AnyElement> = ext_items
             .iter()
             .take(2)
@@ -1995,7 +1988,7 @@ impl ArtifactCardView {
             .collect();
         let ambient_suppressed = ctx.ambient_suppressed;
         let ask_btn = self
-            .shows_header_ask(in_tab, ambient_suppressed, cx)
+            .shows_header_ask(is_expanded, ambient_suppressed, cx)
             .then(|| {
                 let lead = ui::icon("message-square")
                     .size(px(14.))
@@ -2011,7 +2004,7 @@ impl ArtifactCardView {
                     cx,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.trigger_header_ask(in_tab, ambient_suppressed, cx);
+                    this.trigger_header_ask(is_expanded, ambient_suppressed, cx);
                 }))
                 .into_any_element()
             });
@@ -2030,7 +2023,6 @@ impl ArtifactCardView {
             cx.emit(CardEvent::ShowArtifactMenu {
                 artifact: this.artifact,
                 thread: this.thread,
-                in_tab,
                 at,
             });
         }));
@@ -2094,7 +2086,7 @@ impl ArtifactCardView {
             .collect()
     }
 
-    fn header_action_width(&self, in_tab: bool, cx: &App) -> f32 {
+    fn header_action_width(&self, is_expanded: bool, cx: &App) -> f32 {
         if self.deleted || self.summary(cx).is_none() {
             return 0.;
         }
@@ -2105,7 +2097,11 @@ impl ArtifactCardView {
             .take(2)
             .map(|(_, _, _, says, _)| says.as_str())
             .collect();
-        estimate_header_action_width(updating, &labels, self.shows_header_ask(in_tab, false, cx))
+        estimate_header_action_width(
+            updating,
+            &labels,
+            self.shows_header_ask(is_expanded, false, cx),
+        )
     }
 
     fn menu_state(&self, cx: &App) -> ArtifactCardMenuState {
@@ -2949,7 +2945,7 @@ impl ArtifactCardView {
         }
     }
 
-    fn render_body(&mut self, ctx: &RenderCardCtx<'_>, cx: &mut Context<Self>) -> AnyElement {
+    fn render_body(&mut self, cx: &mut Context<Self>) -> AnyElement {
         if self.is_shown {
             self.sync_theme(cx);
         }
@@ -2965,27 +2961,11 @@ impl ArtifactCardView {
                 .child(ui::quiet("This artifact was deleted", cx))
                 .into_any_element();
         }
-        let tab_menu = if ctx.in_tab && self.thread.is_some() {
-            self.menu_button(ctx, cx).map(|btn| {
-                div()
-                    .w_full()
-                    .px(px(10.))
-                    .py(px(4.))
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .child(btn)
-                    .into_any_element()
-            })
-        } else {
-            None
-        };
         if self.history_open {
             return div()
                 .size_full()
                 .flex()
                 .flex_col()
-                .children(tab_menu)
                 .child(
                     div()
                         .flex_1()
@@ -2999,7 +2979,6 @@ impl ArtifactCardView {
                 .size_full()
                 .flex()
                 .flex_col()
-                .children(tab_menu)
                 .child(
                     div()
                         .flex_1()
@@ -3017,7 +2996,6 @@ impl ArtifactCardView {
                 .size_full()
                 .flex()
                 .flex_col()
-                .children(tab_menu)
                 .child(
                     div()
                         .flex_1()
@@ -3057,7 +3035,6 @@ impl ArtifactCardView {
             .size_full()
             .flex()
             .flex_col()
-            .children(tab_menu)
             .children(preview_banner)
             .children(error_bar)
             .children(inspect_banner)
@@ -3129,14 +3106,6 @@ impl OpenCard for ArtifactCard {
         self.entity.update(cx, |view, cx| view.hidden(cx));
     }
 
-    fn set_in_tab(&mut self, in_tab: bool, cx: &mut App) {
-        self.entity.update(cx, |view, cx| {
-            view.in_tab = in_tab;
-            view.view.update(cx, |v, cx| v.set_on_panel(!in_tab, cx));
-            view.sync_theme(cx);
-        });
-    }
-
     fn set_covered(&mut self, is_covered: bool, cx: &mut App) {
         self.entity.update(cx, |view, cx| {
             view.shell_covered = is_covered;
@@ -3144,21 +3113,16 @@ impl OpenCard for ArtifactCard {
         });
     }
 
-    fn render(
-        &mut self,
-        ctx: &RenderCardCtx<'_>,
-        _window: &mut Window,
-        cx: &mut App,
-    ) -> AnyElement {
-        self.entity.update(cx, |view, cx| view.render_body(ctx, cx))
+    fn render(&mut self, _: &RenderCardCtx<'_>, _window: &mut Window, cx: &mut App) -> AnyElement {
+        self.entity.update(cx, |view, cx| view.render_body(cx))
     }
 
     fn header_action(&self, ctx: &RenderCardCtx<'_>, cx: &mut App) -> Option<AnyElement> {
         self.entity.update(cx, |view, cx| view.menu_button(ctx, cx))
     }
 
-    fn header_action_width(&self, in_tab: bool, cx: &App) -> f32 {
-        self.entity.read(cx).header_action_width(in_tab, cx)
+    fn header_action_width(&self, is_expanded: bool, cx: &App) -> f32 {
+        self.entity.read(cx).header_action_width(is_expanded, cx)
     }
 
     fn artifact_menu_state(&self, cx: &App) -> Option<ArtifactCardMenuState> {
@@ -3204,21 +3168,26 @@ impl OpenCard for ArtifactCard {
     }
 
     #[cfg(test)]
-    fn shows_header_ask_for_test(&self, in_tab: bool, ambient_suppressed: bool, cx: &App) -> bool {
+    fn shows_header_ask_for_test(
+        &self,
+        is_expanded: bool,
+        ambient_suppressed: bool,
+        cx: &App,
+    ) -> bool {
         self.entity
             .read(cx)
-            .shows_header_ask(in_tab, ambient_suppressed, cx)
+            .shows_header_ask(is_expanded, ambient_suppressed, cx)
     }
 
     #[cfg(test)]
     fn trigger_header_ask_for_test(
         &self,
-        in_tab: bool,
+        is_expanded: bool,
         ambient_suppressed: bool,
         cx: &mut App,
     ) -> bool {
         self.entity.update(cx, |view, cx| {
-            view.trigger_header_ask(in_tab, ambient_suppressed, cx)
+            view.trigger_header_ask(is_expanded, ambient_suppressed, cx)
         })
     }
 }

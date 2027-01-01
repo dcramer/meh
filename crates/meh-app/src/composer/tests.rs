@@ -587,25 +587,25 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
         window
             .update(cx, |_, window, cx| {
                 let s = shell.read(cx);
-                assert!(s.is_on_main_tab());
+                assert!(s.is_split_expanded());
                 assert!(s.is_side_alone(window));
                 assert_eq!(
                     s.active_ambient_reply(window, cx),
                     Some(ReplyTo::open_artifact(art_id, "City Map".into()))
                 );
-                let card = s.cards.get(&art_card_id).expect("main-tab artifact card");
+                let card = s.cards.get(&art_card_id).expect("expanded artifact card");
                 assert!(
                     !card.shows_header_ask_for_test(true, false, cx),
-                    "full-width main-tab artifact must omit redundant Ask button while ambient is active"
+                    "expanded artifact must omit redundant Ask button while ambient is active"
                 );
                 assert!(
                     card.shows_header_ask_for_test(true, true, cx),
-                    "full-width main-tab artifact must re-show Ask button after ambient is dismissed"
+                    "expanded artifact must re-show Ask button after ambient is dismissed"
                 );
             })
             .unwrap();
         assert_eq!(
-            send_and_take_reply("question on full-screen artifact", window, cx),
+            send_and_take_reply("question on expanded artifact", window, cx),
             Some(ReplyTo::open_artifact(art_id, "City Map".into()))
         );
 
@@ -627,7 +627,7 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
         window
             .update(cx, |_, window, cx| {
                 shell.update(cx, |shell, cx| {
-                    shell.close_main_tab(&art_key, window, cx);
+                    shell.close_split_tab(&art_key, window, cx);
                     shell.open_tab_where(Tab::artifact(&summary), true, window, cx);
                 });
             })
@@ -651,7 +651,7 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
                     assert!(shell.explicit_reply_to(cx).is_none());
                     assert!(
                         shell.active_ambient_reply(window, cx).is_none(),
-                        "clearing an explicit reply with Esc on a full-screen card must also suppress ambient"
+                        "clearing an explicit reply with Esc on a expanded card must also suppress ambient"
                     );
                 });
             })
@@ -660,7 +660,7 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
         window
             .update(cx, |_, window, cx| {
                 shell.update(cx, |shell, cx| {
-                    shell.close_main_tab(&art_key, window, cx);
+                    shell.close_split_tab(&art_key, window, cx);
                     shell.open_tab_where(Tab::artifact(&summary), true, window, cx);
                 });
             })
@@ -671,7 +671,7 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
                 shell.update(cx, |shell, cx| {
                     let ambient = shell
                         .active_ambient_reply(window, cx)
-                        .expect("reopening main tab restores ambient_reply");
+                        .expect("reopening the tab restores ambient_reply");
                     shell.suppress_ambient(
                         home_thread,
                         ambient_suppression_key(&ambient.to),
@@ -681,14 +681,14 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
                     let card = shell
                         .cards
                         .get(&art_card_id)
-                        .expect("main-tab artifact card after dismiss");
+                        .expect("expanded artifact card after dismiss");
                     assert!(
                         card.shows_header_ask_for_test(true, true, cx),
-                        "dismissing ambient context on full-screen artifact re-enables Ask"
+                        "dismissing ambient context on expanded artifact re-enables Ask"
                     );
                     assert!(
                         card.trigger_header_ask_for_test(true, true, cx),
-                        "clicking Ask on dismissed full-screen artifact re-attaches reply"
+                        "clicking Ask on dismissed expanded artifact re-attaches reply"
                     );
                 });
             })
@@ -716,7 +716,7 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
                     assert_eq!(
                         shell.hub.read(cx).prefs.shows_transcript,
                         before_transcript,
-                        "⌘⇧O must not toggle summary/transcript while a main tab covers the conversation"
+                        "⌘⇧O must not toggle summary/transcript while an expanded tab covers the conversation"
                     );
 
                     shell.open_space_files(Some("shopping.md".into()), true, window, cx);
@@ -738,7 +738,7 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
                         },
                     ));
                     shell.open_space_files(Some("other.md".into()), true, window, cx);
-                    shell.close_main_tab(&files_key, window, cx);
+                    shell.close_split_tab(&files_key, window, cx);
                     assert!(
                         !shell.is_ambient_suppressed(
                             home_thread,
@@ -757,13 +757,13 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
             .update(cx, |_, window, cx| {
                 shell.update(cx, |shell, cx| {
                     shell.open_tab_where(Tab::artifact(&summary), true, window, cx);
-                    shell.select_main_tab(None, window, cx);
-                    assert!(!shell.is_on_main_tab());
-                    assert!(shell.side.tabs.has_main(&art_key));
+                    shell.show_conversation(window, cx);
+                    assert!(!shell.is_split_expanded());
+                    assert!(shell.side.tabs.has_split_key(&art_key));
                     shell.open_artifact_from_tool(home_thread, art_id, window, cx);
                     assert!(
-                        !shell.is_on_main_tab(),
-                        "open_artifact_from_tool must not yank user from conversation into an existing full-screen main tab"
+                        !shell.is_split_expanded(),
+                        "open_artifact_from_tool must not yank user from conversation into an expanded tab"
                     );
                     shell.open_tab_where(Tab::artifact(&summary), true, window, cx);
                 });
@@ -774,7 +774,7 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
         window
             .update(cx, |_, window, cx| {
                 shell.update(cx, |shell, cx| {
-                    shell.move_main_tab_to_split(&art_key, None, window, cx);
+                    shell.restore_split(window, cx);
                 });
             })
             .unwrap();

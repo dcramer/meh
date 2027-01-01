@@ -2,6 +2,7 @@ mod artifacts;
 mod context;
 mod details;
 mod parts;
+mod placement;
 mod space;
 mod tasks;
 #[cfg(all(test, target_os = "linux"))]
@@ -9,25 +10,25 @@ mod window_tests;
 
 pub(super) use self::artifacts::ArtifactsShown;
 pub(super) use self::parts::{OverviewRow, OverviewSection, Tone, section_action, thread_dot};
+pub(crate) use self::placement::{DOCKED_WIDTH, OverviewPopover};
 pub(crate) use self::tasks::render_pull_request_row;
 use self::{
-    parts::{Tool, dot, sections, tool_grid},
+    parts::{dot, sections},
     tasks::Up,
 };
-use super::layout::{AROUND, CardHost};
+use super::layout::{AROUND, TOP_INSET};
 use crate::{
-    overlays::{Kind, Line},
     shell::Shell,
     tab_drag::DragFrom,
     theme::look,
-    ui::{self, Weight, sentence},
+    ui::{self, sentence},
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
     formatting,
-    overview::{self, Buttons, NOTHING_YET, Row, icon_or_puzzle},
+    overview::{self, NOTHING_YET, Row, icon_or_puzzle},
     query::Shows,
-    tabs::{Key, SpacePanel, Tab, is_same_key, read_url},
+    tabs::{Key, Tab, is_same_key, read_url},
     views::{CHANGE, FILE},
 };
 use meh_proto::{
@@ -38,12 +39,9 @@ use meh_proto::{
 };
 use serde_json::Value;
 
-const ALL_PANELS: &str = "all-panels";
 const OTHER_PANELS: &str = "Other panels";
-const BETWEEN_FOOTER_CARDS: f32 = 8.;
 
 struct OverviewBlocks<T> {
-    tools: Option<T>,
     subthreads: Option<T>,
     work: Option<T>,
     running: Option<T>,
@@ -57,7 +55,6 @@ struct OverviewBlocks<T> {
 impl<T> OverviewBlocks<T> {
     fn in_order(self) -> Vec<T> {
         [
-            self.tools,
             self.subthreads,
             self.work,
             self.running,
@@ -112,25 +109,40 @@ impl WhenBlank {
 }
 
 impl Shell {
-    pub fn render_overview(
-        &mut self,
-        host: CardHost,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub fn render_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.side.subthreads.open {
+            return self.render_all_subthreads(window, cx);
+        }
+        let OverviewParts { items, footer } = self.overview_parts(window, cx);
+        let body = overview_body(items).pt(px(TOP_INSET)).pb(px(AROUND));
+        let body = ui::vertical_scroll("overview-body", &self.side.overview_scroll, body).flex_1();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(body)
+            .children(render_footer(footer, cx))
+            .into_any_element()
+    }
+
+    fn overview_parts(&mut self, window: &mut Window, cx: &mut Context<Self>) -> OverviewParts {
+        self.side.newest.are_drawn();
+        self.side.panels.are_drawn();
+        if let Some(look) = &self.side.info_look {
+            look.now();
+        }
         let new_items = self.side_news(cx);
         let up = self.what_is_up(cx);
         let changes = self.that_opens(CHANGE, cx);
-        let space_docs = self.render_space_documents(host, window, cx);
-        let (with_glance, tools) = self.without_a_place(changes.as_ref(), cx);
+        let space_docs = self.render_space_documents(window, cx);
+        let with_glance = self.panels_with_glance(changes.as_ref(), cx);
         let blocks = OverviewBlocks {
-            tools: self.render_tools(tools, &new_items, window, cx),
             subthreads: self.render_subthreads(cx),
             work: self.render_work(changes.as_deref(), window, cx),
             running: self.render_running(&up, &new_items, window, cx),
             space_docs,
             artifacts: self.render_artifacts(window, cx),
-            automations: self.render_space_automations(host, window, cx),
+            automations: self.render_space_automations(window, cx),
             made: self.render_made(&up, &new_items, window, cx),
             other_panels: self.render_other_panels(&with_glance, &new_items, window, cx),
         };
@@ -148,27 +160,15 @@ impl Shell {
         }
         let trouble = self.side_trouble(cx);
         items.extend(trouble.map(|trouble| ui::quiet(trouble, cx).into_any_element()));
-        let body = sections(items)
-            .px(px(AROUND))
-            .pt(host.top_inset())
-            .pb(px(AROUND));
         let details = self.render_details(&up, window, cx);
-        let context = context.map(|context| match details.is_some() {
-            true => context.mb(px(BETWEEN_FOOTER_CARDS)),
-            false => context,
-        });
-        let has_footer = context.is_some() || details.is_some();
-        let body = ui::vertical_scroll("overview-body", &self.side.overview_scroll, body)
-            .flex_1()
-            .when(has_footer, |body| body.mb(px(BETWEEN_FOOTER_CARDS)));
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(body)
-            .children(context)
-            .children(details)
-            .into_any_element()
+        let footer = [
+            context.map(IntoElement::into_any_element),
+            details.map(IntoElement::into_any_element),
+        ];
+        OverviewParts {
+            items,
+            footer: footer.into_iter().flatten().collect(),
+        }
     }
 
     fn when_blank(&self, has_context: bool, cx: &App) -> WhenBlank {
@@ -198,7 +198,7 @@ impl Shell {
         }
     }
 
-    fn without_a_place(&self, changes: Option<&String>, cx: &App) -> (Vec<&Plugin>, Vec<&Plugin>) {
+    fn panels_with_glance(&self, changes: Option<&String>, cx: &App) -> Vec<&Plugin> {
         let hidden_file_tool = self.hidden_file_tool(cx);
         let has_a_place = |plugin: &&Plugin| {
             plugin.below
@@ -208,56 +208,7 @@ impl Shell {
                 || Some(&plugin.id) == hidden_file_tool.as_ref()
         };
         let others = self.side.there.tabs.iter().filter(|it| !has_a_place(it));
-        others.partition(|it| it.glance.is_some())
-    }
-
-    fn render_tools(
-        &self,
-        mut tools: Vec<&Plugin>,
-        new_items: &[Tab],
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let files = self.that_opens(FILE, cx);
-        tools.sort_by_key(|tool| Some(&tool.id) != files.as_ref());
-        let opened = self.hub.read(cx).index.panels_opened.clone();
-        let kept: Vec<_> = files
-            .into_iter()
-            .chain(opened.unwrap_or_default())
-            .collect();
-        let Buttons { panels, all } = overview::buttons(&tools, &kept);
-        let hidden_has_new = tools.iter().any(|tool| {
-            !panels.iter().any(|shown| shown.id == tool.id)
-                && has_new_key(new_items, &Key::Tool(tool.id.clone()))
-        });
-        let mut its: Vec<_> = self.render_files_tool(window, cx).into_iter().collect();
-        its.extend(panels.into_iter().map(|it| {
-            let is_new = has_new_key(new_items, &Key::Tool(it.id.clone()));
-            let key = SharedString::from(format!("tool-{}", it.id));
-            let tool = tool(key, icon_or_puzzle(&it.icon), &it.name, is_new, cx);
-            Tool {
-                button: self.opens_tool(tool.button, it, window, cx),
-                ..tool
-            }
-        }));
-        its.extend(all.map(|says| {
-            let tool = tool(ALL_PANELS, "layout-grid", &says, hidden_has_new, cx);
-            let button = tool
-                .button
-                .relative()
-                .child(self.spots.record(ALL_PANELS.into()))
-                .on_click(cx.listener(|shell, _, window, cx| {
-                    let at = shell.spots.menu_from_the_left(ALL_PANELS);
-                    shell.show_list(Kind::Panels(at), window, cx);
-                }));
-            Tool { button, ..tool }
-        }));
-        let width = match self.is_narrow_workspace(window) {
-            true => self.widths(window).beside_sidebar(),
-            false => self.widths(window).right_pane(),
-        };
-        let grid = tool_grid(its, width - 2. * AROUND, window);
-        grid.map(IntoElement::into_any_element)
+        others.filter(|it| it.glance.is_some()).collect()
     }
 
     pub(super) fn hidden_file_tool(&self, cx: &App) -> Option<String> {
@@ -265,31 +216,6 @@ impl Shell {
             .is_some_and(|(_, its)| !its.unavailable)
             .then(|| self.that_opens(FILE, cx))
             .flatten()
-    }
-
-    fn render_files_tool(&self, window: &Window, cx: &mut Context<Self>) -> Option<Tool> {
-        self.space_shown(cx).filter(|(_, its)| !its.unavailable)?;
-        let tab = Tab::space(SpacePanel::Files);
-        let tool = tool("space-panel-Files", &tab.icon, &tab.name, false, cx);
-        Some(Tool {
-            button: self.opens_tab(tool.button, tab, window, cx),
-            ..tool
-        })
-    }
-
-    pub fn panel_lines(&self, cx: &App) -> Vec<Line> {
-        let changes = self.that_opens(CHANGE, cx);
-        let (_, tools) = self.without_a_place(changes.as_ref(), cx);
-        let lines = tools.into_iter().map(|its| {
-            let id = its.id.clone();
-            Line {
-                icon: Some(ui::known_icon(&its.icon)),
-                ..Line::new(its.name.clone(), move |shell, window, cx| {
-                    shell.open_tool(&id, Value::Null, window, cx);
-                })
-            }
-        });
-        lines.collect()
     }
 
     fn render_made(
@@ -482,8 +408,8 @@ impl Shell {
         let tab = self.plugin_tab(plugin);
         let drag = self.make_dragged_tab(tab, DragFrom::Overview, None, None, window, cx);
         it.on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
-            let in_tab = event.modifiers().secondary(cx);
-            shell.open_tool_where(&id, Value::Null, in_tab, window, cx);
+            let expanded = event.modifiers().secondary(cx);
+            shell.open_tool_where(&id, Value::Null, expanded, window, cx);
         }))
         .when_some(drag, |it, drag| {
             it.on_drag(drag, self.tab_drag_constructor(cx))
@@ -495,15 +421,25 @@ pub(crate) fn has_new_key(new_items: &[Tab], key: &Key) -> bool {
     new_items.iter().any(|item| is_same_key(&item.key, key))
 }
 
-fn tool(id: impl Into<ElementId>, icon: &str, name: &str, is_new: bool, cx: &App) -> Tool {
-    let words = name.to_owned();
-    let button = ui::button_with_icon(id, icon, words.clone(), words, Weight::Plain, cx)
-        .when(is_new, |button| button.child(dot(look(cx).news)));
-    Tool {
-        button,
-        name: name.to_owned(),
-        is_new,
-    }
+struct OverviewParts {
+    items: Vec<AnyElement>,
+    footer: Vec<AnyElement>,
+}
+
+fn overview_body(items: Vec<AnyElement>) -> Div {
+    sections(items).px(px(AROUND))
+}
+
+fn render_footer(footer: Vec<AnyElement>, cx: &App) -> Option<Div> {
+    (!footer.is_empty()).then(|| {
+        div()
+            .flex()
+            .flex_none()
+            .flex_col()
+            .border_t_1()
+            .border_color(look(cx).line)
+            .children(footer)
+    })
 }
 
 fn tab_id(key: &Key) -> String {
@@ -518,7 +454,6 @@ mod tests {
     #[test]
     fn every_kind_of_thread_has_its_sections_in_one_order() {
         let of_a_space = OverviewBlocks {
-            tools: Some("tools"),
             subthreads: Some("subthreads"),
             work: Some("work"),
             running: Some("running"),
@@ -532,7 +467,6 @@ mod tests {
         assert_eq!(
             all,
             [
-                "tools",
                 "subthreads",
                 "work",
                 "running",
@@ -544,7 +478,6 @@ mod tests {
             ]
         );
         let of_a_project = OverviewBlocks {
-            tools: None,
             subthreads: Some("subthreads"),
             work: Some("work"),
             running: None,

@@ -140,7 +140,11 @@ the same screen size.
   further in. A card starts on it too, and ends where your messages do. Only the message box, and a question or queue on
   it, hangs outside it. On mobile, what you type is 8 further in, clear of the round corner.
 - **What shows when you point has room kept for it.** Nothing moves or gets covered.
-- **The top row is the title bar.** It sits above the pane, holds the tabs and the window's controls, and is what you drag.
+- **Both panes are the same thing.** They have one background, flat to the window's edges, with a `line` between them, and the
+  same tabs, margins and buttons. Only what's in them differs. Just the sidebar has a ground of its own.
+- **The top row is the title bar.** Each pane's tabs are above it: the threads at the left, and what the open thread has open at
+  the right. It also holds the window's controls, and is what you drag. What doesn't fit there goes behind "2 more", and a narrow
+  window shows one row.
 - **A page in settings goes from urgent to rarely read:** what needs you, how it's doing, what you can change, details.
   Versions, commands and addresses are in the details, never in a list. There are two exceptions: an update's row names the
   version, since that's what's new, and a connector's its host, since a name alone could pass for another.
@@ -165,7 +169,7 @@ the same screen size.
 
 Corners have names, in [`corners.rs`](crates/meh-client/src/corners.rs), from least to most round. `small` is for a tick box or a
 tiny picture, `control` for what you click or type in, `card` for a box in a pane or a conversation, `popup` for a dialog, a toast
-and a group of rows, and `frame` for a menu and a whole pane. Phones are rounder under the same names, and the buttons
+and a group of rows, and `frame` for a menu. Phones are rounder under the same names, and the buttons
 at the bottom of their screen are circles or pills.
 
 **What you said is one bubble,** sent or not. `Bubble` in [`corners.rs`](crates/meh-client/src/corners.rs) has its corner and the

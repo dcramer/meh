@@ -6,13 +6,6 @@ const FONT: &str = "\"Geist\", system-ui, sans-serif";
 const MONO: &str = "\"Geist Mono\", ui-monospace, monospace";
 
 impl ThemePalette {
-    pub fn for_panel_page(&self) -> Self {
-        let mut look = *self;
-        look.colours.ink = self.colours.panel;
-        look.colours.raise = self.colours.ink;
-        look
-    }
-
     pub fn page_theme(&self) -> Theme {
         match self.is_dark {
             true => Theme::Dark,

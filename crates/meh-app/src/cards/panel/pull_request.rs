@@ -7,7 +7,7 @@ use crate::{
         view,
     },
     theme::{AppTheme, look},
-    ui,
+    ui::{self, Outlined as _},
     ui_inspector::{self, Named as _},
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -313,11 +313,7 @@ impl PanelView {
             .flex_col()
             .p(px(6.))
             .rounded(ui::corner::CARD)
-            .bg(if self.in_tab {
-                look(cx).raise
-            } else {
-                look(cx).ink
-            })
+            .outlined(&look(cx))
             .children(gates)
             .children(next)
     }

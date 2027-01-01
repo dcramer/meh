@@ -93,7 +93,7 @@ fn serve_artifact(server: ArtifactBundleServer) -> Serve {
 }
 
 impl ArtifactFrame {
-    fn new(on_panel: bool, window: &Window, cx: &mut App) -> Entity<Self> {
+    fn new(window: &Window, cx: &mut App) -> Entity<Self> {
         let host = ArtifactHost::new(InWindow::default(), frame_origin(), Platform::Desktop);
         let web = Rc::downgrade(&host.view().web);
         let key = host.view().key.clone();
@@ -108,7 +108,6 @@ impl ArtifactFrame {
             key,
             names,
             frame: serve,
-            on_panel,
         }
         .spawn(
             frame.downgrade(),
@@ -166,16 +165,12 @@ pub struct ArtifactView {
     region: Region,
     failed: Option<String>,
     paused: bool,
-    on_panel: bool,
     unloading: Option<Task<()>>,
 }
 
 impl ArtifactView {
-    pub fn new(on_panel: bool, cx: &mut App) -> Entity<Self> {
-        cx.new(|_| Self {
-            on_panel,
-            ..Self::default()
-        })
+    pub fn new(cx: &mut App) -> Entity<Self> {
+        cx.new(|_| Self::default())
     }
 
     pub fn webs(&self, cx: &App) -> Option<(Rc<Web>, Region)> {
@@ -197,19 +192,6 @@ impl ArtifactView {
     ) -> Option<T> {
         let frame = &self.mounted.as_ref()?.frame;
         Some(frame.update(cx, |frame, _| run(&mut frame.host)))
-    }
-
-    pub fn set_on_panel(&mut self, on_panel: bool, cx: &mut Context<Self>) {
-        self.on_panel = on_panel;
-        if let Some(mounted) = &self.mounted {
-            let colours = crate::theme::look(cx).its.colours;
-            let background = if on_panel { colours.panel } else { colours.ink };
-            mounted
-                .frame
-                .read(cx)
-                .web()
-                .set_background(crate::page::colour_rgba(background));
-        }
     }
 
     pub fn set_look(&mut self, palette: &ThemePalette, cx: &mut Context<Self>) {
@@ -394,7 +376,7 @@ impl ArtifactView {
         if let Some(mounted) = &self.mounted {
             return mounted.frame.clone();
         }
-        let frame = ArtifactFrame::new(self.on_panel, window, cx);
+        let frame = ArtifactFrame::new(window, cx);
         let weak = frame.downgrade();
         let events = cx.subscribe(&frame, move |this, _, event, cx| match event {
             ArtifactFrameEvent::Action(action) => {

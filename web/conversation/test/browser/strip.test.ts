@@ -126,31 +126,6 @@ test("going back from a tab keeps the conversation scroll position", async () =>
   assert.deepEqual(tab.errors, []);
 });
 
-test("bottom corner masks are hidden in strip mode and on flat-bottom tabs", async () => {
-  const { tab } = await host.open("question", { width: 900, height: 600, platform: "desktop" });
-  const hasLeft = () => tab.run<boolean>("return getComputedStyle(document.body, '::before').content !== 'none'");
-  const hasRight = () => tab.run<boolean>("return getComputedStyle(document.body, '::after').content !== 'none'");
-
-  assert.equal(await hasLeft(), true);
-  assert.equal(await hasRight(), true);
-  await tab.run(`meh.hear({ tell: "corners", bottomLeft: true, bottomRight: false }); ${frame}`);
-  assert.equal(await hasLeft(), true);
-  assert.equal(await hasRight(), false);
-  await tab.run(`meh.hear({ tell: "corners", bottomLeft: false, bottomRight: false }); ${frame}`);
-  assert.equal(await hasLeft(), false);
-  assert.equal(await hasRight(), false);
-  await tab.run(`meh.hear({ tell: "corners", bottomLeft: true, bottomRight: true }); ${frame}`);
-  assert.equal(await hasLeft(), true);
-  assert.equal(await hasRight(), true);
-  await tab.run(`meh.hear({ tell: "strip", on: true }); ${frame}`);
-  assert.equal(await hasLeft(), false);
-  assert.equal(await hasRight(), false);
-  await tab.run(`meh.hear({ tell: "strip", on: false }); ${frame}`);
-  assert.equal(await hasLeft(), true);
-  assert.equal(await hasRight(), true);
-  assert.deepEqual(tab.errors, []);
-});
-
 test("reloading the same thread in strip mode re-reports strip height", async () => {
   const { tab, scene } = await host.open("question", { width: 900, height: 600 });
   await tab.run(`meh.hear({ tell: "strip", on: true }); ${frame}`);

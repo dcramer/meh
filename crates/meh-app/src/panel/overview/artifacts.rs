@@ -77,6 +77,7 @@ impl Shell {
         let rows = artifacts
             .into_iter()
             .map(|(its, is_pinned)| self.render_artifact(thread, &its, is_pinned, window, cx))
+            .map(IntoElement::into_any_element)
             .collect();
         let archived = list.archived.map(|says| {
             section_toggle("overview-toggle-archived-artifacts", says, false, cx)
@@ -109,7 +110,7 @@ impl Shell {
             count => section.count(count),
         };
         let section = section.action(archived).action(all).action(fewer);
-        Some(section.card(rows).render(cx))
+        Some(section.rows(rows).render(cx))
     }
 
     fn render_artifact(
@@ -191,14 +192,13 @@ impl Shell {
         .line(about.join(" · "), cx)
         .action(pin)
         .action(Some(more))
-        .in_card()
         .pressable(cx)
         .group(group)
         .relative()
         .child(self.spots.record(spot.into()))
         .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
-            let in_tab = event.modifiers().secondary(cx) || event.modifiers().control;
-            shell.open_tab_in(thread, tab.clone(), in_tab, window, cx);
+            let expanded = event.modifiers().secondary(cx) || event.modifiers().control;
+            shell.open_tab_in(thread, tab.clone(), expanded, window, cx);
         }))
         .on_mouse_down(
             MouseButton::Right,

@@ -607,7 +607,8 @@ fn rows(all: &[Row], listed: &Listed, can_reach_screens: bool) -> Vec<Value> {
             | Key::Things
             | Key::PullRequest(_)
             | Key::Space(_)
-            | Key::Automation(_) => Value::Null,
+            | Key::Automation(_)
+            | Key::Overview => Value::Null,
         };
         let when = match &tab.key {
             Key::Screen { .. } if !can_reach_screens => "Offline".to_owned(),

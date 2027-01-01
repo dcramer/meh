@@ -91,6 +91,8 @@ pub fn fold_head_in_list(
         .ring(look.focus)
 }
 
+pub const TAB: f32 = 28.;
+
 pub fn tab(tab: Stateful<Div>, active: bool, look: &AppTheme) -> Stateful<Div> {
     let ground = button_ground(look);
     tab.occlude()
@@ -110,6 +112,7 @@ pub fn pane_tab(
 ) -> Stateful<Div> {
     tab(clickable(it, name), active, look)
         .role(Role::Button)
+        .h(px(TAB))
         .rounded(corner::CONTROL)
         .text_size(text::LABEL)
         .when(active, |tab| {

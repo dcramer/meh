@@ -9,14 +9,8 @@ pub(crate) mod space;
 pub(crate) mod terminal;
 
 use crate::{
-    app_state::AppState,
-    html_page::Frame,
-    page::Page,
-    panel::{Region, layout::CardHost},
-    screen::Screen,
-    shell::Shell,
-    ui,
-    ui_inspector::InPage,
+    app_state::AppState, html_page::Frame, page::Page, panel::Region, screen::Screen, shell::Shell,
+    ui, ui_inspector::InPage,
 };
 use gpui_kit::*;
 use meh_app_web::web::Web;
@@ -56,7 +50,7 @@ pub struct CardCtx<'w, 'a> {
 
 pub struct RenderCardCtx<'a> {
     pub width: f32,
-    pub in_tab: bool,
+    pub is_expanded: bool,
     pub ambient_suppressed: bool,
     pub holes: &'a ui::Holes,
     pub spots: &'a ui::Spots,
@@ -67,12 +61,6 @@ pub struct RenderCardCtx<'a> {
     pub on_screen: &'a [OnScreen],
     pub total_things: usize,
     pub icon_of_screens: &'a dyn Fn(&str, &App) -> String,
-}
-
-impl RenderCardCtx<'_> {
-    pub(crate) fn host(&self) -> CardHost {
-        CardHost::from_in_tab(self.in_tab)
-    }
 }
 
 pub struct OpenCardArgs<'a> {
@@ -87,7 +75,6 @@ pub struct OpenCardArgs<'a> {
     pub saved: Option<Value>,
     pub initial_at: Option<Value>,
     pub quiet: bool,
-    pub in_tab: bool,
 }
 
 pub type MenuRun = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -147,7 +134,7 @@ pub struct ArtifactRestoreRequest {
 pub enum CardEvent {
     OpenTab {
         tab: Tab,
-        in_tab: bool,
+        expanded: bool,
     },
     OpenPage(String),
     OpenFile(String),
@@ -185,7 +172,6 @@ pub enum CardEvent {
     ShowArtifactMenu {
         artifact: meh_proto::id::ArtifactId,
         thread: Option<ThreadId>,
-        in_tab: bool,
         at: Point<Pixels>,
     },
     ExportArtifactHtml {
@@ -286,8 +272,6 @@ pub trait OpenCard {
 
     fn hidden(&mut self, _window: &mut Window, _cx: &mut App) {}
 
-    fn set_in_tab(&mut self, _in_tab: bool, _cx: &mut App) {}
-
     fn set_quiet(&mut self, _quiet: bool, _cx: &mut App) {}
 
     fn set_covered(&mut self, _is_covered: bool, _cx: &mut App) {}
@@ -298,7 +282,7 @@ pub trait OpenCard {
         None
     }
 
-    fn header_action_width(&self, _in_tab: bool, _cx: &App) -> f32 {
+    fn header_action_width(&self, _is_expanded: bool, _cx: &App) -> f32 {
         30.
     }
 
@@ -345,7 +329,7 @@ pub trait OpenCard {
     #[cfg(test)]
     fn shows_header_ask_for_test(
         &self,
-        _in_tab: bool,
+        _is_expanded: bool,
         _ambient_suppressed: bool,
         _cx: &App,
     ) -> bool {
@@ -355,7 +339,7 @@ pub trait OpenCard {
     #[cfg(test)]
     fn trigger_header_ask_for_test(
         &self,
-        _in_tab: bool,
+        _is_expanded: bool,
         _ambient_suppressed: bool,
         _cx: &mut App,
     ) -> bool {
@@ -392,6 +376,7 @@ pub fn open(
     cx: &mut Context<Shell>,
 ) -> Option<Box<dyn OpenCard>> {
     match &id.key {
+        Key::Overview => None,
         Key::Tool(name) if name == TERMINAL_PANEL => Some(Box::new(terminal::TerminalCard::open(
             id.thread, args, window, cx,
         ))),

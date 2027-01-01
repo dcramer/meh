@@ -799,7 +799,6 @@ fn tells() -> String {
             look,
             pace: 1.,
             names,
-            on_panel: false,
         },
         WebviewMessage::Load {
             thread,
@@ -977,11 +976,6 @@ fn tells() -> String {
             joined: true,
         },
         WebviewMessage::Strip { on: true },
-        WebviewMessage::Corners {
-            bottom_left: true,
-            bottom_right: false,
-        },
-        WebviewMessage::OnPanel { on: true },
         WebviewMessage::Refreshed,
         WebviewMessage::Screens {
             thread: id(1),

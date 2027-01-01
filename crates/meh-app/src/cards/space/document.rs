@@ -1,10 +1,7 @@
 use crate::{
     app_state::AppState,
     cards::CardEvent,
-    panel::{
-        layout::{CardFrame, CardHost},
-        reply_menu,
-    },
+    panel::{layout::CardFrame, reply_menu},
     theme::look,
     ui::{
         self, Outlined as _, Unavailable as _, Weight,
@@ -894,7 +891,6 @@ impl DocumentView {
 
     pub(super) fn render_body(
         &mut self,
-        host: CardHost,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -916,7 +912,7 @@ impl DocumentView {
         let banners = [note, self.render_behind(cx), trouble]
             .into_iter()
             .flatten();
-        CardFrame::new(host)
+        CardFrame::default()
             .toolbar(self.render_top(cx))
             .banners(banners)
             .finish_padded(content)

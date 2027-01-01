@@ -172,7 +172,9 @@ pub trait Named {
 impl Named for Stateful<Div> {
     fn named(self, name: impl Into<SharedString>) -> Self {
         let name = name.into();
-        self.aria_label(name.clone()).children(spot(name))
+        self.aria_label(name.clone())
+            .children(control(name.clone()))
+            .children(spot(name))
     }
 }
 
@@ -189,7 +191,10 @@ pub fn spot(name: impl Into<SharedString>) -> Option<impl IntoElement> {
 }
 
 #[cfg(test)]
-thread_local!(pub static ROOM: RefCell<Vec<(SharedString, [Bounds<Pixels>; 2])>> = RefCell::default());
+thread_local! {
+    pub static ROOM: RefCell<Vec<(SharedString, [Bounds<Pixels>; 2])>> = RefCell::default();
+    pub static CONTROLS: RefCell<Vec<(SharedString, [Bounds<Pixels>; 2])>> = RefCell::default();
+}
 
 #[cfg(all(test, target_os = "linux"))]
 thread_local!(pub static LAST_DRAWN_VIEW: RefCell<Option<meh_proto::ui::View>> = RefCell::default());
@@ -201,6 +206,20 @@ pub fn room(name: SharedString) -> Option<impl IntoElement> {
         ROOM.with_borrow_mut(|all| all.push(its));
     };
     Some(canvas(placed, |_, (), _, _| {}).absolute().inset_0())
+}
+
+#[cfg(test)]
+fn control(name: SharedString) -> Option<impl IntoElement> {
+    let placed = move |whole, window: &mut Window, _: &mut App| {
+        let its = (name, [whole, window.content_mask().bounds]);
+        CONTROLS.with_borrow_mut(|all| all.push(its));
+    };
+    Some(canvas(placed, |_, (), _, _| {}).absolute().inset_0())
+}
+
+#[cfg(not(test))]
+fn control(_: SharedString) -> Option<Empty> {
+    None
 }
 
 #[cfg(not(test))]

@@ -29,7 +29,6 @@
 }
 :root[data-joined] { --gap: 0px; }
 :root[data-pointing] { --outline: none; }
-:root[data-on-panel] { --page-ground: var(--panel); --table-ground: var(--panel); }
 
 * { box-sizing: border-box; scrollbar-color: var(--bar) transparent; }
 :is(.code, .wide, .preview, .tray ul) { scrollbar-width: thin; }
@@ -56,7 +55,7 @@ button, .link { transition: background-color var(--quick), color var(--quick), o
 
 [hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; }
-body { background: var(--page-ground, var(--ink)); color: var(--thread); font: 15px/1.6 var(--sans); overflow: hidden; overflow-wrap: anywhere; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; transition: opacity var(--quick); }
+body { background: var(--ink); color: var(--thread); font: 15px/1.6 var(--sans); overflow: hidden; overflow-wrap: anywhere; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; transition: opacity var(--quick); }
 :root:not([data-theme="light"]) body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
 body[inert] { opacity: 0.28; }
 p, h1, h2, h3, h4, h5, h6, ul, ol, pre, figure, blockquote { margin: 0; padding: 0; }
@@ -73,8 +72,6 @@ main { max-width: min(var(--reading), 100vw - 2 * var(--margin)); margin-left: c
 .fade-top { position: sticky; top: 0; z-index: 2; height: 20px; margin-bottom: -20px; pointer-events: none; background: linear-gradient(to top, transparent, var(--ink)); }
 .fade { position: sticky; bottom: 0; z-index: 2; height: calc(var(--inset) + var(--asking) + 20px); margin-top: calc(-20px - var(--inset) - var(--asking)); pointer-events: none; background: linear-gradient(to bottom, transparent, var(--ink) 20px); }
 :root:not([style*="--inset"]) .fade { display: none; }
-[data-platform="desktop"]:not([data-strip], [data-flat-bottom-left]) body::before { content: ""; position: fixed; z-index: 4; bottom: 0; left: 0; width: var(--corner-frame); height: var(--corner-frame); pointer-events: none; background: radial-gradient(circle at 100% 0, transparent calc(var(--corner-frame) - 0.5px), var(--rail) var(--corner-frame)); }
-[data-platform="desktop"]:not([data-strip], [data-flat-bottom-right]) body::after { content: ""; position: fixed; z-index: 4; bottom: 0; right: 0; width: var(--corner-frame); height: var(--corner-frame); pointer-events: none; background: radial-gradient(circle at 0 0, transparent calc(var(--corner-frame) - 0.5px), var(--rail) var(--corner-frame)); }
 :root[data-strip] body { overflow-y: auto; }
 :root[data-strip] :is(.scroll, .latest, .pull-to-refresh, .asking-line) { display: none !important; }
 :root[data-strip] .aloud { top: 0; }
@@ -693,7 +690,7 @@ button.tile:active { opacity: 0.8; }
 .audio-rate:hover { color: var(--text); background: var(--button-pointed-at); }
 .audio-mute { flex: none; width: 26px; height: 26px; }
 .audio-note { color: var(--quiet); font-size: 12px; line-height: 18px; }
-.whole-audio { display: grid; place-items: center; padding: 24px 16px; background: var(--page-ground, var(--ink)); }
+.whole-audio { display: grid; place-items: center; padding: 24px 16px; background: var(--ink); }
 .audio-panel { width: min(560px, 100%); display: flex; flex-direction: column; gap: 16px; padding: 20px; border-radius: var(--corner-card); border: var(--edge); }
 .audio-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .audio-emblem { flex: none; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; background: var(--raise-2); color: var(--text); }
@@ -719,7 +716,7 @@ button.tile:active { opacity: 0.8; }
 .video-quality { appearance: auto; border: 0; background: var(--button); color: var(--quiet); font: 400 12px/18px var(--sans); height: 22px; padding: 0 6px; border-radius: var(--corner-control); cursor: pointer; margin-top: -2px; }
 .video-quality:hover { color: var(--text); background: var(--button-pointed-at); }
 .video-note { color: var(--quiet); font-size: 12px; line-height: 18px; }
-.whole-video { display: flex; flex-direction: column; overflow: hidden; background: var(--page-ground, var(--ink)); padding: 8px 16px 16px; gap: 8px; }
+.whole-video { display: flex; flex-direction: column; overflow: hidden; background: var(--ink); padding: 8px 16px 16px; gap: 8px; }
 .whole-video > .video-stage { flex: 1; min-height: 0; max-height: none; aspect-ratio: auto; border-radius: var(--corner-card); }
 .video-foot { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-height: 22px; font-size: 12px; color: var(--quiet); }
 .video-foot:has(> .video-status:empty) { display: none; }
@@ -741,8 +738,8 @@ figcaption code { font-size: 12px; }
 .plot .tick { fill: var(--quiet); font-size: 12px; font-variant-numeric: tabular-nums; }
 .plot .shade { fill: none; stroke-width: 0.7; }
 .plot .line-mark { fill: none; stroke-width: 1.2; stroke-linejoin: round; stroke-linecap: round; }
-.plot .dot { stroke: var(--page-ground, var(--ink)); stroke-width: 2; paint-order: stroke; }
-.whole .plot .dot { stroke: var(--page-ground, var(--ink)); }
+.plot .dot { stroke: var(--ink); stroke-width: 2; paint-order: stroke; }
+.whole .plot .dot { stroke: var(--ink); }
 .plot .hair { stroke: var(--faint); opacity: 0; }
 .plot .hair.on { opacity: 1; }
 .plot .looking [data-at]:not(.on) { opacity: 0.45; }
@@ -803,9 +800,8 @@ figcaption:has(> .media-line) .actions { flex: none; }
 .whole > .frame { height: 100%; display: flex; flex-direction: column; }
 .whole > .frame > .stage { flex: 1; min-height: 0; }
 .whole > .preview { padding: 4px 16px 20px; }
-.whole-picture { height: 100%; display: flex; flex-direction: column; overflow: hidden; background: var(--page-ground, var(--ink)); user-select: none; -webkit-user-select: none; --beside: 16px; }
+.whole-picture { height: 100%; display: flex; flex-direction: column; overflow: hidden; background: var(--ink); user-select: none; -webkit-user-select: none; --beside: 16px; }
 .whole-picture > .viewer-bar { justify-content: flex-end; }
-:root[data-on-panel] .whole-picture > .viewer-bar { padding: 0 10px 8px 16px; }
 .whole-picture .viewer-cell { padding-bottom: 16px; }
 .whole .preview > .code { background: none; padding: 0; overflow: visible; }
 

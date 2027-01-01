@@ -436,7 +436,7 @@ fn a_dragged_row_lands_where_the_line_is_after_scrolling() {
         its.folds(Group::Spaces).await;
         let recent = its.rows(Group::Recent);
         its.pins(&recent).await;
-        its.does(|_, window, _| window.resize(size(px(1100.), px(420.))));
+        its.does(|_, window, _| window.resize(size(px(1100.), px(380.))));
         draws(3, its.window, its.cx).await;
         let pinned = its.rows(Group::Pinned);
         its.drags(pinned[0], Spot::Top(pinned[3])).await;

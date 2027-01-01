@@ -1632,8 +1632,8 @@ test("a picture alone has no arrows and nothing below", async () => {
   assert.deepEqual(await tab.run("return ['.viewer-strip', '.viewer-stage > .icon-button'].map((one) => document.querySelector(one).checkVisibility())"), [false, false]);
 });
 
-const toPanel = '.viewer [aria-label="Open in side panel"]';
-const toTab = '.viewer [aria-label="Open in new tab"]';
+const toPanel = '.viewer [aria-label="Open in split"]';
+const toTab = '.viewer [aria-label="Open expanded"]';
 
 test("a picture you look at moves its gallery to the side panel or a new tab, and the conversation is back", async () => {
   const tab = await looksAt(2);
@@ -3831,8 +3831,8 @@ test("a video card shows a poster and duration inline, plays inline with a quali
   assert.equal(before.duration, "0:30");
   assert.equal(before.hasPlay, true);
   assert.deepEqual(before.actions, [
-    "Open telescope_trailer_30s.mp4 in side panel",
-    "Open telescope_trailer_30s.mp4 in new tab",
+    "Open telescope_trailer_30s.mp4 in split",
+    "Open telescope_trailer_30s.mp4 expanded",
     "Save telescope_trailer_30s.mp4",
   ]);
 
@@ -3906,8 +3906,8 @@ test("an audio card streams metadata, toggles speed and mute, opens whole, and c
   assert.equal(before.rate, "1×");
   assert.equal(before.seekDisabled, false);
   assert.deepEqual(before.actions, [
-    "Open theme_song.wav in side panel",
-    "Open theme_song.wav in new tab",
+    "Open theme_song.wav in split",
+    "Open theme_song.wav expanded",
     "Save theme_song.wav",
   ]);
 

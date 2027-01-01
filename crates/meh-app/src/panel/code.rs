@@ -1,10 +1,11 @@
 use super::{
+    layout::AROUND,
     line_scroll::{self, Line},
     reply_menu,
 };
 use crate::{
     theme::{AppTheme, MONO, mix},
-    ui::{self, Compact as _, Holes, mono},
+    ui::{self, Compact as _, Holes, Outlined as _, mono},
 };
 use gpui_kit::{
     base::{ElementExt as _, SelectableText, TextSelection},
@@ -548,9 +549,8 @@ pub(crate) fn file_card_header(header: FileHeader<'_>, look: &AppTheme) -> State
         .flex()
         .items_center()
         .gap(px(8.))
-        .px(px(12.))
+        .px(px(AROUND))
         .py(px(8.))
-        .bg(look.raise)
         .children(unfolded.map(|is_open| {
             let icon = if is_open {
                 "chevron-down"
@@ -628,19 +628,19 @@ pub(crate) fn render_hunk_header(
     look: &AppTheme,
 ) -> Div {
     let hunk = &diff.hunks[hunk_idx];
-    let hunk_bg = mix(look.panel, look.raise, 0.45);
+    let hunk_bg = mix(look.ink, look.raise, 0.45);
     div()
         .flex()
         .flex_col()
         .w_full()
-        .bg(look.panel)
+        .bg(look.ink)
         .when(!is_first_hunk, |section| section.pt(px(2.)))
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .px(px(12.))
+                .px(px(AROUND))
                 .py(px(5.))
                 .bg(hunk_bg)
                 .font_family(MONO)
@@ -696,7 +696,7 @@ pub(crate) fn render_diff_line(
     let (row_bg, accent, sign, base_color) = match line.kind {
         LineKind::Added => (look.added_row, Some(look.added), "+", look.text),
         LineKind::Removed => (look.removed_row, Some(look.removed), "−", look.text),
-        LineKind::Context => (look.panel, None, "", look.code),
+        LineKind::Context => (look.ink, None, "", look.code),
     };
     let old_color = if line.kind == LineKind::Removed {
         look.removed
@@ -876,7 +876,7 @@ pub(crate) fn diff(spec: StandaloneDiff<'_>, look: &AppTheme) -> AnyElement {
         .flex_col()
         .rounded(ui::corner::CARD)
         .overflow_hidden()
-        .bg(look.panel)
+        .outlined(look)
         .child(header)
         .child(body)
         .into_any_element()
@@ -1028,7 +1028,7 @@ fn render_unwrapped_inline_line(
     let (row_bg, accent, sign, base_color) = match line.kind {
         LineKind::Added => (look.added_row, Some(look.added), "+", look.text),
         LineKind::Removed => (look.removed_row, Some(look.removed), "−", look.text),
-        LineKind::Context => (look.panel, None, "", look.code),
+        LineKind::Context => (look.ink, None, "", look.code),
     };
     let old_color = if line.kind == LineKind::Removed {
         look.removed

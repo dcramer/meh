@@ -1,6 +1,6 @@
 use crate::{
-    About, ActualSize, CloseAll, CloseTabOrWindow, FindFile, Hide, HideOthers, Jump, Minimize,
-    MinimizeAll, MoveTab, NewThread, NextTab, NextThread, NextWaiting, OpenNth, OpenSettings,
+    About, ActualSize, CloseAll, CloseTabOrWindow, ExpandPane, FindFile, Hide, HideOthers, Jump,
+    Minimize, MinimizeAll, NewThread, NextTab, NextThread, NextWaiting, OpenNth, OpenSettings,
     PreviousTab, PreviousThread, Quit, ShowAll, ShowKeys, ThreadAbove, ThreadBelow,
     ToggleConversationView, ToggleSidePanel, ToggleSidebar, ToggleTerminal, ZoomIn, ZoomOut,
     ZoomWindow,
@@ -113,7 +113,7 @@ fn menus() -> Vec<Menu> {
             MenuItem::action("Thread below", ThreadBelow),
             MenuItem::action("Previous tab", PreviousTab),
             MenuItem::action("Next tab", NextTab),
-            MenuItem::action("Move between right pane and top bar", MoveTab),
+            MenuItem::action("Expand or collapse the right pane", ExpandPane),
             MenuItem::submenu(Menu::new("Open").items(nth)),
             MenuItem::Separator,
             MenuItem::action("Close tab or window", CloseTabOrWindow),
@@ -129,7 +129,7 @@ fn menus() -> Vec<Menu> {
         ]),
         Menu::new("View").items([
             MenuItem::action("Show or hide the sidebar", ToggleSidebar),
-            MenuItem::action("Show or hide the side panel", ToggleSidePanel),
+            MenuItem::action("Show or hide the right pane", ToggleSidePanel),
             MenuItem::action("Show or hide the terminal", ToggleTerminal),
             MenuItem::action(
                 "Switch between summary and transcript",

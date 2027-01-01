@@ -120,13 +120,12 @@ impl OpenCard for SpaceCard {
         }
     }
 
-    fn render(&mut self, ctx: &RenderCardCtx<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
-        let host = ctx.host();
+    fn render(&mut self, _: &RenderCardCtx<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
         match &self.view {
-            View::Document(view) => view.update(cx, |view, cx| view.render_body(host, window, cx)),
-            View::Files(view) => view.update(cx, |view, cx| view.render_body(host, window, cx)),
+            View::Document(view) => view.update(cx, |view, cx| view.render_body(window, cx)),
+            View::Files(view) => view.update(cx, |view, cx| view.render_body(window, cx)),
             View::Settings { form, scroll } => {
-                layout::padded_scroll("space-settings", scroll, host, Some(px(560.)), form.clone())
+                layout::padded_scroll("space-settings", scroll, Some(px(560.)), form.clone())
             }
         }
     }

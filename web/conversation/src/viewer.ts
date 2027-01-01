@@ -29,7 +29,7 @@ export class Viewer {
       this.close();
       panel.openGallery(items, at, inTab);
     };
-    this.#toPanel = iconButton("panel", "Open in side panel", (event) => openIn(isNewTab(event)));
+    this.#toPanel = iconButton("panel", "Open in split", (event) => openIn(isNewTab(event)));
     const bar = el(
       "div",
       { class: "viewer-bar" },
@@ -57,7 +57,7 @@ export class Viewer {
     this.#toPanel.hidden = !this.#panel.hasPanel;
     if (this.#panel.hasPanel) {
       if (!this.#toTab) {
-        this.#toTab = iconButton("tab", "Open in new tab", () => {
+        this.#toTab = iconButton("tab", "Open expanded", () => {
           const items = galleryItems(this.#stage.pictures);
           const cur = this.#stage.at;
           this.close();

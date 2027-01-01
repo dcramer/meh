@@ -8,7 +8,7 @@ use gpui_kit::*;
 use meh_client::{
     artifact_store::{move_targets, moved_toast, owner_display_name},
     cards::CardId,
-    tabs::{Key, RowTab, SplitOpen, Tab},
+    tabs::{Key, Tab},
     views::{needs_a_newer_gateway, places},
 };
 use meh_link::api::{
@@ -23,17 +23,22 @@ pub(crate) enum ArtifactMenuPlace {
     SidebarPinned,
     Overview { thread: ThreadId },
     SplitTab { thread: ThreadId, on_tab: bool },
-    MainTab { thread: ThreadId, on_tab: bool },
     Standalone,
 }
 
 impl ArtifactMenuPlace {
+    pub(crate) fn of_card(thread: Option<ThreadId>) -> Self {
+        thread.map_or(Self::Standalone, |thread| Self::SplitTab {
+            thread,
+            on_tab: false,
+        })
+    }
+
     fn thread(self) -> Option<ThreadId> {
         match self {
             Self::SidebarSpace { thread }
             | Self::Overview { thread }
-            | Self::SplitTab { thread, .. }
-            | Self::MainTab { thread, .. } => Some(thread),
+            | Self::SplitTab { thread, .. } => Some(thread),
             Self::SidebarPinned | Self::Standalone => None,
         }
     }
@@ -56,45 +61,6 @@ enum ActiveArtifactCard {
 }
 
 impl Shell {
-    pub(crate) fn artifact_menu_place_for_card(
-        &self,
-        artifact: ArtifactId,
-        thread: Option<ThreadId>,
-        in_tab: bool,
-    ) -> ArtifactMenuPlace {
-        match (thread, in_tab) {
-            (Some(thread), true)
-                if self.side.thread == Some(thread)
-                    && self
-                        .side
-                        .tabs
-                        .split
-                        .iter()
-                        .any(|tab| tab.key == Key::Artifact(artifact))
-                    && !self
-                        .side
-                        .tabs
-                        .main
-                        .iter()
-                        .any(|tab| tab.key == Key::Artifact(artifact)) =>
-            {
-                ArtifactMenuPlace::SplitTab {
-                    thread,
-                    on_tab: false,
-                }
-            }
-            (Some(thread), true) => ArtifactMenuPlace::MainTab {
-                thread,
-                on_tab: false,
-            },
-            (Some(thread), false) => ArtifactMenuPlace::SplitTab {
-                thread,
-                on_tab: false,
-            },
-            (None, _) => ArtifactMenuPlace::Standalone,
-        }
-    }
-
     fn active_artifact_card(
         &self,
         artifact: ArtifactId,
@@ -112,7 +78,6 @@ impl Shell {
                     .tabs
                     .split
                     .iter()
-                    .chain(self.side.tabs.main.iter())
                     .any(|tab| tab.key == Key::Artifact(artifact))
                 && self
                     .cards
@@ -122,8 +87,7 @@ impl Shell {
             ArtifactMenuPlace::Standalone => {
                 standalone_showing.then_some(ActiveArtifactCard::Standalone)
             }
-            ArtifactMenuPlace::SplitTab { thread, .. }
-            | ArtifactMenuPlace::MainTab { thread, .. } => {
+            ArtifactMenuPlace::SplitTab { thread, .. } => {
                 thread_open(thread).then_some(ActiveArtifactCard::Thread(thread))
             }
             ArtifactMenuPlace::SidebarSpace { thread } | ArtifactMenuPlace::Overview { thread } => {
@@ -237,16 +201,6 @@ impl Shell {
                 if self.side.thread == Some(thread) {
                     self.select_split_tab(&Key::Artifact(artifact), window, cx);
                 }
-            }
-            ArtifactMenuPlace::MainTab { thread, .. } => {
-                self.select_row_tab(
-                    RowTab::Item {
-                        owner: thread,
-                        key: Key::Artifact(artifact),
-                    },
-                    window,
-                    cx,
-                );
             }
             ArtifactMenuPlace::Standalone => {}
         }
@@ -568,30 +522,36 @@ impl Shell {
                 placement.push(Line {
                     icon: Some("columns-2"),
                     ..Line::new("Open in split", move |shell, window, cx| {
-                        shell.go_and_open_in_split(thread, tab_split.clone(), window, cx);
+                        shell.go_and_open_split_tab(thread, tab_split.clone(), false, window, cx);
                     })
                 });
                 placement.push(Line {
                     icon: Some("maximize-2"),
-                    ..Line::new("Open in full tab", move |shell, window, cx| {
-                        shell.go_and_open(thread, tab_full.clone(), true, window, cx);
+                    ..Line::new("Open expanded", move |shell, window, cx| {
+                        shell.go_and_open_split_tab(thread, tab_full.clone(), true, window, cx);
                     })
                 });
             }
             ArtifactMenuPlace::SidebarPinned => {
-                if active_thread.is_some() {
+                if let Some(thread) = active_thread {
                     let tab_split = tab.clone();
                     let tab_full = tab.clone();
                     placement.push(Line {
                         icon: Some("columns-2"),
                         ..Line::new("Open in split", move |shell, window, cx| {
-                            shell.open_split_tab(tab_split.clone(), SplitOpen::Pinned, window, cx);
+                            shell.go_and_open_split_tab(
+                                thread,
+                                tab_split.clone(),
+                                false,
+                                window,
+                                cx,
+                            );
                         })
                     });
                     placement.push(Line {
                         icon: Some("maximize-2"),
-                        ..Line::new("Open in full tab", move |shell, window, cx| {
-                            shell.open_tab_where(tab_full.clone(), true, window, cx);
+                        ..Line::new("Open expanded", move |shell, window, cx| {
+                            shell.go_and_open_split_tab(thread, tab_full.clone(), true, window, cx);
                         })
                     });
                 } else if self.at != At::Artifact(artifact) {
@@ -609,57 +569,20 @@ impl Shell {
                 placement.push(Line {
                     icon: Some("columns-2"),
                     ..Line::new("Open in split", move |shell, window, cx| {
-                        shell.go_and_open_in_split(thread, tab_split.clone(), window, cx);
+                        shell.go_and_open_split_tab(thread, tab_split.clone(), false, window, cx);
                     })
                 });
                 placement.push(Line {
                     icon: Some("maximize-2"),
-                    ..Line::new("Open in full tab", move |shell, window, cx| {
+                    ..Line::new("Open expanded", move |shell, window, cx| {
                         shell.open_tab_in(thread, tab_full.clone(), true, window, cx);
                     })
                 });
             }
             ArtifactMenuPlace::SplitTab { on_tab, .. } => {
-                let key = Key::Artifact(artifact);
-                let move_key = key.clone();
-                placement.push(Line {
-                    icon: Some("maximize-2"),
-                    ..Line::new("Open in full tab", move |shell, window, cx| {
-                        shell.move_split_to_tab(&move_key, window, cx);
-                    })
-                });
-                if on_tab {
-                    placement.push(Line {
-                        icon: Some("x"),
-                        ..Line::new("Close tab", move |shell, window, cx| {
-                            shell.close_split_tab(&key, window, cx);
-                        })
-                    });
-                }
-            }
-            ArtifactMenuPlace::MainTab { thread, on_tab } => {
-                let key = Key::Artifact(artifact);
-                let tab_split = tab.clone();
-                let move_key = key.clone();
-                placement.push(Line {
-                    icon: Some("columns-2"),
-                    ..Line::new("Open in split", move |shell, window, cx| {
-                        if shell.side.thread == Some(thread) {
-                            shell.move_main_tab_to_split(&move_key, None, window, cx);
-                        } else {
-                            shell.go_and_open_in_split(thread, tab_split.clone(), window, cx);
-                        }
-                    })
-                });
-                if on_tab {
-                    let close_target = RowTab::Item { owner: thread, key };
-                    placement.push(Line {
-                        icon: Some("x"),
-                        ..Line::new("Close tab", move |shell, window, cx| {
-                            shell.close_row_tab(&close_target, window, cx);
-                        })
-                    });
-                }
+                let mut lines = self.split_tab_lines(Key::Artifact(artifact));
+                lines.truncate(if on_tab { lines.len() } else { 1 });
+                placement.extend(lines);
             }
             ArtifactMenuPlace::Standalone => {}
         }
@@ -867,52 +790,54 @@ impl Shell {
         Some(all)
     }
 
-    pub(crate) fn show_item_tab_menu(
+    fn split_tab_lines(&self, key: Key) -> Vec<Line> {
+        let is_expanded = self.is_split_expanded();
+        let (icon, words) = match is_expanded {
+            true => ("minimize-2", "Collapse"),
+            false => ("maximize-2", "Expand"),
+        };
+        let close_key = key.clone();
+        vec![
+            Line {
+                icon: Some(icon),
+                ..Line::new(words, move |shell, window, cx| {
+                    shell.select_split_tab(&key, window, cx);
+                    match is_expanded {
+                        true => shell.restore_split(window, cx),
+                        false => shell.expand_split(window, cx),
+                    }
+                })
+            },
+            Line {
+                icon: Some("x"),
+                ..Line::new("Close tab", move |shell, window, cx| {
+                    shell.close_split_tab(&close_key, window, cx);
+                })
+            },
+        ]
+    }
+
+    pub(crate) fn show_split_tab_menu(
         &mut self,
-        owner: ThreadId,
-        key: Key,
-        is_split: bool,
+        key: &Key,
         at: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let lines = if is_split {
-            let promote_key = key.clone();
-            let close_key = key;
-            vec![
-                Line {
-                    icon: Some("maximize-2"),
-                    ..Line::new("Open in full tab", move |shell, window, cx| {
-                        shell.move_split_to_tab(&promote_key, window, cx);
-                    })
-                },
-                Line {
-                    icon: Some("x"),
-                    ..Line::new("Close tab", move |shell, window, cx| {
-                        shell.close_split_tab(&close_key, window, cx);
-                    })
-                },
-            ]
-        } else {
-            let move_key = key.clone();
-            let close_target = RowTab::Item { owner, key };
-            let mut lines = Vec::new();
-            if self.side.thread == Some(owner) {
-                lines.push(Line {
-                    icon: Some("columns-2"),
-                    ..Line::new("Open in split", move |shell, window, cx| {
-                        shell.move_main_tab_to_split(&move_key, None, window, cx);
-                    })
-                });
-            }
-            lines.push(Line {
-                icon: Some("x"),
-                ..Line::new("Close tab", move |shell, window, cx| {
-                    shell.close_row_tab(&close_target, window, cx);
-                })
-            });
-            lines
+        let Some(thread) = self.side.thread else {
+            return;
         };
+        if let Key::Artifact(artifact) = key {
+            let place = ArtifactMenuPlace::SplitTab {
+                thread,
+                on_tab: true,
+            };
+            return self.show_artifact_menu(*artifact, place, at, window, cx);
+        }
+        let mut lines = self.split_tab_lines(key.clone());
+        if self.is_narrow_workspace(window) {
+            lines.remove(0);
+        }
         self.show_menu(at, lines, window, cx);
     }
 }
@@ -948,6 +873,7 @@ mod tests {
             "link",
             "maximize-2",
             "message-square",
+            "minimize-2",
             "pencil",
             "pin",
             "pin-off",
@@ -996,6 +922,9 @@ mod tests {
             "panel::artifact_menu::tests::unified_artifact_thread_space_and_tab_menus",
             Scenario::Spaces,
             async move |shell, window, cx| {
+                window
+                    .update(cx, |_, window, _| window.resize(size(px(1200.), px(720.))))
+                    .unwrap();
                 draws(2, window, cx).await;
 
                 let (project_thread, subthread, space_thread, artifact_id) = window
@@ -1090,10 +1019,6 @@ mod tests {
                                     thread: project_thread,
                                 },
                                 ArtifactMenuPlace::SplitTab {
-                                    thread: project_thread,
-                                    on_tab: true,
-                                },
-                                ArtifactMenuPlace::MainTab {
                                     thread: project_thread,
                                     on_tab: true,
                                 },
@@ -1295,75 +1220,18 @@ mod tests {
                             assert_eq!(space_titles.last().map(String::as_str), Some("Delete…"));
                             shell.leave_over(window, cx);
 
-                            shell.show_item_tab_menu(
-                                project_thread,
-                                Key::File("README.md".to_owned()),
-                                true,
+                            shell.show_split_tab_menu(
+                                &Key::File("README.md".to_owned()),
                                 point(px(20.), px(20.)),
                                 window,
                                 cx,
                             );
-                            let split_item_titles: Vec<String> = shell
+                            let split_tab_titles: Vec<String> = shell
                                 .lines(cx)
                                 .into_iter()
                                 .map(|l| l.title)
                                 .collect();
-                            assert_eq!(split_item_titles, vec!["Open in full tab", "Close tab"]);
-                            shell.leave_over(window, cx);
-
-                            shell.hub.update(cx, |hub, cx| {
-                                hub.board.index.beneath(|index| {
-                                    if let Some(listed) = index.threads.get_mut(&project_thread) {
-                                        listed.summary.other_prs = (102..=110)
-                                            .map(|number| PullRequest {
-                                                node: String::new(),
-                                                number,
-                                                title: format!("PR {number}"),
-                                                url: format!(
-                                                    "https://github.com/dcramer/meh/pull/{number}"
-                                                ),
-                                                state: PrState::Open,
-                                                checks: Checks::None,
-                                                changes_requested: false,
-                                                status: PrStatus::Open,
-                                            })
-                                            .collect();
-                                    }
-                                });
-                                cx.notify();
-                            });
-                            shell.show_thread_menu(
-                                project_thread,
-                                point(px(20.), px(20.)),
-                                window,
-                                cx,
-                            );
-                            let many_pr_line = shell
-                                .lines(cx)
-                                .into_iter()
-                                .find(|l| l.title == "Pull requests")
-                                .expect("Pull requests submenu for >8 PRs");
-                            assert_eq!(many_pr_line.inside.len(), 10);
-                            assert!(
-                                many_pr_line.icon.is_some(),
-                                ">8 PRs submenu must keep its leading icon"
-                            );
-                            shell.leave_over(window, cx);
-
-                            shell.show_item_tab_menu(
-                                project_thread,
-                                Key::File("README.md".to_owned()),
-                                false,
-                                point(px(20.), px(20.)),
-                                window,
-                                cx,
-                            );
-                            let main_item_titles: Vec<String> = shell
-                                .lines(cx)
-                                .into_iter()
-                                .map(|l| l.title)
-                                .collect();
-                            assert_eq!(main_item_titles, vec!["Open in split", "Close tab"]);
+                            assert_eq!(split_tab_titles, vec!["Expand", "Close tab"]);
                             shell.leave_over(window, cx);
 
                             let art_summary = shell
@@ -1380,18 +1248,6 @@ mod tests {
                                 false,
                                 window,
                                 cx,
-                            );
-                            let in_split_place = shell.artifact_menu_place_for_card(
-                                artifact_id,
-                                Some(project_thread),
-                                true,
-                            );
-                            assert_eq!(
-                                in_split_place,
-                                ArtifactMenuPlace::SplitTab {
-                                    thread: project_thread,
-                                    on_tab: false,
-                                }
                             );
                             shell.open_artifact_from_place(artifact_id, window, cx);
                             shell.go(At::Thread(project_thread), window, cx);
