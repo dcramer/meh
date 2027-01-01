@@ -43,7 +43,7 @@ use crate::{
     speech::{Speech, YourWords},
     sync_status::{RefreshedBy, SyncStatus},
     temp_files::AllHanded,
-    toasts::PhoneToasts,
+    toasts::{PhoneToasts, ToastAction},
     todos,
     usage::Usage,
     view,
@@ -95,7 +95,7 @@ use meh_link::{
         provider_keys::{FinishProviderSignIn, ProviderSignInStarted, StartProviderSignIn},
         settings::{Change, SetHeardAs, SetWord},
         sign_ins::SignInTo,
-        threads::{SuggestTitle, ThreadsFound},
+        threads::{AdoptThread, SuggestTitle, ThreadsFound},
         updates::{CheckAgent, UpdateAgent},
         views::Clicked,
     },
@@ -845,6 +845,7 @@ impl Actor {
 
     fn settle(&mut self) {
         self.settle_toasts_at(Instant::now());
+        self.send_held_once_settled();
         self.settle_sync_at(Instant::now());
         if self.told_updating != self.is_gateway_updating() {
             self.tell_standing();
@@ -1604,12 +1605,7 @@ impl Actor {
                 };
                 self.toast_words(kind, words);
             }
-            Ask::CloseToast { toast } => {
-                let active = self.toasts_active();
-                if let Some(said) = self.toasts.close(toast, Instant::now(), active) {
-                    self.tell(said);
-                }
-            }
+            Ask::CloseToast { toast } => self.close_toast(toast),
             Ask::Chose { thread } => {
                 self.pending_jump
                     .take_if(|jump| Some(jump.thread) != thread);
@@ -2034,6 +2030,7 @@ impl Actor {
                 }
                 self.dirty = true;
             }
+            Ask::DropOnSpace { thread, space } => self.move_to_space(thread, space),
             Ask::ChangeArtifact { artifact, command } => {
                 self.run_artifact_command(artifact, command);
             }
@@ -2683,6 +2680,45 @@ impl Actor {
     fn settle_toasts_at(&mut self, now: Instant) {
         let active = self.toasts_active();
         if let Some(said) = self.toasts.settle(now, active) {
+            self.tell(said);
+        }
+    }
+
+    fn move_to_space(&mut self, thread: ThreadId, space: ThreadId) {
+        self.dirty = true;
+        if !self.board.adopters(thread).contains(&space) {
+            return;
+        }
+        self.send_held();
+        let asked = AdoptThread {
+            thread,
+            parent: space,
+            was: None,
+        };
+        if let Some(change) = self.board.hold(asked) {
+            let name = &self.board.index.threads[&space].summary.title;
+            self.toast_undoable(format!("Moved to {name}"), ToastAction::TakeBack(change));
+        }
+    }
+
+    fn send_held(&mut self) {
+        if let Some((toast, _)) = self.toasts.held_change() {
+            self.close_toast(toast);
+        }
+        self.board.send_held();
+    }
+
+    fn send_held_once_settled(&mut self) {
+        let held = self.toasts.held_change();
+        let can_undo = held.is_some_and(|(_, change)| self.board.is_held(change));
+        if !can_undo || !self.you.is_in_front() {
+            self.send_held();
+        }
+    }
+
+    fn close_toast(&mut self, toast: u64) {
+        let active = self.toasts_active();
+        if let Some(said) = self.toasts.close(toast, Instant::now(), active) {
             self.tell(said);
         }
     }

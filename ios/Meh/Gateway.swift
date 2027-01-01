@@ -80,8 +80,10 @@ struct SidebarRow: Codable, Identifiable, Hashable, Sendable {
     let artifactsExpanded: Bool?
     let item: [String: String]?
     let moves: [SidebarMove]?
+    let adopters: [String]?
 
     var canMove: Bool { !(moves ?? []).isEmpty }
+    var canDrag: Bool { canMove || !(adopters ?? []).isEmpty }
 }
 
 struct SidebarMove: Codable, Hashable, Sendable {

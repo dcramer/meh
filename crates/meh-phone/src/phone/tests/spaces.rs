@@ -1156,6 +1156,47 @@ fn a_dropped_row_lands_above_the_one_below_it() {
 }
 
 #[test]
+fn a_thread_dropped_on_a_space_moves_there_once_it_can_no_longer_be_undone() {
+    let mut its = visit();
+    let row = its.rows("recent").remove(0);
+    let (thread, space) = (row["thread"].clone(), row["adopters"][0].clone());
+    assert!(its.threads("spaces").contains(&space), "{row}");
+    assert!(
+        its.rows("spaces")
+            .iter()
+            .all(|row| row["adopters"] == json!([]))
+    );
+    let is_listed = |its: &mut Visit| its.threads("recent").contains(&thread);
+    let drops = |its: &mut Visit| {
+        its.ask(json!({"ask": "drop_on_space", "thread": thread, "space": space}));
+        assert!(!is_listed(its), "it shows at once");
+        let (toast, change) = its.bench.actor.toasts.held_change().expect("an Undo");
+        assert!(its.bench.actor.board.is_held(change));
+        (toast, change)
+    };
+
+    let (toast, change) = drops(&mut its);
+    its.ask(json!({"ask": "toast_action", "id": toast}));
+    assert!(is_listed(&mut its));
+    assert!(!its.bench.actor.board.is_held(change));
+
+    for ends in ["close_toast", "in_back"] {
+        let (toast, change) = drops(&mut its);
+        its.ask(json!({"ask": ends, "toast": toast}));
+        assert_eq!(its.bench.actor.toasts.held_change(), None, "{ends}");
+        assert!(!its.bench.actor.board.is_held(change), "{ends}");
+        assert!(!is_listed(&mut its), "it was sent, not taken back: {ends}");
+        its.ask(json!({"ask": "in_front"}));
+        let back = json!({"ask": "tell", "thread": thread, "command": {"do": "detach"}});
+        its.ask(back);
+        assert!(is_listed(&mut its), "{ends}");
+    }
+
+    its.ask(json!({"ask": "drop_on_space", "thread": thread, "space": thread}));
+    assert!(is_listed(&mut its), "only a space takes threads");
+}
+
+#[test]
 fn a_drop_never_pins_or_unpins() {
     let mut its = visit();
     let recent = its.rows("recent");

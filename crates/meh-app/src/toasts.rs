@@ -11,12 +11,11 @@ pub use meh_client::toasts::MOST;
 use meh_client::{
     artifact_commands::CANT_UNDO,
     thread_commands::ToThread,
-    toasts::{Kind, Toast as ClientToast, Toasts as ClientToasts, Words},
+    toasts::{Kind, TIME_TO_UNDO, Toast as ClientToast, Toasts as ClientToasts, Words},
 };
 use std::time::Duration;
 
 const LOOKS_EVERY: Duration = Duration::from_millis(200);
-const TIME_TO_UNDO: Duration = Duration::from_secs(8);
 const STAYS_COPIED: Duration = Duration::from_millis(1600);
 
 #[derive(Clone)]

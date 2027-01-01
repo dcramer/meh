@@ -250,7 +250,7 @@ struct Sidebar: View {
                 }
                 .coordinateSpace(.named(RowDrag.space))
             }
-            .sensoryFeedback(trigger: drag.before) { _, _ in drag.row == nil ? nil : .selection }
+            .sensoryFeedback(trigger: [drag.before, drag.over]) { _, _ in drag.row == nil ? nil : .selection }
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.immediately)
             .refreshable { await gateway.refresh() }
@@ -357,7 +357,7 @@ struct Sidebar: View {
                     RowView(
                         row: row,
                         isOpen: isRowOpen,
-                        isDragged: drag.row == row.id,
+                        isRaised: drag.isRaised(row.id),
                         menu: menu
                     ) {
                         go(.thread(row.thread))
@@ -1089,10 +1089,10 @@ private struct ProjectTile: View {
     let state: RowState
     let working: Bool
     let isOpen: Bool
-    let isDragged: Bool
+    let isRaised: Bool
     @Environment(\.look) private var look
 
-    private var cutout: Color { isDragged ? look.raise3 : isOpen ? look.pick : look.rail }
+    private var cutout: Color { isRaised ? look.raise3 : isOpen ? look.pick : look.rail }
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
@@ -1131,12 +1131,12 @@ private struct ProjectTile: View {
 private struct RowView: View {
     let row: SidebarRow
     let isOpen: Bool
-    let isDragged: Bool
+    let isRaised: Bool
     let menu: RowMenu
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) { RowLabel(row: row, isOpen: isOpen, isDragged: isDragged) }
+        Button(action: action) { RowLabel(row: row, isOpen: isOpen, isRaised: isRaised) }
             .buttonStyle(Press())
             .opacity(menu.highlighted == row.id ? 0 : 1)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(RowDrag.space)) } action: { menu.frames[row.id] = $0 }
@@ -1153,7 +1153,7 @@ private struct RowView: View {
 struct RowLabel: View {
     let row: SidebarRow
     let isOpen: Bool
-    var isDragged = false
+    var isRaised = false
     @Environment(\.look) private var look
 
     private var asks: String? {
@@ -1171,7 +1171,7 @@ struct RowLabel: View {
                 state: row.state,
                 working: row.working,
                 isOpen: isOpen,
-                isDragged: isDragged
+                isRaised: isRaised
             )
             .padding(.top, isTwoLine ? 2 : 0)
             VStack(alignment: .leading, spacing: 2) {
@@ -1202,7 +1202,7 @@ struct RowLabel: View {
         .holdsText(height)
         .background {
             RoundedRectangle(cornerRadius: Rounded.control)
-                .fill(isOpen && !isDragged ? look.pick : .clear)
+                .fill(isOpen && !isRaised ? look.pick : .clear)
         }
         .contentShape(Rectangle())
     }

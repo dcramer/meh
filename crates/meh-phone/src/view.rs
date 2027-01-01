@@ -492,6 +492,7 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
                             true => moves(at, count),
                             false => json!([]),
                         },
+                        "adopters": board.adopters(row.thread),
                         "space_id": space_id,
                         "artifacts": artifacts,
                         "total_artifacts": total_artifacts,

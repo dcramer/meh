@@ -1174,16 +1174,16 @@ impl Actor {
         self.tell_artifact();
         if let Some(Receipt { says, undo }) = receipt {
             match undo {
-                Some(undo) => self.toast_undoable(says, undo),
+                Some(undo) => self.toast_undoable(says, ToastAction::UndoArtifact(undo)),
                 None => self.toast_done(&says),
             }
         }
     }
 
-    fn toast_undoable(&mut self, what: String, undo: Undo) {
+    pub(super) fn toast_undoable(&mut self, what: String, undo: ToastAction) {
         let active = self.toasts_active();
         let words = Words { what, more: None };
-        let (action, now) = (Some(ToastAction::UndoArtifact(undo)), Instant::now());
+        let (action, now) = (Some(undo), Instant::now());
         let said = self
             .toasts
             .add_with_action(Kind::Done, words, action, now, active);
@@ -1193,7 +1193,16 @@ impl Actor {
     }
 
     pub(super) fn run_toast_action(&mut self, action: ToastAction) {
-        let ToastAction::UndoArtifact(Undo { command, says }) = action;
+        let Undo { command, says } = match action {
+            ToastAction::UndoArtifact(undo) => undo,
+            ToastAction::TakeBack(change) => {
+                if !self.board.take_back(change) {
+                    self.toast_cant(CANT_UNDO);
+                }
+                self.dirty = true;
+                return;
+            }
+        };
         let undone = self.board.change_artifact(command);
         self.artifact.sync_glances(&self.board);
         self.tell_artifact();

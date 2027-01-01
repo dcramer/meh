@@ -57,7 +57,7 @@ final class RowMenuView: UIView, UIContextMenuInteractionDelegate, UIGestureReco
     }
 
     func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        touch.phase != .began && content.menu.highlighted != nil && row?.canMove == true
+        touch.phase != .began && content.menu.highlighted != nil && row?.canDrag == true
     }
 
     func gestureRecognizer(
@@ -68,16 +68,16 @@ final class RowMenuView: UIView, UIContextMenuInteractionDelegate, UIGestureReco
 
     @objc private func dragRow() {
         let finger = pan.location(in: self).y
+        let isInList = interaction.view.map { $0.bounds.contains(pan.location(in: $0)) } ?? false
         switch pan.state {
         case .began:
-            guard let id = row?.id, let section = content.gateway.sections.first(where: { $0.rows.contains { $0.id == id } })
-            else { return }
+            guard let id = row?.id else { return }
             previewView?.isHidden = true
             content.menu.highlighted = nil
-            content.drag.begin(id, in: section, at: convert(pan.start, from: window).y)
-            content.drag.move(to: finger)
+            content.drag.begin(id, in: content.gateway.sections, at: convert(pan.start, from: window).y)
+            content.drag.move(to: finger, isInList: isInList)
             interaction.dismissMenu()
-        case .changed: content.drag.move(to: finger)
+        case .changed: content.drag.move(to: finger, isInList: isInList)
         case .ended: content.drag.drop(in: content.gateway)
         default: content.drag.cancel()
         }

@@ -24,6 +24,7 @@ use crate::{
     queue::{self, By, Queue, Waiting, Went, is_an_older_gateways},
     settings::Wanted,
     sidebar::{self, Direction, Group, Showing, SidebarDrop},
+    spaces,
     tabs::Key,
     thread_commands::ToThread,
     webview_inbound::WebviewCall,
@@ -752,6 +753,13 @@ impl ClientState {
             SidebarItem::Space(_) => self.index.sidebar_order.is_some(),
         };
         self.can_operate() && can_go_somewhere
+    }
+
+    pub fn adopters(&self, thread: ThreadId) -> BTreeSet<ThreadId> {
+        match self.can_operate() {
+            true => spaces::adopters(&self.index, thread),
+            false => BTreeSet::new(),
+        }
     }
 
     pub fn drop_on(

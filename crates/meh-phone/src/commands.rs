@@ -285,6 +285,10 @@ pub enum Ask {
         section: String,
         before: Option<SidebarItem>,
     },
+    DropOnSpace {
+        thread: ThreadId,
+        space: ThreadId,
+    },
     ChangeArtifact {
         artifact: ArtifactId,
         command: ArtifactDoes,
@@ -790,6 +794,7 @@ impl Ask {
             | Self::PinPage { .. }
             | Self::MoveInSidebar { .. }
             | Self::DropInSidebar { .. }
+            | Self::DropOnSpace { .. }
             | Self::ChangeArtifact { .. }
             | Self::ArtifactRestoreVersion { .. }
             | Self::AnswerHtmlConfirmation { .. }

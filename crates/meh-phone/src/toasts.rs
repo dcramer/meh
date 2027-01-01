@@ -1,6 +1,6 @@
 use meh_client::{
     artifact_commands::Undo,
-    toasts::{Kind, Toasts, Words},
+    toasts::{Kind, TIME_TO_UNDO, Toasts, Words},
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -9,12 +9,13 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ToastAction {
     UndoArtifact(Undo),
+    TakeBack(u64),
 }
 
 impl ToastAction {
     pub fn label(&self) -> &'static str {
         match self {
-            Self::UndoArtifact(_) => "Undo",
+            Self::UndoArtifact(_) | Self::TakeBack(_) => "Undo",
         }
     }
 }
@@ -87,9 +88,21 @@ impl PhoneToasts {
         base_active: bool,
     ) -> Option<Value> {
         self.tick(now, base_active);
-        self.queue.add(kind, words, action);
+        let holds_change = matches!(action, Some(ToastAction::TakeBack(_)));
+        let id = self.queue.add(kind, words, action);
+        if holds_change {
+            self.queue.expires_in(id, TIME_TO_UNDO);
+        }
         self.sync_clock(now, base_active);
         self.take_snapshot()
+    }
+
+    pub fn held_change(&self) -> Option<(u64, u64)> {
+        let mut all = self.queue.all().iter();
+        all.find_map(|toast| match toast.offers {
+            Some(ToastAction::TakeBack(change)) => Some((toast.id, change)),
+            _ => None,
+        })
     }
 
     pub fn take_action(
@@ -255,6 +268,19 @@ mod tests {
 
         let empty = toasts.settle(t3 + SECOND, true).expect("expired");
         assert!(empty["toasts"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_held_change_can_be_undone_for_as_long_as_on_the_desktop() {
+        let now = Instant::now();
+        let mut toasts = PhoneToasts::default();
+        toasts.set_visible(true, false, now, true);
+        let undo = Some(ToastAction::TakeBack(7));
+        toasts.add_with_action(Kind::Done, Words::of("Moved to Home"), undo, now, true);
+        assert_eq!(toasts.held_change().map(|(_, change)| change), Some(7));
+        assert_eq!(toasts.next_in(now), Some(TIME_TO_UNDO));
+        toasts.settle(now + TIME_TO_UNDO, true);
+        assert_eq!(toasts.held_change(), None);
     }
 
     #[test]

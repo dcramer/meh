@@ -130,8 +130,7 @@ pub fn adopters(index: &Index, thread: ThreadId) -> BTreeSet<ThreadId> {
     let can_move = listed.target.space().is_none()
         && listed.summary.archived.is_none()
         && !listed.summary.has_expired()
-        && !listed.is_hidden_automation()
-        && can_adopt(&index.threads, thread);
+        && !listed.is_hidden_automation();
     if !can_move {
         return BTreeSet::new();
     }
@@ -146,7 +145,11 @@ pub fn adopters(index: &Index, thread: ThreadId) -> BTreeSet<ThreadId> {
             && placement::shares_a_group(&index.state, target, listed.target);
         can_take.then_some(space.thread_id)
     };
-    index.spaces.iter().filter_map(takes_it).collect()
+    let adopters: BTreeSet<_> = index.spaces.iter().filter_map(takes_it).collect();
+    match adopters.is_empty() || can_adopt(&index.threads, thread) {
+        true => adopters,
+        false => BTreeSet::new(),
+    }
 }
 
 pub fn promoted_new_space(

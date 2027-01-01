@@ -270,7 +270,9 @@ fun Sidebar(
                             val isDragged = drag.row == row.str("id")
                             val inList = when {
                                 isDragged -> Modifier.zIndex(1f).followsFinger(drag)
+                                    .graphicsLayer { alpha = if (drag.over == null) 1f else 0f }
                                     .background(look.raise3, RoundedCornerShape(Rounded.control))
+                                drag.over == row.str("id") -> Modifier.background(look.raise3, RoundedCornerShape(Rounded.control))
                                 drag.row == null || LocalStill.current -> Modifier
                                 else -> Modifier.animateItem(null, tween(Motion.usual, easing = Motion.curve), null)
                             }
@@ -691,7 +693,8 @@ private fun ThreadRow(
 ) {
     val look = LocalLook.current
     val isDragged = drag.row == row.str("id")
-    val active = isOpen && !isDragged
+    val isRaised = isDragged || drag.over == row.str("id")
+    val active = isOpen && !isRaised
     val bold = row.bool("for_you")
     val state = row.str("state")
     val asks = if (state == "needs_you") row.str("asks") else ""
@@ -725,7 +728,7 @@ private fun ThreadRow(
                 .pick(active, look, Rounded.control)
                 .press(
                     longPress = openMenu.takeIf { hasThreadMenu(gateway, acts, row.str("thread")) },
-                    drag = holdDrag.takeIf { moves.isNotEmpty() },
+                    drag = holdDrag.takeIf { canDrag(row) },
                     fades = !isDragged,
                     action = choose
                 )
@@ -744,7 +747,7 @@ private fun ThreadRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Box(Modifier.padding(top = if (isTwoLine) 2.dp else 0.dp)) {
-                val cutout = if (isDragged) look.raise3 else if (active) look.pick else look.rail
+                val cutout = if (isRaised) look.raise3 else if (active) look.pick else look.rail
                 ProjectTile(row.obj("project_icon"), state, row.bool("working"), cutout)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
