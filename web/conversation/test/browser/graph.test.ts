@@ -79,7 +79,10 @@ test("what came of a thread is beside it, nothing is on top of another, and only
   for (const { thread, parent, groups } of many) {
     const own = at.get(thread)!;
     const from = own.left + own.width;
-    for (const { id } of groups) assert.ok(at.get(`${thread}/${id}`)!.left > from, `${thread}/${id}`);
+    for (const { id } of groups) {
+      const its = at.get(`${thread}/${id}`)!;
+      assert.ok(its.left > from, `${JSON.stringify(its)} is beside ${JSON.stringify(own)}`);
+    }
     const above = at.get(parent ?? "");
     if (above) assert.ok(own.left > above.left + above.width, thread);
   }
