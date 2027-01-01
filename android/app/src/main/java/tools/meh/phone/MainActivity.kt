@@ -67,7 +67,7 @@ class MainActivity : FragmentActivity() {
                 LocalTextSelectionColors provides TextSelectionColors(look.text, look.focus.copy(alpha = 0.3f))
             ) {
                 val pages = rememberSaveableStateHolder()
-                val online = gateway.standing == "online"
+                val online = gateway.standing == Standing.Online
                 LaunchedEffect(online) {
                     if (online && gateway.shot == "locked") lock.showLocked()
                 }
@@ -81,12 +81,12 @@ class MainActivity : FragmentActivity() {
                             LockCover(lock)
                             ShotReady(gateway, online && gateway.shot == "locked" && lock.on)
                         }
-                        gateway.standing == "starting" -> Unit
+                        gateway.standing == null -> Unit
                         gateway.isBlocked -> {
                             BlockedScreen(gateway)
                             ShotReady(gateway, gateway.shot == "sidebar")
                         }
-                        gateway.standing == "unpaired" || gateway.isRemoved -> {
+                        gateway.standing == Standing.Unpaired || gateway.isRemoved -> {
                             Box(Modifier.safeDrawingPadding()) { PairScreen(gateway) }
                             ShotReady(gateway, gateway.shot == "pair")
                         }

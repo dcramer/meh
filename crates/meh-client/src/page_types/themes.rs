@@ -1,5 +1,6 @@
-use super::{is_up_to_date, kotlin_is_up_to_date};
+use super::kotlin_is_up_to_date;
 use crate::theme::{BUTTON, BUTTON_POINTED_AT, Theme, ThemePalette};
+use meh_testing::generated_file_is_current;
 use serde_json::json;
 use std::collections::BTreeMap;
 
@@ -207,9 +208,9 @@ data class Look(
 
 #[test]
 fn every_app_has_the_same_colours() {
-    is_up_to_date(FOR_THE_PAGE, &looks_for_the_page());
-    is_up_to_date(FOR_A_CHECK, &looks_for_a_check());
-    is_up_to_date(BUTTONS, &buttons_for_the_page());
-    is_up_to_date(FOR_SWIFT, &looks_for_swift());
+    generated_file_is_current(FOR_THE_PAGE, &looks_for_the_page());
+    generated_file_is_current(FOR_A_CHECK, &looks_for_a_check());
+    generated_file_is_current(BUTTONS, &buttons_for_the_page());
+    generated_file_is_current(FOR_SWIFT, &looks_for_swift());
     kotlin_is_up_to_date("Theme.kt", &looks_for_kotlin());
 }

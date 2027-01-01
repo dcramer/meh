@@ -105,6 +105,7 @@ use meh_link::{
     reporting,
     shared::ToolOwner,
 };
+use meh_phone_api::{self as api, GatewayStatus, PhoneEvent};
 use meh_proto::{
     formatting,
     id::{DeviceId, ProfileId, ThreadId},
@@ -654,40 +655,40 @@ impl Actor {
     fn tell_standing(&mut self) {
         self.told_outbox = self.board.waiting();
         self.told_updating = self.is_gateway_updating();
-        let trouble = match &self.standing {
-            Standing::Offline(_) => Some(self.board.why_away()),
-            Standing::TooOld => Some("meh is too old".to_owned()),
-            _ => None,
-        };
-        let (standing, why) = match &self.standing {
-            Standing::Unpaired => ("unpaired", None),
-            Standing::Connecting => ("connecting", None),
-            Standing::Online => ("online", None),
-            Standing::Offline(_) if self.told_updating => ("offline", None),
-            Standing::Offline(why) => ("offline", Some(sentence(why))),
-            Standing::Suspended => ("suspended", Some(how_to_resume(&self.board.gateway_name()))),
-            Standing::Removed(why) => ("removed", Some(why.clone())),
-            Standing::TooOld => (
-                "too_old",
-                Some("This app is too old for your gateway. Update it.".to_owned()),
-            ),
+        let standing = match &self.standing {
+            Standing::Unpaired => api::Standing::Unpaired,
+            Standing::Connecting => api::Standing::Connecting,
+            Standing::Online => api::Standing::Online,
+            Standing::Offline(why) => api::Standing::Offline {
+                trouble: self.board.why_away(),
+                why: (!self.told_updating).then(|| sentence(why)),
+                is_updating: self.told_updating,
+            },
+            Standing::Suspended => api::Standing::Suspended {
+                why: how_to_resume(&self.board.gateway_name()),
+            },
+            Standing::Removed(why) => api::Standing::Removed { why: why.clone() },
+            Standing::TooOld => api::Standing::TooOld {
+                trouble: "meh is too old".to_owned(),
+                why: "This app is too old for your gateway. Update it.".to_owned(),
+            },
         };
         let link = self.board.link.as_ref();
         let paired = link.map(Link::paired);
-        self.tell(json!({
-            "heard": "standing",
-            "standing": standing,
-            "shut_out": self.shut_out.get().map(AccessRevoked::as_str),
-            "why": why,
-            "trouble": trouble,
-            "is_updating": self.told_updating,
-            "gateway": paired.map(|paired| &paired.gateway_name),
-            "gateway_key": paired.map(|paired| paired.gateway_key.to_string()),
-            "address": link.and_then(Link::address),
-            "last_heard_ms": self.last_heard_ms,
-            "outbox_waiting": self.told_outbox,
-            "you": self.own(),
-        }));
+        let status = GatewayStatus {
+            standing,
+            access_revoked: self.shut_out.get().map(|revoked| match revoked {
+                AccessRevoked::Blocked => api::AccessRevoked::Blocked,
+                AccessRevoked::Removed => api::AccessRevoked::Removed,
+            }),
+            gateway: paired.map(|paired| paired.gateway_name.clone()),
+            gateway_key: paired.map(|paired| paired.gateway_key.to_string()),
+            address: link.and_then(Link::address),
+            last_heard_ms: self.last_heard_ms,
+            outbox_waiting: self.told_outbox as u32,
+            you: self.own().map(|own| own.to_string()),
+        };
+        self.tell(json!(PhoneEvent::Standing(status)));
     }
 
     fn is_gateway_updating(&self) -> bool {

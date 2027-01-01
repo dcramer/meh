@@ -1,0 +1,108 @@
+[
+  {
+    "standing": {
+      "type": "unpaired"
+    },
+    "access_revoked": null,
+    "gateway": null,
+    "gateway_key": null,
+    "address": null,
+    "last_heard_ms": null,
+    "outbox_waiting": 0,
+    "you": null
+  },
+  {
+    "standing": {
+      "type": "connecting"
+    },
+    "access_revoked": null,
+    "gateway": null,
+    "gateway_key": null,
+    "address": null,
+    "last_heard_ms": null,
+    "outbox_waiting": 0,
+    "you": null
+  },
+  {
+    "standing": {
+      "type": "online"
+    },
+    "access_revoked": null,
+    "gateway": "atlas",
+    "gateway_key": "key",
+    "address": "https://atlas:7433",
+    "last_heard_ms": 1797300000000,
+    "outbox_waiting": 4294967295,
+    "you": "phone"
+  },
+  {
+    "standing": {
+      "type": "offline",
+      "trouble": "Can't reach atlas",
+      "why": "Nothing answered.",
+      "is_updating": false
+    },
+    "access_revoked": null,
+    "gateway": null,
+    "gateway_key": null,
+    "address": null,
+    "last_heard_ms": null,
+    "outbox_waiting": 0,
+    "you": null
+  },
+  {
+    "standing": {
+      "type": "offline",
+      "trouble": "Can't reach atlas",
+      "why": null,
+      "is_updating": true
+    },
+    "access_revoked": null,
+    "gateway": null,
+    "gateway_key": null,
+    "address": null,
+    "last_heard_ms": null,
+    "outbox_waiting": 0,
+    "you": null
+  },
+  {
+    "standing": {
+      "type": "suspended",
+      "why": "Nothing answered."
+    },
+    "access_revoked": "blocked",
+    "gateway": null,
+    "gateway_key": null,
+    "address": null,
+    "last_heard_ms": null,
+    "outbox_waiting": 0,
+    "you": null
+  },
+  {
+    "standing": {
+      "type": "removed",
+      "why": "Nothing answered."
+    },
+    "access_revoked": "removed",
+    "gateway": null,
+    "gateway_key": null,
+    "address": null,
+    "last_heard_ms": null,
+    "outbox_waiting": 0,
+    "you": null
+  },
+  {
+    "standing": {
+      "type": "too_old",
+      "trouble": "Can't reach atlas",
+      "why": "Nothing answered."
+    },
+    "access_revoked": null,
+    "gateway": null,
+    "gateway_key": null,
+    "address": null,
+    "last_heard_ms": null,
+    "outbox_waiting": 0,
+    "you": null
+  }
+]

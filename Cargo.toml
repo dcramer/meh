@@ -91,6 +91,7 @@ meh-link = { path = "crates/meh-link" }
 meh-macos-sandbox = { path = "crates/meh-macos-sandbox" }
 meh-mcp-server = { path = "crates/meh-mcp-server" }
 meh-pages = { path = "crates/meh-pages" }
+meh-phone-api = { path = "crates/meh-phone-api" }
 meh-proto = { path = "crates/meh-proto" }
 meh-screens = { path = "crates/meh-screens" }
 meh-spaces = { path = "crates/meh-spaces" }

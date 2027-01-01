@@ -194,7 +194,7 @@ fun NotificationAccess(gateway: Gateway) {
             gateway.ask(pending)
         }
     }
-    if (Build.VERSION.SDK_INT >= 33 && gateway.shot == null && gateway.standing == "online") {
+    if (Build.VERSION.SDK_INT >= 33 && gateway.shot == null && gateway.standing == Standing.Online) {
         val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { notifications.sayIfAllowed() }
         LaunchedEffect(Unit) {
             val context = gateway.context

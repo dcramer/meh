@@ -289,7 +289,7 @@ fun Shell(gateway: Gateway) {
     val isAsShot = (gateway.shotOpens == null || choosing.isOpen || card.isOpen) &&
         (gateway.shotTypes == null || WindowInsets.ime.getBottom(LocalDensity.current) > 0) &&
         (gateway.says == null || gateway.speech.pretended?.isHeard == true)
-    ShotReady(gateway, offline || ready && isAsShot && gateway.standing == "online")
+    ShotReady(gateway, offline || ready && isAsShot && gateway.standing == Standing.Online)
 }
 
 @Composable

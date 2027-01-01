@@ -19,6 +19,7 @@ meh-client.workspace = true
 meh-client-mock.workspace = true
 meh-link.workspace = true
 meh-pages.workspace = true
+meh-phone-api.workspace = true
 meh-proto.workspace = true
 meh-screens.workspace = true
 meh-speech.workspace = true

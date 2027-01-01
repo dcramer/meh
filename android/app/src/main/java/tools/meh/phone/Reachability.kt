@@ -37,18 +37,18 @@ internal fun ReachabilitySheet(gateway: Gateway, dismiss: () -> Unit) {
     val look = LocalLook.current
     val context = LocalContext.current
     val device = deviceKind()
-    val isNoInternet = gateway.standing == "offline" && !gateway.isNetworkSatisfied
+    val isNoInternet = gateway.standing is Standing.Offline && !gateway.isNetworkSatisfied
     val headline = when {
         isNoInternet -> "No internet connection"
-        else -> gateway.trouble.ifEmpty { "Gateway offline" }
+        else -> gateway.trouble ?: "Gateway offline"
     }
     val detail = when {
         isNoInternet -> "meh will reconnect automatically once this $device is back online."
-        gateway.hasReachabilityIssue -> gateway.why
+        gateway.hasReachabilityIssue -> gateway.why.orEmpty()
         else -> ""
     }
     LaunchedEffect(gateway) {
-        snapshotFlow { gateway.standing }.drop(1).first { it == "online" }
+        snapshotFlow { gateway.standing }.drop(1).first { it == Standing.Online }
         dismiss()
     }
     Sheet(dismiss, large = true) {
@@ -81,7 +81,7 @@ internal fun ReachabilitySheet(gateway: Gateway, dismiss: () -> Unit) {
                 }
                 Spacer(line)
             }
-            if (gateway.standing != "too_old") {
+            if (gateway.standing !is Standing.TooOld) {
                 RetryButton { gateway.lookAgain() }
             } else {
                 Box(

@@ -1,5 +1,6 @@
 mod blocking_pool;
 mod fixtures;
+mod generated_file;
 mod git_server;
 pub mod media;
 mod proptest_config;
@@ -11,6 +12,7 @@ mod timeline;
 
 pub use blocking_pool::{BlockingPool, with_stalled_blocking_pool};
 pub use fixtures::{PatchSummary, created_event, thread_summary};
+pub use generated_file::generated_file_is_current;
 pub use git_server::{Committed, GitQuery, GitReply, GitServer};
 pub use proptest_config::proptest_config;
 pub use requirements::{Requirement, require};

@@ -12,15 +12,6 @@ pub enum AccessRevoked {
     Removed,
 }
 
-impl AccessRevoked {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Blocked => "blocked",
-            Self::Removed => "removed",
-        }
-    }
-}
-
 pub fn file(home: &Path) -> PathBuf {
     home.join("shut_out.json")
 }

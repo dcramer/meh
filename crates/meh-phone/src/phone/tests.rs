@@ -87,7 +87,7 @@ fn asking_for_the_fence_leaves_it_where_it_is() {
 fn a_new_phone_is_unpaired() {
     let trial = trial();
     let said = trial.hear("standing");
-    assert_eq!(said["standing"], "unpaired");
+    assert_eq!(said["standing"], json!({"type": "unpaired"}));
     assert_eq!(said["gateway"], Value::Null);
 }
 
@@ -881,8 +881,8 @@ fn a_gateway_that_updates_isnt_told_as_out_of_reach() {
         let mut heard = bench.heard().into_iter();
         let said = heard.rfind(|said| said["heard"] == "standing");
         let said = said.expect("how it stands");
-        assert_eq!(said["standing"], "offline");
-        ["trouble", "is_updating", "why"].map(|what| said[what].clone())
+        assert_eq!(said["standing"]["type"], "offline");
+        ["trouble", "is_updating", "why"].map(|what| said["standing"][what].clone())
     };
     let version = "0.4.4".into();
     updates(&mut bench, Updating::Restarting { version });
@@ -917,8 +917,8 @@ fn a_blocked_phone_stays_covered_keeps_copies_and_recovers_when_unblocked() {
     let heard = bench.heard();
     let said = heard.iter().rfind(|said| said["heard"] == "standing");
     let said = said.expect("how it stands");
-    assert_eq!(said["standing"], "suspended");
-    assert_eq!(said["shut_out"], "blocked");
+    assert_eq!(said["standing"]["type"], "suspended");
+    assert_eq!(said["access_revoked"], "blocked");
     bench.actor.told(Told::Offline("no internet".into()));
     assert_eq!(bench.actor.shut_out.get(), Some(AccessRevoked::Blocked));
     bench.actor.flush();

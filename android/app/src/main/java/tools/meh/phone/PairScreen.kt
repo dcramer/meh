@@ -67,7 +67,7 @@ fun PairScreen(gateway: Gateway, onBack: (() -> Unit)? = null) {
     var link by remember { mutableStateOf("") }
     var pairing by remember { mutableStateOf(false) }
     var trouble by remember { mutableStateOf<String?>(null) }
-    val removed = gateway.standing == "removed" || gateway.isRemoved
+    val removed = gateway.standing is Standing.Removed || gateway.isRemoved
     val how = if (pasting) {
         "On your computer, open Settings, then Devices, then Add device. Choose Phone, copy the link and paste it here."
     } else {
@@ -125,8 +125,9 @@ fun PairScreen(gateway: Gateway, onBack: (() -> Unit)? = null) {
             Text("meh", Modifier.semantics { heading() }, style = Type.name.copy(fontSize = 44.sp), color = look.text)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(if (removed) "Pair it again" else "Pair this $device", style = Type.pageTitle, color = look.text)
-                val explanation = if (removed && gateway.why.isNotEmpty()) {
-                    val lead = if (gateway.why.endsWith(".")) gateway.why else "${gateway.why}."
+                val why = gateway.why.orEmpty()
+                val explanation = if (removed && why.isNotEmpty()) {
+                    val lead = if (why.endsWith(".")) why else "$why."
                     "$lead $how"
                 } else {
                     how

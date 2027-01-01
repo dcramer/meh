@@ -119,7 +119,7 @@ final class PushRegistration {
             inFlight = nil
             inFlightSignature = nil
             return
-        case .starting:
+        case nil:
             return
         default:
             break

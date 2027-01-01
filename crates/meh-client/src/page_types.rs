@@ -57,6 +57,7 @@ use meh_proto::{
     },
     widget::{Widget, WidgetBlock, WidgetLink, WidgetRow, WidgetStat, WidgetTone},
 };
+use meh_testing::generated_file_is_current;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
@@ -1384,27 +1385,15 @@ fn icons_for_kotlin() -> String {
 }
 
 fn kotlin_is_up_to_date(file: &str, content: &str) {
-    is_up_to_date(
+    generated_file_is_current(
         &format!("../../android/app/src/main/java/tools/meh/phone/{file}"),
         &format!("package tools.meh.phone\n\n{content}"),
     );
 }
 
-fn is_up_to_date(file: &str, content: &str) {
-    if std::env::var_os("MEH_WRITE_TYPES").is_some() {
-        std::fs::write(file, content).unwrap();
-    }
-    let has = std::fs::read_to_string(file).unwrap_or_default();
-    assert!(
-        has == content,
-        "{} is out of date. mise types writes it",
-        file.trim_start_matches("../")
-    );
-}
-
 #[test]
 fn the_page_has_these_types() {
-    is_up_to_date(TYPES, &types());
+    generated_file_is_current(TYPES, &types());
 }
 
 fn for_an_extension() -> String {
@@ -1481,7 +1470,7 @@ fn names_of(union: &str, tag: &str) -> String {
 
 #[test]
 fn an_extension_has_these_types_of_thread_activity() {
-    is_up_to_date(FOR_AN_EXTENSION, &for_an_extension());
+    generated_file_is_current(FOR_AN_EXTENSION, &for_an_extension());
 }
 
 #[test]
@@ -1489,48 +1478,48 @@ fn a_page_of_an_extension_has_the_limits_of_the_gateway() {
     let limits = format!(
         "export const MAX_MESSAGE_BYTES = {MAX_MESSAGE_BYTES};\nexport const MAX_STATE_BYTES = {MAX_STATE_BYTES};\nexport const MAX_FRAME_MESSAGE_BYTES = {MAX_ARTIFACT_BRIDGE_BYTES};\n"
     );
-    is_up_to_date(LIMITS_OF_A_PAGE, &limits);
+    generated_file_is_current(LIMITS_OF_A_PAGE, &limits);
 }
 
 #[test]
 fn the_page_draws_a_pull_request_as_the_apps_do() {
-    is_up_to_date(STATUSES, &statuses());
-    is_up_to_date(PR_STATUS_FOR_EXTENSIONS, &pr_status_for_extensions());
+    generated_file_is_current(STATUSES, &statuses());
+    generated_file_is_current(PR_STATUS_FOR_EXTENSIONS, &pr_status_for_extensions());
 }
 
 #[test]
 fn the_page_clears_live_status_as_rust_does() {
-    is_up_to_date(LIVE_STATUS, &live_status());
+    generated_file_is_current(LIVE_STATUS, &live_status());
 }
 
 #[test]
 fn the_page_checks_its_types_against_what_rust_sends() {
-    is_up_to_date(SAMPLES, &samples());
+    generated_file_is_current(SAMPLES, &samples());
 }
 
 #[test]
 fn every_app_lines_up_with_the_pages_column() {
-    is_up_to_date(COLUMN_FOR_THE_PAGE, &column_for_the_page());
-    is_up_to_date(COLUMN_FOR_SWIFT, &column_for_swift());
+    generated_file_is_current(COLUMN_FOR_THE_PAGE, &column_for_the_page());
+    generated_file_is_current(COLUMN_FOR_SWIFT, &column_for_swift());
     kotlin_is_up_to_date("Column.kt", &column_for_kotlin());
 }
 
 #[test]
 fn the_page_and_the_mobile_apps_are_as_round() {
-    is_up_to_date(CORNERS_FOR_THE_PAGE, &corners_for_the_page());
-    is_up_to_date(TOKENS_FOR_EXTENSIONS, &tokens_for_extensions());
-    is_up_to_date(CORNERS_FOR_SWIFT, &corners_for_swift());
+    generated_file_is_current(CORNERS_FOR_THE_PAGE, &corners_for_the_page());
+    generated_file_is_current(TOKENS_FOR_EXTENSIONS, &tokens_for_extensions());
+    generated_file_is_current(CORNERS_FOR_SWIFT, &corners_for_swift());
     kotlin_is_up_to_date("CornerRadius.kt", &corners_for_kotlin());
 }
 
 #[test]
 fn the_mobile_apps_have_the_sizes_of_rust() {
-    is_up_to_date(SIZES_FOR_SWIFT, &sizes_for_swift());
+    generated_file_is_current(SIZES_FOR_SWIFT, &sizes_for_swift());
     kotlin_is_up_to_date("Sizes.kt", &sizes_for_kotlin());
 }
 
 #[test]
 fn every_app_uses_the_same_icons() {
-    is_up_to_date(ICONS_FOR_SWIFT, &icons_for_swift());
+    generated_file_is_current(ICONS_FOR_SWIFT, &icons_for_swift());
     kotlin_is_up_to_date("Icons.kt", &icons_for_kotlin());
 }

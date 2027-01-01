@@ -524,17 +524,6 @@ struct Trouble: Error, LocalizedError, Sendable {
     var errorDescription: String? { text }
 }
 
-enum Standing: Equatable, Sendable {
-    case starting
-    case unpaired
-    case connecting
-    case online
-    case offline(String)
-    case suspended(String)
-    case removed(String)
-    case tooOld(String)
-}
-
 private final class Listener: @unchecked Sendable {
     weak var gateway: Gateway?
     let films = Mutex<[UInt64: Film]>([:])
@@ -560,15 +549,8 @@ private let see: MehSee = { context, seen in
 final class Gateway {
     static let scenario = UserDefaults.standard.string(forKey: "MehMock").flatMap { $0.isEmpty ? nil : $0 }
 
-    enum ShutOut: String, Equatable {
-        case blocked
-        case removed
-    }
-
-    var standing: Standing = .starting
-    private(set) var trouble: String?
-    private(set) var isUpdating = false
-    var shutOut: ShutOut?
+    private(set) var standing: Standing?
+    private(set) var shutOut: AccessRevoked?
     var gatewayEpoch = 0
     var pairingFromBlocked = false
     var gatewayName: String?
@@ -721,7 +703,8 @@ final class Gateway {
         watchNetwork()
         raiseFenceInFront()
         if phone == nil {
-            standing = .offline("This \(Platform.device) couldn't start its connection.")
+            let why = "This \(Platform.device) couldn't start its connection."
+            standing = .offline(isUpdating: false, trouble: "Can't reach your gateway", why: why)
         }
     }
 
@@ -756,7 +739,7 @@ final class Gateway {
     var canLookAgain: Bool {
         switch standing {
         case .connecting, .online, .offline, .suspended: true
-        case .starting, .unpaired, .removed, .tooOld: false
+        case nil, .unpaired, .removed, .tooOld: false
         }
     }
 
@@ -873,7 +856,7 @@ final class Gateway {
     func enterDemo(scenario: String = "typical", instant: Bool = false) {
         guard !isBlocked else { return }
         switch standing {
-        case .starting, .unpaired, .removed:
+        case nil, .unpaired, .removed:
             keepDrafts()
             tell(["ask": "mock", "scenario": scenario, "instant": instant])
         default:
@@ -906,6 +889,18 @@ final class Gateway {
         guard reportedToastsVisible != on else { return }
         reportedToastsVisible = on
         tell(["ask": "toasts_visible", "on": on, "frozen": Shot.asked != nil])
+    }
+
+    var trouble: String? {
+        switch standing {
+        case .offline(_, let trouble, _), .tooOld(let trouble, _): trouble
+        case nil, .unpaired, .connecting, .online, .suspended, .removed: nil
+        }
+    }
+
+    var isUpdating: Bool {
+        if case .offline(let isUpdating, _, _) = standing { return isUpdating }
+        return false
     }
 
     var isBlocked: Bool {
@@ -1182,7 +1177,7 @@ final class Gateway {
             let kind = said["heard"] as? String
         else { return }
         switch kind {
-        case "standing": hearStanding(said)
+        case "standing": hearStanding(data)
         case "sync_note": syncNote = SyncNote(said)
         case "lock": lock.hear(said)
         case "view": hearView(data)
@@ -1378,41 +1373,32 @@ final class Gateway {
         keepDrafts()
     }
 
-    private func hearStanding(_ said: [String: Any]) {
-        gatewayName = said["gateway"] as? String
-        gatewayKey = said["gateway_key"] as? String
-        gatewayAddress = said["address"] as? String
-        outboxWaiting = (said["outbox_waiting"] as? NSNumber)?.intValue ?? 0
-        if let ms = (said["last_heard_ms"] as? NSNumber)?.doubleValue {
-            lastHeardAt = Date(timeIntervalSince1970: ms / 1000)
+    private func hearStanding(_ data: Data) {
+        guard let status = Self.read(GatewayStatus.self, from: data) else {
+            return assertionFailure("the gateway's status isn't as in PhoneApi.swift")
         }
-        let nextShutOut = (said["shut_out"] as? String).flatMap(ShutOut.init(rawValue:))
-        if nextShutOut != shutOut {
-            shutOut = nextShutOut
-            if nextShutOut != .blocked {
+        gatewayName = status.gateway
+        gatewayKey = status.gatewayKey
+        gatewayAddress = status.address
+        outboxWaiting = status.outboxWaiting
+        if let ms = status.lastHeardMs {
+            lastHeardAt = Date(timeIntervalSince1970: Double(ms) / 1000)
+        }
+        if status.accessRevoked != shutOut {
+            shutOut = status.accessRevoked
+            if shutOut != .blocked {
                 pairingFromBlocked = false
             }
-            if nextShutOut != nil {
+            if shutOut != nil {
                 Notifications.shared.clearAll()
                 toasts = []
             }
         }
-        you = said["you"] as? String
-        let why = said["why"] as? String ?? ""
-        trouble = said["trouble"] as? String
-        isUpdating = said["is_updating"] as? Bool ?? false
-        switch said["standing"] as? String {
-        case "unpaired":
-            standing = .unpaired
+        you = status.you
+        standing = status.standing
+        if standing == .unpaired {
             pushRelay = true
             toasts = []
-        case "connecting": standing = .connecting
-        case "online": standing = .online
-        case "offline": standing = .offline(why)
-        case "suspended": standing = .suspended(why)
-        case "removed": standing = .removed(why)
-        case "too_old": standing = .tooOld(why)
-        default: break
         }
     }
 

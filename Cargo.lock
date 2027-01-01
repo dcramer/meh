@@ -6327,6 +6327,7 @@ dependencies = [
  "meh-extensions",
  "meh-link",
  "meh-pages",
+ "meh-phone-api",
  "meh-proto",
  "meh-screens",
  "meh-speech",
@@ -6338,6 +6339,16 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+]
+
+[[package]]
+name = "meh-phone-api"
+version = "0.0.0"
+dependencies = [
+ "meh-testing",
+ "schemars",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

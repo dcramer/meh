@@ -927,7 +927,9 @@ private struct ReachabilitySheet: View {
             return "meh will reconnect automatically once this \(Platform.device) is back online."
         }
         switch gateway.standing {
-        case .offline(let why), .tooOld(let why):
+        case .offline(_, _, let why):
+            return why ?? ""
+        case .tooOld(_, let why):
             return why
         default:
             return ""

@@ -109,7 +109,7 @@ struct Root: View {
         let look = Look.of(theme, shot?.scheme ?? system)
         Group {
             switch gateway.standing {
-            case .starting:
+            case nil:
                 look.ink.ignoresSafeArea()
             case .unpaired, .removed:
                 PairScreen()
@@ -256,7 +256,8 @@ struct Root: View {
     }
 
     private var state: String {
-        "standing \(gateway.standing), placed \(placed), page loaded \(host?.loaded == true), at \(trail), waiting \(gateway.pageWaiting)"
+        let standing = gateway.standing.map { "\($0)" } ?? "starting"
+        return "standing \(standing), placed \(placed), page loaded \(host?.loaded == true), at \(trail), waiting \(gateway.pageWaiting)"
     }
 
     private var showsThread: Bool {

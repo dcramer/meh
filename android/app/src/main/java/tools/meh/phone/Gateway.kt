@@ -15,6 +15,7 @@ import androidx.core.content.edit
 import java.io.File
 import java.util.TimeZone
 import kotlinx.coroutines.*
+import kotlinx.serialization.json.Json
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -38,6 +39,8 @@ internal fun JSONObject.strings(key: String): List<String> {
     val values = optJSONArray(key) ?: return emptyList()
     return List(values.length()) { if (values.isNull(it)) "" else values.getString(it) }
 }
+
+private val phoneJson = Json { ignoreUnknownKeys = true }
 
 data class SyncNote(val words: String, val isUpdating: Boolean)
 
@@ -116,19 +119,13 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     val notifications = Notifications(this)
     var state by mutableStateOf(JSONObject())
         private set
-    var standing by mutableStateOf("starting")
+    var standing by mutableStateOf<Standing?>(null)
         private set
-    var trouble by mutableStateOf("")
-        private set
-    var isUpdating by mutableStateOf(false)
-        private set
-    var shutOut by mutableStateOf<String?>(null)
+    var shutOut by mutableStateOf<AccessRevoked?>(null)
         private set
     var gatewayEpoch by mutableIntStateOf(0)
         private set
     var pairingFromBlocked by mutableStateOf(false)
-    var why by mutableStateOf("")
-        private set
     var name by mutableStateOf("")
         private set
     var gatewayAddress by mutableStateOf<String?>(null)
@@ -142,12 +139,31 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     var networkLabel by mutableStateOf("Online")
         private set
     val isNetworkSatisfied get() = networkLabel != "Offline"
-    val isBlocked get() = shutOut == "blocked"
-    val isRemoved get() = shutOut == "removed"
+    val trouble get() = when (val its = standing) {
+        is Standing.Offline -> its.trouble
+        is Standing.TooOld -> its.trouble
+        null, Standing.Unpaired, Standing.Connecting, Standing.Online, is Standing.Suspended, is Standing.Removed -> null
+    }
+    val why get() = when (val its = standing) {
+        is Standing.Offline -> its.why
+        is Standing.Suspended -> its.why
+        is Standing.Removed -> its.why
+        is Standing.TooOld -> its.why
+        null, Standing.Unpaired, Standing.Connecting, Standing.Online -> null
+    }
+    val isUpdating get() = (standing as? Standing.Offline)?.isUpdating == true
+    val isBlocked get() = shutOut == AccessRevoked.Blocked
+    val isRemoved get() = shutOut == AccessRevoked.Removed
     val isShutOut get() = shutOut != null
-    val hasConnectionBox get() = !isShutOut && standing in listOf("offline", "too_old")
-    val hasReachabilityIssue get() = standing in listOf("offline", "suspended", "too_old")
-    val canLookAgain get() = standing in listOf("connecting", "online", "offline", "suspended")
+    val hasConnectionBox get() = !isShutOut && trouble != null
+    val hasReachabilityIssue get() = when (standing) {
+        is Standing.Offline, is Standing.Suspended, is Standing.TooOld -> true
+        null, Standing.Unpaired, Standing.Connecting, Standing.Online, is Standing.Removed -> false
+    }
+    val canLookAgain get() = when (standing) {
+        Standing.Connecting, Standing.Online, is Standing.Offline, is Standing.Suspended -> true
+        null, Standing.Unpaired, is Standing.Removed, is Standing.TooOld -> false
+    }
     val newNeedsProject get() = state.bool("new_needs_project")
     val canOperate get() = !state.has("can_operate") || state.bool("can_operate")
     val canAdmin get() = state.bool("can_admin")
@@ -229,7 +245,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         phone = Native.start(context, home.absolutePath, this)
         if (phone == 0L) {
             lock.failed()
-            standing = "unpaired"
+            standing = Standing.Unpaired
             startError = "This phone couldn't start its connection."
         } else if (mock != null && shot != "pair") {
             demo(mock, instant = shot != null)
@@ -434,7 +450,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
 
     fun link(uri: Uri) {
         if (uri.scheme != "meh") return
-        if (standing == "starting") {
+        if (standing == null) {
             pendingLink = uri
             return
         }
@@ -447,7 +463,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         }
         if (uri.host == "thread") {
             ask("open_link", "url" to uri.toString())
-        } else if (standing == "unpaired" || isRemoved) {
+        } else if (standing == Standing.Unpaired || isRemoved) {
             when (uri.host) {
                 "demo", "pair" -> invited = uri.toString()
             }
@@ -747,41 +763,38 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
 
     override fun hear(json: String) {
         val event = JSONObject(json)
-        scope.launch { heard(event) }
+        scope.launch { heard(event, json) }
     }
 
-    private fun heard(event: JSONObject) {
+    private fun heard(event: JSONObject, json: String) {
         val key = event.str("key")
         val thread = event.str("thread")
         when (event.str("heard")) {
             "standing" -> {
                 val previous = standing
-                val nextShutOut = event.str("shut_out").ifEmpty { null }
-                standing = event.str("standing")
-                if (nextShutOut != shutOut) {
-                    shutOut = nextShutOut
-                    if (nextShutOut != "blocked") pairingFromBlocked = false
-                    if (nextShutOut != null) {
+                val status = phoneJson.decodeFromString<GatewayStatus>(json)
+                standing = status.standing
+                if (status.accessRevoked != shutOut) {
+                    shutOut = status.accessRevoked
+                    if (shutOut != AccessRevoked.Blocked) pairingFromBlocked = false
+                    if (shutOut != null) {
                         notifications.clear()
                         toasts = emptyList()
                     }
                 }
-                you = event.str("you")
-                name = event.str("gateway")
-                why = event.str("why")
-                trouble = event.str("trouble")
-                isUpdating = event.bool("is_updating")
-                gatewayAddress = event.str("address").ifEmpty { null }
-                outboxWaiting = event.optInt("outbox_waiting")
-                if (!event.isNull("last_heard_ms")) lastHeardMs = event.getLong("last_heard_ms")
-                if (standing == "unpaired" || isRemoved) {
+                you = status.you.orEmpty()
+                name = status.gateway.orEmpty()
+                gatewayAddress = status.address
+                outboxWaiting = status.outboxWaiting.toInt()
+                status.lastHeardMs?.let { lastHeardMs = it }
+                if (standing == Standing.Unpaired || isRemoved) {
                     gatewayAddress = null
                     outboxWaiting = 0
-                    if (previous != "starting") {
+                    if (previous != null) {
                         isDemo = false
                     }
                 }
-                if (standing == "unpaired") {
+                if (standing == Standing.Unpaired) {
                     clearGatewayState()
                 }
                 delivery.standing()

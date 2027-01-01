@@ -368,7 +368,7 @@ fun Sidebar(
                     if (threadSections.isEmpty() && pages.isEmpty() && pinnedArtifacts.isEmpty()) item(key = "empty") {
                         val line = when {
                             gateway.state.bool("synced") -> "No threads yet."
-                            gateway.standing == "connecting" -> "Loading threads…"
+                            gateway.standing == Standing.Connecting -> "Loading threads…"
                             else -> "Threads will show up once ${gateway.name.ifEmpty { "your gateway" }} is back."
                         }
                         Text(line, Modifier.padding(Edge.icon), style = Type.threadTitle, color = look.quiet)
@@ -825,11 +825,11 @@ private fun Result(row: JSONObject, turnIndex: Int, turnCount: Int, choose: () -
 private fun ConnectionBox(gateway: Gateway, action: () -> Unit) {
     val look = LocalLook.current
     val context = LocalContext.current
-    val isNoInternet = gateway.standing == "offline" && !gateway.isNetworkSatisfied
-    val isTooOld = gateway.standing == "too_old"
+    val isNoInternet = gateway.standing is Standing.Offline && !gateway.isNetworkSatisfied
+    val isTooOld = gateway.standing is Standing.TooOld
     val iconName = if (isTooOld) Icons.updateAvailable else Icons.offline
     val iconColor = if (isTooOld) look.needsYou else look.failed
-    val words = if (isNoInternet) "No internet" else gateway.trouble
+    val words = if (isNoInternet) "No internet" else gateway.trouble.orEmpty()
     val unsent = if (!isTooOld && gateway.outboxWaiting > 0) "${gateway.outboxWaiting} unsent" else null
     val description = if (unsent != null) "$words, $unsent" else words
 
