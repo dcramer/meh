@@ -2921,6 +2921,71 @@ test("a slow scroll leaves the end while a question is too far away to be drawn,
   assert.equal(await line(), "asking-line");
 });
 
+test("a slow scroll leaves the end while the agent writes, and the end is followed again once you're back", async () => {
+  const { tab, scene } = await host.open("long", { height: 700, edit: (scene) => Object.assign(scene, many(3, NOW)) });
+  await tab.run(`meh.hear({ tell: "inset", bottom: 120, joined: true }); ${atRest}`);
+  await teller(tab, scene)({ kind: "turn_started" });
+  const write = (then: string) => tab.run(`meh.hear({ tell: "live", live: { live: "text", message: "m", append: "One more line.\\n\\n" } }); ${then}`);
+  const top = () => tab.run<number>("return document.querySelector('.scroll').scrollTop");
+  const isFollowing = () => tab.run<boolean>("return document.querySelector('.latest').hidden");
+  await write(atRest);
+  assert.equal(await tab.run(pxFromEnd), 0);
+  const from = await top();
+  let went = 0;
+  await tab.run("window.clock = performance.now(); performance.now = () => window.clock");
+  for (const [i, by] of [1, 1, 1, 12, 12, 12, 4, 4, 1, 1, 1, 1].entries()) {
+    await wheelUp(tab, by);
+    await tab.run(`window.clock += ${i % 4 === 3 ? 300 : 16}`);
+    await write(frame);
+    assert.equal(await top(), from - (went += by));
+  }
+  await tab.run("delete performance.now");
+  assert.equal(await isFollowing(), false);
+  await write(atRest);
+  assert.equal(await top(), from - went);
+  await tab.run(`document.querySelector(".scroll").scrollTop += ${went - 20}; ${atRest}`);
+  assert.equal(await isFollowing(), true);
+  await write(atRest);
+  assert.equal(await tab.run(pxFromEnd), 0);
+});
+
+test("a nudge at the end doesn't keep you from what comes next, however tall it is", async () => {
+  for (const [lines, then] of [[1, 0], [9, 0], [9, 2], [9, -1]] as const) {
+    const { tab, scene } = await host.open("long", { height: 700, edit: (scene) => Object.assign(scene, many(3, NOW)) });
+    await tab.run(`meh.hear({ tell: "inset", bottom: 120, joined: true }); ${atRest}`);
+    const tell = teller(tab, scene);
+    await tell({ kind: "turn_started" });
+    await tab.run(`${atRest} window.clock = performance.now(); performance.now = () => window.clock`);
+    await wheelUp(tab, 2);
+    await tell({ kind: "agent_message", id: "next", content: [{ type: "text", text: Array(lines).fill("One more thing to know about it.").join("\n\n") }] });
+    if (then) await wheelUp(tab, then);
+    if (then < 0) await wheelUp(tab, 1);
+    await tab.run(`delete performance.now; ${atRest}`);
+    assert.equal(await tab.run(pxFromEnd), 0, `${lines} lines, then ${then}`);
+    assert.equal(await tab.run("return document.querySelector('.latest').hidden"), true);
+  }
+});
+
+test("what comes during a scroll up is counted once you leave, and a tall question still starts at its top", async () => {
+  const { tab, scene } = await host.open("long", { height: 400, edit: (scene) => Object.assign(scene, many(3, NOW)) });
+  await tab.run(`meh.hear({ tell: "inset", bottom: 120, joined: true }); ${atRest}`);
+  const tell = teller(tab, scene);
+  await tell({ kind: "turn_started" });
+  const stopTheClock = "window.clock = performance.now(); performance.now = () => window.clock;";
+  await tab.run(`${atRest} ${stopTheClock}`);
+  await wheelUp(tab, 2);
+  await tell({ kind: "replied", id: "next", content: [{ type: "text", text: "One more thing." }] });
+  await wheelUp(tab, 60);
+  assert.equal(await tab.run("const b = document.querySelector('.latest'); return b.hidden ? '' : b.innerText.trim()"), "Latest, 1 new");
+
+  await tab.run(`delete performance.now; document.querySelector(".latest").click(); ${atRest} ${stopTheClock}`);
+  await wheelUp(tab, 2);
+  await tell({ kind: "asked", id: "q", question: Array(20).fill("One more thing to decide.").join("\n\n"), choices: ["A", "B"], pick: null });
+  await tab.run(`delete performance.now; ${atRest}`);
+  const starts = await tab.run<number>(`return ${box(".question")}.top - ${box(".scroll")}.top`);
+  assert.ok(starts >= 0 && starts < 60, `${starts}`);
+});
+
 test("a question taller than what's seen starts at its top, also once a keyboard takes the room", async () => {
   const much = await host.open("asksMuch", { width: 375, height: 460, platform: "mobile" });
   await much.tab.run(atRest);

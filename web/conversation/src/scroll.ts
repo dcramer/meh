@@ -2,7 +2,9 @@ import type { Place } from "./proto.ts";
 
 export const SMALLEST_WINDOW = 100;
 const NEAR_BOTTOM_PX = 48;
+const ROUNDING_PX = 0.9;
 const STILL_MS = 150;
+const SCROLL_UP_HOLD_MS = 500;
 const IN_SIGHT_PX = 64;
 const BELOW_THE_FADE_PX = 20;
 
@@ -32,6 +34,9 @@ export class Scroll {
   #isGliding = false;
   #slack = 0;
   #scrolledAt = -STILL_MS;
+  #scrolledUpAt = -SCROLL_UP_HOLD_MS;
+  #endAtScrollUp = 0;
+  #settleTimer = 0;
   #waiting: (() => void)[] = [];
   #resting = 0;
   #checking = 0;
@@ -65,6 +70,10 @@ export class Scroll {
     return this.#following;
   }
 
+  get isHeld(): boolean {
+    return performance.now() < this.#scrolledUpAt + SCROLL_UP_HOLD_MS;
+  }
+
   isReading(node: Element): boolean {
     return !this.#following && this.sees(node);
   }
@@ -86,9 +95,10 @@ export class Scroll {
 
   settle() {
     if (this.#paused) return;
-    if (this.#following && this.#viewSize() === this.#settledSize && this.#youWentUp()) this.#follow(false);
+    const holdMs = this.#viewSize() === this.#settledSize ? this.#trackScrollUp() : 0;
     if (this.#following) {
-      if (!this.#isGliding) this.#box.scrollTop = this.#box.scrollHeight;
+      if (holdMs > 0) this.#scheduleSettle(holdMs);
+      else if (!this.#isGliding) this.#box.scrollTop = this.#box.scrollHeight;
     } else if (this.#anchor?.node.isConnected) {
       const by = this.#box.scrollTop - this.#lastTop;
       if (by > 0 || !this.#atBottom()) this.#anchor.top -= by;
@@ -100,6 +110,11 @@ export class Scroll {
     this.#settledSize = this.#viewSize();
   }
 
+  catchUp() {
+    this.#scrolledUpAt = -SCROLL_UP_HOLD_MS;
+    this.settle();
+  }
+
   resize(change: () => void) {
     if (this.#paused) return change();
     this.settle();
@@ -108,8 +123,21 @@ export class Scroll {
     this.settle();
   }
 
-  #youWentUp(): boolean {
-    return this.#box.scrollTop < this.#lastTop - (this.#isGliding ? 0 : 1) && !this.#atBottom();
+  #trackScrollUp(): number {
+    const { scrollTop, scrollHeight, clientHeight } = this.#box;
+    const now = performance.now();
+    if (scrollTop > this.#lastTop && this.#atBottom()) this.#scrolledUpAt = -SCROLL_UP_HOLD_MS;
+    else if (scrollTop < this.#lastTop && !this.#atBottom(ROUNDING_PX)) {
+      if (!this.isHeld) this.#endAtScrollUp = scrollHeight - clientHeight;
+      this.#scrolledUpAt = now;
+      if (!this.#atBottom() && scrollTop < this.#endAtScrollUp - NEAR_BOTTOM_PX) this.#follow(false);
+    }
+    return this.#scrolledUpAt + SCROLL_UP_HOLD_MS - now;
+  }
+
+  #scheduleSettle(ms: number) {
+    clearTimeout(this.#settleTimer);
+    this.#settleTimer = window.setTimeout(() => this.settle(), ms);
   }
 
   #takeBack(moved: number) {
@@ -129,14 +157,16 @@ export class Scroll {
     const slack = this.#slack;
     this.#leave(0);
     if (slack) this.#box.scrollTop -= slack;
-    if (this.#following) this.settle();
-    else this.#anchor = this.#reader.first();
+    if (this.#following) {
+      this.#lastTop = this.#box.scrollTop;
+      this.catchUp();
+    } else this.#anchor = this.#reader.first();
     this.#lastTop = this.#box.scrollTop;
   }
 
-  #atBottom(): boolean {
+  #atBottom(within = NEAR_BOTTOM_PX): boolean {
     const { scrollTop, scrollHeight, clientHeight } = this.#box;
-    return scrollHeight - scrollTop - clientHeight <= NEAR_BOTTOM_PX;
+    return scrollHeight - scrollTop - clientHeight <= within;
   }
 
   #holdsBadly(node: Element): boolean {
@@ -184,7 +214,6 @@ export class Scroll {
 
   toBottom() {
     this.#follow(true);
-    this.#lastTop = -Infinity;
     this.#land();
   }
 
@@ -247,8 +276,8 @@ export class Scroll {
     if (this.#isTouched) this.#isGliding = true;
     if (this.#viewSize() !== this.#settledSize) this.settle();
     else {
+      this.#trackScrollUp();
       if (this.#atBottom()) this.#follow(true);
-      else if (this.#youWentUp()) this.#follow(false);
       if (!this.#following) this.#youMoved(this.#box.scrollTop - this.#lastTop);
       this.#lastTop = this.#box.scrollTop;
     }

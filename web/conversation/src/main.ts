@@ -401,6 +401,7 @@ function setStrip(on: boolean) {
 
 function startAtQuestion() {
   if (inStrip) return;
+  scroll.catchUp();
   const card = asking.card?.el;
   if (card && !scroll.wayTo(card)) scroll.startAt(card);
 }
@@ -448,7 +449,7 @@ function showWays() {
     for (const node of [fade, latest]) node.style.setProperty("--asking", height);
     scroll.resize(() => column.style.setProperty("--asking", way === "up" ? height : "0px"));
   }
-  if (scroll.following) seen = turns.news;
+  if (scroll.following && !scroll.isHeld) seen = turns.news;
   const more = turns.news - seen;
   latest.hidden = scroll.following || way === "down";
   latest.lastElementChild!.textContent = more > 0 ? `Latest, ${more} new` : "Latest";
