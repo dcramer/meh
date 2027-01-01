@@ -1016,7 +1016,10 @@ fn a_space_is_archived_and_restored_like_a_thread() {
     assert!(its.heard.iter().any(|said| said["heard"] == "left"));
     assert!(!titles(&mut its).contains(&"Home".to_owned()));
     let info = its.view()["threads"][home.to_string()].clone();
-    assert_eq!(info["archived"], true);
+    let restore =
+        json!({"name": "Restore", "icon": "archive-restore", "command": {"do": "restore"}});
+    let away = info["menu"].as_array().unwrap().last();
+    assert_eq!(away, Some(&json!([restore])));
     assert_eq!(info["space"]["has_begun"], true);
     its.ask(does("restore"));
     assert_eq!(titles(&mut its)[0], "Home");
@@ -1070,9 +1073,14 @@ fn view_exposes_can_create_space_can_promote_and_new_space_in_jump() {
         .find(|(_, l)| l.summary.parent.is_some())
         .expect("a subthread")
         .0;
-    assert_eq!(view["threads"][promotable.to_string()]["can_promote"], true);
-    assert_eq!(view["threads"][home.to_string()]["can_promote"], false);
-    assert_eq!(view["threads"][subthread.to_string()]["can_promote"], false);
+    let can_promote = |view: &Value, thread: ThreadId| {
+        let menu = view["threads"][thread.to_string()]["menu"].as_array();
+        let groups = menu.unwrap().iter().filter_map(Value::as_array);
+        groups.flatten().any(|item| item["opens"] == "space_form")
+    };
+    assert!(can_promote(&view, promotable));
+    assert!(!can_promote(&view, home));
+    assert!(!can_promote(&view, subthread));
 
     let jump = its.found("new space");
     let new_space = jump
@@ -1089,10 +1097,7 @@ fn view_exposes_can_create_space_can_promote_and_new_space_in_jump() {
     its.told(index);
     let view = its.view();
     assert_eq!(view["can_create_space"], false);
-    assert_eq!(
-        view["threads"][promotable.to_string()]["can_promote"],
-        false
-    );
+    assert!(!can_promote(&view, promotable));
     assert!(
         its.found("new space")
             .iter()

@@ -102,6 +102,7 @@ pub mod theme;
 pub mod thread_artifacts;
 pub mod thread_cache;
 pub mod thread_commands;
+pub mod thread_menu;
 pub mod toasts;
 pub mod todos;
 pub mod unavailable;

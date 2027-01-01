@@ -6,6 +6,7 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::sidebar::{Group, SidebarDrop};
+use meh_client::thread_menu::Action;
 use meh_client_mock::Scenario;
 use meh_link::api::{Index, News, SidebarSection};
 use meh_proto::{
@@ -297,6 +298,21 @@ fn a_row_is_dragged_to_its_place() {
         its.drops(other, Spot::Heading(Group::Pinned)).await;
         its.folds(Group::Pinned).await;
         assert_eq!(its.rows(Group::Pinned), on_top);
+    });
+}
+
+const GONE: &str = "sidebar::reorder_tests::a_menu_does_nothing_once_its_thread_is_gone";
+
+#[test]
+fn a_menu_does_nothing_once_its_thread_is_gone() {
+    runs(GONE, async |its| {
+        let written = its.does(|shell, window, cx| {
+            let gone = ThreadId::made_at(9_999);
+            let before = shell.composer.value(cx).to_string();
+            shell.run_thread_action(gone, Action::SetGoal, window, cx);
+            (before, shell.composer.value(cx).to_string())
+        });
+        assert_eq!(written.0, written.1, "what's written for another thread");
     });
 }
 

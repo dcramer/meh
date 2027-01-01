@@ -352,10 +352,9 @@ fn an_open_thread_you_mark_as_unread_stays_so_until_you_come_back_to_it() {
     marks(&mut bench, "unread");
     assert!(bench.is_unread(thread));
     let shown = &viewed(&mut bench)["threads"][thread.to_string()];
-    assert_eq!(
-        shown["marks"],
-        json!({"do": "read", "icon": "check-check", "words": "Mark as read"})
-    );
+    let often = shown["menu"][0].as_array().unwrap();
+    let read = json!({"name": "Mark as read", "icon": "check-check", "command": {"do": "read"}});
+    assert!(often.contains(&read), "{often:?}");
     marks(&mut bench, "read");
     assert!(!bench.is_unread(thread));
     marks(&mut bench, "unread");

@@ -28,6 +28,7 @@ mod spaces;
 mod speech;
 mod sync_status;
 mod temp_files;
+mod thread_menu;
 mod toasts;
 mod todos;
 mod usage;

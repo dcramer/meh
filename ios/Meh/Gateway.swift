@@ -188,13 +188,9 @@ struct ThreadInfo: Codable, Equatable, Sendable {
     let usageSays: String?
     let model: String
     let modelName: String
-    let pinned: Bool
-    let archived: Bool
     let expired: Bool
     let stoppable: Bool
-    let canSetGoal: Bool
-    let canPromote: Bool?
-    let marks: Marks?
+    let menu: [[ThreadMenuItem]]?
     let asksToArchive: Question?
     let pr: PullRequests?
     let inAnotherProject: Bool
@@ -208,10 +204,16 @@ struct ThreadInfo: Codable, Equatable, Sendable {
     }
 }
 
-struct Marks: Codable, Equatable, Sendable {
-    let `do`: String
+struct ThreadMenuItem: Codable, Equatable, Sendable {
+    struct Command: Codable, Equatable, Sendable {
+        let `do`: String
+        let pinned: Bool?
+    }
+
+    let name: String
     let icon: String
-    let words: String
+    let command: Command?
+    let opens: String?
 }
 
 struct Question: Codable, Equatable, Sendable {

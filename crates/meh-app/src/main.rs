@@ -56,6 +56,7 @@ mod switch_list;
 mod tab_drag;
 mod terminal;
 mod theme;
+mod thread_menu;
 mod tips;
 mod titlebar;
 mod toasts;

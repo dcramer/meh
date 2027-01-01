@@ -3225,7 +3225,7 @@ mod tests {
             "eye",
             "eye-off",
             "archive",
-            "undo-2",
+            "archive-restore",
             "layout-grid",
             "code",
             "download",

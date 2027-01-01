@@ -761,7 +761,11 @@ impl Shell {
         let delete_name = summary.name.clone();
         let lifecycle = vec![
             Line {
-                icon: Some(if is_archived { "undo-2" } else { "archive" }),
+                icon: Some(if is_archived {
+                    "archive-restore"
+                } else {
+                    "archive"
+                }),
                 ..Line::new(
                     if is_archived {
                         "Restore artifact"
@@ -883,7 +887,7 @@ mod tests {
             "settings",
             "target",
             "trash",
-            "undo-2",
+            "archive-restore",
             "view-summary",
             "view-transcript",
             "x",

@@ -215,7 +215,7 @@ fn ctrl_enter_submits_dialogs() {
 
         let (workshop, _) = its.does(cx, |shell, _, cx| named(shell, "Workshop", cx).unwrap());
         its.does(cx, |shell, window, cx| {
-            shell.rename_space(workshop, "Workshop", window, cx);
+            shell.rename_space(workshop, window, cx);
         });
         draws(2, window, cx).await;
         its.does(cx, |shell, window, cx| {

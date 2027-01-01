@@ -1,5 +1,6 @@
 use crate::{
-    panel::space::shown_space, profiles, session_state::Last, settings, sign_ins, todos, usage,
+    panel::space::shown_space, profiles, session_state::Last, settings, sign_ins, thread_menu,
+    todos, usage,
 };
 use meh_client::{
     active_updates::{self, Mark, Row},
@@ -278,14 +279,6 @@ fn prompt(board: &ClientState, thread: ThreadId, listed: &Listed) -> String {
     }
 }
 
-fn marks(marks: sidebar::Marks) -> Value {
-    let (does, icon) = match marks {
-        sidebar::Marks::Read => ("read", "check-check"),
-        sidebar::Marks::Unread => ("unread", "circle-dot"),
-    };
-    json!({"do": does, "icon": icon, "words": marks.words()})
-}
-
 fn lines(index: &Index, all: Vec<Line>) -> Vec<Value> {
     let said = all.into_iter().map(|line| {
         let mut said = json!(line);
@@ -508,6 +501,8 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
             let opens = profile.filter(|_| can_open.contains(&listed_as));
             let of_profile = profile.map(|it| usage::beside_its_name(&it.name, room, now));
             let low = opens.and_then(|it| limits::thread_notice(&it.name, room, now));
+            let asks = asks_to_archive.contains_key(id);
+            let menu = can_operate.then(|| thread_menu::groups(index, *id, asks));
             (
                 id.to_string(),
                 json!({
@@ -531,13 +526,9 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
                     "usage_says": low,
                     "model": summary.choice.model,
                     "model_name": crate::models::says(index, summary.profile, &summary.choice),
-                    "pinned": summary.pinned,
-                    "archived": summary.archived.is_some(),
                     "expired": summary.has_expired(),
                     "stoppable": can_operate && listed.status.can_stop,
-                    "can_set_goal": can_operate && compose::can_set_a_goal(index, listed),
-                    "can_promote": can_operate && spaces::can_promote_to_space(index, *id),
-                    "marks": sidebar::Marks::of(listed).map(marks),
+                    "menu": menu,
                     "asks_to_archive": asks_to_archive.get(id),
                     "pr": Together::of(summary),
                     "in_another_project": meh_client::target_elsewhere(index, *id).is_some(),

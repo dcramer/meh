@@ -234,13 +234,6 @@ impl Line {
         }
     }
 
-    pub fn by_key(self, key: char) -> Self {
-        Self {
-            key: Some(key),
-            ..self
-        }
-    }
-
     pub fn refused(self, why: String) -> Self {
         let said = format!("{why}.");
         let about = said.clone();

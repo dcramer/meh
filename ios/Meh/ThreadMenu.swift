@@ -6,7 +6,7 @@ struct ThreadMenu: View {
 
     var body: some View {
         if let info = gateway.threads[thread] {
-            ThreadChoices(thread: thread, pulls: info.pr.flatMap { $0.each.count > 1 ? $0 : nil }, its: Acts.About(info))
+            ThreadChoices(thread: thread, pulls: info.pr.flatMap { $0.each.count > 1 ? $0 : nil }, menu: info.menu ?? [])
                 .equatable()
         }
     }
@@ -15,11 +15,11 @@ struct ThreadMenu: View {
 private struct ThreadChoices: View, Equatable {
     let thread: String
     let pulls: PullRequests?
-    let its: Acts.About
+    let menu: [[ThreadMenuItem]]
     @Environment(Acts.self) private var acts
 
     nonisolated static func == (one: Self, other: Self) -> Bool {
-        one.thread == other.thread && one.pulls == other.pulls && one.its == other.its
+        one.thread == other.thread && one.pulls == other.pulls && one.menu == other.menu
     }
 
     var body: some View {
@@ -33,7 +33,7 @@ private struct ThreadChoices: View, Equatable {
             .named("Pull requests")
             Divider()
         }
-        let groups = acts.on(thread, its)
+        let groups = acts.on(thread, menu)
         ForEach(Array(groups.enumerated()), id: \.offset) { at, group in
             if at > 0 { Divider() }
             ForEach(group) { one in
@@ -95,29 +95,6 @@ final class Acts {
         var id: String { name }
     }
 
-    struct About: Equatable, Sendable {
-        let canStop: Bool
-        let canSetGoal: Bool
-        let canPromote: Bool
-        let pinned: Bool
-        let marks: Marks?
-        let archived: Bool
-        let expired: Bool
-        let asksToArchive: Bool
-        let isBelow: Bool
-        let isSpace: Bool
-        let hasBegun: Bool
-
-        init(_ info: ThreadInfo) {
-            (canStop, canSetGoal, canPromote, pinned, marks) = (
-                info.stoppable, info.canSetGoal, info.canPromote ?? false, info.pinned, info.marks
-            )
-            (archived, expired, asksToArchive) = (info.archived, info.expired, info.asksToArchive != nil)
-            isBelow = info.parentTitle != nil
-            (isSpace, hasBegun) = (info.space != nil, info.space?.hasBegun ?? true)
-        }
-    }
-
     struct Archiving: Identifiable {
         let thread: String
         let asks: Question
@@ -137,53 +114,33 @@ final class Acts {
         self.gateway = gateway
     }
 
-    func on(_ thread: String, _ its: About) -> [[Act]] {
-        guard gateway.canOperate else { return [] }
-        var often: [Act] = []
-        if its.canStop { often.append(Act(name: "Stop", icon: "stop") { self.stop(thread) }) }
-        if !its.isSpace { often.append(Act(name: its.pinned ? "Unpin" : "Pin", icon: "pin") { self.pin(thread, !its.pinned) }) }
-        if let marks = its.marks { often.append(Act(name: marks.words, icon: marks.icon) { self.mark(thread, marks) }) }
-        if !its.isSpace { often.append(Act(name: "Rename", icon: "pencil") { self.askToRename(thread) }) }
-        if its.canSetGoal { often.append(Act(name: "Set a goal", icon: "target") { self.gateway.setGoal(in: thread) }) }
-        if its.canPromote {
-            often.append(Act(name: "Promote to Space…", icon: Icons.space) { self.gateway.openSpaceForm(promoting: thread) })
+    func on(_ thread: String, _ menu: [[ThreadMenuItem]]) -> [[Act]] {
+        menu.map { group in
+            group.map { item in Act(name: item.name, icon: item.icon) { self.run(item, on: thread) } }
         }
-        var groups: [[Act]] = []
-        if its.expired {
-            groups.append(often)
-        } else {
-            if its.isBelow { often.append(Act(name: "Make top-level", icon: "corner-left-up") { self.detach(thread) }) }
-            groups.append(often)
+    }
+
+    private func run(_ item: ThreadMenuItem, on thread: String) {
+        if let command = item.command {
+            var what: [String: Any] = ["do": command.do]
+            if let pinned = command.pinned { what["pinned"] = pinned }
+            return tell(thread, what)
         }
-        if !its.expired, its.hasBegun {
-            if its.archived {
-                groups.append([Act(name: "Restore", icon: "archive-restore") { self.restore(thread) }])
-            } else {
-                let archive = its.asksToArchive ? "Archive…" : "Archive"
-                groups.append([Act(name: archive, icon: "archive") { self.askToArchive(thread) }])
-            }
+        switch item.opens {
+        case "archive": askToArchive(thread)
+        case "rename": askToRename(thread)
+        case "set_goal": gateway.setGoal(in: thread)
+        case "space_form": gateway.openSpaceForm(promoting: thread)
+        default: break
         }
-        return groups.filter { !$0.isEmpty }
     }
 
     func stop(_ thread: String) {
         tell(thread, ["do": "stop"])
     }
 
-    func pin(_ thread: String, _ pinned: Bool) {
-        tell(thread, ["do": "pin", "pinned": pinned])
-    }
-
-    func detach(_ thread: String) {
-        tell(thread, ["do": "detach"])
-    }
-
     func restore(_ thread: String) {
         tell(thread, ["do": "restore"])
-    }
-
-    func mark(_ thread: String, _ marks: Marks) {
-        tell(thread, ["do": marks.do])
     }
 
     func markUnread(_ thread: String) {

@@ -31,30 +31,28 @@ class Acts(private val gateway: Gateway) {
     var archiving by mutableStateOf<Pair<String, JSONObject>?>(null)
 
     fun on(thread: String, info: JSONObject): List<List<Act>> {
-        if (!gateway.canOperate) return emptyList()
-        val pinned = info.bool("pinned")
-        val asks = info.obj("asks_to_archive")
-        val marks = info.obj("marks")
-        val space = info.obj("space")
-        val isBelow = info.str("parent_title").isNotEmpty() && !info.bool("expired")
-        val often = listOfNotNull(
-            if (info.bool("stoppable")) Act("Stop", "stop") { gateway.act(thread, "stop") } else null,
-            if (space == null) Act(if (pinned) "Unpin" else "Pin", "pin") {
-                gateway.act(thread, "pin", "pinned" to !pinned)
-            } else null,
-            marks?.let { Act(it.str("words"), it.str("icon")) { gateway.act(thread, it.str("do")) } },
-            if (space == null) Act("Rename", "pencil") { renaming = thread } else null,
-            if (info.bool("can_set_goal")) Act("Set a goal", "target") { gateway.setGoal(thread) } else null,
-            if (info.bool("can_promote")) Act("Promote to Space…", Icons.space) { gateway.openSpaceForm(thread) } else null,
-            if (isBelow) Act("Make top-level", "corner-left-up") { gateway.act(thread, "detach") } else null
-        )
-        val away = when {
-            info.bool("expired") || space?.bool("has_begun") == false -> null
-            info.bool("archived") -> Act("Restore", "archive-restore") { gateway.act(thread, "restore") }
-            asks == null -> Act("Archive", "archive") { gateway.act(thread, "archive") }
-            else -> Act("Archive…", "archive") { archiving = thread to asks }
+        val groups = info.optJSONArray("menu") ?: return emptyList()
+        return List(groups.length()) { at ->
+            val group = groups.getJSONArray(at)
+            List(group.length()) { of(thread, group.getJSONObject(it)) }
         }
-        return listOfNotNull(often.ifEmpty { null }, away?.let(::listOf))
+    }
+
+    private fun of(thread: String, item: JSONObject) = Act(item.str("name"), item.str("icon")) {
+        val command = item.obj("command")
+        if (command != null) {
+            gateway.ask("tell", "thread" to thread, "command" to command)
+        } else when (item.str("opens")) {
+            "archive" -> askToArchive(thread)
+            "rename" -> renaming = thread
+            "set_goal" -> gateway.setGoal(thread)
+            "space_form" -> gateway.openSpaceForm(thread)
+        }
+    }
+
+    private fun askToArchive(thread: String) {
+        val asks = gateway.info(thread)?.obj("asks_to_archive")
+        if (asks == null) gateway.act(thread, "archive") else archiving = thread to asks
     }
 }
 

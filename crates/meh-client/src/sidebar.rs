@@ -1,5 +1,5 @@
 use crate::{
-    formatting,
+    formatting, parent,
     project_icon::{self, ProjectIcon},
     project_name,
     pull_request::Together,
@@ -491,6 +491,11 @@ pub(crate) fn move_by_one(
     Some(MoveSidebarItem { item, before })
 }
 
+pub(crate) fn can_pin(index: &Index, thread: ThreadId) -> bool {
+    let listed = index.threads.get(&thread);
+    listed.is_some_and(|its| its.target.space().is_none()) && parent(index, thread).is_none()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SidebarDrop {
     Move(MoveSidebarItem),
@@ -516,7 +521,8 @@ pub(crate) fn drop_on(
         (SidebarItem::Space(_), _) | (_, Group::Spaces) => None,
         (SidebarItem::Thread(thread), _) => {
             let pinned = to.is_some();
-            Some(SidebarDrop::Pin(PinThread { thread, pinned }))
+            let can = !pinned || can_pin(index, thread);
+            can.then_some(SidebarDrop::Pin(PinThread { thread, pinned }))
         }
     }
 }
@@ -1923,6 +1929,13 @@ pub(crate) mod tests {
         assert_eq!(drop(&bench, its_first, Group::Spaces, None), None);
         let above_last = drop(&bench, its_recent, Group::Pinned, Some(its_last));
         assert_eq!(above_last, pins(recent, true));
+
+        let below = bench.thread("Below", |s| s.parent = Some(recent));
+        let its_below = SidebarItem::Thread(below);
+        assert_eq!(drop(&bench, its_below, Group::Pinned, None), None);
+        bench.index.threads.get_mut(&below).unwrap().summary.pinned = true;
+        let unpins = drop(&bench, its_below, Group::Recent, None);
+        assert_eq!(unpins, pins(below, false), "one pinned before");
 
         showing.open = Some(first);
         showing.folded_groups = [Group::Pinned].into();
