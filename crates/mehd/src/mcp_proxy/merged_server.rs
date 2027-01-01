@@ -374,7 +374,8 @@ impl McpProxy {
             .unwrap()
             .get(&(thread, config.name.clone()))
             .cloned()?;
-        let tool = names::find_tool(&advertised.tools, tool);
+        let longest = names::longest_in(&config.name);
+        let tool = names::find_tool(longest, &advertised.tools, tool);
         let tool = tool.filter(|definition| is_visible_to(definition, "model"))?;
         Some((config.source, tool["name"].as_str()?.to_owned()))
     }

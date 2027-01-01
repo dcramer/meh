@@ -75,9 +75,18 @@ pub fn assign_tool_names(tools: &[Value]) -> Vec<String> {
     assign_snake_case(&own_names)
 }
 
-pub fn rename_tools(tools: &[Value]) -> Vec<Value> {
+fn shorten_tool_name(longest: usize, tool: &Value, assigned: &str) -> String {
+    if assigned.len() <= longest {
+        return assigned.to_owned();
+    }
+    let own = tool["name"].as_str().unwrap_or_default();
+    shorten_with_sum(snake_case(own), longest, own)
+}
+
+pub fn rename_tools(longest: usize, tools: &[Value]) -> Vec<Value> {
     let renamed = tools.iter().zip(assign_tool_names(tools));
     let renamed = renamed.map(|(tool, name)| {
+        let name = shorten_tool_name(longest, tool, &name);
         let mut tool = tool.clone();
         tool["name"] = name.into();
         tool
@@ -85,10 +94,13 @@ pub fn rename_tools(tools: &[Value]) -> Vec<Value> {
     renamed.collect()
 }
 
-pub fn find_tool<'a>(tools: &'a [Value], name: &str) -> Option<&'a Value> {
+pub fn find_tool<'a>(longest: usize, tools: &'a [Value], name: &str) -> Option<&'a Value> {
     tools.iter().find(|tool| tool["name"] == name).or_else(|| {
         let mut renamed = tools.iter().zip(assign_tool_names(tools));
-        renamed.find_map(|(tool, its)| (its == name).then_some(tool))
+        renamed.find_map(|(tool, its)| {
+            let is_named = its == name || shorten_tool_name(longest, tool, &its) == name;
+            is_named.then_some(tool)
+        })
     })
 }
 
@@ -120,16 +132,20 @@ pub fn in_one_server(
     if whole.len() <= longest && taken.insert(whole.clone()) {
         return whole;
     }
-    let mut start = match whole.len() <= longest {
+    let start = match whole.len() <= longest {
         true => whole,
         false => format!("{:.LONGEST_CONNECTOR$}_{plain}", prefix),
     };
-    start.truncate(longest - SUM - 1);
-    let mut sum = sum_of(format!("{leads}/{name}").as_bytes());
-    sum.truncate(SUM);
-    let short = format!("{start}_{sum}");
+    let short = shorten_with_sum(start, longest, &format!("{leads}/{name}"));
     taken.insert(short.clone());
     short
+}
+
+fn shorten_with_sum(mut start: String, longest: usize, source: &str) -> String {
+    start.truncate(longest - SUM - 1);
+    let mut sum = sum_of(source.as_bytes());
+    sum.truncate(SUM);
+    format!("{start}_{sum}")
 }
 
 #[cfg(test)]
@@ -218,20 +234,77 @@ mod tests {
         let named = |name: &str| json!({"name": name});
         let own = ["long-press", "list-files", "list.files", "a-b", "a_b"].map(named);
         let given = ["long_press", "list-files", "list.files", "a-b", "a_b"].map(named);
-        assert_eq!(rename_tools(&own), given);
+        assert_eq!(rename_tools(LONGEST, &own), given);
         let [mut own_reversed, mut given_reversed] = [own.clone(), given.clone()];
         own_reversed.reverse();
         given_reversed.reverse();
-        assert_eq!(rename_tools(&own_reversed), given_reversed);
+        assert_eq!(rename_tools(LONGEST, &own_reversed), given_reversed);
         for names in [&own, &given] {
             for (tool, name) in own.iter().zip(names) {
-                let found = find_tool(&own, name["name"].as_str().unwrap());
+                let found = find_tool(LONGEST, &own, name["name"].as_str().unwrap());
                 assert_eq!(found, Some(tool), "{name}");
             }
         }
         for unknown in ["long.press", "list_files"] {
-            assert_eq!(find_tool(&own, unknown), None);
+            assert_eq!(find_tool(LONGEST, &own, unknown), None);
         }
+    }
+
+    #[test]
+    fn an_extensions_long_tool_name_is_shortened_and_found_by_each_it_had() {
+        const SERVER: &str = "ios_simulator";
+        let longest = longest_in(SERVER);
+        let fits = "a".repeat(longest);
+        let long = "find-everything-there-is-about-a-customer";
+        let [longer, colliding] = [format!("{long}-and-more"), long.replace('-', ".")];
+        let own = [&*fits, long, &longer].map(|name| json!({"name": name}));
+        let given = rename_tools(longest, &own);
+        let names: Vec<_> = given
+            .iter()
+            .map(|it| it["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names[0], fits);
+        for name in &names[1..] {
+            assert!(
+                name.starts_with("find_everything_there_is_about_a_"),
+                "{name}"
+            );
+            assert_eq!(format!("mcp__{SERVER}_meh__{name}").len(), 64);
+        }
+        assert_ne!(names[1], names[2]);
+
+        for (tool, short) in own.iter().zip(&names) {
+            let its = tool["name"].as_str().unwrap();
+            for name in [its, &snake_case(its), short] {
+                assert_eq!(find_tool(longest, &own, name), Some(tool), "{name}");
+            }
+        }
+        let mut reversed = own.to_vec();
+        reversed.reverse();
+        let mut given_reversed = rename_tools(longest, &reversed);
+        given_reversed.reverse();
+        assert_eq!(given_reversed, given);
+
+        let own = [long, &colliding, &"長".repeat(longest)].map(|name| json!({"name": name}));
+        let given = rename_tools(longest, &own);
+        let names: BTreeSet<_> = given
+            .iter()
+            .map(|it| it["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names.len(), own.len(), "{names:?}");
+        assert!(names.iter().all(|name| name.len() <= longest), "{names:?}");
+    }
+
+    #[test]
+    fn an_extension_with_the_longest_name_has_room_for_its_tools() {
+        let longest = longest_in(&"a".repeat(40));
+        let tool = json!({"name": "find-everything"});
+        let given = rename_tools(longest, std::slice::from_ref(&tool));
+        let name = given[0]["name"].as_str().unwrap();
+        assert!(
+            name.starts_with("find_e_") && name.len() == longest,
+            "{name}"
+        );
     }
 
     #[test]

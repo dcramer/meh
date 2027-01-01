@@ -875,7 +875,8 @@ impl McpProxy {
             "ping" => Ok(json!({})),
             "tools/list" => {
                 let advertised = self.get_advertised(local_device, thread, target).await?;
-                let mut tools = names::rename_tools(&advertised.tools);
+                let longest = names::longest_in(&target.name);
+                let mut tools = names::rename_tools(longest, &advertised.tools);
                 tools.retain(|tool| is_visible_to(tool, "model"));
                 Ok(json!({"tools": tools}))
             }
@@ -1464,8 +1465,12 @@ impl Server {
         params: &Value,
         audience: &str,
     ) -> Result<Value, Refusal> {
+        let longest = match self.config.source {
+            ServerSource::Extension { .. } => names::longest_in(&self.config.name),
+            _ => usize::MAX,
+        };
         let by_name = |tools: Vec<Value>| match (audience, params["name"].as_str()) {
-            ("model", Some(name)) => names::find_tool(&tools, name).cloned(),
+            ("model", Some(name)) => names::find_tool(longest, &tools, name).cloned(),
             _ => tools
                 .into_iter()
                 .find(|tool| tool["name"] == params["name"]),
