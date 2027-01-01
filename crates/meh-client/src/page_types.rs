@@ -1085,8 +1085,9 @@ fn types() -> String {
 }
 
 fn column_for_the_page() -> String {
-    let sizes =
-        |Column { margin, bleed }: Column| format!("--margin: {margin}px; --bleed: {bleed}px;");
+    let sizes = |Column { margin, padding }: Column| {
+        format!("--margin: {margin}px; --padding: {padding}px;")
+    };
     format!(
         ":root {{ --reading: {}px; {} }}\n@media (max-width: {}px) {{ :root {{ {} }} }}\n",
         Column::READING,
@@ -1097,8 +1098,9 @@ fn column_for_the_page() -> String {
 }
 
 fn column_for_swift() -> String {
-    let made =
-        |Column { margin, bleed }: Column| format!("Column(margin: {margin}, bleed: {bleed})");
+    let made = |Column { margin, padding }: Column| {
+        format!("Column(margin: {margin}, padding: {padding})")
+    };
     format!(
         "import CoreGraphics
 
@@ -1108,11 +1110,11 @@ struct Column: Equatable, Sendable {{
     static let wide = {}
 
     let margin: CGFloat
-    let bleed: CGFloat
+    let padding: CGFloat
 
     static func within(_ width: CGFloat) -> Column {{ width <= {} ? narrow : wide }}
 
-    var besideGround: CGFloat {{ margin - bleed }}
+    var bottomGap: CGFloat {{ margin - padding }}
 }}
 ",
         Column::READING,
@@ -1123,13 +1125,14 @@ struct Column: Equatable, Sendable {{
 }
 
 fn column_for_kotlin() -> String {
-    let made = |Column { margin, bleed }: Column| format!("ReadingColumn({margin}.dp, {bleed}.dp)");
+    let made =
+        |Column { margin, padding }: Column| format!("ReadingColumn({margin}.dp, {padding}.dp)");
     format!(
         "import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-data class ReadingColumn(val margin: Dp, val bleed: Dp) {{
-    val besideGround get() = margin - bleed
+data class ReadingColumn(val margin: Dp, val padding: Dp) {{
+    val bottomGap get() = margin - padding
 
     companion object {{
         val reading = {}.dp

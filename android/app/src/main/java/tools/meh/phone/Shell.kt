@@ -376,7 +376,7 @@ private fun Columns(
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             if (hasList) {
-                Box(Modifier.width(width).padding(bottom = column.besideGround)) {
+                Box(Modifier.width(width).padding(bottom = column.bottomGap)) {
                     Sidebar(gateway, acts, trail, showsPages, showPages) {
                         focus.clearFocus()
                         trail.listHidden = true

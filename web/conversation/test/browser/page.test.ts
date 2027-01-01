@@ -293,13 +293,12 @@ test("cards, the queue and a question end where the composer does, beside a scro
   const edges = (tab: Tab, selector: string) =>
     tab.run<number[]>(`const { left, right } = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return [left, right]`);
   for (const [scene, onComposer] of [["queue", ".tray"], ["asksInLong", ".question"]] as const) {
-    for (const [width, height, left, right] of [[1000, 300, 138, 862], [837, 300, 56.5, 780.5]] as const) {
+    for (const [width, height, left, right] of [[1000, 300, 150, 850], [837, 300, 68.5, 768.5]] as const) {
       const { tab } = await host.open(scene, { width, height });
       await tab.until(`return document.querySelector(${JSON.stringify(onComposer)})?.offsetHeight`);
       assert.ok(await tab.run<number>("const b = document.querySelector('.scroll'); return b.offsetWidth - b.clientWidth"), "it has a scrollbar");
       assert.deepEqual(await edges(tab, onComposer), [left, right]);
-      const [start, end] = await edges(tab, "main");
-      assert.deepEqual([start! - 12, end! + 12], [left, right]);
+      assert.deepEqual(await edges(tab, "main"), [left, right]);
     }
   }
   for (const width of [740, 360]) {
@@ -320,7 +319,7 @@ test("every mark is on the edge everything starts on or inside its card, and its
           return [...document.querySelectorAll(${JSON.stringify(`${place} .mark`)})].filter((mark) => mark.offsetWidth)
             .map((mark) => [mark, mark.parentElement.querySelector(".mark ~ :not(.grip)")].map((one) => Math.round(one.getBoundingClientRect().left - edge)));`);
         assert.ok(from.length, `${place} in ${scene} has a mark`);
-        const inside = [".plan", ".subthreads", ".going"].includes(place) ? (width === 360 ? 10 : 12) : 0;
+        const inside = [".plan", ".subthreads", ".going", ".tray"].includes(place) ? (width === 360 ? 10 : 12) : 0;
         for (const one of from) assert.deepEqual(one, [inside, inside + 22], `${place} in ${scene} at ${width}`);
       }
       await tab.close();

@@ -94,20 +94,24 @@ private fun AllChoices(
         }
         Column(
             Modifier.widthIn(max = ReadingColumn.reading + column.margin * 2).fillMaxWidth().weight(1f)
-                .padding(horizontal = column.besideGround).padding(bottom = column.besideGround),
+                .padding(bottom = column.bottomGap),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            LazyColumn(Modifier.fillMaxWidth().weight(1f), scroll) {
+            LazyColumn(
+                Modifier.fillMaxWidth().weight(1f).padding(horizontal = column.margin - column.padding), scroll
+            ) {
                 items(rows, { it.str("pick") }) { choice ->
-                    ChoiceRow(choice, look.button, column.bleed) { pick(choice) }
+                    ChoiceRow(choice, look.button, column.padding) { pick(choice) }
                 }
                 if (rows.isEmpty()) item {
-                    Box(Modifier.height(Size.row).padding(horizontal = column.bleed), Alignment.CenterStart) {
+                    Box(Modifier.height(Size.row).padding(horizontal = column.padding), Alignment.CenterStart) {
                         Text("No matches.", style = Type.threadTitle, color = look.quiet)
                     }
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                Modifier.padding(horizontal = column.margin), horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 RoundButton("x", "Back", action = back)
                 Search(typed, all.str("search"), Modifier.weight(1f)) { typed = it }
             }

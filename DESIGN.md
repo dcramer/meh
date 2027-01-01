@@ -136,9 +136,8 @@ the same screen size.
 
 ## Layout
 
-- **In a conversation, everything starts on one edge,** and so does what you type. A mark is on that edge with its words 22
-  further in. A card starts on it too, and ends where your messages do. Only the message box, and a question or queue on
-  it, hangs outside it. On mobile, what you type is 8 further in, clear of the round corner.
+- **In a conversation, everything starts and ends on the same two edges:** text, cards, your messages, a question and the
+  message box. Nothing hangs outside them. A mark is on the edge with its words 22 further in.
 - **What shows when you point has room kept for it.** Nothing moves or gets covered.
 - **Both panes are the same thing.** They have one background, flat to the window's edges, with a `line` between them, and the
   same tabs, margins and buttons. Only what's in them differs. Just the sidebar has a ground of its own.

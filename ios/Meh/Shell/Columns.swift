@@ -24,7 +24,7 @@ struct Columns<Main: View, Panel: View>: View {
                 Sidebar(
                     place: trail.place, form: .column(hide: hideList), isLooking: $isLooking, showsPages: showsPages,
                     showPages: showPages, choose: go)
-                    .environment(\.bottomLine, column.besideGround)
+                    .environment(\.bottomLine, column.bottomGap)
                     .frame(width: layout.sidebarWidth)
                     .padding(.leading, room.leading)
                     .padding(.top, room.top)

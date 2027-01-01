@@ -73,7 +73,7 @@ fun ThreadScreen(gateway: Gateway, card: ThreadCard, thread: String, trail: Trai
                         StartsWith(gateway, card, thread, info, space, column)
                     }
                     if (info?.bool("expired") == true) {
-                        Box(Modifier.padding(horizontal = column.margin, vertical = column.besideGround)) {
+                        Box(Modifier.padding(horizontal = column.margin, vertical = column.bottomGap)) {
                             PlainButton("Continue in a new thread") {
                                 gateway.keepDrafts()
                                 gateway.ask("continue", "thread" to thread)
@@ -418,7 +418,7 @@ internal fun UnavailableBar(words: String, column: ReadingColumn, icon: String? 
         if (icon != null) Icon(icon)
         Text(words, Modifier.weight(1f), style = Type.control, color = LocalLook.current.text)
     }
-    Spacer(Modifier.height(column.besideGround))
+    Spacer(Modifier.height(column.bottomGap))
 }
 
 @Composable

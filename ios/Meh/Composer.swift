@@ -64,9 +64,9 @@ struct Composer: View {
             .named("Message box")
             .belowSkills(skills)
         }
-        .padding(.horizontal, column.besideGround)
+        .padding(.horizontal, column.margin)
         .padding(.top, 6)
-        .padding(.bottom, bottomLine ?? column.besideGround)
+        .padding(.bottom, bottomLine ?? column.bottomGap)
         .follows(isTyping)
         .follows(speech.isOff)
         .follows(isTalking)

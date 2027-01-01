@@ -136,9 +136,7 @@ impl Shell {
         };
         let on_tab = self.is_split_expanded();
         let column = self.column();
-        let bleed = px(column.bleed);
-        let margin = px(column.beside_ground());
-        let widest = px(column.widest_ground());
+        let widest = px(Column::READING);
         self.can_join = notice.is_none();
         let joined = self.can_join && self.has_a_queue(cx);
         let number = self.number_typed(cx);
@@ -262,7 +260,7 @@ impl Shell {
             .children(self.render_attached(cx))
             .child(
                 div()
-                    .mx(bleed - px(21.))
+                    .mx(px(column.padding - 21.))
                     .text_size(ui::text::BODY)
                     .line_height(px(23.))
                     .on_middle_click_paste(pastes)
@@ -318,14 +316,14 @@ impl Shell {
             .min_h_0()
             .when(!is_new, |area| area.flex_none())
             .w_full()
-            .px(margin)
-            .pb(margin)
+            .px(px(column.margin))
+            .pb(px(column.bottom_gap()))
             .when(is_new || !self.can_join || (on_tab && !joined), |area| {
                 area.pt(px(8.))
             })
             .map(|area| {
                 if is_new {
-                    area.child(self.render_greeting(notice, cx).max_w(widest).px(bleed))
+                    area.child(self.render_greeting(notice, cx).max_w(widest))
                 } else {
                     area.children(notice)
                 }
@@ -342,14 +340,13 @@ impl Shell {
         div()
             .flex()
             .justify_center()
-            .px(px(column.beside_ground()))
-            .pb(px(column.beside_ground()))
+            .px(px(column.margin))
+            .pb(px(column.bottom_gap()))
             .child(
                 div()
                     .flex()
                     .w_full()
-                    .max_w(px(column.widest_ground()))
-                    .px(px(column.bleed))
+                    .max_w(px(Column::READING))
                     .child(
                         ui::button("continue", "Continue in a new thread", Weight::Plain, cx)
                             .on_click(goes_on),
@@ -361,17 +358,12 @@ impl Shell {
 
     pub fn render_tip(&self) -> Div {
         let column = self.column();
-        div()
-            .flex()
-            .justify_center()
-            .px(px(column.beside_ground()))
-            .child(
-                div()
-                    .w_full()
-                    .max_w(px(column.widest_ground()))
-                    .px(px(column.bleed))
-                    .child(self.tips.clone()),
-            )
+        div().flex().justify_center().px(px(column.margin)).child(
+            div()
+                .w_full()
+                .max_w(px(Column::READING))
+                .child(self.tips.clone()),
+        )
     }
 
     fn render_greeting(&self, notice: Option<Div>, cx: &App) -> Div {

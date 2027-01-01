@@ -99,7 +99,7 @@ fun Composer(
     if (asksForSpeech) OfferSpeech(speech) { asksForSpeech = false }
 
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = column.besideGround).padding(top = 6.dp, bottom = column.besideGround)
+        Modifier.fillMaxWidth().padding(horizontal = column.margin).padding(top = 6.dp, bottom = column.bottomGap)
     ) {
         if (!isTyping && words.isNotBlank()) {
             YourWords(words, most, Modifier.weight(1f, fill = false).padding(bottom = 14.dp)) {

@@ -36,7 +36,7 @@ struct AllChoices: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(rows) { choice in
-                            ChoiceRow(choice: choice, ground: look.button, inset: column.bleed) { pick(choice) }
+                            ChoiceRow(choice: choice, ground: look.button, inset: column.padding) { pick(choice) }
                         }
                         if rows.isEmpty {
                             Text("No matches.")
@@ -44,18 +44,19 @@ struct AllChoices: View {
                                 .foregroundStyle(look.quiet)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .holdsText()
-                                .padding(.horizontal, column.bleed)
+                                .padding(.horizontal, column.padding)
                         }
                     }
                 }
                 .scrollDismissesKeyboard(.immediately)
+                .padding(.horizontal, -column.padding)
                 HStack(spacing: 8) {
                     RoundButton(icon: "x", name: "Back", action: back)
                     search
                 }
             }
-            .padding(.horizontal, column.besideGround)
-            .padding(.bottom, bottomLine ?? column.besideGround)
+            .padding(.horizontal, column.margin)
+            .padding(.bottom, bottomLine ?? column.bottomGap)
             .frame(maxWidth: Column.reading + column.margin * 2)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

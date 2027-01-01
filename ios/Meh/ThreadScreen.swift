@@ -194,7 +194,7 @@ struct ThreadScreen: View {
         .frame(maxWidth: .infinity, minHeight: talkSize.height, alignment: .leading)
         .padding(.horizontal, column.margin)
         .padding(.top, 6)
-        .padding(.bottom, bottomLine ?? column.besideGround)
+        .padding(.bottom, bottomLine ?? column.bottomGap)
     }
 
     private func openForShot() async {
@@ -374,12 +374,12 @@ struct UnavailableBar: View {
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
-        .padding(column.bleed)
+        .padding(column.padding)
         .background(look.composer, in: RoundedRectangle(cornerRadius: Rounded.card))
         .outlined(RoundedRectangle(cornerRadius: Rounded.card))
-        .padding(.horizontal, column.besideGround)
+        .padding(.horizontal, column.margin)
         .padding(.top, 6)
-        .padding(.bottom, bottomLine ?? column.besideGround)
+        .padding(.bottom, bottomLine ?? column.bottomGap)
         .accessibilityElement(children: .combine)
         .named("Unavailable")
     }
@@ -405,14 +405,14 @@ private struct NextBar: View {
                 Spacer(minLength: 0)
                 Icon(name: "arrow-right").foregroundStyle(look.quiet)
             }
-            .padding(.horizontal, column.bleed)
+            .padding(.horizontal, column.padding)
             .holdsText()
             .background(look.composer, in: RoundedRectangle(cornerRadius: Rounded.card))
             .outlined(RoundedRectangle(cornerRadius: Rounded.card))
             .contentShape(Rectangle())
         }
         .buttonStyle(Press())
-        .padding(.horizontal, column.besideGround)
+        .padding(.horizontal, column.margin)
         .padding(.top, 6)
         .named("Next")
     }

@@ -215,7 +215,7 @@ const TEXT_EDGE = `
   };
   const seen = (all) => [...document.querySelectorAll(all)].filter((node) => node.offsetParent);`;
 
-test("everything you read starts on one edge or behind a mark that does, and what's behind it goes from there to the composer's end", async () => {
+test("everything you read starts on one edge or behind a mark that does, and cards end where the text does", async () => {
   for (const [name, more] of [["finished", unfold], ["queue", unfold], ["everything", ""], ["failure", `${unfold} document.querySelectorAll(".step-line").forEach((b) => b.click());`]] as const) {
     const { tab } = await host.open(name, { height: 5000 });
     await tab.run(`${more} ${frame}`);
@@ -232,7 +232,7 @@ test("everything you read starts on one edge or behind a mark that does, and wha
       return { texts, grounds, buttons };`);
     assert.ok(Object.keys(found.texts).length > 2, name);
     assert.deepEqual(Object.entries(found.texts).filter(([, left]) => left !== 0), [], name);
-    assert.deepEqual(Object.entries(found.grounds).filter(([, sides]) => sides[0] !== 0 || sides[1] !== 12), [], name);
+    assert.deepEqual(Object.entries(found.grounds).filter(([, sides]) => sides[0] !== 0 || sides[1] !== 0), [], name);
     assert.deepEqual(found.buttons.filter((left) => left !== 0), [], name);
   }
 });
