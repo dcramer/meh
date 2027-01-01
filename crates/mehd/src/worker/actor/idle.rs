@@ -82,11 +82,6 @@ impl Actor {
         if self.close_agent(CloseWhen::Idle).await == CloseOutcome::Busy {
             return false;
         }
-        self.catch_up().await;
-        if self.process.is_running() {
-            self.handle_agent_disconnect(None);
-            self.look_soon(false);
-        }
         tracing::info!("gen_ai.conversation.id" = %self.thread, "stopped an idle agent");
         true
     }
@@ -110,6 +105,12 @@ impl Actor {
         let (outcome, ok) = self.process.close(when).await;
         if !ok {
             tracing::warn!("gen_ai.conversation.id" = %self.thread, "an agent didn't close");
+        }
+        if outcome != CloseOutcome::Busy {
+            self.catch_up().await;
+            self.process.leave();
+            self.wake_waiting_saved();
+            self.look_soon(false);
         }
         outcome
     }

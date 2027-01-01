@@ -78,7 +78,6 @@ impl Actor {
         }
         if !is_running {
             self.close_agent(CloseWhen::Always).await;
-            self.catch_up().await;
         }
         let is_about_to = is_starting || self.summary.as_stored().due || self.is_running();
         self.end(!is_in_use || runs_beside, false).await;
@@ -145,7 +144,6 @@ impl Actor {
         }
         if !self.summary.background.is_empty() {
             self.close_agent(CloseWhen::Always).await;
-            self.catch_up().await;
             self.end(false, false).await;
             self.happened(self.clear_background_work(Some("Stopped this in the background")));
         }
@@ -347,10 +345,6 @@ impl Actor {
             return;
         }
         self.close_agent(CloseWhen::Always).await;
-        self.catch_up().await;
-        if self.is_running() {
-            return;
-        }
         self.end(false, false).await;
         self.happened(self.clear_background_work(Some("Stopped this in the background")));
     }

@@ -257,7 +257,6 @@ impl Actor {
         }
         if !self.summary.as_stored().running && !self.handed.is_empty() {
             self.close_agent(CloseWhen::Always).await;
-            self.catch_up().await;
         }
         let is_running = self.summary.as_stored().running;
         let is_on_its_way = !is_running

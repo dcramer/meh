@@ -378,10 +378,9 @@ impl Process {
         });
     }
 
-    pub(super) fn has_ended(&mut self) {
-        if let Some(runs) = self.runs_mut() {
-            runs.has_ended = true;
-        }
+    pub(super) fn has_ended(&mut self) -> bool {
+        self.runs_mut()
+            .is_some_and(|runs| std::mem::replace(&mut runs.has_ended, true))
     }
 
     pub(super) fn is_leaving(&self) -> bool {
@@ -403,14 +402,16 @@ impl Process {
             return (CloseOutcome::NotFound, true);
         };
         let closed = tokio::time::timeout(CLOSES_WITHIN, runs.session.close(when)).await;
-        match closed {
-            Ok(Ok(CloseOutcome::Busy)) => (CloseOutcome::Busy, true),
+        let (outcome, ok) = match closed {
+            Ok(Ok(CloseOutcome::Busy)) => return (CloseOutcome::Busy, true),
             Ok(Ok(outcome)) => {
                 runs.accounting.closed_cleanly();
                 (outcome, true)
             }
             Ok(Err(_)) | Err(_) => (CloseOutcome::Closed, false),
-        }
+        };
+        runs.has_ended = true;
+        (outcome, ok)
     }
 
     pub(super) async fn interrupt(&mut self, has_unread: bool) -> InterruptOutcome {

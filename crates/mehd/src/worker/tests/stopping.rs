@@ -274,7 +274,6 @@ async fn stop_before_a_turn_begins_ends_a_dev_server_too() {
 #[tokio::test]
 async fn stop_ends_a_turn_its_tasks_and_what_it_left_running() {
     let mut bench = Bench::new();
-    bench.fake.0.lock().unwrap().keeps_the_old_fake = true;
     let thread = bench.thread("one").await;
     bench.started().await;
     let tests = tests_in_the_background();
@@ -366,6 +365,53 @@ async fn a_mid_turn_stop_interrupts_once() {
     assert_eq!(bench.fake.0.lock().unwrap().interrupts, 1);
     let summary = bench.worker.summary(thread).unwrap();
     assert_eq!(summary.waits_for_you, Some(YouStoppedIt));
+}
+
+#[tokio::test]
+async fn a_mid_turn_stop_ends_once_if_the_agent_finishes_while_closing() {
+    let mut bench = Bench::new();
+    let closes = Arc::new(tokio::sync::Notify::new());
+    {
+        let mut script = bench.fake.0.lock().unwrap();
+        script.must_end = true;
+        script.closes_after = Some(closes.clone());
+    }
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.fake.say(responded(7));
+    bench
+        .until(|kind| matches!(kind, EventKind::Responded(_)))
+        .await;
+    let worker = bench.worker.clone();
+    let stops = tokio::spawn(async move { worker.stop_turn(thread).await });
+    meh_testing::until(
+        || async {
+            bench
+                .fake
+                .0
+                .lock()
+                .unwrap()
+                .heard
+                .iter()
+                .any(|heard| heard == "close ")
+        },
+        |closed| *closed,
+    )
+    .await;
+    let usage = Usage {
+        output: 7,
+        ..Usage::default()
+    };
+    bench
+        .fake
+        .say(EventKind::turn_finished(TurnEnd::Interrupted, usage));
+    closes.notify_one();
+    stops.await.unwrap().unwrap();
+    bench.is_settled().await;
+    assert_eq!(bench.how_turns_ended(thread), [false]);
+    let summary = bench.worker.summary(thread).unwrap();
+    assert_eq!(summary.usage.output, 7);
+    assert_eq!(bench.worker.local(thread).unwrap().counted.all.output, 7);
 }
 
 #[tokio::test]
