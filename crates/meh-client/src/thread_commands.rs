@@ -124,6 +124,41 @@ impl ToThread {
         }
     }
 
+    pub fn is_safe_twice(&self) -> bool {
+        match self {
+            Self::StopThread(_) | Self::AnswerQuestion(_) | Self::BeginEdit(_) => false,
+            Self::ChooseModel(_)
+            | Self::RenameThread(_)
+            | Self::DetachThread(_)
+            | Self::PinThread(_)
+            | Self::KeepThread(_)
+            | Self::ReadThread(_)
+            | Self::MarkUnread(_)
+            | Self::ArchiveThread(_)
+            | Self::RestoreThread(_)
+            | Self::DeleteThread(_)
+            | Self::DeleteThreadWithArtifacts(_)
+            | Self::KeepNote(_)
+            | Self::CancelWait(_)
+            | Self::EditGoal(_)
+            | Self::ResumeGoal(_)
+            | Self::ClearGoal(_)
+            | Self::DismissQuestion(_)
+            | Self::DontResume(_)
+            | Self::LetTrialRun(_)
+            | Self::StopTrial(_)
+            | Self::MarkPanelSeen(_)
+            | Self::InterruptThread(_)
+            | Self::LeaveEdit(_)
+            | Self::EditMessage(_)
+            | Self::RemoveMessage(_)
+            | Self::SendPaused(_)
+            | Self::MoveMessage(_)
+            | Self::StopTask(_)
+            | Self::ActOnSuggestion(_) => true,
+        }
+    }
+
     pub fn seen_in(self, summary: &Summary) -> Self {
         match self {
             Self::RenameThread(asked) => RenameThread {

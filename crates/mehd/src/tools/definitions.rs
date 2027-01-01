@@ -120,6 +120,20 @@ pub struct Tool {
     pub before: &'static [Before],
     pub loading: ToolLoading,
     pub annotations: Annotations,
+    pub unattended: Unattended,
+    pub replay: Replay,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unattended {
+    Allowed,
+    Refused,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Replay {
+    RunsAgain,
+    Refused,
 }
 
 pub type Now = fn(Value) -> Result<Value, &'static str>;
@@ -508,6 +522,8 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
         loading: ToolLoading::Eager,
         annotations: Annotations::NON_DESTRUCTIVE,
+        unattended: Unattended::Allowed,
+        replay: Replay::RunsAgain,
     },
     Tool {
         name: "thread_suggest",
@@ -548,6 +564,8 @@ pub const TOOLS: &[Tool] = &[
         }],
         loading: ToolLoading::Eager,
         annotations: Annotations::NON_DESTRUCTIVE,
+        unattended: Unattended::Allowed,
+        replay: Replay::RunsAgain,
     },
     Tool {
         name: "thread_unsuggest",
@@ -557,6 +575,8 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
         loading: ToolLoading::Default,
         annotations: Annotations::NON_DESTRUCTIVE_IDEMPOTENT,
+        unattended: Unattended::Allowed,
+        replay: Replay::RunsAgain,
     },
     Tool {
         name: "thread_start",
@@ -595,6 +615,8 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
         loading: ToolLoading::Default,
         annotations: Annotations::MUTATE_OPEN,
+        unattended: Unattended::Refused,
+        replay: Replay::RunsAgain,
     },
     Tool {
         name: "project_list",
@@ -604,6 +626,8 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
         loading: ToolLoading::Default,
         annotations: Annotations::READ_ONLY,
+        unattended: Unattended::Allowed,
+        replay: Replay::RunsAgain,
     },
     Tool {
         name: "device_list",
@@ -617,6 +641,8 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
         loading: ToolLoading::Default,
         annotations: Annotations::READ_ONLY,
+        unattended: Unattended::Allowed,
+        replay: Replay::RunsAgain,
     },
     Tool {
         name: "profile_list",
@@ -627,6 +653,8 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
         loading: ToolLoading::Default,
         annotations: Annotations::READ_ONLY,
+        unattended: Unattended::Allowed,
+        replay: Replay::RunsAgain,
     },
     Tool {
         name: "thread_send",
@@ -642,6 +670,8 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
         loading: ToolLoading::Default,
         annotations: Annotations::MUTATE_OPEN,
+        unattended: Unattended::Refused,
+        replay: Replay::RunsAgain,
     },
     Tool {
         name: "wait",
@@ -671,6 +701,8 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
         loading: ToolLoading::Eager,
         annotations: Annotations::NON_DESTRUCTIVE,
+        unattended: Unattended::Refused,
+        replay: Replay::RunsAgain,
     },
     Tool {
         name: "thread_read",
@@ -705,6 +737,8 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
         loading: ToolLoading::Default,
         annotations: Annotations::NON_DESTRUCTIVE_IDEMPOTENT,
+        unattended: Unattended::Allowed,
+        replay: Replay::RunsAgain,
     },
     Tool {
         name: "thread_search",
@@ -738,6 +772,8 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
         loading: ToolLoading::Default,
         annotations: Annotations::READ_ONLY,
+        unattended: Unattended::Allowed,
+        replay: Replay::RunsAgain,
     },
     Tool {
         name: "thread_list",
@@ -774,6 +810,8 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
         loading: ToolLoading::Default,
         annotations: Annotations::READ_ONLY,
+        unattended: Unattended::Allowed,
+        replay: Replay::RunsAgain,
     },
     Tool {
         name: "thread_adopt",
@@ -784,6 +822,8 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
         loading: ToolLoading::Default,
         annotations: Annotations::MUTATE_IDEMPOTENT,
+        unattended: Unattended::Refused,
+        replay: Replay::RunsAgain,
     },
     Tool {
         name: "thread_stop",
@@ -793,6 +833,8 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
         loading: ToolLoading::Default,
         annotations: Annotations::MUTATE_IDEMPOTENT,
+        unattended: Unattended::Allowed,
+        replay: Replay::RunsAgain,
     },
     Tool {
         name: "thread_answer",
@@ -811,6 +853,8 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
         loading: ToolLoading::Default,
         annotations: Annotations::MUTATE,
+        unattended: Unattended::Allowed,
+        replay: Replay::RunsAgain,
     },
     Tool {
         name: "thread_update",
@@ -833,6 +877,8 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
         loading: ToolLoading::Default,
         annotations: Annotations::MUTATE_IDEMPOTENT,
+        unattended: Unattended::Allowed,
+        replay: Replay::RunsAgain,
     },
     Tool {
         name: "user_ask",
@@ -856,6 +902,8 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
         loading: ToolLoading::Eager,
         annotations: Annotations::NON_DESTRUCTIVE,
+        unattended: Unattended::Allowed,
+        replay: Replay::RunsAgain,
     },
     Tool {
         name: "user_secret",
@@ -885,6 +933,8 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
         loading: ToolLoading::Eager,
         annotations: Annotations::NON_DESTRUCTIVE,
+        unattended: Unattended::Allowed,
+        replay: Replay::RunsAgain,
     },
     Tool {
         name: "user_reply",
@@ -895,6 +945,8 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
         loading: ToolLoading::Eager,
         annotations: Annotations::NON_DESTRUCTIVE,
+        unattended: Unattended::Allowed,
+        replay: Replay::RunsAgain,
     },
     Tool {
         name: "user_notify",
@@ -904,6 +956,8 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
         loading: ToolLoading::Default,
         annotations: Annotations::NON_DESTRUCTIVE,
+        unattended: Unattended::Allowed,
+        replay: Replay::RunsAgain,
     },
     Tool {
         name: "goal_update",
@@ -929,6 +983,8 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
         loading: ToolLoading::Default,
         annotations: Annotations::NON_DESTRUCTIVE_IDEMPOTENT,
+        unattended: Unattended::Allowed,
+        replay: Replay::RunsAgain,
     },
     Tool {
         name: "html_check",
@@ -959,6 +1015,8 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
         loading: ToolLoading::Default,
         annotations: Annotations::READ_ONLY,
+        unattended: Unattended::Allowed,
+        replay: Replay::RunsAgain,
     },
     Tool {
         name: "html_show",
@@ -978,6 +1036,8 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
         loading: ToolLoading::Default,
         annotations: Annotations::NON_DESTRUCTIVE,
+        unattended: Unattended::Allowed,
+        replay: Replay::RunsAgain,
     },
     Tool {
         name: "file_show",
@@ -993,6 +1053,8 @@ pub const TOOLS: &[Tool] = &[
         before: &[renamed("image_show")],
         loading: ToolLoading::Default,
         annotations: Annotations::NON_DESTRUCTIVE,
+        unattended: Unattended::Allowed,
+        replay: Replay::RunsAgain,
     },
     Tool {
         name: "page_open",
@@ -1009,6 +1071,8 @@ pub const TOOLS: &[Tool] = &[
             open_world: true,
             ..Annotations::NON_DESTRUCTIVE_IDEMPOTENT
         },
+        unattended: Unattended::Allowed,
+        replay: Replay::RunsAgain,
     },
     Tool {
         name: "panel_list",
@@ -1018,6 +1082,8 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
         loading: ToolLoading::Default,
         annotations: Annotations::READ_ONLY,
+        unattended: Unattended::Allowed,
+        replay: Replay::RunsAgain,
     },
     Tool {
         name: "panel_read",
@@ -1027,6 +1093,8 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
         loading: ToolLoading::Default,
         annotations: Annotations::READ_ONLY,
+        unattended: Unattended::Allowed,
+        replay: Replay::RunsAgain,
     },
     Tool {
         name: "settings_read",
@@ -1041,6 +1109,8 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
         loading: ToolLoading::Default,
         annotations: Annotations::READ_ONLY,
+        unattended: Unattended::Allowed,
+        replay: Replay::RunsAgain,
     },
     Tool {
         name: "settings_change",
@@ -1059,6 +1129,8 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
         loading: ToolLoading::Default,
         annotations: Annotations::MUTATE,
+        unattended: Unattended::Refused,
+        replay: Replay::RunsAgain,
     },
     Tool {
         name: "extension_try",
@@ -1074,6 +1146,8 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
         loading: ToolLoading::Default,
         annotations: Annotations::MUTATE,
+        unattended: Unattended::Allowed,
+        replay: Replay::Refused,
     },
     Tool {
         name: "skill_load",
@@ -1088,6 +1162,8 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
         loading: ToolLoading::Default,
         annotations: Annotations::READ_ONLY,
+        unattended: Unattended::Allowed,
+        replay: Replay::RunsAgain,
     },
     Tool {
         name: "skill_list",
@@ -1107,6 +1183,8 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
         loading: ToolLoading::Default,
         annotations: Annotations::READ_ONLY,
+        unattended: Unattended::Allowed,
+        replay: Replay::RunsAgain,
     },
     Tool {
         name: "pr_open",
@@ -1133,6 +1211,8 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
         loading: ToolLoading::Eager,
         annotations: Annotations::MUTATE_OPEN,
+        unattended: Unattended::Allowed,
+        replay: Replay::RunsAgain,
     },
     Tool {
         name: "pr_status",
@@ -1151,6 +1231,8 @@ pub const TOOLS: &[Tool] = &[
             open_world: true,
             ..Annotations::READ_ONLY
         },
+        unattended: Unattended::Allowed,
+        replay: Replay::RunsAgain,
     },
 ];
 
@@ -1163,6 +1245,12 @@ pub fn definitions_for(device: &dyn OnDevice) -> Value {
         .iter()
         .map(|tool| tool.schema(|loading| device.tool_meta(loading)))
         .collect()
+}
+
+pub fn tool_named(name: &str) -> Option<&'static Tool> {
+    TOOLS
+        .iter()
+        .find(|tool| tool.name == name || tool.before.iter().any(|before| before.name == name))
 }
 
 pub fn as_now(name: &str, arguments: Value) -> Result<(&str, Value), &'static str> {

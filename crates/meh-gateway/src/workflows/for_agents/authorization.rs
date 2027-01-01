@@ -406,7 +406,11 @@ impl Rights<'_> {
         self.may_access_existing_artifact(request.thread, request.artifact)?;
         match request.action {
             ManageArtifactAction::Move { .. } => Err(GatewayError::Worker(MOVE_HUMAN_ONLY.into())),
-            _ => Ok(()),
+            ManageArtifactAction::Archive
+            | ManageArtifactAction::RestoreArchived
+            | ManageArtifactAction::RestoreVersion { .. }
+            | ManageArtifactAction::RestoreCheckpoint { .. }
+            | ManageArtifactAction::Rename { .. } => Ok(()),
         }
     }
 

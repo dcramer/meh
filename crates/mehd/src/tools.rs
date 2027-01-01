@@ -28,7 +28,10 @@ use crate::{
     traced,
     worker::Said,
 };
-use definitions::{CHAT_INSTRUCTIONS, INSTRUCTIONS, SPACE_INSTRUCTIONS, as_now, definitions_for};
+use definitions::{
+    CHAT_INSTRUCTIONS, INSTRUCTIONS, Replay, SPACE_INSTRUCTIONS, Unattended, as_now,
+    definitions_for, tool_named,
+};
 use meh_daemon_common::{
     formatting::{self, error_string},
     mcp::Refusal,
@@ -446,10 +449,7 @@ impl Tools {
         )
         .await?;
         if worker.is_unattended(thread)
-            && matches!(
-                name,
-                "thread_start" | "thread_send" | "thread_adopt" | "wait" | "settings_change"
-            )
+            && tool_named(name).is_some_and(|its| its.unattended == Unattended::Refused)
         {
             return Err(CliError::refused(format!(
                 "`{name}` is not allowed during an unattended automation run"
@@ -1878,7 +1878,9 @@ impl HostCall for Arc<Tools> {
                 {
                     return saved;
                 }
-                if context.replayed && name == "extension_try" {
+                if context.replayed
+                    && tool_named(&name).is_some_and(|its| its.replay == Replay::Refused)
+                {
                     return json!({
                         "content": [{"type": "text", "text": REPLAYED_MAY_HAVE_HAPPENED}],
                         "isError": true

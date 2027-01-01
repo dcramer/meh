@@ -99,9 +99,8 @@ impl Change {
     }
 
     pub fn is_safe_twice(&self) -> bool {
-        use ToThread::{AnswerQuestion, BeginEdit, StopThread};
         match self {
-            Self::Thread(told) => !matches!(told, StopThread(_) | AnswerQuestion(_) | BeginEdit(_)),
+            Self::Thread(told) => told.is_safe_twice(),
             Self::SeeNotifications(_) => false,
             Self::Artifact(_)
             | Self::Settings(_)
