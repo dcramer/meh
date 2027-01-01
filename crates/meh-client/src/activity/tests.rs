@@ -560,3 +560,39 @@ fn a_space_does_not_shrink_project_shares_or_inflate_other_projects() {
         found.all.tokens.to_string()
     );
 }
+
+#[test]
+fn bars_are_measured_by_other_when_it_is_the_longest() {
+    let part = |id| Part {
+        id: fixed(id),
+        name: Some(format!("Thread {id}")),
+        amounts: amounts(100, 0),
+    };
+    let found = Activity {
+        has_bounds: true,
+        part_counts: PartCounts {
+            threads: 8,
+            ..PartCounts::default()
+        },
+        all: amounts(800, 0),
+        threads: (1..=8).map(part).collect(),
+        ..Activity::default()
+    };
+    let shown = breakdown(
+        &found,
+        &Asked::default(),
+        &Index::default(),
+        By::Thread,
+        Measure::Tokens,
+        false,
+        "",
+    );
+    let (other, threads) = shown.rows.split_last().unwrap();
+    assert_eq!((other.is_other, other.share), (true, 1.));
+    assert_eq!(other.percent.as_deref(), Some("25.0%"));
+    assert_eq!(threads.len(), MOST_ROWS);
+    for row in threads {
+        assert_eq!(row.share, 0.5, "{}", row.name);
+        assert_eq!(row.percent.as_deref(), Some("12.5%"));
+    }
+}
