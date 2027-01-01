@@ -456,7 +456,7 @@ const tests = ({ name, path }) => {
     use({ do: "wheel", x: 20, y: 700, dx: 0, dy: 1, held: {} });
     await call("touch", { id: page, y: 55 });
     const agent = () => onScreen().find(({ id }) => id === page).agent;
-    assert.deepEqual(await until(agent, Boolean), { x: 30, y: 55, clicks: 1 });
+    assert.deepEqual(await until(agent, (it) => it?.clicks === 1), { x: 30, y: 55, clicks: 1 });
   });
 
   test("a call that was given up on isn't the agent at work", async () => {
