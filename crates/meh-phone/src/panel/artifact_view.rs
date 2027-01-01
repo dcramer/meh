@@ -1,15 +1,22 @@
-use crate::phone::ToApp;
+use crate::{
+    artifact_menu,
+    phone::{ToApp, own_may},
+};
 use meh_client::{
     artifact_host::{
         ArtifactAction, ArtifactBundleServer, ArtifactHost, ArtifactRequestRef, ArtifactViewInput,
     },
+    artifact_menu::{Inspection, MenuContext},
     client_state::ClientState,
     link::{ArtifactInspectState, new_artifact_frame_id},
     query::LiveQuery,
     theme::ThemePalette,
     views::{needs_a_newer_gateway, places},
 };
-use meh_link::api::views::{GetArtifactGlances, Inside};
+use meh_link::api::{
+    Scope,
+    views::{ArtifactGlanceItem, GetArtifactGlances, Inside},
+};
 use meh_proto::{
     artifact::{ArtifactSummary, ArtifactVersion},
     id::{ArtifactId, DeviceId, ThreadId},
@@ -63,7 +70,6 @@ struct ArtifactSummarySig {
     owner: ThreadId,
     ownership_generation: u64,
     archived_at_ms: Option<u64>,
-    pinned: bool,
 }
 
 pub struct ArtifactView {
@@ -92,6 +98,7 @@ pub struct ArtifactView {
     pending_confirmation: Option<(u64, PendingArtifactConfirmation)>,
     glances: Option<LiveQuery<GetArtifactGlances>>,
     last_ext_sig: Option<Value>,
+    last_menu: Option<Value>,
     last_summary_sig: Option<ArtifactSummarySig>,
     fetch_abort: Option<AbortHandle>,
     follow_abort: Option<AbortHandle>,
@@ -155,6 +162,7 @@ impl ArtifactView {
             pending_confirmation: None,
             glances: None,
             last_ext_sig: None,
+            last_menu: None,
             last_summary_sig: None,
             fetch_abort: None,
             follow_abort: None,
@@ -686,40 +694,10 @@ impl ArtifactView {
                 (!name.is_empty()).then_some(name)
             })
         };
-        let parent_thread: Option<(ThreadId, String)> = if thread.is_none() {
-            summary.and_then(|s| {
-                let owner = meh_link::api::artifacts::root_of(&board.index, s.owner);
-                (meh_link::api::artifacts::owner_target(&board.index, owner).is_some()
-                    && board.index.threads.contains_key(&owner))
-                .then(|| {
-                    let name = meh_client::artifact_store::owner_display_name(&board.index, owner);
-                    (owner, format!("Open {name}"))
-                })
-            })
-        } else {
-            None
-        };
-        let move_targets: Vec<Value> = summary
-            .map(|s| {
-                meh_client::artifact_store::move_targets(&board.index, s)
-                    .into_iter()
-                    .map(|dest| {
-                        json!({
-                            "name": dest.name,
-                            "label": dest.move_label(),
-                            "icon": dest.icon,
-                            "thread": dest.thread,
-                            "is_space": dest.is_space,
-                        })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
         let project_id = summary.and_then(|s| {
             let owner = meh_link::api::artifacts::root_of(&board.index, s.owner);
             meh_link::api::artifacts::owner_target(&board.index, owner)?.project()
         });
-        let pinned = board.index.state.artifacts_pinned.get(&artifact) == Some(&true);
         let latest_ver = summary
             .map(|s| s.latest_version)
             .or(self.loaded_version)
@@ -793,11 +771,7 @@ impl ArtifactView {
             "state_schema_version": state_schema_version,
             "state_rev": state_rev,
             "scope_label": scope_label.as_deref().unwrap_or(""),
-            "parent_thread": parent_thread.map(|(id, label)| json!({
-                "thread": id,
-                "label": label,
-            })),
-            "pinned": pinned,
+            "menu": self.menu_json(board),
             "archived": summary.is_some_and(|s| s.archived_at_ms.is_some()),
             "deleted": self.deleted || board.index.is_deleting_artifact(artifact),
             "offline_notice": self
@@ -814,7 +788,6 @@ impl ArtifactView {
             "inspecting_agent": self.active_eval.as_ref().and_then(|a| a.agent_name.as_deref()),
             "eval_paused": !self.eval_allowed,
             "conflict": conflict,
-            "move_targets": move_targets,
             "versions": versions_json,
             "versions_loading": self.versions_loading,
             "versions_error": self.versions_error,
@@ -828,6 +801,7 @@ impl ArtifactView {
         let Some((_, artifact)) = self.active else {
             self.glances = None;
             self.last_ext_sig = None;
+            self.last_menu = None;
             self.last_summary_sig = None;
             return false;
         };
@@ -849,7 +823,11 @@ impl ArtifactView {
             self.last_ext_sig = Some(next_sig);
             changed = true;
         }
-        let pinned = board.index.state.artifacts_pinned.get(&artifact) == Some(&true);
+        let next_menu = self.menu_json(board);
+        if self.last_menu.as_ref() != Some(&next_menu) {
+            self.last_menu = Some(next_menu);
+            changed = true;
+        }
         let next_summary_sig =
             board
                 .index
@@ -861,7 +839,6 @@ impl ArtifactView {
                     owner: summary.owner,
                     ownership_generation: summary.ownership_generation,
                     archived_at_ms: summary.archived_at_ms,
-                    pinned,
                 });
         if self.last_summary_sig != next_summary_sig {
             self.last_summary_sig = next_summary_sig;
@@ -873,16 +850,45 @@ impl ArtifactView {
         changed
     }
 
+    fn glance_items(&self) -> Vec<ArtifactGlanceItem> {
+        self.glances
+            .as_ref()
+            .and_then(|q| q.now().here().cloned())
+            .map(|g| g.items.clone())
+            .unwrap_or_default()
+    }
+
+    fn menu_json(&self, board: &ClientState) -> Value {
+        let Some((thread, artifact)) = self.active.filter(|_| !self.deleted) else {
+            return json!([]);
+        };
+        let summary = board.artifact(artifact);
+        let context = MenuContext {
+            can_operate: own_may(board, Scope::Operate),
+            can_admin: own_may(board, Scope::Admin),
+            open_page: Some(match self.eval_allowed {
+                true => Inspection::Allowed,
+                false => Inspection::Paused,
+            }),
+            opens_thread: thread.is_none(),
+            extension_status: self
+                .glance_items()
+                .into_iter()
+                .map(|its| (its.extension, its.says))
+                .collect(),
+        };
+        json!(artifact_menu::of_page(
+            &board.index,
+            summary.as_ref(),
+            &context
+        ))
+    }
+
     fn extensions_json(&self, board: &ClientState) -> Vec<Value> {
         if self.deleted || needs_a_newer_gateway(&board.index) {
             return Vec::new();
         }
-        let glance_items = self
-            .glances
-            .as_ref()
-            .and_then(|q| q.now().here().cloned())
-            .map(|g| g.items.clone())
-            .unwrap_or_default();
+        let glance_items = self.glance_items();
         places(&board.index, Inside::Artifact)
             .map(|place| {
                 let glance = glance_items.iter().find(|g| g.extension == place.extension);

@@ -1133,7 +1133,7 @@ impl Actor {
     }
 
     pub(super) fn run_artifact_command(&mut self, artifact: ArtifactId, command: ArtifactDoes) {
-        if !self.can_operate() {
+        if !self.own_may(command.scope()) {
             self.toast_cant("You don't have permission to change artifacts.");
             return;
         }
@@ -1164,6 +1164,7 @@ impl Actor {
             return;
         }
         self.board.change(PinArtifact { artifact, pinned });
+        self.artifact.sync_glances(&self.board);
         self.tell_artifact();
     }
 

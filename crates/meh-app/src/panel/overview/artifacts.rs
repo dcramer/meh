@@ -4,7 +4,11 @@ use super::{
 };
 use crate::{shell::Shell, tab_drag::DragFrom, theme::look, ui, ui::Ring as _};
 use gpui_kit::{prelude::FluentBuilder as _, *};
-use meh_client::{artifact_store::thread_artifacts_filtered, formatting, now_ms, tabs::Tab};
+use meh_client::{
+    artifact_menu::pin_action, artifact_store::thread_artifacts_filtered, formatting, now_ms,
+    tabs::Tab,
+};
+use meh_link::api::Scope;
 use meh_proto::{artifact::ArtifactSummary, id::ThreadId};
 
 const MOST_ARTIFACTS: usize = 4;
@@ -142,15 +146,15 @@ impl Shell {
             let place = ArtifactMenuPlace::Overview { thread };
             shell.show_artifact_menu(id, place, at, window, cx);
         }));
-        let (pin_icon, pin_says) = match is_pinned {
-            true => ("pin-off", "Unpin from sidebar"),
-            false => ("pin", "Pin to sidebar"),
-        };
-        let pin = (!is_archived).then(|| {
+        let hub = self.hub.read(cx);
+        let can_pin = !is_archived && hub.may(Scope::Operate);
+        let pin = pin_action(&hub.index, its).filter(|_| can_pin);
+        let pin = pin.map(|action| {
+            let item = action.item();
             ui::icon_button(
                 SharedString::from(format!("overview-artifact-pin-{id}")),
-                pin_icon,
-                pin_says,
+                ui::known_icon(&item.icon),
+                item.name,
                 &self.holes,
                 cx,
             )

@@ -13,20 +13,6 @@ struct ArtifactConflict: Decodable, Equatable, Sendable {
     let pendingCount: Int
 }
 
-struct ArtifactMoveTarget: Decodable, Equatable, Identifiable, Sendable {
-    let name: String
-    let label: String
-    let icon: String
-    let thread: String
-    let isSpace: Bool?
-    var id: String { thread }
-}
-
-struct ArtifactParentThread: Decodable, Equatable, Sendable {
-    let thread: String
-    let label: String
-}
-
 struct ArtifactDiagnosticItem: Decodable, Equatable, Identifiable, Sendable {
     let message: String
     let source: String?
@@ -85,8 +71,7 @@ struct ArtifactState: Decodable, Equatable, Sendable {
     let stateSchemaVersion: Int?
     let stateRev: Int?
     let scopeLabel: String?
-    let parentThread: ArtifactParentThread?
-    let pinned: Bool?
+    let menu: [[ArtifactMenuItem]]?
     let archived: Bool?
     let deleted: Bool?
     let offlineNotice: String?
@@ -100,7 +85,6 @@ struct ArtifactState: Decodable, Equatable, Sendable {
     let inspectingAgent: String?
     let evalPaused: Bool?
     let conflict: ArtifactConflict?
-    let moveTargets: [ArtifactMoveTarget]?
     let versions: [ArtifactVersionItem]?
     let versionsLoading: Bool?
     let versionsError: String?
@@ -166,8 +150,11 @@ final class ArtifactPageController {
         gateway?.tell(payload)
     }
 
-    func pin(artifact: String, pinned: Bool) {
-        change(artifact, ["do": "pin", "pinned": pinned])
+    func send(_ command: ArtifactMenuItem.Command, for artifact: String) {
+        var what: [String: Any] = ["do": command.do]
+        if let pinned = command.pinned { what["pinned"] = pinned }
+        if let thread = command.thread { what["thread"] = thread }
+        change(artifact, what)
     }
 
     func rename(artifact: String, name: String) {
@@ -277,14 +264,6 @@ final class ArtifactPageController {
             fresh.setGround(current.look)
             current.hold(fresh.webView)
         }
-    }
-
-    func move(artifact: String, to thread: String) {
-        change(artifact, ["do": "move", "thread": thread])
-    }
-
-    func archive(_ artifact: String) {
-        change(artifact, ["do": "archive"])
     }
 
     func restore(_ artifact: String) {
@@ -478,6 +457,36 @@ struct ArtifactPage: View {
         state?.name ?? (initialName.isEmpty ? "Artifact" : initialName)
     }
 
+    private func run(_ item: ArtifactMenuItem) {
+        if let command = item.command { return gateway.artifact.send(command, for: artifactId) }
+        if let thread = item.thread {
+            onOpenThread?(thread)
+            return
+        }
+        if let id = item.extension {
+            openExtension = state?.extensions?.first { $0.ext == id }
+            return
+        }
+        switch item.opens {
+        case "ask": gateway.artifact.compose(thread: thread, artifact: artifactId, name: title)
+        case "rename": showRename = true
+        case "history":
+            gateway.artifact.listVersions()
+            showHistory = true
+        case "source":
+            gateway.artifact.readSource()
+            showSource = true
+        case "export":
+            exportIncludeState = false
+            showExportDialog = true
+        case "reload": gateway.artifact.reload()
+        case "pause_inspection": gateway.artifact.stopEval()
+        case "resume_inspection": gateway.artifact.resumeEval()
+        case "delete": showDeleteConfirm = true
+        default: break
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             PanelHeader(title: title, subtitle: state?.scopeLabel, back: back) {
@@ -509,75 +518,7 @@ struct ArtifactPage: View {
                         }
                     }
                     Menu {
-                        if gateway.canOperate {
-                            Button("Ask") {
-                                gateway.artifact.compose(thread: thread, artifact: artifactId, name: title)
-                            }
-                            Button("Rename") {
-                                showRename = true
-                            }
-                        }
-                        if thread == nil, let parent = current.parentThread, let onOpenThread {
-                            Button(parent.label) {
-                                onOpenThread(parent.thread)
-                            }
-                        }
-                        ForEach(exts) { item in
-                            Button(item.says.isEmpty ? item.name : item.says) {
-                                openExtension = item
-                            }
-                        }
-                        if current.pinned == true {
-                            Button("Unpin from sidebar") {
-                                gateway.artifact.pin(artifact: artifactId, pinned: false)
-                            }
-                        } else if current.archived != true {
-                            Button("Pin to sidebar") {
-                                gateway.artifact.pin(artifact: artifactId, pinned: true)
-                            }
-                        }
-                        let targets = current.moveTargets ?? []
-                        if targets.count >= 2 {
-                            Menu("Move to") {
-                                ForEach(targets) { dest in
-                                    Button(dest.name) {
-                                        gateway.artifact.move(artifact: artifactId, to: dest.thread)
-                                    }
-                                }
-                            }
-                        } else if let only = targets.first {
-                            Button(only.label) {
-                                gateway.artifact.move(artifact: artifactId, to: only.thread)
-                            }
-                        }
-                        Button("Version history…") {
-                            gateway.artifact.listVersions()
-                            showHistory = true
-                        }
-                        Button("View source") {
-                            gateway.artifact.readSource()
-                            showSource = true
-                        }
-                        Button("Export HTML…") {
-                            exportIncludeState = false
-                            showExportDialog = true
-                        }
-                        Button("Reload") { gateway.artifact.reload() }
-                        if current.evalPaused == true {
-                            Button("Resume inspection") { gateway.artifact.resumeEval() }
-                        } else {
-                            Button("Pause inspection") { gateway.artifact.stopEval() }
-                        }
-                        if current.archived == true {
-                            Button("Restore artifact") { gateway.artifact.restore(artifactId) }
-                        } else {
-                            Button("Archive") { gateway.artifact.archive(artifactId) }
-                        }
-                        if gateway.canAdmin {
-                            Button("Delete…", role: .destructive) {
-                                showDeleteConfirm = true
-                            }
-                        }
+                        ArtifactMenu(menu: current.menu ?? [], run: run)
                     } label: {
                         Icon(name: "ellipsis", size: Size.iconAlone)
                             .foregroundStyle(look.quiet)

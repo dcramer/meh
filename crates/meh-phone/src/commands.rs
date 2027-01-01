@@ -857,6 +857,19 @@ pub enum ArtifactDoes {
     Delete,
 }
 
+impl ArtifactDoes {
+    pub fn scope(&self) -> Scope {
+        match self {
+            Self::Delete => Scope::Admin,
+            Self::Pin { .. }
+            | Self::Rename { .. }
+            | Self::Move { .. }
+            | Self::Archive
+            | Self::Restore => Scope::Operate,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

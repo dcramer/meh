@@ -1,4 +1,5 @@
 use crate::{
+    artifact_menu,
     panel::space::shown_space,
     profiles,
     services::{Doing, Services},
@@ -383,6 +384,10 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
         last,
     } = *ctx;
     let (index, now) = (&*board.index, now_ms());
+    let own_may = |scope: Scope| {
+        meh_client::devices::may(index, own, meh_link::pairing::DeviceKind::Phone, scope)
+    };
+    let can_operate = own_may(Scope::Operate);
     let as_of = board.as_of();
     let underway = active_updates::rows(as_of.is_none().then_some(index), None);
     let here = showing
@@ -426,19 +431,15 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
                         .artifacts
                         .iter()
                         .map(|art| {
-                            let pinned = index.state.artifacts_pinned.get(&art.id) == Some(&true);
-                            let can_pin = pinned
-                                || index
-                                    .artifacts
-                                    .get(&art.id)
-                                    .is_some_and(|summary| summary.archived_at_ms.is_none());
+                            let summary = index.artifacts.get(&art.id);
+                            let menu =
+                                summary.map(|its| artifact_menu::of_row(index, its, can_operate));
                             json!({
                                 "id": art.id,
                                 "name": art.name,
                                 "icon": art.icon,
                                 "has_errors": art.has_errors,
-                                "pinned": pinned,
-                                "can_pin": can_pin,
+                                "menu": menu,
                             })
                         })
                         .collect();
@@ -487,10 +488,6 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
         listed.is_some_and(|listed| spaces::is_hidden(index, listed.target))
     };
     let can_open: BTreeSet<_> = index.state.once_for_each_key().map(|(id, _)| *id).collect();
-    let own_may = |scope: Scope| {
-        meh_client::devices::may(index, own, meh_link::pairing::DeviceKind::Phone, scope)
-    };
-    let can_operate = own_may(Scope::Operate);
     let can_create_space = can_operate && spaces::can_create(index);
     let threads: serde_json::Map<String, Value> = index
         .threads
@@ -656,6 +653,7 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
                 "name": summary.name,
                 "icon": summary.icon.as_deref().unwrap_or("layout-grid"),
                 "thread": thread,
+                "menu": artifact_menu::of_row(index, summary, can_operate),
             })
         })
         .collect();
@@ -1547,7 +1545,7 @@ mod tests {
             .iter()
             .find(|a| a["id"] == space_art.to_string())
             .expect("space artifact");
-        assert_eq!(space_entry["can_pin"], true);
+        assert_eq!(space_entry["menu"][1][0]["name"], "Pin");
 
         let regular_row = rows
             .iter()
@@ -1561,6 +1559,6 @@ mod tests {
             .iter()
             .find(|a| a["id"] == thread_art.to_string())
             .expect("regular thread artifact");
-        assert_eq!(thread_entry["can_pin"], true);
+        assert_eq!(thread_entry["menu"][1][0]["name"], "Pin");
     }
 }

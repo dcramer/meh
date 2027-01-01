@@ -389,6 +389,15 @@ fn page(
     Conversation::new(to, own, copies)
 }
 
+pub(crate) fn own_may(board: &ClientState, scope: Scope) -> bool {
+    let phone = meh_link::pairing::DeviceKind::Phone;
+    let own = board.link.as_ref().map(|link| link.paired().device);
+    own.map_or_else(
+        || phone.default_may(scope),
+        |own| meh_client::devices::may(&board.index, own, phone, scope),
+    )
+}
+
 fn waits(waiting: Waiting, is_shown: bool) -> &'static str {
     match waiting {
         Waiting::Loading if !is_shown => "loading",
@@ -628,17 +637,7 @@ impl Actor {
     }
 
     fn own_may(&self, scope: Scope) -> bool {
-        self.own().map_or_else(
-            || meh_link::pairing::DeviceKind::Phone.default_may(scope),
-            |own| {
-                meh_client::devices::may(
-                    &self.board.index,
-                    own,
-                    meh_link::pairing::DeviceKind::Phone,
-                    scope,
-                )
-            },
-        )
+        own_may(&self.board, scope)
     }
 
     fn manages(&self) -> bool {

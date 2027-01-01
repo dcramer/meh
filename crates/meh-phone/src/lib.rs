@@ -1,3 +1,4 @@
+mod artifact_menu;
 mod commands;
 mod credits;
 mod device_model;

@@ -25,7 +25,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -143,8 +142,8 @@ class ArtifactPageController(private val gateway: Gateway) {
         }
     }
 
-    fun pin(artifactId: String, pinned: Boolean) {
-        change(artifactId, "do" to "pin", "pinned" to pinned)
+    fun send(artifactId: String, command: JSONObject) {
+        gateway.ask("change_artifact", "artifact" to artifactId, "command" to command)
     }
 
     fun rename(artifactId: String, name: String) {
@@ -174,14 +173,6 @@ class ArtifactPageController(private val gateway: Gateway) {
 
     fun resumeEval() {
         gateway.ask("artifact_resume_eval")
-    }
-
-    fun move(artifactId: String, thread: String) {
-        change(artifactId, "do" to "move", "thread" to thread)
-    }
-
-    fun archive(artifactId: String) {
-        change(artifactId, "do" to "archive")
     }
 
     fun restore(artifactId: String) {
@@ -312,7 +303,6 @@ fun ArtifactPage(
     val look = LocalLook.current
     val context = LocalContext.current
     var menuOpen by remember { mutableStateOf(false) }
-    var moveSubmenu by remember { mutableStateOf(false) }
     var showErrorDetails by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
     var showSource by remember { mutableStateOf(false) }
@@ -332,7 +322,6 @@ fun ArtifactPage(
     val current = gateway.artifact.state?.takeIf { it.str("artifact") == artifactId }
     val title = current?.str("name")?.ifEmpty { null } ?: initialName.ifEmpty { "Artifact" }
     val subtitle = current?.str("scope_label").orEmpty()
-    val pinned = current?.bool("pinned") == true
     val archived = current?.bool("archived") == true
     val deleted = current?.bool("deleted") == true
     val offlineNotice = current?.str("offline_notice")?.ifEmpty { null }
@@ -348,8 +337,6 @@ fun ArtifactPage(
     val version = current?.optInt("version", 0) ?: 0
     val currentSchemaVersion = current?.optInt("state_schema_version", 1) ?: 1
     val currentStateRev = current?.optInt("state_rev", 0) ?: 0
-    val parentThread = current?.obj("parent_thread")
-    val moveTargets = current?.rows("move_targets").orEmpty()
     val versions = current?.rows("versions").orEmpty()
     val versionsLoading = current?.bool("versions_loading") == true
     val versionsError = current?.str("versions_error")?.ifEmpty { null }
@@ -389,182 +376,34 @@ fun ArtifactPage(
                 }
                 Box {
                     IconButton("ellipsis", "Artifact actions") {
-                        moveSubmenu = false
                         menuOpen = true
                     }
-                    Menu(
-                        expanded = menuOpen,
-                        dismiss = {
-                            menuOpen = false
-                            moveSubmenu = false
-                        }
-                    ) {
-                        if (moveSubmenu && moveTargets.size >= 2) {
-                            DropdownMenuItem(
-                                text = {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon("chevron-left", 14.dp, look.quiet)
-                                        Text("Move to", style = Type.control, color = look.quiet)
-                                    }
-                                },
-                                onClick = { moveSubmenu = false }
-                            )
-                            moveTargets.forEach { dest ->
-                                DropdownMenuItem(
-                                    text = { Text(dest.str("name"), style = Type.control, color = look.text) },
-                                    onClick = {
-                                        menuOpen = false
-                                        moveSubmenu = false
-                                        gateway.artifact.move(artifactId, dest.str("thread"))
-                                    }
-                                )
+                    ArtifactMenu(current, menuOpen, { menuOpen = false }) { item ->
+                        val command = item.obj("command")
+                        val opens = item.str("opens")
+                        when {
+                            command != null -> gateway.artifact.send(artifactId, command)
+                            item.has("thread") -> onOpenThread?.invoke(item.str("thread"))
+                            item.has("extension") ->
+                                openExtension = extensions.firstOrNull { it.str("extension") == item.str("extension") }
+                            opens == "ask" -> gateway.artifact.compose(thread, artifactId, title)
+                            opens == "rename" -> showRename = true
+                            opens == "history" -> {
+                                gateway.artifact.listVersions()
+                                showHistory = true
                             }
-                        } else {
-                            if (gateway.canOperate) {
-                                DropdownMenuItem(
-                                    text = { Text("Ask", style = Type.control, color = look.text) },
-                                    onClick = {
-                                        menuOpen = false
-                                        gateway.artifact.compose(thread, artifactId, title)
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Rename", style = Type.control, color = look.text) },
-                                    onClick = {
-                                        menuOpen = false
-                                        showRename = true
-                                    }
-                                )
+                            opens == "source" -> {
+                                gateway.artifact.readSource()
+                                showSource = true
                             }
-                            if (thread == null && parentThread != null && onOpenThread != null) {
-                                val parentId = parentThread.str("thread")
-                                val parentLabel = parentThread.str("label")
-                                if (parentId.isNotEmpty() && parentLabel.isNotEmpty()) {
-                                    DropdownMenuItem(
-                                        text = { Text(parentLabel, style = Type.control, color = look.text) },
-                                        onClick = {
-                                            menuOpen = false
-                                            onOpenThread(parentId)
-                                        }
-                                    )
-                                }
+                            opens == "export" -> {
+                                exportIncludeState = false
+                                showExportDialog = true
                             }
-                            extensions.forEach { ext ->
-                                val extSays = ext.str("says").ifEmpty { ext.str("name") }
-                                DropdownMenuItem(
-                                    text = { Text(extSays, style = Type.control, color = look.text) },
-                                    onClick = {
-                                        menuOpen = false
-                                        openExtension = ext
-                                    }
-                                )
-                            }
-                            if (pinned || !archived) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            if (pinned) "Unpin from sidebar" else "Pin to sidebar",
-                                            style = Type.control,
-                                            color = look.text
-                                        )
-                                    },
-                                    onClick = {
-                                        menuOpen = false
-                                        gateway.artifact.pin(artifactId, !pinned)
-                                    }
-                                )
-                            }
-                            if (moveTargets.size >= 2) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Row(
-                                            Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Text("Move to", style = Type.control, color = look.text)
-                                            Icon("chevron-right", 14.dp, look.quiet)
-                                        }
-                                    },
-                                    onClick = { moveSubmenu = true }
-                                )
-                            } else if (moveTargets.size == 1) {
-                                val dest = moveTargets[0]
-                                DropdownMenuItem(
-                                    text = { Text(dest.str("label"), style = Type.control, color = look.text) },
-                                    onClick = {
-                                        menuOpen = false
-                                        gateway.artifact.move(artifactId, dest.str("thread"))
-                                    }
-                                )
-                            }
-                            DropdownMenuItem(
-                                text = { Text("Version history…", style = Type.control, color = look.text) },
-                                onClick = {
-                                    menuOpen = false
-                                    gateway.artifact.listVersions()
-                                    showHistory = true
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("View source", style = Type.control, color = look.text) },
-                                onClick = {
-                                    menuOpen = false
-                                    gateway.artifact.readSource()
-                                    showSource = true
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Export HTML…", style = Type.control, color = look.text) },
-                                onClick = {
-                                    menuOpen = false
-                                    exportIncludeState = false
-                                    showExportDialog = true
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Reload", style = Type.control, color = look.text) },
-                                onClick = {
-                                    menuOpen = false
-                                    gateway.artifact.reload()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        if (evalPaused) "Resume inspection" else "Pause inspection",
-                                        style = Type.control,
-                                        color = look.text
-                                    )
-                                },
-                                onClick = {
-                                    menuOpen = false
-                                    if (evalPaused) gateway.artifact.resumeEval() else gateway.artifact.stopEval()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        if (archived) "Restore artifact" else "Archive",
-                                        style = Type.control,
-                                        color = look.text
-                                    )
-                                },
-                                onClick = {
-                                    menuOpen = false
-                                    if (archived) gateway.artifact.restore(artifactId) else gateway.artifact.archive(artifactId)
-                                }
-                            )
-                            if (gateway.canAdmin) DropdownMenuItem(
-                                text = { Text("Delete…", style = Type.control, color = look.failed) },
-                                onClick = {
-                                    menuOpen = false
-                                    showDeleteConfirm = true
-                                }
-                            )
+                            opens == "reload" -> gateway.artifact.reload()
+                            opens == "pause_inspection" -> gateway.artifact.stopEval()
+                            opens == "resume_inspection" -> gateway.artifact.resumeEval()
+                            opens == "delete" -> showDeleteConfirm = true
                         }
                     }
                 }

@@ -159,18 +159,7 @@ struct Sidebar: View {
                                         }
                                         .buttonStyle(Press())
                                         Menu {
-                                            Button("Open") { go(.artifact(item.id, item.name)) }
-                                            if gateway.canOperate {
-                                                Button("Rename") {
-                                                    renamingArtifact = RenamedArtifact(id: item.id, name: item.name)
-                                                }
-                                            }
-                                            Button("Unpin from sidebar") {
-                                                gateway.artifact.pin(artifact: item.id, pinned: false)
-                                            }
-                                            Button("Archive") {
-                                                gateway.artifact.archive(item.id)
-                                            }
+                                            ArtifactMenu(menu: item.menu ?? []) { run($0, on: item.id, named: item.name) }
                                         } label: {
                                             Icon(name: "ellipsis", size: 14)
                                                 .foregroundStyle(look.faint)
@@ -186,18 +175,7 @@ struct Sidebar: View {
                                             .fill(isOpen ? look.pick : .clear)
                                     }
                                     .contextMenu {
-                                        Button("Open") { go(.artifact(item.id, item.name)) }
-                                        if gateway.canOperate {
-                                            Button("Rename") {
-                                                renamingArtifact = RenamedArtifact(id: item.id, name: item.name)
-                                            }
-                                        }
-                                        Button("Unpin from sidebar") {
-                                            gateway.artifact.pin(artifact: item.id, pinned: false)
-                                        }
-                                        Button("Archive") {
-                                            gateway.artifact.archive(item.id)
-                                        }
+                                        ArtifactMenu(menu: item.menu ?? []) { run($0, on: item.id, named: item.name) }
                                     }
                                 }
                             }
@@ -369,20 +347,7 @@ struct Sidebar: View {
                             }
                             .buttonStyle(Press())
                             Menu {
-                                Button("Open") { go(.artifact(art.id, art.name)) }
-                                if gateway.canOperate {
-                                    Button("Rename") {
-                                        renamingArtifact = RenamedArtifact(id: art.id, name: art.name)
-                                    }
-                                }
-                                if art.isPinned || art.isPinnable {
-                                    Button(art.isPinned ? "Unpin from sidebar" : "Pin to sidebar") {
-                                        gateway.artifact.pin(artifact: art.id, pinned: !art.isPinned)
-                                    }
-                                }
-                                Button("Archive") {
-                                    gateway.artifact.archive(art.id)
-                                }
+                                ArtifactMenu(menu: art.menu ?? []) { run($0, on: art.id, named: art.name) }
                             } label: {
                                 Icon(name: "ellipsis", size: 14)
                                     .foregroundStyle(look.faint)
@@ -488,6 +453,15 @@ struct Sidebar: View {
     private func go(_ chosen: Place) {
         stopLooking()
         choose(chosen)
+    }
+
+    private func run(_ item: ArtifactMenuItem, on artifact: String, named name: String) {
+        if let command = item.command { return gateway.artifact.send(command, for: artifact) }
+        switch item.opens {
+        case "artifact": go(.artifact(artifact, name))
+        case "rename": renamingArtifact = RenamedArtifact(id: artifact, name: name)
+        default: break
+        }
     }
 
     private func stopLooking() {

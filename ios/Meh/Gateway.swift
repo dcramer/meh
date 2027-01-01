@@ -66,11 +66,7 @@ struct SidebarArtifact: Codable, Identifiable, Hashable, Sendable {
     let name: String
     let icon: String
     let hasErrors: Bool
-    let pinned: Bool?
-    let canPin: Bool?
-
-    var isPinned: Bool { pinned ?? false }
-    var isPinnable: Bool { canPin ?? false }
+    let menu: [[ArtifactMenuItem]]?
 }
 
 struct SidebarRow: Codable, Identifiable, Hashable, Sendable {
@@ -429,6 +425,7 @@ struct PinnedArtifact: Codable, Equatable, Identifiable, Sendable {
     let name: String
     let icon: String
     let thread: String?
+    let menu: [[ArtifactMenuItem]]?
 }
 
 private struct ViewHeard: Codable {

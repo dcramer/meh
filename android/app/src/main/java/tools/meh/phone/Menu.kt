@@ -56,6 +56,8 @@ fun MenuChoice(
     about: String = "",
     isOn: Boolean? = null,
     enabled: Boolean = true,
+    isDanger: Boolean = false,
+    hasMore: Boolean = false,
     icon: (@Composable () -> Unit)? = null,
     action: () -> Unit
 ) {
@@ -69,10 +71,12 @@ fun MenuChoice(
     ) {
         icon?.invoke()
         Column(Modifier.weight(1f)) {
-            Text(name, style = Type.control, color = if (enabled) look.text else look.faint)
+            val color = if (!enabled) look.faint else if (isDanger) look.failed else look.text
+            Text(name, style = Type.control, color = color)
             if (about.isNotEmpty()) Text(about, style = Type.note, color = look.quiet)
         }
         if (isOn == true) Icon("check", color = look.text)
+        if (hasMore) Icon("chevron-right", 14.dp, look.quiet)
     }
 }
 

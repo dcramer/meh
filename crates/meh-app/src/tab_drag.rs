@@ -10,7 +10,7 @@ use meh_client::{
     sidebar::top_of,
     tabs::{Key, Pane, Tab, insert_index, is_same_key, root_of},
 };
-use meh_link::api::{SidebarItem, SidebarSection};
+use meh_link::api::{Scope, SidebarItem, SidebarSection};
 use meh_proto::{
     id::{ArtifactId, ThreadId},
     pr::display::Tone,
@@ -380,11 +380,13 @@ impl Shell {
     }
 
     pub(crate) fn can_pin_artifact(&self, artifact: ArtifactId, cx: &App) -> bool {
-        let index = &self.hub.read(cx).index;
+        let hub = self.hub.read(cx);
+        let index = &hub.index;
         let Some(summary) = index.artifacts.get(&artifact) else {
             return false;
         };
-        summary.archived_at_ms.is_none()
+        hub.may(Scope::Operate)
+            && summary.archived_at_ms.is_none()
             && index.state.artifacts_pinned.get(&artifact) != Some(&true)
     }
 
@@ -404,8 +406,10 @@ impl Shell {
     }
 
     fn move_targets_of_drag(&self, drag: &DraggedTab, cx: &App) -> BTreeSet<ThreadId> {
-        let index = &self.hub.read(cx).index;
+        let hub = self.hub.read(cx);
+        let index = &hub.index;
         drag.artifact_id()
+            .filter(|_| hub.may(Scope::Operate))
             .and_then(|id| index.artifacts.get(&id))
             .map(|summary| move_targets(index, summary))
             .unwrap_or_default()

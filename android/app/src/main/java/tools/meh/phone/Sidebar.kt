@@ -12,7 +12,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -100,6 +99,14 @@ fun Sidebar(
         stop()
         gateway.ask("chose", "thread" to (place as? Place.Thread)?.id)
         trail.go(place)
+    }
+    fun run(item: JSONObject, artifact: String, name: String) {
+        val command = item.obj("command")
+        if (command != null) return gateway.artifact.send(artifact, command)
+        when (item.str("opens")) {
+            "artifact" -> go(Place.Artifact(artifact, name))
+            "rename" -> renamingArtifact = artifact to name
+        }
     }
     fun found(row: JSONObject) {
         val place = row.obj("place") ?: return
@@ -223,41 +230,7 @@ fun Sidebar(
                                 )
                                 Box {
                                     IconButton("ellipsis", "More for $name") { menuOpen = true }
-                                    Menu(
-                                        expanded = menuOpen,
-                                        dismiss = { menuOpen = false }
-                                    ) {
-                                        DropdownMenuItem(
-                                            text = { Text("Open", style = Type.control, color = look.text) },
-                                            onClick = {
-                                                menuOpen = false
-                                                go(target)
-                                            }
-                                        )
-                                        if (gateway.canOperate) {
-                                            DropdownMenuItem(
-                                                text = { Text("Rename", style = Type.control, color = look.text) },
-                                                onClick = {
-                                                    menuOpen = false
-                                                    renamingArtifact = id to name
-                                                }
-                                            )
-                                        }
-                                        DropdownMenuItem(
-                                            text = { Text("Unpin from sidebar", style = Type.control, color = look.text) },
-                                            onClick = {
-                                                menuOpen = false
-                                                gateway.artifact.pin(id, false)
-                                            }
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("Archive", style = Type.control, color = look.text) },
-                                            onClick = {
-                                                menuOpen = false
-                                                gateway.artifact.archive(id)
-                                            }
-                                        )
-                                    }
+                                    ArtifactMenu(item, menuOpen, { menuOpen = false }) { run(it, id, name) }
                                 }
                             }
                         }
@@ -352,51 +325,7 @@ fun Sidebar(
                                                 }
                                                 Box {
                                                     IconButton("ellipsis", "More for $artName") { artMenuOpen = true }
-                                                    val artPinned = art.bool("pinned")
-                                                    val artCanPin = artPinned || art.bool("can_pin")
-                                                    Menu(
-                                                        expanded = artMenuOpen,
-                                                        dismiss = { artMenuOpen = false }
-                                                    ) {
-                                                        DropdownMenuItem(
-                                                            text = { Text("Open", style = Type.control, color = look.text) },
-                                                            onClick = {
-                                                                artMenuOpen = false
-                                                                go(Place.Artifact(artId, artName))
-                                                            }
-                                                        )
-                                                        if (gateway.canOperate) {
-                                                            DropdownMenuItem(
-                                                                text = { Text("Rename", style = Type.control, color = look.text) },
-                                                                onClick = {
-                                                                    artMenuOpen = false
-                                                                    renamingArtifact = artId to artName
-                                                                }
-                                                            )
-                                                        }
-                                                        if (artCanPin) {
-                                                            DropdownMenuItem(
-                                                                text = {
-                                                                    Text(
-                                                                        if (artPinned) "Unpin from sidebar" else "Pin to sidebar",
-                                                                        style = Type.control,
-                                                                        color = look.text
-                                                                    )
-                                                                },
-                                                                onClick = {
-                                                                    artMenuOpen = false
-                                                                    gateway.artifact.pin(artId, !artPinned)
-                                                                }
-                                                            )
-                                                        }
-                                                        DropdownMenuItem(
-                                                            text = { Text("Archive", style = Type.control, color = look.text) },
-                                                            onClick = {
-                                                                artMenuOpen = false
-                                                                gateway.artifact.archive(artId)
-                                                            }
-                                                        )
-                                                    }
+                                                    ArtifactMenu(art, artMenuOpen, { artMenuOpen = false }) { run(it, artId, artName) }
                                                 }
                                             }
                                         }

@@ -12,6 +12,7 @@ pub mod artifact_commands;
 pub mod artifact_compose;
 pub mod artifact_host;
 pub mod artifact_mentions;
+pub mod artifact_menu;
 pub mod artifact_queries;
 pub mod artifact_store;
 pub mod attachments;

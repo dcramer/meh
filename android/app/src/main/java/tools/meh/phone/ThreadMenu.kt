@@ -94,7 +94,7 @@ fun ThreadMenu(gateway: Gateway, acts: Acts, thread: String, expanded: Boolean, 
 }
 
 @Composable
-private fun MenuLine() {
+internal fun MenuLine() {
     Spacer(Modifier.fillMaxWidth().height(1.dp).background(LocalLook.current.line))
 }
 

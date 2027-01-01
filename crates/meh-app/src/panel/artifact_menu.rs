@@ -7,12 +7,11 @@ use crate::{
 use gpui_kit::*;
 use meh_client::{
     artifact_commands::{ArtifactChange, ArtifactCommand, CANT_UNDO, Receipt, Undo},
-    artifact_store::move_targets,
+    artifact_menu::{self, Action, Entry, Inspection, MenuContext, MenuItem},
     cards::CardId,
     tabs::{Key, Pane, Tab},
-    views::{needs_a_newer_gateway, places},
 };
-use meh_link::api::{artifacts::ReadArtifact, views::Inside};
+use meh_link::api::{Scope, artifacts::ReadArtifact};
 use meh_proto::{
     artifact::normalize_name,
     id::{ArtifactId, ThreadId},
@@ -53,6 +52,32 @@ fn push_section(all: &mut Vec<Line>, group: Vec<Line>) {
         all.push(Line::default());
     }
     all.extend(group);
+}
+
+fn artifact_menu_line(
+    artifact: ArtifactId,
+    place: ArtifactMenuPlace,
+    card: Option<&ArtifactCardMenuState>,
+    item: MenuItem,
+) -> Line {
+    let MenuItem { action, name, icon } = item;
+    let icon = match ui::has_icon(&icon) {
+        true => ui::known_icon(&icon),
+        false => "globe",
+    };
+    let on = card.is_some_and(|card| match action {
+        Action::ShowHistory => card.history_open,
+        Action::ViewSource => card.source_open,
+        _ => false,
+    });
+    Line {
+        icon: Some(icon),
+        danger: action.is_destructive(),
+        on,
+        ..Line::new(name, move |shell: &mut Shell, window, cx| {
+            shell.run_artifact_menu_item(artifact, place, action.clone(), window, cx);
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -373,53 +398,25 @@ impl Shell {
         cx: &App,
     ) -> Option<Vec<Line>> {
         let card_state = self.open_artifact_menu_state(artifact, place, cx);
-        let (summary, is_pinned, can_pin, targets, ext_items, can_operate, active_thread) = {
-            let hub = self.hub.read(cx);
-            let index = &hub.index;
-            let summary = index.artifacts.get(&artifact)?.clone();
-            let is_archived = summary.archived_at_ms.is_some();
-            let is_pinned = index.state.artifacts_pinned.get(&artifact) == Some(&true);
-            let can_pin = is_pinned || !is_archived;
-
-            let targets = move_targets(index, &summary);
-
-            let ext_items: Vec<(String, String, &'static str)> = if !needs_a_newer_gateway(index) {
-                places(index, Inside::Artifact)
-                    .map(|p| {
-                        let glance_says = card_state.as_ref().and_then(|s| {
-                            s.glances
-                                .iter()
-                                .find(|(ext, _)| ext == &p.extension)
-                                .map(|(_, says)| says.as_str())
-                                .filter(|s| !s.is_empty())
-                        });
-                        let label = glance_says.unwrap_or(&p.name).to_owned();
-                        let icon = if ui::has_icon(&p.icon) {
-                            ui::known_icon(&p.icon)
-                        } else {
-                            "globe"
-                        };
-                        (p.extension.clone(), label, icon)
-                    })
-                    .collect()
-            } else {
-                Vec::new()
-            };
-
-            let can_operate = hub.may(meh_link::api::Scope::Operate);
-
-            (
-                summary,
-                is_pinned,
-                can_pin,
-                targets,
-                ext_items,
-                can_operate,
-                self.side.thread,
-            )
+        let hub = self.hub.read(cx);
+        let index = &hub.index;
+        let summary = index.artifacts.get(&artifact)?.clone();
+        let active_thread = self.side.thread;
+        let context = MenuContext {
+            can_operate: hub.may(Scope::Operate),
+            can_admin: hub.may(Scope::Admin),
+            open_page: card_state.as_ref().map(|its| match its.eval_allowed {
+                true => Inspection::Allowed,
+                false => Inspection::Paused,
+            }),
+            opens_thread: false,
+            extension_status: card_state
+                .as_ref()
+                .map(|its| its.glances.clone())
+                .unwrap_or_default(),
         };
+        let groups = artifact_menu::groups(index, &summary, &context);
 
-        let is_archived = summary.archived_at_ms.is_some();
         let tab = Tab::artifact(&summary);
         let mut all: Vec<Line> = Vec::new();
 
@@ -493,209 +490,69 @@ impl Shell {
         }
         push_section(&mut all, placement);
 
-        let mut primary: Vec<Line> = Vec::new();
-        if can_operate {
-            let ask_name = summary.name.clone();
-            let thread = place.thread().filter(|tid| active_thread == Some(*tid));
-            primary.push(Line {
-                icon: Some("message-square"),
-                ..Line::new("Ask about this", move |shell, window, cx| {
-                    shell.handle_artifact_compose(
-                        thread,
-                        artifact,
-                        ask_name.clone(),
-                        meh_client::artifact_compose::ArtifactComposeAction::Ask,
-                        None,
-                        window,
-                        cx,
-                    );
-                })
-            });
-        }
-
-        let ext_lines: Vec<Line> = ext_items
-            .into_iter()
-            .map(|(ext_id, label, icon)| Line {
-                icon: Some(icon),
-                ..Line::new(label, move |shell, window, cx| {
-                    shell.open_artifact_extension(artifact, ext_id.clone(), window, cx);
-                })
-            })
-            .collect();
-        if ext_lines.len() > 2 {
-            primary.push(Line::submenu(
-                "Extensions",
-                Some(meh_client::icons::EXTENSIONS),
-                ext_lines,
-            ));
-        } else {
-            primary.extend(ext_lines);
-        }
-
-        if can_pin {
-            primary.push(Line {
-                icon: Some(if is_pinned { "pin-off" } else { "pin" }),
-                ..Line::new(
-                    if is_pinned {
-                        "Unpin from sidebar"
-                    } else {
-                        "Pin to sidebar"
-                    },
-                    move |shell, window, cx| {
-                        shell.pin_artifact(artifact, !is_pinned, window, cx);
-                    },
-                )
-            });
-        }
-        if can_operate {
-            let rename_name = summary.name.clone();
-            primary.push(Line {
-                icon: Some("pencil"),
-                ..Line::new("Rename", move |shell, window, cx| {
-                    shell.rename_artifact(artifact, &rename_name, window, cx);
-                })
-            });
-        }
-        push_section(&mut all, primary);
-
-        let mut organize_inspect: Vec<Line> = Vec::new();
-        if targets.len() >= 2 {
-            let move_lines: Vec<Line> = targets
-                .into_iter()
-                .map(|dest| {
-                    let target = dest.thread;
-                    Line {
-                        icon: Some(dest.icon),
-                        ..Line::new(dest.name, move |shell, _, cx| {
-                            shell.move_artifact(artifact, target, cx);
-                        })
+        let line = |item| artifact_menu_line(artifact, place, card_state.as_ref(), item);
+        for group in groups {
+            let lines = group.into_iter().map(|entry| match entry {
+                Entry::Item(item) => line(item),
+                Entry::Submenu { name, icon, groups } => {
+                    let mut inside = vec![];
+                    for group in groups {
+                        push_section(&mut inside, group.into_iter().map(line).collect());
                     }
-                })
-                .collect();
-            organize_inspect.push(Line::submenu("Move to", Some("arrow-right"), move_lines));
-        } else if let Some(dest) = targets.into_iter().next() {
-            let target = dest.thread;
-            let label = dest.move_label();
-            organize_inspect.push(Line {
-                icon: Some(dest.icon),
-                ..Line::new(label, move |shell, _, cx| {
-                    shell.move_artifact(artifact, target, cx);
-                })
+                    Line::submenu(name, Some(icon), inside)
+                }
             });
+            push_section(&mut all, lines.collect());
         }
-
-        let mut inspect_lines = vec![
-            Line {
-                icon: Some("rotate-ccw-clock"),
-                on: card_state.as_ref().is_some_and(|s| s.history_open),
-                ..Line::new("Version history…", move |shell, window, cx| {
-                    shell.run_artifact_card_action(
-                        artifact,
-                        place,
-                        ArtifactCardMenuAction::OpenHistory,
-                        window,
-                        cx,
-                    );
-                })
-            },
-            Line {
-                icon: Some("code-xml"),
-                on: card_state.as_ref().is_some_and(|s| s.source_open),
-                ..Line::new("View source", move |shell, window, cx| {
-                    shell.run_artifact_card_action(
-                        artifact,
-                        place,
-                        ArtifactCardMenuAction::OpenSource,
-                        window,
-                        cx,
-                    );
-                })
-            },
-            Line {
-                icon: Some("download"),
-                ..Line::new("Export HTML…", move |shell, window, cx| {
-                    shell.run_artifact_card_action(
-                        artifact,
-                        place,
-                        ArtifactCardMenuAction::ExportHtml,
-                        window,
-                        cx,
-                    );
-                })
-            },
-        ];
-        if let Some(state) = &card_state {
-            let eval_allowed = state.eval_allowed;
-            inspect_lines.push(Line::default());
-            inspect_lines.push(Line {
-                icon: Some("refresh-cw"),
-                ..Line::new("Reload", move |shell, window, cx| {
-                    shell.run_artifact_card_action(
-                        artifact,
-                        place,
-                        ArtifactCardMenuAction::Reload,
-                        window,
-                        cx,
-                    );
-                })
-            });
-            inspect_lines.push(Line {
-                icon: Some(if eval_allowed { "eye-off" } else { "eye" }),
-                ..Line::new(
-                    if eval_allowed {
-                        "Pause inspection"
-                    } else {
-                        "Resume inspection"
-                    },
-                    move |shell, window, cx| {
-                        shell.run_artifact_card_action(
-                            artifact,
-                            place,
-                            ArtifactCardMenuAction::ToggleInspection,
-                            window,
-                            cx,
-                        );
-                    },
-                )
-            });
-        }
-        organize_inspect.push(Line::submenu("Inspect", Some("code-xml"), inspect_lines));
-        push_section(&mut all, organize_inspect);
-
-        let delete_name = summary.name.clone();
-        let lifecycle = vec![
-            Line {
-                icon: Some(if is_archived {
-                    "archive-restore"
-                } else {
-                    "archive"
-                }),
-                ..Line::new(
-                    if is_archived {
-                        "Restore artifact"
-                    } else {
-                        "Archive"
-                    },
-                    move |shell, _, cx| {
-                        let does = match is_archived {
-                            true => ArtifactChange::Restore,
-                            false => ArtifactChange::Archive,
-                        };
-                        shell.change_artifact(ArtifactCommand::new(artifact, does), cx);
-                    },
-                )
-            },
-            Line {
-                icon: Some("trash"),
-                danger: true,
-                ..Line::new("Delete…", move |shell, window, cx| {
-                    shell.confirm_delete_artifact(artifact, &delete_name, window, cx);
-                })
-            },
-        ];
-        push_section(&mut all, lifecycle);
 
         Some(all)
+    }
+
+    fn run_artifact_menu_item(
+        &mut self,
+        artifact: ArtifactId,
+        place: ArtifactMenuPlace,
+        action: Action,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(summary) = self.hub.read(cx).index.artifacts.get(&artifact) else {
+            return;
+        };
+        let name = summary.name.clone();
+        let on_card = match action {
+            Action::Ask => {
+                let thread = place.thread().filter(|its| self.side.thread == Some(*its));
+                let asks = meh_client::artifact_compose::ArtifactComposeAction::Ask;
+                return self
+                    .handle_artifact_compose(thread, artifact, name, asks, None, window, cx);
+            }
+            Action::OpenExtension(extension) => {
+                return self.open_artifact_extension(artifact, extension, window, cx);
+            }
+            Action::Pin => return self.pin_artifact(artifact, true, window, cx),
+            Action::Unpin => return self.pin_artifact(artifact, false, window, cx),
+            Action::Rename => return self.rename_artifact(artifact, &name, window, cx),
+            Action::OpenThread(thread) => return self.go(At::Thread(thread), window, cx),
+            Action::MoveTo(thread) => return self.move_artifact(artifact, thread, cx),
+            Action::Archive => {
+                let archive = ArtifactCommand::new(artifact, ArtifactChange::Archive);
+                return self.change_artifact(archive, cx);
+            }
+            Action::Restore => {
+                let restore = ArtifactCommand::new(artifact, ArtifactChange::Restore);
+                return self.change_artifact(restore, cx);
+            }
+            Action::Delete => return self.confirm_delete_artifact(artifact, &name, window, cx),
+            Action::ShowHistory => ArtifactCardMenuAction::OpenHistory,
+            Action::ViewSource => ArtifactCardMenuAction::OpenSource,
+            Action::ExportHtml => ArtifactCardMenuAction::ExportHtml,
+            Action::Reload => ArtifactCardMenuAction::Reload,
+            Action::PauseInspection | Action::ResumeInspection => {
+                ArtifactCardMenuAction::ToggleInspection
+            }
+        };
+        self.run_artifact_card_action(artifact, place, on_card, window, cx);
     }
 
     fn tab_lines(&self, key: &Key) -> Vec<Line> {
@@ -780,7 +637,7 @@ mod tests {
             "bookmark",
             "check",
             "circle-dot",
-            "code",
+            "code-xml",
             "columns-2",
             "corner-left-up",
             "download",
@@ -964,8 +821,8 @@ mod tests {
                                     "missing Share publicly with 1 extension in {place:?}: {titles:?}"
                                 );
                                 assert!(
-                                    titles.contains(&"Pin to sidebar"),
-                                    "missing Pin to sidebar in {place:?}: {titles:?}"
+                                    titles.contains(&"Pin"),
+                                    "missing Pin in {place:?}: {titles:?}"
                                 );
                                 assert!(
                                     lines

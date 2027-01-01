@@ -4,6 +4,19 @@ use meh_proto::{
     id::{ArtifactId, ThreadId},
 };
 
+fn may_only(bench: &mut Bench, scopes: &[&str]) {
+    let me = bench.actor.board.link.as_ref().unwrap().paired().device;
+    bench.actor.board.index.beneath(|index| {
+        let mut device = meh_link::shared::Device::new(
+            "Phone".to_owned(),
+            meh_link::pairing::DeviceKind::Phone,
+            meh_link::keys::DeviceKey::generate().public(),
+        );
+        device.may = Some(scopes.iter().map(|its| (*its).to_owned()).collect());
+        index.state.devices.insert(me, device);
+    });
+}
+
 fn add_artifact(bench: &mut Bench, id: ArtifactId, name: &str, owner: ThreadId) {
     let summary = ArtifactSummary {
         id,
@@ -277,16 +290,7 @@ fn rename_artifact_validates_checks_permission_and_refreshes_open_panel() {
         its.heard
     );
 
-    let me = its.bench.actor.board.link.as_ref().unwrap().paired().device;
-    its.bench.actor.board.index.beneath(|index| {
-        let mut device = meh_link::shared::Device::new(
-            "Phone".to_owned(),
-            meh_link::pairing::DeviceKind::Phone,
-            meh_link::keys::DeviceKey::generate().public(),
-        );
-        device.may = Some(std::collections::BTreeSet::from(["read".to_owned()]));
-        index.state.devices.insert(me, device);
-    });
+    may_only(&mut its.bench, &["read"]);
     assert!(!its.bench.actor.can_operate());
     its.heard.clear();
     let _ = sent_manage(&its.says);
@@ -303,6 +307,60 @@ fn rename_artifact_validates_checks_permission_and_refreshes_open_panel() {
 }
 
 #[test]
+fn a_phone_with_only_admin_access_deletes_an_artifact_and_changes_nothing_else() {
+    let mut its = shown();
+    let thread = its.thread;
+    let art = ArtifactId::made_at(80);
+    add_artifact(&mut its.bench, art, "City Map", thread);
+    its.ask(json!({"ask": "open_artifact", "thread": thread, "artifact": art}));
+    may_only(&mut its.bench, &["read", "admin"]);
+    let does = |what: &str| {
+        let command = json!({"do": what});
+        json!({"ask": "change_artifact", "artifact": art, "command": command})
+    };
+    let page = |its: &Shown| {
+        let actor = &its.bench.actor;
+        actor.artifact.snapshot_json(&actor.board)
+    };
+    let menu = page(&its)["menu"].to_string();
+    assert!(menu.contains("Delete…"), "{menu}");
+    assert!(!menu.contains("Archive"), "{menu}");
+    its.ask(does("archive"));
+    assert_eq!(page(&its)["archived"], false);
+    its.ask(does("delete"));
+    assert_eq!(page(&its)["deleted"], true);
+}
+
+#[test]
+fn the_page_knows_what_it_was_told_about_a_pin() {
+    let mut its = shown();
+    let thread = its.thread;
+    let art = ArtifactId::made_at(80);
+    add_artifact(&mut its.bench, art, "City Map", thread);
+    its.ask(json!({"ask": "open_artifact", "thread": thread, "artifact": art}));
+    let actor = &mut its.bench.actor;
+    actor.run_artifact_command(art, crate::commands::ArtifactDoes::Pin { pinned: true });
+    let menu = actor.artifact.snapshot_json(&actor.board)["menu"].to_string();
+    assert!(menu.contains("Unpin"), "{menu}");
+    assert!(
+        !actor.artifact.sync_glances(&actor.board),
+        "so that it's told again if this is refused"
+    );
+}
+
+#[test]
+fn an_artifact_the_phone_knows_nothing_of_yet_can_be_reloaded() {
+    let mut its = shown();
+    let art = ArtifactId::made_at(80);
+    its.ask(json!({"ask": "open_artifact", "artifact": art}));
+    let actor = &its.bench.actor;
+    let menu = &actor.artifact.snapshot_json(&actor.board)["menu"];
+    assert_eq!(menu[0][0]["name"], "Inspect");
+    assert_eq!(menu[0][0]["inside"][1][0]["opens"], "reload");
+    assert_eq!(menu.as_array().unwrap().len(), 1);
+}
+
+#[test]
 fn an_artifact_goes_at_once_can_be_undone_and_comes_back_if_refused() {
     use meh_link::api::{
         Endpoint as _, ErrorCode,
@@ -312,6 +370,7 @@ fn an_artifact_goes_at_once_can_be_undone_and_comes_back_if_refused() {
     let thread = its.thread;
     let art = ArtifactId::made_at(80);
     add_artifact(&mut its.bench, art, "City Map", thread);
+    may_only(&mut its.bench, &["read", "operate", "admin"]);
     its.ask(json!({"ask": "open_artifact", "thread": thread, "artifact": art}));
     let does = |what: &str| {
         let command = json!({"do": what});
@@ -373,7 +432,7 @@ fn an_artifact_goes_at_once_can_be_undone_and_comes_back_if_refused() {
 }
 
 #[test]
-fn artifact_snapshot_exposes_move_targets_and_parent_thread() {
+fn the_menu_of_an_artifact_opens_its_space_and_moves_it() {
     let mut its = shown();
     let thread = its.thread;
     let space_id = meh_proto::id::SpaceId::made_at(55);
@@ -432,11 +491,15 @@ fn artifact_snapshot_exposes_move_targets_and_parent_thread() {
         .find(|ev| ev["heard"] == "artifact" && ev["open"] == true)
         .expect("standalone space artifact snapshot");
     assert_eq!(space_snap["scope_label"], "Meh Artifacts");
-    assert_eq!(space_snap["parent_thread"]["thread"], json!(space_thread));
-    assert_eq!(space_snap["parent_thread"]["label"], "Open Meh Artifacts");
-    let targets = space_snap["move_targets"].as_array().unwrap();
-    assert_eq!(targets.len(), 1);
-    assert_eq!(targets[0]["thread"], json!(thread));
+    let opens = &space_snap["menu"][1][0];
+    assert_eq!(opens["thread"], json!(space_thread));
+    assert_eq!(opens["name"], "Open Meh Artifacts");
+    let moves = &space_snap["menu"][1][1];
+    assert_eq!(
+        moves["command"],
+        json!({"do": "move", "thread": thread}),
+        "{moves}"
+    );
 
     its.bench.actor.board.index.beneath(|index| {
         index.spaces.get_mut(&space_id).unwrap().deleting = true;
@@ -449,10 +512,8 @@ fn artifact_snapshot_exposes_move_targets_and_parent_thread() {
         .rev()
         .find(|ev| ev["heard"] == "artifact" && ev["open"] == true)
         .expect("deleting space artifact snapshot");
-    assert!(
-        deleting_snap["parent_thread"].is_null(),
-        "deleting Space must not expose Open <Space> parent_thread"
-    );
+    let menu = deleting_snap["menu"].to_string();
+    assert!(!menu.contains("Open Meh Artifacts"), "{menu}");
 }
 
 #[test]
