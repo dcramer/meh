@@ -696,6 +696,7 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
         "devices_are_old": as_of.is_some(),
         "manages": manages,
         "can_operate": can_operate,
+        "can_admin": own_may(Scope::Admin),
         "can_create_space": can_create_space,
         "words": words,
         "profiles": profiles,
@@ -1131,7 +1132,7 @@ mod tests {
             meh_link::pairing::DeviceKind::Phone,
             meh_link::keys::DeviceKey::generate().public(),
         );
-        let manages = |index: &Index| {
+        let may = |index: &Index, what: &str| {
             let (showing, last) = (sidebar::Showing::default(), Last::default());
             let view = build(
                 &board(index),
@@ -1148,14 +1149,20 @@ mod tests {
                     last: &last,
                 },
             );
-            view["manages"] == true
+            view[what] == true
         };
-        assert!(manages(&index), "an older gateway has no switches");
+        assert!(may(&index, "manages"), "an older gateway has no switches");
         index.state.devices.insert(own, phone.clone());
-        assert!(manages(&index));
+        assert!(may(&index, "manages"));
+        assert!(
+            !may(&index, "can_admin"),
+            "a phone isn't an admin by itself"
+        );
         phone.turn(Scope::Manage, false);
+        phone.turn(Scope::Admin, true);
         index.state.devices.insert(own, phone);
-        assert!(!manages(&index));
+        assert!(!may(&index, "manages"));
+        assert!(may(&index, "can_admin"));
     }
 
     #[test]

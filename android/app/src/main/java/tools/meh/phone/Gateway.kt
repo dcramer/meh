@@ -145,6 +145,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     val canLookAgain get() = standing in listOf("connecting", "online", "offline", "suspended")
     val newNeedsProject get() = state.bool("new_needs_project")
     val canOperate get() = !state.has("can_operate") || state.bool("can_operate")
+    val canAdmin get() = state.bool("can_admin")
     val canCreateSpace get() = state.bool("can_create_space")
     var spaceForm by mutableStateOf<JSONObject?>(null)
         private set

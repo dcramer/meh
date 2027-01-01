@@ -444,6 +444,7 @@ private struct ViewHeard: Codable {
     let devicesAreOld: Bool
     let manages: Bool
     let canOperate: Bool?
+    let canAdmin: Bool?
     let canCreateSpace: Bool?
     let words: [SpeechWord]
     let profiles: [ProfileInfo]
@@ -583,6 +584,7 @@ final class Gateway {
     var devicesAreOld = false
     var manages = false
     var canOperate = true
+    var canAdmin = false
     var canCreateSpace = false
     var spaceForm: SpaceFormState?
     var permissionSheet: PermissionSheetState?
@@ -1419,6 +1421,7 @@ final class Gateway {
         sections = []
         threads = [:]
         canOperate = true
+        canAdmin = false
         canCreateSpace = false
         spaceForm = nil
         permissionSheet = nil
@@ -1480,6 +1483,7 @@ final class Gateway {
         devicesAreOld = view.devicesAreOld
         manages = view.manages
         canOperate = view.canOperate ?? true
+        canAdmin = view.canAdmin ?? false
         canCreateSpace = view.canCreateSpace ?? false
         words = view.words
         profiles = view.profiles

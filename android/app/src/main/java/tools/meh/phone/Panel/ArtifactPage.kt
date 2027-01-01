@@ -562,7 +562,7 @@ fun ArtifactPage(
                                     gateway.artifact.manage(if (archived) "restore_archived" else "archive")
                                 }
                             )
-                            DropdownMenuItem(
+                            if (gateway.canAdmin) DropdownMenuItem(
                                 text = { Text("Delete…", style = Type.control, color = look.failed) },
                                 onClick = {
                                     menuOpen = false

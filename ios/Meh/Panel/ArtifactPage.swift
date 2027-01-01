@@ -575,8 +575,10 @@ struct ArtifactPage: View {
                         } else {
                             Button("Archive") { gateway.artifact.manage(action: "archive") }
                         }
-                        Button("Delete…", role: .destructive) {
-                            showDeleteConfirm = true
+                        if gateway.canAdmin {
+                            Button("Delete…", role: .destructive) {
+                                showDeleteConfirm = true
+                            }
                         }
                     } label: {
                         Icon(name: "ellipsis", size: Size.iconAlone)
