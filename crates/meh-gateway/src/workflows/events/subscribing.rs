@@ -1,12 +1,12 @@
 use super::{
     delivery,
-    polling::{arrived, has_access, request, schedule},
+    polling::{arrived, has_access, is_busy, request, schedule},
 };
 use crate::{
     Gateway, Keep, Result, View, While,
     components::{
         connectors::{self, ListedEvent},
-        events::{self, EventWait, Poll, Subscribed},
+        events::{self, EventWait, Poll, State, Subscribed},
     },
     now_ms,
 };
@@ -23,13 +23,34 @@ use meh_proto::{
     thread::ThreadTarget,
 };
 use serde_json::{Value, json};
+use std::time::Duration;
+use tokio::task::JoinSet;
 
 const MOST_ARGUMENTS: usize = 8 * 1024;
 const TOO_MANY: &str =
     "meh already listens for 50 events. Wait for some time instead, and look yourself";
+const BUSY: &str = "that connector asked meh to call less often. Wait some minutes, and try again";
+const BUSY_FOR: Duration = Duration::from_secs(30);
+const BUSY_AT_MOST: Duration = Duration::from_secs(60 * 60);
 const NO_ACCESS: &str = "this thread can't use that connector any more";
 
-pub fn list(gateway: &Gateway, worker: DeviceId, thread: ThreadId) -> Result<Vec<AvailableEvent>> {
+pub async fn list(
+    gateway: &Gateway,
+    worker: DeviceId,
+    thread: ThreadId,
+) -> Result<Vec<AvailableEvent>> {
+    connectors::until_its_listed(gateway, thread).await;
+    let unlisted = gateway.with(|core| {
+        let view = core.view();
+        let target = connectors::runs_there(&view, worker, thread)?;
+        Ok::<_, RpcError>(connectors::without_events_listed(&view, target))
+    });
+    let mut looking = JoinSet::new();
+    for owner in unlisted? {
+        let gateway = gateway.clone();
+        looking.spawn(async move { drop(connectors::list_events_again(&gateway, owner).await) });
+    }
+    looking.join_all().await;
     gateway.with(|core| {
         let view = core.view();
         let target = connectors::runs_there(&view, worker, thread).map_err(RpcError::from)?;
@@ -99,7 +120,14 @@ fn arguments(asked: &SubscribeToEvent) -> Result<Value> {
 
 async fn first_poll(gateway: &Gateway, subscribed: &Subscribed) -> Result<(Poll, PollResult)> {
     let owner = subscribed.owner;
-    let account = gateway.with(|core| connectors::event_account(&core.view(), owner));
+    let (account, limited_until) = gateway.with(|core| {
+        let view = core.view();
+        let limited_until = view.mine::<State>().limited_until(owner);
+        (connectors::event_account(&view, owner), limited_until)
+    });
+    if limited_until > now_ms() {
+        return Err(RpcError::from(BUSY).into());
+    }
     let poll = Poll {
         owner,
         name: subscribed.name.clone(),
@@ -109,6 +137,14 @@ async fn first_poll(gateway: &Gateway, subscribed: &Subscribed) -> Result<(Poll,
         has_dropped_cursor: false,
     };
     let page = connectors::poll_event(gateway, owner, &request(&poll)).await;
+    if let Err(why) = page.as_ref()
+        && is_busy(why)
+    {
+        let rests = why.retry_after.unwrap_or(BUSY_FOR).min(BUSY_AT_MOST);
+        let until_ms = now_ms() + rests.as_millis() as u64;
+        gateway.with(|core| core.view().mine_mut::<State>().limit(owner, until_ms));
+        return Err(RpcError::from(BUSY).into());
+    }
     Ok((poll, page.map_err(|why| RpcError::from(why.message))?))
 }
 
@@ -185,7 +221,7 @@ pub async fn subscribe(
     };
     Ok(JoinedSubscription {
         subscription,
-        event: found.event.display_name().to_owned(),
+        event: found.event.display_name(),
         connector: found.connector,
     })
 }

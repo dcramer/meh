@@ -284,12 +284,15 @@ async fn only_events_that_can_be_received_are_listed() {
         pushed["delivery"] = json!(["webhook"]);
         its.events.push(pushed);
     });
-    let list = || list(&office.gateway, office.worker.id, office.threads[0]).unwrap();
-    office.waits(0).await;
-    let names: Vec<_> = list().into_iter().map(|its| its.name).collect();
+    let list = async || {
+        let listed = list(&office.gateway, office.worker.id, office.threads[0]).await;
+        listed.unwrap()
+    };
+    let names: Vec<_> = list().await.into_iter().map(|its| its.name).collect();
     assert_eq!(names, [CREATED]);
     office.is_used_in(LegacyScope::Group("Work".to_owned()));
-    assert_eq!(list(), []);
+    assert_eq!(list().await, []);
+    assert_eq!(office.server.times_listed(), 1, "it kept them");
 }
 
 #[tokio::test]
@@ -591,4 +594,20 @@ async fn a_wait_its_device_never_saved_is_looked_for_while_it_stays_online() {
         panic!("it looks again");
     };
     assert!(at_ms >= before_ms + 2 * 60 * 1000);
+}
+
+#[tokio::test]
+async fn a_busy_connector_isnt_asked_for_another_event() {
+    let office = Office::new().await;
+    let busy = PollFailure {
+        retry_after: Some(90),
+        ..PollFailure::http(429)
+    };
+    office.server.set(|its| its.fails_polls = Some(busy));
+    for arguments in [json!({}), json!({"project": "api"})] {
+        let why = office.asks(office.asked(0, arguments)).await.unwrap_err();
+        assert!(why.contains("less often"), "{why}");
+    }
+    assert_eq!(office.server.polls().len(), 1);
+    assert_eq!(book(&office.gateway), Book::default());
 }

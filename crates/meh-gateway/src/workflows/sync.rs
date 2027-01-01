@@ -111,7 +111,6 @@ pub fn follow(view: &mut View) {
     super::views::plan_glances(view);
     permissions::follow(view);
     super::automations::follow(view);
-    super::events::follow(view);
 }
 
 pub fn sign_ins(view: &mut View) {

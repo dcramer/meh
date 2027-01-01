@@ -37,6 +37,10 @@ impl EventOutcome {
         *self == Self::default()
     }
 
+    pub fn says_only_that_it_ended(&self) -> bool {
+        self.ended.is_some() && self.taken() == TakenOutcome::default()
+    }
+
     pub fn taken(&self) -> TakenOutcome {
         TakenOutcome {
             events: self.events.iter().map(|its| its.id.clone()).collect(),
@@ -51,7 +55,6 @@ impl EventOutcome {
         if self.missed_since_ms == taken.missed_since_ms {
             self.missed_since_ms = None;
         }
-        self.ended = None;
     }
 }
 

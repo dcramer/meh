@@ -1,7 +1,7 @@
 mod book;
 mod store;
 
-pub use book::{Arrived, Book, EventWait, Poll, Subscribed};
+pub use book::{Arrived, Book, EventWait, MOST_EVENTS, Poll, Subscribed};
 pub use store::TABLES;
 
 use crate::{Result, Step, View, base::Tx};
