@@ -55,6 +55,13 @@ pub fn stop_all(threads: &[ThreadId]) {
     stop_within(GRACE, || find(of(threads)));
 }
 
+pub fn any_program(thread: ThreadId, is_it: impl Fn(&str) -> bool) -> bool {
+    let of_the_thread = all(|variable| of(&[thread])(variable).then_some(()));
+    of_the_thread
+        .iter()
+        .any(|(pid, ())| first_words(pid).iter().any(|word| is_it(word)))
+}
+
 pub fn stop_program(thread: ThreadId, is_it: impl Fn(&str) -> bool) {
     let what_it_runs = RefCell::new(BTreeSet::new());
     stop_within(GRACE, || {

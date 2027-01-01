@@ -771,6 +771,10 @@ impl LiveAgent for Claude {
         })
     }
 
+    fn close_means_process_exited(&self) -> bool {
+        false
+    }
+
     fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()> {
         Box::pin(async move {
             let params = json!({"run": self.run, "task": task});

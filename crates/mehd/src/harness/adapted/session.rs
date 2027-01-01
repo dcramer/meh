@@ -672,6 +672,10 @@ impl LiveAgent for Adapted {
         Box::pin(async { (self.ends)().await })
     }
 
+    fn close_means_process_exited(&self) -> bool {
+        true
+    }
+
     fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()> {
         let task = task.to_owned();
         self.asks(wire::STOP_TASK, params(&wire::StopTask { task }))

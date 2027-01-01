@@ -1,6 +1,7 @@
 use super::{
     Actor,
     event_commit::{ends_the_turn, stopped},
+    process::ClosingAction,
 };
 use crate::{
     runner::{CloseWhen, InterruptOutcome},
@@ -25,13 +26,20 @@ impl Actor {
             self.catch_up().await;
         }
         let (is_running, is_in_use) = (self.is_running(), self.process.is_in_use());
-        let is_closing = self.process.is_closing() || self.closing.is_some();
+        let is_closing = self.process.is_closing();
         let is_starting = self.process.is_starting();
         let is_stopped_already = self.summary.as_stored().due && self.local.hold.is_stopping();
         if !is_running && is_stopped_already {
             return Ok(());
         }
-        let is_about_to = is_running || is_starting || self.summary.as_stored().due || is_closing;
+        let closing_has_work = is_closing
+            && (self.summary.as_stored().due
+                || !self.summary.background.is_empty()
+                || self
+                    .pending_inbox_items()
+                    .is_ok_and(|items| items.iter().any(|item| item.starts)));
+        let is_about_to =
+            is_running || is_starting || self.summary.as_stored().due || closing_has_work;
         let runs_beside = !is_running && !self.summary.background.is_empty();
         if why == WaitsForYou::AgentOff {
             self.wont_go_on_by_itself()?;
@@ -84,8 +92,7 @@ impl Actor {
         let is_about_to = is_starting
             || self.summary.as_stored().due
             || self.is_running()
-            || self.process.is_closing()
-            || self.closing.is_some();
+            || (self.process.is_closing() && !self.summary.background.is_empty());
         self.end(!is_in_use || runs_beside).await;
         let mut local = self.next_local();
         let mut change = self.clear_background_work(Some("Stopped this in the background"));
@@ -210,7 +217,12 @@ impl Actor {
         if let Some(why) = self.archive_blocker()? {
             return Err(ThreadValidationError::StaysOpen(why).into());
         }
-        if !self.close_idle_agent().await {
+        if !self.close_idle_agent().await
+            && (!self.process.is_closing() || !self.wait_until_closed().await)
+        {
+            return Err(ThreadValidationError::StaysOpen(ArchiveBlocker::Works).into());
+        }
+        if self.process.is_running() {
             return Err(ThreadValidationError::StaysOpen(ArchiveBlocker::Works).into());
         }
         if let Some(why) = self.archive_blocker()? {
@@ -260,31 +272,52 @@ impl Actor {
         if self.summary.archived.is_some() {
             return Ok(());
         }
-        let was_running = self.summary.as_stored().running;
-        self.halt().await;
         let mut local = self.next_local();
         local.hold.archive(why);
         let items = self.drops_its_interrupt(&mut local);
-        let mut change = self.clear_background_work(None);
+        let was_running = self.summary.as_stored().running;
         if was_running {
-            change.items.extend(items);
+            self.commit(Change {
+                items,
+                local: Some(local.clone()),
+                ..Change::default()
+            })?;
         }
+        self.halt_without_interrupt().await;
+        let mut change = self.clear_background_work(None);
         change.and(self.ends_with(&mut local, by));
         change.local = Some(local);
-        self.commit(change)
+        if !was_running {
+            return self.commit(change);
+        }
+        self.happened(change);
+        Ok(())
     }
 
     pub(super) async fn halt(&mut self) {
-        self.end(true).await;
+        self.end_with(true, true).await;
+    }
+
+    pub(super) async fn halt_without_interrupt(&mut self) {
+        self.end_with(true, false).await;
     }
 
     pub(super) async fn end(&mut self, all: bool) {
+        self.end_with(all, true).await;
+    }
+
+    async fn end_with(&mut self, all: bool, may_interrupt: bool) {
         self.cancel_calls();
         let has_unread = self.first_unread_handover().is_some();
-        let interrupt_if_read = self.summary.as_stored().running;
+        let interrupt_if_read = may_interrupt && self.summary.as_stored().running;
         self.setup = None;
         self.native = None;
         self.waiting = None;
+        let action = ClosingAction::End {
+            interrupt_if_read: interrupt_if_read && self.process.is_in_use(),
+            has_unread,
+            stop_all: all,
+        };
         let result = self
             .process
             .end(
@@ -295,7 +328,9 @@ impl Actor {
                 all,
             )
             .await;
-        let _ = self.handle_process_close(result).await;
+        if let Some(result) = result {
+            let _ = self.handle_process_close(result, action).await;
+        }
         self.slot = None;
     }
 

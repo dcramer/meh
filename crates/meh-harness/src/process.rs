@@ -3,12 +3,14 @@ use rustix::process::{
     Pid, Signal, WaitId, WaitIdOptions, kill_process_group, test_kill_process_group, waitid,
 };
 use std::{
+    future::Future,
+    pin::Pin,
     sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::{
     process::{Child, ChildStdin, ChildStdout},
-    sync::watch,
+    sync::{oneshot, watch},
     time::{sleep, timeout},
 };
 
@@ -17,8 +19,8 @@ const DYING: Duration = Duration::from_secs(2);
 const BETWEEN_LOOKS: Duration = Duration::from_millis(20);
 
 pub struct Process {
-    group: Mutex<Option<Group>>,
-    ending: tokio::sync::Mutex<()>,
+    group: Arc<Mutex<Option<Group>>>,
+    ending: Arc<tokio::sync::Mutex<()>>,
 }
 
 struct Group {
@@ -70,13 +72,13 @@ impl Process {
     fn counted(first: Child, is_there: Option<IsThere>, in_use: Option<Arc<()>>) -> Self {
         let id = first.id().and_then(|id| Pid::from_raw(id.cast_signed()));
         Self {
-            group: Mutex::new(id.map(|id| Group {
+            group: Arc::new(Mutex::new(id.map(|id| Group {
                 first,
                 id,
                 _is_there: is_there,
                 _in_use: in_use,
-            })),
-            ending: tokio::sync::Mutex::new(()),
+            }))),
+            ending: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 
@@ -98,27 +100,19 @@ impl Process {
         &self,
         grace: Duration,
         dying: Duration,
-        signal: impl Fn(&Group, Signal),
+        signal: impl Fn(&Group, Signal) + Send + 'static,
     ) -> bool {
-        let _ending = self.ending.lock().await;
-        let mut held = Held {
-            slot: &self.group,
-            group: self.group.lock().unwrap().take(),
-        };
-        let Some(group) = held.group.as_mut() else {
-            return true;
-        };
-        signal(group, Signal::TERM);
-        if timeout(grace, group.is_over()).await.is_ok() {
-            held.group = None;
-            return true;
-        }
-        signal(group, Signal::KILL);
-        if timeout(dying, group.is_over()).await.is_ok() {
-            held.group = None;
-            return true;
-        }
-        false
+        self.end_in_background(move |group| {
+            Box::pin(async move {
+                signal(group, Signal::TERM);
+                if timeout(grace, group.is_over()).await.is_ok() {
+                    return true;
+                }
+                signal(group, Signal::KILL);
+                timeout(dying, group.is_over()).await.is_ok()
+            })
+        })
+        .await
     }
 
     pub async fn kill(&self) -> bool {
@@ -126,21 +120,41 @@ impl Process {
             .await
     }
 
-    async fn kill_using(&self, dying: Duration, signal: impl Fn(&Group, Signal)) -> bool {
-        let _ending = self.ending.lock().await;
-        let mut held = Held {
-            slot: &self.group,
-            group: self.group.lock().unwrap().take(),
-        };
-        let Some(group) = held.group.as_mut() else {
+    async fn kill_using(
+        &self,
+        dying: Duration,
+        signal: impl Fn(&Group, Signal) + Send + 'static,
+    ) -> bool {
+        self.end_in_background(move |group| {
+            Box::pin(async move {
+                signal(group, Signal::KILL);
+                timeout(dying, group.is_over()).await.is_ok()
+            })
+        })
+        .await
+    }
+
+    async fn end_in_background<F>(&self, end: F) -> bool
+    where
+        F: for<'a> FnOnce(&'a mut Group) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>>
+            + Send
+            + 'static,
+    {
+        let ending = self.ending.clone().lock_owned().await;
+        let slot = self.group.clone();
+        let Some(mut group) = slot.lock().unwrap().take() else {
             return true;
         };
-        signal(group, Signal::KILL);
-        if timeout(dying, group.is_over()).await.is_ok() {
-            held.group = None;
-            return true;
-        }
-        false
+        let (tx, rx) = oneshot::channel();
+        tokio::spawn(async move {
+            let _ending = ending;
+            let gone = end(&mut group).await;
+            if !gone {
+                *slot.lock().unwrap() = Some(group);
+            }
+            let _ = tx.send(gone);
+        });
+        rx.await.unwrap_or(false)
     }
 
     pub async fn exits(&self) {
@@ -156,23 +170,6 @@ impl Process {
             let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | leaves_its_id_in_use;
             matches!(waitid(WaitId::Pid(group.id), options), Ok(Some(_)))
         })
-    }
-}
-
-struct Held<'a> {
-    slot: &'a Mutex<Option<Group>>,
-    group: Option<Group>,
-}
-
-impl Drop for Held<'_> {
-    fn drop(&mut self) {
-        let Some(group) = self.group.take() else {
-            return;
-        };
-        let mut slot = self.slot.lock().unwrap();
-        if slot.is_none() {
-            *slot = Some(group);
-        }
     }
 }
 
@@ -313,6 +310,46 @@ mod tests {
         assert!(process.id().is_some());
         assert!(process.kill().await);
         assert!(process.id().is_none());
+    }
+
+    #[tokio::test]
+    async fn giving_up_waiting_still_sends_the_final_kill() {
+        let mut child = tokio::process::Command::new("sh")
+            .args([
+                "-c",
+                "trap '' TERM; echo ready; while :; do sleep 0.1; done",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let id = child.id().unwrap();
+        let (mut out, _stdin) = pipes(&mut child).unwrap();
+        out.read_exact(&mut [0; "ready\n".len()]).await.unwrap();
+        let process = Process::new(child);
+        let (ready, waiting) = oneshot::channel();
+        ready.send(()).unwrap();
+        {
+            let ending = process.end_within(Duration::from_millis(100));
+            tokio::pin!(ending);
+            tokio::select! {
+                biased;
+                result = &mut ending => panic!("ended without waiting: {result:?}"),
+                _ = waiting => {}
+            }
+        }
+        let group = format!("-{id}");
+        let is_left = || {
+            let group = group.clone();
+            async move {
+                Command::new("kill")
+                    .args(["-0", "--", &group])
+                    .output()
+                    .is_ok_and(|output| output.status.success())
+            }
+        };
+        meh_testing::until(is_left, |alive| !*alive).await;
     }
 
     #[tokio::test]

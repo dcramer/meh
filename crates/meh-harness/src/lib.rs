@@ -435,6 +435,9 @@ pub trait LiveAgent: Send + Sync {
     fn give_back<'a>(&'a self, handover: &'a str) -> Reply<'a, GivenBack>;
     fn interrupt(&self) -> Reply<'_, ()>;
     fn close(&self) -> Reply<'_, ()>;
+    fn close_means_process_exited(&self) -> bool {
+        false
+    }
     fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()>;
     fn answer<'a>(&'a self, question: QuestionId, answer: &'a str) -> Reply<'a, (), NotSent>;
     fn dismiss<'a>(&'a self, question: QuestionId, note: &'a str) -> Reply<'a, (), NotSent> {

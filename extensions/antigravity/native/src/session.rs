@@ -1391,6 +1391,10 @@ impl LiveAgent for Antigravity {
         })
     }
 
+    fn close_means_process_exited(&self) -> bool {
+        true
+    }
+
     fn can_rest(&self) -> bool {
         let is_done = self.session.state.lock().unwrap().is_done();
         is_done && !self.left_something_running()

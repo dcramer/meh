@@ -241,7 +241,7 @@ impl Actor {
         }
         self.goes_on_without_an_interrupt();
         if is_running || is_on_its_way {
-            self.halt().await;
+            self.halt_without_interrupt().await;
         }
         let name = self.shared.name.lock().unwrap().clone();
         let error = format!(

@@ -4,7 +4,7 @@ use crate::{
     install::Program,
     runner::{
         AttachedSession, Capabilities, CloseOutcome, CloseWhen, InterruptOutcome, ProgramMatch,
-        RunId, Runtime, Session, SessionOutput, StartResult,
+        RunId, Runtime, Session, SessionOutput, StartResult, transport::CONNECTION_CLOSED,
     },
 };
 use meh_link::release::Version;
@@ -13,7 +13,13 @@ use meh_proto::{
     profile::Harness,
     usage_totals::UsageTotals,
 };
-use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
+use std::{
+    future::Future,
+    pin::Pin,
+    sync::Arc,
+    task::{Context, Poll, Waker},
+    time::Duration,
+};
 use tokio::sync::{mpsc::UnboundedReceiver, watch};
 use tokio::time::timeout;
 use tracing::Instrument;
@@ -47,25 +53,142 @@ pub(super) enum CloseResult {
     Unproven(String),
 }
 
+type ClosingTask = Pin<Box<dyn Future<Output = CloseResult> + Send>>;
+
 struct Closing {
+    runs: Box<Runs>,
     action: ClosingAction,
-    attempts: usize,
+    active_action: Option<ClosingAction>,
+    task: Option<ClosingTask>,
+    ready_result: Option<CloseResult>,
     proof: Option<(RunId, u64)>,
+    attempts: usize,
     gave_up: bool,
     reported_gave_up: bool,
+    rejected: bool,
+    detached: bool,
+    outputs_open: bool,
+    leaving: Option<watch::Sender<()>>,
 }
 
 impl Closing {
-    fn new(action: ClosingAction) -> Self {
+    fn new(runs: Box<Runs>, action: ClosingAction, rejected: bool) -> Self {
         Self {
+            runs,
             action,
-            attempts: 0,
+            active_action: None,
+            task: None,
+            ready_result: None,
             proof: None,
+            attempts: 0,
             gave_up: false,
             reported_gave_up: false,
+            rejected,
+            detached: false,
+            outputs_open: true,
+            leaving: None,
         }
     }
+
+    fn spawn(&mut self, action: ClosingAction) {
+        let session = self.runs.session.clone();
+        let run_id = self.runs.run_id.clone();
+        let program_match = self.runs.program_match.clone();
+        let future = async move {
+            let result = match action {
+                ClosingAction::Close(when) => timeout(CLOSES_WITHIN, session.close(when)).await,
+                ClosingAction::End {
+                    interrupt_if_read,
+                    has_unread,
+                    stop_all,
+                } => {
+                    timeout(
+                        CLOSES_WITHIN,
+                        session.end(interrupt_if_read, has_unread, stop_all, program_match),
+                    )
+                    .await
+                }
+            };
+            map_close_result(run_id, result)
+        };
+        self.action = action;
+        self.active_action = Some(action);
+        self.proof = None;
+        self.ready_result = None;
+        self.task = Some(Box::pin(future));
+    }
+
+    fn poll_once(&mut self) {
+        if self.ready_result.is_some() {
+            return;
+        }
+        let Some(task) = self.task.as_mut() else {
+            return;
+        };
+        let mut context = Context::from_waker(Waker::noop());
+        if let Poll::Ready(result) = task.as_mut().poll(&mut context) {
+            self.task = None;
+            self.ready_result = Some(result);
+        }
+    }
+
+    fn finish_result(&mut self, result: CloseResult) -> Option<(CloseResult, ClosingAction)> {
+        self.task = None;
+        let active = self.active_action.take().unwrap_or(self.action);
+        if matches!(result, CloseResult::Busy) {
+            if matches!(self.action, ClosingAction::End { .. }) {
+                self.attempts = 0;
+                self.gave_up = false;
+                let action = self.action;
+                self.spawn(action);
+                return None;
+            }
+            return Some((result, self.action));
+        }
+        if needs_new_action(active, self.action) {
+            self.attempts = 0;
+            self.gave_up = false;
+            let action = self.action;
+            self.spawn(action);
+            return None;
+        }
+        if let CloseResult::Proven { run_id, last_seq } = &result {
+            self.proof = Some((run_id.clone(), *last_seq));
+            self.gave_up = false;
+        }
+        Some((result, self.action))
+    }
 }
+fn map_close_result(
+    run_id: String,
+    result: Result<Result<CloseOutcome, String>, tokio::time::error::Elapsed>,
+) -> CloseResult {
+    match result {
+        Err(_) => CloseResult::Unproven("the runner didn't answer in time".to_owned()),
+        Ok(Err(error)) if error == CONNECTION_CLOSED => CloseResult::LegacyClosed,
+        Ok(Err(error)) => CloseResult::Unproven(error),
+        Ok(Ok(CloseOutcome::Busy)) => CloseResult::Busy,
+        Ok(Ok(CloseOutcome::Closed | CloseOutcome::NotFound)) => CloseResult::LegacyClosed,
+        Ok(Ok(CloseOutcome::Proven {
+            run_id: proof_run,
+            last_seq,
+        })) if proof_run == run_id => CloseResult::Proven {
+            run_id: proof_run,
+            last_seq,
+        },
+        Ok(Ok(CloseOutcome::Proven { .. })) => {
+            CloseResult::Unproven("its runner named a different run".to_owned())
+        }
+        Ok(Ok(CloseOutcome::Unproven { reason })) => CloseResult::Unproven(reason),
+    }
+}
+
+fn needs_new_action(active: ClosingAction, wanted: ClosingAction) -> bool {
+    active != wanted
+        && (matches!(active, ClosingAction::End { .. })
+            || matches!(wanted, ClosingAction::End { .. }))
+}
+
 pub(in crate::worker) const STARTS_WITHIN: Duration = Duration::from_secs(15 * 60);
 
 type Starting = Pin<Box<dyn Future<Output = Start> + Send>>;
@@ -95,12 +218,13 @@ enum State {
     Gone,
     Starting(Starting),
     Runs(Box<Runs>),
+    Closing(Box<Closing>),
 }
 
 struct Runs {
     run_id: RunId,
     runner_id: String,
-    session: Box<dyn Session>,
+    session: Arc<dyn Session>,
     session_id: String,
     capabilities: Capabilities,
     harness: Harness,
@@ -114,7 +238,6 @@ struct Runs {
     fresh: Option<Fresh>,
     accounting: SessionAccounting,
     has_ended: bool,
-    closing: Option<Closing>,
 }
 
 #[derive(Default)]
@@ -144,6 +267,10 @@ pub(super) struct Fresh {
 pub(super) enum Next {
     Started(Start),
     Said(Option<Box<SessionOutput>>),
+    Closed {
+        result: CloseResult,
+        action: ClosingAction,
+    },
 }
 
 async fn start_one(
@@ -167,7 +294,7 @@ async fn start_one(
         Ok(StartResult::Started(started)) => Ok(PreparedStart::Started(Box::new(Runs {
             run_id: started.run_id,
             runner_id: started.runner_id,
-            session: started.session,
+            session: Arc::from(started.session),
             session_id: started.id,
             capabilities: started.capabilities,
             harness,
@@ -181,7 +308,6 @@ async fn start_one(
             fresh: None,
             accounting: SessionAccounting::default(),
             has_ended: false,
-            closing: None,
         }))),
         Ok(StartResult::NotSignedIn) => Ok(PreparedStart::NotSignedIn),
         Ok(StartResult::SessionGone) => match resume {
@@ -193,10 +319,34 @@ async fn start_one(
     }
 }
 
+fn runs_from_attached(attached: AttachedSession, counted: UsageTotals) -> Box<Runs> {
+    let mut accounting = SessionAccounting::default();
+    accounting.set_crash_checkpoint(counted);
+    Box::new(Runs {
+        run_id: attached.run_id,
+        runner_id: attached.runner_id,
+        session: Arc::from(attached.session),
+        session_id: attached.session_id,
+        capabilities: attached.capabilities,
+        harness: attached.harness,
+        profile: attached.profile,
+        program_version: attached.program_version,
+        program_match: attached.program_match,
+        paid_with: attached.paid_with,
+        env_hash: attached.env_hash,
+        _hold: None,
+        outputs: attached.outputs,
+        fresh: None,
+        accounting,
+        has_ended: false,
+    })
+}
+
 impl Process {
     fn runs(&self) -> Option<&Runs> {
         match &self.state {
             State::Runs(runs) => Some(runs),
+            State::Closing(closing) => Some(&closing.runs),
             State::Gone | State::Starting(_) => None,
         }
     }
@@ -204,6 +354,7 @@ impl Process {
     fn runs_mut(&mut self) -> Option<&mut Runs> {
         match &mut self.state {
             State::Runs(runs) => Some(runs),
+            State::Closing(closing) => Some(&mut closing.runs),
             State::Gone | State::Starting(_) => None,
         }
     }
@@ -218,27 +369,37 @@ impl Process {
 
     pub(super) fn attach(&mut self, attached: AttachedSession, counted: UsageTotals) {
         self.says_when_blocked = attached.capabilities.says_when_blocked;
-        let mut accounting = SessionAccounting::default();
-        accounting.set_crash_checkpoint(counted);
-        self.state = State::Runs(Box::new(Runs {
-            run_id: attached.run_id,
-            runner_id: attached.runner_id,
-            session: attached.session,
-            session_id: attached.session_id,
-            capabilities: attached.capabilities,
-            harness: attached.harness,
-            profile: attached.profile,
-            program_version: attached.program_version,
-            program_match: attached.program_match,
-            paid_with: attached.paid_with,
-            env_hash: attached.env_hash,
-            _hold: None,
-            outputs: attached.outputs,
-            fresh: None,
-            accounting,
-            has_ended: false,
-            closing: None,
-        }));
+        self.state = State::Runs(runs_from_attached(attached, counted));
+    }
+
+    fn watch_closing(&mut self, closing: &mut Closing) {
+        if !self.is_leaving() {
+            let (tx, rx) = watch::channel(());
+            self.leaving = Some(rx);
+            closing.leaving = Some(tx);
+        }
+    }
+
+    pub(super) fn reject(&mut self, attached: AttachedSession, counted: UsageTotals) {
+        self.says_when_blocked = attached.capabilities.says_when_blocked;
+        let ended = attached.ended;
+        let last_seq = attached.last_seq;
+        let runs = runs_from_attached(attached, counted);
+        let action = ClosingAction::End {
+            interrupt_if_read: false,
+            has_unread: false,
+            stop_all: false,
+        };
+        let mut closing = Closing::new(runs, action, true);
+        self.watch_closing(&mut closing);
+        if ended {
+            let run_id = closing.runs.run_id.clone();
+            closing.active_action = Some(action);
+            closing.ready_result = Some(CloseResult::Proven { run_id, last_seq });
+        } else {
+            closing.spawn(action);
+        }
+        self.state = State::Closing(Box::new(closing));
     }
 
     pub(super) fn profile(&self) -> Option<ProfileId> {
@@ -279,7 +440,7 @@ impl Process {
     }
 
     pub(super) fn is_running(&self) -> bool {
-        self.runs().is_some()
+        matches!(self.state, State::Runs(_))
     }
 
     pub(super) fn fresh(&self) -> Option<Fresh> {
@@ -291,28 +452,51 @@ impl Process {
     }
 
     pub(super) fn has_exited(&self) -> bool {
-        self.runs()
-            .is_some_and(|runs| runs.closing.is_none() && runs.outputs.is_closed())
+        matches!(&self.state, State::Runs(runs) if runs.outputs.is_closed())
     }
 
     pub(super) fn is_closing(&self) -> bool {
-        self.runs().is_some_and(|runs| runs.closing.is_some())
+        matches!(self.state, State::Closing(_))
+    }
+
+    pub(super) fn has_closing_task(&self) -> bool {
+        matches!(&self.state, State::Closing(closing) if closing.task.is_some())
+    }
+
+    pub(super) fn closing_proof(&self) -> Option<(RunId, u64)> {
+        match &self.state {
+            State::Closing(closing) => closing.proof.clone(),
+            _ => None,
+        }
+    }
+
+    pub(super) fn closing_rejected(&self) -> bool {
+        matches!(&self.state, State::Closing(closing) if closing.rejected)
+    }
+
+    pub(super) fn closing_is_detached(&self) -> bool {
+        matches!(&self.state, State::Closing(closing) if closing.detached)
     }
 
     pub(super) fn closing_gave_up(&self) -> bool {
-        self.runs()
-            .and_then(|runs| runs.closing.as_ref())
-            .is_some_and(|closing| closing.gave_up)
+        matches!(&self.state, State::Closing(closing) if closing.gave_up)
     }
 
     pub(super) fn closing_action(&self) -> Option<ClosingAction> {
-        self.runs()
-            .and_then(|runs| runs.closing.as_ref())
-            .map(|closing| closing.action)
+        match &self.state {
+            State::Closing(closing) => Some(closing.action),
+            _ => None,
+        }
+    }
+
+    pub(super) fn restore_busy(&mut self) {
+        if let State::Closing(closing) = std::mem::replace(&mut self.state, State::Gone) {
+            self.state = State::Runs(closing.runs);
+        }
     }
 
     pub(super) fn record_close_failure(&mut self) -> bool {
-        let Some(closing) = self.runs_mut().and_then(|runs| runs.closing.as_mut()) else {
+        let Some(closing) = self.closing_mut() else {
             return false;
         };
         closing.attempts += 1;
@@ -324,8 +508,15 @@ impl Process {
         }
     }
 
+    fn closing_mut(&mut self) -> Option<&mut Closing> {
+        match &mut self.state {
+            State::Closing(closing) => Some(closing),
+            _ => None,
+        }
+    }
+
     pub(super) fn take_gave_up_report(&mut self) -> bool {
-        let Some(closing) = self.runs_mut().and_then(|runs| runs.closing.as_mut()) else {
+        let Some(closing) = self.closing_mut() else {
             return false;
         };
         if closing.gave_up && !closing.reported_gave_up {
@@ -337,14 +528,18 @@ impl Process {
     }
 
     pub(super) fn closed_cleanly(&mut self, run_id: &str) {
-        let matches = self.runs().is_some_and(|runs| runs.run_id == run_id);
-        if !matches {
+        if self.run_id() != Some(run_id) {
             return;
         }
-        let State::Runs(mut runs) = std::mem::replace(&mut self.state, State::Gone) else {
-            return;
-        };
-        runs.accounting.closed_cleanly();
+        match std::mem::replace(&mut self.state, State::Gone) {
+            State::Runs(mut runs) => {
+                runs.accounting.closed_cleanly();
+            }
+            State::Closing(mut closing) => {
+                closing.runs.accounting.closed_cleanly();
+            }
+            _ => {}
+        }
     }
 
     pub(super) fn has_said_more(&self) -> bool {
@@ -455,27 +650,176 @@ impl Process {
             }
             State::Runs(runs) => match runs.outputs.recv().await {
                 Some(output) => Next::Said(Some(Box::new(output))),
-                None if runs.closing.is_some() => std::future::pending().await,
                 None => Next::Said(None),
+            },
+            State::Closing(closing) => loop {
+                if let Some(result) = closing.ready_result.take() {
+                    match closing.finish_result(result) {
+                        Some((result, action)) => {
+                            return Next::Closed { result, action };
+                        }
+                        None => continue,
+                    }
+                }
+                if closing.task.is_some() {
+                    enum Event {
+                        Done(CloseResult),
+                        Output(Option<Box<SessionOutput>>),
+                    }
+                    let event = {
+                        let Closing {
+                            runs,
+                            task,
+                            outputs_open,
+                            ..
+                        } = &mut **closing;
+                        if *outputs_open {
+                            tokio::select! {
+                                biased;
+                                result = task.as_mut().unwrap() => Event::Done(result),
+                                output = runs.outputs.recv() => {
+                                    Event::Output(output.map(Box::new))
+                                },
+                            }
+                        } else {
+                            Event::Done(task.as_mut().unwrap().await)
+                        }
+                    };
+                    match event {
+                        Event::Output(Some(output)) => {
+                            return Next::Said(Some(output));
+                        }
+                        Event::Output(None) => {
+                            closing.outputs_open = false;
+                        }
+                        Event::Done(result) => match closing.finish_result(result) {
+                            Some((result, action)) => {
+                                return Next::Closed { result, action };
+                            }
+                            None => continue,
+                        },
+                    }
+                } else if closing.outputs_open {
+                    match closing.runs.outputs.recv().await {
+                        Some(output) => return Next::Said(Some(Box::new(output))),
+                        None => closing.outputs_open = false,
+                    }
+                } else if closing.proof.is_some() {
+                    std::future::pending().await
+                } else {
+                    return Next::Closed {
+                        result: CloseResult::LegacyClosed,
+                        action: closing.action,
+                    };
+                }
             },
         }
     }
 
-    pub(super) fn leave(&mut self) -> Option<UsageTotals> {
-        let State::Runs(runs) = &mut self.state else {
-            return None;
+    pub(super) fn start_close(&mut self, action: ClosingAction) -> Option<CloseResult> {
+        let result = match &mut self.state {
+            State::Gone | State::Starting(_) => Some(CloseResult::Gone),
+            State::Runs(_) => {
+                let State::Runs(runs) = std::mem::replace(&mut self.state, State::Gone) else {
+                    unreachable!()
+                };
+                let mut closing = Closing::new(runs, action, false);
+                self.watch_closing(&mut closing);
+                closing.spawn(action);
+                self.state = State::Closing(Box::new(closing));
+                None
+            }
+            State::Closing(closing) => {
+                if closing.action != action {
+                    let needs_task = closing.task.is_none()
+                        || matches!(closing.action, ClosingAction::End { .. })
+                        || matches!(action, ClosingAction::End { .. });
+                    if needs_task && closing.task.is_none() {
+                        closing.action = action;
+                        closing.proof = None;
+                        closing.attempts = 0;
+                        closing.gave_up = false;
+                        closing.spawn(action);
+                        self.poll_closing_once();
+                        return None;
+                    }
+                    closing.action = action;
+                }
+                if closing.task.is_some() || closing.ready_result.is_some() {
+                    None
+                } else if let Some((run_id, last_seq)) = closing.proof.clone() {
+                    if closing.action == action {
+                        Some(CloseResult::Proven { run_id, last_seq })
+                    } else {
+                        closing.proof = None;
+                        if closing.gave_up {
+                            closing.attempts = 0;
+                            closing.gave_up = false;
+                        }
+                        closing.spawn(action);
+                        self.poll_closing_once();
+                        None
+                    }
+                } else {
+                    if closing.gave_up {
+                        closing.attempts = 0;
+                        closing.gave_up = false;
+                    }
+                    closing.spawn(action);
+                    self.poll_closing_once();
+                    None
+                }
+            }
         };
-        let counted = runs.accounting.disconnected();
-        if runs.has_ended {
-            self.state = State::Gone;
-        } else if runs.closing.is_none() {
-            runs.closing = Some(Closing::new(ClosingAction::End {
-                interrupt_if_read: false,
-                has_unread: false,
-                stop_all: false,
-            }));
+        if result.is_none() {
+            self.poll_closing_once();
         }
-        counted
+        result
+    }
+
+    fn poll_closing_once(&mut self) {
+        if let State::Closing(closing) = &mut self.state {
+            closing.poll_once();
+        }
+    }
+
+    pub(super) fn leave(&mut self) -> Option<UsageTotals> {
+        let action = ClosingAction::End {
+            interrupt_if_read: false,
+            has_unread: false,
+            stop_all: false,
+        };
+        match &mut self.state {
+            State::Runs(_) => {
+                let State::Runs(mut runs) = std::mem::replace(&mut self.state, State::Gone) else {
+                    unreachable!()
+                };
+                let counted = runs.accounting.disconnected();
+                if runs.has_ended {
+                    return counted;
+                }
+                let mut closing = Closing::new(runs, action, false);
+                closing.detached = true;
+                self.watch_closing(&mut closing);
+                closing.spawn(action);
+                self.state = State::Closing(Box::new(closing));
+                counted
+            }
+            State::Closing(closing) => {
+                let counted = closing.runs.accounting.disconnected();
+                if !matches!(closing.action, ClosingAction::End { .. }) {
+                    closing.action = action;
+                    if closing.task.is_none() {
+                        closing.proof = None;
+                        closing.attempts = 0;
+                        closing.gave_up = false;
+                        closing.spawn(action);
+                    }
+                }
+                counted
+            }
+            State::Gone | State::Starting(_) => None,
+        }
     }
 
     pub(super) fn has_ended(&mut self) {
@@ -498,85 +842,6 @@ impl Process {
         }
     }
 
-    pub(super) async fn close(&mut self, when: CloseWhen) -> CloseResult {
-        self.request_close(ClosingAction::Close(when)).await
-    }
-
-    pub(super) async fn request_close(&mut self, action: ClosingAction) -> CloseResult {
-        let Some(runs) = self.runs_mut() else {
-            return CloseResult::Gone;
-        };
-        if let Some(closing) = &mut runs.closing {
-            if closing.action == action {
-                if let Some((run_id, last_seq)) = &closing.proof {
-                    return CloseResult::Proven {
-                        run_id: run_id.clone(),
-                        last_seq: *last_seq,
-                    };
-                }
-            } else {
-                closing.action = action;
-                closing.proof = None;
-            }
-        }
-        let run_id = runs.run_id.clone();
-        let result = match action {
-            ClosingAction::Close(when) => timeout(CLOSES_WITHIN, runs.session.close(when)).await,
-            ClosingAction::End {
-                interrupt_if_read,
-                has_unread,
-                stop_all,
-            } => {
-                timeout(
-                    CLOSES_WITHIN,
-                    runs.session.end(
-                        interrupt_if_read,
-                        has_unread,
-                        stop_all,
-                        runs.program_match.clone(),
-                    ),
-                )
-                .await
-            }
-        };
-        let result = match result {
-            Err(_) => CloseResult::Unproven("the runner didn't answer in time".to_owned()),
-            Ok(Err(error)) => CloseResult::Unproven(error),
-            Ok(Ok(CloseOutcome::Busy)) => CloseResult::Busy,
-            Ok(Ok(CloseOutcome::Closed)) => CloseResult::LegacyClosed,
-            Ok(Ok(CloseOutcome::NotFound)) => {
-                CloseResult::Unproven("its runner doesn't have that agent anymore".to_owned())
-            }
-            Ok(Ok(CloseOutcome::Proven {
-                run_id: proof_run,
-                last_seq,
-            })) if proof_run == run_id => CloseResult::Proven {
-                run_id: proof_run,
-                last_seq,
-            },
-            Ok(Ok(CloseOutcome::Proven { .. })) => {
-                CloseResult::Unproven("its runner named a different run".to_owned())
-            }
-            Ok(Ok(CloseOutcome::Unproven { reason })) => CloseResult::Unproven(reason),
-        };
-        if !matches!(result, CloseResult::Busy) {
-            let closing = runs.closing.get_or_insert_with(|| Closing::new(action));
-            closing.action = action;
-            match &result {
-                CloseResult::Proven {
-                    run_id: proof_run,
-                    last_seq,
-                } => {
-                    closing.proof = Some((proof_run.clone(), *last_seq));
-                    closing.gave_up = false;
-                }
-                CloseResult::LegacyClosed | CloseResult::Unproven(_) => {}
-                CloseResult::Gone | CloseResult::Busy => {}
-            }
-        }
-        result
-    }
-
     pub(super) async fn interrupt(&mut self, has_unread: bool) -> InterruptOutcome {
         let Some(session) = self.session() else {
             return InterruptOutcome::NotRunning;
@@ -594,23 +859,21 @@ impl Process {
         interrupt_if_read: bool,
         has_unread: bool,
         all: bool,
-    ) -> CloseResult {
+    ) -> Option<CloseResult> {
         let interrupt_if_read = interrupt_if_read && self.is_in_use();
         if self.runs().is_some() {
-            return self
-                .request_close(ClosingAction::End {
-                    interrupt_if_read,
-                    has_unread,
-                    stop_all: all,
-                })
-                .await;
+            return self.start_close(ClosingAction::End {
+                interrupt_if_read,
+                has_unread,
+                stop_all: all,
+            });
         }
         let _ = std::mem::take(&mut self.state);
         self.is_left().await;
         if all {
             let _ = runtime.stop_processes(&[thread], None).await;
         }
-        CloseResult::Gone
+        Some(CloseResult::Gone)
     }
 }
 

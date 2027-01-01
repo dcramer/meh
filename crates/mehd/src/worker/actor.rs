@@ -27,8 +27,8 @@ use crate::{
     log_error, now_ms,
     panics::{Panics, panicked},
     runner::{
-        AttachedSession, CloseOutcome, DurableOutput, EphemeralOutput, NotSent, NumberedOutput,
-        RunId, ScriptId, SessionOutput,
+        AttachedSession, CloseWhen, DurableOutput, EphemeralOutput, NotSent, NumberedOutput, RunId,
+        ScriptId, SessionOutput,
     },
     store::{
         Change, Local, PlannedStart, SavedRun, Store, StoreError,
@@ -59,7 +59,7 @@ use meh_thread::{
     ClientCursor, EnqueueOutcome, ExternalUpdate, Interrupt, ItemKind, Question, RunnerState,
     arrives, is_quiet_turn, look_again_at,
 };
-use process::{CloseAgentOutcome, CloseResult, MOST_CLOSE_ATTEMPTS, Next, Process};
+use process::{CloseAgentOutcome, CloseResult, ClosingAction, Next, Process};
 use session_probe::{SessionProbe, await_probe};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -110,9 +110,9 @@ impl Shared {
             summary,
             local,
             process: Process::default(),
-            closing: None,
             closing_at: None,
             renewal_was_busy: false,
+            replacement_was_busy: false,
             native: None,
             forms: VecDeque::new(),
             setup: None,
@@ -222,31 +222,15 @@ struct Reconcile {
     deliver_answer: Option<(QuestionId, String, bool)>,
 }
 
-struct RejectedClosing {
-    session: AttachedSession,
-    attempts: usize,
-    gave_up: bool,
-}
-
-impl RejectedClosing {
-    fn new(session: AttachedSession) -> Self {
-        Self {
-            session,
-            attempts: 0,
-            gave_up: false,
-        }
-    }
-}
-
 pub(super) struct Actor {
     shared: Arc<Shared>,
     thread: ThreadId,
     pub(super) summary: Summary,
     local: Local,
     process: Process,
-    closing: Option<RejectedClosing>,
     closing_at: Option<Instant>,
     renewal_was_busy: bool,
+    replacement_was_busy: bool,
     native: Option<QuestionId>,
     prepared_space: Option<PreparedSpace>,
     forms: VecDeque<super::elicitation::Form>,
@@ -301,6 +285,7 @@ fn output_seq(output: &SessionOutput) -> Option<u64> {
 
 impl Actor {
     pub(super) fn attach_session(&mut self, session: AttachedSession) -> bool {
+        let counted = self.local.counted.clone();
         if let Some(profile) = session.profile
             && profile != self.summary.profile
         {
@@ -311,7 +296,7 @@ impl Actor {
                 thread_profile = %self.summary.profile,
                 "a surviving agent belongs to another profile, so meh won't attach to it"
             );
-            self.closing = Some(RejectedClosing::new(session));
+            self.process.reject(session, counted);
             return false;
         }
         if let Some(saved) = self.local.session.as_deref()
@@ -325,7 +310,7 @@ impl Actor {
                 agent_sessions = ?session.session_ids,
                 "a surviving agent belongs to another session, so meh won't attach to it"
             );
-            self.closing = Some(RejectedClosing::new(session));
+            self.process.reject(session, counted);
             return false;
         }
         let interrupt = self.local.interrupt.as_ref();
@@ -357,21 +342,20 @@ impl Actor {
             sent: session.sent.clone(),
             deliver_answer,
         };
-        let counted = self.local.counted.clone();
         self.process.attach(session, counted);
         self.reconcile = Some(reconcile);
         true
     }
 
     pub(super) fn is_closing_session(&self) -> bool {
-        self.closing.is_some() || self.process.is_closing()
+        self.process.is_closing()
     }
 
     pub(super) fn blocks_start(&self) -> bool {
-        self.closing
-            .as_ref()
-            .is_some_and(|closing| !closing.gave_up)
-            || (self.process.is_closing() && !self.process.closing_gave_up())
+        self.process.is_closing()
+            && (!self.process.closing_gave_up()
+                || self.process.has_closing_task()
+                || self.process.closing_proof().is_some())
     }
 
     fn let_rejected_session_go(&mut self) {
@@ -380,137 +364,54 @@ impl Actor {
         self.look_soon(false);
     }
 
-    async fn close_rejected_session(&mut self) {
-        self.retry_closing(false).await;
-    }
-
     pub(super) async fn retry_closing(&mut self, force: bool) {
-        if let Some(closing) = self.closing.take() {
-            if closing.gave_up && !force {
-                if closing.gave_up {
-                    self.look_soon(false);
-                }
-                self.closing = Some(closing);
-            } else if let Some(closing) = self.finish_rejected_closing(closing).await {
-                if closing.gave_up {
-                    self.look_soon(false);
-                }
-                self.closing = Some(closing);
-            }
+        if !self.process.is_closing() {
+            return;
         }
-        if self.process.is_closing()
-            && (force || !self.process.closing_gave_up())
-            && let Some(action) = self.process.closing_action()
-        {
-            let result = self.process.request_close(action).await;
-            let _ = self.handle_process_close(result).await;
+        if let Some((run_id, last_seq)) = self.process.closing_proof() {
+            let action = self
+                .process
+                .closing_action()
+                .unwrap_or(ClosingAction::Close(CloseWhen::Always));
+            let result = CloseResult::Proven { run_id, last_seq };
+            let _ = self.handle_process_close(result, action).await;
+            return;
         }
-    }
-
-    fn rejected_retry(&mut self, closing: &mut RejectedClosing) {
-        closing.attempts += 1;
-        if closing.attempts >= MOST_CLOSE_ATTEMPTS {
-            closing.gave_up = true;
-        } else {
-            self.closing_at = Some(Instant::now() + CLOSES_AGAIN_WITHIN);
+        if self.process.has_closing_task() {
+            return;
         }
-    }
-
-    async fn finish_rejected_closing(
-        &mut self,
-        mut closing: RejectedClosing,
-    ) -> Option<RejectedClosing> {
-        let run_id = closing.session.run_id.clone();
-        if closing.session.ended {
-            let last_seq = closing.session.last_seq;
-            if self
-                .save_closing_stream(&mut closing.session, last_seq)
-                .await
-            {
-                self.shared.runtime.ack(&run_id, last_seq);
-                self.let_rejected_session_go();
-                return None;
-            }
-            self.closing_at = Some(Instant::now() + CLOSES_AGAIN_WITHIN);
-            return Some(closing);
+        if self.process.closing_gave_up() && !force {
+            return;
         }
-        let program_match = closing.session.program_match.clone();
-        let ended = tokio::time::timeout(
-            CLOSES_WITHIN,
-            closing
-                .session
-                .session
-                .end(false, false, false, program_match),
-        )
-        .await;
-        let outcome = match ended {
-            Ok(Ok(outcome)) => outcome,
-            Ok(Err(error)) => {
-                tracing::warn!(
-                    "gen_ai.conversation.id" = %self.thread,
-                    run_id = %run_id,
-                    exception.message = %error,
-                    "a rejected agent wasn't ended; not starting another for this thread yet"
-                );
-                self.rejected_retry(&mut closing);
-                return Some(closing);
-            }
-            Err(_) => {
-                tracing::warn!(
-                    "gen_ai.conversation.id" = %self.thread,
-                    run_id = %run_id,
-                    "a rejected agent wasn't ended in time; not starting another for this thread yet"
-                );
-                self.rejected_retry(&mut closing);
-                return Some(closing);
-            }
+        let Some(action) = self.process.closing_action() else {
+            return;
         };
-        match outcome {
-            CloseOutcome::Proven {
-                run_id: proof_run,
-                last_seq,
-            } if proof_run == run_id => {
-                if self
-                    .save_closing_stream(&mut closing.session, last_seq)
-                    .await
-                {
-                    self.shared.runtime.ack(&run_id, last_seq);
-                    self.let_rejected_session_go();
-                    return None;
-                }
-                closing.session.ended = true;
-                closing.session.last_seq = last_seq;
-                self.closing_at = Some(Instant::now() + CLOSES_AGAIN_WITHIN);
-                Some(closing)
-            }
-            CloseOutcome::Closed => {
-                self.save_closing_legacy(&mut closing.session).await;
-                self.shared.runtime.ack(&run_id, closing.session.last_seq);
-                self.let_rejected_session_go();
-                None
-            }
-            other => {
-                tracing::warn!(
-                    "gen_ai.conversation.id" = %self.thread,
-                    run_id = %run_id,
-                    outcome = ?other,
-                    "a rejected agent wasn't proven gone; not starting another for this thread yet"
-                );
-                self.rejected_retry(&mut closing);
-                Some(closing)
-            }
+        if let Some(result) = self.process.start_close(action) {
+            let _ = self.handle_process_close(result, action).await;
         }
     }
 
-    async fn handle_process_close(&mut self, result: CloseResult) -> CloseAgentOutcome {
+    async fn handle_process_close(
+        &mut self,
+        result: CloseResult,
+        action: ClosingAction,
+    ) -> CloseAgentOutcome {
         match result {
             CloseResult::Gone => CloseAgentOutcome::Done,
-            CloseResult::Busy => CloseAgentOutcome::Busy,
+            CloseResult::Busy => {
+                self.process.restore_busy();
+                if matches!(action, ClosingAction::Close(CloseWhen::MakeWay)) {
+                    self.replacement_was_busy = true;
+                    self.look_soon(false);
+                }
+                CloseAgentOutcome::Busy
+            }
             CloseResult::Proven { run_id, last_seq } => {
                 if self.save_process_through(&run_id, last_seq).await {
                     self.shared.runtime.ack(&run_id, last_seq);
+                    let rejected = self.process.closing_rejected();
                     self.process.closed_cleanly(&run_id);
-                    self.look_soon(false);
+                    self.finish_closed_agent(action, rejected).await;
                     CloseAgentOutcome::Done
                 } else {
                     self.closing_at = Some(Instant::now() + CLOSES_AGAIN_WITHIN);
@@ -521,12 +422,13 @@ impl Actor {
                 let Some(run_id) = self.process.run_id().map(str::to_owned) else {
                     return CloseAgentOutcome::Done;
                 };
+                let rejected = self.process.closing_rejected();
                 let last_seq = self.save_process_legacy(&run_id).await;
                 if last_seq > 0 {
                     self.shared.runtime.ack(&run_id, last_seq);
                 }
                 self.process.closed_cleanly(&run_id);
-                self.look_soon(false);
+                self.finish_closed_agent(action, rejected).await;
                 CloseAgentOutcome::Done
             }
             CloseResult::Unproven(reason) => {
@@ -537,16 +439,20 @@ impl Actor {
                 );
                 let gave_up = self.process.record_close_failure();
                 if gave_up {
-                    if self.closing.as_ref().is_none_or(|closing| closing.gave_up) {
-                        self.closing_at = None;
-                    }
                     if self.process.take_gave_up_report() {
                         self.record(EventKind::note(
                             "The old agent couldn't be stopped, so meh stopped trying. Send a \
                              message to try again.",
                         ));
                     }
-                    self.look_soon(false);
+                    let has_pending = self
+                        .pending_inbox_items()
+                        .is_ok_and(|items| items.iter().any(|item| item.starts));
+                    if has_pending {
+                        self.fail_turn_start(
+                            "The old agent couldn't be stopped, so meh didn't start another.",
+                        );
+                    }
                     CloseAgentOutcome::GaveUp
                 } else {
                     self.closing_at = Some(Instant::now() + CLOSES_AGAIN_WITHIN);
@@ -554,6 +460,31 @@ impl Actor {
                 }
             }
         }
+    }
+
+    async fn finish_closed_agent(&mut self, action: ClosingAction, rejected: bool) {
+        self.closing_at = None;
+        if rejected {
+            self.let_rejected_session_go();
+            return;
+        }
+        if matches!(action, ClosingAction::Close(CloseWhen::Idle)) && self.was_working() {
+            self.recover_after_disconnect(CutOff::Agent, None);
+            return;
+        }
+        self.cancel_calls();
+        self.native = None;
+        if !matches!(action, ClosingAction::End { .. }) {
+            let mut local = self.next_local();
+            self.drops_its_interrupt(&mut local);
+            local.accounting.interrupted();
+            self.keep(local);
+        }
+        self.wake_waiting_saved();
+        if matches!(action, ClosingAction::Close(CloseWhen::Idle)) {
+            tracing::info!("gen_ai.conversation.id" = %self.thread, "stopped an idle agent");
+        }
+        self.look_soon(false);
     }
 
     fn saved_seq_for(&self, run_id: &str) -> u64 {
@@ -592,25 +523,38 @@ impl Actor {
         last
     }
 
-    async fn save_closing_stream(&mut self, session: &mut AttachedSession, last_seq: u64) -> bool {
-        let run_id = session.run_id.clone();
-        let profile = session.profile;
-        while let Ok(output) = session.outputs.try_recv() {
-            self.output_for(Some(run_id.clone()), profile, Some(output), true)
-                .await;
+    pub(super) async fn wait_until_closed(&mut self) -> bool {
+        loop {
+            if !self.process.is_closing() {
+                return true;
+            }
+            if self.process.closing_gave_up()
+                && !self.process.has_closing_task()
+                && self.process.closing_proof().is_none()
+            {
+                return false;
+            }
+            let closing_at = self.closing_at;
+            tokio::select! {
+                next = self.process.next() => match next {
+                    Next::Closed { result, action } => {
+                        let _ = self.handle_process_close(result, action).await;
+                    }
+                    Next::Said(output) => {
+                        if let Some(output) = output {
+                            let run_id = self.process.run_id().map(str::to_owned);
+                            let profile = self.process.profile();
+                            self.output_for(run_id, profile, Some(*output), true).await;
+                        }
+                    }
+                    Next::Started(start) => self.has_started(start),
+                },
+                () = comes(closing_at), if closing_at.is_some() => {
+                    self.closing_at = None;
+                    self.retry_closing(false).await;
+                }
+            }
         }
-        let _ = self.write_unsaved();
-        self.is_saved_for(&run_id, last_seq)
-    }
-
-    async fn save_closing_legacy(&mut self, session: &mut AttachedSession) {
-        let run_id = session.run_id.clone();
-        let profile = session.profile;
-        while let Ok(output) = session.outputs.try_recv() {
-            self.output_for(Some(run_id.clone()), profile, Some(output), true)
-                .await;
-        }
-        let _ = self.write_unsaved();
     }
 
     pub(super) fn attach_setup_script(&mut self, script: crate::runner::AttachedScript) {
@@ -693,7 +637,7 @@ impl Actor {
     }
 
     async fn run(mut self, commands: &mut mpsc::UnboundedReceiver<Ask>) {
-        self.close_rejected_session().await;
+        self.retry_closing(false).await;
         self.look_soon(false);
         self.end_step().await;
         self.tell_what_it_owes();
@@ -782,6 +726,10 @@ impl Actor {
                             self.output(output.map(|output| *output)).await;
                         }
                     }
+                    Next::Closed { result, action } => {
+                        self.idle_close_at = None;
+                        let _ = self.handle_process_close(result, action).await;
+                    }
                 },
                 () = is_left, if may_leave_then => {}
                 () = comes(idle_close_at) => self.close_if_idle_deadline().await,
@@ -792,7 +740,7 @@ impl Actor {
                 () = sleep(a_wait_ends), if a_wait_ends.is_some() => self.look_soon(false),
                 () = comes(closing_at), if closing_at.is_some() => {
                     self.closing_at = None;
-                    self.close_rejected_session().await;
+                    self.retry_closing(false).await;
                 }
                 () = comes(writes_at) => {
                     self.writes_at = None;
@@ -871,11 +819,16 @@ impl Actor {
         ];
         let has_time_come = comes_now || times.into_iter().any(is_due);
         let may_read = has_output && self.unsaved.is_none();
+        let is_closing = self.unsaved.is_none()
+            && self.process.is_closing()
+            && !self.process.closing_is_detached()
+            && !self.process.closing_gave_up();
         let runs_beside = self.setup.is_some()
             || self.unpacking.is_some()
             || self.cleaning.is_some()
             || self.session_probe.is_some()
-            || self.process.is_starting();
+            || self.process.is_starting()
+            || is_closing;
         may_read || may_start || has_time_come || runs_beside
     }
 
@@ -1662,12 +1615,7 @@ impl Actor {
     }
 
     pub(super) fn leave_process(&mut self) -> Option<UsageTotals> {
-        let was_closing = self.process.is_closing();
-        let counted = self.process.leave();
-        if !was_closing && self.process.is_closing() {
-            self.closing_at = Some(Instant::now());
-        }
-        counted
+        self.process.leave()
     }
 
     async fn delete(&mut self) -> Result<()> {
@@ -1730,10 +1678,14 @@ impl Actor {
     }
 
     async fn catch_up(&mut self) {
+        let closing = self.process.is_closing();
         while self.unsaved.is_none()
             && let Some(output) = self.process.already_said()
         {
-            self.output(Some(output)).await;
+            let run_id = self.process.run_id().map(str::to_owned);
+            let profile = self.process.profile();
+            self.output_for(run_id, profile, Some(output), closing)
+                .await;
         }
     }
 

@@ -28,7 +28,7 @@ impl Actor {
         let is_at_it = self.process.is_running()
             || self.process.is_starting()
             || self.process.is_leaving()
-            || self.closing.is_some()
+            || self.process.is_closing()
             || self.looks.is_some()
             || self.setup.is_some()
             || self.unpacking.is_some()
@@ -60,7 +60,9 @@ impl Actor {
             let from_now = || Instant::now() + closes_after;
             Some(self.idle_close_at.unwrap_or_else(from_now))
         } else {
-            self.renewal_was_busy = false;
+            if !self.process.is_closing() {
+                self.renewal_was_busy = false;
+            }
             None
         };
         self.idle_close_at
@@ -82,13 +84,7 @@ impl Actor {
             return true;
         }
         match self.close_agent(CloseWhen::Idle).await {
-            CloseAgentOutcome::Done => {
-                self.catch_up().await;
-                self.handle_agent_disconnect(None);
-                self.look_soon(false);
-                tracing::info!("gen_ai.conversation.id" = %self.thread, "stopped an idle agent");
-                true
-            }
+            CloseAgentOutcome::Done => true,
             CloseAgentOutcome::Busy => false,
             CloseAgentOutcome::Retrying => {
                 tracing::info!("gen_ai.conversation.id" = %self.thread, "an idle agent hasn't closed yet");
@@ -114,17 +110,14 @@ impl Actor {
     }
 
     pub(super) async fn close_agent(&mut self, when: CloseWhen) -> CloseAgentOutcome {
-        let result = match self.process.is_closing() {
-            true => {
-                let action = match self.process.closing_action() {
-                    Some(ClosingAction::Close(_)) | None => ClosingAction::Close(when),
-                    Some(action) => action,
-                };
-                self.process.request_close(action).await
-            }
-            false => self.process.close(when).await,
+        let action = match self.process.closing_action() {
+            Some(action @ ClosingAction::End { .. }) => action,
+            _ => ClosingAction::Close(when),
         };
-        let outcome = self.handle_process_close(result).await;
+        let outcome = match self.process.start_close(action) {
+            Some(result) => self.handle_process_close(result, action).await,
+            None => CloseAgentOutcome::Retrying,
+        };
         if matches!(
             outcome,
             CloseAgentOutcome::Retrying | CloseAgentOutcome::GaveUp

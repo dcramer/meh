@@ -41,8 +41,8 @@ use std::{
 };
 use tokio::{
     sync::{Notify, Semaphore, mpsc, oneshot, watch},
-    task::AbortHandle,
-    time::timeout,
+    task::{AbortHandle, JoinSet},
+    time::{Instant, sleep, timeout},
 };
 
 const GOES_ON_WITHIN: Duration = Duration::from_secs(2);
@@ -2085,7 +2085,40 @@ impl Engine {
         timeout(within, drained).await.is_ok()
     }
 
+    async fn wait_process_gone(thread: ThreadId, matcher: ProgramMatch, within: Duration) -> bool {
+        let deadline = Instant::now() + within;
+        loop {
+            let matcher = matcher.clone();
+            let alive = meh_telemetry::blocking(move || {
+                processes::any_program(thread, |program| matcher.matches(program))
+            })
+            .await
+            .unwrap_or(true);
+            if !alive {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    async fn finish_closed_best_effort(&self, entry: &SessionEntry) -> CloseOutcome {
+        let _ = Self::wait_drained(entry, DRAINS_WITHIN).await;
+        let removed = {
+            let mut sessions = self.sessions.lock().unwrap();
+            entry.state.lock().unwrap().dismissed = true;
+            self.forgets_session(&mut sessions, &entry.run_id)
+        };
+        if removed {
+            self.push_using_paths();
+        }
+        CloseOutcome::Closed
+    }
+
     async fn close_and_dismiss(&self, entry: &SessionEntry) -> CloseOutcome {
+        let started_at = Instant::now();
         let process_gone = {
             let mut state = entry.state.lock().unwrap();
             state.closing = true;
@@ -2094,7 +2127,22 @@ impl Engine {
         if !process_gone {
             let closed = timeout(CLOSE_PROCESS_WITHIN, entry.agent.close()).await;
             match closed {
-                Ok(Ok(())) => entry.state.lock().unwrap().process_gone = true,
+                Ok(Ok(())) if entry.agent.close_means_process_exited() => {
+                    entry.state.lock().unwrap().process_gone = true;
+                }
+                Ok(Ok(())) => match entry.program_match.clone() {
+                    Some(matcher) => {
+                        let remaining = CLOSE_PROCESS_WITHIN.saturating_sub(started_at.elapsed());
+                        if Self::wait_process_gone(entry.thread, matcher, remaining).await {
+                            entry.state.lock().unwrap().process_gone = true;
+                        } else {
+                            return CloseOutcome::Unproven {
+                                reason: "its process is still running".to_owned(),
+                            };
+                        }
+                    }
+                    None => return self.finish_closed_best_effort(entry).await,
+                },
                 Ok(Err(reason)) => return CloseOutcome::Unproven { reason },
                 Err(_) => {
                     return CloseOutcome::Unproven {
@@ -2216,7 +2264,7 @@ impl Engine {
         RunnerReply::ScriptStarted { script_id }
     }
 
-    pub async fn end_all_sessions(&self) {
+    pub async fn end_all_sessions(self: &Arc<Self>) {
         let entries: Vec<_> = {
             let mut sessions = self.sessions.lock().unwrap();
             let drained: Vec<_> = sessions.drain().map(|(_, entry)| entry).collect();
@@ -2236,16 +2284,21 @@ impl Engine {
             }
         }
         self.pending_calls.lock().unwrap().clear();
-        for entry in &entries {
+        let mut closing = JoinSet::new();
+        for entry in entries {
             threads.insert(entry.thread);
-            let _ = self.close_and_dismiss(entry).await;
+            let engine = self.clone();
+            closing.spawn(async move {
+                let _ = engine.close_and_dismiss(&entry).await;
+            });
         }
+        while closing.join_next().await.is_some() {}
         let threads: Vec<_> = threads.into_iter().collect();
         scripts::stop_processes(&threads, None).await;
         self.push_using_paths();
     }
 
-    pub async fn stop_all(&self, leaves: Leaves) {
+    pub async fn stop_all(self: &Arc<Self>, leaves: Leaves) {
         for (_, watch) in self.screen_watches.lock().unwrap().drain() {
             watch.sends.abort();
         }
@@ -2304,6 +2357,11 @@ mod tests {
             release: Arc<Notify>,
         },
         CloseFails(Arc<std::sync::atomic::AtomicBool>),
+        ClosesBestEffort,
+        CloseTogether {
+            began: Arc<std::sync::atomic::AtomicUsize>,
+            release: Arc<Notify>,
+        },
     }
 
     impl LiveAgent for Agent {
@@ -2327,23 +2385,30 @@ mod tests {
         fn give_back<'a>(&'a self, handover: &'a str) -> Reply<'a, GivenBack> {
             match self {
                 Self::NeverAnswers => Box::pin(pending()),
-                Self::Closes(_) | Self::CloseWaits { .. } | Self::CloseFails(_) => {
-                    Box::pin(async move {
-                        Ok(match handover {
-                            "unread" => GivenBack::Back,
-                            _ => GivenBack::Read,
-                        })
+                Self::Closes(_)
+                | Self::CloseWaits { .. }
+                | Self::CloseFails(_)
+                | Self::ClosesBestEffort
+                | Self::CloseTogether { .. } => Box::pin(async move {
+                    Ok(match handover {
+                        "unread" => GivenBack::Back,
+                        _ => GivenBack::Read,
                     })
-                }
+                }),
             }
         }
         fn interrupt(&self) -> Reply<'_, ()> {
             match self {
                 Self::NeverAnswers => Box::pin(pending()),
-                Self::Closes(_) | Self::CloseWaits { .. } | Self::CloseFails(_) => {
-                    Box::pin(async { Ok(()) })
-                }
+                Self::Closes(_)
+                | Self::CloseWaits { .. }
+                | Self::CloseFails(_)
+                | Self::ClosesBestEffort
+                | Self::CloseTogether { .. } => Box::pin(async { Ok(()) }),
             }
+        }
+        fn close_means_process_exited(&self) -> bool {
+            !matches!(self, Self::ClosesBestEffort)
         }
         fn close(&self) -> Reply<'_, ()> {
             match self {
@@ -2368,6 +2433,15 @@ mod tests {
                         } else {
                             Ok(())
                         }
+                    })
+                }
+                Self::ClosesBestEffort => Box::pin(async { Ok(()) }),
+                Self::CloseTogether { began, release } => {
+                    let (began, release) = (began.clone(), release.clone());
+                    Box::pin(async move {
+                        began.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        release.notified().await;
+                        Ok(())
                     })
                 }
             }
@@ -2427,6 +2501,9 @@ mod tests {
         }
         fn interrupt(&self) -> Reply<'_, ()> {
             Box::pin(async { Ok(()) })
+        }
+        fn close_means_process_exited(&self) -> bool {
+            true
         }
         fn close(&self) -> Reply<'_, ()> {
             Box::pin(async { Ok(()) })
@@ -2494,14 +2571,24 @@ mod tests {
         }
 
         fn runs(&self, run_id: &str, agent: Agent) -> mpsc::UnboundedSender<Output> {
+            self.runs_on(self.thread, run_id, agent, None)
+        }
+
+        fn runs_on(
+            &self,
+            thread: ThreadId,
+            run_id: &str,
+            agent: Agent,
+            program_match: Option<ProgramMatch>,
+        ) -> mpsc::UnboundedSender<Output> {
             let (say, outputs) = mpsc::unbounded_channel();
             let entry = SessionEntry {
                 run_id: run_id.to_owned(),
-                thread: self.thread,
+                thread,
                 harness: Harness::ClaudeCode,
                 profile: None,
                 program_version: None,
-                program_match: None,
+                program_match,
                 paid_with: None,
                 env_hash: None,
                 using_paths: vec![],
@@ -3239,6 +3326,107 @@ mod tests {
         let second = soon(pushed.recv()).await.unwrap();
         assert_eq!(second["output"]["Durable"]["seq"], 2);
         bench.engine.ack("run", 2);
+        assert!(bench.engine.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_close_already_proven_and_acknowledged_is_not_found() {
+        let bench = Bench::new();
+        let say = bench.runs("run", Agent::Closes(Arc::default()));
+        drop(say);
+        let closed = bench.engine.close_session("run", CloseWhen::Always).await;
+        assert_eq!(
+            closed,
+            CloseOutcome::Proven {
+                run_id: "run".into(),
+                last_seq: 1
+            }
+        );
+        bench.engine.ack("run", 1);
+        assert!(bench.engine.is_empty());
+        assert_eq!(
+            bench.engine.close_session("run", CloseWhen::Always).await,
+            CloseOutcome::NotFound
+        );
+        assert_eq!(
+            bench
+                .engine
+                .end_session("run", false, false, false, None)
+                .await,
+            CloseOutcome::NotFound
+        );
+    }
+
+    #[tokio::test]
+    async fn a_close_without_the_agents_proof_waits_for_its_process_to_be_gone() {
+        let bench = Bench::new();
+        let thread = bench.thread;
+        let environment = processes::environment(thread, None);
+        let mut child = tokio::process::Command::new("/bin/sleep")
+            .arg("60")
+            .envs(&environment)
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        processes::started(child.id(), &environment);
+        let matcher = ProgramMatch::Any(vec![
+            ProgramMatch::Exact(PathBuf::from("/bin/sleep")),
+            ProgramMatch::Exact(PathBuf::from("sleep")),
+        ]);
+        let there = || {
+            let matcher = matcher.clone();
+            async move { processes::any_program(thread, |program| matcher.matches(program)) }
+        };
+        meh_testing::until(there, |alive| *alive).await;
+        assert!(
+            !Engine::wait_process_gone(thread, matcher.clone(), Duration::ZERO).await,
+            "the process is still there"
+        );
+        let say = bench.runs_on(
+            thread,
+            "run",
+            Agent::ClosesBestEffort,
+            Some(matcher.clone()),
+        );
+        drop(say);
+        child.kill().await.unwrap();
+        child.wait().await.unwrap();
+        meh_testing::until(there, |alive| !*alive).await;
+        assert!(Engine::wait_process_gone(thread, matcher, Duration::ZERO).await);
+        let outcome = bench.engine.close_session("run", CloseWhen::Always).await;
+        assert_eq!(
+            outcome,
+            CloseOutcome::Proven {
+                run_id: "run".into(),
+                last_seq: 1
+            }
+        );
+        bench.engine.ack("run", 1);
+        assert!(bench.engine.is_empty());
+    }
+
+    #[tokio::test]
+    async fn ending_all_sessions_closes_them_at_the_same_time() {
+        let bench = Bench::new();
+        let began = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let release = Arc::new(Notify::new());
+        let agent = || Agent::CloseTogether {
+            began: began.clone(),
+            release: release.clone(),
+        };
+        let say_one = bench.runs("run-1", agent());
+        let say_two = bench.runs_on(ThreadId::made_at(2), "run-2", agent(), None);
+        drop(say_one);
+        drop(say_two);
+        let engine = bench.engine.clone();
+        let ending = tokio::spawn(async move { engine.end_all_sessions().await });
+        meh_testing::until(
+            || async { began.load(std::sync::atomic::Ordering::SeqCst) },
+            |count| *count == 2,
+        )
+        .await;
+        release.notify_waiters();
+        soon(ending).await.unwrap();
         assert!(bench.engine.is_empty());
     }
 

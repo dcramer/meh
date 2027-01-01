@@ -834,16 +834,20 @@ impl Worker {
                         Ok(crate::runner::CloseOutcome::Proven {
                             run_id: proof_run,
                             last_seq,
-                        }) if proof_run == run_id => {
-                            runtime.ack(&run_id, last_seq);
+                        }) => {
+                            if proof_run == run_id {
+                                runtime.ack(&run_id, last_seq);
+                            }
                             return;
                         }
-                        Ok(crate::runner::CloseOutcome::Closed) => return,
+                        Ok(crate::runner::CloseOutcome::Closed)
+                        | Ok(crate::runner::CloseOutcome::NotFound) => return,
+                        Err(error) if error == crate::runner::transport::CONNECTION_CLOSED => {
+                            return;
+                        }
                         Ok(crate::runner::CloseOutcome::Unproven { .. })
-                        | Ok(crate::runner::CloseOutcome::NotFound)
                         | Ok(crate::runner::CloseOutcome::Busy)
                         | Err(_) => {}
-                        Ok(crate::runner::CloseOutcome::Proven { .. }) => return,
                     }
                     tries += 1;
                     if tries >= 3 {

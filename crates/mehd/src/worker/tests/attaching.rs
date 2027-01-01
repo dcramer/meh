@@ -563,14 +563,14 @@ async fn attach_keeps_the_thread_held_until_ending_a_rejected_agent_succeeds() {
 }
 
 #[tokio::test]
-async fn attach_waits_for_proof_when_the_runner_is_lost_without_one() {
+async fn attach_accepts_a_dead_runners_connection_as_gone() {
     let mut bench = Bench::new();
     let thread = bench.idle_thread().await;
     bench.worker.detach().await;
     {
         let mut script = bench.fake.0.lock().unwrap();
         let lost = || Err(crate::runner::transport::CONNECTION_CLOSED.to_owned());
-        script.end_answers = vec![lost(), lost(), lost()];
+        script.end_answers = vec![lost()];
     }
     attaches_again(&mut bench, thread, |session| {
         session.session_id = "another-session".into();
@@ -578,11 +578,12 @@ async fn attach_waits_for_proof_when_the_runner_is_lost_without_one() {
     });
     meh_testing::until(
         async || bench.fake.0.lock().unwrap().end_requests.len(),
-        |requests| *requests >= 3,
+        |requests| *requests >= 1,
     )
     .await;
     bench.is_settled().await;
-    assert_eq!(bench.launches(), [None], "no other agent without proof");
+    assert_eq!(bench.fake.0.lock().unwrap().end_requests.len(), 1);
+    assert_eq!(bench.launches(), [None]);
     bench.say_as_a_person(thread, "two").await;
     bench.started().await;
     assert_eq!(bench.launches(), [None, Some("session-1".into())]);
@@ -1019,4 +1020,27 @@ async fn restarting_after_a_close_saves_every_output_through_the_proof_seq() {
     assert_eq!(summary.waits_for_you, None);
     assert!(!summary.now().failed);
     assert_eq!(bench.launches(), [None]);
+}
+
+#[tokio::test]
+async fn attach_accepts_a_run_the_runner_forgot_as_gone() {
+    let mut bench = Bench::new();
+    let thread = bench.idle_thread().await;
+    bench.worker.detach().await;
+    bench.fake.0.lock().unwrap().end_answers = vec![Ok(crate::runner::CloseOutcome::NotFound)];
+    attaches_again(&mut bench, thread, |session| {
+        session.session_id = "another-session".into();
+        session.session_ids = vec!["another-session".into()];
+    });
+    meh_testing::until(
+        async || bench.fake.0.lock().unwrap().end_requests.len(),
+        |requests| *requests >= 1,
+    )
+    .await;
+    bench.is_settled().await;
+    assert_eq!(bench.fake.0.lock().unwrap().end_requests.len(), 1);
+    assert_eq!(bench.launches(), [None]);
+    bench.say_as_a_person(thread, "two").await;
+    bench.started().await;
+    assert_eq!(bench.launches(), [None, Some("session-1".into())]);
 }

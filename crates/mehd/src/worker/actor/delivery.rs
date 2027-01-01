@@ -184,9 +184,9 @@ impl Actor {
         if self.unsaved.is_some() || self.begin_setup() {
             return;
         }
-        if self.closing.is_some() || self.process.is_closing() {
+        if self.process.is_closing() {
             self.retry_closing(true).await;
-            if self.closing.is_some() || self.process.is_closing() {
+            if self.process.is_closing() {
                 if !self.blocks_start() {
                     self.fail_turn_start(
                         "The old agent couldn't be stopped, so meh didn't start another.",
@@ -194,20 +194,19 @@ impl Actor {
                 }
                 return;
             }
-            if !self.summary.as_stored().running && self.unsaved.is_none() {
-                self.detach_agent();
-            }
         }
-        if !self.summary.as_stored().running
+        let replacement_was_busy = std::mem::take(&mut self.replacement_was_busy);
+        if !replacement_was_busy
+            && !self.summary.as_stored().running
             && let Some(when) = self.replacement_close_reason()
         {
             match self.close_agent(when).await {
-                CloseAgentOutcome::Busy => {}
+                CloseAgentOutcome::Busy => {
+                    self.replacement_was_busy = true;
+                    return self.look_soon(false);
+                }
                 CloseAgentOutcome::Done => {
                     self.catch_up().await;
-                    if !self.summary.as_stored().running && self.unsaved.is_none() {
-                        self.detach_agent();
-                    }
                     return self.look_soon(false);
                 }
                 CloseAgentOutcome::Retrying => return self.look_soon(false),

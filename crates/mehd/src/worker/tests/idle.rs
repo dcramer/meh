@@ -575,3 +575,101 @@ async fn a_message_waiting_while_close_is_retried_runs_once_proven() {
     assert_eq!(bench.launches(), [None, Some("session-1".into())]);
     assert!(bench.fake.heard().iter().any(|it| it.contains("two")));
 }
+
+#[tokio::test]
+async fn a_close_whose_answer_was_lost_or_the_runner_forgot_still_means_gone() {
+    for answer in [
+        Ok(CloseOutcome::NotFound),
+        Err(crate::runner::transport::CONNECTION_CLOSED.to_owned()),
+    ] {
+        let mut bench = Bench::new();
+        let thread = bench.idle_thread().await;
+        let old_run = bench.fake.0.lock().unwrap().run_id.clone();
+        bench.fake.0.lock().unwrap().close_answers = vec![answer.clone()];
+        passes(bench.idle_close_after()).await;
+        meh_testing::until(
+            async || bench.fake.heard(),
+            |heard| heard.last().is_some_and(|it| it == "close "),
+        )
+        .await;
+        bench.is_settled().await;
+        assert!(
+            bench.fake.0.lock().unwrap().ended.contains(&old_run),
+            "the old agent is gone after {answer:?}"
+        );
+        bench.say_as_a_person(thread, "two").await;
+        bench.started().await;
+        assert_eq!(bench.launches(), [None, Some("session-1".into())]);
+        let log = bench.worker.after(thread, 0, 1000).unwrap();
+        assert!(!log.iter().any(|event| matches!(
+            &event.kind,
+            EventKind::Note { text, .. } if text.contains("couldn't be stopped")
+        )));
+    }
+}
+
+#[tokio::test]
+async fn a_close_that_hangs_does_not_hold_up_stop_or_a_message() {
+    let mut bench = Bench::new();
+    let thread = bench.idle_thread().await;
+    let release = Arc::new(Notify::new());
+    bench.fake.0.lock().unwrap().closes_after = Some(release.clone());
+    passes(bench.idle_close_after()).await;
+    meh_testing::until(
+        async || bench.fake.heard(),
+        |heard| heard.last().is_some_and(|it| it == "close "),
+    )
+    .await;
+    let sent = meh_testing::soon(bench.worker.send(
+        thread,
+        vec![Block::text("two")],
+        Some(DeviceId::made_at(1)),
+    ))
+    .await;
+    sent.unwrap();
+    let stopped = meh_testing::soon(bench.worker.stop_turn(thread)).await;
+    stopped.unwrap();
+    assert_eq!(
+        bench.worker.summary(thread).unwrap().waits_for_you,
+        Some(meh_proto::thread::WaitsForYou::YouStoppedIt)
+    );
+    release.notify_one();
+    bench.is_settled().await;
+    assert!(
+        !bench.fake.heard().iter().any(|heard| heard.contains("two")),
+        "{:?}",
+        bench.fake.heard()
+    );
+}
+
+#[tokio::test]
+async fn a_purposeful_close_with_background_work_does_not_cut_it_off() {
+    let mut bench = Bench::new();
+    bench.fake.0.lock().unwrap().key = Some("old".into());
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.fake.say(EventKind::Background {
+        tasks: vec![tests_in_the_background()],
+    });
+    bench.finish().await;
+    bench.fake.0.lock().unwrap().key = Some("new".into());
+    bench.say_as_a_person(thread, "two").await;
+    bench.started().await;
+    bench.finish().await;
+    let log = bench.worker.after(thread, 0, 1000).unwrap();
+    assert!(
+        !log.iter().any(|event| matches!(
+            &event.kind,
+            EventKind::Paused { cut_off, .. } if cut_off.is_some()
+        )),
+        "{log:#?}"
+    );
+    assert!(
+        !log.iter().any(|event| matches!(
+            &event.kind,
+            EventKind::Note { text, .. } if text.contains("background")
+        )),
+        "{log:#?}"
+    );
+    assert!(!bench.worker.summary(thread).unwrap().background.is_empty());
+}

@@ -152,3 +152,47 @@ async fn an_archived_thread_stays_until_its_agent_has_stopped() {
     ends.notify_one();
     bench.is_here(thread, false).await;
 }
+
+#[tokio::test]
+async fn archiving_saves_its_intent_before_its_agent_stops() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    let release = Arc::new(tokio::sync::Notify::new());
+    bench.fake.0.lock().unwrap().ends_after = Some(release.clone());
+    bench
+        .worker
+        .archive(thread, Archived::ByHand)
+        .await
+        .unwrap();
+    let summary = bench.worker.summary(thread).unwrap();
+    assert_eq!(summary.archived, Some(Archived::ByHand));
+    assert!(
+        bench.worker.threads.lock().unwrap().all[&thread].is_some(),
+        "it stays until its agent has stopped"
+    );
+    release.notify_one();
+    bench.is_here(thread, false).await;
+}
+
+#[tokio::test]
+async fn archiving_is_taken_in_while_a_close_hangs() {
+    let mut bench = Bench::new();
+    let thread = bench.idle_thread().await;
+    let release = Arc::new(tokio::sync::Notify::new());
+    bench.fake.0.lock().unwrap().closes_after = Some(release.clone());
+    passes(bench.worker.shared.idle_close_after).await;
+    meh_testing::until(
+        async || bench.fake.heard(),
+        |heard| heard.last().is_some_and(|it| it == "close "),
+    )
+    .await;
+    let archived = meh_testing::soon(bench.worker.archive(thread, Archived::ByHand)).await;
+    archived.unwrap();
+    assert_eq!(
+        bench.worker.summary(thread).unwrap().archived,
+        Some(Archived::ByHand)
+    );
+    release.notify_one();
+    bench.is_here(thread, false).await;
+}

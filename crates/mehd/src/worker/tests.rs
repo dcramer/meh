@@ -559,8 +559,11 @@ impl RunnerSession for FakeSession {
             if let Some(result) = configured {
                 if matches!(
                     result,
-                    Ok(CloseOutcome::Closed | CloseOutcome::Proven { .. })
-                ) {
+                    Ok(CloseOutcome::Closed | CloseOutcome::NotFound | CloseOutcome::Proven { .. })
+                ) || result
+                    .as_ref()
+                    .is_err_and(|error| error == crate::runner::transport::CONNECTION_CLOSED)
+                {
                     self.0.lock().unwrap().ended.push(self.run_id.clone());
                 }
                 return result;
@@ -590,7 +593,16 @@ impl RunnerSession for FakeSession {
             (configured, script.never_closes)
         };
         if let Some(answer) = configured {
-            return Box::pin(async move { answer });
+            return Box::pin(async move {
+                if matches!(answer, Ok(CloseOutcome::NotFound))
+                    || answer
+                        .as_ref()
+                        .is_err_and(|error| error == crate::runner::transport::CONNECTION_CLOSED)
+                {
+                    self.0.lock().unwrap().ended.push(self.run_id.clone());
+                }
+                answer
+            });
         }
         if never_closes {
             return Box::pin(async {

@@ -1045,6 +1045,10 @@ impl LiveAgent for Codex {
         })
     }
 
+    fn close_means_process_exited(&self) -> bool {
+        true
+    }
+
     fn stop_task<'a>(&'a self, id: &'a str) -> Reply<'a, ()> {
         Box::pin(async { self.session.stop_task(id).await.map_err(|e| e.to_string()) })
     }

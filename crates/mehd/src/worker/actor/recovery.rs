@@ -50,7 +50,7 @@ impl Actor {
         is_ready
     }
 
-    fn was_working(&self) -> bool {
+    pub(super) fn was_working(&self) -> bool {
         let hold = &self.local.hold;
         let is_held = hold.why().is_some() || hold.is_stopping();
         let is_on_its_way = !self.handed.is_empty() && !self.is_paused_or_signed_out() && !is_held;
@@ -66,7 +66,11 @@ impl Actor {
             self.report(&error);
         }
         self.catch_up().await;
-        self.process.is_left().await;
+        if self.process.is_closing() {
+            let _ = self.wait_until_closed().await;
+        } else {
+            self.process.is_left().await;
+        }
         if let Err(error) = self.write_unsaved() {
             self.report(&error);
         }
