@@ -256,6 +256,9 @@ main:has(> .agent-off:not([hidden])) .resume { display: none; }
 .now-line { display: flex; flex-direction: column; gap: 6px; font-variant-numeric: tabular-nums; }
 .now-thought { flex: none; max-height: 63px; overflow: hidden; color: var(--faint); }
 .now-thought-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; line-height: 21px; text-wrap: wrap; }
+.latest-note, .brief > .now-thought { min-height: 42px; }
+.latest-note { color: var(--quiet); }
+.latest-note-text, .brief > .now-thought > .now-thought-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; line-height: 21px; }
 .now-status { display: grid; grid-template-columns: var(--mark) minmax(0, 1fr) auto; gap: calc(var(--indent) - var(--mark)); }
 .now-status .mark { display: flex; padding-top: 3px; }
 .now-line.inside .now-status { display: flex; gap: 8px; }

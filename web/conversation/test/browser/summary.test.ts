@@ -203,7 +203,7 @@ test("a running turn says what it does and thinks below its last message in both
     { kind: "user_message", id: "u1", content: [{ type: "text", text: "Check logs" }], device: "d1", queued: false },
     { kind: "turn_started" },
     ...Array.from({ length: 14 }, (_, i): EventKind[] => [
-      { kind: "agent_message", id: `m${i}`, content: [{ type: "text", text: `Part ${i + 1} is clean, so I'm going on with the next one.` }] },
+      { kind: "agent_message", id: `m${i}`, content: [{ type: "text", text: `Part ${i + 1}:\n\n- the lock\n- the cache` }] },
       { kind: "step", id: `s${i}`, action: "run", subject: `check ${i + 1}`, status: i === 13 ? "running" : "done" },
     ]).flat(),
   ]);

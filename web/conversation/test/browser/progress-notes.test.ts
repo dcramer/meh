@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ConversationView, EventKind } from "../../src/proto.ts";
-import { finished, log, said, started, step, you } from "../log-of.ts";
+import { delivered, finished, log, queued, said, started, step, you } from "../log-of.ts";
 import type { Tab } from "./chrome.ts";
 import { frame, hostForTests, teller } from "./host.ts";
 import { atRest } from "./rest.ts";
@@ -52,15 +52,90 @@ test("Summary folds the notes, and finding a step shows them with each run of st
   assert.deepEqual(tab.errors, []);
 });
 
-test("Summary keeps the notes in sight while the turn runs, and folds them once it ends", async () => {
-  const { tab, scene } = await open(work, "summary");
-  const notes = ["I'll look at the export.", "The lock is dropped too early."];
-  const prose = async () => (await seen(tab)).filter((line) => !/^Work(ing|ed) for/.test(line));
-  assert.deepEqual(await prose(), ["Fix the export", ...notes]);
+const note = (tab: Tab) => tab.run<string>(`return document.querySelector(".latest-note")?.textContent ?? ""`);
+const noteHeight = (tab: Tab) => tab.run<number>(`return document.querySelector(".latest-note").offsetHeight`);
+
+test("Summary shows only the latest note while the turn runs, and the answer once it ends", async () => {
+  const { tab, scene } = await open(work.slice(0, 3), "summary");
   const tell = teller(tab, scene);
+  const prose = async () => (await seen(tab)).filter((line) => !/^Work(ing|ed) for/.test(line));
+  assert.deepEqual([await prose(), await note(tab)], [["Fix the export"], "I'll look at the export."]);
+  const height = await noteHeight(tab);
+  await tell(step("s1", "run", "npm test"));
+  await tell(said("found", "The **lock** is dropped too early, so the second worker starts over and both of them write the same page into the file."));
+  assert.deepEqual([await prose(), (await note(tab)).slice(0, 29)], [["Fix the export"], "The lock is dropped too early"]);
+  assert.equal(await noteHeight(tab), height, "a longer note moves nothing");
+  await tab.run(`meh.hear({ tell: "live", live: { live: "thinking", summary: "Comparing both workers" } }); ${frame}`);
+  assert.equal(await tab.run("return document.querySelector('.fold-status').textContent"), "Thinking");
+  assert.equal(await tab.run("return document.querySelectorAll('.now-thought').length"), 0, "a thought doesn't push the note away");
   await tell(said("fixed", "Fixed."));
-  assert.deepEqual(await prose(), ["Fix the export", ...notes, "Fixed."]);
+  assert.deepEqual([await prose(), await note(tab)], [["Fix the export"], "Fixed."]);
   await tell(finished);
-  assert.deepEqual(await prose(), ["Fix the export", "Fixed."]);
+  assert.deepEqual([await prose(), await note(tab)], [["Fix the export", "Fixed."], ""]);
+  assert.deepEqual(tab.errors, []);
+});
+
+test("an opened row shows the notes and what runs now, and keeps them as more come", async () => {
+  const { tab, scene } = await open(work, "summary");
+  const tell = teller(tab, scene);
+  await tab.run(`document.querySelector(".fold > .act").click(); ${frame} ${frame}`);
+  const lines = async () => (await seen(tab)).filter((line) => !/^Work(ing|ed) for/.test(line));
+  const before = ["Fix the export", "I'll look at the export.", "3 steps, 1 failed", "The lock is dropped too early.", "Edited export.ts"];
+  assert.deepEqual([await lines(), await note(tab)], [before, ""]);
+  await tell(step("s5", "run", "npm run build", { status: "running" }));
+  assert.match((await lines()).at(-1)!, /npm run build/);
+  await tell(step("s5", "run", "npm run build"));
+  await tell(said("fixed", "Fixed."));
+  await tell(finished);
+  assert.deepEqual((await lines()).filter((line) => !/export\.ts|build/.test(line)), ["Fix the export", "I'll look at the export.", "3 steps, 1 failed", "The lock is dropped too early.", "Fixed."]);
+  assert.deepEqual(tab.errors, []);
+});
+
+test("writing while it works brings the note you answer into the conversation", async () => {
+  const { tab, scene } = await open(work, "summary");
+  const tell = teller(tab, scene);
+  await tell(queued("u", "Is it the lock?"));
+  await tell(delivered("u"));
+  await tell(said("yes", "Yes."));
+  const prose = (await seen(tab)).filter((line) => !/^Work(ing|ed) for/.test(line));
+  assert.deepEqual([prose, await note(tab)], [["Fix the export", "The lock is dropped too early.", "Is it the lock?", "Yes."], ""]);
+  assert.deepEqual(tab.errors, []);
+});
+
+const order = (tab: Tab) => tab.run<string[]>(`return [...document.querySelectorAll(".turn:last-child > *")].filter((node) => node.checkVisibility()).map((node) => ["fold", "latest-note", "now-line", "agent", "you"].find((name) => node.classList.contains(name)) ?? "other")`);
+
+test("the latest note is under its row, unless it's newer than every message in sight", async () => {
+  const { tab, scene } = await open([you("ask", "Fix the export"), started, said("a", "I'll look."), step("s1", "run", "npm test")], "summary");
+  const tell = teller(tab, scene);
+  assert.deepEqual(await order(tab), ["you", "fold", "latest-note"]);
+  await tell(said("b", "Two causes:\n\n- the lock\n- the cache"));
+  assert.deepEqual([await order(tab), await note(tab)], [["you", "fold", "latest-note", "agent", "now-line"], "I'll look."]);
+  await tell(said("c", "Fixing the lock first."));
+  assert.deepEqual([await order(tab), await note(tab)], [["you", "fold", "agent", "now-line", "latest-note"], "Fixing the lock first."]);
+  assert.deepEqual(tab.errors, []);
+});
+
+test("a turn that waits for a limit keeps its latest note in sight", async () => {
+  const { tab, scene } = await open(work, "summary");
+  await teller(tab, scene)({ kind: "paused", window: "5-hour", until_ms: 2_000_000_000_000, auto_resume: true, tries_again: false });
+  assert.equal(await note(tab), "The lock is dropped too early.");
+  assert.deepEqual(tab.errors, []);
+});
+
+test("the first note takes the place of the thought before it, and moves nothing", async () => {
+  const { tab, scene } = await open(work.slice(0, 2), "summary");
+  await tab.run(`meh.hear({ tell: "live", live: { live: "thinking", summary: ${JSON.stringify("The worker may drop its lock too early. ".repeat(12))} } }); ${frame}`);
+  const height = () => tab.run<number>(`return document.querySelector(".turn:last-child").offsetHeight`);
+  const before = await height();
+  await teller(tab, scene)(said("look", "I'll look at the export."));
+  assert.deepEqual([await order(tab), await height()], [["you", "fold", "latest-note"], before]);
+  assert.deepEqual(tab.errors, []);
+});
+
+test("a permission request shows below the latest note, which stays there", async () => {
+  const { tab, scene } = await open(work.slice(0, 3), "summary");
+  const tell = teller(tab, scene);
+  await tell({ kind: "note", text: "Claude needs your permission to add Postgres.", permission: { id: "p" } });
+  assert.deepEqual([(await order(tab)).slice(0, 4), await note(tab)], [["you", "fold", "latest-note", "other"], "I'll look at the export."]);
   assert.deepEqual(tab.errors, []);
 });

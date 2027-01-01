@@ -289,7 +289,7 @@ type Section = { settled: boolean; steered: boolean; hasWritten: boolean };
 function split(turn: Turn, all: Item[], section: Section, found: Stretch[], options?: StretchOptions) {
   const compact = !!options?.compact;
   const { settled } = section;
-  const notes = notesIn(turn, all, section, compact);
+  const notes = notesIn(all, section, compact);
   const answers = answersIn(turn, all, section, compact);
   const first = found.length;
   let before = found.reduce((sum, { workedMs }) => sum + workedMs, 0);
@@ -324,10 +324,7 @@ function split(turn: Turn, all: Item[], section: Section, found: Stretch[], opti
 
 const isSaid = (item: Item) => item.is === "said" && !item.live;
 
-function notesIn(turn: Turn, items: Item[], { settled, hasWritten }: Section, compact: boolean): Set<Item> {
-  const isOver = settled && turn.state !== "running" && turn.state !== "paused";
-  return compact && isOver && !hasWritten ? progressNotes(items) : new Set();
-}
+const notesIn = (items: Item[], { settled, hasWritten }: Section, compact: boolean): Set<Item> => (compact && !hasWritten ? progressNotes(items, settled) : new Set());
 
 function endsAStretch(turn: Turn, item: Item, compact: boolean): boolean {
   if (isAsk(item) || fromYou(item)) return true;
@@ -476,7 +473,19 @@ export function runningNow(turn: Turn): { steps: PlacedStep[]; isHelper: boolean
 
 export const isDoingSomething = ({ items }: Stretch): boolean => items.some((item) => item.is === "steps" && item.helper === null && item.steps.some(isRunning));
 
-export const hasNotes = ({ settled, work }: Stretch): boolean => settled && [...work].some((item) => item.is === "said");
+const isNote = ({ work }: Stretch, item: Item): item is ItemOf<"said"> => item.is === "said" && !item.live && work.has(item);
+
+export const hasNotes = (stretch: Stretch): boolean => stretch.items.some((item) => isNote(stretch, item));
+
+export function latestNote(stretch: Stretch): { text: string; isBelowTheRest: boolean } | null {
+  const { settled, items, work } = stretch;
+  const at = items.findLastIndex((item) => isNote(stretch, item));
+  const note = items[at];
+  if (settled || note?.is !== "said") return null;
+  const text = textsOf(note.content).join(" ").replace(/\s+/g, " ").trim();
+  const lastShown = items.findLastIndex((item) => !work.has(item));
+  return { text, isBelowTheRest: lastShown >= 0 && lastShown < at };
+}
 
 export function picturesIn({ items, work }: Stretch): Picture[] {
   const pictures = items.filter((item) => work.has(item)).flatMap((item) => {

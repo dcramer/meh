@@ -37,7 +37,7 @@ function readsAsProgress({ content }: Said): boolean {
 
 const hasLink = (inlines: Inline[]): boolean => inlines.some((inline) => inline.is === "link" || ("of" in inline && hasLink(inline.of)));
 
-export function progressNotes(items: Item[]): Set<Item> {
-  const closing = closingWords(items);
+export function progressNotes(items: Item[], isOver: boolean): Set<Item> {
+  const closing = closingWords(isOver ? items : []);
   return new Set(items.filter((item) => item.is === "said" && !item.live && !closing.has(item) && isProgressNote(item)));
 }

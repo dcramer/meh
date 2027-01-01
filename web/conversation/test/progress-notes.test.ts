@@ -139,12 +139,13 @@ test("Transcript folds nothing the agent said", () => {
   }
 });
 
-test("Summary shows every message while the turn still runs", () => {
+test("Summary folds the notes while the turn still runs, the latest one too", () => {
   const events = [you("start"), started, says("I'll look."), works(), says("Found it."), works()];
-  assert.deepEqual(drawn(reduced(log(...events)).last!, "summary"), ["▸ steps | steps", "I'll look.", "Found it."]);
-  assert.deepEqual(drawn(reduced(log(...events, question)).last!, "summary"), ["▸ steps | steps", "I'll look.", "Found it.", "question"]);
+  assert.deepEqual(drawn(reduced(log(...events)).last!, "summary"), ["▸ I'll look. | steps | Found it. | steps"]);
+  assert.deepEqual(drawn(reduced(log(...events, question)).last!, "summary"), ["▸ I'll look. | steps | steps", "Found it.", "question"]);
   const written = [...events, ...writes("Is it the lock?"), says("Yes."), works()];
-  assert.deepEqual(drawn(reduced(log(...written)).last!, "summary"), ["▸ steps | steps", "I'll look.", "Found it.", "Is it the lock?", "▸ steps", "Yes."]);
+  assert.deepEqual(drawn(reduced(log(...written)).last!, "summary"), ["▸ I'll look. | steps | steps", "Found it.", "Is it the lock?", "▸ steps", "Yes."]);
+  assert.deepEqual(drawn(reduced(log(you("start"), started, says(LONG), works())).last!, "summary"), ["▸ steps", LONG]);
 });
 
 function random(seed: number) {
@@ -190,7 +191,7 @@ test("whatever a turn holds, no reply or last word folds and nothing goes missin
       const folded = new Set(all.flatMap(({ work }) => [...work]));
       assert.deepEqual(placed, spoken, `each message is there once, in order. ${why}`);
       for (const item of spoken) {
-        const mustStay = view === "transcript" || !isOver || item.is === "reply" || (wroteAt >= 0 && turn.items.indexOf(item) > wroteAt) || item === spoken.at(-1) || (!["On it.", "Found it.", MEDIUM].includes(nameOf(item)));
+        const mustStay = view === "transcript" || item.is === "reply" || (wroteAt >= 0 && turn.items.indexOf(item) > wroteAt) || (isOver && item === spoken.at(-1)) || (!["On it.", "Found it.", MEDIUM].includes(nameOf(item)));
         if (mustStay) assert.ok(!folded.has(item), `“${nameOf(item)}” folds. ${why}`);
       }
       const spokenIn = (one: Turn) => drawn(one, view).map((line) => line.replaceAll("away", "steps").replace(/steps( \| steps)+/g, "steps"));
