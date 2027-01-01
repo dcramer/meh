@@ -396,6 +396,7 @@ mod tests {
                 tools,
                 fresh_for_ms: None,
                 skills: None,
+                events: None,
             };
             let config = program("first");
             let hello = json!({"instructions": "Look first.", "capabilities": {}});

@@ -244,6 +244,7 @@ impl From<WireRefusal> for meh_daemon_common::mcp::Refusal {
             wants_a_new_greeting: refusal.wants_a_new_greeting,
             may_have_happened: refusal.may_have_happened,
             was_kept_from_nearby: false,
+            retry_after: None,
         }
     }
 }

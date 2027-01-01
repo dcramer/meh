@@ -1,6 +1,6 @@
 use super::{
     Answer, Cause, Elicitation, Hidden, LARGEST_ANSWER, NO_REASON, Refusal, TOO_LARGE, Trouble,
-    json_limits,
+    events, json_limits,
     prompts::{Prompt, Prompts},
     skills::{GET, LIST},
 };
@@ -17,7 +17,9 @@ use meh_link::{
 use meh_proto::extension::name_in;
 use reqwest::{
     RequestBuilder, Response,
-    header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue},
+    header::{
+        ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, RETRY_AFTER,
+    },
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -312,6 +314,12 @@ impl Web {
                 }
                 Ok(response)
             }
+            403 if method == events::POLL => Err(Refusal {
+                code: events::FORBIDDEN,
+                cause: Cause::Answered,
+                ..NOT_FOR_YOU.into()
+            }
+            .into()),
             403 if token.is_some() => Err(down(NOT_FOR_YOU).into()),
             401 | 403 => {
                 let what = match &token {
@@ -602,6 +610,7 @@ async fn whole(mut response: Response, taken: &mut Taken) -> Result<Vec<u8>, Ref
 
 async fn turned_away(status: u16, response: Response, room: Option<Room>) -> Trouble {
     let mut taken = Taken { room, held: None };
+    let retry_after = retry_after(response.headers());
     let said = match whole(response, &mut taken).await {
         Err(why) if why.cause != Cause::Down => return Trouble::no_answer(why),
         said => said.unwrap_or_default(),
@@ -617,9 +626,18 @@ async fn turned_away(status: u16, response: Response, room: Option<Room>) -> Tro
             why.refusal.cause = Cause::Answered;
         }
     }
+    if status == 429 {
+        why.refusal.cause = Cause::Answered;
+    }
+    why.refusal.retry_after = retry_after;
     why.may_have_happened = status >= 500 && !why.is_from_the_server;
     why.status = Some(status);
     why
+}
+
+fn retry_after(headers: &HeaderMap) -> Option<Duration> {
+    let seconds = headers.get(RETRY_AFTER)?.to_str().ok()?;
+    seconds.trim().parse().map(Duration::from_secs).ok()
 }
 
 fn refused(error: &Value) -> Trouble {

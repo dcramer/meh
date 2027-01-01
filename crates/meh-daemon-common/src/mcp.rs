@@ -7,7 +7,9 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
+use std::time::Duration;
 
+pub mod events;
 mod header_mapping;
 mod http;
 mod json_limits;
@@ -108,6 +110,7 @@ pub struct Refusal {
     pub wants_a_new_greeting: bool,
     pub may_have_happened: bool,
     pub was_kept_from_nearby: bool,
+    pub retry_after: Option<Duration>,
 }
 
 impl Refusal {
@@ -182,6 +185,7 @@ impl From<String> for Refusal {
             wants_a_new_greeting: false,
             may_have_happened: false,
             was_kept_from_nearby: false,
+            retry_after: None,
         }
     }
 }
@@ -289,6 +293,7 @@ pub struct Listed {
     pub tools: Vec<Value>,
     pub fresh_for_ms: Option<u64>,
     pub skills: Option<skills::Found>,
+    pub events: Option<Vec<events::EventDescriptor>>,
 }
 
 pub struct Client {
@@ -299,6 +304,7 @@ pub struct Client {
     is_out_of_date: AtomicBool,
     hello: Value,
     tools: Mutex<Option<Vec<Value>>>,
+    events: Mutex<Vec<Value>>,
 }
 
 struct UnseenChange<'a>(Option<&'a Client>);
@@ -331,6 +337,7 @@ impl Client {
             is_out_of_date: AtomicBool::new(false),
             hello,
             tools: Mutex::default(),
+            events: Mutex::default(),
         })
     }
 
@@ -364,11 +371,12 @@ impl Client {
         });
         let mut answer = self.ask(method, params.clone(), elicitation.clone()).await;
         let headers_differ = |why: &Trouble| why.refusal.code == protocol_version::HEADERS_DIFFER;
-        if method == "tools/call"
-            && answer.as_ref().is_err_and(headers_differ)
-            && !prompted.load(Ordering::Relaxed)
-        {
-            self.list_tools().await?;
+        if answer.as_ref().is_err_and(headers_differ) && !prompted.load(Ordering::Relaxed) {
+            match method {
+                "tools/call" => drop(self.list_tools().await?),
+                events::POLL => drop(self.list_events().await?),
+                _ => return answer.map_err(|why| why.for_whoever_asked(&self.hidden)),
+            }
             answer = self.ask(method, params, elicitation).await;
         }
         answer.map_err(|why| {
@@ -388,12 +396,10 @@ impl Client {
         params: Value,
         elicitation: Elicitation,
     ) -> Result<Value, Trouble> {
-        let tool = (method == "tools/call" && self.puts_parameters_in_headers())
-            .then(|| self.tool(&params["name"]))
-            .flatten();
+        let described = self.described(method, &params["name"]);
         let sent = self
             .speaks
-            .send(&self.link, method, params, tool.as_ref(), elicitation);
+            .send(&self.link, method, params, described.as_ref(), elicitation);
         let answer = sent.await.map(|mut answer| {
             self.credentials.leave(&mut answer);
             answer
@@ -411,10 +417,22 @@ impl Client {
         matches!(self.link, Link::Web(_)) && self.speaks.puts_parameters_in_headers()
     }
 
-    fn tool(&self, name: &Value) -> Option<Value> {
-        let tools = self.tools.lock().unwrap();
-        let mut tools = tools.iter().flatten();
-        tools.find(|tool| tool["name"] == *name).cloned()
+    fn described(&self, method: &str, name: &Value) -> Option<Value> {
+        if !self.puts_parameters_in_headers() {
+            return None;
+        }
+        let called = |its: &&Value| its["name"] == *name;
+        match method {
+            "tools/call" => {
+                let tools = self.tools.lock().unwrap();
+                tools.iter().flatten().find(called).cloned()
+            }
+            events::POLL => {
+                let events = self.events.lock().unwrap();
+                events.iter().find(called).cloned()
+            }
+            _ => None,
+        }
     }
 
     pub fn known_tools(&self) -> Option<Vec<Value>> {
@@ -443,6 +461,20 @@ impl Client {
             its.hears(answer.map_err(|why| why.for_whoever_asked(&self.hidden)));
         }
         listed.skills = its.found();
+        Ok(listed)
+    }
+
+    pub async fn list_events(&self) -> Result<Vec<events::EventDescriptor>, Refusal> {
+        if !events::are_served(&self.hello) {
+            return Ok(vec![]);
+        }
+        let (mut listing, mut next) = (events::Listing::default(), Some(json!({})));
+        while let Some(params) = next {
+            let page = self.ask(events::LIST, params, Elicitation::default()).await;
+            next = listing.reads(page.map_err(|why| why.for_whoever_asked(&self.hidden))?)?;
+        }
+        let listed = listing.ends();
+        *self.events.lock().unwrap() = listed.iter().map(|event| event.as_tool()).collect();
         Ok(listed)
     }
 
@@ -496,6 +528,7 @@ impl Client {
             tools,
             fresh_for_ms,
             skills: None,
+            events: None,
         })
     }
 

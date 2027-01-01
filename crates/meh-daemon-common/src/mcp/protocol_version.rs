@@ -1,6 +1,9 @@
 use super::{
     APPS, Cause, Elicitation, Link, PAGE, Place, Refusal, STOPPED, TOO_LONG, Trouble,
-    header_mapping, redaction::Hidden, skills::SKILLS,
+    events::{self, EVENTS},
+    header_mapping,
+    redaction::Hidden,
+    skills::SKILLS,
 };
 use crate::rpc;
 use meh_cards::card_meta::{CARD, LARGEST_FILE};
@@ -245,6 +248,7 @@ fn capabilities() -> Value {
         APPS: {"mimeTypes": [PAGE]},
         CARD: {"largestFile": LARGEST_FILE},
         SKILLS: {},
+        EVENTS: {},
     }})
 }
 
@@ -265,7 +269,7 @@ impl Speaks {
         link: &Link,
         method: &str,
         params: Value,
-        tool: Option<&Value>,
+        described: Option<&Value>,
         elicitation: Elicitation,
     ) -> Result<Value, Trouble> {
         super::check(&params)?;
@@ -284,7 +288,7 @@ impl Speaks {
                         .await
                 }
                 Link::Web(web) => {
-                    let headers = self.headers(method, &params, tool)?;
+                    let headers = self.headers(method, &params, described)?;
                     let stop = handshake && method != "initialize";
                     Box::pin(web.request(headers, method, params.clone(), stop, &handler)).await
                 }
@@ -363,7 +367,7 @@ impl Speaks {
         &self,
         method: &str,
         params: &Value,
-        tool: Option<&Value>,
+        described: Option<&Value>,
     ) -> Result<HeaderMap, Trouble> {
         let mut headers = self.with_version()?;
         if self.era == Era::Handshake {
@@ -371,15 +375,15 @@ impl Speaks {
         }
         headers.insert("Mcp-Method", header_mapping::encoded(method));
         let subject = match method {
-            "tools/call" | "prompts/get" => params["name"].as_str(),
+            "tools/call" | "prompts/get" | events::POLL => params["name"].as_str(),
             "resources/read" => params["uri"].as_str(),
             _ => None,
         };
         if let Some(subject) = subject {
             headers.insert("Mcp-Name", header_mapping::encoded(subject));
         }
-        if let Some(tool) = tool {
-            headers.extend(header_mapping::headers(tool, &params["arguments"])?);
+        if let Some(described) = described {
+            headers.extend(header_mapping::headers(described, &params["arguments"])?);
         }
         Ok(headers)
     }
@@ -452,8 +456,9 @@ impl Speaks {
             Era::Stateless if code == UNKNOWN_VERSION => true,
             Era::Stateless => {
                 let turned_away = matches!(why.status, Some(400 | 404 | 405));
-                let has_a_meaning =
-                    is_only_said_by_newer_servers(code) || matches!(code, -32700 | -32603..=-32600);
+                let has_a_meaning = is_only_said_by_newer_servers(code)
+                    || events::is_a_code_of_events(code)
+                    || matches!(code, -32700 | -32603..=-32600);
                 turned_away && !(why.is_from_the_server && has_a_meaning)
             }
         }

@@ -4,6 +4,7 @@ import { createServer as createProxy } from 'node:http';
 import { createServer } from 'node:https';
 import { join, resolve } from 'node:path';
 import * as dibs from './dibs.mjs';
+import { host as eventsHost, pretendEvents } from './events.mjs';
 import * as github from './github.mjs';
 import * as icons from './icons.mjs';
 import * as opencodeGo from './opencode-go.mjs';
@@ -75,7 +76,7 @@ export const ODD = {
   variables: { command: 'tickets', env: Object.fromEntries(many(150, (at) => [`VARIABLE_${at}`, '1'])) },
 };
 
-export const hosts = () => [...new Set([dibs.host, publicArtifacts.SIGN_IN, publicArtifacts.host, SENTRY, TAKES_A_TOKEN, ...sentry.hosts(), ...PROVIDERS.flatMap((it) => it.hosts()), ...[...fs.readFileSync(LIST, 'utf8').matchAll(/"https:\/\/((?:mcp|api)\.[^/"]+)/g)].map(([, host]) => host)])];
+export const hosts = () => [...new Set([dibs.host, eventsHost, publicArtifacts.SIGN_IN, publicArtifacts.host, SENTRY, TAKES_A_TOKEN, ...sentry.hosts(), ...PROVIDERS.flatMap((it) => it.hosts()), ...[...fs.readFileSync(LIST, 'utf8').matchAll(/"https:\/\/((?:mcp|api)\.[^/"]+)/g)].map(([, host]) => host)])];
 
 export function certify(folder) {
   const at = (name) => join(folder, name);
@@ -101,6 +102,8 @@ const isLetIn = (host, key = '') => {
   return host === TAKES_A_TOKEN ? /^Bearer (github_pat|ghp)_/.test(key) : key === 'Bearer pretend';
 };
 
+export const events = pretendEvents();
+
 async function answer(request, response) {
   const host = request.headers.host;
   const here = `https://${host}`;
@@ -111,6 +114,7 @@ async function answer(request, response) {
   for await (const part of request) parts.push(part);
   const bytes = Buffer.concat(parts);
   const body = bytes.toString();
+  if (host === eventsHost) return events.respond(request, body, response);
   const provider = PROVIDERS.find((it) => it.hosts().includes(host));
   if (provider) {
     const { status, body: its, stream } = await provider.answers(new URL(request.url, here), request.headers.authorization, body);

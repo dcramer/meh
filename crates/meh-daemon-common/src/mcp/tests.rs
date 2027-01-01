@@ -336,7 +336,7 @@ async fn every_request_to_a_newer_program_says_who_asks() {
         assert_eq!(
             meta[format!("{META}/clientCapabilities")],
             json!({"elicitation": {"form": {}}, "extensions": {
-                APPS: {"mimeTypes": [PAGE]}, SKILLS: {},
+                APPS: {"mimeTypes": [PAGE]}, SKILLS: {}, events::EVENTS: {},
                 "tools.meh/card": {"largestFile": 20 * 1024 * 1024},
             }})
         );

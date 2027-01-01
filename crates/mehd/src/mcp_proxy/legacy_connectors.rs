@@ -695,6 +695,7 @@ mod tests {
             tools,
             fresh_for_ms: None,
             skills: None,
+            events: None,
         };
         let hello = json!({"capabilities": {"prompts": {}, "tools": {}}});
         (
@@ -828,6 +829,7 @@ mod tests {
             ],
             fresh_for_ms: None,
             skills: None,
+            events: None,
         };
         let hello = json!({"capabilities": {"tools": {}}});
         let caps = ServerCapabilities::new(&config, &hello, listed, None);
