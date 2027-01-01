@@ -213,6 +213,9 @@ impl Agents {
     }
 
     async fn read_limits(&self, profile: ProfileId) -> Result<Option<Vec<Reading>>, String> {
+        if self.waits_for_a_sign_in(profile).is_some() {
+            return Ok(None);
+        }
         let (harness, sign_in) = self.profile(profile)?;
         let probe = self.probes.of(harness);
         let asking = probe.limits(&self.shop, &sign_in);
@@ -1474,6 +1477,25 @@ mod tests {
         assert_eq!(gone, [OWN_SESSION]);
         assert!(!file.exists());
         assert_eq!(setup.seen.lock().unwrap().clone(), Some(real));
+    }
+
+    #[tokio::test]
+    async fn a_signed_out_profile_is_not_asked_for_its_limits() {
+        let folder = meh_testing::TestDir::new();
+        let agents = simple_agents(Arc::new(DummySetup { shell_error: None }));
+        let profile = ProfileId::made_at(1);
+        let sign_in = SignInSpec {
+            home: Some(folder.join("antigravity/.gemini")),
+            on_plan: true,
+            ..SignInSpec::default()
+        };
+        agents.set_profile(profile, Harness::Antigravity, sign_in.clone());
+        let asked = agents.limits(profile).await;
+        assert!(asked.is_err(), "it looks for the program: {asked:?}");
+        agents.expect_sign_in(profile, Harness::Antigravity, sign_in.clone());
+        assert_eq!(agents.limits(profile).await, Ok(None));
+        agents.set_profile(profile, Harness::Antigravity, sign_in);
+        assert!(agents.limits(profile).await.is_err());
     }
 
     #[tokio::test]
