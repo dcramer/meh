@@ -3,11 +3,12 @@ title: Privacy
 description: We don't have your data, just the little that reaches us.
 ---
 
-*From December 30, 2026. It covers meh's apps, the iPhone app included, mehd, and meh.tools. “We” is David Cramer,
-who makes meh.*
+*From January 1, 2027. It covers meh's apps, the iPhone app included, mehd, and meh.tools. “We” is Functional Software, Inc.
+dba Sentry, which makes meh.*
 
-meh runs on your devices. There's no account with us, and your threads, code, prompts and keys never pass through a
-server of ours in a form we can read. There are no ads, and we don't sell anything about you.
+meh runs on your devices. It needs no account with us, and your threads, code, prompts and keys never pass through a
+server of ours in a form we can read, unless you choose to send them to a service of ours, such as
+[Sentry](/docs/extensions/sentry/). There are no ads, and we don't sell anything about you.
 
 ## What reaches us
 
@@ -42,12 +43,11 @@ register your Apple push token and gateway public key with our push relay so you
 
 ## Who else gets something
 
-**Companies that work for us.** They may only use what they get to do that work, and have to protect it as well as we
-say here:
+**Our own Sentry** stores diagnostics and basic telemetry, in the United States. Sending a report shows it your IP address. It
+works out a rough location from that, such as your city, and doesn't keep the address.
 
-- [Sentry](https://sentry.io/privacy/) stores diagnostics and basic telemetry, in the United States. Sending a report shows it your IP
-  address. It works out a rough location from that, such as your city, and doesn't keep the address.
-- [Vercel](https://vercel.com/legal/privacy-policy) hosts meh.tools.
+**Companies that work for us.** They may only use what they get to do that work, and have to protect it as well as we
+say here. [Vercel](https://vercel.com/legal/privacy-policy) hosts meh.tools.
 
 **GitHub** hosts the downloads and our issues, under
 [its own privacy policy](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
@@ -60,6 +60,8 @@ policies apply:
 - **Hugging Face,** if you turn on [speech to text](/docs/speech/). The app downloads a model there, which shows it your
   IP address. What you say stays on your device.
 - **GitHub,** if you sign in to it, and any [connector](/docs/mcp/) you add.
+- **Sentry,** if you sign in to it or [export your threads](/docs/extensions/sentry/#your-threads-as-traces) there. That's our own
+  service, and [Sentry's privacy policy](https://sentry.io/privacy/) covers what you send to it.
 - **Whatever an agent visits or sends to.** [Security](/docs/security/#what-goes-online) has the rest.
 
 **Services we list as connectors.** meh shows each [connector](/docs/mcp/) with the icon from its website. When you open
