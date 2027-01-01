@@ -14,11 +14,11 @@
     "build:vercel": "node scripts/build_vercel.mjs"
   },
   "dependencies": {
-    "@vercel/blob": "^1.1.1"
+    "@vercel/blob": "^3.0.1"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
     "typescript": "^5.8.2",
-    "vitest": "^3.1.1"
+    "vitest": "^5.1.2"
   }
 }
