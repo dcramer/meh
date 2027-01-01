@@ -62,6 +62,7 @@ struct FakeRuntimeState {
     outputs: HashMap<ThreadId, mpsc::UnboundedSender<SessionOutput>>,
     next_seq: HashMap<ThreadId, u64>,
     is_led: bool,
+    open_turns: BTreeMap<ThreadId, String>,
     cant_start: bool,
 }
 
@@ -99,11 +100,15 @@ impl FakeAgentRuntime {
     }
 
     fn say(&self, thread: ThreadId, kind: EventKind) {
+        if matches!(kind, EventKind::TurnFinished { .. }) {
+            self.0.lock().unwrap().open_turns.remove(&thread);
+        }
         self.durable(thread, DurableOutput::Event(kind));
     }
 
     fn end(&self, thread: ThreadId) {
         let mut state = self.0.lock().unwrap();
+        state.open_turns.remove(&thread);
         let Some(outputs) = state.outputs.remove(&thread) else {
             return;
         };
@@ -154,6 +159,17 @@ impl FakeAgentRuntime {
         self.0.lock().unwrap().is_led = is_led;
     }
 
+    fn finishes_every_turn(&self) {
+        let open_turns = {
+            let mut state = self.0.lock().unwrap();
+            state.is_led = false;
+            std::mem::take(&mut state.open_turns)
+        };
+        for (thread, title) in open_turns {
+            self.finish(thread, &title);
+        }
+    }
+
     fn cant_start(&self, cant_start: bool) {
         self.0.lock().unwrap().cant_start = cant_start;
     }
@@ -178,7 +194,14 @@ impl Session for FakeSession {
         self.runtime.hears(self.thread, handover, content);
         self.runtime.say(self.thread, EventKind::TurnStarted);
         self.runtime.names(self.thread, handover);
-        if !self.runtime.0.lock().unwrap().is_led {
+        let is_led = {
+            let mut state = self.runtime.0.lock().unwrap();
+            if state.is_led {
+                state.open_turns.insert(self.thread, self.title.clone());
+            }
+            state.is_led
+        };
+        if !is_led {
             self.runtime.finish(self.thread, &self.title);
         }
         Box::pin(async { Ok(()) })
