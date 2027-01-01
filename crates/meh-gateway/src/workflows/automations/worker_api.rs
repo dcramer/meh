@@ -191,7 +191,7 @@ pub fn report_run_for_agent(
         detail.definition.paused_error = None;
         detail.next_run_ms = None;
         detail.definition_rev = detail.definition_rev.saturating_add(1);
-    } else if input.pause {
+    } else if input.pause && detail.definition.enabled {
         detail.definition.enabled = false;
         detail.definition.paused_reason = Some(PausedReason::Agent);
         detail.next_run_ms = None;
