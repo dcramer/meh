@@ -1654,3 +1654,85 @@ async fn prune_old_runs_exempts_artifact_owning_run_without_promoting() {
     );
     assert!(!plain_run_kept, "pruned run row should be removed");
 }
+
+fn every_hour(id: AutomationId, owner: ThreadTarget, project: ProjectId) -> AutomationDetail {
+    AutomationDetail {
+        id,
+        owner,
+        definition_rev: 1,
+        next_run_ms: Some(now_ms()),
+        active_run: None,
+        definition: AutomationDefinition {
+            name: "Checker".into(),
+            prompt: "Check".into(),
+            schedule: AutomationSchedule::Interval {
+                every_ms: 3_600_000,
+            },
+            active_hours: None,
+            envelope: ApprovedEnvelope {
+                min_interval_ms: 300_000,
+                active_hours: None,
+                timezone: "UTC".into(),
+                profile: None,
+                model: None,
+                effort: None,
+                on: Where::Anywhere,
+                target_project: Some(project),
+                allow_pay_per_use: false,
+                report_mode: ReportMode::QuietUnlessFindings,
+            },
+            created_by: CreatedBy::User,
+            enabled: true,
+            paused_reason: None,
+            paused_error: None,
+        },
+        progress: AutomationProgress::default(),
+    }
+}
+
+fn run_of(its: &AutomationDetail, thread: ThreadId, lifecycle: RunLifecycle) -> AutomationRun {
+    let now = now_ms();
+    AutomationRun {
+        id: AutomationRunId::made_at(now),
+        automation_id: its.id,
+        thread_id: Some(thread),
+        worker_device_id: None,
+        scheduled_for_ms: now,
+        started_at_ms: (lifecycle == RunLifecycle::Running).then_some(now),
+        finished_at_ms: None,
+        lifecycle,
+        status: RunStatus::Running,
+        summary: None,
+        error: None,
+        reviewed_at_ms: None,
+        promoted_at_ms: None,
+    }
+}
+
+#[test]
+fn a_run_cant_take_over_the_pause_of_a_person() {
+    let (bench, _, _, project, _, space, _) = setup_gateway();
+    let gw = &bench.gateway;
+    let thread = ThreadId::made_at(402);
+    let mut detail = every_hour(AutomationId::made_at(400), space.into(), project);
+    let run = run_of(&detail, thread, RunLifecycle::Running);
+    let asked = AutomationReportInput {
+        outcome: AutomationReportOutcome::Quiet,
+        summary: None,
+        state_json: None,
+        next_run_in_ms: None,
+        pause: true,
+        complete: false,
+    };
+    let reply = gw.with(|core| {
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            automations::insert_automation(step, &detail)?;
+            automations::reserve_run(step, &run, &detail)?;
+            detail.definition.enabled = false;
+            detail.definition.paused_reason = Some(PausedReason::User);
+            automations::update_automation(step, &detail)
+        })?;
+        report_run_for_agent(core, thread, detail.id, run.id, asked)
+    });
+    assert_eq!(reply.unwrap().paused_reason, Some(PausedReason::User));
+}
