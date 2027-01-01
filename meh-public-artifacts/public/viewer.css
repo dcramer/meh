@@ -169,7 +169,37 @@ body {
   color: var(--quiet);
   font-size: 13px;
   line-height: 1.5;
-  word-break: break-all;
+  overflow-wrap: anywhere;
+}
+
+.field {
+  display: block;
+  margin-bottom: 14px;
+  color: var(--quiet);
+  font-size: 13px;
+}
+
+.field textarea,
+.field input {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 8px 10px;
+  resize: none;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--ink);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+}
+
+.modal-error {
+  height: 18px;
+  margin: -6px 0 8px;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 18px;
 }
 
 .modal-actions {
@@ -193,9 +223,26 @@ body {
   background: var(--raise-2);
 }
 
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .btn-primary {
   background: var(--focus);
-  color: #161719;
+  color: var(--ink);
   border-color: transparent;
   font-weight: 500;
+}
+
+.btn-primary:hover {
+  background: var(--focus);
+  filter: brightness(1.1);
+}
+
+@media (pointer: fine) {
+  .field textarea,
+  .field input {
+    font-size: 14px;
+  }
 }

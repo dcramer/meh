@@ -4,21 +4,24 @@
   "version": "0.1.0",
   "type": "module",
   "engines": {
-    "node": "24.x"
+    "node": ">=24.7"
   },
   "scripts": {
-    "dev": "node --experimental-strip-types src/node_server.ts",
-    "start": "node --experimental-strip-types src/node_server.ts",
+    "start": "node src/node_server.ts",
     "check": "tsc --noEmit",
     "test": "vitest run",
     "build:vercel": "node scripts/build_vercel.mjs"
   },
   "dependencies": {
-    "@vercel/blob": "^3.0.1"
+    "@electric-sql/pglite": "^0.6.4",
+    "@vercel/blob": "^3.0.0",
+    "jose": "^6.3.1",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
-    "typescript": "^5.8.2",
+    "@types/pg": "^8.23.1",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   }
 }

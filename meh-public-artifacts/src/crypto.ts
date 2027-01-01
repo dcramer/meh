@@ -1,68 +1,21 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
-const TOKEN_RE = /^[A-Za-z0-9_-]{22,48}$/;
-const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9._:~-]{16,128}$/;
-const MANAGE_PREFIX = "v1.";
-const IDEMPOTENCY_DOMAIN = "idempotency-v1";
+const LINK_TOKEN = /^[A-Za-z0-9_-]{22,48}$/;
 
-export function generatePublicToken(): string {
-  return randomBytes(16).toString("base64url");
-}
+export const sha256 = (data: string | Uint8Array): Buffer => createHash("sha256").update(data).digest();
 
-export function isValidToken(token: string): boolean {
-  return TOKEN_RE.test(token);
-}
+export const isEqual = (a: string, b: string): boolean => timingSafeEqual(sha256(a), sha256(b));
 
-export function isValidIdempotencyKey(key: string): boolean {
-  return IDEMPOTENCY_KEY_RE.test(key);
-}
+export const newLinkToken = (): string => randomBytes(16).toString("base64url");
 
-export function deriveIdempotentToken(secret: string, idempotencyKey: string): string {
-  return createHmac("sha256", secret)
-    .update(`${IDEMPOTENCY_DOMAIN}:${idempotencyKey}`)
-    .digest()
-    .subarray(0, 16)
-    .toString("base64url");
-}
+export const isLinkToken = (text: string): boolean => LINK_TOKEN.test(text);
 
-export function sha256Digest(bytes: Uint8Array): Buffer {
-  return createHash("sha256").update(bytes).digest();
-}
+export const newBlobPath = (): string => `b/${randomBytes(32).toString("base64url")}.bin`;
 
-export function digestsEqual(a: Uint8Array, b: Uint8Array): boolean {
-  return a.byteLength === b.byteLength && timingSafeEqual(a, b);
-}
+export const bearerOf = (headers: Headers): string | undefined => /^Bearer ([^\s]+)$/i.exec(headers.get("Authorization") ?? "")?.[1];
 
-export function deriveManageToken(secret: string, token: string): string {
-  const mac = createHmac("sha256", secret).update(`manage:v1:${token}`).digest("base64url");
-  return `${MANAGE_PREFIX}${mac}`;
-}
+const legacyManageToken = (secret: string, linkToken: string): string =>
+  `v1.${createHmac("sha256", secret).update(`manage:v1:${linkToken}`).digest("base64url")}`;
 
-export function verifySecret(expected: string, provided: string | undefined): boolean {
-  if (!expected || !provided) return false;
-  const expectedBuf = Buffer.from(expected, "utf8");
-  const providedBuf = Buffer.from(provided, "utf8");
-  return expectedBuf.length === providedBuf.length && timingSafeEqual(expectedBuf, providedBuf);
-}
-
-export function verifyManageToken(
-  secrets: readonly string[],
-  token: string,
-  provided: string | undefined,
-): boolean {
-  if (!provided || !provided.startsWith(MANAGE_PREFIX)) return false;
-  for (const secret of secrets) {
-    if (!secret) continue;
-    if (verifySecret(deriveManageToken(secret, token), provided)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-export function bearerToken(header: string | string[] | undefined): string | undefined {
-  const value = Array.isArray(header) ? header[0] : header;
-  if (!value) return undefined;
-  const match = /^Bearer\s+(.+)$/i.exec(value.trim());
-  return match?.[1]?.trim();
-}
+export const isLegacyManageToken = (secrets: readonly string[], linkToken: string, given: string): boolean =>
+  secrets.some((secret) => isEqual(legacyManageToken(secret, linkToken), given));

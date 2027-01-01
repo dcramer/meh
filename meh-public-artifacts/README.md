@@ -1,45 +1,63 @@
 # meh-public-artifacts
 
-A zero-auth, zero-database static artifact publishing host for [meh](https://meh.tools). Runs on Vercel + Vercel Blob, or self-hosted with Node 24 / Docker using a local directory.
+Hosts the pages people share from [meh](https://meh.tools), at `mehusercontent.com` or on your own server. Publishing needs a sign-in at [`id.meh.tools`](../meh-identity/README.md), so every link has an owner.
 
-Deploy this service on its own **separate registrable domain** (for example `mehusercontent.com`, never a subdomain of `meh.tools`) so published user HTML cannot share cookies, storage, or site isolation boundaries with any application domain.
+It needs a **registrable domain of its own**, never a subdomain of another app's, since it serves other people's HTML.
 
 ## How it works
 
-- `POST /api/publish` accepts a gzip-compressed standalone HTML bundle (up to 3.5 MB compressed / 8 MB uncompressed), writes `v1/<token>.bin` to Blob storage, and returns a secret share URL (`/s/<token>`) plus a stateless HMAC `manage_token`.
-- `PUT /api/publish/<token>` updates an existing non-expired published artifact in place (verifying `Authorization: Bearer <manage_token>`) and resets its 30-day expiration.
-- `DELETE /api/publish/<token>` deletes the blob immediately.
-- `GET /s/<token>` serves a static viewer shell (`public/viewer.html`) with strict CSP that loads `public/sandbox.html` (its own HTTP CSP header with `sandbox allow-scripts allow-forms; connect-src 'none'; form-action 'none'`) and mounts the decompressed artifact inside an inner opaque-origin `srcdoc` frame.
-- `GET /api/cron/cleanup` runs daily (`CRON_SECRET`) to batch-delete blobs older than 30 days.
+- `POST /api/publish` takes a gzipped HTML page and answers with a secret link that lasts 30 days. `PUT` and `DELETE /api/publish/<token>` are for its owner only.
+- Each write carries an access token of `id.meh.tools`, signed with ML-DSA-65. The public keys are in `meh-public-artifacts/src/identity_issuer.ts`, so nothing is fetched to check one.
+- Postgres says who owns a link, if it's still there and where its page is. Each upload has its own blob, which is never overwritten or linked to, so a link that's taken down is gone within a minute.
+- `/s/<token>` shows the page in a sandboxed frame without network, with a way to report it. Reports go to Sentry as user feedback, five a day for each link.
+- `GET /api/cron/cleanup` deletes what nobody links to anymore.
+
+Links from before sign-ins live under `v1/`. They're served until they're 30 days old and can only be taken down. Once the last one has expired, delete `meh-public-artifacts/src/legacy_links.ts`.
+
+## Take a link down
+
+`node scripts/moderate.mjs` in the root of this repository says who published a link, removes it, or blocks who did and removes all their links.
 
 ## Deploy on Vercel
 
-1. Create a Vercel project from this repository with **Root Directory** set to `meh-public-artifacts`.
-2. Attach a **Vercel Blob** public store (`BLOB_READ_WRITE_TOKEN` is injected automatically).
-3. Add Production environment variables:
-   - `PUBLIC_URL=https://mehusercontent.com` (must be a separate registrable domain)
-   - `SERVER_SECRET=<openssl rand -hex 32>` (mark sensitive; optional `SERVER_SECRET_PREV` during rotation)
-   - `CRON_SECRET=<openssl rand -hex 32>` (mark sensitive; required for daily 30-day cleanup)
-   - `BLOB_PUBLIC_BASE_URL=https://<store-id>.public.blob.vercel-storage.com` (recommended — lets `viewer.js` fetch blobs directly from Vercel Blob without hitting `/api/b/:token`)
-   - `CLOSED=1` (emergency kill switch for writes)
-   - If you configure a custom `SANDBOX_ORIGIN` or custom `BLOB_PUBLIC_BASE_URL` host, update `frame-src` / `connect-src` in `vercel.json` to include it.
-4. Configure Vercel Firewall (WAF) rate limiting on `/api/publish*` (`POST`, `PUT`, `DELETE`).
-5. Set a Vercel Spend Limit as a billing backstop.
+1. Create a project with the root directory `meh-public-artifacts`. Attach a public Blob store and a Postgres database, which set `BLOB_READ_WRITE_TOKEN` and `DATABASE_URL`.
+2. Set these variables:
 
-## Self-host with Docker
+| Variable | Value |
+| --- | --- |
+| `PUBLIC_URL` | `https://mehusercontent.com` |
+| `ALLOWED_GITHUB_IDS` | `*` for everyone |
+| `SENTRY_DSN` | The Sentry project that gets reports |
+| `ADMIN_SECRET`, `CRON_SECRET` | `openssl rand -hex 32` for each |
+| `SERVER_SECRET`, `SERVER_SECRET_PREV` | Only for links from before sign-ins: what the server had until now |
+| `SANDBOX_ORIGIN` | Optional. Also goes in `frame-src` in `vercel.json` |
+| `CLOSED` | `1` stops publishing. Links stay, and can be taken down |
+
+3. Limit the rate of `/api/*` and `/b/*` in Vercel's firewall, and set a spend limit.
+
+## On your own server
+
+People sign in at `id.meh.tools` here too, and you list who may publish by GitHub account number: `gh api users/<name> --jq .id`.
 
 ```sh
 docker build -t meh-public-artifacts .
 docker run -d --name meh-public-artifacts --restart unless-stopped \
   -e PUBLIC_URL=https://artifacts.example.com \
-  -e SERVER_SECRET=$(openssl rand -hex 32) \
+  -e ALLOWED_GITHUB_IDS=1234567 \
+  -e ADMIN_SECRET=$(openssl rand -hex 32) \
   -e CRON_SECRET=$(openssl rand -hex 32) \
   -v meh-artifacts-data:/data \
   -p 127.0.0.1:8788:8788 meh-public-artifacts
 ```
 
-Schedule a daily cron job to prune expired blobs on disk:
+With `SENTRY_DSN` set too, a shared page has a **Report** button.
+
+Call the cleanup once a day:
 
 ```sh
 0 4 * * * curl -fsS -H "Authorization: Bearer $CRON_SECRET" http://127.0.0.1:8788/api/cron/cleanup >/dev/null
 ```
+
+If your server is from before sign-ins, also keep its `SERVER_SECRET` for 30 days, or nobody can take down the links it has.
+
+When `id.meh.tools` gets a new signing key, a server from before it answers that it has to be updated.

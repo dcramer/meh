@@ -16,6 +16,7 @@
       </div>
       <div class="bar-right">
         <button id="theme-toggle" class="bar-btn" type="button" title="Toggle light or dark theme">Theme</button>
+        <button id="report" class="bar-btn hidden" type="button">Report</button>
         <a class="bar-brand" href="https://meh.tools" target="_blank" rel="noopener noreferrer">Shared via meh</a>
       </div>
     </header>
@@ -38,6 +39,24 @@
       <div class="modal-actions">
         <button id="modal-cancel" class="btn" type="button">Cancel</button>
         <button id="modal-confirm" class="btn btn-primary" type="button">Continue</button>
+      </div>
+    </div>
+  </div>
+  <div id="report-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="report-title">
+    <div class="modal">
+      <h2 id="report-title" class="modal-title">Report this page</h2>
+      <label class="field">
+        <span>What’s wrong with it?</span>
+        <textarea id="report-message" rows="4" maxlength="2000"></textarea>
+      </label>
+      <label class="field">
+        <span>Your email, if we may write back</span>
+        <input id="report-email" type="email" maxlength="254" autocomplete="email">
+      </label>
+      <p id="report-error" class="modal-error" role="alert"></p>
+      <div class="modal-actions">
+        <button id="report-cancel" class="btn" type="button">Cancel</button>
+        <button id="report-send" class="btn btn-primary" type="button" disabled>Send report</button>
       </div>
     </div>
   </div>

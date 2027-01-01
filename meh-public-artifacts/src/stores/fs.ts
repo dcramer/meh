@@ -1,134 +1,53 @@
-import { randomBytes } from "node:crypto";
-import { link, mkdir, open, readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
-import { dirname, join, normalize } from "node:path";
-import { BlobAlreadyExistsError, type BlobStore, type ListPage, type PutOptions, type StoredBlob } from "../store.ts";
+import { randomUUID } from "node:crypto";
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import type { BlobStore } from "../store.ts";
 
-const LINK_UNSUPPORTED_CODES = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "EINVAL", "EXDEV"]);
+const PATH = /^(?:[A-Za-z0-9_-]+\/)+[A-Za-z0-9_-]+\.bin$/;
+const FINISHED = ".bin";
+const UNFINISHED = ".part";
 
-export function createFsBlobStore(rootDir: string): BlobStore {
-  const resolveSafe = (pathname: string): string => {
-    const clean = normalize(pathname).replace(/^(\.\.[/\\])+/, "");
-    if (clean.includes("..") || clean.startsWith("/")) {
-      throw new Error(`Invalid blob pathname: ${pathname}`);
-    }
-    return join(rootDir, clean);
+async function unlessMissing<T>(run: Promise<T>): Promise<T | undefined> {
+  try {
+    return await run;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+export function fsBlobStore(folder: string): BlobStore {
+  const fileOf = (path: string): string => {
+    if (!PATH.test(path)) throw new Error(`Invalid blob path: ${path}`);
+    return join(folder, path);
   };
-
   return {
-    async put(pathname: string, body: Uint8Array, options: PutOptions): Promise<StoredBlob> {
-      const target = resolveSafe(pathname);
-      await mkdir(dirname(target), { recursive: true });
-      const tmp = `${target}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`;
-      let info;
+    async put(path, body) {
+      const file = fileOf(path);
+      const unfinished = `${file}.${randomUUID()}${UNFINISHED}`;
+      await mkdir(dirname(file), { recursive: true });
       try {
-        await writeFile(tmp, body);
-        info = await stat(tmp);
-        if (!options.allowOverwrite) {
-          try {
-            await link(tmp, target);
-          } catch (err) {
-            const code = (err as NodeJS.ErrnoException)?.code;
-            if (code === "EEXIST") {
-              throw new BlobAlreadyExistsError(pathname);
-            }
-            if (code && LINK_UNSUPPORTED_CODES.has(code)) {
-              try {
-                await writeFile(target, body, { flag: "wx" });
-              } catch (wxErr) {
-                if ((wxErr as NodeJS.ErrnoException)?.code === "EEXIST") {
-                  throw new BlobAlreadyExistsError(pathname);
-                }
-                throw wxErr;
-              }
-              info = await stat(target);
-            } else {
-              throw err;
-            }
-          }
-        } else {
-          await rename(tmp, target);
-        }
+        await writeFile(unfinished, body);
+        await rename(unfinished, file);
       } finally {
-        await unlink(tmp).catch(() => {});
-      }
-      return {
-        pathname,
-        url: pathname,
-        size: info.size,
-        uploadedAt: info.mtime,
-      };
-    },
-
-    async head(pathname: string): Promise<StoredBlob | null> {
-      const target = resolveSafe(pathname);
-      try {
-        const info = await stat(target);
-        return {
-          pathname,
-          url: pathname,
-          size: info.size,
-          uploadedAt: info.mtime,
-        };
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return null;
-        throw err;
+        await rm(unfinished, { force: true });
       }
     },
-
-    async get(pathname: string) {
-      const target = resolveSafe(pathname);
-      let fh;
-      try {
-        fh = await open(target, "r");
-        const [bytes, info] = await Promise.all([fh.readFile(), fh.stat()]);
-        return {
-          body: new Uint8Array(bytes),
-          contentType: "application/octet-stream",
-          uploadedAt: info.mtime,
-        };
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return null;
-        throw err;
-      } finally {
-        await fh?.close().catch(() => {});
-      }
+    async get(path) {
+      const body = await unlessMissing(readFile(fileOf(path)));
+      return body && new Uint8Array(body);
     },
-
-    async del(pathnames: string[]): Promise<void> {
-      for (const pathname of pathnames) {
-        try {
-          await unlink(resolveSafe(pathname));
-        } catch (err) {
-          if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") throw err;
-        }
-      }
+    async head(path) {
+      const found = await unlessMissing(stat(fileOf(path)));
+      return found && { path, uploadedAt: found.mtime };
     },
-
-    async list(options: { prefix: string; cursor?: string; limit?: number }): Promise<ListPage> {
-      const dir = resolveSafe(options.prefix);
-      let names: string[];
-      try {
-        names = await readdir(dir);
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
-          return { blobs: [], hasMore: false };
-        }
-        throw err;
-      }
-      const blobs: StoredBlob[] = [];
-      for (const name of names) {
-        if (name.endsWith(".tmp")) continue;
-        const pathname = `${options.prefix}${name}`;
-        const info = await stat(join(dir, name));
-        if (!info.isFile()) continue;
-        blobs.push({
-          pathname,
-          url: pathname,
-          size: info.size,
-          uploadedAt: info.mtime,
-        });
-      }
-      return { blobs, hasMore: false };
+    async delete(paths) {
+      for (const path of paths) await rm(fileOf(path), { force: true });
+    },
+    async list(prefix) {
+      const names = (await unlessMissing(readdir(join(folder, prefix)))) ?? [];
+      const found = await Promise.all(names.filter((name) => name.endsWith(FINISHED)).map((name) => this.head(`${prefix}${name}`)));
+      return { blobs: found.filter((blob) => blob !== undefined) };
     },
   };
 }

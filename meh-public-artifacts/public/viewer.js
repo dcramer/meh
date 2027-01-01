@@ -7,6 +7,13 @@ const titleEl = document.getElementById("artifact-title");
 const statusEl = document.getElementById("status");
 const sandboxFrame = document.getElementById("sandbox-frame");
 const themeToggle = document.getElementById("theme-toggle");
+const reportButton = document.getElementById("report");
+const reportBackdrop = document.getElementById("report-backdrop");
+const reportMessage = document.getElementById("report-message");
+const reportEmail = document.getElementById("report-email");
+const reportError = document.getElementById("report-error");
+const reportCancel = document.getElementById("report-cancel");
+const reportSend = document.getElementById("report-send");
 const toastEl = document.getElementById("toast");
 const modalBackdrop = document.getElementById("modal-backdrop");
 const modalTitle = document.getElementById("modal-title");
@@ -235,7 +242,54 @@ async function loadConfig() {
     const res = await fetch("/config.json");
     if (res.ok) return await res.json();
   } catch {}
-  return { blobBase: "/b", sandboxOrigin: "" };
+  return { sandboxOrigin: "", takesReports: false };
+}
+
+function offerReport(token) {
+  reportButton.classList.remove("hidden");
+  reportButton.addEventListener("click", () => {
+    if (modalOpen) return;
+    modalOpen = true;
+    reportError.textContent = "";
+    reportBackdrop.classList.remove("hidden");
+    reportMessage.focus();
+  });
+  const close = () => {
+    modalOpen = false;
+    reportBackdrop.classList.add("hidden");
+  };
+  const allowSending = () => {
+    reportSend.disabled = reportMessage.readOnly || !reportMessage.value.trim();
+  };
+  reportMessage.addEventListener("input", allowSending);
+  reportCancel.addEventListener("click", close);
+  reportBackdrop.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") close();
+  });
+  reportSend.addEventListener("click", async () => {
+    reportMessage.readOnly = true;
+    allowSending();
+    reportError.textContent = "";
+    const failed = await sendReport({ token, message: reportMessage.value, email: reportEmail.value.trim() });
+    reportMessage.readOnly = false;
+    if (failed) {
+      reportError.textContent = failed;
+    } else {
+      reportMessage.value = "";
+      if (!reportBackdrop.classList.contains("hidden")) close();
+      showToast("Reported. Thank you.");
+    }
+    allowSending();
+  });
+}
+
+async function sendReport(report) {
+  try {
+    const res = await fetch("/api/report", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(report) });
+    return res.ok ? null : (await res.json()).error;
+  } catch {
+    return "Couldn’t send it. Try again.";
+  }
 }
 
 function tokenFromPath() {
@@ -252,16 +306,13 @@ async function boot() {
   }
 
   const config = await loadConfig();
-  const blobUrl =
-    config.blobBase === "/b"
-      ? `/b/${token}.bin`
-      : `${String(config.blobBase).replace(/\/+$/, "")}/v1/${token}.bin`;
+  if (config.takesReports) offerReport(token);
 
   let html;
   try {
-    const res = await fetch(blobUrl);
+    const res = await fetch(`/b/${token}.bin`);
     if (res.status === 404) {
-      statusEl.textContent = "This shared artifact was unpublished or expired after 30 days.";
+      statusEl.textContent = "This page is no longer shared.";
       return;
     }
     if (!res.ok) {
