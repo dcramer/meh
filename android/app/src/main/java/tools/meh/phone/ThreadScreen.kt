@@ -33,10 +33,10 @@ fun ThreadScreen(gateway: Gateway, card: ThreadCard, thread: String, trail: Trai
     val info = gateway.info(thread)
     val waiting = gateway.pageWaiting[thread] ?: "loading"
     val next = if (gateway.answered[thread] == true) gateway.needsYou.firstOrNull { it != thread } else null
-    val space = info?.obj("space")
-    val unavailable = space?.str("unavailable").orEmpty()
-    val livesAway = if (info != null && !info.bool("is_there")) {
-        "${info.str("worker_name")} is ${info.str("worker_state").lowercase()}, and this conversation lives there"
+    val space = info?.space
+    val unavailable = space?.unavailable.orEmpty()
+    val livesAway = if (info != null && !info.isThere) {
+        "${info.workerName} is ${info.workerState.lowercase()}, and this conversation lives there"
     } else null
     BackHandler(gateway.canDismiss && !LocalCovered.current) { gateway.ask("dismiss") }
 
@@ -51,28 +51,28 @@ fun ThreadScreen(gateway: Gateway, card: ThreadCard, thread: String, trail: Trai
                     "loading" -> Cover(null)
                     "gone" -> Cover("This thread was deleted.")
                     "crashed" -> Cover("This conversation keeps crashing. Open another thread and come back to try again.")
-                    "offline" -> Cover(livesAway?.let { "$it. It'll open once ${info?.str("worker_name")} is back." })
+                    "offline" -> Cover(livesAway?.let { "$it. It'll open once ${info?.workerName} is back." })
                 }
             }
             Column(Modifier.widthIn(max = ReadingColumn.reading + column.margin * 2).fillMaxWidth()) {
                 if (next != null) {
-                    NextBar(gateway.info(next)?.str("title").orEmpty(), column) {
+                    NextBar(gateway.info(next)?.title.orEmpty(), column) {
                         gateway.answered.remove(thread)
                         trail.open(next)
                     }
                 }
-                if (info != null && !info.isNull("usage_says")) {
-                    UsageLine(info.str("usage_says"), column) { gateway.showsUsage = info.str("profile") }
+                info?.usageSays?.let { says ->
+                    UsageLine(says, column) { gateway.showsUsage = info.profile }
                 }
                 if (unavailable.isNotEmpty()) {
                     UnavailableBar(unavailable, column)
                 } else if (!gateway.canOperate) {
                     UnavailableBar("This ${deviceKind()} can only read threads.", column, icon = null)
                 } else {
-                    if (info != null && space?.bool("picks_its_model") == true) {
+                    if (info != null && space?.picksItsModel == true) {
                         StartsWith(gateway, card, thread, info, space, column)
                     }
-                    if (info?.bool("expired") == true) {
+                    if (info?.hasExpired == true) {
                         Box(Modifier.padding(horizontal = column.margin, vertical = column.bottomGap)) {
                             PlainButton("Continue in a new thread") {
                                 gateway.keepDrafts()
@@ -92,8 +92,8 @@ fun ThreadScreen(gateway: Gateway, card: ThreadCard, thread: String, trail: Trai
 @Composable
 private fun ThreadComposer(gateway: Gateway, thread: String, column: ReadingColumn) {
     val info = gateway.info(thread)
-    val prompt = info?.str("prompt") ?: "Reply"
-    val stoppable = info?.bool("stoppable") == true
+    val prompt = info?.prompt ?: "Reply"
+    val stoppable = info?.canStop == true
     var sending by remember { mutableStateOf(false) }
     var justSent by remember { mutableStateOf(false) }
     var stopping by remember(stoppable) { mutableStateOf(false) }
@@ -180,18 +180,18 @@ private fun TopBar(
         if (back != null) IconButton("chevron-left", "Back", action = back)
         else if (showSidebar != null) ShowSidebarButton(backToThreads = true, showSidebar)
         val info = gateway.info(thread) ?: return@Row
-        val parent = info.str("parent")
-        val within = info.str("parent_title")
-        val opensParent = parent.isNotEmpty() && within.isNotEmpty()
-        val isElsewhere = opensParent && info.bool("in_another_project")
-        val title = info.str("title")
-        val space = info.obj("space")
+        val parent = info.parent
+        val within = info.parentTitle
+        val opensParent = parent != null && within != null
+        val isElsewhere = opensParent && info.inAnotherProject
+        val title = info.title
+        val space = info.space
         if (space != null) {
-            ProjectIconView(info.obj("project_tile"))
+            ProjectIconView(info.projectTile)
             Spacer(Modifier.width(10.dp))
         }
-        val words = if (opensParent) {
-            Modifier.press { trail.open(parent) }.semantics { contentDescription = if (isElsewhere) "$title, in $within, project ${info.str("project_name")}" else "$title, in $within" }
+        val words = if (parent != null && within != null) {
+            Modifier.press { trail.open(parent) }.semantics { contentDescription = if (isElsewhere) "$title, in $within, project ${info.projectName}" else "$title, in $within" }
         } else Modifier.semantics(mergeDescendants = true) { heading() }
         Column(
             Modifier.weight(1f).fillMaxHeight().then(words),
@@ -200,8 +200,8 @@ private fun TopBar(
             Text(title, style = Type.barTitle, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val syncNote = gateway.syncNote
             val hasSpaceProfile = space != null &&
-                info.str("profile_name").isNotEmpty() &&
-                space.bool("has_begun")
+                info.profileName != null &&
+                space.hasBegun
             if (syncNote?.isUpdating == false) {
                 FirstThatFits(
                     { BesideTitleLine(gateway, info, syncNote, namesDevice = true, namesProfile = true) },
@@ -234,7 +234,7 @@ private fun TopBar(
 }
 
 @Composable
-private fun BesideProject(tile: JSONObject?, fallbackIcon: String, words: String) {
+private fun BesideProject(tile: ProjectIcon?, fallbackIcon: String, words: String) {
     val look = LocalLook.current
     Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
         if (tile != null) {
@@ -249,45 +249,40 @@ private fun BesideProject(tile: JSONObject?, fallbackIcon: String, words: String
 @Composable
 private fun BesideTitleLine(
     gateway: Gateway,
-    info: JSONObject,
+    info: ThreadInfo,
     syncNote: SyncNote?,
     namesDevice: Boolean,
     namesProfile: Boolean
 ) {
-    val within = info.str("parent_title")
-    val opensParent = info.str("parent").isNotEmpty() && within.isNotEmpty()
-    val isElsewhere = opensParent && info.bool("in_another_project")
-    val space = info.obj("space")
-    val pr = info.obj("pr")
+    val within = info.parentTitle.takeIf { info.parent != null }
+    val isElsewhere = within != null && info.inAnotherProject
+    val space = info.space
+    val pr = info.pr
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f, fill = false)) {
             if (space != null) {
-                val deviceName = space.str("device_name").ifEmpty { info.str("worker_name") }
-                val deviceIcon = space.str("device_icon").ifEmpty { info.str("worker_icon") }
-                val online = if (!space.isNull("online")) space.bool("online") else info.bool("online")
-                val deviceState = space.str("device_state").ifEmpty { info.str("worker_state") }
-                val label = if (online) deviceName else "$deviceName, ${deviceState.lowercase()}"
-                BesideTitle(deviceIcon, label.takeIf { namesDevice }, spokenName = label)
-            } else if (opensParent) Within(within) else BesideProject(
-                info.obj("project_tile"),
-                info.str("project_icon"),
-                info.str("project_name")
+                val label = if (space.isOnline) space.deviceName else "${space.deviceName}, ${space.deviceState.lowercase()}"
+                BesideTitle(space.deviceIcon, label.takeIf { namesDevice }, spokenName = label)
+            } else if (within != null) Within(within) else BesideProject(
+                info.projectTile,
+                info.projectIcon,
+                info.projectName
             )
         }
         if (isElsewhere) {
             Box(Modifier.weight(1f, fill = false)) {
                 BesideProject(
-                    info.obj("project_tile"),
-                    info.str("project_icon"),
-                    info.str("project_name")
+                    info.projectTile,
+                    info.projectIcon,
+                    info.projectName
                 )
             }
         }
-        val profileName = info.str("profile_name")
-        val hasProfile = profileName.isNotEmpty() && (space == null || space.bool("has_begun"))
+        val profileName = info.profileName.orEmpty()
+        val hasProfile = profileName.isNotEmpty() && (space == null || space.hasBegun)
         val profile = @Composable {
             BesideTitle(
-                info.str("profile_icon"),
+                info.profileIcon.orEmpty(),
                 profileName.takeIf { namesProfile && !isElsewhere },
                 spokenName = profileName
             )
@@ -300,10 +295,10 @@ private fun BesideTitleLine(
         } else if (hasProfile) {
             profile()
         }
-        if (space == null && (gateway.state.optInt("workers") > 1 || !info.bool("online"))) {
-            val name = info.str("worker_name")
-            val device = if (info.bool("online")) name else "$name, ${info.str("worker_state").lowercase()}"
-            BesideTitle(info.str("worker_icon"), device.takeIf { namesDevice && !isElsewhere }, spokenName = device)
+        if (space == null && (gateway.state.optInt("workers") > 1 || !info.isOnline)) {
+            val name = info.workerName
+            val device = if (info.isOnline) name else "$name, ${info.workerState.lowercase()}"
+            BesideTitle(info.workerIcon, device.takeIf { namesDevice && !isElsewhere }, spokenName = device)
         }
         if (pr != null) PullRequestNumber(pr)
     }
@@ -337,15 +332,15 @@ private fun BesideTitle(icon: String, words: String?, spokenName: String? = null
 }
 
 @Composable
-private fun PullRequestNumber(pr: JSONObject) {
+private fun PullRequestNumber(pr: PullRequests) {
     Row(
-        Modifier.clearAndSetSemantics { contentDescription = pr.str("says") },
+        Modifier.clearAndSetSemantics { contentDescription = pr.says },
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        PullRequestIcon(pr)
+        PullRequestIcon(pr.icon, pr.tone)
         Text(
-            pr.str("words"), style = Type.label.copy(fontFeatureSettings = "tnum"),
+            pr.words, style = Type.label.copy(fontFeatureSettings = "tnum"),
             color = LocalLook.current.quiet, maxLines = 1
         )
     }
@@ -381,19 +376,19 @@ private fun UsageLine(words: String, column: ReadingColumn, action: () -> Unit) 
 
 @Composable
 private fun StartsWith(
-    gateway: Gateway, card: ThreadCard, thread: String, info: JSONObject, space: JSONObject, column: ReadingColumn
+    gateway: Gateway, card: ThreadCard, thread: String, info: ThreadInfo, space: SpaceInfo, column: ReadingColumn
 ) {
     val look = LocalLook.current
     val focus = LocalFocusManager.current
-    val notice = space.str("notice")
+    val notice = space.notice.orEmpty()
     if (notice.isNotEmpty()) Text(
         notice, Modifier.fillMaxWidth().padding(horizontal = column.margin, vertical = 6.dp),
         style = Type.control, color = look.quiet
     )
-    val profile = info.str("profile_name")
+    val profile = info.profileName.orEmpty()
     if (profile.isEmpty()) return
     val models = gateway.models.obj(thread)
-    val model = models?.str("says") ?: info.str("model_name")
+    val model = models?.str("says") ?: info.modelName
     Row(
         Modifier.fillMaxWidth().heightIn(min = Size.row).press {
             focus.clearFocus()
@@ -403,7 +398,7 @@ private fun StartsWith(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(info.str("profile_icon").ifEmpty { "cpu" })
+        Icon(info.profileIcon ?: "cpu")
         Text(
             listOf(profile, model).filter { it.isNotEmpty() }.joinToString(" · "), Modifier.weight(1f, fill = false),
             style = Type.control, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis

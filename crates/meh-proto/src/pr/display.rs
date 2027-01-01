@@ -3,6 +3,7 @@ use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Tone {
     Quiet,
@@ -17,6 +18,11 @@ pub enum Tone {
     feature = "typescript",
     derive(ts_rs::TS),
     ts(rename = "PullRequestDrawn")
+)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    schemars(rename = "PullRequest")
 )]
 pub struct PrDisplay {
     pub number: u64,

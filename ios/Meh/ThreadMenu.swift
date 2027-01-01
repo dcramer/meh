@@ -11,11 +11,11 @@ struct ThreadActions: View {
             if let all = info.pr?.each, all.count > 1 {
                 ForEach(all, id: \.url) { one in Button("\(one.title), \(one.says)") { gateway.open(one) } }
             }
-            ForEach(acts.on(row.thread, info.menu ?? []).flatMap { $0 }) { Button($0.name, action: $0.act) }
+            ForEach(acts.on(row.thread, info.menu).flatMap { $0 }) { Button($0.name, action: $0.act) }
         }
-        ForEach(row.moves ?? [], id: \.direction) { move in
+        ForEach(row.moves, id: \.direction) { move in
             Button(move.words) {
-                gateway.tell(["ask": "move_in_sidebar", "item": row.item ?? [:], "direction": move.direction])
+                gateway.tell(["ask": "move_in_sidebar", "thread": row.thread, "direction": move.direction.rawValue])
             }
         }
     }
@@ -71,7 +71,7 @@ final class Acts {
 
     struct Archiving: Identifiable {
         let thread: String
-        let asks: Question
+        let asks: ArchiveQuestion
         var id: String { thread }
     }
 
@@ -90,13 +90,13 @@ final class Acts {
 
     func on(_ thread: String, _ menu: [[ThreadMenuItem]]) -> [[Act]] {
         menu.map { group in
-            group.map { item in Act(name: item.name, icon: item.icon) { self.run(item, on: thread) } }
+            group.map { item in Act(name: item.name, icon: item.icon) { self.run(item.action, on: thread) } }
         }
     }
 
     func menu(for thread: String) -> UIMenu? {
         guard let info = gateway.threads[thread] else { return nil }
-        var groups = on(thread, info.menu ?? []).map { UIMenu(options: .displayInline, children: $0.map(Self.line)) }
+        var groups = on(thread, info.menu).map { UIMenu(options: .displayInline, children: $0.map(Self.line)) }
         if let all = info.pr, all.each.count > 1 {
             let lines = all.each.map { one in
                 let line = Self.line(Act(name: "\(one.title), \(one.says)", icon: one.icon) { self.gateway.open(one) })
@@ -116,18 +116,18 @@ final class Acts {
         return line
     }
 
-    private func run(_ item: ThreadMenuItem, on thread: String) {
-        if let command = item.command {
-            var what: [String: Any] = ["do": command.do]
-            if let pinned = command.pinned { what["pinned"] = pinned }
-            return tell(thread, what)
-        }
-        switch item.opens {
-        case "archive": askToArchive(thread)
-        case "rename": askToRename(thread)
-        case "set_goal": gateway.setGoal(in: thread)
-        case "space_form": gateway.openSpaceForm(promoting: thread)
-        default: break
+    private func run(_ action: ThreadMenuAction, on thread: String) {
+        switch action {
+        case .stop: stop(thread)
+        case .pin(let pinned): tell(thread, ["do": "pin", "pinned": pinned])
+        case .markRead: tell(thread, ["do": "read"])
+        case .markUnread: markUnread(thread)
+        case .detach: tell(thread, ["do": "detach"])
+        case .restore: restore(thread)
+        case .archive: askToArchive(thread)
+        case .rename: askToRename(thread)
+        case .setGoal: gateway.setGoal(in: thread)
+        case .promoteToSpace: gateway.openSpaceForm(promoting: thread)
         }
     }
 

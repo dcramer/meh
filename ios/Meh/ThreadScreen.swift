@@ -63,7 +63,7 @@ struct ThreadScreen: View {
                         UnavailableBar(words: "This \(Platform.device) can only read threads.", icon: nil)
                     } else {
                         if let space, let info, space.picksItsModel { startsWith(info, space) }
-                        if info?.expired == true { goesOn } else { composer }
+                        if info?.hasExpired == true { goesOn } else { composer }
                     }
                 }
                 .frame(maxWidth: Column.reading + column.margin * 2)
@@ -79,7 +79,7 @@ struct ThreadScreen: View {
         .onChange(of: look) { host.setGround(look) }
         .onChange(of: gateway.dragged) { Keyboard.dismiss() }
         .onChange(of: thread) { stopping = false }
-        .onChange(of: info?.stoppable) { _, canStop in
+        .onChange(of: info?.canStop) { _, canStop in
             if canStop != true { stopping = false }
         }
     }
@@ -115,17 +115,14 @@ struct ThreadScreen: View {
     private var note: String? {
         guard let info else { return nil }
         if let space = info.space {
-            let name = space.deviceName ?? info.workerName
-            let online = space.online ?? info.online
-            let state = space.deviceState ?? info.workerState
-            return online ? name : "\(name), \(state.lowercased())"
+            return space.isOnline ? space.deviceName : "\(space.deviceName), \(space.deviceState.lowercased())"
         }
         return info.projectName
     }
 
     private var noteIcon: String? {
         guard let info else { return nil }
-        if let space = info.space { return space.deviceIcon ?? info.workerIcon }
+        if let space = info.space { return space.deviceIcon }
         return info.projectIcon
     }
 
@@ -136,8 +133,8 @@ struct ThreadScreen: View {
     }
 
     private var device: TopBarItem? {
-        guard let info, info.space == nil, gateway.workers > 1 || !info.online else { return nil }
-        return TopBarItem(icon: info.workerIcon, name: info.online ? info.workerName : "\(info.workerName), \(info.workerState.lowercased())")
+        guard let info, info.space == nil, gateway.workers > 1 || !info.isOnline else { return nil }
+        return TopBarItem(icon: info.workerIcon, name: info.isOnline ? info.workerName : "\(info.workerName), \(info.workerState.lowercased())")
     }
 
     @ViewBuilder
@@ -181,7 +178,7 @@ struct ThreadScreen: View {
     private var composer: some View {
         Composer(
             draft: thread, prompt: info?.prompt ?? "Reply", most: 6, skills: skills, canSend: !sending,
-            stop: info?.stoppable == true && !sending
+            stop: info?.canStop == true && !sending
                 ? .init(isOff: justSent || stopping, act: stop) : nil,
             send: send)
     }

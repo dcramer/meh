@@ -1655,11 +1655,11 @@ fn working_rings_stop_moving_when_disconnected() {
             .changes(|its| its.patch("running", true));
     });
     let view = viewed(&mut bench);
-    assert_eq!(view["sections"][0]["rows"][0]["working"], true);
+    assert_eq!(view["sections"][0]["rows"][0]["is_working"], true);
 
     bench.actor.told(Told::Offline("timed out".into()));
     let view = viewed(&mut bench);
-    assert_eq!(view["sections"][0]["rows"][0]["working"], false);
+    assert_eq!(view["sections"][0]["rows"][0]["is_working"], false);
 }
 
 #[test]
@@ -2084,7 +2084,7 @@ fn pinning_and_unpinning_a_page_updates_the_view_even_without_manage_scope() {
     bench.actor.dirty = true;
     let view = viewed(&mut bench);
     assert_eq!(view["pages"].as_array().map(Vec::len), Some(0));
-    assert_eq!(view["page_groups"][0]["pages"][0]["pinned"], false);
+    assert_eq!(view["page_groups"][0]["pages"][0]["is_pinned"], false);
 
     bench.ask(json!({
         "ask": "pin_page",
@@ -2095,7 +2095,7 @@ fn pinning_and_unpinning_a_page_updates_the_view_even_without_manage_scope() {
     let view = viewed(&mut bench);
     assert_eq!(view["pages"].as_array().map(Vec::len), Some(1));
     assert_eq!(view["pages"][0]["name"], "Issues");
-    assert_eq!(view["page_groups"][0]["pages"][0]["pinned"], true);
+    assert_eq!(view["page_groups"][0]["pages"][0]["is_pinned"], true);
 
     bench.ask(json!({
         "ask": "pin_page",
@@ -2105,7 +2105,7 @@ fn pinning_and_unpinning_a_page_updates_the_view_even_without_manage_scope() {
     }));
     let view = viewed(&mut bench);
     assert_eq!(view["pages"].as_array().map(Vec::len), Some(0));
-    assert_eq!(view["page_groups"][0]["pages"][0]["pinned"], false);
+    assert_eq!(view["page_groups"][0]["pages"][0]["is_pinned"], false);
 }
 
 mod automations;

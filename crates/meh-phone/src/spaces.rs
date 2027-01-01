@@ -1,4 +1,4 @@
-use crate::view;
+use crate::{icons, thread_info};
 use meh_client::{
     formatting::sentence,
     spaces::{self, NewSpace, Promoting},
@@ -224,13 +224,13 @@ fn render(index: &Index, form: &OpenForm, can_operate: bool) -> Value {
             json!({
                 "id": owner.device,
                 "name": owner.name,
-                "icon": view::icon(index, owner.device),
+                "icon": thread_info::device_icon(index, owner.device),
             })
         })
         .collect();
     let device = form.new.device;
     let device_name = device.map(|id| index.state.device_name(id));
-    let device_icon = device.map(|id| view::icon(index, id));
+    let device_icon = device.map(|id| thread_info::device_icon(index, id));
     let can_pick_device = owners.iter().any(|owner| Some(owner.device) != device);
     let groups = device
         .map(|id| spaces::groups(index, id))
@@ -250,7 +250,7 @@ fn render(index: &Index, form: &OpenForm, can_operate: bool) -> Value {
                 "id": id,
                 "name": name,
                 "selected": form.new.linked_projects.contains(&id),
-                "project_icon": icons.get(&id).map(view::project_icon_json),
+                "project_icon": icons.get(&id).map(icons::of_project),
             })
         })
         .collect();

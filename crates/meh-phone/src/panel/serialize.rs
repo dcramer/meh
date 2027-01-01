@@ -1,4 +1,4 @@
-use crate::{panel::expanded_item::ShownId, view::project_icon_json};
+use crate::{icons, panel::expanded_item::ShownId};
 use meh_client::{
     attachments,
     files::{
@@ -15,6 +15,7 @@ use meh_client::{
     },
 };
 use meh_link::api::{Index, views::Place};
+use meh_phone_api::ProjectIcon;
 use meh_proto::{
     formatting::count,
     id::ThreadId,
@@ -84,11 +85,11 @@ impl<'a> Around<'a> {
         }
     }
 
-    fn project_icon(&self) -> Option<Value> {
+    fn project_icon(&self) -> Option<ProjectIcon> {
         let thread = self.pictures.as_ref()?.thread;
         let target = self.index.threads.get(&thread)?.target;
         let icon = project_icon::of_target(&self.index.state.projects, target)?;
-        Some(project_icon_json(&icon))
+        Some(icons::of_project(&icon))
     }
 
     fn is_a_pick(&self, open: &Value) -> bool {

@@ -521,7 +521,7 @@ fn unpromoted_runs_stay_hidden_on_mobile_until_replied_to() {
     assert!(
         found
             .iter()
-            .all(|row| row["place"]["thread"] != json!(run_thread)),
+            .all(|row| row["place"]["id"] != json!(run_thread)),
         "unpromoted run must never appear in mobile search: {found:?}"
     );
 

@@ -1,8 +1,12 @@
 use super::*;
-use meh_client::{files::LARGEST_WORDS, link::stub_gateway::Says, sidebar::Direction};
+use meh_client::{
+    files::LARGEST_WORDS,
+    link::stub_gateway::Says,
+    sidebar::{Direction, item_of},
+};
 use meh_link::{
     api::{
-        ErrorCode, Index, SidebarItem,
+        ErrorCode, Index,
         spaces::{SpaceEntry, SpaceFiles},
     },
     client::ClientError,
@@ -122,7 +126,7 @@ impl Visit {
     fn rows(&mut self, group: &str) -> Vec<Value> {
         let view = self.view();
         let mut sections = view["sections"].as_array().expect("sections").iter();
-        let section = sections.find(|section| section["group"] == group);
+        let section = sections.find(|section| section["id"] == group);
         let rows = section.and_then(|section| section["rows"].as_array().cloned());
         rows.unwrap_or_default()
     }
@@ -137,13 +141,12 @@ impl Visit {
         self.ask(json!({"ask": "tell", "thread": thread, "command": command}));
     }
 
-    fn moves(&mut self, item: &Value, direction: &str) {
-        self.ask(json!({"ask": "move_in_sidebar", "item": item, "direction": direction}));
+    fn moves(&mut self, thread: &Value, direction: &str) {
+        self.ask(json!({"ask": "move_in_sidebar", "thread": thread, "direction": direction}));
     }
 
-    fn drops(&mut self, item: &Value, section: &str, before: &Value) {
-        let drop =
-            json!({"ask": "drop_in_sidebar", "item": item, "section": section, "before": before});
+    fn drops(&mut self, thread: &Value, section: &str, before: &Value) {
+        let drop = json!({"ask": "drop_in_sidebar", "thread": thread, "section": section, "before": before});
         self.ask(drop);
     }
 
@@ -162,7 +165,7 @@ impl Visit {
     fn row(&mut self, name: &str) -> Value {
         let view = self.view();
         let of_spaces = &view["sections"][0];
-        assert_eq!(of_spaces["group"], "spaces");
+        assert_eq!(of_spaces["id"], "spaces");
         let mut rows = of_spaces["rows"].as_array().expect("rows").iter();
         let row = rows.find(|row| row["title"] == name);
         row.expect("a row").clone()
@@ -245,7 +248,7 @@ fn deleting_spaces_hide_everything_of_a_space() {
     let mut its = visit();
     let (home, launch) = (its.space("Home"), its.space("Launch"));
     let view = its.view();
-    assert_eq!(view["sections"][0]["group"], "spaces");
+    assert_eq!(view["sections"][0]["id"], "spaces");
     assert!(!view["threads"][home.to_string()].is_null());
     let is_home = |row: &Value| row["title"] == "Home";
     assert!(its.found("home").iter().any(is_home));
@@ -259,14 +262,13 @@ fn deleting_spaces_hide_everything_of_a_space() {
 
     let view = its.view();
     let sections = view["sections"].as_array().expect("sections");
-    assert!(sections.iter().all(|section| section["group"] != "spaces"));
+    assert!(sections.iter().all(|section| section["id"] != "spaces"));
     let rows = sections
         .iter()
         .flat_map(|its| its["rows"].as_array().expect("rows"));
-    assert!(
-        rows.clone()
-            .all(|row| row["project_icon"]["kind"] != "space")
-    );
+    let spaces = its.index.spaces.values().map(|its| json!(its.thread_id));
+    let spaces: Vec<_> = spaces.collect();
+    assert!(rows.clone().all(|row| !spaces.contains(&row["thread"])));
     let threads = view["threads"].as_object().expect("threads");
     for thread in its.index.spaces.values().map(|its| its.thread_id) {
         assert!(!threads.contains_key(&thread.to_string()));
@@ -280,7 +282,7 @@ fn deleting_spaces_hide_everything_of_a_space() {
     assert!(!its.found("home").iter().any(is_home));
 
     its.marks_spaces_deleting(false);
-    assert_eq!(its.view()["sections"][0]["group"], "spaces");
+    assert_eq!(its.view()["sections"][0]["id"], "spaces");
 }
 
 #[test]
@@ -294,12 +296,12 @@ fn a_folded_section_hides_its_rows_and_says_what_waits_in_them() {
 
     let section = its.view()["sections"][0].clone();
     assert_eq!(section["name"], "Spaces");
-    assert_eq!(section["folded"], false);
+    assert_eq!(section["is_folded"], false);
     assert_eq!(section["hides"], Value::Null);
 
     its.ask(json!({"ask": "folded_sections", "sections": ["spaces", "unknown"]}));
     let section = its.view()["sections"][0].clone();
-    assert_eq!(section["folded"], true);
+    assert_eq!(section["is_folded"], true);
     assert_eq!(section["rows"], json!([]));
     assert_eq!(section["hides"]["state"], "needs_you");
 
@@ -323,8 +325,8 @@ fn a_space_row_has_a_round_icon_and_what_happens_below_it() {
     let home = its.row("Home");
     let icon = &home["project_icon"];
     assert_eq!(
-        (&icon["kind"], &icon["glyph"]),
-        (&json!("space"), &json!("house"))
+        (&icon["type"], &icon["glyph"]),
+        (&json!("tile"), &json!("house"))
     );
     assert!(
         home["aloud"]
@@ -358,7 +360,7 @@ fn a_space_row_has_a_round_icon_and_what_happens_below_it() {
     its.told(index);
     let launch = its.row("Launch");
     assert_eq!(
-        (&launch["state"], &launch["for_you"]),
+        (&launch["state"], &launch["is_for_you"]),
         (&json!("needs_you"), &json!(true))
     );
     assert_eq!(launch["asks"], "Which photo?");
@@ -395,9 +397,9 @@ fn a_space_icon_is_an_image_a_known_glyph_or_a_monogram_in_one_of_six_tints() {
     let image = is(None, Some("abc"));
     assert_eq!(
         (
-            &image["image_sum"],
-            &image["fades_on_dark"],
-            &image["fades_on_light"]
+            &image["image"]["sum"],
+            &image["image"]["fades_on_dark"],
+            &image["image"]["fades_on_light"]
         ),
         (&json!("abc"), &json!(true), &json!(false))
     );
@@ -410,23 +412,19 @@ fn a_space_says_where_it_is_and_a_child_leads_back_to_it() {
     let pantry = its.space("Pantry");
     let view = its.view();
     let info = &view["threads"][launch.to_string()];
-    assert_eq!(info["space"]["where"], "studio · acme-api, acme-web");
     assert_eq!(info["space"]["device_name"], "studio");
     assert!(!info["space"]["device_icon"].as_str().unwrap().is_empty());
     assert_eq!(info["space"]["device_state"], "Online");
-    assert_eq!(info["space"]["online"], true);
+    assert_eq!(info["space"]["is_online"], true);
     assert!(!info["profile_name"].as_str().unwrap().is_empty());
     assert!(!info["profile_icon"].as_str().unwrap().is_empty());
-    assert_eq!(
-        (&info["project"], &info["project_name"]),
-        (&json!(""), &json!("Space"))
-    );
+    assert_eq!(info["project_name"], "Space");
     assert_eq!(info["project_tile"]["glyph"], "rocket");
     assert_eq!(info["space"]["has_begun"], true);
     assert_eq!(info["space"]["picks_its_model"], false);
 
     let away = &view["threads"][pantry.to_string()];
-    assert_eq!(away["space"]["online"], false);
+    assert_eq!(away["space"]["is_online"], false);
     assert_eq!(away["space"]["device_state"], "Offline");
 
     let mut threads = view["threads"].as_object().expect("threads").values();
@@ -757,7 +755,7 @@ fn the_details_say_what_its_linked_to_and_where_to_manage_it() {
     let list = its.overview("Launch");
     let projects = list["space"]["projects"].as_array().expect("projects");
     assert_eq!(names(&list["space"]["projects"]), ["acme-api", "acme-web"]);
-    assert_eq!(projects[0]["project_icon"]["kind"], "monogram");
+    assert_eq!(projects[0]["project_icon"]["type"], "tile");
     assert!(!projects[0]["id"].as_str().unwrap().is_empty());
     let launch_profile = its
         .index
@@ -1060,7 +1058,7 @@ fn a_space_is_archived_and_restored_like_a_thread() {
     assert!(!titles(&mut its).contains(&"Home".to_owned()));
     let info = its.view()["threads"][home.to_string()].clone();
     let restore =
-        json!({"name": "Restore", "icon": "archive-restore", "command": {"do": "restore"}});
+        json!({"name": "Restore", "icon": "archive-restore", "action": {"type": "restore"}});
     let away = info["menu"].as_array().unwrap().last();
     assert_eq!(away, Some(&json!([restore])));
     assert_eq!(info["space"]["has_begun"], true);
@@ -1082,7 +1080,7 @@ fn pinned_threads_and_spaces_move_by_one_until_the_end_of_their_section() {
     for thread in &its.threads("recent")[..3] {
         its.pins(thread, true);
     }
-    for (group, kind) in [("pinned", "thread"), ("spaces", "space")] {
+    for group in ["pinned", "spaces"] {
         let rows = its.rows(group);
         let [first, second, .., last] = &rows[..] else {
             panic!("too few in {group}: {rows:?}");
@@ -1092,15 +1090,13 @@ fn pinned_threads_and_spaces_move_by_one_until_the_end_of_their_section() {
         assert_eq!(can_go(last), [true, false]);
 
         let before = its.threads(group);
-        let item = first["item"].clone();
-        assert!(item[kind].is_string(), "{item}");
-        its.moves(&item, "down");
+        its.moves(&before[0], "down");
         let after = its.threads(group);
         assert_eq!(after[..2], [before[1].clone(), before[0].clone()]);
         assert_eq!(after[2..], before[2..]);
-        its.moves(&item, "up");
+        its.moves(&before[0], "up");
         assert_eq!(its.threads(group), before);
-        its.moves(&item, "up");
+        its.moves(&before[0], "up");
         assert_eq!(its.threads(group), before, "it's first already");
     }
     assert!(
@@ -1118,8 +1114,9 @@ fn a_row_offers_the_moves_that_the_command_makes() {
     }
     for group in ["spaces", "pinned", "recent"] {
         for row in its.rows(group) {
-            let item: SidebarItem = serde_json::from_value(row["item"].clone()).expect("an item");
+            let thread = serde_json::from_value(row["thread"].clone()).expect("a thread");
             let actor = &its.bench.actor;
+            let item = item_of(&actor.board.index, thread);
             let made = [Direction::Up, Direction::Down].map(|direction| {
                 let moved = actor.board.move_by_one(&actor.showing(), item, direction);
                 moved.is_some()
@@ -1137,13 +1134,8 @@ fn a_dropped_row_lands_above_the_one_below_it() {
     }
     for group in ["pinned", "spaces"] {
         let before = its.threads(group);
-        let items: Vec<_> = its
-            .rows(group)
-            .iter()
-            .map(|row| row["item"].clone())
-            .collect();
-        let [first, second, third, ..] = &items[..] else {
-            panic!("too few in {group}: {items:?}");
+        let [first, second, third, ..] = &before[..] else {
+            panic!("too few in {group}: {before:?}");
         };
         its.drops(first, group, third);
         let after = its.threads(group);
@@ -1210,22 +1202,22 @@ fn a_drop_never_pins_or_unpins() {
     let space = its.rows("spaces").remove(0);
     let from_recent = its.rows("recent").remove(0);
     for section in all.into_iter().chain(["from_a_newer_app"]) {
-        its.drops(&from_recent["item"], section, &Value::Null);
-        its.drops(&from_recent["item"], section, &pinned[0]["item"]);
+        its.drops(&from_recent["thread"], section, &Value::Null);
+        its.drops(&from_recent["thread"], section, &pinned[0]["thread"]);
         if section != "pinned" {
-            its.drops(&pinned[0]["item"], section, &Value::Null);
+            its.drops(&pinned[0]["thread"], section, &Value::Null);
         }
         if section != "spaces" {
-            its.drops(&space["item"], section, &Value::Null);
+            its.drops(&space["thread"], section, &Value::Null);
         }
         assert_eq!(shown(&mut its), before, "dropped on {section}");
     }
 
     its.pins(&pinned[0]["thread"], false);
     let left = shown(&mut its);
-    let (item, before) = (&pinned[0]["item"], &pinned[1]["item"]);
+    let (thread, before) = (&pinned[0]["thread"], &pinned[1]["thread"]);
     let drop =
-        json!({"ask": "drop_in_sidebar", "item": item, "section": "pinned", "before": before});
+        json!({"ask": "drop_in_sidebar", "thread": thread, "section": "pinned", "before": before});
     its.bench.ask(drop);
     assert!(
         its.bench.actor.dirty,
@@ -1251,7 +1243,7 @@ fn moving_what_was_unpinned_meanwhile_never_pins_it_again() {
     let left = its.threads("pinned");
     assert!(!left.contains(&gone["thread"]));
     for direction in ["up", "down"] {
-        its.moves(&json!({"thread": gone["thread"]}), direction);
+        its.moves(&gone["thread"], direction);
         assert_eq!(its.threads("pinned"), left);
     }
 }
@@ -1338,7 +1330,9 @@ fn view_exposes_can_create_space_can_promote_and_new_space_in_jump() {
     let can_promote = |view: &Value, thread: ThreadId| {
         let menu = view["threads"][thread.to_string()]["menu"].as_array();
         let groups = menu.unwrap().iter().filter_map(Value::as_array);
-        groups.flatten().any(|item| item["opens"] == "space_form")
+        groups
+            .flatten()
+            .any(|item| item["action"]["type"] == "promote_to_space")
     };
     assert!(can_promote(&view, promotable));
     assert!(!can_promote(&view, home));
@@ -1347,10 +1341,10 @@ fn view_exposes_can_create_space_can_promote_and_new_space_in_jump() {
     let jump = its.found("new space");
     let new_space = jump
         .iter()
-        .find(|row| row["place"]["new_space"] == true)
+        .find(|row| row["place"]["type"] == "new_space")
         .expect("New space in Jump to anything");
     assert_eq!(new_space["title"], "New space");
-    assert_eq!(new_space["icon"], "layers");
+    assert_eq!(new_space["mark"]["name"], "layers");
 
     let mut index = (*its.bench.actor.board.index).clone();
     for worker in index.workers.values_mut() {
@@ -1363,7 +1357,7 @@ fn view_exposes_can_create_space_can_promote_and_new_space_in_jump() {
     assert!(
         its.found("new space")
             .iter()
-            .all(|row| row["place"]["new_space"] != true)
+            .all(|row| row["place"]["type"] != "new_space")
     );
 }
 
@@ -1385,7 +1379,7 @@ fn create_space_form_live_updates_and_submits() {
 
     let projects = form["linked_projects"].as_array().unwrap().clone();
     assert!(!projects.is_empty());
-    assert_eq!(projects[0]["project_icon"]["kind"], "monogram");
+    assert_eq!(projects[0]["project_icon"]["type"], "tile");
     let first_project = projects[0]["id"].as_str().unwrap().to_owned();
 
     its.ask(json!({
@@ -2060,7 +2054,7 @@ fn space_form_closes_on_suspend_and_reflects_operate_scope_and_device_group_chan
     assert!(
         its.found("new space")
             .iter()
-            .all(|row| row["place"]["new_space"] != true)
+            .all(|row| row["place"]["type"] != "new_space")
     );
 
     its.heard.clear();

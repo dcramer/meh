@@ -1,4 +1,7 @@
-use crate::panel::space::{details, panel_rows, root_space};
+use crate::{
+    icons,
+    panel::space::{details, panel_rows, root_space},
+};
 use meh_client::{
     client_state::ClientState,
     context_usage,
@@ -571,7 +574,7 @@ fn subthread_rows(all: &[subthreads::Row], is_live: bool) -> Vec<Value> {
                 "says": row.says,
                 "asks": row.asks,
                 "age": row.age,
-                "pr": row.pr,
+                "pr": row.pr.clone().map(icons::of_pull_requests),
             })
         })
         .collect()

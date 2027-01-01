@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -200,6 +201,7 @@ fun SubthreadPanelRow(row: JSONObject, turnIndex: Int, turnCount: Int, press: ()
     val isDone = group == "done" && row.str("state") != "failed"
     val asks = if (group == "needs_you") row.str("asks") else ""
     val age = row.str("age")
+    val pr = remember(row) { row.typedOrNull<PullRequests>("pr") }
     val said = listOf(row.str("title"), asks, row.str("says"), age).filter { it.isNotEmpty() }.joinToString(", ")
     Row(
         Modifier.fillMaxWidth()
@@ -226,7 +228,7 @@ fun SubthreadPanelRow(row: JSONObject, turnIndex: Int, turnCount: Int, press: ()
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            row.obj("pr")?.let { PullRequestIcon(it) }
+            pr?.let { PullRequestIcon(it.icon, it.tone) }
             if (age.isNotEmpty()) {
                 Text(age, style = Type.note.copy(fontFeatureSettings = "tnum"), color = look.faint, maxLines = 1)
             }

@@ -1,6 +1,7 @@
 use crate::*;
 use meh_proto::{
-    id::{DeviceId, ThreadId},
+    id::{ArtifactId, DeviceId, ProfileId, ProjectId, ThreadId},
+    pr::display::{PrDisplay, Tone},
     thread::State,
 };
 use meh_testing::generated_file_is_current;
@@ -8,6 +9,7 @@ use meh_testing::generated_file_is_current;
 const FOLDER: &str = "../../android/app/src/test/resources/phone_api";
 const DEVICE: &str = "01MB7GXXKJNHCTDAEGTVSGYPSS";
 const THREAD: &str = "01MB7PZCP4K48AX857ANA442AE";
+const OTHER_THREAD: &str = "01MB7PZCP4K48AX857ANA442A1";
 
 fn text(words: &str) -> String {
     words.to_owned()
@@ -15,6 +17,22 @@ fn text(words: &str) -> String {
 
 fn device() -> DeviceId {
     DEVICE.parse().unwrap()
+}
+
+fn thread() -> ThreadId {
+    THREAD.parse().unwrap()
+}
+
+fn artifact() -> ArtifactId {
+    THREAD.parse().unwrap()
+}
+
+fn project() -> ProjectId {
+    THREAD.parse().unwrap()
+}
+
+fn profile() -> ProfileId {
+    THREAD.parse().unwrap()
 }
 
 fn statuses() -> Vec<GatewayStatus> {
@@ -183,7 +201,7 @@ fn loads() -> Vec<DeviceLoad> {
         needs_you,
     };
     let line = || LoadThread {
-        thread: THREAD.parse::<ThreadId>().unwrap(),
+        thread: thread(),
         title: text("Port the parser"),
         about: text("calc"),
         says: text("30%"),
@@ -275,11 +293,414 @@ fn loads() -> Vec<DeviceLoad> {
     ]
 }
 
+fn tile() -> ProjectIcon {
+    ProjectIcon::Tile {
+        label: text("M"),
+        tint: 3,
+        glyph: Some(text("rocket")),
+        image: Some(ProjectImage {
+            sum: text("sum"),
+            fades_on_dark: true,
+            fades_on_light: false,
+        }),
+    }
+}
+
+fn plain_tile() -> ProjectIcon {
+    ProjectIcon::Tile {
+        label: text("M"),
+        tint: 0,
+        glyph: None,
+        image: None,
+    }
+}
+
+fn pulls() -> PullRequests {
+    let pull = |tone| PrDisplay {
+        number: 12,
+        title: text("Renew sessions"),
+        is_open: true,
+        url: text("https://example.com/12"),
+        icon: "git-pull-request",
+        tone,
+        status: text("Ready"),
+        says: text("Pull request 12, ready"),
+    };
+    let tones = [
+        Tone::Quiet,
+        Tone::Open,
+        Tone::Failed,
+        Tone::Queued,
+        Tone::Merged,
+    ];
+    PullRequests {
+        icon: text("git-pull-request"),
+        tone: Tone::Open,
+        words: text("5"),
+        says: text("5 pull requests, 5 open"),
+        each: tones.map(pull).into(),
+    }
+}
+
+fn artifact_menus() -> Vec<Vec<Vec<ArtifactMenuItem>>> {
+    let item = |action| ArtifactMenuItem {
+        name: text("Do it"),
+        icon: text("pin"),
+        is_destructive: action == ArtifactMenuAction::Delete,
+        action,
+    };
+    let inside = [
+        ArtifactMenuAction::ShowHistory,
+        ArtifactMenuAction::ViewSource,
+        ArtifactMenuAction::ExportHtml,
+        ArtifactMenuAction::Reload,
+        ArtifactMenuAction::PauseInspection,
+        ArtifactMenuAction::ResumeInspection,
+    ];
+    let all = [
+        ArtifactMenuAction::Open,
+        ArtifactMenuAction::Ask,
+        ArtifactMenuAction::Pin { pinned: true },
+        ArtifactMenuAction::MoveTo { thread: thread() },
+        ArtifactMenuAction::Archive,
+        ArtifactMenuAction::Restore,
+        ArtifactMenuAction::Rename,
+        ArtifactMenuAction::OpenExtension {
+            extension_id: text("own:share"),
+        },
+        ArtifactMenuAction::OpenThread { thread: thread() },
+        ArtifactMenuAction::Submenu {
+            groups: vec![inside.map(item).into()],
+        },
+        ArtifactMenuAction::Delete,
+    ];
+    vec![vec![], vec![all.map(item).into(), vec![]]]
+}
+
+fn sections() -> Vec<SidebarSection> {
+    let least = SidebarRow {
+        id: text("row:recent:1"),
+        thread: thread(),
+        title: text("Port the parser"),
+        state: State::Quiet,
+        is_working: false,
+        is_for_you: false,
+        aloud: text("Port the parser"),
+        project_icon: ProjectIcon::Chat,
+        asks: None,
+        detail: String::new(),
+        pr: None,
+        moves: vec![],
+        adopters: vec![],
+        artifacts: vec![],
+        total_artifacts: 0,
+        shows_artifacts: false,
+    };
+    let moves = [MoveDirection::Up, MoveDirection::Down].map(|direction| RowMove {
+        direction,
+        words: text("Move"),
+    });
+    let most = SidebarRow {
+        state: State::NeedsYou,
+        is_working: true,
+        is_for_you: true,
+        project_icon: tile(),
+        asks: Some(text("Which one?")),
+        detail: text("3m"),
+        pr: Some(pulls()),
+        moves: moves.into(),
+        adopters: vec![thread()],
+        artifacts: vec![SidebarArtifact {
+            id: artifact(),
+            name: text("Latency"),
+            icon: text("layout-grid"),
+            has_errors: true,
+            menu: artifact_menus().remove(1),
+        }],
+        total_artifacts: 7,
+        shows_artifacts: true,
+        ..least.clone()
+    };
+    vec![
+        SidebarSection {
+            id: text("recent"),
+            name: text("Recent"),
+            is_folded: false,
+            hides: None,
+            rows: vec![most, least],
+        },
+        SidebarSection {
+            id: text("other"),
+            name: text("Other"),
+            is_folded: true,
+            hides: Some(HiddenRows {
+                state: State::Failed,
+                says: text("1 failed"),
+            }),
+            rows: vec![],
+        },
+    ]
+}
+
+fn page_groups() -> Vec<SidebarPageGroup> {
+    let page = |unread: Option<UnreadTone>| SidebarPage {
+        id: text("sentry/issues"),
+        extension_id: "sentry".parse().unwrap(),
+        page: unread.map(|_| "issues".parse().unwrap()),
+        project: unread.map(|_| project()),
+        name: text("Issues"),
+        by: unread.map(|_| text("Sentry")),
+        icon: text("bug"),
+        is_pinned: unread.is_some(),
+        unread,
+    };
+    let unread = [
+        UnreadTone::Bad,
+        UnreadTone::Warn,
+        UnreadTone::Good,
+        UnreadTone::News,
+    ];
+    vec![SidebarPageGroup {
+        name: text("Across your projects"),
+        pages: unread
+            .map(Some)
+            .into_iter()
+            .chain([None])
+            .map(page)
+            .collect(),
+    }]
+}
+
+fn thread_infos() -> [ThreadInfo; 2] {
+    let least = ThreadInfo {
+        title: text("Port the parser"),
+        project_name: text("calc"),
+        project_icon: text("folder"),
+        project_tile: None,
+        space: None,
+        worker_name: text("ci"),
+        worker_icon: text("monitor"),
+        worker_state: text("Offline"),
+        is_there: false,
+        is_online: false,
+        prompt: text("Reply"),
+        profile: profile(),
+        profile_name: None,
+        profile_icon: None,
+        profile_says: None,
+        usage_says: None,
+        model_name: text("Large"),
+        has_expired: false,
+        can_stop: false,
+        menu: vec![],
+        asks_to_archive: None,
+        pr: None,
+        in_another_project: false,
+        parent: None,
+        parent_title: None,
+        top: None,
+    };
+    let actions = [
+        ThreadMenuAction::Stop,
+        ThreadMenuAction::Pin { pinned: false },
+        ThreadMenuAction::MarkRead,
+        ThreadMenuAction::MarkUnread,
+        ThreadMenuAction::Detach,
+        ThreadMenuAction::Restore,
+        ThreadMenuAction::Archive,
+        ThreadMenuAction::Rename,
+        ThreadMenuAction::SetGoal,
+        ThreadMenuAction::PromoteToSpace,
+    ];
+    let menu = actions.map(|action| ThreadMenuItem {
+        name: text("Do it"),
+        icon: text("pin"),
+        action,
+    });
+    let most = ThreadInfo {
+        project_tile: Some(plain_tile()),
+        space: Some(SpaceInfo {
+            device_name: text("ci"),
+            device_icon: text("monitor"),
+            device_state: text("Online"),
+            is_online: true,
+            unavailable: Some(text("It's on a device that's gone.")),
+            has_begun: true,
+            picks_its_model: true,
+            notice: Some(text("It starts on ci.")),
+        }),
+        is_there: true,
+        is_online: true,
+        profile_name: Some(text("Work")),
+        profile_icon: Some(text("cpu")),
+        profile_says: Some(text("40% left")),
+        usage_says: Some(text("5% left")),
+        has_expired: true,
+        can_stop: true,
+        menu: vec![menu.into()],
+        asks_to_archive: Some(ArchiveQuestion {
+            title: text("Archive it?"),
+            text: text("It stops."),
+            button: text("Archive"),
+        }),
+        pr: Some(pulls()),
+        in_another_project: true,
+        parent: Some(thread()),
+        parent_title: Some(text("Launch")),
+        top: Some(thread()),
+        ..least.clone()
+    };
+    [least, most]
+}
+
+fn views() -> Vec<PhoneView> {
+    let least = PhoneView {
+        pages: vec![],
+        page_groups: vec![],
+        unpinned_pages_unread: None,
+        pinned_artifacts: vec![],
+        sections: vec![],
+        waiting: vec![],
+        last: None,
+        threads: BTreeMap::new(),
+        projects: vec![],
+        devices: DeviceList::default(),
+    };
+    let ids = [thread(), OTHER_THREAD.parse().unwrap()];
+    let most = PhoneView {
+        pages: page_groups().remove(0).pages,
+        page_groups: page_groups(),
+        unpinned_pages_unread: Some(UnreadTone::Warn),
+        pinned_artifacts: vec![PinnedArtifact {
+            id: artifact(),
+            name: text("Latency"),
+            icon: text("layout-grid"),
+            menu: artifact_menus().remove(1),
+        }],
+        sections: sections(),
+        waiting: vec![thread()],
+        last: Some(LastOpen {
+            thread: Some(thread()),
+            is_covered: true,
+        }),
+        threads: ids.into_iter().zip(thread_infos()).collect(),
+        projects: vec![ProjectInfo {
+            id: project(),
+            name: text("calc"),
+        }],
+        devices: device_lists().remove(1),
+    };
+    vec![least, most]
+}
+
+fn searches() -> Vec<SearchResults> {
+    let message = FoundMessage {
+        seq: 42,
+        words: vec![text("parser")],
+        icon: Some(text("terminal")),
+        parts: [("port the ", false), ("parser", true)]
+            .map(|(words, is_found)| FoundPart {
+                text: text(words),
+                is_found,
+            })
+            .into(),
+    };
+    let state = FoundMark::State {
+        state: State::Working,
+        is_working: true,
+    };
+    let least = FoundItem {
+        place: FoundPlace::NewThread,
+        title: text("New thread"),
+        mark: FoundMark::Icon {
+            name: text("new-thread"),
+        },
+        detail: String::new(),
+        age: None,
+        is_archived: false,
+        message: None,
+    };
+    let of_thread = FoundItem {
+        place: FoundPlace::Thread { id: thread() },
+        mark: state,
+        detail: text("calc"),
+        age: Some(text("3m")),
+        is_archived: true,
+        message: Some(message),
+        ..least.clone()
+    };
+    let of_project = FoundItem {
+        place: FoundPlace::Project { id: project() },
+        mark: FoundMark::Project { icon: tile() },
+        ..least.clone()
+    };
+    let settings = [
+        SettingsPage::General,
+        SettingsPage::Devices,
+        SettingsPage::Profiles,
+        SettingsPage::Connectors,
+        SettingsPage::Skills,
+        SettingsPage::Extensions,
+    ];
+    let settings = settings.map(|page| FoundPlace::Settings { page });
+    let places = [
+        FoundPlace::Artifact {
+            id: artifact(),
+            name: text("Latency"),
+        },
+        FoundPlace::NewSpace,
+        FoundPlace::Profile { id: profile() },
+        FoundPlace::Device { id: device() },
+        FoundPlace::Connector { id: text("sentry") },
+        FoundPlace::SkillSource { from: text("home") },
+        FoundPlace::Notifications,
+        FoundPlace::Page {
+            extension_id: "sentry".parse().unwrap(),
+            page: Some("issues".parse().unwrap()),
+            project: Some(project()),
+        },
+        FoundPlace::Page {
+            extension_id: "graph".parse().unwrap(),
+            page: None,
+            project: None,
+        },
+    ];
+    let others = places.into_iter().chain(settings).map(|place| FoundItem {
+        place,
+        ..least.clone()
+    });
+    vec![
+        SearchResults {
+            typed: text("zzz"),
+            groups: vec![],
+            empty: Some(text("No matches.")),
+            note: Some(text("Older threads weren't searched.")),
+        },
+        SearchResults {
+            typed: text("parser"),
+            groups: vec![FoundGroup {
+                name: text("Threads"),
+                found: [least.clone(), of_thread, of_project]
+                    .into_iter()
+                    .chain(others)
+                    .collect(),
+            }],
+            empty: None,
+            note: None,
+        },
+    ]
+}
+
 #[test]
 fn kotlin_reads_what_rust_sends() {
     let samples = [
         ("gateway_status", serde_json::to_string_pretty(&statuses())),
-        ("device_list", serde_json::to_string_pretty(&device_lists())),
+        ("phone_view", serde_json::to_string_pretty(&views())),
+        (
+            "artifact_menu",
+            serde_json::to_string_pretty(&artifact_menus()),
+        ),
+        ("search_results", serde_json::to_string_pretty(&searches())),
         ("device_load", serde_json::to_string_pretty(&loads())),
     ];
     for (name, all) in samples {

@@ -28,14 +28,14 @@ struct ChoicePick: Codable, Equatable, Hashable, Sendable {
     }
 }
 
-struct ChoiceMark: Codable, Equatable, Sendable {
-    let projectIcon: ProjectIconInfo?
+struct ChoiceMark: Decodable, Equatable, Sendable {
+    let projectIcon: ProjectIcon?
     let icon: String?
     let full: Int?
     let of: Int?
 }
 
-struct Choice: Codable, Equatable, Identifiable, Sendable {
+struct Choice: Decodable, Equatable, Identifiable, Sendable {
     let mark: ChoiceMark
     let name: String
     let says: String
@@ -45,7 +45,7 @@ struct Choice: Codable, Equatable, Identifiable, Sendable {
     var id: ChoicePick { pick }
 }
 
-struct AllOfThem: Codable, Equatable, Sendable {
+struct AllOfThem: Decodable, Equatable, Sendable {
     let name: String
     let title: String
     let search: String
@@ -59,7 +59,7 @@ struct TurnsOn: Codable, Equatable, Identifiable, Sendable {
     var id: String { key }
 }
 
-struct ChoiceList: Codable, Equatable, Identifiable, Sendable {
+struct ChoiceList: Decodable, Equatable, Identifiable, Sendable {
     let name: String
     let mark: ChoiceMark
     let says: String
@@ -70,26 +70,26 @@ struct ChoiceList: Codable, Equatable, Identifiable, Sendable {
     var id: String { name }
 }
 
-struct StartUnder: Codable, Equatable, Sendable {
+struct StartUnder: Decodable, Equatable, Sendable {
     let mark: ChoiceMark?
     let name: String
 }
 
-struct StartTitle: Codable, Equatable, Sendable {
+struct StartTitle: Decodable, Equatable, Sendable {
     let name: String
     let mark: ChoiceMark?
     let under: [StartUnder]
     let said: String
 }
 
-struct StartChoices: Codable, Equatable, Sendable {
+struct StartChoices: Decodable, Equatable, Sendable {
     let project: String?
     let title: StartTitle?
     let lists: [ChoiceList]
     let notice: String?
 }
 
-struct ThreadModels: Codable, Sendable {
+struct ThreadModels: Decodable, Sendable {
     let menus: [ChoiceList]
     let threads: [String: Int]
 

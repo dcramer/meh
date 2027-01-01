@@ -42,187 +42,10 @@ struct ReplyTo: Equatable, Sendable {
     }
 }
 
-struct ProjectIconInfo: Codable, Hashable, Sendable {
-    let kind: String
-    let label: String?
-    let tint: Int?
-    let glyph: String?
-    let imageSum: String?
-    let fadesOnDark: Bool?
-    let fadesOnLight: Bool?
-}
-
-struct SidebarArtifact: Codable, Identifiable, Hashable, Sendable {
-    let id: String
-    let name: String
-    let icon: String
-    let hasErrors: Bool
-    let menu: [[ArtifactMenuItem]]?
-}
-
-struct SidebarRow: Codable, Identifiable, Hashable, Sendable {
-    let id: String
-    let thread: String
-    let title: String
-    let state: RowState
-    let forYou: Bool
-    let working: Bool
-    let aloud: String
-    let project: String?
-    let projectId: String?
-    let projectIcon: ProjectIconInfo?
-    let asks: String?
-    let detail: String
-    let pr: PullRequests?
-    let spaceId: String?
-    let artifacts: [SidebarArtifact]?
-    let totalArtifacts: Int?
-    let artifactsExpanded: Bool?
-    let item: [String: String]?
-    let moves: [SidebarMove]?
-    let adopters: [String]?
-
-    var canMove: Bool { !(moves ?? []).isEmpty }
-    var canDrag: Bool { canMove || !(adopters ?? []).isEmpty }
-}
-
-struct SidebarMove: Codable, Hashable, Sendable {
-    let direction: String
-    let words: String
-}
-
-struct SidebarPage: Codable, Identifiable, Equatable, Sendable {
-    let id: String
-    let extensionId: String
-    let page: String?
-    let name: String
-    let by: String?
-    let icon: String
-    let place: Where
-    let pinned: Bool?
-    let unread: String?
-
-    var isPinned: Bool { pinned ?? false }
-
-    private enum CodingKeys: String, CodingKey {
-        case id, extensionId = "extension", page, name, by, icon, place, pinned, unread
-    }
-}
-
-struct SidebarPageGroup: Codable, Identifiable, Equatable, Sendable {
-    let name: String
-    let pages: [SidebarPage]
-    var id: String { name }
-}
-
-struct SidebarSection: Codable, Identifiable, Equatable, Sendable {
-    let id: String
-    let name: String
-    let group: String
-    let folded: Bool?
-    let hides: HiddenRows?
-    var rows: [SidebarRow]
-}
-
-struct HiddenRows: Codable, Equatable, Sendable {
-    let state: RowState
-    let says: String
-}
-
-struct PullRequest: Codable, Hashable, Sendable {
-    let number: Int
-    let title: String
-    let url: String
-    let icon: String
-    let tone: Tone
-    let status: String
-    let says: String
-}
-
-struct PullRequests: Codable, Hashable, Sendable {
-    let icon: String
-    let tone: Tone
-    let words: String
-    let says: String
-    let each: [PullRequest]
-}
-
 extension Gateway {
     func open(_ pr: PullRequest) {
         tell(["ask": "open_link", "url": pr.url])
     }
-}
-
-struct SpaceInfo: Codable, Equatable, Sendable {
-    let `where`: String
-    let deviceName: String?
-    let deviceIcon: String?
-    let deviceState: String?
-    let online: Bool?
-    let unavailable: String?
-    let hasBegun: Bool
-    let picksItsModel: Bool
-    let notice: String?
-}
-
-struct ThreadInfo: Codable, Equatable, Sendable {
-    let title: String
-    let project: String
-    let projectName: String
-    let projectIcon: String
-    let projectTile: ProjectIconInfo?
-    let space: SpaceInfo?
-    let worker: String
-    let workerName: String
-    let workerIcon: String
-    let workerState: String
-    let isThere: Bool
-    let online: Bool
-    let prompt: String
-    let profile: String
-    let profileName: String?
-    let profileIcon: String?
-    let profileSays: String?
-    let usageSays: String?
-    let model: String
-    let modelName: String
-    let expired: Bool
-    let stoppable: Bool
-    let menu: [[ThreadMenuItem]]?
-    let asksToArchive: Question?
-    let pr: PullRequests?
-    let inAnotherProject: Bool
-    let parent: String?
-    let parentTitle: String?
-    let top: String?
-    let lastActiveMs: UInt64
-
-    var livesAway: String? {
-        isThere ? nil : "\(workerName) is \(workerState.lowercased()), and this conversation lives there"
-    }
-}
-
-struct ThreadMenuItem: Codable, Equatable, Sendable {
-    struct Command: Codable, Equatable, Sendable {
-        let `do`: String
-        let pinned: Bool?
-    }
-
-    let name: String
-    let icon: String
-    let command: Command?
-    let opens: String?
-}
-
-struct Question: Codable, Equatable, Sendable {
-    let title: String
-    let text: String
-    let button: String
-}
-
-struct ProjectInfo: Codable, Identifiable, Hashable, Sendable {
-    let id: String
-    let name: String
 }
 
 struct SpeechWord: Codable, Identifiable, Equatable, Sendable {
@@ -233,6 +56,29 @@ struct SpeechWord: Codable, Identifiable, Equatable, Sendable {
 }
 
 extension DeviceInfo: Identifiable {}
+extension PinnedArtifact: Identifiable {}
+extension ProjectInfo: Identifiable {}
+extension SidebarArtifact: Identifiable {}
+extension SidebarSection: Identifiable {}
+
+extension SidebarRow: Identifiable {
+    var canMove: Bool { !moves.isEmpty }
+    var canDrag: Bool { canMove || !adopters.isEmpty }
+}
+
+extension SidebarPage: Identifiable {
+    var place: Where { Where(page: extensionId, named: page, project: project) }
+}
+
+extension SidebarPageGroup: Identifiable {
+    var id: String { name }
+}
+
+extension ThreadInfo {
+    var livesAway: String? {
+        isThere ? nil : "\(workerName) is \(workerState.lowercased()), and this conversation lives there"
+    }
+}
 
 struct ProfileDevice: Codable, Identifiable, Equatable, Sendable {
     let id: String
@@ -357,42 +203,29 @@ struct ProviderSignInState: Codable, Equatable, Sendable {
     let why: String?
 }
 
-struct LastOpen: Codable, Equatable, Sendable {
-    let thread: String?
-    let covered: Bool
-}
-
 struct WentOn: Equatable, Sendable {
     let thread: String?
     let project: String?
     let from: String?
 }
 
-struct PinnedArtifact: Codable, Equatable, Identifiable, Sendable {
-    let id: String
-    let name: String
-    let icon: String
-    let thread: String?
-    let menu: [[ArtifactMenuItem]]?
+private struct ViewHeard: Decodable {
+    let typed: PhoneView
+    let rest: UntypedView
+
+    init(from decoder: any Decoder) throws {
+        typed = try PhoneView(from: decoder)
+        rest = try UntypedView(from: decoder)
+    }
 }
 
-private struct ViewHeard: Decodable {
+private struct UntypedView: Decodable {
     let synced: Bool
     let greeting: String
     let illustration: String
     let allQuiet: String
     let workers: Int
-    let pages: [SidebarPage]?
-    let pinnedArtifacts: [PinnedArtifact]?
-    let pageGroups: [SidebarPageGroup]?
-    let unpinnedPagesUnread: String?
-    let sections: [SidebarSection]
-    let waiting: [String]
-    let last: LastOpen?
     let conversationView: String?
-    let threads: [String: ThreadInfo]
-    let projects: [ProjectInfo]
-    let devices: DeviceList
     let manages: Bool
     let canOperate: Bool?
     let canAdmin: Bool?
@@ -509,7 +342,7 @@ final class Gateway {
     var pinnedPages: [SidebarPage] = []
     var pinnedArtifacts: [PinnedArtifact] = []
     var pageGroups: [SidebarPageGroup] = []
-    var unpinnedPagesUnread: String?
+    var unpinnedPagesUnread: UnreadTone?
     var sections: [SidebarSection] = []
     var waiting: [String] = []
     var last: LastOpen?
@@ -580,7 +413,7 @@ final class Gateway {
     var typesIn: String?
     var replyPickedFromPanel: String?
     var wentOn: WentOn?
-    var found: HeardFound?
+    var found: SearchResults?
     var startOver: String?
     var left: String?
     var usage: Usage?
@@ -696,8 +529,8 @@ final class Gateway {
     }
     var pagesLabel: String {
         switch unpinnedPagesUnread {
-        case "bad", "warn": "Pages, needs you"
-        case .some: "Pages, new"
+        case .bad, .warn: "Pages, needs you"
+        case .good, .news: "Pages, new"
         case nil: "Pages"
         }
     }
@@ -1155,12 +988,7 @@ final class Gateway {
             wentOn = WentOn(
                 thread: said["thread"] as? String, project: said["project"] as? String, from: said["from"] as? String
             )
-        case "found":
-            let groups = said["groups"] as? [[String: Any]] ?? []
-            found = HeardFound(
-                typed: said["typed"] as? String ?? "", groups: Sidebar.read(groups),
-                empty: said["empty"] as? String, note: said["note"] as? String
-            )
+        case "found": found = Self.read(SearchResults.self, from: data)
         case "start_over": startOver = said["project"] as? String
         case "left": left = said["project"] as? String ?? ""
         case "sign_in":
@@ -1406,24 +1234,25 @@ final class Gateway {
     }
 
     private func hearView(_ data: Data) {
-        guard let view = Self.read(ViewHeard.self, from: data) else { return }
+        guard let heard = Self.read(ViewHeard.self, from: data) else { return }
+        let (typed, view) = (heard.typed, heard.rest)
         greeting = view.greeting
         illustration = view.illustration
         allQuiet = view.allQuiet
         workers = view.workers
-        pinnedPages = view.pages ?? []
-        pinnedArtifacts = view.pinnedArtifacts ?? []
-        pageGroups = view.pageGroups ?? []
-        unpinnedPagesUnread = view.unpinnedPagesUnread
-        sections = view.sections
-        waiting = view.waiting
-        last = view.last
+        pinnedPages = typed.pages
+        pinnedArtifacts = typed.pinnedArtifacts
+        pageGroups = typed.pageGroups
+        unpinnedPagesUnread = typed.unpinnedPagesUnread
+        sections = typed.sections
+        waiting = typed.waiting
+        last = typed.last
         conversationView = view.conversationView ?? "summary"
-        threads = view.threads
-        projects = view.projects
-        devices = view.devices.devices
-        devicesSay = view.devices.says
-        devicesAreOld = view.devices.isOld
+        threads = typed.threads
+        projects = typed.projects
+        devices = typed.devices.devices
+        devicesSay = typed.devices.says
+        devicesAreOld = typed.devices.isOld
         manages = view.manages
         canOperate = view.canOperate ?? true
         canAdmin = view.canAdmin ?? false

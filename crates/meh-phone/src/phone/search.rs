@@ -1,11 +1,12 @@
 use super::{Actor, Done};
-use crate::view;
+use crate::search_results;
 use meh_client::{
     formatting::sentence,
     now_ms,
     search::{Looking, Typed},
 };
 use meh_link::{api::threads::ThreadsFound, client::ClientError, search::Results};
+use meh_phone_api::{PhoneEvent, SearchResults};
 use meh_proto::id::ThreadId;
 use serde_json::json;
 use tokio::task::AbortHandle;
@@ -135,20 +136,20 @@ impl Actor {
         let connected = self.has_synced && !self.is_disconnected();
         let can_operate = self.can_operate();
         let typed = looking.words();
-        let groups = view::found(index, typed, looking, now_ms(), connected, can_operate);
+        let groups =
+            search_results::groups(index, typed, looking, now_ms(), connected, can_operate);
         let note = trouble.clone().or_else(|| looking.not_searched(index));
-        let is_empty = groups.as_array().is_none_or(Vec::is_empty);
+        let is_empty = groups.is_empty();
         let empty = (is_empty && note.is_none()).then(|| match looking.is_done() {
             true => "No matches.",
             false => "Searching…",
         });
-        self.tell(json!({
-            "heard": "found",
-            "typed": typed,
-            "groups": groups,
-            "empty": empty,
-            "note": note,
-        }));
+        self.tell(json!(PhoneEvent::Found(SearchResults {
+            typed: typed.to_owned(),
+            groups,
+            empty: empty.map(str::to_owned),
+            note,
+        })));
     }
 
     pub(super) fn jump_to(&mut self, jump: PendingJump) {

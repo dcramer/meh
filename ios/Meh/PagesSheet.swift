@@ -99,7 +99,7 @@ private struct PagesSheetRow: View {
                         .foregroundStyle(look.quiet)
                         .frame(width: Size.markColumn, height: Size.markColumn)
                         .overlay(alignment: .topTrailing) {
-                            if let unread = page.unread, !unread.isEmpty {
+                            if let unread = page.unread {
                                 Circle()
                                     .fill(look.pageUnread(unread))
                                     .frame(width: 6, height: 6)

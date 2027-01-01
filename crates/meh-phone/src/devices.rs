@@ -1,4 +1,4 @@
-use crate::{sign_ins, view::icon};
+use crate::{sign_ins, thread_info::device_icon as icon};
 use meh_client::{
     device_alerts::{self, About, why_suspended},
     devices::{self, hardware},

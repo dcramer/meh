@@ -4,19 +4,19 @@ import androidx.compose.runtime.staticCompositionLocalOf
 
 val LocalLook = staticCompositionLocalOf { Look.mehDark }
 
-fun Look.colour(tone: String) = when (tone) {
-    "open" -> open
-    "failed" -> failed
-    "queued" -> needsYou
-    "merged" -> merged
-    else -> quiet
+fun Look.colour(tone: Tone) = when (tone) {
+    Tone.Open -> open
+    Tone.Failed -> failed
+    Tone.Queued -> needsYou
+    Tone.Merged -> merged
+    Tone.Quiet -> quiet
 }
 
-fun Look.pageUnread(tone: String) = when (tone) {
-    "bad" -> failed
-    "warn" -> needsYou
-    "good" -> added
-    else -> news
+fun Look.pageUnread(tone: UnreadTone) = when (tone) {
+    UnreadTone.Bad -> failed
+    UnreadTone.Warn -> needsYou
+    UnreadTone.Good -> added
+    UnreadTone.News -> news
 }
 
 fun Look.projectTint(index: Int) = when (index.mod(6)) {

@@ -28,56 +28,51 @@ class Act(val name: String, val icon: String, val act: () -> Unit)
 
 class Acts(private val gateway: Gateway) {
     var renaming by mutableStateOf<String?>(null)
-    var archiving by mutableStateOf<Pair<String, JSONObject>?>(null)
+    var archiving by mutableStateOf<Pair<String, ArchiveQuestion>?>(null)
 
-    fun on(thread: String, info: JSONObject): List<List<Act>> {
-        val groups = info.optJSONArray("menu") ?: return emptyList()
-        return List(groups.length()) { at ->
-            val group = groups.getJSONArray(at)
-            List(group.length()) { of(thread, group.getJSONObject(it)) }
-        }
+    fun on(thread: String, info: ThreadInfo): List<List<Act>> = info.menu.map { group ->
+        group.map { item -> Act(item.name, item.icon) { run(item.action, thread) } }
     }
 
-    private fun of(thread: String, item: JSONObject) = Act(item.str("name"), item.str("icon")) {
-        val command = item.obj("command")
-        if (command != null) {
-            gateway.ask("tell", "thread" to thread, "command" to command)
-        } else when (item.str("opens")) {
-            "archive" -> askToArchive(thread)
-            "rename" -> renaming = thread
-            "set_goal" -> gateway.setGoal(thread)
-            "space_form" -> gateway.openSpaceForm(thread)
-        }
+    private fun run(action: ThreadMenuAction, thread: String) = when (action) {
+        ThreadMenuAction.Stop -> gateway.act(thread, "stop")
+        is ThreadMenuAction.Pin -> gateway.act(thread, "pin", "pinned" to action.pinned)
+        ThreadMenuAction.MarkRead -> gateway.act(thread, "read")
+        ThreadMenuAction.MarkUnread -> gateway.act(thread, "unread")
+        ThreadMenuAction.Detach -> gateway.act(thread, "detach")
+        ThreadMenuAction.Restore -> gateway.act(thread, "restore")
+        ThreadMenuAction.Archive -> askToArchive(thread)
+        ThreadMenuAction.Rename -> renaming = thread
+        ThreadMenuAction.SetGoal -> gateway.setGoal(thread)
+        ThreadMenuAction.PromoteToSpace -> gateway.openSpaceForm(thread)
     }
 
     private fun askToArchive(thread: String) {
-        val asks = gateway.info(thread)?.obj("asks_to_archive")
+        val asks = gateway.info(thread)?.asksToArchive
         if (asks == null) gateway.act(thread, "archive") else archiving = thread to asks
     }
 }
 
-private fun pullsOf(info: JSONObject) = info.obj("pr")?.rows("each").orEmpty()
-
 fun hasThreadMenu(gateway: Gateway, acts: Acts, thread: String): Boolean {
     val info = gateway.info(thread) ?: return false
-    return pullsOf(info).size > 1 || acts.on(thread, info).isNotEmpty()
+    return info.pr?.each.orEmpty().size > 1 || acts.on(thread, info).isNotEmpty()
 }
 
 @Composable
 fun ThreadMenu(gateway: Gateway, acts: Acts, thread: String, expanded: Boolean, dismiss: () -> Unit) {
     val info = gateway.info(thread) ?: return
     Menu(expanded, dismiss, 220.dp) {
-        val pr = info.obj("pr")
-        val pulls = pullsOf(info)
+        val pr = info.pr
+        val pulls = pr?.each.orEmpty()
         var showsPulls by remember(thread, expanded) { mutableStateOf(false) }
         if (pr != null && pulls.size > 1) {
             if (!showsPulls) {
-                MenuChoice(pr.str("says"), icon = { PullRequestIcon(pr, 16.dp) }) { showsPulls = true }
+                MenuChoice(pr.says, icon = { PullRequestIcon(pr.icon, pr.tone, 16.dp) }) { showsPulls = true }
             } else {
                 MenuChoice("Back", icon = { Icon("chevron-left", 16.dp) }) { showsPulls = false }
-                for (one in pulls) MenuChoice(one.str("title"), aboutPull(one), icon = { PullRequestIcon(one, 16.dp) }) {
+                for (one in pulls) MenuChoice(one.title, aboutPull(one), icon = { PullRequestIcon(one.icon, one.tone, 16.dp) }) {
                     dismiss()
-                    gateway.ask("open_link", "url" to one.str("url"))
+                    gateway.ask("open_link", "url" to one.url)
                 }
                 return@Menu
             }
@@ -98,7 +93,7 @@ internal fun MenuLine() {
     Spacer(Modifier.fillMaxWidth().height(1.dp).background(LocalLook.current.line))
 }
 
-fun aboutPull(pull: JSONObject) = "#${pull.str("number")} · ${pull.str("status")}"
+fun aboutPull(pull: PullRequest) = "#${pull.number} · ${pull.status}"
 
 @Composable
 fun Asking(gateway: Gateway, acts: Acts) {
@@ -112,7 +107,7 @@ fun Asking(gateway: Gateway, acts: Acts) {
     }
     if (isGone) return
     acts.renaming?.let { thread ->
-        val old = gateway.info(thread)?.str("title").orEmpty()
+        val old = gateway.info(thread)?.title.orEmpty()
         var title by remember(thread) { mutableStateOf(old) }
         var suggesting by remember(thread) { mutableStateOf(false) }
         var trouble by remember(thread) { mutableStateOf<String?>(null) }
@@ -188,12 +183,12 @@ fun Asking(gateway: Gateway, acts: Acts) {
     }
     acts.archiving?.let { (thread, asks) ->
         ConfirmAction(
-            asks.str("title"), asks.str("button"), { acts.archiving = null }, {
+            asks.title, asks.button, { acts.archiving = null }, {
                 gateway.act(thread, "archive")
                 acts.archiving = null
             }
         ) {
-            Text(asks.str("text"), style = Type.reading, color = look.quiet)
+            Text(asks.text, style = Type.reading, color = look.quiet)
         }
     }
 }

@@ -251,7 +251,7 @@ struct Root: View {
         case .page: trail.place = .page(Where(page: shot?.panel ?? ""))
         default:
             trail.place = first.map(Place.thread) ?? (last == nil ? .nothing : .newThread)
-            if last?.covered == false { trail.stay() }
+            if last?.isCovered == false { trail.stay() }
         }
     }
 

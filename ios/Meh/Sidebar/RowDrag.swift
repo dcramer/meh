@@ -57,19 +57,17 @@ final class RowDrag {
     }
 
     func drop(in gateway: Gateway) {
-        guard let section, let dragged = section.rows.first(where: { $0.id == row }), let item = dragged.item else {
-            return cancel()
-        }
+        guard let section, let dragged = section.rows.first(where: { $0.id == row }) else { return cancel() }
         let index = gateway.sections.firstIndex { $0.id == section.id }
         if let space = spaces.first(where: { $0.id == over }) {
             if let index { gateway.sections[index].rows.removeAll { $0.id == row } }
             cancel()
             return gateway.tell(["ask": "drop_on_space", "thread": dragged.thread, "space": space.thread])
         }
-        let below: Any = section.rows.first { $0.id == before }?.item ?? NSNull()
+        let below: Any = section.rows.first { $0.id == before }?.thread ?? NSNull()
         if let index { gateway.sections[index].rows = rows(of: section) }
         cancel()
-        gateway.tell(["ask": "drop_in_sidebar", "item": item, "section": section.id, "before": below])
+        gateway.tell(["ask": "drop_in_sidebar", "thread": dragged.thread, "section": section.id, "before": below])
     }
 
     func cancel() {
@@ -83,7 +81,7 @@ final class RowDrag {
         guard let row else { return }
         section = sections.first { $0.rows.contains { $0.id == row && $0.canDrag } }
         guard let dragged = section?.rows.first(where: { $0.id == row }) else { return cancel() }
-        spaces = sections.flatMap(\.rows).filter { dragged.adopters?.contains($0.thread) == true }
+        spaces = sections.flatMap(\.rows).filter { dragged.adopters.contains($0.thread) }
         move(to: finger, isInList: isInList)
     }
 

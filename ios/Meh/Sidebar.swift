@@ -1,59 +1,41 @@
 import SwiftUI
 
-struct HeardFound: Equatable, Sendable {
-    let typed: String
-    let groups: [FoundGroup]
-    let empty: String?
-    let note: String?
-}
-
-struct FoundMessage: Equatable, Sendable {
-    struct Part: Equatable, Sendable {
-        let text: String
-        let isFound: Bool
-    }
-
-    let seq: UInt64
-    let words: [String]
-    let icon: String?
-    let parts: [Part]
-
-    var line: String { parts.map(\.text).joined() }
-
-    init?(_ said: [String: Any]) {
-        guard let seq = (said["seq"] as? NSNumber)?.uint64Value else { return nil }
-        self.seq = seq
-        words = said["words"] as? [String] ?? []
-        icon = said["icon"] as? String
-        parts = (said["parts"] as? [[String: Any]] ?? []).map {
-            Part(text: $0["text"] as? String ?? "", isFound: $0["found"] as? Bool ?? false)
-        }
-    }
-}
-
-struct FoundGroup: Identifiable, Equatable, Sendable {
-    let name: String
-    let found: [Found]
+extension FoundGroup: Identifiable {
     var id: String { name }
 }
 
-struct Found: Identifiable, Equatable, Sendable {
-    let id: Int
-    let title: String
-    let detail: String
-    let age: String
-    let icon: String?
-    let projectIcon: ProjectIconInfo?
-    let isArchived: Bool
-    let state: RowState
-    let working: Bool
-    let place: Place?
-    let project: String?
-    let opensNewSpace: Bool
-    let message: FoundMessage?
-
+extension FoundItem {
     var said: String {
-        [title, isArchived ? "Archived" : "", detail, age, message?.line ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")
+        let all: [String?] = [title, isArchived ? "Archived" : nil, detail, age, message?.parts.map(\.text).joined()]
+        return all.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+}
+
+extension Place {
+    init?(_ found: FoundPlace) {
+        switch found {
+        case .thread(let id): self = .thread(id)
+        case .project, .newThread: self = .newThread
+        case .artifact(let id, let name): self = .artifact(id, name)
+        case .newSpace: return nil
+        case .settings(let page):
+            self =
+                switch page {
+                case .general: .settings
+                case .devices: .devices
+                case .profiles: .profiles
+                case .connectors: .connectors
+                case .skills: .skills
+                case .extensions: .extensions
+                }
+        case .profile(let id): self = .profile(id)
+        case .device(let id): self = .device(id)
+        case .connector(let id): self = .connector(id)
+        case .skillSource(let from): self = .skillSource(from)
+        case .notifications: self = .notifications
+        case .page(let extensionId, let page, let project):
+            self = .page(Where(page: extensionId, named: page, project: project))
+        }
     }
 }
 
@@ -143,8 +125,9 @@ struct Sidebar: View {
     private var activeFoundRings: [String] {
         var keys: [String] = []
         for group in found {
-            for item in group.found where item.icon == nil && item.state == .working && item.working {
-                let key = foundKey(group.name, item.id)
+            for (at, item) in group.found.enumerated() {
+                guard case .state(isWorking: true, state: .working) = item.mark else { continue }
+                let key = foundKey(group.name, at)
                 if visibleFound.contains(key) && !keys.contains(key) { keys.append(key) }
             }
         }
@@ -192,7 +175,7 @@ struct Sidebar: View {
                                         }
                                         .buttonStyle(Press())
                                         Menu {
-                                            ArtifactMenu(menu: item.menu ?? []) { run($0, on: item.id, named: item.name) }
+                                            ArtifactMenu(menu: item.menu) { run($0, on: item.id, named: item.name) }
                                         } label: {
                                             Icon(name: "ellipsis", size: 14)
                                                 .foregroundStyle(look.faint)
@@ -208,7 +191,7 @@ struct Sidebar: View {
                                             .fill(isOpen ? look.pick : .clear)
                                     }
                                     .contextMenu {
-                                        ArtifactMenu(menu: item.menu ?? []) { run($0, on: item.id, named: item.name) }
+                                        ArtifactMenu(menu: item.menu) { run($0, on: item.id, named: item.name) }
                                     }
                                 }
                             }
@@ -320,7 +303,7 @@ struct Sidebar: View {
     }
 
     private func pruneVisibleFound(in groups: [FoundGroup]) {
-        let alive = Set(groups.flatMap { group in group.found.map { foundKey(group.name, $0.id) } })
+        let alive = Set(groups.flatMap { group in group.found.indices.map { foundKey(group.name, $0) } })
         visibleFound.formIntersection(alive)
     }
 
@@ -337,7 +320,7 @@ struct Sidebar: View {
     @ViewBuilder
     private func rows(of section: SidebarSection) -> some View {
         SectionToggle(section: section) { toggle(section) }
-        if ["spaces", "pinned"].contains(section.group) {
+        if ["spaces", "pinned"].contains(section.id) {
             VStack(alignment: .leading, spacing: 0) { threads(in: section) }
         } else {
             threads(in: section)
@@ -348,10 +331,7 @@ struct Sidebar: View {
         let selected = selectedThread
         return ForEach(drag.rows(of: section)) { row in
             let isRowOpen = selected == row.thread
-            let rowArtifacts = row.artifacts ?? []
-            let totalArtifacts = row.totalArtifacts ?? rowArtifacts.count
-            let hasArtifacts = totalArtifacts > 0
-            let isExpanded = hasArtifacts && (row.artifactsExpanded ?? false)
+            let isExpanded = row.showsArtifacts
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 0) {
                     RowView(
@@ -362,7 +342,7 @@ struct Sidebar: View {
                     ) {
                         go(.thread(row.thread))
                     }
-                    if hasArtifacts {
+                    if row.totalArtifacts > 0 {
                         Button {
                             gateway.tell(["ask": "toggle_thread_artifacts", "thread": row.thread])
                         } label: {
@@ -377,7 +357,7 @@ struct Sidebar: View {
                 }
                 if isExpanded {
                     VStack(alignment: .leading, spacing: 1) {
-                        ForEach(rowArtifacts) { art in
+                        ForEach(row.artifacts) { art in
                             let isArtOpen = selectedArtifact == art.id
                             HStack(spacing: 0) {
                                 Button {
@@ -405,7 +385,7 @@ struct Sidebar: View {
                                 }
                                 .buttonStyle(Press())
                                 Menu {
-                                    ArtifactMenu(menu: art.menu ?? []) { run($0, on: art.id, named: art.name) }
+                                    ArtifactMenu(menu: art.menu) { run($0, on: art.id, named: art.name) }
                                 } label: {
                                     Icon(name: "ellipsis", size: 14)
                                         .foregroundStyle(look.faint)
@@ -421,7 +401,7 @@ struct Sidebar: View {
                                 in: RoundedRectangle(cornerRadius: Rounded.control)
                             )
                         }
-                        let extra = max(0, totalArtifacts - rowArtifacts.count)
+                        let extra = max(0, row.totalArtifacts - row.artifacts.count)
                         if extra > 0 {
                             Button {
                                 if let openThreadOverview {
@@ -455,19 +435,18 @@ struct Sidebar: View {
     }
 
     private func toggle(_ section: SidebarSection) {
-        let isFolded = section.folded ?? false
-        if section.group == "other" {
-            otherThreadsOpen = isFolded
+        if section.id == "other" {
+            otherThreadsOpen = section.isFolded
         } else {
-            foldedSections.set(section.group, isFolded: !isFolded)
+            foldedSections.set(section.id, isFolded: !section.isFolded)
         }
     }
 
     private func rows(of group: FoundGroup, rings: [String]) -> some View {
         let turnCount = max(rings.count, 1)
         return Section {
-            ForEach(group.found) { found in
-                let key = foundKey(group.name, found.id)
+            ForEach(Array(group.found.enumerated()), id: \.offset) { at, found in
+                let key = foundKey(group.name, at)
                 let turnIndex = rings.firstIndex(of: key) ?? 0
                 FoundRow(found: found, turnIndex: turnIndex, turnCount: turnCount) { open(found) }
                     .onScrollVisibilityChange(threshold: 0.25) { visible in
@@ -495,15 +474,14 @@ struct Sidebar: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    private func open(_ found: Found) {
-        if found.opensNewSpace {
+    private func open(_ found: FoundItem) {
+        guard let place = Place(found.place) else {
             stopLooking()
             Keyboard.dismiss()
             gateway.openSpaceForm()
             return
         }
-        guard let place = found.place else { return }
-        if let project = found.project {
+        if case .project(let project) = found.place {
             UserDefaults.standard.set(project, forKey: NewThreadScreen.lastProject)
             gateway.tell(["ask": "compose", "project": project])
         }
@@ -516,12 +494,15 @@ struct Sidebar: View {
         choose(chosen)
     }
 
-    private func run(_ item: ArtifactMenuItem, on artifact: String, named name: String) {
-        if let command = item.command { return gateway.artifact.send(command, for: artifact) }
-        switch item.opens {
-        case "artifact": go(.artifact(artifact, name))
-        case "rename": renamingArtifact = RenamedArtifact(id: artifact, name: name)
-        default: break
+    private func run(_ action: ArtifactMenuAction, on artifact: String, named name: String) {
+        switch action {
+        case .pin, .moveTo, .archive, .restore:
+            if let command = action.command { gateway.artifact.send(command, for: artifact) }
+        case .open: go(.artifact(artifact, name))
+        case .rename: renamingArtifact = RenamedArtifact(id: artifact, name: name)
+        case .ask, .showHistory, .viewSource, .exportHtml, .reload, .pauseInspection, .resumeInspection, .delete,
+            .openExtension, .openThread, .submenu:
+            break
         }
     }
 
@@ -548,71 +529,10 @@ struct Sidebar: View {
         gateway.tell(["ask": "jump", "typed": typed])
     }
 
-    private func show(_ heard: HeardFound?) {
+    private func show(_ heard: SearchResults?) {
         let typed = looking.trimmingCharacters(in: .whitespaces)
         guard let heard, heard.typed == typed else { return }
         (found, nothingFound, foundNote) = (heard.groups, heard.empty, heard.note)
-    }
-
-    static func read(_ groups: [[String: Any]]) -> [FoundGroup] {
-        groups.map { group in
-            let its = group["found"] as? [[String: Any]] ?? []
-            return FoundGroup(name: group["name"] as? String ?? "", found: its.enumerated().map(Self.read))
-        }
-    }
-
-    private static func read(_ at: Int, _ one: [String: Any]) -> Found {
-        let place = one["place"] as? [String: Any] ?? [:]
-        let goes: Place? =
-            if place["page"] != nil { .page(Where(place)) }
-            else if let artifact = place["artifact"] as? String {
-                .artifact(artifact, place["name"] as? String ?? (one["title"] as? String ?? "Artifact"))
-            }
-            else if let thread = place["thread"] as? String { .thread(thread) }
-            else if place["new_thread"] != nil || place["project"] != nil { .newThread }
-            else if let profile = place["profile"] as? String { .profile(profile) }
-            else if let device = place["device"] as? String { .device(device) }
-            else if let connector = place["connector"] as? String { .connector(connector) }
-            else if let source = place["skill_source"] as? String { .skillSource(source) }
-            else if let settings = place["settings"] as? String {
-                switch settings {
-                case "Devices": .devices
-                case "Profiles": .profiles
-                case "Connectors": .connectors
-                case "Skills": .skills
-                case "Extensions": .extensions
-                default: .settings
-                }
-            }
-            else if place["notifications"] != nil { .notifications }
-            else { nil }
-        let projectIcon: ProjectIconInfo? = (one["project_icon"] as? [String: Any]).flatMap { raw in
-            guard let kind = raw["kind"] as? String else { return nil }
-            return ProjectIconInfo(
-                kind: kind,
-                label: raw["label"] as? String,
-                tint: raw["tint"] as? Int,
-                glyph: raw["glyph"] as? String,
-                imageSum: raw["image_sum"] as? String,
-                fadesOnDark: raw["fades_on_dark"] as? Bool,
-                fadesOnLight: raw["fades_on_light"] as? Bool
-            )
-        }
-        return Found(
-            id: at,
-            title: one["title"] as? String ?? "",
-            detail: one["detail"] as? String ?? "",
-            age: one["age"] as? String ?? "",
-            icon: one["icon"] as? String,
-            projectIcon: projectIcon,
-            isArchived: one["archived"] as? Bool ?? false,
-            state: (one["state"] as? String).flatMap(RowState.init(rawValue:)) ?? .quiet,
-            working: one["working"] as? Bool ?? false,
-            place: goes,
-            project: place["page"] == nil ? place["project"] as? String : nil,
-            opensNewSpace: place["new_space"] != nil,
-            message: (one["said"] as? [String: Any]).flatMap(FoundMessage.init)
-        )
     }
 
     private var head: some View {
@@ -749,7 +669,7 @@ private struct SectionToggle: View {
     let action: () -> Void
     @Environment(\.look) private var look
 
-    private var isFolded: Bool { section.folded ?? false }
+    private var isFolded: Bool { section.isFolded }
 
     private var says: String {
         let does = "\(isFolded ? "Expand" : "Collapse") \(section.name)"
@@ -794,7 +714,7 @@ private struct PageRow: View {
                     .foregroundStyle(isOpen ? look.text : look.quiet)
                     .frame(width: Size.markColumn, height: Size.markColumn)
                     .overlay(alignment: .topTrailing) {
-                        if let unread = page.unread, !unread.isEmpty {
+                        if let unread = page.unread {
                             Circle()
                                 .fill(look.pageUnread(unread))
                                 .frame(width: 6, height: 6)
@@ -1085,7 +1005,7 @@ private struct ReachabilitySheet: View {
 }
 
 private struct ProjectTile: View {
-    let icon: ProjectIconInfo?
+    let icon: ProjectIcon
     let state: RowState
     let working: Bool
     let isOpen: Bool
@@ -1169,7 +1089,7 @@ struct RowLabel: View {
             ProjectTile(
                 icon: row.projectIcon,
                 state: row.state,
-                working: row.working,
+                working: row.isWorking,
                 isOpen: isOpen,
                 isRaised: isRaised
             )
@@ -1177,8 +1097,8 @@ struct RowLabel: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(row.title)
-                        .font(.sans(Size.threadTitle, row.forYou ? .semibold : .regular))
-                        .foregroundStyle(isOpen || row.forYou ? look.text : look.thread)
+                        .font(.sans(Size.threadTitle, row.isForYou ? .semibold : .regular))
+                        .foregroundStyle(isOpen || row.isForYou ? look.text : look.thread)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if row.pr != nil || !row.detail.isEmpty {
@@ -1222,7 +1142,7 @@ private struct Beside: View {
 }
 
 private struct FoundRow: View {
-    let found: Found
+    let found: FoundItem
     let turnIndex: Int
     let turnCount: Int
     let action: () -> Void
@@ -1232,16 +1152,17 @@ private struct FoundRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: Sidebar.markGap) {
-                if let projectIcon = found.projectIcon {
-                    ProjectIconView(icon: projectIcon, size: 18)
+                switch found.mark {
+                case .project(let icon):
+                    ProjectIconView(icon: icon, size: 18)
                         .frame(width: Size.markColumn)
-                } else if let icon = found.icon {
-                    Icon(name: icon).foregroundStyle(look.quiet)
+                case .icon(let name):
+                    Icon(name: name).foregroundStyle(look.quiet)
                         .frame(width: Size.markColumn)
-                } else {
+                case .state(let isWorking, let state):
                     StateMark(
-                        state: found.state,
-                        working: found.working,
+                        state: state,
+                        working: isWorking,
                         turnIndex: turnIndex,
                         turnCount: turnCount,
                         boxSize: Size.markColumn
@@ -1255,7 +1176,7 @@ private struct FoundRow: View {
                             .lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     } second: {
-                        if !found.detail.isEmpty || !found.age.isEmpty { about }
+                        if !found.detail.isEmpty || found.age != nil { about }
                     }
                     if let message = found.message { line(of: message) }
                 }
@@ -1294,8 +1215,8 @@ private struct FoundRow: View {
                     .frame(maxWidth: scale.isLarge ? nil : 96, alignment: .trailing)
                     .fixedSize(horizontal: !scale.isLarge, vertical: false)
             }
-            if !found.age.isEmpty {
-                Beside(words: found.age)
+            if let age = found.age {
+                Beside(words: age)
                     .frame(minWidth: scale.isLarge ? nil : 28, alignment: .trailing)
                     .layoutPriority(1)
             }

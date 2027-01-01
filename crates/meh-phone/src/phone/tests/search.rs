@@ -102,15 +102,15 @@ fn what_was_said_comes_in_as_each_device_answers() {
         panic!("one row: {found}");
     };
     assert_eq!(row["title"], "Fix the login");
-    assert_eq!(row["place"]["thread"], json!(near));
+    assert_eq!(row["place"]["id"], json!(near));
     let said = json!({
         "seq": SEQ, "words": ["token"], "icon": null,
         "parts": [
-            {"text": "You: ", "found": false}, {"text": "The ", "found": false},
-            {"text": "token", "found": true}, {"text": " ran out", "found": false},
+            {"text": "You: ", "is_found": false}, {"text": "The ", "is_found": false},
+            {"text": "token", "is_found": true}, {"text": " ran out", "is_found": false},
         ],
     });
-    assert_eq!(row["said"], said);
+    assert_eq!(row["message"], said);
     assert_eq!(found["empty"], Value::Null);
 
     let second = hits(vec![hit(far, "token", 0..5)], [(far, old)].into());
@@ -213,7 +213,7 @@ fn a_thread_found_by_its_title_isnt_listed_again_for_its_words() {
     let found = bench.found().expect("it's told");
     let threads = |name| -> Vec<_> {
         let rows = group(&found, name).iter();
-        rows.map(|row| row["place"]["thread"].clone()).collect()
+        rows.map(|row| row["place"]["id"].clone()).collect()
     };
     let mut named = threads("Threads");
     named.sort_by_key(ToString::to_string);
@@ -287,11 +287,14 @@ fn a_hit_from_the_gateway_opens_at_its_message() {
     let mut its = spaces::visit();
     its.ask(json!({"ask": "jump", "typed": "the"}));
     let found = its.until(|said| {
-        said["heard"] == "found" && group(said, SAID).iter().any(|row| row["said"]["seq"] != 1)
+        said["heard"] == "found"
+            && group(said, SAID)
+                .iter()
+                .any(|row| row["message"]["seq"] != 1)
     });
     let mut rows = group(&found, SAID).iter();
-    let row = rows.find(|row| row["said"]["seq"] != 1).expect("a hit");
-    let (thread, said) = (&row["place"]["thread"], &row["said"]);
+    let row = rows.find(|row| row["message"]["seq"] != 1).expect("a hit");
+    let (thread, said) = (&row["place"]["id"], &row["message"]);
     its.ask(json!({
         "ask": "jump_to", "thread": thread, "seq": said["seq"], "words": said["words"],
     }));

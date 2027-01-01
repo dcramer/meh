@@ -139,7 +139,8 @@ private fun NotificationRow(gateway: Gateway, line: JSONObject, go: (String) -> 
         Modifier.semantics { contentDescription = line.str("aloud") }, open
     ) {
         val unread = line.bool("is_unread")
-        val tint = if (!line.isNull("tone")) look.colour(line.str("tone")) else if (unread) look.text else look.faint
+        val tone = enumNamed<Tone>(line.str("tone"))
+        val tint = if (tone != null) look.colour(tone) else if (unread) look.text else look.faint
         val isUpdate = !line.isNull("logo")
         if (isUpdate) Icon(line.str("logo"), color = look.quiet) else Icon(line.str("icon"), color = tint)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {

@@ -101,8 +101,8 @@ class ThreadCard {
         if (showsAll) return list(gateway)?.obj("all") != null
         return when (path.lastOrNull()) {
             null -> true
-            pullsPage -> info.obj("pr")?.rows("each").orEmpty().size > 1
-            usagePage -> gateway.state.rows("profiles").any { it.str("id") == info.str("profile") }
+            pullsPage -> info.pr?.each.orEmpty().size > 1
+            usagePage -> gateway.state.rows("profiles").any { it.str("id") == info.profile }
             else -> list(gateway) != null
         }
     }
@@ -169,7 +169,7 @@ fun ThreadCardOver(
                     contentAlignment = Alignment.TopStart
                 ) { at ->
                     val behind = if (isShown && at != card.path) Modifier.clearAndSetSemantics {} else Modifier.semantics {
-                        paneTitle = at.lastOrNull() ?: info.str("title")
+                        paneTitle = at.lastOrNull() ?: info.title
                     }
                     Column(behind.padding(aroundRows)) { Page(gateway, card, acts, thread, info, at, openSettings) }
                 }
@@ -180,7 +180,7 @@ fun ThreadCardOver(
 
 @Composable
 private fun ColumnScope.Page(
-    gateway: Gateway, card: ThreadCard, acts: Acts, thread: String, info: JSONObject, at: List<String>,
+    gateway: Gateway, card: ThreadCard, acts: Acts, thread: String, info: ThreadInfo, at: List<String>,
     openSettings: (String) -> Unit
 ) {
     val page = at.lastOrNull()
@@ -190,7 +190,7 @@ private fun ColumnScope.Page(
         when {
             page == null -> Menu(gateway, card, acts, thread, info)
             page == pullsPage -> Pulls(gateway, card, info)
-            page == usagePage -> UsagePage(gateway, info.str("profile")) {
+            page == usagePage -> UsagePage(gateway, info.profile) {
                 card.close()
                 openSettings(it)
             }
@@ -200,23 +200,23 @@ private fun ColumnScope.Page(
 }
 
 @Composable
-private fun Menu(gateway: Gateway, card: ThreadCard, acts: Acts, thread: String, info: JSONObject) {
-    val pr = info.obj("pr")
-    if (pr != null && pr.rows("each").size > 1) {
-        CardLine(pr.str("says"), opens = true, mark = { PullRequestIcon(pr, 18.dp) }) { card.go(pullsPage) }
+private fun Menu(gateway: Gateway, card: ThreadCard, acts: Acts, thread: String, info: ThreadInfo) {
+    val pr = info.pr
+    if (pr != null && pr.each.size > 1) {
+        CardLine(pr.says, opens = true, mark = { PullRequestIcon(pr.icon, pr.tone, 18.dp) }) { card.go(pullsPage) }
         Line()
     }
     val models = gateway.models.obj(thread)
-    val usage = info.str("profile_says")
+    val usage = info.profileSays.orEmpty()
     if (models != null) {
         CardLine(models.str("name"), models.str("says"), opens = true, mark = { ChoiceMarkView(models.obj("mark")) }) {
             models.obj("turns_on")?.let { card.turnsOn = it } ?: card.go(models.str("name"))
         }
     } else {
-        CardLine("Model", info.str("model_name"), enabled = false, mark = { Icon("cpu", 18.dp) }) {}
+        CardLine("Model", info.modelName, enabled = false, mark = { Icon("cpu", 18.dp) }) {}
     }
     if (usage.isNotEmpty()) {
-        val opens = gateway.state.rows("profiles").any { it.str("id") == info.str("profile") }
+        val opens = gateway.state.rows("profiles").any { it.str("id") == info.profile }
         CardLine(usagePage, usage, opens, enabled = opens, mark = { Icon("gauge", 18.dp) }) { card.go(usagePage) }
     }
     val isTranscript = gateway.state.str("conversation_view") == "transcript"
@@ -256,11 +256,11 @@ private fun Models(gateway: Gateway, card: ThreadCard, list: JSONObject) {
 }
 
 @Composable
-private fun Pulls(gateway: Gateway, card: ThreadCard, info: JSONObject) {
-    for (one in info.obj("pr")?.rows("each").orEmpty()) {
-        CardLine(one.str("title"), aboutPull(one), isBelow = true, mark = { PullRequestIcon(one, 18.dp) }) {
+private fun Pulls(gateway: Gateway, card: ThreadCard, info: ThreadInfo) {
+    for (one in info.pr?.each.orEmpty()) {
+        CardLine(one.title, aboutPull(one), isBelow = true, mark = { PullRequestIcon(one.icon, one.tone, 18.dp) }) {
             card.close()
-            gateway.ask("open_link", "url" to one.str("url"))
+            gateway.ask("open_link", "url" to one.url)
         }
     }
 }

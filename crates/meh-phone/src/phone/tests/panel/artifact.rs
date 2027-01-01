@@ -356,7 +356,10 @@ fn an_artifact_the_phone_knows_nothing_of_yet_can_be_reloaded() {
     let actor = &its.bench.actor;
     let menu = &actor.artifact.snapshot_json(&actor.board)["menu"];
     assert_eq!(menu[0][0]["name"], "Inspect");
-    assert_eq!(menu[0][0]["inside"][1][0]["opens"], "reload");
+    assert_eq!(
+        menu[0][0]["action"]["groups"][1][0]["action"]["type"],
+        "reload"
+    );
     assert_eq!(menu.as_array().unwrap().len(), 1);
 }
 
@@ -492,12 +495,12 @@ fn the_menu_of_an_artifact_opens_its_space_and_moves_it() {
         .expect("standalone space artifact snapshot");
     assert_eq!(space_snap["scope_label"], "Meh Artifacts");
     let opens = &space_snap["menu"][1][0];
-    assert_eq!(opens["thread"], json!(space_thread));
+    assert_eq!(opens["action"]["thread"], json!(space_thread));
     assert_eq!(opens["name"], "Open Meh Artifacts");
     let moves = &space_snap["menu"][1][1];
     assert_eq!(
-        moves["command"],
-        json!({"do": "move", "thread": thread}),
+        moves["action"],
+        json!({"type": "move_to", "thread": thread}),
         "{moves}"
     );
 

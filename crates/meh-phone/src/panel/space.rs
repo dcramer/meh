@@ -1,4 +1,4 @@
-use crate::view::project_icon_json;
+use crate::icons;
 use meh_client::{
     attachments, automations,
     client_state::ClientState,
@@ -249,7 +249,7 @@ pub fn details(
             json!({
                 "id": id,
                 "name": name,
-                "project_icon": project_icon_json(&icon),
+                "project_icon": icons::of_project(&icon),
             })
         })
         .collect();

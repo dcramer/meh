@@ -8,7 +8,7 @@ struct TopBarParent {
 
 struct TopBarProject {
     let icon: String
-    let tile: ProjectIconInfo?
+    let tile: ProjectIcon?
     let name: String
 }
 
@@ -46,10 +46,10 @@ struct Bar<Content: View>: View {
 
 struct TopBar<Trailing: View>: View {
     let title: String
-    var titleIcon: ProjectIconInfo?
+    var titleIcon: ProjectIcon?
     var note: String?
     var noteIcon: String?
-    var noteProjectIcon: ProjectIconInfo?
+    var noteProjectIcon: ProjectIcon?
     var parent: TopBarParent?
     var profile: TopBarItem?
     var compactProfileIfTight = false
@@ -266,7 +266,7 @@ struct TopBar<Trailing: View>: View {
 }
 
 private struct BesideProject: View {
-    let tile: ProjectIconInfo?
+    let tile: ProjectIcon?
     let icon: String
     let name: String
     @Environment(\.look) private var look

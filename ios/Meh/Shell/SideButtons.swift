@@ -160,7 +160,7 @@ struct SideButtons: View {
 
     private func button(
         _ icon: String, _ name: String, says customSays: String? = nil, isOn: Bool = false,
-        dot: RowState? = nil, pageDot: String? = nil, updating: UpdateMark? = nil,
+        dot: RowState? = nil, pageDot: UnreadTone? = nil, updating: UpdateMark? = nil,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
@@ -172,7 +172,7 @@ struct SideButtons: View {
                             .background { Circle().fill(isOn ? look.popChosen : look.pop).frame(width: 12, height: 12) }
                             .padding(.top, 6)
                             .padding(.trailing, 5)
-                    } else if let pageDot, !pageDot.isEmpty {
+                    } else if let pageDot {
                         Circle()
                             .fill(look.pageUnread(pageDot))
                             .frame(width: 8, height: 8)

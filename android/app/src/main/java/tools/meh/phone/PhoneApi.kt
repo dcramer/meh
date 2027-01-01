@@ -10,6 +10,102 @@ enum class AccessRevoked {
 }
 
 @Serializable
+data class ArchiveQuestion(
+    val button: String,
+    val text: String,
+    val title: String
+)
+
+@Serializable
+sealed interface ArtifactMenuAction {
+    @Serializable
+    @SerialName("open")
+    data object Open : ArtifactMenuAction
+
+    @Serializable
+    @SerialName("ask")
+    data object Ask : ArtifactMenuAction
+
+    @Serializable
+    @SerialName("pin")
+    data class Pin(
+        val pinned: Boolean
+    ) : ArtifactMenuAction
+
+    @Serializable
+    @SerialName("move_to")
+    data class MoveTo(
+        val thread: String
+    ) : ArtifactMenuAction
+
+    @Serializable
+    @SerialName("archive")
+    data object Archive : ArtifactMenuAction
+
+    @Serializable
+    @SerialName("restore")
+    data object Restore : ArtifactMenuAction
+
+    @Serializable
+    @SerialName("rename")
+    data object Rename : ArtifactMenuAction
+
+    @Serializable
+    @SerialName("show_history")
+    data object ShowHistory : ArtifactMenuAction
+
+    @Serializable
+    @SerialName("view_source")
+    data object ViewSource : ArtifactMenuAction
+
+    @Serializable
+    @SerialName("export_html")
+    data object ExportHtml : ArtifactMenuAction
+
+    @Serializable
+    @SerialName("reload")
+    data object Reload : ArtifactMenuAction
+
+    @Serializable
+    @SerialName("pause_inspection")
+    data object PauseInspection : ArtifactMenuAction
+
+    @Serializable
+    @SerialName("resume_inspection")
+    data object ResumeInspection : ArtifactMenuAction
+
+    @Serializable
+    @SerialName("delete")
+    data object Delete : ArtifactMenuAction
+
+    @Serializable
+    @SerialName("open_extension")
+    data class OpenExtension(
+        @SerialName("extension_id") val extensionId: String
+    ) : ArtifactMenuAction
+
+    @Serializable
+    @SerialName("open_thread")
+    data class OpenThread(
+        val thread: String
+    ) : ArtifactMenuAction
+
+    @Serializable
+    @SerialName("submenu")
+    data class Submenu(
+        val groups: List<List<ArtifactMenuItem>>
+    ) : ArtifactMenuAction
+}
+
+@Serializable
+data class ArtifactMenuItem(
+    val action: ArtifactMenuAction,
+    val icon: String,
+    @SerialName("is_destructive") val isDestructive: Boolean,
+    val name: String
+)
+
+@Serializable
 data class CleanedUp(
     val freed: String,
     val threads: List<LoadThread>
@@ -121,6 +217,131 @@ data class DiskPart(
 )
 
 @Serializable
+data class FoundGroup(
+    val found: List<FoundItem>,
+    val name: String
+)
+
+@Serializable
+data class FoundItem(
+    val age: String?,
+    val detail: String,
+    @SerialName("is_archived") val isArchived: Boolean,
+    val mark: FoundMark,
+    val message: FoundMessage?,
+    val place: FoundPlace,
+    val title: String
+)
+
+@Serializable
+sealed interface FoundMark {
+    @Serializable
+    @SerialName("icon")
+    data class Icon(
+        val name: String
+    ) : FoundMark
+
+    @Serializable
+    @SerialName("project")
+    data class Project(
+        val icon: ProjectIcon
+    ) : FoundMark
+
+    @Serializable
+    @SerialName("state")
+    data class State(
+        @SerialName("is_working") val isWorking: Boolean,
+        val state: RowState
+    ) : FoundMark
+}
+
+@Serializable
+data class FoundMessage(
+    val icon: String?,
+    val parts: List<FoundPart>,
+    val seq: Long,
+    val words: List<String>
+)
+
+@Serializable
+data class FoundPart(
+    @SerialName("is_found") val isFound: Boolean,
+    val text: String
+)
+
+@Serializable
+sealed interface FoundPlace {
+    @Serializable
+    @SerialName("thread")
+    data class Thread(
+        val id: String
+    ) : FoundPlace
+
+    @Serializable
+    @SerialName("project")
+    data class Project(
+        val id: String
+    ) : FoundPlace
+
+    @Serializable
+    @SerialName("artifact")
+    data class Artifact(
+        val id: String,
+        val name: String
+    ) : FoundPlace
+
+    @Serializable
+    @SerialName("new_thread")
+    data object NewThread : FoundPlace
+
+    @Serializable
+    @SerialName("new_space")
+    data object NewSpace : FoundPlace
+
+    @Serializable
+    @SerialName("settings")
+    data class Settings(
+        val page: SettingsPage
+    ) : FoundPlace
+
+    @Serializable
+    @SerialName("profile")
+    data class Profile(
+        val id: String
+    ) : FoundPlace
+
+    @Serializable
+    @SerialName("device")
+    data class Device(
+        val id: String
+    ) : FoundPlace
+
+    @Serializable
+    @SerialName("connector")
+    data class Connector(
+        val id: String
+    ) : FoundPlace
+
+    @Serializable
+    @SerialName("skill_source")
+    data class SkillSource(
+        val from: String
+    ) : FoundPlace
+
+    @Serializable
+    @SerialName("notifications")
+    data object Notifications : FoundPlace
+
+    @Serializable
+    @SerialName("page")
+    data class Page(
+        @SerialName("extension_id") val extensionId: String,
+        val page: String?,
+        val project: String?
+    ) : FoundPlace
+}
+
+@Serializable
 data class GatewayStatus(
     @SerialName("access_revoked") val accessRevoked: AccessRevoked?,
     val address: String?,
@@ -130,6 +351,18 @@ data class GatewayStatus(
     @SerialName("outbox_waiting") val outboxWaiting: Long,
     val standing: Standing,
     val you: String?
+)
+
+@Serializable
+data class HiddenRows(
+    val says: String,
+    val state: RowState
+)
+
+@Serializable
+data class LastOpen(
+    @SerialName("is_covered") val isCovered: Boolean,
+    val thread: String?
 )
 
 @Serializable
@@ -214,6 +447,90 @@ data class LoadThreads(
 )
 
 @Serializable
+enum class MoveDirection {
+    @SerialName("up") Up,
+    @SerialName("down") Down,
+}
+
+@Serializable
+data class PhoneView(
+    val devices: DeviceList,
+    val last: LastOpen?,
+    @SerialName("page_groups") val pageGroups: List<SidebarPageGroup>,
+    val pages: List<SidebarPage>,
+    @SerialName("pinned_artifacts") val pinnedArtifacts: List<PinnedArtifact>,
+    val projects: List<ProjectInfo>,
+    val sections: List<SidebarSection>,
+    val threads: Map<String, ThreadInfo>,
+    @SerialName("unpinned_pages_unread") val unpinnedPagesUnread: UnreadTone?,
+    val waiting: List<String>
+)
+
+@Serializable
+data class PinnedArtifact(
+    val icon: String,
+    val id: String,
+    val menu: List<List<ArtifactMenuItem>>,
+    val name: String
+)
+
+@Serializable
+sealed interface ProjectIcon {
+    @Serializable
+    @SerialName("tile")
+    data class Tile(
+        val glyph: String?,
+        val image: ProjectImage?,
+        val label: String,
+        val tint: Long
+    ) : ProjectIcon
+
+    @Serializable
+    @SerialName("chat")
+    data object Chat : ProjectIcon
+}
+
+@Serializable
+data class ProjectImage(
+    @SerialName("fades_on_dark") val fadesOnDark: Boolean,
+    @SerialName("fades_on_light") val fadesOnLight: Boolean,
+    val sum: String
+)
+
+@Serializable
+data class ProjectInfo(
+    val id: String,
+    val name: String
+)
+
+@Serializable
+data class PullRequest(
+    val icon: String,
+    @SerialName("is_open") val isOpen: Boolean,
+    val number: Long,
+    val says: String,
+    val status: String,
+    val title: String,
+    val tone: Tone,
+    val url: String
+)
+
+@Serializable
+data class PullRequests(
+    val each: List<PullRequest>,
+    val icon: String,
+    val says: String,
+    val tone: Tone,
+    val words: String
+)
+
+@Serializable
+data class RowMove(
+    val direction: MoveDirection,
+    val words: String
+)
+
+@Serializable
 enum class RowState {
     @SerialName("needs_you") NeedsYou,
     @SerialName("failed") Failed,
@@ -224,9 +541,96 @@ enum class RowState {
 }
 
 @Serializable
+data class SearchResults(
+    val empty: String?,
+    val groups: List<FoundGroup>,
+    val note: String?,
+    val typed: String
+)
+
+@Serializable
+enum class SettingsPage {
+    @SerialName("general") General,
+    @SerialName("devices") Devices,
+    @SerialName("profiles") Profiles,
+    @SerialName("connectors") Connectors,
+    @SerialName("skills") Skills,
+    @SerialName("extensions") Extensions,
+}
+
+@Serializable
+data class SidebarArtifact(
+    @SerialName("has_errors") val hasErrors: Boolean,
+    val icon: String,
+    val id: String,
+    val menu: List<List<ArtifactMenuItem>>,
+    val name: String
+)
+
+@Serializable
+data class SidebarPage(
+    val by: String?,
+    @SerialName("extension_id") val extensionId: String,
+    val icon: String,
+    val id: String,
+    @SerialName("is_pinned") val isPinned: Boolean,
+    val name: String,
+    val page: String?,
+    val project: String?,
+    val unread: UnreadTone?
+)
+
+@Serializable
+data class SidebarPageGroup(
+    val name: String,
+    val pages: List<SidebarPage>
+)
+
+@Serializable
+data class SidebarRow(
+    val adopters: List<String>,
+    val aloud: String,
+    val artifacts: List<SidebarArtifact>,
+    val asks: String?,
+    val detail: String,
+    val id: String,
+    @SerialName("is_for_you") val isForYou: Boolean,
+    @SerialName("is_working") val isWorking: Boolean,
+    val moves: List<RowMove>,
+    val pr: PullRequests?,
+    @SerialName("project_icon") val projectIcon: ProjectIcon,
+    @SerialName("shows_artifacts") val showsArtifacts: Boolean,
+    val state: RowState,
+    val thread: String,
+    val title: String,
+    @SerialName("total_artifacts") val totalArtifacts: Long
+)
+
+@Serializable
+data class SidebarSection(
+    val hides: HiddenRows?,
+    val id: String,
+    @SerialName("is_folded") val isFolded: Boolean,
+    val name: String,
+    val rows: List<SidebarRow>
+)
+
+@Serializable
 data class SignInButton(
     val label: String,
     val to: String
+)
+
+@Serializable
+data class SpaceInfo(
+    @SerialName("device_icon") val deviceIcon: String,
+    @SerialName("device_name") val deviceName: String,
+    @SerialName("device_state") val deviceState: String,
+    @SerialName("has_begun") val hasBegun: Boolean,
+    @SerialName("is_online") val isOnline: Boolean,
+    val notice: String?,
+    @SerialName("picks_its_model") val picksItsModel: Boolean,
+    val unavailable: String?
 )
 
 @Serializable
@@ -269,4 +673,103 @@ sealed interface Standing {
         val trouble: String,
         val why: String
     ) : Standing
+}
+
+@Serializable
+data class ThreadInfo(
+    @SerialName("asks_to_archive") val asksToArchive: ArchiveQuestion?,
+    @SerialName("can_stop") val canStop: Boolean,
+    @SerialName("has_expired") val hasExpired: Boolean,
+    @SerialName("in_another_project") val inAnotherProject: Boolean,
+    @SerialName("is_online") val isOnline: Boolean,
+    @SerialName("is_there") val isThere: Boolean,
+    val menu: List<List<ThreadMenuItem>>,
+    @SerialName("model_name") val modelName: String,
+    val parent: String?,
+    @SerialName("parent_title") val parentTitle: String?,
+    val pr: PullRequests?,
+    val profile: String,
+    @SerialName("profile_icon") val profileIcon: String?,
+    @SerialName("profile_name") val profileName: String?,
+    @SerialName("profile_says") val profileSays: String?,
+    @SerialName("project_icon") val projectIcon: String,
+    @SerialName("project_name") val projectName: String,
+    @SerialName("project_tile") val projectTile: ProjectIcon?,
+    val prompt: String,
+    val space: SpaceInfo?,
+    val title: String,
+    val top: String?,
+    @SerialName("usage_says") val usageSays: String?,
+    @SerialName("worker_icon") val workerIcon: String,
+    @SerialName("worker_name") val workerName: String,
+    @SerialName("worker_state") val workerState: String
+)
+
+@Serializable
+sealed interface ThreadMenuAction {
+    @Serializable
+    @SerialName("stop")
+    data object Stop : ThreadMenuAction
+
+    @Serializable
+    @SerialName("pin")
+    data class Pin(
+        val pinned: Boolean
+    ) : ThreadMenuAction
+
+    @Serializable
+    @SerialName("mark_read")
+    data object MarkRead : ThreadMenuAction
+
+    @Serializable
+    @SerialName("mark_unread")
+    data object MarkUnread : ThreadMenuAction
+
+    @Serializable
+    @SerialName("detach")
+    data object Detach : ThreadMenuAction
+
+    @Serializable
+    @SerialName("restore")
+    data object Restore : ThreadMenuAction
+
+    @Serializable
+    @SerialName("archive")
+    data object Archive : ThreadMenuAction
+
+    @Serializable
+    @SerialName("rename")
+    data object Rename : ThreadMenuAction
+
+    @Serializable
+    @SerialName("set_goal")
+    data object SetGoal : ThreadMenuAction
+
+    @Serializable
+    @SerialName("promote_to_space")
+    data object PromoteToSpace : ThreadMenuAction
+}
+
+@Serializable
+data class ThreadMenuItem(
+    val action: ThreadMenuAction,
+    val icon: String,
+    val name: String
+)
+
+@Serializable
+enum class Tone {
+    @SerialName("quiet") Quiet,
+    @SerialName("open") Open,
+    @SerialName("failed") Failed,
+    @SerialName("queued") Queued,
+    @SerialName("merged") Merged,
+}
+
+@Serializable
+enum class UnreadTone {
+    @SerialName("bad") Bad,
+    @SerialName("warn") Warn,
+    @SerialName("good") Good,
+    @SerialName("news") News,
 }

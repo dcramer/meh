@@ -1,9 +1,5 @@
 import SwiftUI
 
-enum Tone: String, Codable, Sendable {
-    case quiet, open, failed, queued, merged
-}
-
 extension Color {
     init(hex: UInt32) {
         self.init(
@@ -28,12 +24,12 @@ extension Look {
         }
     }
 
-    func pageUnread(_ tone: String) -> Color {
+    func pageUnread(_ tone: UnreadTone) -> Color {
         switch tone {
-        case "bad": failed
-        case "warn": needsYou
-        case "good": added
-        default: news
+        case .bad: failed
+        case .warn: needsYou
+        case .good: added
+        case .news: news
         }
     }
 

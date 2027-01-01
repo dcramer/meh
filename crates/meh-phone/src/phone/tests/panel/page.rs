@@ -1,6 +1,7 @@
 use super::*;
 use meh_extensions::{Part, TestRunner};
 use meh_link::{api::ErrorCode, shared::Project};
+use meh_phone_api::FoundPlace;
 use meh_proto::ui::{Choice, Point};
 use std::{fs, path::Path};
 
@@ -612,24 +613,30 @@ fn a_search_finds_every_page_by_either_name() {
     index.views = Some(places);
     let found = |typed: &str| {
         let looking = meh_client::search::Looking::default();
-        let groups = crate::view::found(&index, typed, &looking, 0, true, true);
-        let groups = groups.as_array().expect("groups").clone().into_iter();
-        let all = groups.flat_map(|group| group["found"].as_array().expect("rows").clone());
-        let pages = all.filter(|it| it["place"].get("page").is_some());
-        pages.collect::<Vec<_>>()
+        pages_found(&index, typed, &looking)
     };
     for typed in ["over time", "sentry"] {
         let page = json!({
-            "place": {"page": SENTRY}, "title": "Over time", "icon": "chart-line", "detail": "sentry",
+            "place": {"type": "page", "extension_id": SENTRY, "page": null, "project": null},
+            "title": "Over time", "mark": {"type": "icon", "name": "chart-line"}, "detail": "sentry",
+            "age": null, "is_archived": false, "message": null,
         });
         assert_eq!(found(typed), [page], "{typed}");
     }
     assert_eq!(found(""), [] as [Value; 0], "as it was");
     for (typed, page) in [("toys", TOY), ("graph", "graph")] {
         let its = &found(typed)[0];
-        assert_eq!(its["place"], json!({"page": page, "project": project}));
+        let place = json!({"type": "page", "extension_id": page, "page": null, "project": project});
+        assert_eq!(its["place"], place);
         assert_eq!(its["detail"], "calc");
     }
+}
+
+fn pages_found(index: &Index, typed: &str, looking: &meh_client::search::Looking) -> Vec<Value> {
+    let groups = crate::search_results::groups(index, typed, looking, 0, true, true);
+    let all = groups.into_iter().flat_map(|group| group.found);
+    let pages = all.filter(|it| matches!(it.place, FoundPlace::Page { .. }));
+    pages.map(|it| json!(it)).collect()
 }
 
 #[test]
@@ -716,43 +723,18 @@ fn named_pages_appear_in_search_with_named_key_and_open_distinct_views() {
     its.heard.clear();
 
     let looking = meh_client::search::Looking::default();
-    let groups = crate::view::found(
-        &its.bench.actor.board.index,
-        "traces",
-        &looking,
-        0,
-        true,
-        true,
-    );
-    let rows: Vec<_> = groups
-        .as_array()
-        .unwrap()
-        .iter()
-        .flat_map(|g| g["found"].as_array().unwrap())
-        .filter(|it| it["place"].get("page").is_some())
-        .collect();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0]["place"], json!({"page": SENTRY, "named": "traces"}));
-
-    let groups = crate::view::found(
-        &its.bench.actor.board.index,
-        "board",
-        &looking,
-        0,
-        true,
-        true,
-    );
-    let rows: Vec<_> = groups
-        .as_array()
-        .unwrap()
-        .iter()
-        .flat_map(|g| g["found"].as_array().unwrap())
-        .filter(|it| it["place"].get("page").is_some())
-        .collect();
+    let rows = pages_found(&its.bench.actor.board.index, "traces", &looking);
     assert_eq!(rows.len(), 1);
     assert_eq!(
         rows[0]["place"],
-        json!({"page": TOY, "named": "board", "project": project})
+        json!({"type": "page", "extension_id": SENTRY, "page": "traces", "project": null})
+    );
+
+    let rows = pages_found(&its.bench.actor.board.index, "board", &looking);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0]["place"],
+        json!({"type": "page", "extension_id": TOY, "page": "board", "project": project})
     );
 
     let text_from = |says: &str, from: &str| Looked {

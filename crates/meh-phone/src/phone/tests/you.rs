@@ -177,14 +177,14 @@ fn a_phone_that_was_closed_opens_the_thread_it_had() {
         .you
         .remembers(Last::load(session_state::file(&bench.home)));
     let last = |bench: &mut Bench| viewed(bench)["last"].clone();
-    let is = json!({"thread": thread, "covered": false});
+    let is = json!({"thread": thread, "is_covered": false});
     assert_eq!(last(&mut bench), is);
     bench
         .actor
         .board
         .index
         .beneath(|index| index.threads.clear());
-    let is_gone = json!({"thread": null, "covered": false});
+    let is_gone = json!({"thread": null, "is_covered": false});
     assert_eq!(last(&mut bench), is_gone, "a new thread, then");
     bench.actor.you.forgets();
     assert_eq!(last(&mut bench), Value::Null, "you were never here");
@@ -353,7 +353,8 @@ fn an_open_thread_you_mark_as_unread_stays_so_until_you_come_back_to_it() {
     assert!(bench.is_unread(thread));
     let shown = &viewed(&mut bench)["threads"][thread.to_string()];
     let often = shown["menu"][0].as_array().unwrap();
-    let read = json!({"name": "Mark as read", "icon": "check-check", "command": {"do": "read"}});
+    let read =
+        json!({"name": "Mark as read", "icon": "check-check", "action": {"type": "mark_read"}});
     assert!(often.contains(&read), "{often:?}");
     marks(&mut bench, "read");
     assert!(!bench.is_unread(thread));

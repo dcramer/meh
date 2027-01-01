@@ -302,12 +302,10 @@ final class ProjectIcons {
 }
 
 struct ProjectIconView: View {
-    let icon: ProjectIconInfo?
+    let icon: ProjectIcon?
     var size: CGFloat = Size.projectTile
     var onInverted: Bool = false
     @Environment(\.look) private var look
-
-    private var isSpace: Bool { icon?.kind == "space" }
 
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: min(max(size * 0.25, 3), 8))
@@ -315,10 +313,10 @@ struct ProjectIconView: View {
 
     var body: some View {
         Group {
-            if let icon, isSpace || icon.kind == "monogram", let label = icon.label {
-                if let sum = icon.imageSum, let uiImage = ProjectIcons.shared.image(sum) {
+            if case .tile(let glyph, let image, let label, let tintIndex) = icon {
+                if let image, let uiImage = ProjectIcons.shared.image(image.sum) {
                     let isDarkSurface = onInverted ? !look.isDark : look.isDark
-                    let fades = isDarkSurface ? (icon.fadesOnDark ?? false) : (icon.fadesOnLight ?? false)
+                    let fades = isDarkSurface ? image.fadesOnDark : image.fadesOnLight
                     if fades {
                         shape
                             .fill(onInverted ? look.ink : look.text)
@@ -338,12 +336,12 @@ struct ProjectIconView: View {
                             .clipShape(shape)
                     }
                 } else {
-                    let tint = look.projectTint(icon.tint ?? 0)
+                    let tint = look.projectTint(tintIndex)
                     let fontSize = max(size * (label.count == 1 ? 0.54 : 0.46), label.count == 1 ? 7.5 : 6.5)
                     shape
                         .fill(tint.bg)
                         .overlay {
-                            if let glyph = icon.glyph {
+                            if let glyph {
                                 Icon(name: glyph, size: size * 0.72).foregroundStyle(tint.fg)
                             } else {
                                 Text(label)
@@ -390,7 +388,7 @@ struct IconButton: View {
     var says: String?
     var isOn = false
     var hasNews = false
-    var unreadTone: String?
+    var unreadTone: UnreadTone?
     var cutout: Color?
     let action: () -> Void
     @Environment(\.look) private var look
@@ -401,7 +399,7 @@ struct IconButton: View {
             Icon(name: icon, size: Size.iconAlone)
                 .foregroundStyle(isOn ? look.text : look.quiet)
                 .overlay(alignment: .topTrailing) {
-                    if let unreadTone, !unreadTone.isEmpty {
+                    if let unreadTone {
                         Circle()
                             .fill(look.pageUnread(unreadTone))
                             .frame(width: 6, height: 6)

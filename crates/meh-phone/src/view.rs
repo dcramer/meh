@@ -1,43 +1,32 @@
 use crate::{
-    artifact_menu,
-    panel::space::shown_space,
     profiles,
     services::{Doing, Services},
     session_state::Last,
-    settings, sign_ins, thread_menu, todos, usage,
+    settings,
+    sidebar::{self, SidebarPages},
+    sign_ins, thread_info, todos,
 };
 use meh_client::{
     active_updates::{self, Mark, Row},
     automations,
     client_state::ClientState,
-    compose,
-    devices::{self, Shows},
+    devices::Shows,
     empty_states::{Moment, say},
-    extensions::{InSidebar, Listed as ListedPage, Pages},
-    formatting, id_across_versions, limits,
+    formatting,
     notifications::{self, History, Line, Security},
     now_ms,
-    overview::icon_or_puzzle,
-    project_icon::{self, ProjectIcon},
-    project_name,
-    pull_request::Together,
-    questions, search, sidebar,
-    space_icon::{self, SpaceIcon},
+    sidebar::Showing,
     spaces,
-    system::{System, device_icon},
 };
 use meh_link::{
-    api::{Index, Listed, Scope, automations::RunStatus, profiles::Room},
+    api::{Index, Scope, automations::RunStatus},
     placement,
     shared::ToolOwner,
 };
-use meh_proto::{
-    id::{DeviceId, ProjectId, SpaceId, ThreadId},
-    thread::{State, ThreadTarget},
-    ui::{PageUnread, Tone},
-};
+use meh_phone_api::{LastOpen, PhoneView, ProjectInfo};
+use meh_proto::id::{DeviceId, ProjectId};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 const WHAT_MANAGES: [&str; 4] = ["act", "button", "sign_in", "sign_in_button"];
 const IF_IT_MANAGES: [&str; 2] = ["can_sign_in", "can_sign_in_again"];
@@ -58,257 +47,6 @@ fn only_to_read(shown: Value) -> Value {
         }
         shown => shown,
     }
-}
-
-pub fn icon(index: &Index, device: DeviceId) -> &'static str {
-    device_icon(index, device, System::of(index, device))
-}
-
-pub fn found(
-    index: &Index,
-    typed: &str,
-    looking: &search::Looking,
-    now: u64,
-    connected: bool,
-    can_operate: bool,
-) -> Value {
-    let pages = match typed.trim().is_empty() {
-        true => Pages::default(),
-        false => Pages::of(index, None),
-    };
-    let opens = |of| place(Some(index), of, can_operate).is_some();
-    let icons = Icons::of(index);
-    let groups = search::groups_of(index, typed, looking, &pages, now, opens);
-    let groups = groups.into_iter().map(|group| {
-        let found = group
-            .found
-            .into_iter()
-            .map(|item| one_found(index, item, &icons, connected, can_operate));
-        json!({"name": group.name, "found": found.collect::<Vec<_>>()})
-    });
-    groups.collect()
-}
-
-fn place(index: Option<&Index>, of: sidebar::Place, can_operate: bool) -> Option<Value> {
-    use sidebar::Page;
-    Some(match of {
-        sidebar::Place::Thread(thread) => json!({"thread": thread}),
-        sidebar::Place::Project(project) => json!({"project": project}),
-        sidebar::Place::Artifact(id) => {
-            let name = index
-                .and_then(|idx| idx.artifacts.get(&id))
-                .map(|s| s.name.as_str())
-                .unwrap_or("Artifact");
-            json!({"artifact": id, "name": name})
-        }
-        sidebar::Place::NewThread if can_operate => json!({"new_thread": true}),
-        sidebar::Place::NewSpace if can_operate => json!({"new_space": true}),
-        sidebar::Place::Settings(Page::General) => json!({"settings": "Settings"}),
-        sidebar::Place::Settings(
-            page @ (Page::Devices
-            | Page::Profiles
-            | Page::Connectors
-            | Page::Skills
-            | Page::Extensions),
-        ) => {
-            json!({"settings": page.name()})
-        }
-        sidebar::Place::Profile(id) => json!({"profile": id}),
-        sidebar::Place::Device(id) => json!({"device": id}),
-        sidebar::Place::Connector(id) => json!({"connector": id}),
-        sidebar::Place::Skills(mark) => {
-            let source = meh_client::skills::marked(index?, mark)?;
-            json!({"skill_source": source.is.from.to_string()})
-        }
-        sidebar::Place::Notifications => json!({"notifications": true}),
-        sidebar::Place::Extension(project, id, None) => json!({"page": id, "project": project}),
-        sidebar::Place::Extension(project, id, Some(named)) => {
-            json!({"page": id, "named": named, "project": project})
-        }
-        sidebar::Place::PageOfAccount(id, None) => json!({"page": id}),
-        sidebar::Place::PageOfAccount(id, Some(named)) => json!({"page": id, "named": named}),
-        _ => return None,
-    })
-}
-
-pub(crate) fn project_icon_json(icon: &ProjectIcon) -> Value {
-    match icon {
-        ProjectIcon::Monogram {
-            label,
-            tint,
-            image,
-            glyph,
-        } => {
-            let mut obj = json!({
-                "kind": "monogram",
-                "label": label,
-                "tint": tint,
-                "glyph": glyph,
-            });
-            if let Some(image) = image {
-                obj["image_sum"] = json!(image.sum);
-                obj["fades_on_dark"] = json!(image.fades_on_dark);
-                obj["fades_on_light"] = json!(image.fades_on_light);
-            }
-            obj
-        }
-        ProjectIcon::Chat => json!({
-            "kind": "chat",
-        }),
-    }
-}
-
-pub(crate) fn space_icon_json(icon: &SpaceIcon) -> Value {
-    let SpaceIcon {
-        label,
-        tint,
-        glyph,
-        image,
-    } = icon;
-    json!({
-        "kind": "space",
-        "label": label,
-        "tint": tint,
-        "glyph": glyph,
-        "image_sum": image.as_ref().map(|its| &its.sum),
-        "fades_on_dark": image.as_ref().map(|its| its.fades_on_dark),
-        "fades_on_light": image.as_ref().map(|its| its.fades_on_light),
-    })
-}
-
-struct Icons {
-    projects: BTreeMap<ProjectId, ProjectIcon>,
-    spaces: BTreeMap<SpaceId, SpaceIcon>,
-}
-
-impl Icons {
-    fn of(index: &Index) -> Self {
-        Self {
-            projects: project_icon::all(&index.state.projects),
-            spaces: space_icon::all(&index.spaces),
-        }
-    }
-
-    fn tile(&self, target: ThreadTarget) -> Option<Value> {
-        match target {
-            ThreadTarget::Project(id) => self.projects.get(&id).map(project_icon_json),
-            ThreadTarget::Space(id) => self.spaces.get(&id).map(space_icon_json),
-            ThreadTarget::Chat(_) => Some(project_icon_json(&ProjectIcon::Chat)),
-        }
-    }
-}
-
-fn one_found(
-    index: &Index,
-    found: search::Found,
-    icons: &Icons,
-    connected: bool,
-    can_operate: bool,
-) -> Value {
-    let project_tile = match found.place {
-        sidebar::Place::Project(id) | sidebar::Place::ProjectSettings(id) => icons.tile(id.into()),
-        sidebar::Place::Thread(id) => {
-            let target = index.threads.get(&id).map(|listed| listed.target);
-            let target = target.filter(|target| target.space().is_some());
-            target.and_then(|target| icons.tile(target))
-        }
-        _ => None,
-    };
-    let place = place(Some(index), found.place, can_operate);
-    let icon = if project_tile.is_some() {
-        None
-    } else {
-        found.icon.as_deref().map(icon_or_puzzle)
-    };
-    let title = found.title;
-    let mut row = match found.is {
-        search::Is::Elsewhere { kind } => {
-            json!({"place": place, "title": title, "icon": icon, "detail": kind})
-        }
-        search::Is::Thread(its) => json!({
-            "place": place,
-            "title": title,
-            "icon": icon,
-            "detail": its.within,
-            "age": its.age,
-            "archived": its.is_archived,
-            "state": its.mark,
-            "working": its.mark == State::Working && connected,
-            "said": its.said.as_ref().map(said),
-        }),
-    };
-    if let Some(tile) = project_tile {
-        row["project_icon"] = tile;
-    }
-    row
-}
-
-fn said(said: &search::Quoted) -> Value {
-    let parts = said.parts_in_a_row().into_iter();
-    let parts = parts.map(|(text, is_found)| json!({"text": text, "found": is_found}));
-    json!({
-        "seq": said.seq,
-        "words": said.words(),
-        "icon": said.icon,
-        "parts": parts.collect::<Vec<_>>(),
-    })
-}
-
-fn thread_aloud(row: &sidebar::Row) -> String {
-    let mut words = row.title.clone();
-    if row.space.is_some() {
-        words.push_str(", space");
-    } else if !row.project_name.is_empty() {
-        words.push_str(", in ");
-        words.push_str(&row.project_name);
-    }
-    for detail in [row.says, row.asks.as_deref().unwrap_or_default()] {
-        if !detail.is_empty() {
-            words.push_str(", ");
-            words.push_str(detail);
-        }
-    }
-    words
-}
-
-const EMPTY_SPACE_PROMPT: &str = "What should we work on?";
-
-fn space(board: &ClientState, thread: ThreadId, now: u64, can_operate: bool) -> Option<Value> {
-    let index = &*board.index;
-    let (id, its) = shown_space(index, thread)?;
-    let owner = index.device(its.owner_device_id);
-    let start = board.space_start(thread);
-    let start = start.filter(|_| !its.unavailable);
-    let notice = start.as_ref();
-    let notice = notice.and_then(|(_, start)| compose::space::notice(index, id, start, now));
-    Some(json!({
-        "where": spaces::where_it_is(index, its),
-        "device_name": index.state.device_name(its.owner_device_id),
-        "device_icon": icon(index, its.owner_device_id),
-        "device_state": devices::in_a_word(owner.is),
-        "online": owner.is_online(),
-        "unavailable": spaces::why_unavailable(index, its),
-        "has_begun": spaces::can_archive(index, its),
-        "picks_its_model": can_operate && start.is_some(),
-        "notice": notice,
-    }))
-}
-
-fn prompt(board: &ClientState, thread: ThreadId, listed: &Listed) -> String {
-    match board.space_start(thread) {
-        Some(_) => EMPTY_SPACE_PROMPT.to_owned(),
-        None => compose::prompt(&board.index, listed),
-    }
-}
-
-fn moves(at: usize, count: usize) -> Value {
-    let directions = [
-        (sidebar::Direction::Up, "Move up", at > 0),
-        (sidebar::Direction::Down, "Move down", at + 1 < count),
-    ];
-    let moves = directions.into_iter().filter(|(_, _, can_go)| *can_go);
-    let moves = moves.map(|(direction, words, _)| json!({"direction": direction, "words": words}));
-    moves.collect()
 }
 
 fn lines(index: &Index, all: Vec<Line>) -> Vec<Value> {
@@ -354,7 +92,7 @@ fn mark(mark: Mark) -> &'static str {
 
 pub struct Context<'a> {
     pub own: DeviceId,
-    pub showing: &'a sidebar::Showing,
+    pub showing: &'a Showing,
     pub page_project: Option<ProjectId>,
     pub last_project: Option<ProjectId>,
     pub history: Option<&'a History>,
@@ -363,33 +101,6 @@ pub struct Context<'a> {
     pub disconnected: bool,
     pub notify_finished: bool,
     pub last: &'a Last,
-}
-
-fn unread_tone(unread: PageUnread) -> &'static str {
-    match unread.tone {
-        Some(Tone::Bad) => "bad",
-        Some(Tone::Warn) => "warn",
-        Some(Tone::Good) => "good",
-        None | Some(Tone::Unknown) => "news",
-    }
-}
-
-fn sidebar_page(its: &ListedPage) -> Option<Value> {
-    let id = match its.page {
-        None => its.extension.to_string(),
-        Some(page) => format!("{}/{page}", its.extension),
-    };
-    Some(json!({
-        "id": id,
-        "extension": its.extension,
-        "page": its.page,
-        "name": its.name,
-        "by": its.by,
-        "icon": icon_or_puzzle(&its.icon),
-        "place": place(None, its.place, false)?,
-        "pinned": its.is_pinned,
-        "unread": its.unread.map(unread_tone),
-    }))
 }
 
 pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
@@ -401,7 +112,7 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
         history,
         in_browser,
         synced,
-        disconnected,
+        disconnected: _,
         notify_finished,
         last,
     } = *ctx;
@@ -417,174 +128,17 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
         .and_then(|id| index.threads.get(&id))
         .and_then(|its| its.target.project())
         .or(page_project);
-    let all_pages = Pages::of(index, here);
-    let in_sidebar = InSidebar::new(index, &all_pages, last_project);
-    let pages: Vec<Value> = in_sidebar.pinned().filter_map(sidebar_page).collect();
-    let project = in_sidebar.project.map(|id| project_name(index, id));
-    let page_groups: Vec<Value> = [
-        ("Across your projects".to_owned(), &in_sidebar.of_accounts),
-        (
-            format!("In {}", project.unwrap_or_default()),
-            &in_sidebar.of_a_project,
-        ),
-    ]
-    .into_iter()
-    .filter(|(_, its)| !its.is_empty())
-    .filter_map(|(name, its)| {
-        let pages: Vec<Value> = its.iter().filter_map(sidebar_page).collect();
-        (!pages.is_empty()).then(|| json!({"name": name, "pages": pages}))
-    })
-    .collect();
-    let unpinned_pages_unread = in_sidebar.unpinned_unread().map(unread_tone);
-    let sections: Vec<Value> = sidebar::sections(index, showing, now)
-        .into_iter()
-        .map(|section| {
-            let group = section.group.id();
-            let (can_reorder, count) = (board.can_reorder(&section), section.rows.len());
-            let rows: Vec<Value> = section
-                .rows
-                .into_iter()
-                .enumerate()
-                .map(|(at, row)| {
-                    let of_space = row.space.as_ref().map(|its| space_icon_json(&its.icon));
-                    let project_icon =
-                        of_space.unwrap_or_else(|| project_icon_json(&row.project_icon));
-                    let space_id = row.space.as_ref().map(|space| space.id);
-                    let is_space = space_id.is_some();
-                    let list: Vec<Value> = row
-                        .artifacts
-                        .iter()
-                        .map(|art| {
-                            let summary = index.artifacts.get(&art.id);
-                            let menu =
-                                summary.map(|its| artifact_menu::of_row(index, its, can_operate));
-                            json!({
-                                "id": art.id,
-                                "name": art.name,
-                                "icon": art.icon,
-                                "has_errors": art.has_errors,
-                                "menu": menu,
-                            })
-                        })
-                        .collect();
-                    let is_active = showing.is_thread_artifacts_active(index, row.thread);
-                    let artifacts_expanded = row.total_artifacts > 0
-                        && showing.is_artifacts_expanded(row.thread, is_space, is_active);
-                    let artifacts = list;
-                    let total_artifacts = row.total_artifacts;
-                    json!({
-                        "id": format!("row:{group}:{}", row.thread),
-                        "thread": row.thread,
-                        "title": row.title,
-                        "state": row.state,
-                        "for_you": row.state.is_for_you(),
-                        "working": row.state == State::Working && synced && !disconnected,
-                        "says": row.says,
-                        "aloud": thread_aloud(&row),
-                        "project": row.project_name,
-                        "project_id": id_across_versions(row.target),
-                        "project_icon": project_icon,
-                        "asks": row.asks,
-                        "detail": row.detail,
-                        "pr": row.pr,
-                        "item": row.item,
-                        "moves": match can_reorder {
-                            true => moves(at, count),
-                            false => json!([]),
-                        },
-                        "adopters": board.adopters(row.thread),
-                        "space_id": space_id,
-                        "artifacts": artifacts,
-                        "total_artifacts": total_artifacts,
-                        "artifacts_expanded": artifacts_expanded,
-                    })
-                })
-                .collect();
-            let hides = section.hides.filter(|hidden| hidden.state.is_for_you());
-            json!({
-                "id": group,
-                "name": section.name,
-                "group": group,
-                "folded": section.is_folded,
-                "hides": hides.map(|hidden| json!({"state": hidden.state, "says": hidden.says})),
-                "rows": rows,
-            })
-        })
-        .collect();
-    let asks_to_archive = questions::before_archiving_each(index);
-    let icons = Icons::of(index);
-    let is_hidden = |id: &ThreadId| {
-        let listed = index.threads.get(id);
-        listed.is_some_and(|listed| spaces::is_hidden(index, listed.target))
-    };
-    let can_open: BTreeSet<_> = index.state.once_for_each_key().map(|(id, _)| *id).collect();
+    let pages = SidebarPages::of(index, here, last_project);
+    let sections = sidebar::sections(board, ctx, can_operate, now);
     let can_create_space = can_operate && spaces::can_create(index);
-    let threads: serde_json::Map<String, Value> = index
-        .threads
-        .iter()
-        .filter(|(id, _)| !is_hidden(id))
-        .map(|(id, listed)| {
-            let summary = &listed.summary;
-            let profile = index.state.profiles.get(&summary.profile);
-            let device = index.device(listed.worker);
-            let its = index.profile(summary.profile, now);
-            let room = its.room_with(&summary.choice.model);
-            let room = match room.has_reset(now) {
-                true => &Room::Unknown,
-                false => room,
-            };
-            let listed_as = profiles::listed_as(&index.state, summary.profile);
-            let opens = profile.filter(|_| can_open.contains(&listed_as));
-            let of_profile = profile.map(|it| usage::beside_its_name(&it.name, room, now));
-            let low = opens.and_then(|it| limits::thread_notice(&it.name, room, now));
-            let asks = asks_to_archive.contains_key(id);
-            let menu = thread_menu::groups(index, *id, asks, can_operate);
-            (
-                id.to_string(),
-                json!({
-                    "title": summary.title,
-                    "project": id_across_versions(listed.target).map(|id| id.to_string()).unwrap_or_default(),
-                    "project_name": project_name(index, listed.target),
-                    "project_icon": meh_client::icon_within(index, *id),
-                    "project_tile": icons.tile(listed.target),
-                    "space": space(board, *id, now, can_operate),
-                    "worker": listed.worker,
-                    "worker_name": compose::name(index, listed.worker),
-                    "worker_icon": icon(index, listed.worker),
-                    "worker_state": devices::in_a_word(device.is),
-                    "is_there": device.is_there(),
-                    "online": device.is_online(),
-                    "prompt": prompt(board, *id, listed),
-                    "profile": listed_as,
-                    "profile_name": profile.map(|it| it.name.clone()),
-                    "profile_icon": profile.map(|it| meh_client::harness::agent_icon(it.harness)),
-                    "profile_says": of_profile,
-                    "usage_says": low,
-                    "model": summary.choice.model,
-                    "model_name": crate::models::says(index, summary.profile, &summary.choice),
-                    "expired": summary.has_expired(),
-                    "stoppable": can_operate && listed.status.can_stop,
-                    "menu": menu,
-                    "asks_to_archive": asks_to_archive.get(id),
-                    "pr": Together::of(summary),
-                    "in_another_project": meh_client::target_elsewhere(index, *id).is_some(),
-                    "parent": summary.parent.filter(|parent| !is_hidden(parent)),
-                    "parent_title": meh_client::parent(index, *id).map(|(_, title)| title),
-                    "top": sidebar::top_of(index, showing, *id),
-                    "last_active_ms": summary.last_active_ms,
-                }),
-            )
-        })
-        .collect();
+    let threads = thread_info::all(board, showing, can_operate, now);
     let projects = index.state.projects.iter();
     let projects = projects.map(|(id, project)| (*id, project.name.clone()));
     let chats = index.state.chats.iter();
     let chats = chats.map(|(id, chat)| (id.as_project(), chat.name()));
     let projects: BTreeMap<_, _> = chats.chain(projects).collect();
     let projects = projects.into_iter();
-    let projects: Vec<_> = projects
-        .map(|(id, name)| json!({"id": id, "name": name}))
-        .collect();
+    let projects = projects.map(|(id, name)| ProjectInfo { id, name });
     let manages = own_may(Scope::Manage);
     let profiles = profiles::list(index);
     let groups = placement::groups(&index.state);
@@ -603,12 +157,14 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
     let was_here = last.left().is_some() && board.knows_a_list();
     let last = was_here.then(|| {
         let thread = last.thread().filter(|its| {
-            index
-                .threads
-                .get(its)
-                .is_some_and(|listed| !is_hidden(its) && !automations::is_unpromoted_run(listed))
+            index.threads.get(its).is_some_and(|listed| {
+                !thread_info::is_hidden(index, *its) && !automations::is_unpromoted_run(listed)
+            })
         });
-        json!({"thread": thread, "covered": last.is_covered()})
+        LastOpen {
+            thread,
+            is_covered: last.is_covered(),
+        }
     });
     let automation_findings: Vec<Value> = automations::all_findings(index)
         .into_iter()
@@ -671,29 +227,6 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
         .into_iter()
         .map(|(word, of)| json!({"word": word, "heard_as": of.heard_as}))
         .collect();
-    let mut pinned_artifacts: Vec<_> = index
-        .state
-        .artifacts_pinned
-        .iter()
-        .filter(|(_, pinned)| **pinned)
-        .filter_map(|(id, _)| index.artifacts.get(id))
-        .filter(|summary| summary.archived_at_ms.is_none())
-        .collect();
-    pinned_artifacts.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
-    let pinned_artifacts: Vec<Value> = pinned_artifacts
-        .into_iter()
-        .map(|summary| {
-            let owner = meh_link::api::artifacts::root_of(index, summary.owner);
-            let thread = index.threads.contains_key(&owner).then_some(owner);
-            json!({
-                "id": summary.id,
-                "name": summary.name,
-                "icon": summary.icon.as_deref().unwrap_or("layout-grid"),
-                "thread": thread,
-                "menu": artifact_menu::of_row(index, summary, can_operate),
-            })
-        })
-        .collect();
     let history_json = history.map(|all| {
         let days = all.days(index, now);
         let can_clear = days
@@ -716,6 +249,18 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
         })
     });
     let now = now_ms();
+    let typed = PhoneView {
+        pages: pages.pinned,
+        page_groups: pages.groups,
+        unpinned_pages_unread: pages.unpinned_unread,
+        pinned_artifacts: sidebar::pinned_artifacts(index, can_operate),
+        sections,
+        waiting: meh_client::sidebar::waiting(index),
+        last,
+        threads,
+        projects: projects.collect(),
+        devices,
+    };
     let mut view = json!({
         "heard": "view",
         "synced": synced,
@@ -723,17 +268,7 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
         "illustration": board.illustrations.drawing(now),
         "all_quiet": say(Moment::AllQuiet, now_ms()),
         "workers": index.workers.len(),
-        "pages": pages,
-        "pinned_artifacts": pinned_artifacts,
-        "page_groups": page_groups,
-        "unpinned_pages_unread": unpinned_pages_unread,
-        "sections": sections,
-        "waiting": sidebar::waiting(index),
-        "last": last,
         "conversation_view": conversation_view,
-        "threads": threads,
-        "projects": projects,
-        "devices": devices,
         "manages": manages,
         "can_operate": can_operate,
         "can_admin": own_may(Scope::Admin),
@@ -757,7 +292,8 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
         "new_needs_project": board.drafts().needs_project(),
         "history": history_json,
     });
-    if let Some(map) = view.as_object_mut() {
+    if let (Some(map), Value::Object(typed)) = (view.as_object_mut(), json!(typed)) {
+        map.extend(typed);
         map.insert("connectors".into(), json!(connectors));
         map.insert("skill_sources".into(), json!(skill_sources));
         map.insert("extensions".into(), json!(extensions));
@@ -769,16 +305,43 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_client::{client_state::Stores, tabs::SpacePanel};
-    use meh_link::api::{DerivedStates, Listed, WorkerInfo, profiles::ProfileState, views::Inside};
+    use crate::search_results;
+    use meh_client::{
+        client_state::Stores, extensions::Pages, search, system::System, tabs::SpacePanel,
+    };
+    use meh_link::api::{
+        DerivedStates, Listed, WorkerInfo,
+        profiles::{ProfileState, Room},
+        views::Inside,
+    };
     use meh_proto::{
         event::PrStatus,
         extension::{InstalledExtension, Package},
-        id::{ProjectId, ThreadId},
+        id::{SpaceId, ThreadId},
         profile::Harness,
+        thread::ThreadTarget,
+        ui::{PageUnread, Tone},
     };
     use meh_testing::PatchSummary as _;
-    use std::collections::BTreeMap;
+    use std::collections::BTreeSet;
+
+    fn found(
+        index: &Index,
+        typed: &str,
+        looking: &search::Looking,
+        now: u64,
+        connected: bool,
+        can_operate: bool,
+    ) -> Value {
+        json!(search_results::groups(
+            index,
+            typed,
+            looking,
+            now,
+            connected,
+            can_operate
+        ))
+    }
 
     fn board(index: &Index) -> ClientState {
         let (mut board, _) = ClientState::new(Stores::memory());
@@ -857,9 +420,9 @@ mod tests {
                 group: None,
             },
         );
-        let showing = sidebar::Showing {
+        let showing = Showing {
             open: Some(child),
-            ..sidebar::Showing::default()
+            ..Showing::default()
         };
         let last = Last::default();
         let view = build(
@@ -880,12 +443,12 @@ mod tests {
         let rows = &view["sections"][0]["rows"];
         assert_eq!(rows.as_array().map(Vec::len), Some(1));
         assert_eq!(rows[0]["thread"], json!(parent));
-        assert_eq!(rows[0]["working"], true);
+        assert_eq!(rows[0]["is_working"], true);
         assert_eq!(rows[0]["state"], "working");
         assert_eq!(view["threads"][parent.to_string()]["top"], json!(parent));
         assert_eq!(view["threads"][child.to_string()]["top"], json!(parent));
-        assert_eq!(view["threads"][parent.to_string()]["stoppable"], false);
-        assert_eq!(view["threads"][child.to_string()]["stoppable"], true);
+        assert_eq!(view["threads"][parent.to_string()]["can_stop"], false);
+        assert_eq!(view["threads"][child.to_string()]["can_stop"], true);
         let asks = |thread: ThreadId| &view["threads"][thread.to_string()]["asks_to_archive"];
         assert_eq!(asks(parent)["text"], "1 subthread is running.");
         assert_eq!(asks(child)["text"], "It's running.");
@@ -912,11 +475,7 @@ mod tests {
                 ..DerivedStates::default()
             };
             index.states = Some(said_by_the_gateway);
-            let (own, showing, last) = (
-                DeviceId::made_at(9),
-                sidebar::Showing::default(),
-                Last::default(),
-            );
+            let (own, showing, last) = (DeviceId::made_at(9), Showing::default(), Last::default());
             let view = build(
                 &board(&index),
                 &Context {
@@ -950,7 +509,7 @@ mod tests {
         index.threads.insert(id, listed);
         index.workers.insert(worker, WorkerInfo::default());
         let its = |index: &Index| {
-            let (showing, last) = (sidebar::Showing::default(), Last::default());
+            let (showing, last) = (Showing::default(), Last::default());
             let view = build(
                 &board(index),
                 &Context {
@@ -986,7 +545,7 @@ mod tests {
                 change(summary);
             });
             index.threads.insert(id, listed);
-            let (showing, last) = (sidebar::Showing::default(), Last::default());
+            let (showing, last) = (Showing::default(), Last::default());
             let view = build(
                 &board(&index),
                 &Context {
@@ -1032,12 +591,12 @@ mod tests {
         );
         assert_eq!(view[0]["name"], "Threads");
         let its = &view[0]["found"][0];
-        assert_eq!(its["place"]["thread"], json!(id));
+        assert_eq!(its["place"]["id"], json!(id));
         assert_eq!(
-            (&its["icon"], &its["age"]),
+            (&its["mark"]["name"], &its["age"]),
             (&json!("archive"), &json!("3d"))
         );
-        assert_eq!(its["archived"], true);
+        assert_eq!(its["is_archived"], true);
 
         let running_id = ThreadId::made_at(2);
         index
@@ -1051,7 +610,7 @@ mod tests {
             true,
             true,
         );
-        assert_eq!(online[0]["found"][0]["working"], true);
+        assert_eq!(online[0]["found"][0]["mark"]["is_working"], true);
         let offline = found(
             &index,
             "Active",
@@ -1060,7 +619,7 @@ mod tests {
             false,
             true,
         );
-        assert_eq!(offline[0]["found"][0]["working"], false);
+        assert_eq!(offline[0]["found"][0]["mark"]["is_working"], false);
     }
 
     #[test]
@@ -1173,7 +732,7 @@ mod tests {
             meh_link::keys::DeviceKey::generate().public(),
         );
         let may = |index: &Index, what: &str| {
-            let (showing, last) = (sidebar::Showing::default(), Last::default());
+            let (showing, last) = (Showing::default(), Last::default());
             let view = build(
                 &board(index),
                 &Context {
@@ -1231,7 +790,7 @@ mod tests {
         index.state.pages_pinned.insert(ext_id, true);
         index.views = Some(index.state.views(&BTreeMap::new()));
 
-        let (showing, last) = (sidebar::Showing::default(), Last::default());
+        let (showing, last) = (Showing::default(), Last::default());
         let view = build(
             &board(&index),
             &Context {
@@ -1253,8 +812,8 @@ mod tests {
         assert_eq!(pages[0]["icon"], "kanban");
         assert_eq!(pages[0]["unread"], Value::Null);
         assert_eq!(
-            pages[0]["place"],
-            json!({"page": ext_id, "project": project})
+            (&pages[0]["extension_id"], &pages[0]["project"]),
+            (&json!(ext_id), &json!(project))
         );
 
         index.pages_unread.insert(
@@ -1306,8 +865,8 @@ mod tests {
         );
         let pages = view["pages"].as_array().expect("pages");
         assert_eq!(
-            pages[0]["place"],
-            json!({"page": ext_id, "project": second})
+            (&pages[0]["extension_id"], &pages[0]["project"]),
+            (&json!(ext_id), &json!(second))
         );
     }
 
@@ -1397,7 +956,7 @@ mod tests {
         );
         index.views = Some(index.state.views(&BTreeMap::new()));
 
-        let (showing, last) = (sidebar::Showing::default(), Last::default());
+        let (showing, last) = (Showing::default(), Last::default());
         let view = build(
             &board(&index),
             &Context {
@@ -1420,20 +979,20 @@ mod tests {
         assert_eq!(groups[0]["name"], "Across your projects");
         assert_eq!(groups[0]["pages"].as_array().map(Vec::len), Some(2));
         assert_eq!(groups[0]["pages"][0]["name"], "Issues");
-        assert_eq!(groups[0]["pages"][0]["extension"], json!(sentry_id));
+        assert_eq!(groups[0]["pages"][0]["extension_id"], json!(sentry_id));
         assert_eq!(groups[0]["pages"][0]["page"], json!(issues_id));
         assert_eq!(groups[0]["pages"][0]["by"], "Sentry");
-        assert_eq!(groups[0]["pages"][0]["pinned"], true);
+        assert_eq!(groups[0]["pages"][0]["is_pinned"], true);
         assert_eq!(groups[0]["pages"][0]["unread"], "bad");
         assert_eq!(groups[0]["pages"][1]["name"], "Traces");
-        assert_eq!(groups[0]["pages"][1]["pinned"], false);
+        assert_eq!(groups[0]["pages"][1]["is_pinned"], false);
         assert_eq!(groups[0]["pages"][1]["unread"], "warn");
 
         assert_eq!(groups[1]["name"], "In meh");
         assert_eq!(groups[1]["pages"][0]["name"], "Graph");
-        assert_eq!(groups[1]["pages"][0]["extension"], json!(graph_id));
+        assert_eq!(groups[1]["pages"][0]["extension_id"], json!(graph_id));
         assert_eq!(groups[1]["pages"][0]["page"], Value::Null);
-        assert_eq!(groups[1]["pages"][0]["pinned"], false);
+        assert_eq!(groups[1]["pages"][0]["is_pinned"], false);
 
         index
             .state
@@ -1462,7 +1021,7 @@ mod tests {
     #[test]
     fn the_conversation_view_is_the_one_last_chosen() {
         let index = Index::default();
-        let showing = sidebar::Showing::default();
+        let showing = Showing::default();
         let mut last = Last::default();
         let built = |last: &Last| {
             build(
@@ -1547,7 +1106,7 @@ mod tests {
             mk(thread_art, "Thread Artifact", regular_thread),
         );
 
-        let showing = sidebar::Showing::default();
+        let showing = Showing::default();
         let last = Last::default();
         let view = build(
             &board(&index),
@@ -1587,7 +1146,7 @@ mod tests {
             .find(|r| r["thread"] == regular_thread.to_string())
             .expect("regular thread row");
         assert_eq!(regular_row["total_artifacts"], 1);
-        assert_eq!(regular_row["artifacts_expanded"], false);
+        assert_eq!(regular_row["shows_artifacts"], false);
         let thread_entry = regular_row["artifacts"]
             .as_array()
             .unwrap()

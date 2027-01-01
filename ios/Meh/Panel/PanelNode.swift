@@ -236,7 +236,7 @@ struct PanelRowTiming: Decodable, Equatable, Sendable {
 
 struct PanelRow: Decodable, Equatable, Sendable {
     let icon: PanelIcon?
-    let projectIcon: ProjectIconInfo?
+    let projectIcon: ProjectIcon?
     let tone: PanelTone?
     let title: String
     let mono: Bool
@@ -263,7 +263,7 @@ struct PanelRow: Decodable, Equatable, Sendable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         icon = try container.decodeIfPresent(PanelIcon.self, forKey: .icon)
-        projectIcon = try container.decodeIfPresent(ProjectIconInfo.self, forKey: .projectIcon)
+        projectIcon = try container.decodeIfPresent(ProjectIcon.self, forKey: .projectIcon)
         tone = try container.decodeIfPresent(PanelTone.self, forKey: .tone)
         title = try container.decodeIfPresent(String.self, forKey: .title) ?? ""
         mono = try container.decodeIfPresent(Bool.self, forKey: .mono) ?? false

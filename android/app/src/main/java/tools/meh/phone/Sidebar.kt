@@ -73,9 +73,9 @@ fun Sidebar(
     var query by remember { mutableStateOf(if (looking) gateway.typed.orEmpty() else "") }
     val typed = query.trim()
     val heard = gateway.found?.takeIf { typed.isNotEmpty() }
-    val groups = heard?.rows("groups").orEmpty()
-    val pages = gateway.state.rows("pages")
-    val threadSections = gateway.state.rows("sections")
+    val groups = heard?.groups.orEmpty()
+    val pages = gateway.view.pages
+    val threadSections = gateway.view.sections
     val listState = rememberLazyListState()
     val drag = rememberRowDrag(gateway, listState, LocalHapticFeedback.current)
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { drag.cancel() }
@@ -88,10 +88,9 @@ fun Sidebar(
             val visibleKeys = listState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.toSet()
             val ordered = mutableListOf<String>()
             for (group in groups) {
-                val name = group.str("name")
-                group.rows("found").forEachIndexed { idx, row ->
-                    val key = "found:$name:$idx"
-                    if (row.isNull("icon") && row.str("state") == "working" && row.bool("working") &&
+                group.found.forEachIndexed { idx, item ->
+                    val key = "found:${group.name}:$idx"
+                    if ((item.mark as? FoundMark.State)?.isWorking == true &&
                         visibleKeys.contains(key) && !ordered.contains(key)
                     ) {
                         ordered.add(key)
@@ -112,27 +111,27 @@ fun Sidebar(
         gateway.ask("chose", "thread" to (place as? Place.Thread)?.id)
         trail.go(place)
     }
-    fun run(item: JSONObject, artifact: String, name: String) {
-        val command = item.obj("command")
-        if (command != null) return gateway.artifact.send(artifact, command)
-        when (item.str("opens")) {
-            "artifact" -> go(Place.Artifact(artifact, name))
-            "rename" -> renamingArtifact = artifact to name
+    fun run(action: ArtifactMenuAction, artifact: String, name: String) {
+        val command = action.command()
+        when {
+            command != null -> gateway.artifact.send(artifact, command)
+            action == ArtifactMenuAction.Open -> go(Place.Artifact(artifact, name))
+            action == ArtifactMenuAction.Rename -> renamingArtifact = artifact to name
         }
     }
-    fun found(row: JSONObject) {
-        val place = row.obj("place") ?: return
-        if (place.bool("new_space")) {
+    fun found(item: FoundItem) {
+        val place = item.place
+        if (place == FoundPlace.NewSpace) {
             stop()
             gateway.openSpaceForm()
             return
         }
-        if (place.has("project") && !place.has("page")) {
-            gateway.lastProject = place.str("project")
-            gateway.ask("compose", "project" to place.str("project"))
+        if (place is FoundPlace.Project) {
+            gateway.lastProject = place.id
+            gateway.ask("compose", "project" to place.id)
         }
         Place.found(place)?.let(::go)
-        row.obj("said")?.let { gateway.jumpTo(place.str("thread"), it) }
+        if (place is FoundPlace.Thread) item.message?.let { gateway.jumpTo(place.id, it) }
     }
     LaunchedEffect(typed, gateway.standing) {
         if (typed.isBlank()) {
@@ -156,15 +155,15 @@ fun Sidebar(
                 gateway.syncNote?.takeIf { it.isUpdating }?.let { SyncNoteLabel(it) }
             }
             Row(Modifier.offset(x = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (gateway.hasPages) {
-                    val unread = gateway.state.str("unpinned_pages_unread")
+                if (gateway.view.pageGroups.isNotEmpty()) {
+                    val unread = gateway.view.unpinnedPagesUnread
                     val pagesLabel = when (unread) {
-                        "bad", "warn" -> "Pages, needs you"
-                        "" -> "Pages"
-                        else -> "Pages, new"
+                        UnreadTone.Bad, UnreadTone.Warn -> "Pages, needs you"
+                        null -> "Pages"
+                        UnreadTone.Good, UnreadTone.News -> "Pages, new"
                     }
                     val onUnpinnedPage = (trail.place as? Place.Page)?.of?.let {
-                        gateway.pageFor(it)?.bool("pinned") == false
+                        gateway.pageFor(it)?.isPinned == false
                     } == true
                     IconButton(
                         icon = "layout-grid",
@@ -205,19 +204,16 @@ fun Sidebar(
                 contentPadding = PaddingValues(bottom = Edge.icon)
             ) {
                 if (typed.isEmpty()) {
-                    val pinnedArtifacts = gateway.state.rows("pinned_artifacts")
+                    val pinnedArtifacts = gateway.view.pinnedArtifacts
                     if (pages.isNotEmpty() || pinnedArtifacts.isNotEmpty()) {
                         item(key = "pages-top") { Spacer(Modifier.height(4.dp)) }
-                        items(pages, key = { "page:" + it.str("id") }) { page ->
-                            val target = page.obj("place")?.let(Place::found)
-                            PageRow(gateway, page, target != null && trail.place == target) {
-                                target?.let(::go)
-                            }
+                        items(pages, key = { "page:" + it.id }) { page ->
+                            val target = Place.of(page)
+                            PageRow(gateway, page, trail.place == target) { go(target) }
                         }
-                        items(pinnedArtifacts, key = { "artifact:" + it.str("id") }) { item ->
-                            val id = item.str("id")
-                            val name = item.str("name").ifEmpty { "Artifact" }
-                            val icon = item.str("icon").ifEmpty { "layout-grid" }
+                        items(pinnedArtifacts, key = { "artifact:" + it.id }) { item ->
+                            val id = item.id
+                            val name = item.name
                             val target = Place.Artifact(id, name)
                             val active = (trail.place as? Place.Artifact)?.id == id
                             var menuOpen by remember(id) { mutableStateOf(false) }
@@ -233,7 +229,7 @@ fun Sidebar(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Box(Modifier.size(Size.projectTile), contentAlignment = Alignment.Center) {
-                                    Icon(icon, Size.markColumn, if (active) look.text else look.quiet)
+                                    Icon(item.icon, Size.markColumn, if (active) look.text else look.quiet)
                                 }
                                 Text(
                                     name,
@@ -245,44 +241,41 @@ fun Sidebar(
                                 )
                                 Box {
                                     IconButton("ellipsis", "More for $name") { menuOpen = true }
-                                    ArtifactMenu(item, menuOpen, { menuOpen = false }) { run(it, id, name) }
+                                    ArtifactMenu(item.menu, menuOpen, { menuOpen = false }) { run(it, id, name) }
                                 }
                             }
                         }
                     }
                     val selectedThread = (trail.place as? Place.Thread)?.id?.let {
-                        gateway.info(it)?.str("top")?.ifEmpty { it } ?: it
+                        gateway.info(it)?.top ?: it
                     }
                     threadSections.forEachIndexed { index, section ->
-                        val sid = section.str("id")
-                        val group = section.str("group")
+                        val sid = section.id
                         if (index > 0 || pages.isNotEmpty() || pinnedArtifacts.isNotEmpty()) {
                             item(key = "gap:$sid") { Spacer(Modifier.height(Size.aboveSection)) }
                         }
                         item(key = "head:$sid") {
-                            val folded = section.bool("folded")
-                            SectionToggle(section.str("name"), folded, section.obj("hides")) {
-                                if (group == "other") gateway.chooseOtherThreadsOpen(folded)
-                                else gateway.foldSection(group, !folded)
+                            val folded = section.isFolded
+                            SectionToggle(section.name, folded, section.hides) {
+                                if (sid == "other") gateway.chooseOtherThreadsOpen(folded)
+                                else gateway.foldSection(sid, !folded)
                             }
                         }
-                        items(drag.rowsOf(section), key = { it.str("id") }) { row ->
-                            val isDragged = drag.row == row.str("id")
+                        items(drag.rowsOf(section), key = { it.id }) { row ->
+                            val isDragged = drag.row == row.id
                             val inList = when {
                                 isDragged -> Modifier.zIndex(1f).followsFinger(drag)
                                     .graphicsLayer { alpha = if (drag.over == null) 1f else 0f }
                                     .background(look.raise3, RoundedCornerShape(Rounded.control))
-                                drag.over == row.str("id") -> Modifier.background(look.raise3, RoundedCornerShape(Rounded.control))
+                                drag.over == row.id -> Modifier.background(look.raise3, RoundedCornerShape(Rounded.control))
                                 drag.row == null || LocalStill.current -> Modifier
                                 else -> Modifier.animateItem(null, tween(Motion.usual, easing = Motion.curve), null)
                             }
-                            val thread = row.str("thread")
+                            val thread = row.thread
                             val place = Place.Thread(thread)
                             val isRowOpen = selectedThread == thread
-                            val rowArtifacts = row.rows("artifacts")
-                            val totalArtifacts = row.optInt("total_artifacts", rowArtifacts.size)
-                            val hasArtifacts = totalArtifacts > 0
-                            val isExpanded = hasArtifacts && row.bool("artifacts_expanded")
+                            val hasArtifacts = row.totalArtifacts > 0
+                            val isExpanded = row.showsArtifacts
                             Column(inList.fillMaxWidth()) {
                                 Row(
                                     Modifier.fillMaxWidth(),
@@ -296,7 +289,7 @@ fun Sidebar(
                                     if (hasArtifacts) {
                                         IconButton(
                                             if (isExpanded) "chevron-down" else "chevron-right",
-                                            "${if (isExpanded) "Collapse" else "Expand"} ${row.str("title")} artifacts"
+                                            "${if (isExpanded) "Collapse" else "Expand"} ${row.title} artifacts"
                                         ) {
                                             gateway.ask("toggle_thread_artifacts", "thread" to thread)
                                         }
@@ -318,11 +311,9 @@ fun Sidebar(
                                             .padding(start = 10.dp),
                                         verticalArrangement = Arrangement.spacedBy(1.dp)
                                     ) {
-                                        for (art in rowArtifacts) {
-                                            val artId = art.str("id")
-                                            val artName = art.str("name").ifEmpty { "Artifact" }
-                                            val artIcon = art.str("icon").ifEmpty { "layout-grid" }
-                                            val hasErrors = art.bool("has_errors")
+                                        for (art in row.artifacts) {
+                                            val artId = art.id
+                                            val artName = art.name
                                             val isArtOpen = (trail.place as? Place.Artifact)?.id == artId
                                             var artMenuOpen by remember(artId) { mutableStateOf(false) }
                                             Row(
@@ -335,7 +326,7 @@ fun Sidebar(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
-                                                Icon(artIcon, size = 14.dp, color = if (isArtOpen) look.text else look.quiet)
+                                                Icon(art.icon, size = 14.dp, color = if (isArtOpen) look.text else look.quiet)
                                                 Text(
                                                     artName,
                                                     Modifier.weight(1f),
@@ -344,16 +335,16 @@ fun Sidebar(
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
-                                                if (hasErrors) {
+                                                if (art.hasErrors) {
                                                     Box(Modifier.size(6.dp).clip(CircleShape).background(look.failed))
                                                 }
                                                 Box {
                                                     IconButton("ellipsis", "More for $artName") { artMenuOpen = true }
-                                                    ArtifactMenu(art, artMenuOpen, { artMenuOpen = false }) { run(it, artId, artName) }
+                                                    ArtifactMenu(art.menu, artMenuOpen, { artMenuOpen = false }) { run(it, artId, artName) }
                                                 }
                                             }
                                         }
-                                        val extra = (totalArtifacts - rowArtifacts.size).coerceAtLeast(0)
+                                        val extra = row.totalArtifacts - row.artifacts.size
                                         if (extra > 0) {
                                             Row(
                                                 Modifier
@@ -384,12 +375,12 @@ fun Sidebar(
                     }
                 } else {
                     groups.forEachIndexed { index, group ->
-                        val name = group.str("name")
+                        val name = group.name
                         if (index > 0) {
                             item(key = "fgap:$name") { Spacer(Modifier.height(Size.aboveProject)) }
                         }
                         stickyHeader(key = "fhead:$name") { SectionHeading(name) }
-                        val items = group.rows("found")
+                        val items = group.found
                         items(items.size, key = { idx -> "found:$name:$idx" }) { idx ->
                             val row = items[idx]
                             val key = "found:$name:$idx"
@@ -398,12 +389,12 @@ fun Sidebar(
                             Result(row, turnIndex, turnCount) { found(row) }
                         }
                     }
-                    heard?.str("empty")?.ifEmpty { null }?.let { empty ->
+                    heard?.empty?.let { empty ->
                         item(key = "no-matches") {
                             Text(empty, Modifier.padding(Edge.icon), style = Type.threadTitle, color = look.quiet)
                         }
                     }
-                    heard?.str("note")?.ifEmpty { null }?.let { note ->
+                    heard?.note?.let { note ->
                         item(key = "found-note") {
                             Text(note, Modifier.padding(Edge.icon), style = Type.note, color = look.quiet)
                         }
@@ -439,7 +430,7 @@ fun Sidebar(
                     textStyle = Type.threadTitle.copy(color = look.text),
                     cursorBrush = SolidColor(look.text),
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = { groups.firstOrNull()?.rows("found")?.firstOrNull()?.let(::found) })
+                    keyboardActions = KeyboardActions(onGo = { groups.firstOrNull()?.found?.firstOrNull()?.let(::found) })
                 ) { field ->
                     if (query.isEmpty()) Text("Jump to anything", color = look.quiet, style = Type.threadTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     field()
@@ -514,9 +505,9 @@ private fun SectionHeading(name: String) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PageRow(gateway: Gateway, page: JSONObject, active: Boolean, action: () -> Unit) {
+private fun PageRow(gateway: Gateway, page: SidebarPage, active: Boolean, action: () -> Unit) {
     val look = LocalLook.current
-    val unread = page.str("unread")
+    val unread = page.unread
     val ground = if (active) look.pick else look.rail
     var menu by remember { mutableStateOf(false) }
     Box {
@@ -531,8 +522,8 @@ private fun PageRow(gateway: Gateway, page: JSONObject, active: Boolean, action:
         ) {
             Box(Modifier.size(Size.projectTile), contentAlignment = Alignment.Center) {
                 Box(Modifier.size(Size.markColumn), contentAlignment = Alignment.Center) {
-                    Icon(page.str("icon"), Size.markColumn, if (active) look.text else look.quiet)
-                    if (unread.isNotEmpty()) {
+                    Icon(page.icon, Size.markColumn, if (active) look.text else look.quiet)
+                    if (unread != null) {
                         Box(
                             Modifier.align(Alignment.TopEnd)
                                 .offset(x = 2.dp, y = (-2).dp)
@@ -546,7 +537,7 @@ private fun PageRow(gateway: Gateway, page: JSONObject, active: Boolean, action:
                 }
             }
             Text(
-                page.str("name"),
+                page.name,
                 Modifier.weight(1f),
                 style = Type.threadTitle,
                 color = if (active) look.text else look.thread,
@@ -557,9 +548,7 @@ private fun PageRow(gateway: Gateway, page: JSONObject, active: Boolean, action:
         Menu(menu, { menu = false }) {
             MenuChoice("Unpin", icon = { Icon("pin-off") }) {
                 menu = false
-                val ext = page.str("extension")
-                val named = page.str("page").ifEmpty { null }
-                gateway.pinPage(ext, named, false)
+                gateway.pinPage(page.extensionId, page.page, false)
             }
         }
     }
@@ -606,10 +595,10 @@ private fun Modifier.pick(active: Boolean, look: Look, corner: Dp = Rounded.card
 } else this
 
 @Composable
-private fun SectionToggle(name: String, folded: Boolean, hides: JSONObject?, action: () -> Unit) {
+private fun SectionToggle(name: String, folded: Boolean, hides: HiddenRows?, action: () -> Unit) {
     val look = LocalLook.current
     val does = "${if (folded) "Expand" else "Collapse"} $name"
-    val says = listOf(does, hides?.str("says").orEmpty()).filter { it.isNotEmpty() }.joinToString(", ")
+    val says = listOf(does, hides?.says.orEmpty()).filter { it.isNotEmpty() }.joinToString(", ")
     Row(
         Modifier.fillMaxWidth().heightIn(min = Size.thread.grown)
             .press(action = action)
@@ -626,22 +615,22 @@ private fun SectionToggle(name: String, folded: Boolean, hides: JSONObject?, act
             overflow = TextOverflow.Ellipsis
         )
         Icon(if (folded) "chevron-right" else "chevron-down", 13.dp, look.faint)
-        hides?.let { StateMark(rowState(it.str("state"))) }
+        hides?.let { StateMark(it.state) }
     }
 }
 
 @Composable
 private fun ProjectTile(
-    icon: JSONObject?,
-    state: String,
+    icon: ProjectIcon?,
+    state: RowState,
     working: Boolean,
     cutout: Color
 ) {
     val look = LocalLook.current
     Box(Modifier.size(Size.projectTile)) {
         ProjectIconView(icon, Size.projectTile)
-        if (state != "quiet") {
-            val isRing = state == "working" || state == "later"
+        if (state != RowState.Quiet) {
+            val isRing = state == RowState.Working || state == RowState.Later
             val badgeSize = if (isRing) 14.dp else 13.dp
             val offset = if (isRing) 3.5.dp else 3.dp
             Box(
@@ -653,8 +642,8 @@ private fun ProjectTile(
                 contentAlignment = Alignment.Center
             ) {
                 when (state) {
-                    "working" -> CornerSpinner(working, 9.5.dp)
-                    "later" -> Spacer(
+                    RowState.Working -> CornerSpinner(working, 9.5.dp)
+                    RowState.Later -> Spacer(
                         Modifier
                             .size(9.dp)
                             .graphicsLayer { alpha = 0.85f }
@@ -673,7 +662,7 @@ private fun ProjectTile(
                             }
                     )
                     else -> Box(Modifier.graphicsLayer { scaleX = 0.85f; scaleY = 0.85f }) {
-                        StateMark(rowState(state), working, boxSize = 10.dp)
+                        StateMark(state, working, boxSize = 10.dp)
                     }
                 }
             }
@@ -685,39 +674,39 @@ private fun ProjectTile(
 private fun ThreadRow(
     gateway: Gateway,
     acts: Acts,
-    row: JSONObject,
+    row: SidebarRow,
     section: String,
     drag: RowDrag,
     isOpen: Boolean,
     choose: () -> Unit
 ) {
     val look = LocalLook.current
-    val isDragged = drag.row == row.str("id")
-    val isRaised = isDragged || drag.over == row.str("id")
+    val isDragged = drag.row == row.id
+    val isRaised = isDragged || drag.over == row.id
     val active = isOpen && !isRaised
-    val bold = row.bool("for_you")
-    val state = row.str("state")
-    val asks = if (state == "needs_you") row.str("asks") else ""
+    val bold = row.isForYou
+    val state = row.state
+    val asks = if (state == RowState.NeedsYou) row.asks.orEmpty() else ""
     val isTwoLine = asks.isNotEmpty()
     val height = if (isTwoLine) Size.needsYouThread else Size.thread
-    val detail = row.str("detail")
-    val pr = row.obj("pr")
+    val detail = row.detail
+    val pr = row.pr
     var menu by remember { mutableStateOf(false) }
     val openMenu = { menu = true }
-    val moves = row.rows("moves")
+    val moves = row.moves
     val holdDrag = object : HoldDrag {
         override fun onStart(at: Offset) {
             menu = false
-            drag.begin(row.str("id"), section, at)
+            drag.begin(row.id, section, at)
         }
 
         override fun onMove(to: Offset) {
-            if (drag.row == row.str("id")) drag.move(to)
+            if (drag.row == row.id) drag.move(to)
         }
 
         override fun onEnd(isDropped: Boolean) {
             menu = false
-            if (drag.row != row.str("id")) return
+            if (drag.row != row.id) return
             if (isDropped) drag.drop() else drag.cancel()
         }
     }
@@ -727,16 +716,16 @@ private fun ThreadRow(
             Modifier.fillMaxWidth().heightIn(min = height.grown)
                 .pick(active, look, Rounded.control)
                 .press(
-                    longPress = openMenu.takeIf { hasThreadMenu(gateway, acts, row.str("thread")) },
+                    longPress = openMenu.takeIf { hasThreadMenu(gateway, acts, row.thread) },
                     drag = holdDrag.takeIf { canDrag(row) },
                     fades = !isDragged,
                     action = choose
                 )
                 .clearAndSetSemantics {
-                    contentDescription = row.str("aloud")
+                    contentDescription = row.aloud
                     customActions = moves.map { move ->
-                        CustomAccessibilityAction(move.str("words")) {
-                            gateway.ask("move_in_sidebar", "item" to row.obj("item"), "direction" to move.str("direction"))
+                        CustomAccessibilityAction(move.words) {
+                            gateway.ask("move_in_sidebar", "thread" to row.thread, "direction" to move.direction.sentAs())
                             true
                         }
                     }
@@ -748,7 +737,7 @@ private fun ThreadRow(
         ) {
             Box(Modifier.padding(top = if (isTwoLine) 2.dp else 0.dp)) {
                 val cutout = if (isRaised) look.raise3 else if (active) look.pick else look.rail
-                ProjectTile(row.obj("project_icon"), state, row.bool("working"), cutout)
+                ProjectTile(row.projectIcon, state, row.isWorking, cutout)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(
@@ -757,7 +746,7 @@ private fun ThreadRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        row.str("title"),
+                        row.title,
                         Modifier.weight(1f),
                         color = if (active || bold) look.text else look.thread,
                         style = if (bold) Type.threadTitle.copy(fontWeight = FontWeight.SemiBold) else Type.threadTitle,
@@ -769,7 +758,7 @@ private fun ThreadRow(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            pr?.let { PullRequestIcon(it) }
+                            pr?.let { PullRequestIcon(it.icon, it.tone) }
                             Beside(detail, Modifier)
                         }
                     }
@@ -785,7 +774,7 @@ private fun ThreadRow(
                 }
             }
         }
-        ThreadMenu(gateway, acts, row.str("thread"), menu) { menu = false }
+        ThreadMenu(gateway, acts, row.thread, menu) { menu = false }
     }
 }
 
@@ -802,45 +791,42 @@ private fun Beside(words: String, modifier: Modifier = Modifier.widthIn(max = 96
 }
 
 @Composable
-private fun Result(row: JSONObject, turnIndex: Int, turnCount: Int, choose: () -> Unit) {
+private fun Result(item: FoundItem, turnIndex: Int, turnCount: Int, choose: () -> Unit) {
     val look = LocalLook.current
-    val said = row.obj("said")
+    val said = item.message
     val height = if (said == null) Size.thread else Size.needsYouThread
     Row(
         Modifier.fillMaxWidth().heightIn(min = height.grown).press(action = choose)
             .padding(horizontal = Edge.icon, vertical = if (said == null) 0.dp else 9.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Edge.markGap)
     ) {
-        val projectIcon = row.obj("project_icon")
-        if (projectIcon != null) {
-            Box(Modifier.width(Size.markColumn), contentAlignment = Alignment.Center) {
-                ProjectIconView(projectIcon, 18.dp)
+        when (val mark = item.mark) {
+            is FoundMark.Project -> Box(Modifier.width(Size.markColumn), contentAlignment = Alignment.Center) {
+                ProjectIconView(mark.icon, 18.dp)
             }
-        } else if (!row.isNull("icon")) {
-            Box(Modifier.width(Size.markColumn), contentAlignment = Alignment.Center) {
-                Icon(row.str("icon"))
+            is FoundMark.Icon -> Box(Modifier.width(Size.markColumn), contentAlignment = Alignment.Center) {
+                Icon(mark.name)
             }
-        } else {
-            StateMark(rowState(row.str("state")), row.bool("working"), turnIndex, turnCount, Size.markColumn)
+            is FoundMark.State -> StateMark(mark.state, mark.isWorking, turnIndex, turnCount, Size.markColumn)
         }
         val title = @Composable { modifier: Modifier ->
-            Text(row.str("title"), modifier, color = if (row.bool("archived")) look.quiet else look.text,
+            Text(item.title, modifier, color = if (item.isArchived) look.quiet else look.text,
                 style = Type.threadTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             if (LocalDensity.current.isLargeText) Column(Modifier.padding(vertical = 5.dp)) {
                 title(Modifier)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Beside(row.str("detail"), Modifier.weight(1f, fill = false))
-                    Beside(row.str("age"), Modifier)
+                    Beside(item.detail, Modifier.weight(1f, fill = false))
+                    Beside(item.age.orEmpty(), Modifier)
                 }
             } else Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Edge.markGap)
             ) {
                 title(Modifier.weight(1f))
-                Beside(row.str("detail"))
-                Beside(row.str("age"), Modifier)
+                Beside(item.detail)
+                Beside(item.age.orEmpty(), Modifier)
             }
             said?.let { FoundLine(it) }
         }
@@ -848,20 +834,20 @@ private fun Result(row: JSONObject, turnIndex: Int, turnCount: Int, choose: () -
 }
 
 @Composable
-private fun FoundLine(said: JSONObject) {
+private fun FoundLine(said: FoundMessage) {
     val look = LocalLook.current
-    val isCode = !said.isNull("icon")
+    val isCode = said.icon != null
     val line = buildAnnotatedString {
-        for (part in said.rows("parts")) {
-            if (part.bool("found")) {
-                withStyle(SpanStyle(color = look.text, fontWeight = FontWeight.Medium)) { append(part.str("text")) }
+        for (part in said.parts) {
+            if (part.isFound) {
+                withStyle(SpanStyle(color = look.text, fontWeight = FontWeight.Medium)) { append(part.text) }
             } else {
-                append(part.str("text"))
+                append(part.text)
             }
         }
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (isCode) Icon(said.str("icon"), 12.dp)
+        if (said.icon != null) Icon(said.icon, 12.dp)
         Text(
             line,
             color = look.quiet,

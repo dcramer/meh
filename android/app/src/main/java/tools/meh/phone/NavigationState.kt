@@ -18,19 +18,26 @@ sealed interface Place {
     data object Empty : Place
 
     companion object {
-        fun found(place: JSONObject): Place? = when {
-            place.has("page") -> Page(Where.of(place))
-            place.has("artifact") -> Artifact(place.str("artifact"), place.str("name").ifEmpty { "Artifact" })
-            place.has("thread") -> Thread(place.str("thread"))
-            place.has("new_thread") || place.has("project") -> New
-            place.has("notifications") -> Notifications
-            place.has("profile") -> Settings("profile:" + place.str("profile"))
-            place.has("device") -> Settings("device:" + place.str("device"))
-            place.has("connector") -> Settings("connector:" + place.str("connector"))
-            place.has("skill_source") -> Settings("skill_source:" + place.str("skill_source"))
-            place.has("settings") -> Settings(place.str("settings").lowercase())
-            else -> null
+        fun found(place: FoundPlace): Place? = when (place) {
+            is FoundPlace.Page ->
+                Page(Where(page = place.extensionId, named = place.page.orEmpty(), project = place.project.orEmpty()))
+            is FoundPlace.Artifact -> Artifact(place.id, place.name)
+            is FoundPlace.Thread -> Thread(place.id)
+            FoundPlace.NewThread, is FoundPlace.Project -> New
+            FoundPlace.NewSpace -> null
+            FoundPlace.Notifications -> Notifications
+            is FoundPlace.Profile -> Settings("profile:" + place.id)
+            is FoundPlace.Device -> Settings("device:" + place.id)
+            is FoundPlace.Connector -> Settings("connector:" + place.id)
+            is FoundPlace.SkillSource -> Settings("skill_source:" + place.from)
+            is FoundPlace.Settings -> when (place.page) {
+                SettingsPage.General -> Settings()
+                else -> Settings(place.page.sentAs())
+            }
         }
+
+        fun of(page: SidebarPage) =
+            Page(Where(page = page.extensionId, named = page.page.orEmpty(), project = page.project.orEmpty()))
 
         fun first(gateway: Gateway): Place {
             when (val shot = gateway.shot) {
@@ -42,30 +49,25 @@ sealed interface Place {
                 "notifications" -> return Notifications
                 "page" -> {
                     val page = gateway.shotPanel.orEmpty()
-                    val matched = gateway.pageGroups.asSequence()
-                        .flatMap { it.rows("pages").asSequence() }
-                        .firstOrNull { it.str("extension") == page || it.str("id") == page }
-                    val place = matched?.obj("place")?.let(Place::found)
-                    if (place != null) return place
-                    return Page(Where(page = page))
+                    val matched = gateway.allPages.firstOrNull { it.extensionId == page || it.id == page }
+                    return matched?.let(::of) ?: Page(Where(page = page))
                 }
             }
-            val rows = gateway.state.rows("sections").flatMap { it.rows("rows") }
+            val rows = gateway.view.sections.flatMap { it.rows }
             val title = gateway.thread ?: when (gateway.shot) {
                 "live" -> "Deploy preview"
                 "panel" -> if (gateway.shotPanel in ofTheList) "Renew sessions" else "session timeout"
                 else -> null
             }
             val match = title?.let { wanted ->
-                rows.find { it.str("thread") == wanted || it.str("title").contains(wanted, ignoreCase = true) }
+                rows.find { it.thread == wanted || it.title.contains(wanted, ignoreCase = true) }
             }
             val last = gateway.last
             val anywhere = title?.takeIf { match == null }?.let { wanted ->
-                val threads = gateway.state.obj("threads")
-                threads?.keys()?.asSequence()?.find { threads.obj(it)?.str("title").orEmpty().contains(wanted, ignoreCase = true) }
+                gateway.view.threads.entries.find { it.value.title.contains(wanted, ignoreCase = true) }?.key
             }
-            if (match == null && anywhere == null && last != null) return if (last.isNull("thread")) New else Thread(last.str("thread"))
-            val first = match?.str("thread") ?: anywhere ?: gateway.needsYou.firstOrNull() ?: rows.firstOrNull()?.str("thread")
+            if (match == null && anywhere == null && last != null) return last.thread?.let(::Thread) ?: New
+            val first = match?.thread ?: anywhere ?: gateway.needsYou.firstOrNull() ?: rows.firstOrNull()?.thread
             return first?.let(::Thread) ?: Empty
         }
     }

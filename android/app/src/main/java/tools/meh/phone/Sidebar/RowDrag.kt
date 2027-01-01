@@ -18,7 +18,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import org.json.JSONObject
 
 internal class RowDrag(
     private val gateway: Gateway,
@@ -40,14 +39,14 @@ internal class RowDrag(
     private var top by mutableFloatStateOf(0f)
     private var settling: Job? = null
 
-    private val sections get() = gateway.state.rows("sections")
-    private val rows: List<JSONObject> get() = sections.firstOrNull { it.str("id") == section }?.rows("rows").orEmpty()
+    private val sections get() = gateway.view.sections
+    private val rows get() = sections.firstOrNull { it.id == section }?.rows.orEmpty()
 
-    fun rowsOf(section: JSONObject): List<JSONObject> {
-        val rows = section.rows("rows")
-        val dragged = rows.firstOrNull { it.str("id") == row && canReorder(it) } ?: return rows
+    fun rowsOf(section: SidebarSection): List<SidebarRow> {
+        val rows = section.rows
+        val dragged = rows.firstOrNull { it.id == row && canReorder(it) } ?: return rows
         val others = rows - dragged
-        val at = others.indexOfFirst { it.str("id") == before }.takeIf { it >= 0 } ?: others.size
+        val at = others.indexOfFirst { it.id == before }.takeIf { it >= 0 } ?: others.size
         return others.take(at) + dragged + others.drop(at)
     }
 
@@ -57,7 +56,7 @@ internal class RowDrag(
         end()
         this.section = section
         val slot = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id } ?: return
-        before = rows.map { it.str("id") }.let { it.getOrNull(it.indexOf(id) + 1) }
+        before = rows.map { it.id }.let { it.getOrNull(it.indexOf(id) + 1) }
         finger = inList(at)
         grabbedAt = finger.y - slot.offset
         top = slot.offset.toFloat()
@@ -76,9 +75,8 @@ internal class RowDrag(
         val space = over
         if (space == null) moveTo(top)
         isDragging = false
-        val items = rows.associate { it.str("id") to it.obj("item") }
         val shown = gateway.state
-        if (space == null) gateway.ask("drop_in_sidebar", "item" to items[row], "section" to section, "before" to items[before])
+        if (space == null) gateway.ask("drop_in_sidebar", "thread" to threadOf(row), "section" to section, "before" to threadOf(before))
         else gateway.ask("drop_on_space", "thread" to threadOf(row), "space" to threadOf(space))
         settling = scope.launch {
             val slot = slot().takeIf { space == null }
@@ -109,7 +107,7 @@ internal class RowDrag(
     private fun slot() = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == row }?.offset
 
     private fun threadOf(row: String?) =
-        sections.flatMap { it.rows("rows") }.firstOrNull { it.str("id") == row }?.str("thread")
+        sections.flatMap { it.rows }.firstOrNull { it.id == row }?.thread
 
     private fun spaceUnderFinger(spaces: List<String>): String? {
         val isInList = listCoordinates?.size?.toSize()?.toRect()?.contains(finger) == true
@@ -118,12 +116,11 @@ internal class RowDrag(
     }
 
     private fun moveTo(at: Float) {
-        val ids = rows.map { it.str("id") }
+        val ids = rows.map { it.id }
         val visible = list.layoutInfo.visibleItemsInfo.filter { it.key in ids }.map { Slot(it.key as String, it.offset, it.size) }
         val own = visible.firstOrNull { it.id == row } ?: return
-        val dragged = rows.first { it.str("id") == row }
-        val adopters = dragged.strings("adopters")
-        val spaces = sections.flatMap { it.rows("rows") }.filter { it.str("thread") in adopters }.map { it.str("id") }
+        val dragged = rows.first { it.id == row }
+        val spaces = sections.flatMap { it.rows }.filter { it.thread in dragged.adopters }.map { it.id }
         val start = if (spaces.isEmpty()) visible.first().top.toFloat() else Float.NEGATIVE_INFINITY
         val end = if (canReorder(dragged)) visible.last().bottom - own.height else own.top
         top = at.coerceIn(start, end.toFloat())
@@ -141,9 +138,9 @@ internal class RowDrag(
     }
 }
 
-private fun canReorder(row: JSONObject) = row.rows("moves").isNotEmpty()
+private fun canReorder(row: SidebarRow) = row.moves.isNotEmpty()
 
-internal fun canDrag(row: JSONObject) = canReorder(row) || row.strings("adopters").isNotEmpty()
+internal fun canDrag(row: SidebarRow) = canReorder(row) || row.adopters.isNotEmpty()
 
 internal class Slot(val id: String, val top: Int, val height: Int) {
     val bottom get() = top + height

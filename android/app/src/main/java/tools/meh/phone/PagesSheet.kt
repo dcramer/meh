@@ -19,21 +19,20 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import org.json.JSONObject
 
 @Composable
 internal fun PagesSheet(gateway: Gateway, choose: (Place) -> Unit, dismiss: () -> Unit) {
     val look = LocalLook.current
     var typed by rememberSaveable { mutableStateOf("") }
-    val showsSearch = gateway.allPagesCount > 8
+    val showsSearch = gateway.allPages.size > 8
     LaunchedEffect(showsSearch) {
         if (!showsSearch) typed = ""
     }
     val wanted = if (showsSearch) typed.trim() else ""
-    val groups = gateway.pageGroups.mapNotNull { group ->
-        val name = group.str("name")
-        val pages = group.rows("pages").filter { page ->
-            wanted.isEmpty() || "${page.str("name")} ${page.str("by")} $name".contains(wanted, ignoreCase = true)
+    val groups = gateway.view.pageGroups.mapNotNull { group ->
+        val name = group.name
+        val pages = group.pages.filter { page ->
+            wanted.isEmpty() || "${page.name} ${page.by.orEmpty()} $name".contains(wanted, ignoreCase = true)
         }
         if (pages.isEmpty()) null else name to pages
     }
@@ -90,17 +89,11 @@ internal fun PagesSheet(gateway: Gateway, choose: (Place) -> Unit, dismiss: () -
                         color = look.quiet
                     )
                 }
-                items(pages, key = { "sheet-page:${it.str("id")}" }) { page ->
+                items(pages, key = { "sheet-page:${it.id}" }) { page ->
                     PagesSheetRow(
                         page = page,
-                        open = {
-                            page.obj("place")?.let(Place::found)?.let(choose)
-                        },
-                        togglePin = {
-                            val ext = page.str("extension")
-                            val named = page.str("page").ifEmpty { null }
-                            gateway.pinPage(ext, named, !page.bool("pinned"))
-                        }
+                        open = { choose(Place.of(page)) },
+                        togglePin = { gateway.pinPage(page.extensionId, page.page, !page.isPinned) }
                     )
                 }
             }
@@ -109,12 +102,12 @@ internal fun PagesSheet(gateway: Gateway, choose: (Place) -> Unit, dismiss: () -
 }
 
 @Composable
-private fun PagesSheetRow(page: JSONObject, open: () -> Unit, togglePin: () -> Unit) {
+private fun PagesSheetRow(page: SidebarPage, open: () -> Unit, togglePin: () -> Unit) {
     val look = LocalLook.current
-    val name = page.str("name")
-    val by = page.str("by")
-    val pinned = page.bool("pinned")
-    val unread = page.str("unread")
+    val name = page.name
+    val by = page.by.orEmpty()
+    val pinned = page.isPinned
+    val unread = page.unread
     val pinLabel = "${if (pinned) "Unpin" else "Pin"} $name"
 
     Row(
@@ -130,8 +123,8 @@ private fun PagesSheetRow(page: JSONObject, open: () -> Unit, togglePin: () -> U
         ) {
             Box(Modifier.size(Size.projectTile), contentAlignment = Alignment.Center) {
                 Box(Modifier.size(Size.markColumn), contentAlignment = Alignment.Center) {
-                    Icon(page.str("icon"), Size.markColumn, look.quiet)
-                    if (unread.isNotEmpty()) {
+                    Icon(page.icon, Size.markColumn, look.quiet)
+                    if (unread != null) {
                         Box(
                             Modifier.align(Alignment.TopEnd)
                                 .offset(x = 2.dp, y = (-2).dp)

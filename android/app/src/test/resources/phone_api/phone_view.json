@@ -1,0 +1,969 @@
+[
+  {
+    "pages": [],
+    "page_groups": [],
+    "unpinned_pages_unread": null,
+    "pinned_artifacts": [],
+    "sections": [],
+    "waiting": [],
+    "last": null,
+    "threads": {},
+    "projects": [],
+    "devices": {
+      "devices": [],
+      "says": "",
+      "is_old": false
+    }
+  },
+  {
+    "pages": [
+      {
+        "id": "sentry/issues",
+        "extension_id": "sentry",
+        "page": "issues",
+        "project": "01MB7PZCP4K48AX857ANA442AE",
+        "name": "Issues",
+        "by": "Sentry",
+        "icon": "bug",
+        "is_pinned": true,
+        "unread": "bad"
+      },
+      {
+        "id": "sentry/issues",
+        "extension_id": "sentry",
+        "page": "issues",
+        "project": "01MB7PZCP4K48AX857ANA442AE",
+        "name": "Issues",
+        "by": "Sentry",
+        "icon": "bug",
+        "is_pinned": true,
+        "unread": "warn"
+      },
+      {
+        "id": "sentry/issues",
+        "extension_id": "sentry",
+        "page": "issues",
+        "project": "01MB7PZCP4K48AX857ANA442AE",
+        "name": "Issues",
+        "by": "Sentry",
+        "icon": "bug",
+        "is_pinned": true,
+        "unread": "good"
+      },
+      {
+        "id": "sentry/issues",
+        "extension_id": "sentry",
+        "page": "issues",
+        "project": "01MB7PZCP4K48AX857ANA442AE",
+        "name": "Issues",
+        "by": "Sentry",
+        "icon": "bug",
+        "is_pinned": true,
+        "unread": "news"
+      },
+      {
+        "id": "sentry/issues",
+        "extension_id": "sentry",
+        "page": null,
+        "project": null,
+        "name": "Issues",
+        "by": null,
+        "icon": "bug",
+        "is_pinned": false,
+        "unread": null
+      }
+    ],
+    "page_groups": [
+      {
+        "name": "Across your projects",
+        "pages": [
+          {
+            "id": "sentry/issues",
+            "extension_id": "sentry",
+            "page": "issues",
+            "project": "01MB7PZCP4K48AX857ANA442AE",
+            "name": "Issues",
+            "by": "Sentry",
+            "icon": "bug",
+            "is_pinned": true,
+            "unread": "bad"
+          },
+          {
+            "id": "sentry/issues",
+            "extension_id": "sentry",
+            "page": "issues",
+            "project": "01MB7PZCP4K48AX857ANA442AE",
+            "name": "Issues",
+            "by": "Sentry",
+            "icon": "bug",
+            "is_pinned": true,
+            "unread": "warn"
+          },
+          {
+            "id": "sentry/issues",
+            "extension_id": "sentry",
+            "page": "issues",
+            "project": "01MB7PZCP4K48AX857ANA442AE",
+            "name": "Issues",
+            "by": "Sentry",
+            "icon": "bug",
+            "is_pinned": true,
+            "unread": "good"
+          },
+          {
+            "id": "sentry/issues",
+            "extension_id": "sentry",
+            "page": "issues",
+            "project": "01MB7PZCP4K48AX857ANA442AE",
+            "name": "Issues",
+            "by": "Sentry",
+            "icon": "bug",
+            "is_pinned": true,
+            "unread": "news"
+          },
+          {
+            "id": "sentry/issues",
+            "extension_id": "sentry",
+            "page": null,
+            "project": null,
+            "name": "Issues",
+            "by": null,
+            "icon": "bug",
+            "is_pinned": false,
+            "unread": null
+          }
+        ]
+      }
+    ],
+    "unpinned_pages_unread": "warn",
+    "pinned_artifacts": [
+      {
+        "id": "01MB7PZCP4K48AX857ANA442AE",
+        "name": "Latency",
+        "icon": "layout-grid",
+        "menu": [
+          [
+            {
+              "name": "Do it",
+              "icon": "pin",
+              "is_destructive": false,
+              "action": {
+                "type": "open"
+              }
+            },
+            {
+              "name": "Do it",
+              "icon": "pin",
+              "is_destructive": false,
+              "action": {
+                "type": "ask"
+              }
+            },
+            {
+              "name": "Do it",
+              "icon": "pin",
+              "is_destructive": false,
+              "action": {
+                "type": "pin",
+                "pinned": true
+              }
+            },
+            {
+              "name": "Do it",
+              "icon": "pin",
+              "is_destructive": false,
+              "action": {
+                "type": "move_to",
+                "thread": "01MB7PZCP4K48AX857ANA442AE"
+              }
+            },
+            {
+              "name": "Do it",
+              "icon": "pin",
+              "is_destructive": false,
+              "action": {
+                "type": "archive"
+              }
+            },
+            {
+              "name": "Do it",
+              "icon": "pin",
+              "is_destructive": false,
+              "action": {
+                "type": "restore"
+              }
+            },
+            {
+              "name": "Do it",
+              "icon": "pin",
+              "is_destructive": false,
+              "action": {
+                "type": "rename"
+              }
+            },
+            {
+              "name": "Do it",
+              "icon": "pin",
+              "is_destructive": false,
+              "action": {
+                "type": "open_extension",
+                "extension_id": "own:share"
+              }
+            },
+            {
+              "name": "Do it",
+              "icon": "pin",
+              "is_destructive": false,
+              "action": {
+                "type": "open_thread",
+                "thread": "01MB7PZCP4K48AX857ANA442AE"
+              }
+            },
+            {
+              "name": "Do it",
+              "icon": "pin",
+              "is_destructive": false,
+              "action": {
+                "type": "submenu",
+                "groups": [
+                  [
+                    {
+                      "name": "Do it",
+                      "icon": "pin",
+                      "is_destructive": false,
+                      "action": {
+                        "type": "show_history"
+                      }
+                    },
+                    {
+                      "name": "Do it",
+                      "icon": "pin",
+                      "is_destructive": false,
+                      "action": {
+                        "type": "view_source"
+                      }
+                    },
+                    {
+                      "name": "Do it",
+                      "icon": "pin",
+                      "is_destructive": false,
+                      "action": {
+                        "type": "export_html"
+                      }
+                    },
+                    {
+                      "name": "Do it",
+                      "icon": "pin",
+                      "is_destructive": false,
+                      "action": {
+                        "type": "reload"
+                      }
+                    },
+                    {
+                      "name": "Do it",
+                      "icon": "pin",
+                      "is_destructive": false,
+                      "action": {
+                        "type": "pause_inspection"
+                      }
+                    },
+                    {
+                      "name": "Do it",
+                      "icon": "pin",
+                      "is_destructive": false,
+                      "action": {
+                        "type": "resume_inspection"
+                      }
+                    }
+                  ]
+                ]
+              }
+            },
+            {
+              "name": "Do it",
+              "icon": "pin",
+              "is_destructive": true,
+              "action": {
+                "type": "delete"
+              }
+            }
+          ],
+          []
+        ]
+      }
+    ],
+    "sections": [
+      {
+        "id": "recent",
+        "name": "Recent",
+        "is_folded": false,
+        "hides": null,
+        "rows": [
+          {
+            "id": "row:recent:1",
+            "thread": "01MB7PZCP4K48AX857ANA442AE",
+            "title": "Port the parser",
+            "state": "needs_you",
+            "is_working": true,
+            "is_for_you": true,
+            "aloud": "Port the parser",
+            "project_icon": {
+              "type": "tile",
+              "label": "M",
+              "tint": 3,
+              "glyph": "rocket",
+              "image": {
+                "sum": "sum",
+                "fades_on_dark": true,
+                "fades_on_light": false
+              }
+            },
+            "asks": "Which one?",
+            "detail": "3m",
+            "pr": {
+              "icon": "git-pull-request",
+              "tone": "open",
+              "words": "5",
+              "says": "5 pull requests, 5 open",
+              "each": [
+                {
+                  "number": 12,
+                  "title": "Renew sessions",
+                  "is_open": true,
+                  "url": "https://example.com/12",
+                  "icon": "git-pull-request",
+                  "tone": "quiet",
+                  "status": "Ready",
+                  "says": "Pull request 12, ready"
+                },
+                {
+                  "number": 12,
+                  "title": "Renew sessions",
+                  "is_open": true,
+                  "url": "https://example.com/12",
+                  "icon": "git-pull-request",
+                  "tone": "open",
+                  "status": "Ready",
+                  "says": "Pull request 12, ready"
+                },
+                {
+                  "number": 12,
+                  "title": "Renew sessions",
+                  "is_open": true,
+                  "url": "https://example.com/12",
+                  "icon": "git-pull-request",
+                  "tone": "failed",
+                  "status": "Ready",
+                  "says": "Pull request 12, ready"
+                },
+                {
+                  "number": 12,
+                  "title": "Renew sessions",
+                  "is_open": true,
+                  "url": "https://example.com/12",
+                  "icon": "git-pull-request",
+                  "tone": "queued",
+                  "status": "Ready",
+                  "says": "Pull request 12, ready"
+                },
+                {
+                  "number": 12,
+                  "title": "Renew sessions",
+                  "is_open": true,
+                  "url": "https://example.com/12",
+                  "icon": "git-pull-request",
+                  "tone": "merged",
+                  "status": "Ready",
+                  "says": "Pull request 12, ready"
+                }
+              ]
+            },
+            "moves": [
+              {
+                "direction": "up",
+                "words": "Move"
+              },
+              {
+                "direction": "down",
+                "words": "Move"
+              }
+            ],
+            "adopters": [
+              "01MB7PZCP4K48AX857ANA442AE"
+            ],
+            "artifacts": [
+              {
+                "id": "01MB7PZCP4K48AX857ANA442AE",
+                "name": "Latency",
+                "icon": "layout-grid",
+                "has_errors": true,
+                "menu": [
+                  [
+                    {
+                      "name": "Do it",
+                      "icon": "pin",
+                      "is_destructive": false,
+                      "action": {
+                        "type": "open"
+                      }
+                    },
+                    {
+                      "name": "Do it",
+                      "icon": "pin",
+                      "is_destructive": false,
+                      "action": {
+                        "type": "ask"
+                      }
+                    },
+                    {
+                      "name": "Do it",
+                      "icon": "pin",
+                      "is_destructive": false,
+                      "action": {
+                        "type": "pin",
+                        "pinned": true
+                      }
+                    },
+                    {
+                      "name": "Do it",
+                      "icon": "pin",
+                      "is_destructive": false,
+                      "action": {
+                        "type": "move_to",
+                        "thread": "01MB7PZCP4K48AX857ANA442AE"
+                      }
+                    },
+                    {
+                      "name": "Do it",
+                      "icon": "pin",
+                      "is_destructive": false,
+                      "action": {
+                        "type": "archive"
+                      }
+                    },
+                    {
+                      "name": "Do it",
+                      "icon": "pin",
+                      "is_destructive": false,
+                      "action": {
+                        "type": "restore"
+                      }
+                    },
+                    {
+                      "name": "Do it",
+                      "icon": "pin",
+                      "is_destructive": false,
+                      "action": {
+                        "type": "rename"
+                      }
+                    },
+                    {
+                      "name": "Do it",
+                      "icon": "pin",
+                      "is_destructive": false,
+                      "action": {
+                        "type": "open_extension",
+                        "extension_id": "own:share"
+                      }
+                    },
+                    {
+                      "name": "Do it",
+                      "icon": "pin",
+                      "is_destructive": false,
+                      "action": {
+                        "type": "open_thread",
+                        "thread": "01MB7PZCP4K48AX857ANA442AE"
+                      }
+                    },
+                    {
+                      "name": "Do it",
+                      "icon": "pin",
+                      "is_destructive": false,
+                      "action": {
+                        "type": "submenu",
+                        "groups": [
+                          [
+                            {
+                              "name": "Do it",
+                              "icon": "pin",
+                              "is_destructive": false,
+                              "action": {
+                                "type": "show_history"
+                              }
+                            },
+                            {
+                              "name": "Do it",
+                              "icon": "pin",
+                              "is_destructive": false,
+                              "action": {
+                                "type": "view_source"
+                              }
+                            },
+                            {
+                              "name": "Do it",
+                              "icon": "pin",
+                              "is_destructive": false,
+                              "action": {
+                                "type": "export_html"
+                              }
+                            },
+                            {
+                              "name": "Do it",
+                              "icon": "pin",
+                              "is_destructive": false,
+                              "action": {
+                                "type": "reload"
+                              }
+                            },
+                            {
+                              "name": "Do it",
+                              "icon": "pin",
+                              "is_destructive": false,
+                              "action": {
+                                "type": "pause_inspection"
+                              }
+                            },
+                            {
+                              "name": "Do it",
+                              "icon": "pin",
+                              "is_destructive": false,
+                              "action": {
+                                "type": "resume_inspection"
+                              }
+                            }
+                          ]
+                        ]
+                      }
+                    },
+                    {
+                      "name": "Do it",
+                      "icon": "pin",
+                      "is_destructive": true,
+                      "action": {
+                        "type": "delete"
+                      }
+                    }
+                  ],
+                  []
+                ]
+              }
+            ],
+            "total_artifacts": 7,
+            "shows_artifacts": true
+          },
+          {
+            "id": "row:recent:1",
+            "thread": "01MB7PZCP4K48AX857ANA442AE",
+            "title": "Port the parser",
+            "state": "quiet",
+            "is_working": false,
+            "is_for_you": false,
+            "aloud": "Port the parser",
+            "project_icon": {
+              "type": "chat"
+            },
+            "asks": null,
+            "detail": "",
+            "pr": null,
+            "moves": [],
+            "adopters": [],
+            "artifacts": [],
+            "total_artifacts": 0,
+            "shows_artifacts": false
+          }
+        ]
+      },
+      {
+        "id": "other",
+        "name": "Other",
+        "is_folded": true,
+        "hides": {
+          "state": "failed",
+          "says": "1 failed"
+        },
+        "rows": []
+      }
+    ],
+    "waiting": [
+      "01MB7PZCP4K48AX857ANA442AE"
+    ],
+    "last": {
+      "thread": "01MB7PZCP4K48AX857ANA442AE",
+      "is_covered": true
+    },
+    "threads": {
+      "01MB7PZCP4K48AX857ANA442A1": {
+        "title": "Port the parser",
+        "project_name": "calc",
+        "project_icon": "folder",
+        "project_tile": {
+          "type": "tile",
+          "label": "M",
+          "tint": 0,
+          "glyph": null,
+          "image": null
+        },
+        "space": {
+          "device_name": "ci",
+          "device_icon": "monitor",
+          "device_state": "Online",
+          "is_online": true,
+          "unavailable": "It's on a device that's gone.",
+          "has_begun": true,
+          "picks_its_model": true,
+          "notice": "It starts on ci."
+        },
+        "worker_name": "ci",
+        "worker_icon": "monitor",
+        "worker_state": "Offline",
+        "is_there": true,
+        "is_online": true,
+        "prompt": "Reply",
+        "profile": "01MB7PZCP4K48AX857ANA442AE",
+        "profile_name": "Work",
+        "profile_icon": "cpu",
+        "profile_says": "40% left",
+        "usage_says": "5% left",
+        "model_name": "Large",
+        "has_expired": true,
+        "can_stop": true,
+        "menu": [
+          [
+            {
+              "name": "Do it",
+              "icon": "pin",
+              "action": {
+                "type": "stop"
+              }
+            },
+            {
+              "name": "Do it",
+              "icon": "pin",
+              "action": {
+                "type": "pin",
+                "pinned": false
+              }
+            },
+            {
+              "name": "Do it",
+              "icon": "pin",
+              "action": {
+                "type": "mark_read"
+              }
+            },
+            {
+              "name": "Do it",
+              "icon": "pin",
+              "action": {
+                "type": "mark_unread"
+              }
+            },
+            {
+              "name": "Do it",
+              "icon": "pin",
+              "action": {
+                "type": "detach"
+              }
+            },
+            {
+              "name": "Do it",
+              "icon": "pin",
+              "action": {
+                "type": "restore"
+              }
+            },
+            {
+              "name": "Do it",
+              "icon": "pin",
+              "action": {
+                "type": "archive"
+              }
+            },
+            {
+              "name": "Do it",
+              "icon": "pin",
+              "action": {
+                "type": "rename"
+              }
+            },
+            {
+              "name": "Do it",
+              "icon": "pin",
+              "action": {
+                "type": "set_goal"
+              }
+            },
+            {
+              "name": "Do it",
+              "icon": "pin",
+              "action": {
+                "type": "promote_to_space"
+              }
+            }
+          ]
+        ],
+        "asks_to_archive": {
+          "title": "Archive it?",
+          "text": "It stops.",
+          "button": "Archive"
+        },
+        "pr": {
+          "icon": "git-pull-request",
+          "tone": "open",
+          "words": "5",
+          "says": "5 pull requests, 5 open",
+          "each": [
+            {
+              "number": 12,
+              "title": "Renew sessions",
+              "is_open": true,
+              "url": "https://example.com/12",
+              "icon": "git-pull-request",
+              "tone": "quiet",
+              "status": "Ready",
+              "says": "Pull request 12, ready"
+            },
+            {
+              "number": 12,
+              "title": "Renew sessions",
+              "is_open": true,
+              "url": "https://example.com/12",
+              "icon": "git-pull-request",
+              "tone": "open",
+              "status": "Ready",
+              "says": "Pull request 12, ready"
+            },
+            {
+              "number": 12,
+              "title": "Renew sessions",
+              "is_open": true,
+              "url": "https://example.com/12",
+              "icon": "git-pull-request",
+              "tone": "failed",
+              "status": "Ready",
+              "says": "Pull request 12, ready"
+            },
+            {
+              "number": 12,
+              "title": "Renew sessions",
+              "is_open": true,
+              "url": "https://example.com/12",
+              "icon": "git-pull-request",
+              "tone": "queued",
+              "status": "Ready",
+              "says": "Pull request 12, ready"
+            },
+            {
+              "number": 12,
+              "title": "Renew sessions",
+              "is_open": true,
+              "url": "https://example.com/12",
+              "icon": "git-pull-request",
+              "tone": "merged",
+              "status": "Ready",
+              "says": "Pull request 12, ready"
+            }
+          ]
+        },
+        "in_another_project": true,
+        "parent": "01MB7PZCP4K48AX857ANA442AE",
+        "parent_title": "Launch",
+        "top": "01MB7PZCP4K48AX857ANA442AE"
+      },
+      "01MB7PZCP4K48AX857ANA442AE": {
+        "title": "Port the parser",
+        "project_name": "calc",
+        "project_icon": "folder",
+        "project_tile": null,
+        "space": null,
+        "worker_name": "ci",
+        "worker_icon": "monitor",
+        "worker_state": "Offline",
+        "is_there": false,
+        "is_online": false,
+        "prompt": "Reply",
+        "profile": "01MB7PZCP4K48AX857ANA442AE",
+        "profile_name": null,
+        "profile_icon": null,
+        "profile_says": null,
+        "usage_says": null,
+        "model_name": "Large",
+        "has_expired": false,
+        "can_stop": false,
+        "menu": [],
+        "asks_to_archive": null,
+        "pr": null,
+        "in_another_project": false,
+        "parent": null,
+        "parent_title": null,
+        "top": null
+      }
+    },
+    "projects": [
+      {
+        "id": "01MB7PZCP4K48AX857ANA442AE",
+        "name": "calc"
+      }
+    ],
+    "devices": {
+      "devices": [
+        {
+          "id": "01MB7GXXKJNHCTDAEGTVSGYPSS",
+          "name": "ci",
+          "icon": "monitor",
+          "kind": "Phone",
+          "gateway": true,
+          "you": true,
+          "is_online": true,
+          "suspended": true,
+          "worker": true,
+          "state": "Script",
+          "says": "Script",
+          "is_short": true,
+          "mark": "needs_you",
+          "needs": [
+            {
+              "words": "Needs you",
+              "state": "needs_you",
+              "sign_in": {
+                "to": "profile",
+                "label": "Sign in"
+              },
+              "actions": []
+            },
+            {
+              "words": "Needs you",
+              "state": "needs_you",
+              "sign_in": null,
+              "actions": [
+                {
+                  "label": "Do it",
+                  "device": "01MB7GXXKJNHCTDAEGTVSGYPSS",
+                  "command": {
+                    "type": "settle",
+                    "question": "copied_key"
+                  }
+                },
+                {
+                  "label": "Do it",
+                  "device": "01MB7GXXKJNHCTDAEGTVSGYPSS",
+                  "command": {
+                    "type": "suspend"
+                  }
+                },
+                {
+                  "label": "Do it",
+                  "device": "01MB7GXXKJNHCTDAEGTVSGYPSS",
+                  "command": {
+                    "type": "resume"
+                  }
+                },
+                {
+                  "label": "Do it",
+                  "device": "01MB7GXXKJNHCTDAEGTVSGYPSS",
+                  "command": {
+                    "type": "remove"
+                  }
+                }
+              ]
+            },
+            {
+              "words": "Needs you",
+              "state": "failed",
+              "sign_in": null,
+              "actions": []
+            },
+            {
+              "words": "Needs you",
+              "state": "unread",
+              "sign_in": null,
+              "actions": []
+            },
+            {
+              "words": "Needs you",
+              "state": "working",
+              "sign_in": null,
+              "actions": []
+            },
+            {
+              "words": "Needs you",
+              "state": "later",
+              "sign_in": null,
+              "actions": []
+            },
+            {
+              "words": "Needs you",
+              "state": "quiet",
+              "sign_in": null,
+              "actions": []
+            }
+          ],
+          "switches": [
+            {
+              "scope": "manage",
+              "title": "Make changes",
+              "detail": "Profiles and connectors",
+              "on": true
+            }
+          ],
+          "can_change_scopes": true,
+          "can_rename": true,
+          "can_manage": true,
+          "removal": {
+            "says": "It's cut off right away.",
+            "commands": [
+              "meh setup uninstall"
+            ]
+          },
+          "tags": [
+            "fast",
+            "home"
+          ],
+          "agents": [
+            "one"
+          ],
+          "installing_agents": [
+            "two"
+          ],
+          "agent_names": "One, Two (installing)",
+          "system": "macOS 26.1",
+          "graphics": "None",
+          "release": "Build 1538"
+        },
+        {
+          "id": "01MB7GXXKJNHCTDAEGTVSGYPSS",
+          "name": "ci",
+          "icon": "monitor",
+          "kind": null,
+          "gateway": false,
+          "you": false,
+          "is_online": false,
+          "suspended": false,
+          "worker": false,
+          "state": "Script",
+          "says": "Script",
+          "is_short": false,
+          "mark": null,
+          "needs": [],
+          "switches": [],
+          "can_change_scopes": false,
+          "can_rename": false,
+          "can_manage": false,
+          "removal": {
+            "says": "It will disconnect immediately.",
+            "commands": []
+          },
+          "tags": [],
+          "agents": [],
+          "installing_agents": [],
+          "agent_names": "",
+          "system": "",
+          "graphics": null,
+          "release": ""
+        }
+      ],
+      "says": "As of 5 minutes ago",
+      "is_old": true
+    }
+  }
+]

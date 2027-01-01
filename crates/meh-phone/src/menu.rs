@@ -5,7 +5,6 @@ use meh_proto::{
     id::{DeviceId, KeyId, ProfileId, ProjectId},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::cmp::Reverse;
 
 const FRONT: usize = 5;
@@ -13,9 +12,16 @@ const FRONT: usize = 5;
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum Mark {
-    Project { project_icon: Value },
-    Icon { icon: String },
-    Bars { full: usize, of: usize },
+    Project {
+        project_icon: meh_phone_api::ProjectIcon,
+    },
+    Icon {
+        icon: String,
+    },
+    Bars {
+        full: usize,
+        of: usize,
+    },
     Nothing {},
 }
 
@@ -26,7 +32,7 @@ impl Mark {
 
     pub fn project(icon: &ProjectIcon) -> Self {
         Self::Project {
-            project_icon: crate::view::project_icon_json(icon),
+            project_icon: crate::icons::of_project(icon),
         }
     }
 }

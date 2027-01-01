@@ -87,7 +87,7 @@ struct Overview: Decodable, Equatable, Sendable {
     struct SpaceProject: Decodable, Equatable, Identifiable, Sendable {
         let id: String
         let name: String
-        let projectIcon: ProjectIconInfo?
+        let projectIcon: ProjectIcon?
     }
 
     struct Space: Decodable, Equatable, Sendable {

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -30,7 +31,7 @@ fun choiceRowHeight() = 46.dp.grown
 
 @Composable
 fun ChoiceMarkView(mark: JSONObject?, size: Dp = 18.dp, color: Color = LocalLook.current.quiet) {
-    val projectIcon = mark?.obj("project_icon")
+    val projectIcon = remember(mark) { mark?.typedOrNull<ProjectIcon>("project_icon") }
     if (projectIcon != null) {
         ProjectIconView(projectIcon, size)
     } else if (mark?.has("of") == true) {

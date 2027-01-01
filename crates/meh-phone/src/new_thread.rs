@@ -602,7 +602,7 @@ mod tests {
         assert_eq!(names(projects), ["Chat", "chop"], "not one a group");
         assert_eq!(
             projects[0]["mark"],
-            json!({"project_icon": {"kind": "chat"}})
+            json!({"project_icon": {"type": "chat"}})
         );
 
         starting.pick(&bench.index, pick(&projects[0]));

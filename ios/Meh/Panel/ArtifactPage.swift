@@ -150,11 +150,8 @@ final class ArtifactPageController {
         gateway?.tell(payload)
     }
 
-    func send(_ command: ArtifactMenuItem.Command, for artifact: String) {
-        var what: [String: Any] = ["do": command.do]
-        if let pinned = command.pinned { what["pinned"] = pinned }
-        if let thread = command.thread { what["thread"] = thread }
-        change(artifact, what)
+    func send(_ command: [String: Any], for artifact: String) {
+        change(artifact, command)
     }
 
     func rename(artifact: String, name: String) {
@@ -457,33 +454,28 @@ struct ArtifactPage: View {
         state?.name ?? (initialName.isEmpty ? "Artifact" : initialName)
     }
 
-    private func run(_ item: ArtifactMenuItem) {
-        if let command = item.command { return gateway.artifact.send(command, for: artifactId) }
-        if let thread = item.thread {
-            onOpenThread?(thread)
-            return
-        }
-        if let id = item.extension {
-            openExtension = state?.extensions?.first { $0.ext == id }
-            return
-        }
-        switch item.opens {
-        case "ask": gateway.artifact.compose(thread: thread, artifact: artifactId, name: title)
-        case "rename": showRename = true
-        case "history":
+    private func run(_ action: ArtifactMenuAction) {
+        switch action {
+        case .pin, .moveTo, .archive, .restore:
+            if let command = action.command { gateway.artifact.send(command, for: artifactId) }
+        case .openThread(let thread): onOpenThread?(thread)
+        case .openExtension(let id): openExtension = state?.extensions?.first { $0.ext == id }
+        case .ask: gateway.artifact.compose(thread: thread, artifact: artifactId, name: title)
+        case .rename: showRename = true
+        case .showHistory:
             gateway.artifact.listVersions()
             showHistory = true
-        case "source":
+        case .viewSource:
             gateway.artifact.readSource()
             showSource = true
-        case "export":
+        case .exportHtml:
             exportIncludeState = false
             showExportDialog = true
-        case "reload": gateway.artifact.reload()
-        case "pause_inspection": gateway.artifact.stopEval()
-        case "resume_inspection": gateway.artifact.resumeEval()
-        case "delete": showDeleteConfirm = true
-        default: break
+        case .reload: gateway.artifact.reload()
+        case .pauseInspection: gateway.artifact.stopEval()
+        case .resumeInspection: gateway.artifact.resumeEval()
+        case .delete: showDeleteConfirm = true
+        case .open, .submenu: break
         }
     }
 
@@ -502,9 +494,9 @@ struct ArtifactPage: View {
                     let exts = current.extensions ?? []
                     if let activeExt = activeToneExtension(in: exts) {
                         let label = activeExt.says.isEmpty ? activeExt.name : activeExt.says
-                        let dotTone: String? = switch activeExt.tone {
-                        case .bad: "bad"
-                        case .warn: "warn"
+                        let dotTone: UnreadTone? = switch activeExt.tone {
+                        case .bad: .bad
+                        case .warn: .warn
                         default: nil
                         }
                         IconButton(

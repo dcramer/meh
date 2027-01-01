@@ -6,14 +6,14 @@ struct SpaceFormDevice: Codable, Identifiable, Equatable, Sendable {
     let icon: String
 }
 
-struct SpaceFormProject: Codable, Identifiable, Equatable, Sendable {
+struct SpaceFormProject: Decodable, Identifiable, Equatable, Sendable {
     let id: String
     let name: String
     let selected: Bool
-    let projectIcon: ProjectIconInfo?
+    let projectIcon: ProjectIcon?
 }
 
-struct SpaceFormState: Codable, Equatable, Sendable {
+struct SpaceFormState: Decodable, Equatable, Sendable {
     let id: UInt64
     let mode: String
     let title: String
@@ -39,7 +39,7 @@ struct SpaceFormState: Codable, Equatable, Sendable {
     let submitLabel: String
 }
 
-struct SpaceFormHeard: Codable, Sendable {
+struct SpaceFormHeard: Decodable, Sendable {
     let form: SpaceFormState?
 }
 

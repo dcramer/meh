@@ -2009,17 +2009,20 @@ impl Actor {
                 page,
                 pinned,
             }),
-            Ask::MoveInSidebar { item, direction } => {
+            Ask::MoveInSidebar { thread, direction } => {
+                let item = sidebar::item_of(&self.board.index, thread);
                 let moved = self.board.move_by_one(&self.showing(), item, direction);
                 if let Some(moved) = moved {
                     self.board.move_in_sidebar(moved);
                 }
             }
             Ask::DropInSidebar {
-                item,
+                thread,
                 section,
                 before,
             } => {
+                let item_of = |thread| sidebar::item_of(&self.board.index, thread);
+                let (item, before) = (item_of(thread), before.map(item_of));
                 let over = sidebar::Group::from_id(&section);
                 let drop = over.and_then(|over| {
                     let showing = self.showing();

@@ -1,0 +1,319 @@
+[
+  {
+    "typed": "zzz",
+    "groups": [],
+    "empty": "No matches.",
+    "note": "Older threads weren't searched."
+  },
+  {
+    "typed": "parser",
+    "groups": [
+      {
+        "name": "Threads",
+        "found": [
+          {
+            "place": {
+              "type": "new_thread"
+            },
+            "title": "New thread",
+            "mark": {
+              "type": "icon",
+              "name": "new-thread"
+            },
+            "detail": "",
+            "age": null,
+            "is_archived": false,
+            "message": null
+          },
+          {
+            "place": {
+              "type": "thread",
+              "id": "01MB7PZCP4K48AX857ANA442AE"
+            },
+            "title": "New thread",
+            "mark": {
+              "type": "state",
+              "state": "working",
+              "is_working": true
+            },
+            "detail": "calc",
+            "age": "3m",
+            "is_archived": true,
+            "message": {
+              "seq": 42,
+              "words": [
+                "parser"
+              ],
+              "icon": "terminal",
+              "parts": [
+                {
+                  "text": "port the ",
+                  "is_found": false
+                },
+                {
+                  "text": "parser",
+                  "is_found": true
+                }
+              ]
+            }
+          },
+          {
+            "place": {
+              "type": "project",
+              "id": "01MB7PZCP4K48AX857ANA442AE"
+            },
+            "title": "New thread",
+            "mark": {
+              "type": "project",
+              "icon": {
+                "type": "tile",
+                "label": "M",
+                "tint": 3,
+                "glyph": "rocket",
+                "image": {
+                  "sum": "sum",
+                  "fades_on_dark": true,
+                  "fades_on_light": false
+                }
+              }
+            },
+            "detail": "",
+            "age": null,
+            "is_archived": false,
+            "message": null
+          },
+          {
+            "place": {
+              "type": "artifact",
+              "id": "01MB7PZCP4K48AX857ANA442AE",
+              "name": "Latency"
+            },
+            "title": "New thread",
+            "mark": {
+              "type": "icon",
+              "name": "new-thread"
+            },
+            "detail": "",
+            "age": null,
+            "is_archived": false,
+            "message": null
+          },
+          {
+            "place": {
+              "type": "new_space"
+            },
+            "title": "New thread",
+            "mark": {
+              "type": "icon",
+              "name": "new-thread"
+            },
+            "detail": "",
+            "age": null,
+            "is_archived": false,
+            "message": null
+          },
+          {
+            "place": {
+              "type": "profile",
+              "id": "01MB7PZCP4K48AX857ANA442AE"
+            },
+            "title": "New thread",
+            "mark": {
+              "type": "icon",
+              "name": "new-thread"
+            },
+            "detail": "",
+            "age": null,
+            "is_archived": false,
+            "message": null
+          },
+          {
+            "place": {
+              "type": "device",
+              "id": "01MB7GXXKJNHCTDAEGTVSGYPSS"
+            },
+            "title": "New thread",
+            "mark": {
+              "type": "icon",
+              "name": "new-thread"
+            },
+            "detail": "",
+            "age": null,
+            "is_archived": false,
+            "message": null
+          },
+          {
+            "place": {
+              "type": "connector",
+              "id": "sentry"
+            },
+            "title": "New thread",
+            "mark": {
+              "type": "icon",
+              "name": "new-thread"
+            },
+            "detail": "",
+            "age": null,
+            "is_archived": false,
+            "message": null
+          },
+          {
+            "place": {
+              "type": "skill_source",
+              "from": "home"
+            },
+            "title": "New thread",
+            "mark": {
+              "type": "icon",
+              "name": "new-thread"
+            },
+            "detail": "",
+            "age": null,
+            "is_archived": false,
+            "message": null
+          },
+          {
+            "place": {
+              "type": "notifications"
+            },
+            "title": "New thread",
+            "mark": {
+              "type": "icon",
+              "name": "new-thread"
+            },
+            "detail": "",
+            "age": null,
+            "is_archived": false,
+            "message": null
+          },
+          {
+            "place": {
+              "type": "page",
+              "extension_id": "sentry",
+              "page": "issues",
+              "project": "01MB7PZCP4K48AX857ANA442AE"
+            },
+            "title": "New thread",
+            "mark": {
+              "type": "icon",
+              "name": "new-thread"
+            },
+            "detail": "",
+            "age": null,
+            "is_archived": false,
+            "message": null
+          },
+          {
+            "place": {
+              "type": "page",
+              "extension_id": "graph",
+              "page": null,
+              "project": null
+            },
+            "title": "New thread",
+            "mark": {
+              "type": "icon",
+              "name": "new-thread"
+            },
+            "detail": "",
+            "age": null,
+            "is_archived": false,
+            "message": null
+          },
+          {
+            "place": {
+              "type": "settings",
+              "page": "general"
+            },
+            "title": "New thread",
+            "mark": {
+              "type": "icon",
+              "name": "new-thread"
+            },
+            "detail": "",
+            "age": null,
+            "is_archived": false,
+            "message": null
+          },
+          {
+            "place": {
+              "type": "settings",
+              "page": "devices"
+            },
+            "title": "New thread",
+            "mark": {
+              "type": "icon",
+              "name": "new-thread"
+            },
+            "detail": "",
+            "age": null,
+            "is_archived": false,
+            "message": null
+          },
+          {
+            "place": {
+              "type": "settings",
+              "page": "profiles"
+            },
+            "title": "New thread",
+            "mark": {
+              "type": "icon",
+              "name": "new-thread"
+            },
+            "detail": "",
+            "age": null,
+            "is_archived": false,
+            "message": null
+          },
+          {
+            "place": {
+              "type": "settings",
+              "page": "connectors"
+            },
+            "title": "New thread",
+            "mark": {
+              "type": "icon",
+              "name": "new-thread"
+            },
+            "detail": "",
+            "age": null,
+            "is_archived": false,
+            "message": null
+          },
+          {
+            "place": {
+              "type": "settings",
+              "page": "skills"
+            },
+            "title": "New thread",
+            "mark": {
+              "type": "icon",
+              "name": "new-thread"
+            },
+            "detail": "",
+            "age": null,
+            "is_archived": false,
+            "message": null
+          },
+          {
+            "place": {
+              "type": "settings",
+              "page": "extensions"
+            },
+            "title": "New thread",
+            "mark": {
+              "type": "icon",
+              "name": "new-thread"
+            },
+            "detail": "",
+            "age": null,
+            "is_archived": false,
+            "message": null
+          }
+        ]
+      }
+    ],
+    "empty": null,
+    "note": null
+  }
+]

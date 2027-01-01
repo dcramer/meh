@@ -177,17 +177,15 @@ fun PageScreen(gateway: Gateway, trail: Trail, showSidebar: (() -> Unit)?) {
                         ReloadIconButton(isReloading = isReloading, action = on.reload)
                     }
                     if (page != null) {
-                        val pinned = page.bool("pinned")
-                        val pageName = page.str("name").ifEmpty { name }
+                        val pinned = page.isPinned
+                        val pageName = page.name
                         val label = "${if (pinned) "Unpin" else "Pin"} $pageName"
                         IconButton(
                             icon = if (pinned) "pinned" else "pin",
                             name = label,
                             isOn = pinned
                         ) {
-                            val ext = page.str("extension")
-                            val named = page.str("page").ifEmpty { null }
-                            gateway.pinPage(ext, named, !pinned)
+                            gateway.pinPage(page.extensionId, page.page, !pinned)
                         }
                     }
                 }

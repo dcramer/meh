@@ -18,7 +18,7 @@ use meh_client::{
     webview_outbound::ConversationView,
 };
 use meh_link::{
-    api::{Input, Scope, ScreenRef, SidebarItem, notifications::PushRegistration},
+    api::{Input, Scope, ScreenRef, notifications::PushRegistration},
     shared::{SkillOrigin, ToolOwner},
     trust_alert::TrustAlert,
 };
@@ -277,13 +277,13 @@ pub enum Ask {
         artifact: ArtifactId,
     },
     MoveInSidebar {
-        item: SidebarItem,
+        thread: ThreadId,
         direction: Direction,
     },
     DropInSidebar {
-        item: SidebarItem,
+        thread: ThreadId,
         section: String,
-        before: Option<SidebarItem>,
+        before: Option<ThreadId>,
     },
     DropOnSpace {
         thread: ThreadId,
@@ -897,20 +897,23 @@ mod tests {
     use serde_json::json;
     use std::path::Path;
 
-    fn sources(folder: &Path, kind: &str) -> Vec<String> {
+    fn sources(folder: &Path, kind: &str) -> Vec<(String, String)> {
         let entries = std::fs::read_dir(folder).expect("a folder").flatten();
         let read = |path: std::path::PathBuf| match path.is_dir() {
             true => sources(&path, kind),
             false if path.extension().is_some_and(|its| its == kind) => {
-                vec![std::fs::read_to_string(path).expect("a source")]
+                let source = std::fs::read_to_string(&path).expect("a source");
+                vec![(path.display().to_string(), source)]
             }
             false => vec![],
         };
         entries.flat_map(|entry| read(entry.path())).collect()
     }
 
-    fn asked_in(source: &str) -> BTreeSet<String> {
-        let starts = ["\"ask\":", "\"ask\" to", "ask("];
+    const ASKS: &[&str] = &["\"ask\":", "\"ask\" to", "ask("];
+    const COMMANDS: &[&str] = &["\"do\":", "\"do\" to", "act(thread,"];
+
+    fn names_after(starts: &[&str], source: &str) -> BTreeSet<String> {
         let after = starts.iter().flat_map(|start| source.split(start).skip(1));
         let name = |after: &str| {
             let (name, _) = after.trim_start().strip_prefix('"')?.split_once('"')?;
@@ -919,19 +922,39 @@ mod tests {
         after.filter_map(name).collect()
     }
 
+    fn knows<T: serde::de::DeserializeOwned>(said: &serde_json::Value) -> bool {
+        let error = serde_json::from_value::<T>(said.clone()).err();
+        error.is_none_or(|error| !error.to_string().contains("unknown variant"))
+    }
+
     #[test]
     fn both_apps_only_ask_what_there_is() {
         let root = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../..");
         for (folder, kind) in [("ios/Meh", "swift"), ("android/app/src/main", "kt")] {
             let sources = sources(&root.join(folder), kind);
-            let asked: BTreeSet<_> = sources.iter().flat_map(|its| asked_in(its)).collect();
+            let asks = sources.iter().flat_map(|(_, its)| names_after(ASKS, its));
+            let asked: BTreeSet<_> = asks.collect();
             assert!(asked.len() > 40, "{folder} asks {asked:?}");
             for name in asked {
-                let read = serde_json::from_value::<Ask>(json!({"ask": name}));
-                let why = read.err().map(|error| error.to_string());
-                let is_known = why.is_none_or(|why| !why.contains("unknown variant"));
+                let is_known = knows::<Ask>(&json!({"ask": name}));
                 assert!(is_known, "{folder} asks for {name}, which nothing answers");
             }
+            let mut checked = BTreeSet::new();
+            for (path, source) in &sources {
+                let takes = match path {
+                    _ if path.contains("/Live/") => knows::<Input>,
+                    _ if path.contains("/Artifact") => knows::<ArtifactDoes>,
+                    _ => knows::<Does>,
+                };
+                for name in names_after(COMMANDS, source) {
+                    assert!(
+                        takes(&json!({"do": name})),
+                        "{path} sends {name}, which nothing does"
+                    );
+                    checked.insert(name);
+                }
+            }
+            assert!(checked.len() > 8, "{folder} sends {checked:?}");
         }
     }
 

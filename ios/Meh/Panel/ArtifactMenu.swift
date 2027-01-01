@@ -1,31 +1,28 @@
 import SwiftUI
 
-struct ArtifactMenuItem: Codable, Hashable, Sendable {
-    struct Command: Codable, Hashable, Sendable {
-        let `do`: String
-        let pinned: Bool?
-        let thread: String?
+extension ArtifactMenuAction {
+    var command: [String: Any]? {
+        switch self {
+        case .pin(let pinned): ["do": "pin", "pinned": pinned]
+        case .moveTo(let thread): ["do": "move", "thread": thread]
+        case .archive: ["do": "archive"]
+        case .restore: ["do": "restore"]
+        case .open, .ask, .rename, .showHistory, .viewSource, .exportHtml, .reload, .pauseInspection, .resumeInspection,
+            .delete, .openExtension, .openThread, .submenu:
+            nil
+        }
     }
-
-    let name: String
-    let icon: String
-    let danger: Bool?
-    let command: Command?
-    let opens: String?
-    let `extension`: String?
-    let thread: String?
-    let inside: [[ArtifactMenuItem]]?
 }
 
 struct ArtifactMenu: View {
     let menu: [[ArtifactMenuItem]]
-    let run: (ArtifactMenuItem) -> Void
+    let run: (ArtifactMenuAction) -> Void
 
     var body: some View {
         ForEach(Array(menu.enumerated()), id: \.offset) { at, group in
             if at > 0 { Divider() }
             ForEach(group, id: \.self) { item in
-                if let inside = item.inside {
+                if case .submenu(let inside) = item.action {
                     Menu {
                         ArtifactMenu(menu: inside, run: run)
                     } label: {
@@ -33,8 +30,8 @@ struct ArtifactMenu: View {
                     }
                     .named(item.name)
                 } else {
-                    Button(role: item.danger == true ? .destructive : nil) {
-                        run(item)
+                    Button(role: item.isDestructive ? .destructive : nil) {
+                        run(item.action)
                     } label: {
                         label(of: item)
                     }

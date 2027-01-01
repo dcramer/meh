@@ -271,7 +271,7 @@ fun SpaceFormSheet(gateway: Gateway, form: JSONObject) {
                                     if (isSelected) {
                                         Icon("check", 13.dp, look.ink)
                                     }
-                                    project.obj("project_icon")?.let { icon ->
+                                    project.typedOrNull<ProjectIcon>("project_icon")?.let { icon ->
                                         ProjectIconView(icon, 16.dp, onInverted = isSelected)
                                     }
                                     Text(

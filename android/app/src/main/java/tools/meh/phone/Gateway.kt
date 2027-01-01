@@ -16,6 +16,7 @@ import java.io.File
 import java.util.TimeZone
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.serializer
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -44,10 +45,27 @@ internal val phoneJson = Json { ignoreUnknownKeys = true }
 
 internal inline fun <reified T> JSONObject.typed(key: String): T = phoneJson.decodeFromString(get(key).toString())
 
-internal fun rowState(name: String): RowState? =
-    RowState.entries.getOrNull(RowState.serializer().descriptor.getElementIndex(name))
+internal inline fun <reified T : Any> JSONObject.typedOrNull(key: String): T? = if (isNull(key)) null else typed(key)
 
-private val noDevices = DeviceList(devices = emptyList(), isOld = false, says = "")
+internal inline fun <reified T : Enum<T>> enumNamed(name: String): T? =
+    enumValues<T>().getOrNull(serializer<T>().descriptor.getElementIndex(name))
+
+internal inline fun <reified T : Enum<T>> T.sentAs(): String = serializer<T>().descriptor.getElementName(ordinal)
+
+internal fun rowState(name: String): RowState? = enumNamed<RowState>(name)
+
+private val noView = PhoneView(
+    devices = DeviceList(devices = emptyList(), isOld = false, says = ""),
+    last = null,
+    pageGroups = emptyList(),
+    pages = emptyList(),
+    pinnedArtifacts = emptyList(),
+    projects = emptyList(),
+    sections = emptyList(),
+    threads = emptyMap(),
+    unpinnedPagesUnread = null,
+    waiting = emptyList()
+)
 
 data class SyncNote(val words: String, val isUpdating: Boolean)
 
@@ -109,8 +127,9 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     var liveReady by mutableStateOf(false)
     var panelReady by mutableStateOf(false)
     var usage by mutableStateOf<JSONObject?>(null)
-    var devices by mutableStateOf(noDevices)
+    var view by mutableStateOf(noView)
         private set
+    val devices get() = view.devices
     var deviceLoad by mutableStateOf<DeviceLoad?>(null)
         private set
     var keyPage by mutableStateOf<JSONObject?>(null)
@@ -188,7 +207,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         private set
     var skillsHeard by mutableIntStateOf(0)
         private set
-    var found by mutableStateOf<JSONObject?>(null)
+    var found by mutableStateOf<SearchResults?>(null)
     var canDismiss by mutableStateOf(false)
         private set
     var startError by mutableStateOf<String?>(null)
@@ -342,20 +361,12 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         isDemo = true
     }
 
-    val needsYou get() = state.strings("waiting").filter { info(it) != null }
+    val needsYou get() = view.waiting.filter { it in view.threads }
 
-    val pageGroups get() = state.rows("page_groups")
+    val allPages get() = view.pageGroups.flatMap { it.pages }
 
-    val hasPages get() = pageGroups.isNotEmpty()
-
-    val allPagesCount get() = pageGroups.sumOf { it.rows("pages").size }
-
-    fun pageFor(where: Where): JSONObject? {
-        if (where.page.isEmpty()) return null
-        return pageGroups.asSequence()
-            .flatMap { it.rows("pages").asSequence() }
-            .firstOrNull { it.str("extension") == where.page && it.str("page") == where.named }
-    }
+    fun pageFor(where: Where): SidebarPage? =
+        allPages.firstOrNull { it.extensionId == where.page && it.page.orEmpty() == where.named }
 
     fun pinPage(extension: String, page: String?, pinned: Boolean) {
         if (page.isNullOrEmpty()) ask("pin_page", "extension" to extension, "pinned" to pinned)
@@ -368,7 +379,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         ask("compose", "project" to project)
     }
 
-    val last get() = state.obj("last").takeIf { shot == null }
+    val last get() = view.last.takeIf { shot == null }
 
     fun signIn(to: String) = ask("sign_in", "to" to to)
 
@@ -451,7 +462,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         if (!sum.isNullOrEmpty()) payload.put("sum", sum)
         request(payload)
     }
-    fun info(id: String) = state.obj("threads")?.obj(id)
+    fun info(id: String): ThreadInfo? = view.threads[id]
 
     fun link(uri: Uri) {
         if (uri.scheme != "meh") return
@@ -752,8 +763,8 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         ask("clear_artifact_origin", "key" to key)
     }
 
-    fun jumpTo(thread: String, said: JSONObject) {
-        ask("jump_to", "thread" to thread, "seq" to said.getLong("seq"), "words" to said.getJSONArray("words"))
+    fun jumpTo(thread: String, message: FoundMessage) {
+        ask("jump_to", "thread" to thread, "seq" to message.seq, "words" to JSONArray(message.words))
     }
 
     fun jumpToReply(thread: String) {
@@ -772,7 +783,11 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
 
     override fun hear(json: String) {
         val event = JSONObject(json)
-        scope.launch { heard(event, json) }
+        val view = if (event.str("heard") == "view") phoneJson.decodeFromString<PhoneView>(json) else null
+        scope.launch {
+            view?.let { this@Gateway.view = it }
+            heard(event, json)
+        }
     }
 
     private fun heard(event: JSONObject, json: String) {
@@ -826,7 +841,6 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             }
             "view" -> {
                 state = event
-                devices = event.typed("devices")
                 notifications.refresh()
             }
             "lock" -> lock.hear(event)
@@ -893,7 +907,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             "went_on" -> wentOn = event
             "start_over" -> startOver = event.str("project")
             "left" -> left = event.str("project")
-            "found" -> found = event
+            "found" -> found = phoneJson.decodeFromString<SearchResults>(json)
             "open_panel" -> panel = event
             "something_new" -> newIn = thread.takeIf { event.bool("on") }
             "overview" -> overview = event
@@ -1024,7 +1038,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         speech.cancel()
         usage = null
         showsUsage = null
-        devices = noDevices
+        view = noView
         deviceLoad = null
         keyPage = null
         servicePage = null

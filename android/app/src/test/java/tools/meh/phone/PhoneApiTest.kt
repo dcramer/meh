@@ -15,7 +15,9 @@ class PhoneApiTest {
     @Test
     fun readsWhatRustSends() {
         reads<GatewayStatus>("gateway_status")
-        reads<DeviceList>("device_list")
+        reads<PhoneView>("phone_view")
+        reads<List<List<ArtifactMenuItem>>>("artifact_menu")
+        reads<SearchResults>("search_results")
         reads<DeviceLoad>("device_load")
     }
 }

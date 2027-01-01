@@ -343,6 +343,7 @@ fun ArtifactPage(
     val preview = current?.obj("preview")
     val extensions = current?.rows("extensions").orEmpty()
     val activeExt = activeToneExtension(extensions)
+    val menu = remember(current) { current?.typed<List<List<ArtifactMenuItem>>>("menu").orEmpty() }
 
     Column(Modifier.fillMaxSize().background(look.ink)) {
         PanelHeader(header, title, subtitle) {
@@ -361,9 +362,9 @@ fun ArtifactPage(
                 if (activeExt != null) {
                     val extSays = activeExt.str("says").ifEmpty { activeExt.str("name") }
                     val dotTone = when (activeExt.str("tone")) {
-                        "bad" -> "bad"
-                        "warn" -> "warn"
-                        else -> ""
+                        "bad" -> UnreadTone.Bad
+                        "warn" -> UnreadTone.Warn
+                        else -> null
                     }
                     IconButton(
                         icon = activeExt.str("icon").ifEmpty { "globe" },
@@ -378,32 +379,33 @@ fun ArtifactPage(
                     IconButton("ellipsis", "Artifact actions") {
                         menuOpen = true
                     }
-                    ArtifactMenu(current, menuOpen, { menuOpen = false }) { item ->
-                        val command = item.obj("command")
-                        val opens = item.str("opens")
-                        when {
-                            command != null -> gateway.artifact.send(artifactId, command)
-                            item.has("thread") -> onOpenThread?.invoke(item.str("thread"))
-                            item.has("extension") ->
-                                openExtension = extensions.firstOrNull { it.str("extension") == item.str("extension") }
-                            opens == "ask" -> gateway.artifact.compose(thread, artifactId, title)
-                            opens == "rename" -> showRename = true
-                            opens == "history" -> {
+                    ArtifactMenu(menu, menuOpen, { menuOpen = false }) { action ->
+                        when (action) {
+                            is ArtifactMenuAction.Pin, is ArtifactMenuAction.MoveTo,
+                            ArtifactMenuAction.Archive, ArtifactMenuAction.Restore ->
+                                action.command()?.let { gateway.artifact.send(artifactId, it) }
+                            is ArtifactMenuAction.OpenThread -> onOpenThread?.invoke(action.thread)
+                            is ArtifactMenuAction.OpenExtension ->
+                                openExtension = extensions.firstOrNull { it.str("extension") == action.extensionId }
+                            ArtifactMenuAction.Ask -> gateway.artifact.compose(thread, artifactId, title)
+                            ArtifactMenuAction.Rename -> showRename = true
+                            ArtifactMenuAction.ShowHistory -> {
                                 gateway.artifact.listVersions()
                                 showHistory = true
                             }
-                            opens == "source" -> {
+                            ArtifactMenuAction.ViewSource -> {
                                 gateway.artifact.readSource()
                                 showSource = true
                             }
-                            opens == "export" -> {
+                            ArtifactMenuAction.ExportHtml -> {
                                 exportIncludeState = false
                                 showExportDialog = true
                             }
-                            opens == "reload" -> gateway.artifact.reload()
-                            opens == "pause_inspection" -> gateway.artifact.stopEval()
-                            opens == "resume_inspection" -> gateway.artifact.resumeEval()
-                            opens == "delete" -> showDeleteConfirm = true
+                            ArtifactMenuAction.Reload -> gateway.artifact.reload()
+                            ArtifactMenuAction.PauseInspection -> gateway.artifact.stopEval()
+                            ArtifactMenuAction.ResumeInspection -> gateway.artifact.resumeEval()
+                            ArtifactMenuAction.Delete -> showDeleteConfirm = true
+                            ArtifactMenuAction.Open, is ArtifactMenuAction.Submenu -> {}
                         }
                     }
                 }

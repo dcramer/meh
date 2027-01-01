@@ -1,6 +1,6 @@
 mod samples;
 
-use crate::{DeviceList, DeviceLoad, GatewayStatus};
+use crate::{ArtifactMenuItem, DeviceLoad, GatewayStatus, PhoneView, SearchResults};
 use meh_testing::generated_file_is_current;
 use schemars::{SchemaGenerator, generate::SchemaSettings};
 use serde_json::Value;
@@ -8,6 +8,19 @@ use std::collections::BTreeMap;
 
 const SWIFT: &str = "../../ios/Meh/PhoneApi.swift";
 const KOTLIN: &str = "../../android/app/src/main/java/tools/meh/phone/PhoneApi.kt";
+
+const RESERVED: [&str; 10] = [
+    "class",
+    "default",
+    "extension",
+    "fun",
+    "in",
+    "is",
+    "object",
+    "operator",
+    "val",
+    "where",
+];
 
 enum Type {
     Struct(Vec<Field>),
@@ -32,6 +45,7 @@ enum Kind {
     Number,
     Named(String),
     List(Box<Item>),
+    Map(Box<Item>),
 }
 
 struct Item {
@@ -61,8 +75,10 @@ fn types_of(adds: impl FnOnce(&mut SchemaGenerator)) -> BTreeMap<String, Type> {
 fn phone_types() -> BTreeMap<String, Type> {
     types_of(|all| {
         all.subschema_for::<GatewayStatus>();
-        all.subschema_for::<DeviceList>();
+        all.subschema_for::<PhoneView>();
         all.subschema_for::<DeviceLoad>();
+        all.subschema_for::<SearchResults>();
+        all.subschema_for::<ArtifactMenuItem>();
     })
 }
 
@@ -102,6 +118,7 @@ fn fields_of(schema: &Value) -> Vec<Field> {
                 is_always_sent(name),
                 "send null instead of leaving out {name}"
             );
+            assert!(!RESERVED.contains(&&**name), "{name} is a reserved word");
             Field {
                 name: name.to_owned(),
                 its: item_of(its),
@@ -146,6 +163,9 @@ fn kind_of(schema: &Value) -> Kind {
         (Some("number"), Some("float" | "double")) => Kind::Number,
         (Some("array"), _) if schema["items"].is_object() => {
             Kind::List(Box::new(item_of(&schema["items"])))
+        }
+        (Some("object"), _) if schema["additionalProperties"].is_object() => {
+            Kind::Map(Box::new(item_of(&schema["additionalProperties"])))
         }
         _ => unsupported(schema),
     }
@@ -203,6 +223,7 @@ impl Kind {
             Self::Number => "Double".to_owned(),
             Self::Named(name) => name.clone(),
             Self::List(item) => format!("[{}]", item.in_swift()),
+            Self::Map(item) => format!("[String: {}]", item.in_swift()),
         }
     }
 
@@ -214,6 +235,7 @@ impl Kind {
             Self::Number => "Double".to_owned(),
             Self::Named(name) => name.clone(),
             Self::List(item) => format!("List<{}>", item.in_kotlin()),
+            Self::Map(item) => format!("Map<String, {}>", item.in_kotlin()),
         }
     }
 }
@@ -225,7 +247,7 @@ fn lines(all: impl IntoIterator<Item = String>) -> String {
 fn swift(name: &str, its: &Type) -> String {
     match its {
         Type::Struct(fields) => {
-            let fields = lines(fields.iter().map(|it| format!("    let {}", it.in_swift())));
+            let fields = lines(fields.iter().map(|it| format!("    var {}", it.in_swift())));
             format!("struct {name}: Decodable, Hashable, Sendable {{\n{fields}}}\n")
         }
         Type::Choice(choices) => {

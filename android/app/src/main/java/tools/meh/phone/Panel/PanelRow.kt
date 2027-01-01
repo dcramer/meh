@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -105,7 +106,7 @@ private fun Words(row: JSONObject, modifier: Modifier) {
 private fun RowIcon(row: JSONObject) {
     val icon = row.str("icon")
     if (icon.isEmpty()) return
-    val project = row.obj("project_icon")
+    val project = remember(row) { row.typedOrNull<ProjectIcon>("project_icon") }
     if (project != null) return ProjectIconView(project, 18.dp)
     val look = LocalLook.current
     val asset = when (icon) {

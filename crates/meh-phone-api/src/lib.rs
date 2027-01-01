@@ -1,17 +1,45 @@
+mod artifact_menu;
 #[cfg(test)]
 mod codegen;
 mod device_load;
 mod devices;
+mod icons;
+mod search;
+mod sidebar;
+mod threads;
 
+pub use artifact_menu::*;
 pub use device_load::*;
 pub use devices::*;
+pub use icons::*;
+use meh_proto::id::ThreadId;
+pub use search::*;
 use serde::Serialize;
+pub use sidebar::*;
+use std::collections::BTreeMap;
+pub use threads::*;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "heard", rename_all = "snake_case")]
 pub enum PhoneEvent {
     Standing(GatewayStatus),
     DeviceLoad(Box<DeviceLoad>),
+    Found(SearchResults),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct PhoneView {
+    pub pages: Vec<SidebarPage>,
+    pub page_groups: Vec<SidebarPageGroup>,
+    pub unpinned_pages_unread: Option<UnreadTone>,
+    pub pinned_artifacts: Vec<PinnedArtifact>,
+    pub sections: Vec<SidebarSection>,
+    pub waiting: Vec<ThreadId>,
+    pub last: Option<LastOpen>,
+    pub threads: BTreeMap<ThreadId, ThreadInfo>,
+    pub projects: Vec<ProjectInfo>,
+    pub devices: DeviceList,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

@@ -221,17 +221,16 @@ object ProjectIcons {
 }
 
 @Composable
-fun ProjectIconView(icon: JSONObject?, size: Dp = Size.projectTile, onInverted: Boolean = false) {
+fun ProjectIconView(icon: ProjectIcon?, size: Dp = Size.projectTile, onInverted: Boolean = false) {
     val look = LocalLook.current
-    val isSpace = icon?.str("kind") == "space"
     val shape = RoundedCornerShape((size.value * 0.25f).coerceIn(3f, 8f).dp)
     Box(Modifier.size(size), contentAlignment = Alignment.Center) {
-        if (icon != null && (isSpace || icon.str("kind") == "monogram") && icon.str("label").isNotEmpty()) {
-            val imageSum = icon.str("image_sum")
-            val bitmap = imageSum.takeIf { it.isNotEmpty() }?.let { ProjectIcons.brought[it] }
+        if (icon is ProjectIcon.Tile) {
+            val image = icon.image
+            val bitmap = image?.let { ProjectIcons.brought[it.sum] }
             if (bitmap != null) {
                 val isDarkSurface = if (onInverted) !look.isDark else look.isDark
-                val fades = if (isDarkSurface) icon.bool("fades_on_dark") else icon.bool("fades_on_light")
+                val fades = if (isDarkSurface) image.fadesOnDark else image.fadesOnLight
                 if (fades) {
                     Box(
                         Modifier.fillMaxSize().background(if (onInverted) look.ink else look.text, shape),
@@ -253,16 +252,16 @@ fun ProjectIconView(icon: JSONObject?, size: Dp = Size.projectTile, onInverted: 
                     )
                 }
             } else {
-                val label = icon.str("label")
-                val (bg, fg) = look.projectTint(icon.optInt("tint", 0))
+                val label = icon.label
+                val (bg, fg) = look.projectTint(icon.tint.toInt())
                 val fontSize = (size.value * if (label.length == 1) 0.54f else 0.46f)
                     .coerceAtLeast(if (label.length == 1) 7.5f else 6.5f).sp
                 Box(
                     Modifier.fillMaxSize().background(bg, shape),
                     contentAlignment = Alignment.Center
                 ) {
-                    val glyph = icon.str("glyph")
-                    if (glyph.isNotEmpty()) Icon(glyph, size * 0.72f, fg) else Text(
+                    val glyph = icon.glyph
+                    if (glyph != null) Icon(glyph, size * 0.72f, fg) else Text(
                         label,
                         color = fg,
                         style = Type.sans(fontSize, FontWeight.SemiBold),
@@ -322,7 +321,7 @@ fun IconButton(
     name: String,
     isOn: Boolean = false,
     color: Color = LocalLook.current.quiet,
-    unreadTone: String = "",
+    unreadTone: UnreadTone? = null,
     cutout: Color = LocalLook.current.rail,
     action: () -> Unit
 ) {
@@ -338,7 +337,7 @@ fun IconButton(
         if (isOn) Spacer(Modifier.size(30.dp).background(look.pick, RoundedCornerShape(Rounded.control)))
         Box(Modifier.size(Size.iconAlone), contentAlignment = Alignment.Center) {
             Icon(icon, Size.iconAlone, if (isOn) look.text else color)
-            if (unreadTone.isNotEmpty()) {
+            if (unreadTone != null) {
                 Box(
                     Modifier.align(Alignment.TopEnd)
                         .offset(x = 2.dp, y = (-2).dp)
@@ -710,8 +709,8 @@ fun Within(title: String) {
 }
 
 @Composable
-fun PullRequestIcon(pr: JSONObject, size: Dp = 12.dp) {
-    Icon(pr.getString("icon"), size, LocalLook.current.colour(pr.getString("tone")))
+fun PullRequestIcon(name: String, tone: Tone, size: Dp = 12.dp) {
+    Icon(name, size, LocalLook.current.colour(tone))
 }
 
 @Composable

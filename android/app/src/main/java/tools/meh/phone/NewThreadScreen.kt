@@ -55,7 +55,7 @@ private fun NewThread(
 ) {
     val look = LocalLook.current
     val focus = LocalFocusManager.current
-    val projects = gateway.state.rows("projects")
+    val projects = gateway.view.projects
     val last = gateway.lastProject
     val composing = gateway.start?.takeUnless { it.isNull("project") }?.str("project")?.ifEmpty { null }
     val initialPrompt = gateway.html.openPrompt
@@ -97,11 +97,11 @@ private fun NewThread(
     val project = if (needsProject) {
         null
     } else {
-        projects.find { it.str("id") == selected }
-            ?: projects.find { it.str("id") == composing }
+        projects.find { it.id == selected }
+            ?: projects.find { it.id == composing }
             ?: projects.firstOrNull()
     }
-    val id = project?.str("id")
+    val id = project?.id
     val choices = gateway.start?.takeIf { composing == id }
     LaunchedEffect(id, choices?.toString()) { trouble = null }
     var lastComposing by remember { mutableStateOf(composing) }
@@ -150,7 +150,7 @@ private fun NewThread(
             if (showSidebar != null) ShowSidebarButton(backToThreads = false, showSidebar)
             if (projects.isNotEmpty()) {
                 Box(Modifier.weight(1f)) {
-                    StartingAt(project?.str("name") ?: "Choose a project", choices, choosing)
+                    StartingAt(project?.name ?: "Choose a project", choices, choosing)
                 }
             } else {
                 Spacer(Modifier.weight(1f))

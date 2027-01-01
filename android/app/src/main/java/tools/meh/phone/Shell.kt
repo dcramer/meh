@@ -43,7 +43,7 @@ fun ShowSidebarButton(backToThreads: Boolean, show: () -> Unit) {
 fun Shell(gateway: Gateway) {
     val trail = rememberSaveable(saver = Trail.saver) {
         Trail(Place.first(gateway), gateway.shot in listOf(null, "sidebar", "jump", "reachability")).apply {
-            if (gateway.last?.bool("covered") == false) atThreads = false
+            if (gateway.last?.isCovered == false) atThreads = false
         }
     }
     val choosing = remember { Choosing(gateway) }
@@ -167,7 +167,7 @@ fun Shell(gateway: Gateway) {
                 dismiss = { gateway.signIn = null }, habitat = signIn.str("habitat").ifEmpty { null })
         }
         if (gateway.shot == "limits") LaunchedEffect(trail.thread) {
-            gateway.showsUsage = trail.thread?.let(gateway::info)?.str("profile")
+            gateway.showsUsage = trail.thread?.let(gateway::info)?.profile
         }
         gateway.showsUsage?.let { profile ->
             UsageSheet(gateway, profile, { trail.go(Place.Settings("profile:$it")) }) { gateway.showsUsage = null }
@@ -178,10 +178,10 @@ fun Shell(gateway: Gateway) {
         gateway.permissionSheet?.let { sheet ->
             PermissionSheet(gateway, sheet)
         }
-        LaunchedEffect(gateway.hasPages) {
-            if (!gateway.hasPages) showsPages = false
+        LaunchedEffect(gateway.view.pageGroups.isNotEmpty()) {
+            if (gateway.view.pageGroups.isEmpty()) showsPages = false
         }
-        if (showsPages && gateway.hasPages) {
+        if (showsPages && gateway.view.pageGroups.isNotEmpty()) {
             PagesSheet(
                 gateway = gateway,
                 choose = { chosen ->
@@ -199,7 +199,7 @@ fun Shell(gateway: Gateway) {
             val phone = maxWidth < 600.dp || screenHeight < 480.dp
             val talkSize = if (phone) TalkSize.onItsOwn else TalkSize.besideOthers
             val three = maxWidth >= 1080.dp
-            val hasPagesSheet = showsPages && gateway.hasPages
+            val hasPagesSheet = showsPages && gateway.view.pageGroups.isNotEmpty()
             val hasSpaceSheet = gateway.spaceForm != null || spaceSheetPresenting
             val hasPermissionSheet = gateway.permissionSheet != null
             val isAway = phone && (trail.atThreads || trail.panel != null) || !phone && trail.expanded
@@ -274,14 +274,14 @@ fun Shell(gateway: Gateway) {
     }
 
     val ready = when (gateway.shot) {
-        "new" -> gateway.start != null || gateway.state.rows("projects").isEmpty()
+        "new" -> gateway.start != null || gateway.view.projects.isEmpty()
         "profiles", "profile" -> gateway.usage?.bool("is_known") == true
         "limits" -> gateway.usage?.bool("is_known") == true && gateway.showsUsage != null
         "live" -> gateway.liveReady
         "panel" -> gateway.panelReady
         "page" -> if (trail.thread == null) gateway.panelReady else gateway.loaded
         "lock", "locked" -> false
-        "jump" -> gateway.typed.isNullOrBlank() || gateway.found?.str("typed") == gateway.typed.trim()
+        "jump" -> gateway.typed.isNullOrBlank() || gateway.found?.typed == gateway.typed.trim()
         "thread", "sidebar" -> trail.thread?.let { gateway.loaded && gateway.pageWaiting[it] == "no" } ?: true
         else -> true
     }
@@ -450,7 +450,7 @@ private fun MainPane(
             Spacer(Modifier.weight(1f))
             val words = when {
                 !gateway.state.bool("synced") -> "Waiting for ${gateway.name.ifEmpty { "your gateway" }}."
-                gateway.state.obj("threads")?.length() == 0 -> "No threads yet."
+                gateway.view.threads.isEmpty() -> "No threads yet."
                 else -> gateway.state.str("all_quiet")
             }
             Text(words, color = look.text, style = Type.greeting.copy(fontSize = Size.title))

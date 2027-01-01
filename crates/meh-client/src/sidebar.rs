@@ -627,6 +627,13 @@ fn is_unavailable(index: &Index, target: ThreadTarget) -> bool {
     space.is_some_and(|its| its.unavailable)
 }
 
+pub fn item_of(index: &Index, thread: ThreadId) -> SidebarItem {
+    let space = crate::spaces::of_thread(index, thread).filter(|(_, its)| its.thread_id == thread);
+    space.map_or(SidebarItem::Thread(thread), |(id, _)| {
+        SidebarItem::Space(id)
+    })
+}
+
 fn row(index: &Index, showing: &Showing, thread: ThreadId, icons: &Icons, now: u64) -> Row {
     let listed = &index.threads[&thread];
     let summary = &listed.summary;
@@ -645,12 +652,9 @@ fn row(index: &Index, showing: &Showing, thread: ThreadId, icons: &Icons, now: u
         .then(|| subthreads::asks(index, thread, listed))
         .flatten();
     let (artifacts, total_artifacts) = icons.artifacts_of(thread);
-    let space = crate::spaces::of_thread(index, thread).filter(|(_, its)| its.thread_id == thread);
     Row {
         thread,
-        item: space.map_or(SidebarItem::Thread(thread), |(id, _)| {
-            SidebarItem::Space(id)
-        }),
+        item: item_of(index, thread),
         target: listed.target,
         space: icons.of_space(listed.target),
         artifacts,
