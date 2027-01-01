@@ -17,6 +17,7 @@ use crate::{
 use meh_daemon_common::{
     mcp::{
         self, Address, Answer, Cause, Client, Hidden, Listed, Place, Refusal, Room,
+        events::{self, EventDescriptor, PollRequest, PollResult},
         skills::{self, NotWhole},
     },
     mcp_servers::{
@@ -42,6 +43,7 @@ use meh_proto::{
     thread::ThreadTarget,
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fmt,
@@ -59,6 +61,7 @@ use tokio::{
 const CALLS_AT_ONCE: usize = 32;
 pub(super) const BYTES_AT_ONCE: usize = 64 * 1024 * 1024;
 const LOOKED_UP_WITHIN: Duration = Duration::from_secs(30);
+const POLLED_WITHIN: Duration = Duration::from_secs(20);
 const LONGEST_LOOK: Duration = Duration::from_secs(2 * 60);
 const MOST_LOOKS: usize = 2;
 const LOOKING_AGAIN: Duration = Duration::from_secs(5);
@@ -616,6 +619,13 @@ impl<'a> Reached<'a> {
         also: Option<&str>,
     ) -> std::result::Result<Listed, Refusal> {
         let mut listed = self.heard(client.list_tools().await)?;
+        listed.events = match client.list_events().await {
+            Ok(events) => Some(events),
+            Err(why) => {
+                tracing::warn!("exception.message" = %why.message, "couldn't list a connector's events");
+                None
+            }
+        };
         let addresses = self.addresses(also);
         if !skills::are_served(client.hello()) {
             listed.skills = Some(skills::Found::none_of(addresses));
@@ -792,6 +802,87 @@ pub async fn looks_up_a_skill(
         let has_it = |its: &ServerCapabilities| its.skills.iter().any(|its| its.uri == uri);
         let is_wanted = |its: Option<&ServerCapabilities>| !its.is_some_and(has_it);
         Ok(has_it(&*reached.look(is_wanted, Some(uri)).await?))
+    };
+    let looked = timeout(LOOKED_UP_WITHIN, unless_its_over(gateway, &finds, looks)).await;
+    looked.unwrap_or_else(|_| Err(Refusal::took_too_long(String::new())))
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ListedEvent {
+    pub whose: ToolOwner,
+    pub connector: String,
+    pub event: EventDescriptor,
+}
+
+pub fn events_in(view: &View, target: ThreadTarget) -> Vec<ListedEvent> {
+    let services = &view.mine::<State>().services;
+    let mut all = vec![];
+    for serving in all_in(&view.index().state, target) {
+        let (Some(whose), Some(learned)) = (serving.whose(), services.learned(&serving)) else {
+            continue;
+        };
+        all.extend(learned.events().iter().map(|event| ListedEvent {
+            whose,
+            connector: serving.name.clone(),
+            event: event.clone(),
+        }));
+    }
+    all
+}
+
+pub fn serves_in(settings: &Settings, target: ThreadTarget, whose: ToolOwner) -> bool {
+    all_in(settings, target).any(|serving| serving.whose() == Some(whose))
+}
+
+pub fn called(settings: &Settings, target: ThreadTarget, name: &str) -> Option<ToolOwner> {
+    let mut all = all_in(settings, target);
+    let found = all.find(|serving| serving.name.eq_ignore_ascii_case(name));
+    found?.whose()
+}
+
+pub fn is_signed_out(view: &View, whose: ToolOwner) -> bool {
+    needs_a_sign_in(&view.index().state, whose) && !sign_ins::lasts(view, whose)
+}
+
+pub fn event_account(view: &View, whose: ToolOwner) -> std::result::Result<String, Refusal> {
+    let serving = finds_for_itself(view, whose)?;
+    let (secrets, _) = secrets_of(view, &serving)?;
+    let signed_in = serving.signs_in().then_some(whose);
+    let signed_in = signed_in.and_then(|whose| sign_ins::signed_in(view.secrets(), whose));
+    let identity = json!([serving.key(), secrets, signed_in.map(SignedIn::began_ms)]);
+    let hash = Sha256::digest(identity.to_string());
+    Ok(hash[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
+}
+
+pub async fn poll_event(
+    gateway: &Gateway,
+    whose: ToolOwner,
+    asked: &PollRequest,
+) -> std::result::Result<PollResult, Refusal> {
+    let finds = |view: &View| finds_for_itself(view, whose);
+    let polls = async {
+        let reached = Reached::with(gateway, &finds).await?;
+        let elicitation = mcp::Elicitation::default();
+        let answer = reached
+            .request(events::POLL, asked.params(), elicitation)
+            .await;
+        PollResult::read(answer?)
+    };
+    let polled = timeout(POLLED_WITHIN, unless_its_over(gateway, &finds, polls)).await;
+    polled.unwrap_or_else(|_| Err(Refusal::took_too_long(String::new())))
+}
+
+pub async fn list_events_again(
+    gateway: &Gateway,
+    whose: ToolOwner,
+) -> std::result::Result<Vec<EventDescriptor>, Refusal> {
+    let finds = |view: &View| finds_for_itself(view, whose);
+    let looks = async {
+        let reached = Reached::with(gateway, &finds).await?;
+        Ok(reached.look(|_| true, None).await?.events().to_vec())
     };
     let looked = timeout(LOOKED_UP_WITHIN, unless_its_over(gateway, &finds, looks)).await;
     looked.unwrap_or_else(|_| Err(Refusal::took_too_long(String::new())))

@@ -1,0 +1,271 @@
+use crate::{
+    Core, Gateway, Keep, Result, View, While,
+    base::work::{Did, Every, Job, Next},
+    components::{
+        connectors,
+        events::{self, Arrived, Poll, State},
+    },
+    now_ms,
+};
+use meh_daemon_common::mcp::{
+    Refusal,
+    events::{PollError, PollRequest, PollResult, RESOURCE_EXHAUSTED},
+};
+use meh_link::{
+    api::background_jobs::{JobKey, JobKind},
+    shared::ToolOwner,
+};
+use meh_proto::id::{EventSubscriptionId, ThreadId};
+use std::{collections::BTreeSet, time::Duration};
+
+const MOST_PAGES: usize = 10;
+const MOST_EVENTS: u32 = 100;
+const RUN_LIMIT: Duration = Duration::from_secs(10 * 60);
+const POLL_LIMIT_MS: u64 = 5 * 60 * 1000;
+const NO_ROOM_MS: u64 = 2 * 1000;
+const NO_ACCESS: &str = "this thread can't use that connector any more";
+const SIGNED_OUT: &str = "meh is signed out of that connector";
+const NOT_LET_IN: &str = "the connector doesn't let this account receive that event any more";
+const EVENT_IS_GONE: &str = "the connector doesn't offer that event any more";
+const EVENT_CHANGED: &str =
+    "the connector changed that event, and doesn't take these arguments any more";
+
+pub(super) fn request(poll: &Poll) -> PollRequest {
+    PollRequest {
+        name: poll.name.clone(),
+        arguments: poll.arguments.clone(),
+        cursor: poll.cursor.clone(),
+        max_events: MOST_EVENTS,
+    }
+}
+
+pub(super) fn arrived(poll: &Poll, page: PollResult) -> Arrived {
+    Arrived {
+        account: poll.account.clone(),
+        sent_cursor: poll.cursor.is_some(),
+        has_dropped_cursor: poll.has_dropped_cursor,
+        page,
+    }
+}
+
+pub(super) fn has_access(view: &View, owner: ToolOwner, thread: ThreadId) -> bool {
+    let index = view.index();
+    let listed = index.threads.get(&thread);
+    listed.is_some_and(|its| connectors::serves_in(&index.state, its.target, owner))
+}
+
+fn job_key(id: EventSubscriptionId) -> JobKey {
+    JobKey::new(JobKind::EventPolls, id.to_string())
+}
+
+pub(super) fn schedule(view: &mut View, id: EventSubscriptionId) {
+    let key = job_key(id);
+    let job = Job {
+        key: key.clone(),
+        every: Every::ONLY_WHEN_ASKED,
+        last_ms: None,
+        limit: RUN_LIMIT,
+        is_shown: false,
+    };
+    view.work(|work| {
+        work.want(job, move |gateway, _| poll(gateway, id));
+        work.again(&key);
+    });
+}
+
+pub fn follow(view: &mut View) {
+    let all: Vec<_> = events::of(view).subscriptions.keys().copied().collect();
+    let keys: BTreeSet<_> = all.iter().map(|id| job_key(*id)).collect();
+    for id in all {
+        schedule(view, id);
+    }
+    view.work(|work| work.keep_only(JobKind::EventPolls, &keys));
+}
+
+fn edit(core: &mut Core, change: impl FnOnce(&mut events::Book)) -> Result<()> {
+    core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+        events::edit(step, change)
+    })
+}
+
+fn threads_with_access(view: &View, id: EventSubscriptionId) -> BTreeSet<ThreadId> {
+    let book = events::of(view);
+    let Some(owner) = book.subscriptions.get(&id).map(|its| its.owner) else {
+        return BTreeSet::new();
+    };
+    let threads = book.listeners.keys().filter(|(its, _)| *its == id);
+    let threads = threads.map(|(_, thread)| *thread);
+    threads
+        .filter(|thread| has_access(view, owner, *thread))
+        .collect()
+}
+
+enum Turn {
+    Poll(Poll),
+    Rest(Next),
+}
+
+fn next(view: &View, id: EventSubscriptionId) -> Next {
+    let (book, now_ms) = (events::of(view), now_ms());
+    let Some(due_ms) = book.due_ms(id, now_ms) else {
+        return Next::Never;
+    };
+    let owner = book.subscriptions[&id].owner;
+    let limited_until = match book.is_active(id, now_ms) {
+        true => view.mine::<State>().limited_until(owner),
+        false => 0,
+    };
+    Next::At(due_ms.max(limited_until))
+}
+
+fn end_without_access(core: &mut Core, id: EventSubscriptionId, now_ms: u64) -> Result<()> {
+    let view = core.view();
+    let book = events::of(&view);
+    let Some(its) = book.subscriptions.get(&id) else {
+        return Ok(());
+    };
+    let allowed = threads_with_access(&view, id);
+    if book.has_waiting(id, now_ms, |thread| !allowed.contains(&thread)) {
+        let is_out = |thread| !allowed.contains(&thread);
+        edit(core, |book| book.end(id, NO_ACCESS, is_out))
+    } else if book.is_active(id, now_ms) && connectors::is_signed_out(&view, its.owner) {
+        edit(core, |book| book.end(id, SIGNED_OUT, |_| true))
+    } else {
+        Ok(())
+    }
+}
+
+fn take_turn(core: &mut Core, id: EventSubscriptionId) -> Result<Turn> {
+    let now_ms = now_ms();
+    end_without_access(core, id, now_ms)?;
+    let mut view = core.view();
+    let book = events::of(&view);
+    let at = next(&view, id);
+    if !matches!(at, Next::At(at_ms) if at_ms <= now_ms) {
+        return Ok(Turn::Rest(at));
+    }
+    if !book.is_active(id, now_ms) {
+        edit(core, |_| ())?;
+        return Ok(Turn::Rest(next(&core.view(), id)));
+    }
+    let owner = book.subscriptions[&id].owner;
+    if !view.mine::<State>().has_room(owner, now_ms) {
+        return Ok(Turn::Rest(Next::At(now_ms + NO_ROOM_MS)));
+    }
+    let account = connectors::event_account(&view, owner);
+    match account.map(|account| book.poll(id, account)) {
+        Ok(Some(poll)) => {
+            let state = view.mine_mut::<State>();
+            state.begin_poll(id, owner, now_ms + POLL_LIMIT_MS);
+            Ok(Turn::Poll(poll))
+        }
+        Ok(None) => Ok(Turn::Rest(Next::Never)),
+        Err(why) => {
+            edit(core, |book| book.fail(id, why.message, None, now_ms))?;
+            Ok(Turn::Rest(next(&core.view(), id)))
+        }
+    }
+}
+
+fn receive(
+    gateway: &Gateway,
+    id: EventSubscriptionId,
+    poll: &Poll,
+    page: PollResult,
+) -> Result<()> {
+    gateway.with(|core| {
+        let view = core.view();
+        let account = connectors::event_account(&view, poll.owner);
+        if !account.is_ok_and(|its| its == poll.account) {
+            return Ok(());
+        }
+        let allowed = threads_with_access(&view, id);
+        let arrived = arrived(poll, page);
+        edit(core, |book| {
+            let has_access = |thread| allowed.contains(&thread);
+            book.receive(id, arrived, now_ms(), has_access);
+        })
+    })
+}
+
+fn back_off(gateway: &Gateway, id: EventSubscriptionId, poll: &Poll, why: Refusal) -> Result<()> {
+    let now_ms = now_ms();
+    let retry_after_ms = why.retry_after.map(|after| after.as_millis() as u64);
+    let is_limited = why.code == RESOURCE_EXHAUSTED || retry_after_ms.is_some();
+    gateway.with(|core| {
+        edit(core, |book| {
+            book.fail(id, why.message, retry_after_ms, now_ms);
+        })?;
+        let mut view = core.view();
+        let its = events::of(&view).subscriptions.get(&id);
+        let next_ms = its.map(|its| its.progress.next_ms);
+        if let Some(next_ms) = next_ms.filter(|_| is_limited) {
+            view.mine_mut::<State>().limit(poll.owner, next_ms);
+        }
+        Ok(())
+    })
+}
+
+fn end(gateway: &Gateway, id: EventSubscriptionId, why: &str) -> Result<()> {
+    gateway.with(|core| edit(core, |book| book.end(id, why, |_| true)))
+}
+
+async fn resubscribe(
+    gateway: &Gateway,
+    id: EventSubscriptionId,
+    poll: Poll,
+    why: Refusal,
+) -> Result<()> {
+    let has_changed = PollError::of(&why) == PollError::ContractChanged;
+    let listed = match connectors::list_events_again(gateway, poll.owner).await {
+        Ok(listed) => listed,
+        Err(why) => return back_off(gateway, id, &poll, why),
+    };
+    let event = listed.iter().find(|its| its.name == poll.name);
+    if !event.is_some_and(|its| its.can_be_polled()) {
+        return end(gateway, id, EVENT_IS_GONE);
+    }
+    if !has_changed {
+        return back_off(gateway, id, &poll, why);
+    }
+    let anew = Poll {
+        has_dropped_cursor: poll.has_dropped_cursor || poll.cursor.is_some(),
+        cursor: None,
+        ..poll
+    };
+    match connectors::poll_event(gateway, anew.owner, &request(&anew)).await {
+        Ok(page) => receive(gateway, id, &anew, page),
+        Err(why) => match PollError::of(&why) {
+            PollError::Temporary => back_off(gateway, id, &anew, why),
+            PollError::AccessLost => end(gateway, id, NOT_LET_IN),
+            PollError::EventGone => end(gateway, id, EVENT_IS_GONE),
+            PollError::ContractChanged => end(gateway, id, EVENT_CHANGED),
+        },
+    }
+}
+
+async fn poll_page(gateway: &Gateway, id: EventSubscriptionId, poll: Poll) -> Result<()> {
+    match connectors::poll_event(gateway, poll.owner, &request(&poll)).await {
+        Ok(page) => receive(gateway, id, &poll, page),
+        Err(why) => match PollError::of(&why) {
+            PollError::Temporary => back_off(gateway, id, &poll, why),
+            PollError::AccessLost => end(gateway, id, NOT_LET_IN),
+            PollError::EventGone | PollError::ContractChanged => {
+                resubscribe(gateway, id, poll, why).await
+            }
+        },
+    }
+}
+
+pub(super) async fn poll(gateway: Gateway, id: EventSubscriptionId) -> Did {
+    for _ in 0..MOST_PAGES {
+        let poll = match gateway.with(|core| take_turn(core, id))? {
+            Turn::Poll(poll) => poll,
+            Turn::Rest(next) => return Ok(next),
+        };
+        let polled = poll_page(&gateway, id, poll).await;
+        gateway.with(|core| core.view().mine_mut::<State>().end_poll(id));
+        polled?;
+    }
+    Ok(gateway.with(|core| next(&core.view(), id)))
+}

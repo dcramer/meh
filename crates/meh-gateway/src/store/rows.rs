@@ -57,7 +57,7 @@ const MADE_ANEW: [ValueKind; 3] = [
     ValueKind::SkillSource,
 ];
 
-const STILL_NAMED: [(What, &str, &str); 25] = [
+const STILL_NAMED: [(What, &str, &str); 26] = [
     (Device, "audit", "the log says who did what"),
     (Device, "gone", "its ID never comes back"),
     (Device, "kept: connector_key", "where a key came from"),
@@ -84,6 +84,11 @@ const STILL_NAMED: [(What, &str, &str); 25] = [
         Connector,
         "ending",
         "a sign-in it still has to end at the service",
+    ),
+    (
+        Connector,
+        "event_subscriptions",
+        "who waits for its events still has to be told",
     ),
     (Connector, "gone", "its ID never comes back"),
     (Thread, "audit", "the log says who did what"),

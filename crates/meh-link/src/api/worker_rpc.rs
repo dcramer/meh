@@ -24,7 +24,9 @@ use meh_proto::{
     cached::Cached,
     compat_serde::PreserveUnknown,
     extension::Tried,
-    id::{AutomationId, AutomationRunId, DeviceId, ProfileId, ProjectId, SpaceId, ThreadId},
+    id::{
+        AutomationId, AutomationRunId, DeviceId, ProfileId, ProjectId, SpaceId, ThreadId, WaitId,
+    },
     pr::{NewPr, PrChange, PrDetail, PrId},
     thread::ThreadTarget,
 };
@@ -232,6 +234,18 @@ requests! {
         EvalArtifact {
             request: Box<WorkerEvalArtifactRequest>,
         } => EvalArtifactOutcome;
+        ListEvents {
+            thread: ThreadId,
+        } => Vec<super::events::AvailableEvent>;
+        SubscribeToEvent {
+            thread: ThreadId,
+            wait: WaitId,
+            until_ms: u64,
+            connector: String,
+            event: String,
+            #[serde(default)]
+            arguments: serde_json::Value,
+        } => super::events::JoinedSubscription;
         Describe;
         Commits;
         Finished;

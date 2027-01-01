@@ -13,7 +13,7 @@ enum Kind {
     Fetched,
 }
 
-const TABLES: [(&str, &[Kind]); 47] = [
+const TABLES: [(&str, &[Kind]); 49] = [
     ("apps", &[Report]),
     ("artifact_deletions", &[Pending]),
     ("artifact_diagnostics", &[Report]),
@@ -27,6 +27,8 @@ const TABLES: [(&str, &[Kind]); 47] = [
     ("connector_tools", &[Fetched]),
     ("deletions", &[Pending]),
     ("ending", &[Pending]),
+    ("event_listeners", &[Pending]),
+    ("event_subscriptions", &[Pending]),
     ("exporting", &[Pending]),
     ("extension_tool_hosts", &[Fetched]),
     ("extension_tool_receipts", &[History]),

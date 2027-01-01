@@ -8,7 +8,7 @@ use super::{
         subscriptions::ClientUpdate,
     },
     components::{
-        agents, artifacts, automations, connectors, exports, extensions, github, members,
+        agents, artifacts, automations, connectors, events, exports, extensions, github, members,
         notifications, programs, projects, skills, spaces, threads, todos, updates, usage, views,
     },
     links::Links,
@@ -74,6 +74,7 @@ components! {
     agents: agents::State,
     automations: automations::State,
     connectors: connectors::State,
+    events: events::State,
     exports: exports::State,
     extensions: extensions::State,
     github: github::State,

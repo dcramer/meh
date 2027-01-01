@@ -10,6 +10,7 @@ mod derived_states;
 pub mod devices;
 pub mod endpoint;
 pub mod error;
+pub mod events;
 pub mod exports;
 pub mod extensions;
 pub mod file_transfer;

@@ -220,6 +220,10 @@ pub async fn answers(agent: &AgentGateway, what: WorkerRequest) -> RpcResult {
         WorkerRequest::ReportAutomationRun(asked) => answer_now(asked, |its| {
             agent.report_automation_run(its.thread, its.automation, its.run, *its.report)
         }),
+        WorkerRequest::ListEvents(asked) => answer_now(asked, |its| agent.list_events(its.thread)),
+        WorkerRequest::SubscribeToEvent(asked) => {
+            answer(asked, |its| agent.subscribe_to_event(its)).await
+        }
         WorkerRequest::EvalArtifact(asked) => {
             answer(asked, |its| {
                 let for_check = WorkerRequest::EvalArtifact(its.clone());

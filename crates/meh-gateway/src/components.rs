@@ -3,6 +3,7 @@ pub mod artifacts;
 pub mod automations;
 pub mod connectors;
 pub mod devices;
+pub mod events;
 pub mod exports;
 pub mod extensions;
 pub mod github;

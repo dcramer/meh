@@ -15,6 +15,7 @@ const EVENTS: &str = "io.modelcontextprotocol/events";
 const STATELESS: &str = "2026-07-28";
 const HANDSHAKE: &str = "2025-06-18";
 const NO_METHOD: i64 = -32601;
+const INVALID_PARAMS: i64 = -32602;
 const HEADER_MISMATCH: i64 = -32020;
 const NOT_FOUND: i64 = -32023;
 const SESSION: &str = "mcp-session-id";
@@ -79,6 +80,7 @@ pub struct EventServerState {
     pub next_poll_ms: Option<u64>,
     pub has_cursors: bool,
     pub is_stateless: bool,
+    pub refuses_cursors: bool,
     pub fails_polls: Option<PollFailure>,
     pub fails_lists: Option<PollFailure>,
     polls: Vec<ReceivedPoll>,
@@ -116,6 +118,7 @@ impl EventServer {
                 next_poll_ms: None,
                 has_cursors: true,
                 is_stateless: true,
+                refuses_cursors: false,
                 fails_polls: None,
                 fails_lists: None,
                 polls: vec![],
@@ -320,6 +323,9 @@ async fn answer(
             });
             if let Some(failure) = &state.fails_polls {
                 return failure.response(id);
+            }
+            if state.refuses_cursors && params["cursor"].is_string() {
+                return refuse(INVALID_PARAMS, Value::Null);
             }
             if !state
                 .events

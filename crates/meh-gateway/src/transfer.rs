@@ -395,6 +395,7 @@ impl Gateway {
             JobKind::PermissionOutcomes,
             JobKind::Tidying,
             JobKind::Automations,
+            JobKind::EventPolls,
         ];
         self.core().view().work(|work| work.hold(&kinds))
     }

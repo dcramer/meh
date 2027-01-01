@@ -4,8 +4,8 @@ use crate::{
     base::{GatewayStorage, Tx},
     components::{
         agents::{self, OpenAi},
-        artifacts, automations, connectors, exports, extensions, github, members, notifications,
-        programs, projects, skills, spaces, threads, todos, updates, usage, views,
+        artifacts, automations, connectors, events, exports, extensions, github, members,
+        notifications, programs, projects, skills, spaces, threads, todos, updates, usage, views,
     },
     now_ms,
     shared::{
@@ -42,6 +42,7 @@ pub fn load(
         agents: agents::load(tx, openai)?,
         automations: automations::State::load(),
         connectors: connectors::load(tx, internet.clone())?,
+        events: events::load(tx)?,
         exports: exports::load()?,
         extensions: extensions::load(tx, &apps, storage)?,
         github: github::load(tx)?,
@@ -97,6 +98,7 @@ pub fn show(view: &mut View) {
         agents: _,
         automations: _,
         connectors: _,
+        events: _,
         exports: _,
         extensions: _,
         github: _,
@@ -141,4 +143,5 @@ pub fn show(view: &mut View) {
         meh_telemetry::report!(error, "couldn't load automations");
     }
     super::automations::follow(view);
+    super::events::follow(view);
 }

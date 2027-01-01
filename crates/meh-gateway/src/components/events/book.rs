@@ -1,0 +1,377 @@
+use jiff::Timestamp;
+use meh_daemon_common::mcp::events::{EventOccurrence, PollResult};
+use meh_link::{
+    api::events::{EventOutcome, ReceivedEvent},
+    shared::ToolOwner,
+};
+use meh_proto::{
+    artifact::truncate_utf8_bytes,
+    id::{EventSubscriptionId, ThreadId, WaitId},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeMap, VecDeque};
+
+const SECOND_MS: u64 = 1000;
+const MINUTE_MS: u64 = 60 * SECOND_MS;
+const HOUR_MS: u64 = 60 * MINUTE_MS;
+const SHORTEST_INTERVAL_MS: u64 = 30 * SECOND_MS;
+const LONGEST_INTERVAL_MS: u64 = HOUR_MS;
+const LONGEST_BACKOFF_MS: u64 = 10 * MINUTE_MS;
+const LONGEST_RETRY_AFTER_MS: u64 = HOUR_MS;
+const NEXT_PAGE_MS: u64 = SECOND_MS;
+const CLOCKS_DIFFER_MS: u64 = MINUTE_MS;
+const LATE_AFTER_MS: u64 = 2 * MINUTE_MS;
+const GRACE_MS: u64 = 2 * MINUTE_MS;
+const UNUSED_FOR_MS: u64 = HOUR_MS;
+const UNDELIVERED_FOR_MS: u64 = 24 * HOUR_MS;
+const LONGEST_WAIT_MS: u64 = 25 * HOUR_MS;
+const MOST_RECENT: usize = 1000;
+const MOST_ACTIVE: usize = 50;
+const LARGEST_EVENT: usize = 16 * 1024;
+const LARGEST_OUTCOME: usize = 32 * 1024;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Subscription {
+    pub owner: ToolOwner,
+    pub name: String,
+    pub arguments: Value,
+    pub progress: Progress,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Progress {
+    pub account: String,
+    pub cursor: Option<String>,
+    pub polled_ms: Option<u64>,
+    pub expected_ms: u64,
+    pub next_ms: u64,
+    pub failures: u32,
+    pub trouble: Option<String>,
+    pub recent: VecDeque<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EventWait {
+    pub id: WaitId,
+    pub asked_ms: u64,
+    pub until_ms: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Listener {
+    pub joined_ms: u64,
+    pub waits: Vec<EventWait>,
+    pub has_caught_up: bool,
+    pub over_ms: Option<u64>,
+    pub outcome: EventOutcome,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Book {
+    pub subscriptions: BTreeMap<EventSubscriptionId, Subscription>,
+    pub listeners: BTreeMap<(EventSubscriptionId, ThreadId), Listener>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Subscribed {
+    pub owner: ToolOwner,
+    pub name: String,
+    pub arguments: Value,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Poll {
+    pub owner: ToolOwner,
+    pub name: String,
+    pub arguments: Value,
+    pub account: String,
+    pub cursor: Option<String>,
+    pub has_dropped_cursor: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Arrived {
+    pub account: String,
+    pub sent_cursor: bool,
+    pub has_dropped_cursor: bool,
+    pub page: PollResult,
+}
+
+impl Listener {
+    fn is_waiting(&self, now_ms: u64) -> bool {
+        let mut waits = self.waits.iter();
+        self.outcome.is_empty() && waits.any(|wait| now_ms < wait.until_ms + GRACE_MS)
+    }
+
+    fn forgotten_ms(&self) -> u64 {
+        match self.waits.iter().map(|wait| wait.until_ms).max() {
+            Some(until_ms) => until_ms + UNDELIVERED_FOR_MS,
+            None => self.over_ms.unwrap_or(self.joined_ms) + UNUSED_FOR_MS,
+        }
+    }
+
+    fn was_listening(&self, now_ms: u64) -> bool {
+        self.has_caught_up || now_ms > self.joined_ms + LATE_AFTER_MS
+    }
+
+    fn wants(&self, occurred_ms: Option<u64>) -> bool {
+        self.has_caught_up || occurred_ms.is_none_or(|at| at + CLOCKS_DIFFER_MS >= self.joined_ms)
+    }
+
+    fn receives(&mut self, event: &ReceivedEvent) {
+        let all = self.outcome.events.iter().map(|its| its.data.len());
+        match all.sum::<usize>() + event.data.len() > LARGEST_OUTCOME {
+            true => self.outcome.omitted += 1,
+            false => self.outcome.events.push(event.clone()),
+        }
+    }
+
+    fn may_have_missed(&mut self, since_ms: u64) {
+        let since_ms = since_ms.max(self.joined_ms);
+        let missed = &mut self.outcome.missed_since_ms;
+        *missed = Some(missed.map_or(since_ms, |its| its.min(since_ms)));
+    }
+}
+
+fn received(event: EventOccurrence) -> (Option<u64>, ReceivedEvent) {
+    let occurred: Option<Timestamp> = event.timestamp.parse().ok();
+    let occurred_ms = occurred.and_then(|at| u64::try_from(at.as_millisecond()).ok());
+    let data = event.data.to_string();
+    let kept = truncate_utf8_bytes(&data, LARGEST_EVENT);
+    let received = ReceivedEvent {
+        id: event.event_id,
+        timestamp: event.timestamp,
+        is_truncated: kept.len() < data.len(),
+        data: kept.to_owned(),
+    };
+    (occurred_ms, received)
+}
+
+impl Book {
+    pub fn find(&self, asked: &Subscribed) -> Option<EventSubscriptionId> {
+        let mut all = self.subscriptions.iter();
+        let found = all.find(|(_, its)| {
+            its.owner == asked.owner && its.name == asked.name && its.arguments == asked.arguments
+        });
+        found.map(|(id, _)| *id)
+    }
+
+    pub fn with_wait(&self, thread: ThreadId, wait: WaitId) -> Option<EventSubscriptionId> {
+        let mut all = self.listeners.iter();
+        let found = all.find(|((_, its), listener)| {
+            *its == thread && listener.waits.iter().any(|it| it.id == wait)
+        });
+        found.map(|((id, _), _)| *id)
+    }
+
+    pub fn has_thread(&self, thread: ThreadId) -> bool {
+        self.listeners.keys().any(|(_, its)| *its == thread)
+    }
+
+    fn listeners_of(&self, id: EventSubscriptionId) -> impl Iterator<Item = (ThreadId, &Listener)> {
+        let all = self.listeners.iter();
+        let its = all.filter(move |((subscription, _), _)| *subscription == id);
+        its.map(|((_, thread), listener)| (*thread, listener))
+    }
+
+    fn listeners_of_mut(
+        &mut self,
+        id: EventSubscriptionId,
+    ) -> impl Iterator<Item = (ThreadId, &mut Listener)> {
+        let all = self.listeners.iter_mut();
+        let its = all.filter(move |((subscription, _), _)| *subscription == id);
+        its.map(|((_, thread), listener)| (*thread, listener))
+    }
+
+    pub fn is_active(&self, id: EventSubscriptionId, now_ms: u64) -> bool {
+        self.listeners_of(id).any(|(_, its)| its.is_waiting(now_ms))
+    }
+
+    pub fn is_full(&self, now_ms: u64) -> bool {
+        let all = self.subscriptions.keys();
+        all.filter(|id| self.is_active(**id, now_ms)).count() >= MOST_ACTIVE
+    }
+
+    pub fn has_waiting(
+        &self,
+        id: EventSubscriptionId,
+        now_ms: u64,
+        is_it: impl Fn(ThreadId) -> bool,
+    ) -> bool {
+        self.listeners_of(id)
+            .any(|(thread, its)| its.is_waiting(now_ms) && is_it(thread))
+    }
+
+    pub fn due_ms(&self, id: EventSubscriptionId, now_ms: u64) -> Option<u64> {
+        let its = self.subscriptions.get(&id)?;
+        if self.is_active(id, now_ms) {
+            return Some(its.progress.next_ms);
+        }
+        let all = self.listeners_of(id);
+        all.map(|(_, its)| its.forgotten_ms()).min()
+    }
+
+    pub fn subscribe(
+        &mut self,
+        asked: Subscribed,
+        thread: ThreadId,
+        wait: EventWait,
+        now_ms: u64,
+    ) -> EventSubscriptionId {
+        let id = self.find(&asked).unwrap_or_else(|| {
+            let id = EventSubscriptionId::made_at(now_ms);
+            let subscription = Subscription {
+                owner: asked.owner,
+                name: asked.name,
+                arguments: asked.arguments,
+                progress: Progress::default(),
+            };
+            self.subscriptions.insert(id, subscription);
+            id
+        });
+        let was_active = self.is_active(id, now_ms);
+        let progress = &mut self
+            .subscriptions
+            .get_mut(&id)
+            .expect("it's there")
+            .progress;
+        if !was_active && progress.cursor.is_none() {
+            progress.polled_ms = None;
+        }
+        let listener = self.listeners.entry((id, thread)).or_default();
+        if listener.joined_ms == 0 || listener.outcome.ended.is_some() {
+            *listener = Listener {
+                joined_ms: now_ms,
+                ..Listener::default()
+            };
+        }
+        listener.over_ms = None;
+        if listener.waits.iter().all(|its| its.id != wait.id) {
+            listener.waits.push(EventWait {
+                until_ms: wait.until_ms.min(now_ms + LONGEST_WAIT_MS),
+                ..wait
+            });
+        }
+        id
+    }
+
+    pub fn poll(&self, id: EventSubscriptionId, account: String) -> Option<Poll> {
+        let its = self.subscriptions.get(&id)?;
+        let cursor = its.progress.cursor.clone();
+        let is_another = its.progress.polled_ms.is_some() && its.progress.account != account;
+        Some(Poll {
+            owner: its.owner,
+            name: its.name.clone(),
+            arguments: its.arguments.clone(),
+            has_dropped_cursor: is_another,
+            cursor: cursor.filter(|_| !is_another),
+            account,
+        })
+    }
+
+    pub fn receive(
+        &mut self,
+        id: EventSubscriptionId,
+        arrived: Arrived,
+        now_ms: u64,
+        has_access: impl Fn(ThreadId) -> bool,
+    ) {
+        let Some(subscription) = self.subscriptions.get_mut(&id) else {
+            return;
+        };
+        let (progress, page) = (&mut subscription.progress, arrived.page);
+        let is_late = !arrived.sent_cursor && now_ms > progress.expected_ms + LATE_AFTER_MS;
+        let may_have_missed =
+            arrived.has_dropped_cursor || is_late || page.truncated && arrived.sent_cursor;
+        let missed_since_ms = progress.polled_ms.filter(|_| may_have_missed);
+        let mut new = vec![];
+        for event in page.events {
+            if !progress.recent.contains(&event.event_id) {
+                progress.recent.push_back(event.event_id.clone());
+                new.push(received(event));
+            }
+        }
+        let extra = progress.recent.len().saturating_sub(MOST_RECENT);
+        progress.recent.drain(..extra);
+        let has_moved = !new.is_empty() || progress.cursor != page.cursor;
+        let has_more = page.has_more && has_moved && page.cursor.is_some();
+        let interval_ms = match has_more {
+            true => NEXT_PAGE_MS,
+            false => page
+                .next_poll_ms
+                .unwrap_or_default()
+                .clamp(SHORTEST_INTERVAL_MS, LONGEST_INTERVAL_MS),
+        };
+        *progress = Progress {
+            account: arrived.account,
+            cursor: page.cursor,
+            polled_ms: Some(now_ms),
+            expected_ms: now_ms + interval_ms,
+            next_ms: now_ms + interval_ms,
+            failures: 0,
+            trouble: None,
+            recent: std::mem::take(&mut progress.recent),
+        };
+        for (thread, listener) in self.listeners_of_mut(id) {
+            if !has_access(thread) {
+                continue;
+            }
+            if let Some(since_ms) = missed_since_ms.filter(|_| listener.was_listening(now_ms)) {
+                listener.may_have_missed(since_ms);
+            }
+            for (occurred_ms, event) in &new {
+                if listener.wants(*occurred_ms) {
+                    listener.receives(event);
+                }
+            }
+            listener.has_caught_up |= !has_more;
+        }
+    }
+
+    pub fn fail(
+        &mut self,
+        id: EventSubscriptionId,
+        why: String,
+        retry_after_ms: Option<u64>,
+        now_ms: u64,
+    ) {
+        let Some(subscription) = self.subscriptions.get_mut(&id) else {
+            return;
+        };
+        let progress = &mut subscription.progress;
+        let times = 2_u64.saturating_pow(progress.failures);
+        let backoff_ms = SHORTEST_INTERVAL_MS
+            .saturating_mul(times)
+            .min(LONGEST_BACKOFF_MS);
+        let asked_ms = retry_after_ms.unwrap_or_default();
+        let wait_ms = backoff_ms.max(asked_ms.min(LONGEST_RETRY_AFTER_MS));
+        progress.failures = progress.failures.saturating_add(1);
+        progress.trouble = Some(why);
+        progress.next_ms = now_ms + wait_ms;
+    }
+
+    pub fn end(&mut self, id: EventSubscriptionId, why: &str, is_over: impl Fn(ThreadId) -> bool) {
+        for (thread, listener) in self.listeners_of_mut(id) {
+            if is_over(thread) && listener.outcome.ended.is_none() {
+                listener.outcome.ended = Some(why.to_owned());
+            }
+        }
+    }
+
+    pub fn forget_thread(&mut self, thread: ThreadId) {
+        self.listeners.retain(|(_, its), _| *its != thread);
+    }
+
+    pub fn forget_unused(&mut self, now_ms: u64) {
+        self.listeners.retain(|_, its| {
+            let is_told = its.outcome.ended.is_some() && its.waits.is_empty();
+            !is_told && now_ms < its.forgotten_ms()
+        });
+        let listeners = &self.listeners;
+        self.subscriptions
+            .retain(|id, _| listeners.keys().any(|(its, _)| its == id));
+    }
+}

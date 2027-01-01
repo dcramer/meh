@@ -391,6 +391,12 @@ pub struct SignedIn {
     since_ms: Option<u64>,
 }
 
+impl SignedIn {
+    pub fn began_ms(self) -> u64 {
+        self.since_ms.unwrap_or(self.at_ms)
+    }
+}
+
 pub fn signed_in(secrets: &Secrets, whose: ToolOwner) -> Option<SignedIn> {
     held(secrets, whose).map(|(_, session)| SignedIn {
         at_ms: session.signed_in_ms,
