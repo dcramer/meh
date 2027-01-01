@@ -39,7 +39,7 @@ use meh_proto::{
     ui::html_page::is_valid_prompt_source,
 };
 use meh_telemetry::Uuid;
-pub use project_scope::{ProjectAccess, ProjectScope};
+pub use project_scope::{ConnectorConflict, ProjectAccess, ProjectScope};
 pub use provider_key::{MOST_MODELS, Off, ProviderKey};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -162,18 +162,14 @@ impl State {
             ThreadTarget::Project(id) => self.projects.get(&id)?.on_github(),
             ThreadTarget::Chat(_) => None,
             ThreadTarget::Space(id) => {
-                let space = self.spaces.get(&id)?;
-                let mut candidates: Vec<_> = space
-                    .linked_projects
-                    .iter()
-                    .filter_map(|pid| {
-                        let project = self.projects.get(pid)?;
+                let mut candidates: Vec<_> = self
+                    .linked_projects(id)
+                    .filter_map(|(pid, project)| {
                         let repo = project.on_github()?;
-                        if extension.is_some_and(|ext| !self.uses(ThreadTarget::Project(*pid), ext))
-                        {
+                        if extension.is_some_and(|ext| !self.uses(pid, ext)) {
                             return None;
                         }
-                        Some((project.name.to_lowercase(), *pid, repo))
+                        Some((project.name.to_lowercase(), pid, repo))
                     })
                     .collect();
                 candidates.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
