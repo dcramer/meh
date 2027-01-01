@@ -386,6 +386,10 @@ enum Command {
         run_id: RunId,
         seq: u64,
     },
+    #[cfg(test)]
+    CloseAgentForHandoff {
+        done: oneshot::Sender<actor::AgentGone>,
+    },
     Pin(bool),
     Read(u64),
     Unread(Option<String>),
@@ -978,6 +982,20 @@ impl Worker {
             return;
         }
         let _ = self.ask(thread, Command::WaitSaved { run_id, seq }).await;
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn close_agent_for_handoff(&self, thread: ThreadId) -> actor::AgentGone {
+        let (done, result) = oneshot::channel();
+        let sent = self
+            .ask(thread, Command::CloseAgentForHandoff { done })
+            .await;
+        match sent {
+            Ok(()) => result
+                .await
+                .unwrap_or_else(|_| actor::AgentGone::NotCertain("the thread is gone".to_owned())),
+            Err(error) => actor::AgentGone::NotCertain(error.to_string()),
+        }
     }
 
     pub fn tool_call_answer(

@@ -186,7 +186,7 @@ impl Actor {
         if !self.summary.as_stored().running
             && let Some(when) = self.replacement_close_reason()
         {
-            match self.close_agent(when).await {
+            match self.close_agent(when).await.0 {
                 CloseOutcome::Busy => {}
                 CloseOutcome::Closed | CloseOutcome::NotFound => {
                     if !self.summary.as_stored().running && self.unsaved.is_none() {

@@ -49,6 +49,7 @@ mod attaching;
 mod automations;
 mod briefing;
 mod cleaning;
+mod close_proof;
 mod concurrency_slots;
 mod editing;
 mod elicitation;
@@ -137,6 +138,7 @@ struct Script {
     can_move: bool,
     went_on_after: Vec<usize>,
     is_deaf: bool,
+    leaves_process_running: bool,
     saves_nothing: bool,
     couldnt_say: bool,
     thread: Option<ThreadId>,
@@ -783,10 +785,13 @@ impl Runtime for Fake {
                 .stopped
                 .push((threads.to_vec(), program_match.clone()));
             if program_match.is_none() {
-                scripts::stop_processes(threads, None).await;
+                let stopped = scripts::stop_processes(threads, None).await;
                 let mut script = self.0.lock().unwrap();
                 if script.thread.is_some_and(|its| threads.contains(&its)) {
                     script.has_no_agent_left();
+                }
+                if script.leaves_process_running || !stopped {
+                    return Err("a process is still running".to_owned());
                 }
             }
             Ok(())

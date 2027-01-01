@@ -288,8 +288,11 @@ impl Runtime for FakeAgentRuntime {
         program_match: Option<ProgramMatch>,
     ) -> Reply<'a, ()> {
         Box::pin(async move {
-            scripts::stop_processes(threads, program_match).await;
-            Ok(())
+            if scripts::stop_processes(threads, program_match).await {
+                Ok(())
+            } else {
+                Err("some of this thread's processes are still running".to_owned())
+            }
         })
     }
     fn runners(&self) -> Vec<u32> {
