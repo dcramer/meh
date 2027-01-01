@@ -189,12 +189,7 @@ case "$command" in
       *) fail "don't know the look $2" ;;
     esac
     shift 2
-    size='' text='' part=''
-    scenario=typical
-    case "$screens" in
-      reachability) scenario=offline ;;
-      parts | hours) scenario=parts ;;
-    esac
+    size='' text='' part='' mock=''
     count=$#
     while [ "$count" -gt 0 ]; do
       [ "$count" -ge 2 ] || fail "$1 needs words after it"
@@ -202,7 +197,7 @@ case "$command" in
       shift 2
       count=$((count - 2))
       case "$flag" in
-        --mock) scenario=$value ;;
+        --mock) mock=$value ;;
         --thread) set -- "$@" --es MehShotThread "$(quoted "$value")" ;;
         --typed) set -- "$@" --es MehShotTyped "$(quoted "$value")" ;;
         --types) set -- "$@" --es MehShotTypes "$(quoted "$value")" ;;
@@ -230,6 +225,11 @@ case "$command" in
     device install "$apk" || fail "couldn't install the APK on $serial"
     for look in $looks; do
       for screen in $screens; do
+        case "$screen" in
+          reachability) scenario=${mock:-offline} ;;
+          parts | hours) scenario=${mock:-parts} ;;
+          *) scenario=${mock:-typical} ;;
+        esac
         case "$screen" in
           parts) draw_parts "$@" ;;
           *) capture "$@" ;;
