@@ -248,9 +248,12 @@ impl Drop for Ends {
 }
 
 impl<T: Send + 'static> Asked<T> {
-    pub async fn while_its_wanted(self) -> Result<T> {
-        let _ends = Ends(self.0.abort_handle());
-        self.await
+    pub fn while_its_wanted(self) -> impl Future<Output = Result<T>> + Send + use<T> {
+        let ends = Ends(self.0.abort_handle());
+        async move {
+            let _ends = ends;
+            self.await
+        }
     }
 }
 
@@ -1000,5 +1003,20 @@ mod tests {
             "maximus needs a newer mehd for this"
         );
         assert_eq!(said(ErrorCode::Refused), "no");
+    }
+
+    #[tokio::test]
+    async fn a_request_nobody_wants_ends_also_if_its_answer_was_never_awaited() {
+        let says = Arc::new(stub_gateway::Says::default());
+        says.holds("SearchTitles");
+        let titles = meh_link::api::threads::SearchTitles {
+            words: "token".into(),
+            ..Default::default()
+        };
+        let wanted = says.link().ask(titles).while_its_wanted();
+        let waiting = async || says.waiting_for("SearchTitles");
+        meh_testing::until(waiting, |waiting| *waiting == 1).await;
+        drop(wanted);
+        meh_testing::until(waiting, |waiting| *waiting == 0).await;
     }
 }

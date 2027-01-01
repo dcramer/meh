@@ -28,6 +28,7 @@ pub struct Says {
     next: Mutex<VecDeque<Result<Value>>>,
     asked: Mutex<Vec<(&'static str, Value)>>,
     to: Mutex<BTreeMap<&'static str, VecDeque<Result<Value>>>>,
+    waiting: Mutex<Vec<&'static str>>,
     said: Notify,
     threads: Mutex<Vec<UnboundedSender<ThreadNews>>>,
     news: Mutex<Vec<UnboundedSender<Told>>>,
@@ -90,6 +91,11 @@ impl Says {
         }
     }
 
+    pub fn waiting_for(&self, name: &str) -> usize {
+        let waiting = self.waiting.lock().unwrap();
+        waiting.iter().filter(|its| **its == name).count()
+    }
+
     pub fn threads_followed(&self) -> usize {
         self.threads.lock().unwrap().len()
     }
@@ -109,6 +115,27 @@ impl Says {
     }
 }
 
+struct Waiting {
+    says: Arc<Says>,
+    name: &'static str,
+}
+
+impl Waiting {
+    fn start(says: &Arc<Says>, name: &'static str) -> Self {
+        says.waiting.lock().unwrap().push(name);
+        let says = says.clone();
+        Self { says, name }
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        let mut waiting = self.says.waiting.lock().unwrap();
+        let at = waiting.iter().position(|name| *name == self.name);
+        waiting.remove(at.expect("it waits"));
+    }
+}
+
 struct Gateway {
     paired: Paired,
     says: Arc<Says>,
@@ -124,10 +151,11 @@ impl Fake for Gateway {
             let answer = answers(name, body);
             return Box::pin(async move { answer });
         }
+        let held = self.says.is_held(name);
+        let waiting = held.then(|| Waiting::start(&self.says, name));
         self.says.asked.lock().unwrap().push((name, body));
-        if self.says.is_held(name) {
-            let says = self.says.clone();
-            return Box::pin(async move { says.says_to(name).await });
+        if let Some(waiting) = waiting {
+            return Box::pin(async move { waiting.says.says_to(name).await });
         }
         let next = self.says.next.lock().unwrap().pop_front();
         Box::pin(async move { next.unwrap_or(Err(ClientError::Lost)) })
