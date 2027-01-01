@@ -1,0 +1,344 @@
+use super::book::*;
+use meh_daemon_common::mcp::events::{EventOccurrence, PollResult};
+use meh_proto::id::{EventSubscriptionId, ThreadId, WaitId};
+use serde_json::json;
+
+const SECOND: u64 = 1000;
+const MINUTE: u64 = 60 * SECOND;
+const HOUR: u64 = 60 * MINUTE;
+const START: u64 = 1_797_307_200_000;
+
+fn asked(name: &str) -> Subscribed {
+    Subscribed {
+        owner: format!("{:026}", 1).parse().unwrap(),
+        name: name.into(),
+        arguments: json!({"project": "web"}),
+    }
+}
+
+fn thread(at: u64) -> ThreadId {
+    format!("{at:026}").parse().unwrap()
+}
+
+fn wait(now_ms: u64) -> EventWait {
+    EventWait {
+        id: WaitId::made_at(now_ms),
+        asked_ms: now_ms,
+        until_ms: now_ms + HOUR,
+    }
+}
+
+fn event(id: &str, at_ms: u64) -> EventOccurrence {
+    EventOccurrence {
+        event_id: id.into(),
+        timestamp: jiff::Timestamp::from_millisecond(at_ms as i64)
+            .unwrap()
+            .to_string(),
+        data: json!({"id": id}),
+    }
+}
+
+fn page(cursor: Option<&str>, events: impl Into<Vec<EventOccurrence>>) -> PollResult {
+    PollResult {
+        events: events.into(),
+        cursor: cursor.map(str::to_owned),
+        ..PollResult::default()
+    }
+}
+
+struct Desk {
+    book: Book,
+    id: EventSubscriptionId,
+}
+
+impl Desk {
+    fn new() -> Self {
+        let mut book = Book::default();
+        let id = book.subscribe(asked("created"), thread(1), wait(START), START);
+        Self { book, id }
+    }
+
+    fn joins(&mut self, at: u64, now_ms: u64) {
+        let id = self
+            .book
+            .subscribe(asked("created"), thread(at), wait(now_ms), now_ms);
+        assert_eq!(id, self.id, "they share one");
+    }
+
+    fn polls_as(&mut self, account: &str, page: PollResult, now_ms: u64) {
+        let poll = self.book.poll(self.id, account.into()).unwrap();
+        let arrived = Arrived {
+            account: poll.account,
+            sent_cursor: poll.cursor.is_some(),
+            has_dropped_cursor: poll.has_dropped_cursor,
+            page,
+        };
+        self.book.receive(self.id, arrived, now_ms, |_| true);
+    }
+
+    fn polls(&mut self, page: PollResult, now_ms: u64) {
+        self.polls_as("me", page, now_ms);
+    }
+
+    fn outcome(&self, at: u64) -> &meh_link::api::events::EventOutcome {
+        &self.book.listeners[&(self.id, thread(at))].outcome
+    }
+
+    fn heard(&self, at: u64) -> Vec<&str> {
+        let all = self.outcome(at).events.iter();
+        all.map(|its| its.id.as_str()).collect()
+    }
+
+    fn missed(&self, at: u64) -> Option<u64> {
+        self.outcome(at).missed_since_ms
+    }
+
+    fn next_ms(&self) -> u64 {
+        self.book.subscriptions[&self.id].progress.next_ms
+    }
+
+    fn is_told(&mut self, at: u64, now_ms: u64) {
+        let listener = self.book.listeners.get_mut(&(self.id, thread(at))).unwrap();
+        listener.waits.clear();
+        listener.outcome = Default::default();
+        listener.over_ms = Some(now_ms);
+    }
+}
+
+#[test]
+fn an_event_comes_once_however_often_the_server_sends_it() {
+    let mut desk = Desk::new();
+    desk.polls(page(Some("1"), []), START);
+    let at = START + 30 * SECOND;
+    desk.polls(page(Some("2"), [event("a", at), event("a", at)]), at);
+    desk.polls(page(Some("3"), [event("a", at), event("b", at)]), at + 1);
+    assert_eq!(desk.heard(1), ["a", "b"]);
+    assert_eq!(desk.missed(1), None);
+}
+
+#[test]
+fn who_joins_later_gets_nothing_from_before_it_joined() {
+    let mut desk = Desk::new();
+    desk.polls(page(Some("1"), []), START);
+    let joined = START + 10 * MINUTE;
+    desk.joins(2, joined);
+    let mut unknown = event("no-time", joined);
+    unknown.timestamp = "yesterday".into();
+    let events = [
+        event("old", joined - 5 * MINUTE),
+        event("clock-is-behind", joined - 30 * SECOND),
+        unknown,
+    ];
+    desk.polls(page(Some("2"), events), joined + SECOND);
+    assert_eq!(desk.heard(1), ["old", "clock-is-behind", "no-time"]);
+    assert_eq!(desk.heard(2), ["clock-is-behind", "no-time"]);
+    let late = event("says-its-old", joined - HOUR);
+    desk.polls(page(Some("3"), [late]), joined + MINUTE);
+    assert_eq!(
+        desk.heard(2),
+        ["clock-is-behind", "no-time", "says-its-old"],
+        "it came after it had caught up"
+    );
+}
+
+#[test]
+fn a_thread_that_waits_again_gets_what_came_in_between() {
+    let mut desk = Desk::new();
+    desk.polls(page(Some("1"), [event("a", START)]), START);
+    desk.is_told(1, START);
+    assert!(!desk.book.is_active(desk.id, START));
+    let again = START + 20 * MINUTE;
+    desk.joins(1, again);
+    desk.polls(page(Some("2"), [event("b", START + MINUTE)]), again);
+    assert_eq!(desk.heard(1), ["b"]);
+    assert_eq!(desk.missed(1), None, "its cursor knew where it was");
+}
+
+#[test]
+fn nobody_is_polled_for_once_its_events_wait_for_their_device() {
+    let mut desk = Desk::new();
+    desk.polls(page(Some("1"), []), START);
+    assert!(desk.book.is_active(desk.id, START));
+    desk.polls(page(Some("2"), [event("a", START)]), START);
+    assert!(!desk.book.is_active(desk.id, START));
+    desk.joins(2, START);
+    assert!(desk.book.is_active(desk.id, START));
+    assert!(
+        !desk.book.is_active(desk.id, START + 2 * HOUR),
+        "its time is up"
+    );
+}
+
+#[test]
+fn a_truncated_answer_says_that_some_may_be_missing() {
+    let mut desk = Desk::new();
+    let truncated = |cursor| PollResult {
+        truncated: true,
+        ..page(Some(cursor), [])
+    };
+    desk.polls(truncated("1"), START);
+    assert_eq!(desk.missed(1), None, "there was nothing to go on from");
+    desk.joins(2, START + 5 * SECOND);
+    desk.polls(truncated("2"), START + 30 * SECOND);
+    assert_eq!(desk.missed(1), Some(START));
+    assert_eq!(desk.missed(2), None, "it only just joined");
+}
+
+#[test]
+fn without_a_cursor_only_a_late_poll_may_have_missed_some() {
+    let mut desk = Desk::new();
+    desk.polls(page(None, []), START);
+    desk.polls(page(None, []), START + 2 * MINUTE);
+    assert_eq!(desk.missed(1), None);
+    desk.polls(page(None, []), START + 30 * MINUTE);
+    assert_eq!(desk.missed(1), Some(START + 2 * MINUTE));
+
+    let mut with_one = Desk::new();
+    with_one.polls(page(Some("1"), []), START);
+    with_one.polls(page(Some("2"), []), START + 30 * MINUTE);
+    assert_eq!(
+        with_one.missed(1),
+        None,
+        "the cursor covers the time between"
+    );
+}
+
+#[test]
+fn an_idle_subscription_without_a_cursor_starts_anew() {
+    let mut desk = Desk::new();
+    desk.polls(page(None, [event("a", START)]), START);
+    desk.is_told(1, START);
+    desk.joins(1, START + 20 * MINUTE);
+    desk.polls(page(None, []), START + 20 * MINUTE);
+    assert_eq!(desk.missed(1), None);
+}
+
+#[test]
+fn another_account_drops_the_cursor_and_says_so() {
+    let mut desk = Desk::new();
+    desk.polls(page(Some("1"), []), START);
+    let poll = desk.book.poll(desk.id, "me".into()).unwrap();
+    assert_eq!(poll.cursor.as_deref(), Some("1"));
+    let poll = desk.book.poll(desk.id, "another".into()).unwrap();
+    assert_eq!((poll.cursor, poll.has_dropped_cursor), (None, true));
+    desk.polls_as("another", page(Some("7"), []), START + 30 * SECOND);
+    assert_eq!(desk.missed(1), Some(START));
+    let poll = desk.book.poll(desk.id, "another".into()).unwrap();
+    assert_eq!(poll.cursor.as_deref(), Some("7"));
+}
+
+#[test]
+fn a_server_says_how_often_within_limits() {
+    let mut desk = Desk::new();
+    let mut next = |ms| {
+        let asked = PollResult {
+            next_poll_ms: ms,
+            ..page(Some("1"), [])
+        };
+        desk.polls(asked, START);
+        desk.next_ms() - START
+    };
+    assert_eq!(next(None), 30 * SECOND);
+    assert_eq!(next(Some(5)), 30 * SECOND);
+    assert_eq!(next(Some(2 * MINUTE)), 2 * MINUTE);
+    assert_eq!(next(Some(9 * HOUR)), HOUR);
+}
+
+#[test]
+fn more_pages_come_at_once_unless_they_lead_nowhere() {
+    let mut desk = Desk::new();
+    let more = |cursor| PollResult {
+        has_more: true,
+        ..page(cursor, [])
+    };
+    desk.polls(more(Some("1")), START);
+    assert_eq!(desk.next_ms(), START + SECOND);
+    desk.polls(more(Some("1")), START);
+    assert_eq!(desk.next_ms(), START + 30 * SECOND, "it goes around");
+    desk.polls(more(None), START);
+    assert_eq!(desk.next_ms(), START + 30 * SECOND);
+}
+
+#[test]
+fn failures_wait_longer_each_time_and_lose_nothing() {
+    let mut desk = Desk::new();
+    desk.polls(page(Some("1"), []), START);
+    let mut fails = |after| {
+        desk.book.fail(desk.id, "it's down".into(), after, START);
+        (desk.next_ms() - START) / SECOND
+    };
+    let all = [(); 7].map(|()| fails(None));
+    assert_eq!(all, [30, 60, 120, 240, 480, 600, 600]);
+    assert_eq!(fails(Some(20 * MINUTE)), 1200);
+    assert_eq!(fails(Some(9 * HOUR)), 3600);
+    let progress = &desk.book.subscriptions[&desk.id].progress;
+    assert_eq!(progress.cursor.as_deref(), Some("1"));
+    desk.polls(page(Some("2"), [event("a", START)]), START + HOUR);
+    assert_eq!((desk.heard(1), desk.missed(1)), (vec!["a"], None));
+    desk.book.fail(desk.id, "it's down".into(), None, START);
+    assert_eq!(desk.next_ms() - START, 30 * SECOND);
+}
+
+#[test]
+fn what_is_too_large_is_cut_and_counted() {
+    let mut desk = Desk::new();
+    let large = |id| EventOccurrence {
+        data: json!("é".repeat(20_000)),
+        ..event(id, START)
+    };
+    desk.polls(page(Some("1"), ["a", "b", "c", "d"].map(large)), START);
+    let outcome = desk.outcome(1);
+    assert!(outcome.events.iter().all(|its| its.is_truncated));
+    assert!(outcome.events.iter().all(|its| its.data.len() <= 16 * 1024));
+    assert_eq!((outcome.events.len(), outcome.omitted), (2, 2));
+}
+
+#[test]
+fn a_thread_without_access_gets_nothing_of_it() {
+    let mut desk = Desk::new();
+    desk.joins(2, START);
+    desk.polls(page(Some("1"), []), START);
+    let poll = desk.book.poll(desk.id, "me".into()).unwrap();
+    let arrived = Arrived {
+        account: poll.account,
+        sent_cursor: true,
+        has_dropped_cursor: false,
+        page: page(Some("2"), [event("a", START)]),
+    };
+    let only_one = |its| its == thread(1);
+    desk.book.receive(desk.id, arrived, START, only_one);
+    desk.book.end(desk.id, "no access", |its| !only_one(its));
+    assert_eq!(desk.heard(1), ["a"]);
+    assert_eq!(desk.heard(2), Vec::<&str>::new());
+    assert_eq!(desk.outcome(2).ended.as_deref(), Some("no access"));
+    desk.joins(2, START + MINUTE);
+    assert_eq!(desk.outcome(2).ended, None, "it may try again");
+}
+
+#[test]
+fn whats_unused_is_forgotten_after_a_while() {
+    let mut desk = Desk::new();
+    desk.polls(page(Some("1"), [event("a", START)]), START);
+    desk.book.forget_unused(START + 20 * HOUR);
+    assert_eq!(desk.heard(1), ["a"], "its device may have been away");
+    assert_eq!(
+        desk.book.due_ms(desk.id, START + 2 * HOUR),
+        Some(START + 25 * HOUR)
+    );
+    desk.is_told(1, START);
+    desk.book.forget_unused(START + 59 * MINUTE);
+    assert!(!desk.book.subscriptions.is_empty());
+    desk.book.forget_unused(START + HOUR);
+    assert_eq!(desk.book, Book::default());
+}
+
+#[test]
+fn only_fifty_are_polled_for() {
+    let mut book = Book::default();
+    for at in 0..50 {
+        assert!(!book.is_full(START));
+        book.subscribe(asked(&format!("e{at}")), thread(1), wait(START), START);
+    }
+    assert!(book.is_full(START));
+    assert!(!book.is_full(START + 2 * HOUR));
+}

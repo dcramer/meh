@@ -21,6 +21,7 @@ const MOST_AT_ONCE: usize = 8;
 const AFTER_A_FAILURE: Duration = Duration::from_secs(60);
 const AT_MOST_AFTER_FAILURES: Duration = Duration::from_secs(60 * 60);
 const AT_MOST_FOR_A_SIGN_IN: Duration = Duration::from_secs(10 * 60);
+const AT_MOST_FOR_EVENTS: Duration = Duration::from_secs(10 * 60);
 const LONGEST_REST: Duration = Duration::from_secs(60);
 const PUT_OFF_AT_MOST: Duration = Duration::from_secs(24 * 60 * 60);
 const MOST_IN_A_MINUTE: u32 = 600;
@@ -37,7 +38,8 @@ fn most(of: JobKind) -> Option<usize> {
         | JobKind::ProviderLimits
         | JobKind::Push
         | JobKind::Trails
-        | JobKind::Automations => Some(4),
+        | JobKind::Automations
+        | JobKind::EventPolls => Some(4),
         JobKind::Icons => Some(6),
         JobKind::ProjectIcons
         | JobKind::SkillPacks
@@ -70,9 +72,14 @@ fn most(of: JobKind) -> Option<usize> {
     }
 }
 
+fn has_its_own_pool(of: JobKind) -> bool {
+    of == JobKind::EventPolls
+}
+
 fn longest_wait(of: JobKind) -> Duration {
     match of {
         JobKind::SignIns => AT_MOST_FOR_A_SIGN_IN,
+        JobKind::EventPolls => AT_MOST_FOR_EVENTS,
         _ => AT_MOST_AFTER_FAILURES,
     }
 }
@@ -646,14 +653,19 @@ impl<G: Clone + 'static> Work<G> {
             let slot = self.slots.get_mut(&key).expect("it's due");
             let is_by_hand = slot.asked.is_some() && slot.wanted.is_some();
             if let Some(most) = most(key.of) {
-                let most = if is_by_hand { MOST_AT_ONCE } else { most };
+                let shares_room = !has_its_own_pool(key.of);
+                let most = if is_by_hand && shares_room {
+                    MOST_AT_ONCE
+                } else {
+                    most
+                };
                 let taken = |of: &JobKind| running.get(of).copied().unwrap_or_default();
                 let all: usize = running
                     .keys()
-                    .filter(|of| self::most(**of).is_some())
+                    .filter(|of| self::most(**of).is_some() && !has_its_own_pool(**of))
                     .map(taken)
                     .sum();
-                if taken(&key.of) >= most || all >= MOST_AT_ONCE {
+                if taken(&key.of) >= most || (shares_room && all >= MOST_AT_ONCE) {
                     continue;
                 }
             }

@@ -8,7 +8,7 @@ use crate::{
     log_error, now_ms,
     shared::api::{LINKS_AGAIN_WITHIN, comes_back, where_it_runs},
     workflows::{
-        notifications, permissions, reports, settings_areas,
+        events, notifications, permissions, reports, settings_areas,
         spaces::{
             read_space_context_for_agent, read_space_file_for_agent, takes_snapshot,
             update_space_for_agent,
@@ -25,6 +25,7 @@ use meh_daemon_common::{mcp::Refusal, thread_validation::ThreadValidationError};
 use meh_link::{
     api::{
         Commits, GatewayRequest, Index, News, PutAway, StartThread, ThreadCommand,
+        events::{AvailableEvent, JoinedSubscription},
         file_transfer::FileBundle,
         files::{About, GetEnclosed},
         gateway_rpc,
@@ -483,5 +484,16 @@ impl AgentGateway {
                 core, thread, automation, run, report,
             )
         })
+    }
+
+    pub fn list_events(&self, thread: ThreadId) -> Result<Vec<AvailableEvent>> {
+        events::list(&self.gateway, self.device, thread)
+    }
+
+    pub async fn subscribe_to_event(
+        &self,
+        asked: worker_rpc::SubscribeToEvent,
+    ) -> Result<JoinedSubscription> {
+        events::subscribe(&self.gateway, self.device, asked).await
     }
 }

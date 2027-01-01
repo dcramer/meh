@@ -621,7 +621,17 @@ fn next(
             }),
         }
         .into(),
-        Some(WorkerRequest::EvalArtifact(_)) => return vec![],
+        Some(WorkerRequest::EvalArtifact(_)) => worker_rpc::ListEvents { thread: parent() }.into(),
+        Some(WorkerRequest::ListEvents(_)) => worker_rpc::SubscribeToEvent {
+            thread: parent(),
+            wait: meh_proto::id::WaitId::made_at(1),
+            until_ms: now_ms() + 60_000,
+            connector: "Tracker".into(),
+            event: "ticket.created".into(),
+            arguments: json!({}),
+        }
+        .into(),
+        Some(WorkerRequest::SubscribeToEvent(_)) => return vec![],
     };
     vec![one]
 }
@@ -755,6 +765,17 @@ async fn changes_no_setting_or_key(is_the_gateway: bool) {
         },
     };
     gateway.set(shop).unwrap();
+    let events = meh_testing::EventServer::start().await;
+    let tracker = Adds::Connector {
+        id: ConnectorId::made_at(3),
+        name: "Tracker".into(),
+        server: McpServer::Http {
+            url: format!("http://0.0.0.0:{}/mcp", events.port),
+            secrets: BTreeMap::new(),
+            sign_in: false,
+        },
+    };
+    gateway.set(tracker).unwrap();
     let shop = SkillOrigin::Connector(shop_id.into());
     let mut wanted = [
         (SkillOrigin::Connector(notes_id.into()), SKILL),

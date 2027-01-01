@@ -52,6 +52,7 @@ pub fn settings(view: &mut View) {
     super::views::plan_glances(view);
     permissions::follow(view);
     super::automations::follow(view);
+    super::events::follow(view);
 }
 
 pub fn who_they_were(view: &mut View) {
@@ -75,6 +76,7 @@ pub fn follow(view: &mut View) {
         agents: _,
         automations: _,
         connectors: _,
+        events: _,
         exports: _,
         extensions: _,
         github: _,
@@ -109,12 +111,14 @@ pub fn follow(view: &mut View) {
     super::views::plan_glances(view);
     permissions::follow(view);
     super::automations::follow(view);
+    super::events::follow(view);
 }
 
 pub fn sign_ins(view: &mut View) {
     sign_ins::follow(view);
     connectors::follow(view);
     skills::follow(view);
+    super::events::follow(view);
     super::views::plan_glances(view);
 }
 

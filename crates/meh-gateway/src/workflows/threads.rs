@@ -127,6 +127,7 @@ fn is_forgotten(step: &mut Step, thread: ThreadId) -> Result<BTreeSet<DeviceId>>
         }
     }
     crate::components::automations::thread_is_gone(step, thread)?;
+    crate::components::events::thread_is_gone(step, thread)?;
     Ok(artifact_devices)
 }
 

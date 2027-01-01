@@ -19,8 +19,8 @@ use super::{
         secrets::{self, Secrets},
     },
     components::{
-        agents, artifacts, automations, connectors, devices, exports, extensions, members, skills,
-        spaces, threads, usage, views,
+        agents, artifacts, automations, connectors, devices, events, exports, extensions, members,
+        skills, spaces, threads, usage, views,
     },
     shared::{
         permissions, repositories,
@@ -49,7 +49,7 @@ use std::{cell::Cell, collections::BTreeMap, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-pub const STEPS: [Step; 73] = [
+pub const STEPS: [Step; 74] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -185,6 +185,7 @@ pub const STEPS: [Step; 73] = [
     Step::Sql(permissions::TOOL_RECEIPTS),
     code!(thread_owned_artifacts::step),
     code!(device_hosted_artifacts::step),
+    Step::Sql(events::TABLES),
 ];
 
 fn name_this_install(tx: &rusqlite::Transaction) -> std::result::Result<(), migrate::Failure> {
@@ -2066,6 +2067,43 @@ mod tests {
             has_owner_device_col,
             "artifacts must have owner_device_id column"
         );
+    }
+
+    #[test]
+    fn a_gateway_from_before_events_keeps_its_threads_and_can_subscribe() {
+        const BEFORE: usize = 73;
+        let folder = meh_testing::TestDir::new();
+        let path = folder.join("gateway.db");
+        let thread = ThreadId::made_at(1);
+        let listed = Listed::new(
+            DeviceId::made_at(2),
+            meh_proto::id::ProjectId::made_at(1),
+            crate::test_harness::summary(ProfileId::made_at(1)),
+        );
+        let mut old = Connection::open(&path).unwrap();
+        migrate(&mut old, None, &STEPS[..BEFORE]).unwrap();
+        old.execute(
+            "INSERT INTO threads (id, listed) VALUES (?1, ?2)",
+            [thread.to_string(), json(&listed)],
+        )
+        .unwrap();
+        old.execute_batch(
+            "INSERT INTO services VALUES ('key', '{\"worked_ms\":5}', 'null');
+             INSERT INTO learned VALUES ('key', '{\"hello\":{}}');",
+        )
+        .unwrap();
+        drop(old);
+        for _ in 0..2 {
+            let mut store = Store::open(&path).unwrap();
+            let db = &mut store.durable;
+            let count = |table: &str| {
+                let sql = format!("SELECT COUNT(*) FROM {table}");
+                db.query_row(&sql, [], |row| row.get::<_, i64>(0)).unwrap()
+            };
+            assert_eq!(["threads", "services", "learned"].map(count), [1, 1, 1]);
+            let tx = db.transaction().unwrap();
+            assert_eq!(*events::load(&tx).unwrap().book(), events::Book::default());
+        }
     }
 
     #[test]

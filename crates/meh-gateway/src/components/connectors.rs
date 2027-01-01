@@ -40,7 +40,10 @@ pub use probe::looks_for_skills_now;
 pub use requested::{add, listed_for_agents, names_a_known_one};
 pub use requests::routes;
 pub use service_proxy::proxy_request;
-pub use serving::{ask, looks_up_a_skill, read_resource, runs_there, until_its_listed};
+pub use serving::{
+    ListedEvent, ask, called, event_account, events_in, is_signed_out, list_events_again,
+    looks_up_a_skill, poll_event, read_resource, runs_there, serves_in, until_its_listed,
+};
 pub use skills::{HasSkills, copy_of_a_skill, everyone, has_skills, secrets};
 pub use state::{cleaned, show_each};
 pub use store::{

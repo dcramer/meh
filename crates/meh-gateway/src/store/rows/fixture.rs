@@ -14,8 +14,8 @@ use meh_proto::{
     content::Block,
     extension::{self, Package},
     id::{
-        ClickId, ConnectorId, DeviceId, KeyId, MessageId, PermissionId, ProfileId, ProjectId,
-        QuestionId, SpaceId, ThreadId,
+        ClickId, ConnectorId, DeviceId, EventSubscriptionId, KeyId, MessageId, PermissionId,
+        ProfileId, ProjectId, QuestionId, SpaceId, ThreadId, WaitId,
     },
     profile::{Account, Harness},
 };
@@ -103,6 +103,7 @@ pub fn fill(path: &Path, those: &[Those]) {
         spaces(&db, its);
         artifacts(&db, its);
         automations(&db, its);
+        events(&db, its);
         seed_stored_values(&db, its);
     }
     let own = Version::own().to_string();
@@ -520,6 +521,32 @@ fn artifacts(db: &Connection, its: &Those) {
         json!({
             "artifact_id": deleted_artifact,
             "owner_device_id": its.device,
+        }),
+    );
+}
+
+fn events(db: &Connection, its: &Those) {
+    let id = EventSubscriptionId::made_at(its.number + 40);
+    let (wait, now_ms) = (WaitId::made_at(its.number + 41), now_ms());
+    add(
+        db,
+        "event_subscriptions",
+        json!({
+            "id": id,
+            "owner": its.connector,
+            "name": "ticket.created",
+            "arguments": {"project": "web"},
+            "progress": {"account": "me", "cursor": "1", "next_ms": now_ms + 60_000},
+        }),
+    );
+    let waits = json!([{"id": wait, "asked_ms": now_ms, "until_ms": now_ms + 3_600_000}]);
+    add(
+        db,
+        "event_listeners",
+        json!({
+            "subscription": id,
+            "thread": its.thread,
+            "listener": {"joined_ms": now_ms, "waits": waits},
         }),
     );
 }

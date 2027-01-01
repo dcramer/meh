@@ -125,6 +125,7 @@ ids! {
     ArtifactId,
     AutomationId,
     AutomationRunId,
+    EventSubscriptionId,
 }
 
 impl ChatId {

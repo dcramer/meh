@@ -193,6 +193,36 @@ fn a_few_run_at_once_and_a_slow_one_doesnt_hold_up_others() {
     assert_eq!(office.begins(), ["x"], "another kind has its own room");
 }
 
+#[test]
+fn polls_for_events_neither_take_nor_wait_for_the_room_others_share() {
+    let mut office = Office::new();
+    let wants = |office: &mut Office, of, which: &str| {
+        let key = JobKey::new(of, which);
+        office.work.want(
+            Job {
+                key,
+                ..job("", None)
+            },
+            counts,
+        );
+    };
+    for which in ["p1", "p2", "p3", "p4", "p5"] {
+        wants(&mut office, JobKind::EventPolls, which);
+    }
+    assert_eq!(office.begins(), ["p1", "p2", "p3", "p4"]);
+    for which in ["a", "b", "c", "d"] {
+        wants(&mut office, JobKind::Skills, which);
+        wants(&mut office, JobKind::SignIns, which);
+    }
+    assert_eq!(office.begins().len(), MOST_AT_ONCE, "polls take none of it");
+    let (by_hand, done) = (JobKey::new(JobKind::EventPolls, "p5"), "p1");
+    drop(office.work.now(&by_hand, START));
+    assert!(office.begins().is_empty(), "nobody gets a fifth");
+    let done = JobKey::new(JobKind::EventPolls, done);
+    office.work.ended(&done, End::Did(Ok(Next::Usual)), START);
+    assert_eq!(office.begins(), ["p5"], "and it waits for none of theirs");
+}
+
 #[tokio::test]
 async fn whoever_asks_by_hand_goes_first_and_waits_for_the_same_run() {
     let mut office = Office::new();

@@ -473,6 +473,8 @@ impl Rights<'_> {
             WorkerRequest::MutateArtifactState(its) => self.may_mutate_artifact_state(&its.request),
             WorkerRequest::ListArtifacts(its) => self.may_list_artifacts(&its.request).map(|_| ()),
             WorkerRequest::ManageArtifact(its) => self.may_manage_artifact(&its.request),
+            WorkerRequest::ListEvents(its) => self.may_look_beside(its.thread),
+            WorkerRequest::SubscribeToEvent(its) => self.may_look_beside(its.thread),
             WorkerRequest::ListAutomations(its) => {
                 self.may_manage_automations(its.thread, its.owner)
             }
