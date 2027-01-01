@@ -54,7 +54,7 @@ internal class SignIn(
     var added by mutableStateOf<String?>(null)
     val agents get() = gateway.state.rows("agent_choices")
     val workers get() = gateway.onlineWorkers
-    var deviceId by mutableStateOf(initialDevice ?: workers.firstOrNull()?.str("id").orEmpty())
+    var deviceId by mutableStateOf(initialDevice ?: workers.firstOrNull()?.id.orEmpty())
     val ways get() = gateway.state.optJSONObject("ways_to_pay") ?: JSONObject()
     var harness by mutableStateOf(existing?.str("harness").orEmpty())
     private var picked by mutableStateOf(existing?.str("provider")?.ifEmpty { null })
@@ -69,7 +69,7 @@ internal class SignIn(
     var reply by mutableStateOf(JSONObject())
     var busy by mutableStateOf(false)
     var trouble by mutableStateOf<String?>(null)
-    val device get() = workers.find { it.str("id") == deviceId }
+    val device get() = workers.find { it.id == deviceId }
     val agent get() = agents.find { it.str("harness") == harness }
     val agentStage get() = gateway.agentSignIn?.str("stage") ?: "starting"
     private val installing get() = "Installing ${agent?.str("name") ?: "agent"}"
@@ -77,7 +77,7 @@ internal class SignIn(
         SignInStep.Choose -> if (existing == null) "Add profile" else "Sign in to ${existing.str("name")}"
         SignInStep.Installing -> installing
         SignInStep.Checking -> "Checking sign-in"
-        SignInStep.Agent -> if (agentStage == "installing") installing else "Sign in on ${device?.str("name") ?: "device"}"
+        SignInStep.Agent -> if (agentStage == "installing") installing else "Sign in on ${device?.name ?: "device"}"
         SignInStep.ChatGpt -> "Sign in to ChatGPT"
         SignInStep.Keys -> "Add an API key"
         SignInStep.Key, SignInStep.Provider ->
@@ -169,20 +169,20 @@ internal class SignIn(
             trouble = "None of your devices are online."
             return
         }
-        if (method != "subscription" && harness !in selected.strings("agents")) {
+        if (method != "subscription" && harness !in selected.agents) {
             step = SignInStep.Installing
-            if (harness !in selected.strings("installing_agents")) {
+            if (harness !in selected.installingAgents) {
                 gateway.request(json("ask" to "install_agent", "device" to deviceId, "harness" to harness))
             }
-            var installing = harness in selected.strings("installing_agents")
+            var installing = harness in selected.installingAgents
             snapshotFlow { device }.first { current ->
-                if (current == null || harness in current.strings("agents")) return@first true
-                val running = harness in current.strings("installing_agents")
+                if (current == null || harness in current.agents) return@first true
+                val running = harness in current.installingAgents
                 check(!installing || running) { "Couldn't install ${agent?.str("name") ?: "the agent"}." }
                 installing = running
                 false
             }
-            check(device != null) { "${selected.str("name")} is offline." }
+            check(device != null) { "${selected.name} is offline." }
         }
         when (method) {
             "subscription" -> subscription()
@@ -413,7 +413,7 @@ private fun ChooseSignIn(signIn: SignIn, foundAccount: (JSONObject) -> Unit) {
         Text("None of your devices are online, so there's nowhere to sign in.", style = Type.reading, color = look.quiet)
         return
     }
-    val selected = current.str("id")
+    val selected = current.id
     var accounts by remember(selected) { mutableStateOf(emptyList<JSONObject>()) }
     LaunchedEffect(selected) {
         signIn.deviceId = selected
@@ -431,14 +431,14 @@ private fun ChooseSignIn(signIn: SignIn, foundAccount: (JSONObject) -> Unit) {
     RowGroup("Device") {
         Panel {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(current.str("icon"))
-                Text(current.str("name"), Modifier.weight(1f), style = Type.sans(Size.control, FontWeight.SemiBold), color = look.text)
+                Icon(current.icon)
+                Text(current.name, Modifier.weight(1f), style = Type.sans(Size.control, FontWeight.SemiBold), color = look.text)
                 if (workers.size > 1) {
                     MenuButton("Switch") { close ->
                         for (device in workers) {
-                            MenuChoice(device.str("name"), isOn = selected == device.str("id")) {
+                            MenuChoice(device.name, isOn = selected == device.id) {
                                 close()
-                                signIn.deviceId = device.str("id")
+                                signIn.deviceId = device.id
                             }
                         }
                     }
@@ -496,7 +496,7 @@ private fun OpenSignIn(gateway: Gateway, site: String, url: String) {
 
 @Composable
 private fun Installing(signIn: SignIn) = Waiting(
-    "Installing ${signIn.agent?.str("name")} on ${signIn.device?.str("name")}. This can take a minute."
+    "Installing ${signIn.agent?.str("name")} on ${signIn.device?.name}. This can take a minute."
 )
 
 @Composable
@@ -683,7 +683,7 @@ private fun CloudSignIn(signIn: SignIn) {
     ProfileField("Google Cloud project", "my-project", project) { project = it }
     ProfileField("Location", "global", location) { location = it }
     Text(
-        "${signIn.device?.str("name") ?: "This device"} signs in with the login gcloud keeps on it.",
+        "${signIn.device?.name ?: "This device"} signs in with the login gcloud keeps on it.",
         style = Type.note, color = LocalLook.current.quiet
     )
     SubmitButton(if (signIn.busy) "Checking it" else "Add", project.isNotBlank() && !signIn.busy) {

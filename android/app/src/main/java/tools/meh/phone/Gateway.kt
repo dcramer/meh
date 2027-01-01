@@ -40,7 +40,14 @@ internal fun JSONObject.strings(key: String): List<String> {
     return List(values.length()) { if (values.isNull(it)) "" else values.getString(it) }
 }
 
-private val phoneJson = Json { ignoreUnknownKeys = true }
+internal val phoneJson = Json { ignoreUnknownKeys = true }
+
+internal inline fun <reified T> JSONObject.typed(key: String): T = phoneJson.decodeFromString(get(key).toString())
+
+internal fun rowState(name: String): RowState? =
+    RowState.entries.getOrNull(RowState.serializer().descriptor.getElementIndex(name))
+
+private val noDevices = DeviceList(devices = emptyList(), isOld = false, says = "")
 
 data class SyncNote(val words: String, val isUpdating: Boolean)
 
@@ -102,7 +109,10 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     var liveReady by mutableStateOf(false)
     var panelReady by mutableStateOf(false)
     var usage by mutableStateOf<JSONObject?>(null)
-    var deviceLoad by mutableStateOf<JSONObject?>(null)
+    var devices by mutableStateOf(noDevices)
+        private set
+    var deviceLoad by mutableStateOf<DeviceLoad?>(null)
+        private set
     var keyPage by mutableStateOf<JSONObject?>(null)
     private var servicePage by mutableStateOf<JSONObject?>(null)
     var signIn by mutableStateOf<JSONObject?>(null)
@@ -374,17 +384,12 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
 
     fun removeDevice(device: String) = ask("remove_device", "device" to device)
 
-    fun deviceAction(action: JSONObject) {
-        val device = action.str("device")
-        when (action.str("action")) {
-            "settle" -> {
-                val question = action.str("question")
-                if (question.isNotEmpty()) ask("settle_question", "device" to device, "question" to question)
-            }
-            "suspend" -> ask("suspend_device", "device" to device)
-            "resume" -> ask("resume_device", "device" to device)
-            "remove" -> ask("remove_device", "device" to device)
-        }
+    fun deviceAction(action: DeviceAction) = when (val command = action.command) {
+        is DeviceCommand.Settle ->
+            ask("settle_question", "device" to action.device, "question" to command.question)
+        DeviceCommand.Suspend -> suspendDevice(action.device)
+        DeviceCommand.Resume -> resumeDevice(action.device)
+        DeviceCommand.Remove -> removeDevice(action.device)
     }
 
     fun openSpaceForm(promote: String? = null) {
@@ -821,6 +826,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             }
             "view" -> {
                 state = event
+                devices = event.typed("devices")
                 notifications.refresh()
             }
             "lock" -> lock.hear(event)
@@ -828,7 +834,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             "speech_model" -> speech.hearChoice(event)
             "speech" -> speech.hear(event)
             "usage" -> usage = event
-            "device_load" -> deviceLoad = event
+            "device_load" -> deviceLoad = phoneJson.decodeFromString<DeviceLoad>(json)
             "key" -> keyPage = event
             "service" -> servicePage = event
             "screens" -> screens = event
@@ -1018,6 +1024,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         speech.cancel()
         usage = null
         showsUsage = null
+        devices = noDevices
         deviceLoad = null
         keyPage = null
         servicePage = null

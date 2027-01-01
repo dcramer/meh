@@ -554,7 +554,7 @@ struct AddProfileSheet: View {
     }
 
     private var onlineWorkers: [DeviceInfo] {
-        gateway.devices.filter { $0.worker && $0.online }
+        gateway.devices.filter { $0.worker && $0.isOnline }
     }
 
     private var currentDevice: DeviceInfo? {

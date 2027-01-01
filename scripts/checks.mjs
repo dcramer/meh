@@ -50,7 +50,7 @@ const ALSO_READ_BY = [
   { files: /^web\/site\/src\/docs\/commands\.json$/, crates: ['mehd'] },
   { files: /^web\/site\/src\/docs\/tools\.json$/, crates: ['mehd'] },
   { files: /^(ios\/Meh\/|android\/app\/src\/main\/java\/tools\/meh\/phone\/)(Column|CornerRadius|Icons|Sizes|Theme)\.(swift|kt)$/, crates: ['meh-client'] },
-  { files: /^(ios\/Meh\/|android\/app\/src\/main\/java\/tools\/meh\/phone\/)PhoneApi\.(swift|kt)$|^android\/app\/src\/test\/resources\/gateway_status\.json$/, crates: ['meh-phone-api'] },
+  { files: /^(ios\/Meh\/|android\/app\/src\/main\/java\/tools\/meh\/phone\/)PhoneApi\.(swift|kt)$|^android\/app\/src\/test\/resources\/phone_api\//, crates: ['meh-phone-api'] },
   { files: /^(ios\/Meh\/Assets\.xcassets\/Icons\/|scripts\/phone-icons\.mjs$)/, crates: ['meh-phone'] },
 ];
 const DECIDES_WHAT_A_MAC_LINKS =

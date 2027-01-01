@@ -590,7 +590,14 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
     let agent_choices = profiles::agent_choices(&index.state);
     let todos = todos::view(index, own, in_browser, history, now);
     let gateway = board.link.as_ref().map(|link| link.paired().gateway);
-    let devices = crate::devices::list(index, own, gateway, &board.gateway_name(), now);
+    let devices = crate::devices::view(
+        index,
+        own,
+        gateway,
+        &board.gateway_name(),
+        as_of.clone(),
+        now,
+    );
     let conversation_view = last.conversation_view();
     let was_here = last.left().is_some() && board.knows_a_list();
     let last = was_here.then(|| {
@@ -634,8 +641,8 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
             })
         })
         .collect();
-    let [profiles, todos, devices] = [json!(profiles), todos, json!(devices)]
-        .map(|all| if manages { all } else { only_to_read(all) });
+    let [profiles, todos] =
+        [json!(profiles), todos].map(|all| if manages { all } else { only_to_read(all) });
     let stale = as_of.is_some() || !board.is_up_to_date();
     let doing = |owner| Doing::of(board, owner);
     let services = Services {
@@ -648,7 +655,7 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
     let skill_sources = settings::skill_sources(index, manages, stale, now);
     let extensions = settings::extensions(index, &services);
     let settings_summary = settings::summary(settings::SummaryInputs {
-        devices: devices.as_array().map_or(&[], Vec::as_slice),
+        devices: &devices.devices,
         profiles: profiles.as_array().map_or(&[], Vec::as_slice),
         connectors: &connectors,
         skill_sources: &skill_sources,
@@ -726,8 +733,6 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
         "threads": threads,
         "projects": projects,
         "devices": devices,
-        "devices_say": as_of.clone().unwrap_or_else(|| crate::devices::online(index)),
-        "devices_are_old": as_of.is_some(),
         "manages": manages,
         "can_operate": can_operate,
         "can_admin": own_may(Scope::Admin),

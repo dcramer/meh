@@ -7,7 +7,7 @@ use meh_client::{
 };
 use meh_link::{
     api::{
-        Index, WorkerInfo,
+        Index, Scope, WorkerInfo,
         agents::Presence,
         devices::{DeviceIs, DeviceState},
         sign_ins::SignInTo,
@@ -18,40 +18,18 @@ use meh_link::{
     system_load::ResourcePressure,
     trust_alert::TrustAlert,
 };
+use meh_phone_api::{
+    ClientSwitch, DeviceAction, DeviceCommand, DeviceInfo, DeviceList, DeviceNeed, DeviceRemoval,
+    SignInButton,
+};
 use meh_proto::{id::DeviceId, profile::Harness, thread::State};
-use serde::Serialize;
-use serde_json::{Value, json};
 
-#[derive(Clone, Serialize)]
-pub(crate) struct DeviceAction {
-    pub label: &'static str,
-    pub action: &'static str,
-    pub device: DeviceId,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub question: Option<&'static str>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub danger: bool,
-}
-
-#[derive(Clone, Serialize)]
-struct Need {
-    words: String,
-    state: State,
-    sign_in: Option<String>,
-    button: Option<&'static str>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    actions: Vec<DeviceAction>,
-}
-
-impl Need {
-    fn of(state: State, words: String) -> Self {
-        Self {
-            words,
-            state,
-            sign_in: None,
-            button: None,
-            actions: vec![],
-        }
+fn need(state: State, words: String) -> DeviceNeed {
+    DeviceNeed {
+        words,
+        state,
+        sign_in: None,
+        actions: vec![],
     }
 }
 
@@ -85,24 +63,24 @@ pub(crate) fn question_actions(
                 return None;
             }
             let label = device_alerts::label(answer, ask.about).trim_end_matches('…');
-            let (action, question, danger) = match answer {
-                device_alerts::Answer::Settle(concern) => ("settle", Some(concern.name()), false),
-                device_alerts::Answer::Suspend => ("suspend", None, false),
-                device_alerts::Answer::Remove => ("remove", None, true),
+            let command = match answer {
+                device_alerts::Answer::Settle(concern) => DeviceCommand::Settle {
+                    question: concern.name().to_owned(),
+                },
+                device_alerts::Answer::Suspend => DeviceCommand::Suspend,
+                device_alerts::Answer::Remove => DeviceCommand::Remove,
                 _ => return None,
             };
             Some(DeviceAction {
-                label,
-                action,
+                label: label.to_owned(),
                 device,
-                question,
-                danger,
+                command,
             })
         })
         .collect()
 }
 
-fn sign_ins_on(index: &Index, id: DeviceId, its: &DeviceState) -> Vec<Need> {
+fn sign_ins_on(index: &Index, id: DeviceId, its: &DeviceState) -> Vec<DeviceNeed> {
     let open = index.todos.iter();
     let open = open.filter(|todo| !todo.is_put_off || todo.runs_nothing);
     let needs = open.filter_map(|todo| {
@@ -116,21 +94,23 @@ fn sign_ins_on(index: &Index, id: DeviceId, its: &DeviceState) -> Vec<Need> {
         };
         let account = &index.state.profiles.get(&profile)?.account;
         let words = todos::signed_out(index, profile, &[id]).filter(|_| is_here)?;
-        Some(Need {
-            sign_in: Some(sign_ins::id(to)),
-            button: Some(meh_client::sign_ins::button(account)),
-            ..Need::of(State::NeedsYou, words)
+        Some(DeviceNeed {
+            sign_in: Some(SignInButton {
+                to: sign_ins::id(to),
+                label: meh_client::sign_ins::button(account).to_owned(),
+            }),
+            ..need(State::NeedsYou, words)
         })
     });
     needs.collect()
 }
 
-fn questions_about(index: &Index, id: DeviceId, own: DeviceId) -> Vec<Need> {
+fn questions_about(index: &Index, id: DeviceId, own: DeviceId) -> Vec<DeviceNeed> {
     let its = index.questions.iter().filter(|it| it.device == id);
     let its = its.filter(|it| id != own || it.about != TrustAlert::Joined);
-    its.map(|it| Need {
+    its.map(|it| DeviceNeed {
         actions: question_actions(index, own, id, it.about),
-        ..Need::of(
+        ..need(
             State::NeedsYou,
             device_alerts::under_its_name(About::Concern(it.about)).to_owned(),
         )
@@ -138,17 +118,17 @@ fn questions_about(index: &Index, id: DeviceId, own: DeviceId) -> Vec<Need> {
     .collect()
 }
 
-fn failures(index: &Index, id: DeviceId, its: &DeviceState, now: u64) -> Vec<Need> {
+fn failures(index: &Index, id: DeviceId, its: &DeviceState, now: u64) -> Vec<DeviceNeed> {
     let problems = its.problems.iter().map(|problem| capital(problem));
     let update = index.update_of(id).filter(|update| update.has_failed());
     let update = update.map(|update| devices::what_it_waits_for(index, &update, now));
     let all = problems.chain(update);
-    all.map(|words| Need::of(State::Failed, words)).collect()
+    all.map(|words| need(State::Failed, words)).collect()
 }
 
 struct Needs {
-    first: Option<Need>,
-    all: Vec<Need>,
+    first: Option<DeviceNeed>,
+    all: Vec<DeviceNeed>,
 }
 
 fn needs(index: &Index, id: DeviceId, own: DeviceId, gateway: Option<DeviceId>, now: u64) -> Needs {
@@ -156,16 +136,14 @@ fn needs(index: &Index, id: DeviceId, own: DeviceId, gateway: Option<DeviceId>, 
     if its.is == DeviceIs::Suspended {
         let can_manage = devices::can_manage_device(index, own, gateway, id);
         let unblock = can_manage.then_some(DeviceAction {
-            label: "Unblock",
-            action: "resume",
+            label: "Unblock".to_owned(),
             device: id,
-            question: None,
-            danger: false,
+            command: DeviceCommand::Resume,
         });
         let suspended = index.state.devices.get(&id).and_then(|it| it.suspended);
-        let all = suspended.map(|suspended| Need {
+        let all = suspended.map(|suspended| DeviceNeed {
             actions: unblock.into_iter().collect(),
-            ..Need::of(State::NeedsYou, why_suspended(&suspended).to_owned())
+            ..need(State::NeedsYou, why_suspended(&suspended).to_owned())
         });
         let all = all.into_iter().collect();
         return Needs { first: None, all };
@@ -173,7 +151,7 @@ fn needs(index: &Index, id: DeviceId, own: DeviceId, gateway: Option<DeviceId>, 
     let mut all = sign_ins_on(index, id, &its);
     all.extend(questions_about(index, id, own));
     let disk = its.is_short_of(ResourcePressure::Disk);
-    let disk = disk.then(|| Need::of(State::NeedsYou, ResourcePressure::Disk.words().to_owned()));
+    let disk = disk.then(|| need(State::NeedsYou, ResourcePressure::Disk.words().to_owned()));
     let failures = failures(index, id, &its, now);
     let first = all.first().cloned().or(disk);
     let first = first.or_else(|| failures.first().cloned());
@@ -227,34 +205,43 @@ fn activity(index: &Index, id: DeviceId, device: &Device) -> String {
     }
 }
 
-pub fn list(
+pub fn view(
+    index: &Index,
+    own: DeviceId,
+    gateway: Option<DeviceId>,
+    gateway_name: &str,
+    as_of: Option<String>,
+    now: u64,
+) -> DeviceList {
+    let mut devices = list(index, own, gateway, gateway_name, now);
+    if !devices::may(index, own, DeviceKind::Phone, Scope::Manage) {
+        for need in devices.iter_mut().flat_map(|its| &mut its.needs) {
+            need.sign_in = None;
+        }
+    }
+    DeviceList {
+        devices,
+        is_old: as_of.is_some(),
+        says: as_of.unwrap_or_else(|| online(index)),
+    }
+}
+
+fn list(
     index: &Index,
     own: DeviceId,
     gateway: Option<DeviceId>,
     gateway_name: &str,
     now: u64,
-) -> Vec<Value> {
-    let mut all: Vec<_> = index
-        .state
-        .devices
-        .iter()
-        .map(|(id, device)| {
-            let mut value = one(index, *id, device, own, gateway, now);
-            let removal = devices::Removal::of(index, own, *id, false, gateway_name);
-            let commands = removal.commands.into_iter().map(|(_, command)| command);
-            value["removal"] =
-                json!({"says": removal.says, "commands": commands.collect::<Vec<_>>()});
-            let needs_you = value["mark"] == "needs_you";
-            (
-                !needs_you,
-                device.gateway.is_none(),
-                device.name.to_lowercase(),
-                value,
-            )
-        })
+) -> Vec<DeviceInfo> {
+    let all = index.state.devices.iter();
+    let mut all: Vec<_> = all
+        .map(|(id, device)| one(index, *id, device, own, gateway, gateway_name, now))
         .collect();
-    all.sort_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
-    all.into_iter().map(|(.., value)| value).collect()
+    all.sort_by_cached_key(|it| {
+        let needs_you = it.mark == Some(State::NeedsYou);
+        (!needs_you, !it.gateway, it.name.to_lowercase())
+    });
+    all
 }
 
 fn one(
@@ -263,8 +250,9 @@ fn one(
     device: &Device,
     own: DeviceId,
     gateway: Option<DeviceId>,
+    gateway_name: &str,
     now: u64,
-) -> Value {
+) -> DeviceInfo {
     let (worker, app) = (index.workers.get(&id), index.apps.get(&id));
     let is_worker = devices::is_worker(index, id);
     let its = index.device(id);
@@ -285,7 +273,7 @@ fn one(
         None if is_worker && its.is_online() => activity(index, id, device),
         None => state.clone(),
     };
-    let slugs = |of: &[Harness]| of.iter().map(|it| it.slug()).collect::<Vec<_>>();
+    let slugs = |of: &[Harness]| of.iter().map(|it| it.slug().to_owned()).collect();
     let coming_names = coming
         .iter()
         .map(|of| format!("{} (installing)", of.name()));
@@ -299,48 +287,49 @@ fn one(
     let nothing_said = WorkerInfo::default();
     let graphics = || hardware::graphics(worker.unwrap_or(&nothing_said));
     let graphics = is_worker.then(graphics);
-    let switches: Vec<Value> = devices::client_switches(index, id)
-        .into_iter()
-        .map(|item| {
-            json!({
-                "scope": item.scope.name(),
-                "title": item.title,
-                "detail": item.detail,
-                "on": item.on,
-            })
-        })
-        .collect();
-    let can_change_scopes = devices::can_change_scopes(index, own, id);
-    let can_rename = devices::may(index, own, DeviceKind::Phone, meh_link::api::Scope::Admin);
-    let can_manage = devices::can_manage_device(index, own, gateway, id);
+    let switches = devices::client_switches(index, id).into_iter();
+    let switches = switches.map(|item| ClientSwitch {
+        scope: item.scope.name().to_owned(),
+        title: item.title.to_owned(),
+        detail: item.detail.to_owned(),
+        on: item.on,
+    });
+    let removal = devices::Removal::of(index, own, id, false, gateway_name);
+    let commands = removal.commands.into_iter().map(|(_, command)| command);
     let kind = (!is_worker).then(|| devices::client_kind_label(device.kind));
-    json!({
-        "id": id,
-        "name": device.name,
-        "icon": icon(index, id),
-        "kind": kind,
-        "gateway": device.gateway.is_some(),
-        "you": id == own,
-        "online": its.is_online() || id == own,
-        "suspended": its.is == DeviceIs::Suspended,
-        "worker": is_worker,
-        "state": state,
-        "says": says,
-        "is_short": its.is_online() && !its.short_of.is_empty(),
-        "mark": needs.first.as_ref().map(|first| first.state).or(needs_you),
-        "needs": needs.all,
-        "switches": switches,
-        "can_change_scopes": can_change_scopes,
-        "can_rename": can_rename,
-        "can_manage": can_manage,
-        "tags": index.tags_of(id),
-        "agents": slugs(&here),
-        "installing_agents": slugs(&coming),
-        "agent_names": agent_names.join(", "),
-        "system": system.unwrap_or_default(),
-        "graphics": graphics,
-        "release": release.map(|release| capital(&version_name(release))).unwrap_or_default(),
-    })
+    DeviceInfo {
+        id,
+        name: device.name.clone(),
+        icon: icon(index, id).to_owned(),
+        kind: kind.map(str::to_owned),
+        gateway: device.gateway.is_some(),
+        you: id == own,
+        is_online: its.is_online() || id == own,
+        suspended: its.is == DeviceIs::Suspended,
+        worker: is_worker,
+        state,
+        says,
+        is_short: its.is_online() && !its.short_of.is_empty(),
+        mark: needs.first.as_ref().map(|first| first.state).or(needs_you),
+        needs: needs.all,
+        switches: switches.collect(),
+        can_change_scopes: devices::can_change_scopes(index, own, id),
+        can_rename: devices::may(index, own, DeviceKind::Phone, Scope::Admin),
+        can_manage: devices::can_manage_device(index, own, gateway, id),
+        removal: DeviceRemoval {
+            says: removal.says,
+            commands: commands.collect(),
+        },
+        tags: index.tags_of(id).into_iter().collect(),
+        agents: slugs(&here),
+        installing_agents: slugs(&coming),
+        agent_names: agent_names.join(", "),
+        system: system.unwrap_or_default().to_owned(),
+        graphics,
+        release: release
+            .map(|release| capital(&version_name(release)))
+            .unwrap_or_default(),
+    }
 }
 
 #[cfg(test)]
@@ -405,61 +394,46 @@ mod tests {
         }
     }
 
-    fn its(bench: &Bench, id: DeviceId) -> Value {
+    fn its(bench: &Bench, id: DeviceId) -> DeviceInfo {
         let all = list(&bench.index, bench.phone, None, "MacBook", NOW);
-        let its = all.into_iter().find(|it| it["id"] == json!(id));
+        let its = all.into_iter().find(|it| it.id == id);
         its.expect("it's listed")
     }
 
     #[test]
     fn a_device_says_what_removing_it_does() {
         let bench = bench();
-        let removal = |id| its(&bench, id)["removal"].clone();
+        let removal = |id| its(&bench, id).removal.clone();
         let worker = removal(bench.laptop);
-        assert!(
-            worker["says"]
-                .as_str()
-                .unwrap()
-                .contains("forgets the keys")
-        );
-        assert_eq!(worker["commands"], json!(["meh setup uninstall"]));
+        assert!(worker.says.contains("forgets the keys"));
+        assert_eq!(worker.commands, ["meh setup uninstall"]);
         let app = removal(bench.app);
-        assert!(
-            app["says"]
-                .as_str()
-                .unwrap()
-                .starts_with("It will disconnect")
-        );
-        assert_eq!(app["commands"], json!([]));
+        assert!(app.says.starts_with("It will disconnect"));
+        assert_eq!(app.commands, [""; 0]);
         let own = removal(bench.phone);
-        assert!(
-            own["says"]
-                .as_str()
-                .unwrap()
-                .contains("a link from MacBook")
-        );
-        assert_eq!(own["commands"], json!(["meh setup code"]));
+        assert!(own.says.contains("a link from MacBook"));
+        assert_eq!(own.commands, ["meh setup code"]);
     }
 
     #[test]
     fn a_closed_app_was_seen_and_only_a_computer_is_offline() {
         let mut bench = bench();
-        assert_eq!(its(&bench, bench.laptop)["state"], "Online");
-        assert_eq!(its(&bench, bench.app)["state"], "Seen 5 hours ago");
-        assert_eq!(its(&bench, bench.phone)["state"], "Connected");
-        assert_eq!(its(&bench, bench.script)["state"], "Script");
+        assert_eq!(its(&bench, bench.laptop).state, "Online");
+        assert_eq!(its(&bench, bench.app).state, "Seen 5 hours ago");
+        assert_eq!(its(&bench, bench.phone).state, "Connected");
+        assert_eq!(its(&bench, bench.script).state, "Script");
         assert_eq!(online(&bench.index), "1 online");
 
         let worker = bench.index.workers.get_mut(&bench.laptop).unwrap();
         (worker.online, worker.gone_ms) = (false, Some(NOW - HOUR));
-        let state = its(&bench, bench.laptop)["state"].clone();
-        assert!(state.as_str().unwrap().starts_with("Offline since "));
+        let state = its(&bench, bench.laptop).state.clone();
+        assert!(state.starts_with("Offline since "));
         assert_eq!(online(&bench.index), "0 of 1 online");
 
         let script = bench.index.state.devices.get_mut(&bench.script).unwrap();
         let (since_ms, why) = (1, None);
         script.suspended = Some(Suspended { since_ms, why });
-        assert_eq!(its(&bench, bench.script)["state"], "Blocked");
+        assert_eq!(its(&bench, bench.script).state, "Blocked");
         assert_eq!(online(&Index::default()), "");
     }
 
@@ -472,10 +446,11 @@ mod tests {
             phone.turn(Scope::Admin, is_admin);
             let suspended = Suspended { since_ms: 1, why };
             devices.get_mut(&bench.laptop).unwrap().suspended = Some(suspended);
-            let needs = its(&bench, bench.laptop)["needs"].clone();
-            assert_eq!(needs.as_array().unwrap().len(), 1);
-            let can_unblock = needs[0]["actions"][0]["action"] == "resume";
-            (needs[0]["words"].as_str().unwrap().to_owned(), can_unblock)
+            let needs = its(&bench, bench.laptop).needs.clone();
+            assert_eq!(needs.len(), 1);
+            let commands = needs[0].actions.iter().map(|it| &it.command);
+            let can_unblock = commands.eq([&DeviceCommand::Resume]);
+            (needs[0].words.clone(), can_unblock)
         };
         let cut_off = "It's cut off until you unblock it.".to_owned();
         assert_eq!(blocked(None, true), (cut_off.clone(), true));
@@ -490,24 +465,22 @@ mod tests {
         let link = mock.link(tokio::runtime::Handle::current());
         let index = link.index().await.unwrap();
         let all = list(&index, DeviceId::made_at(9), None, "MacBook", NOW);
-        let studio = all.iter().find(|its| its["name"] == "studio").unwrap();
-        assert_eq!(studio["mark"], "needs_you");
-        assert_eq!(studio["says"], "Work Claude is signed out");
-        let needs = studio["needs"].as_array().unwrap();
+        let studio = all.iter().find(|its| its.name == "studio").unwrap();
+        assert_eq!(studio.mark, Some(State::NeedsYou));
+        assert_eq!(studio.says, "Work Claude is signed out");
+        let needs = &studio.needs;
         assert_eq!(needs.len(), 2);
-        assert_eq!(needs[0]["button"], "Sign in");
-        let to = sign_ins::named(needs[0]["sign_in"].as_str().unwrap()).unwrap();
+        let sign_in = needs[0].sign_in.as_ref().unwrap();
+        assert_eq!(sign_in.label, "Sign in");
+        let to = sign_ins::named(&sign_in.to).unwrap();
         assert!(meh_client::sign_ins::wanted(&index).any(|its| its == to));
         let failed = "Codex isn't installed yet: the download failed. It keeps trying";
-        assert_eq!(
-            (&needs[1]["words"], &needs[1]["state"]),
-            (&json!(failed), &json!("failed"))
-        );
-        assert_eq!(needs[1]["button"], Value::Null);
-        let rest = all.iter().filter(|its| its["name"] != "studio");
+        assert_eq!((&*needs[1].words, needs[1].state), (failed, State::Failed));
+        assert_eq!(needs[1].sign_in, None);
+        let rest = all.iter().filter(|its| its.name != "studio");
         assert!(rest.clone().count() > 0);
         for its in rest {
-            assert_eq!(its["mark"], Value::Null);
+            assert_eq!(its.mark, None);
         }
     }
 
@@ -516,9 +489,9 @@ mod tests {
         let mut bench = bench();
         let says = |bench: &Bench| {
             let laptop = its(bench, bench.laptop);
-            (laptop["says"].clone(), laptop["is_short"].clone())
+            (laptop.says, laptop.is_short)
         };
-        assert_eq!(says(&bench), (json!("Nothing running"), json!(false)));
+        assert_eq!(says(&bench), ("Nothing running".to_owned(), false));
         let gigabytes = |left: u64| Capacity {
             left_bytes: left * 1_000_000_000,
             all_bytes: 1_000_000_000_000,
@@ -532,8 +505,8 @@ mod tests {
             most_turns: 4,
         };
         bench.index.loads.insert(bench.laptop, load);
-        let low = json!("Low memory, nothing running");
-        assert_eq!(says(&bench), (low, json!(true)));
+        let low = "Low memory, nothing running".to_owned();
+        assert_eq!(says(&bench), (low, true));
         bench.index.loads.clear();
         let laptop = bench.index.state.devices.get_mut(&bench.laptop).unwrap();
         laptop.no_threads = true;
@@ -558,10 +531,10 @@ mod tests {
         bench.index.loads.insert(bench.laptop, load);
         let laptop = its(&bench, bench.laptop);
         assert_eq!(
-            (&laptop["mark"], &laptop["says"]),
-            (&json!("needs_you"), &json!("Low disk"))
+            (laptop.mark, &*laptop.says),
+            (Some(State::NeedsYou), "Low disk")
         );
-        assert_eq!(laptop["needs"], json!([]));
+        assert_eq!(laptop.needs, []);
     }
 
     #[test]
@@ -578,15 +551,9 @@ mod tests {
                 answers: vec![],
             });
         }
-        assert_eq!(
-            its(&bench, bench.script)["says"],
-            "Its key is in two places"
-        );
+        assert_eq!(its(&bench, bench.script).says, "Its key is in two places");
         let phone = its(&bench, bench.phone);
-        assert_eq!(
-            (&phone["mark"], &phone["says"]),
-            (&Value::Null, &json!("Connected"))
-        );
+        assert_eq!((phone.mark, &*phone.says), (None, "Connected"));
     }
 
     #[test]
@@ -601,24 +568,24 @@ mod tests {
             answers: vec![],
         });
         let laptop = its(&bench, bench.laptop);
-        assert_eq!(laptop["mark"], "needs_you");
-        assert_eq!(laptop["says"], laptop["state"]);
-        assert!(laptop["says"].as_str().unwrap().starts_with("Offline"));
-        assert_eq!(laptop["needs"][0]["words"], "Needs an update");
+        assert_eq!(laptop.mark, Some(State::NeedsYou));
+        assert_eq!(laptop.says, laptop.state);
+        assert!(laptop.says.starts_with("Offline"));
+        assert_eq!(laptop.needs[0].words, "Needs an update");
     }
 
     #[test]
     fn a_devices_facts_are_names_and_not_what_programs_call_them() {
         let bench = bench();
         let laptop = its(&bench, bench.laptop);
-        assert_eq!(laptop["system"], "macOS");
-        assert_eq!(laptop["release"], "Build 1538");
-        assert_eq!(laptop["agents"], json!(["claude"]));
-        assert_eq!(laptop["agent_names"], "Claude Code");
-        assert_eq!(laptop["graphics"], "Not known");
-        assert_eq!(its(&bench, bench.phone)["system"], "iOS");
-        assert_eq!(its(&bench, bench.phone)["graphics"], Value::Null);
-        assert_eq!(its(&bench, bench.app)["release"], "0.1.1");
+        assert_eq!(laptop.system, "macOS");
+        assert_eq!(laptop.release, "Build 1538");
+        assert_eq!(laptop.agents, ["claude"]);
+        assert_eq!(laptop.agent_names, "Claude Code");
+        assert_eq!(laptop.graphics.as_deref(), Some("Not known"));
+        assert_eq!(its(&bench, bench.phone).system, "iOS");
+        assert_eq!(its(&bench, bench.phone).graphics, None);
+        assert_eq!(its(&bench, bench.app).release, "0.1.1");
     }
 
     #[test]
@@ -631,10 +598,11 @@ mod tests {
             ..Hardware::default()
         });
         let laptop = its(&bench, bench.laptop);
-        assert_eq!(laptop["system"], "macOS 26.1");
-        assert_eq!(laptop["graphics"], "None");
+        assert_eq!(laptop.system, "macOS 26.1");
+        assert_eq!(laptop.graphics.as_deref(), Some("None"));
         bench.index.workers.clear();
-        assert_eq!(its(&bench, bench.laptop)["graphics"], "Not known");
+        let laptop = its(&bench, bench.laptop);
+        assert_eq!(laptop.graphics.as_deref(), Some("Not known"));
     }
 
     #[test]
@@ -649,7 +617,7 @@ mod tests {
             certificate: meh_link::pairing::Bytes(vec![0; 32]),
         });
         let all = list(&bench.index, bench.phone, None, "MacBook", NOW);
-        let names: Vec<_> = all.iter().map(|its| its["name"].clone()).collect();
+        let names: Vec<_> = all.iter().map(|its| its.name.clone()).collect();
         assert_eq!(names, ["zeus", "ci", "iPhone", "MacBook"]);
     }
 
@@ -666,11 +634,11 @@ mod tests {
             ],
         });
         let app = its(&bench, bench.app);
-        assert_eq!(app["can_change_scopes"], false);
-        assert_eq!(app["can_rename"], false);
-        assert_eq!(app["can_manage"], false);
-        assert_eq!(app["switches"].as_array().unwrap().len(), 3);
-        assert!(app["needs"][0].get("actions").is_none());
+        assert!(!app.can_change_scopes);
+        assert!(!app.can_rename);
+        assert!(!app.can_manage);
+        assert_eq!(app.switches.len(), 3);
+        assert_eq!(app.needs[0].actions, []);
 
         bench
             .index
@@ -681,13 +649,13 @@ mod tests {
             .turn(meh_link::api::Scope::Admin, true);
         bench.index.may_answer = bench.index.state.may_answer();
         let app = its(&bench, bench.app);
-        assert_eq!(app["can_change_scopes"], true);
-        assert_eq!(app["can_rename"], true);
-        assert_eq!(app["can_manage"], true);
-        assert_eq!(app["needs"][0]["actions"].as_array().unwrap().len(), 2);
+        assert!(app.can_change_scopes);
+        assert!(app.can_rename);
+        assert!(app.can_manage);
+        assert_eq!(app.needs[0].actions.len(), 2);
         let own = its(&bench, bench.phone);
-        assert_eq!(own["can_change_scopes"], false);
-        assert_eq!(own["can_rename"], true);
-        assert_eq!(own["can_manage"], false);
+        assert!(!own.can_change_scopes);
+        assert!(own.can_rename);
+        assert!(!own.can_manage);
     }
 }

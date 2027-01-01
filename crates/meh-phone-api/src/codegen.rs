@@ -1,11 +1,12 @@
-use crate::{AccessRevoked, GatewayStatus, Standing};
+mod samples;
+
+use crate::{DeviceList, DeviceLoad, GatewayStatus};
 use meh_testing::generated_file_is_current;
-use schemars::{JsonSchema, generate::SchemaSettings};
-use serde_json::{Map, Value, json};
+use schemars::{SchemaGenerator, generate::SchemaSettings};
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 const SWIFT: &str = "../../ios/Meh/PhoneApi.swift";
-const SAMPLES: &str = "../../android/app/src/test/resources/gateway_status.json";
 const KOTLIN: &str = "../../android/app/src/main/java/tools/meh/phone/PhoneApi.kt";
 
 enum Type {
@@ -21,15 +22,21 @@ struct Variant {
 
 struct Field {
     name: String,
-    kind: Kind,
-    is_optional: bool,
+    its: Item,
 }
 
 enum Kind {
     Text,
     Flag,
     Integer,
+    Number,
     Named(String),
+    List(Box<Item>),
+}
+
+struct Item {
+    kind: Kind,
+    is_optional: bool,
 }
 
 fn camel_case(name: &str) -> String {
@@ -43,15 +50,20 @@ fn capitalized(word: &str) -> String {
     first.to_uppercase() + rest
 }
 
-fn types_of<T: JsonSchema>() -> BTreeMap<String, Type> {
+fn types_of(adds: impl FnOnce(&mut SchemaGenerator)) -> BTreeMap<String, Type> {
     let settings = SchemaSettings::draft2020_12().for_serialize();
-    let mut root = Value::from(settings.into_generator().into_root_schema_for::<T>());
-    let types = match root["$defs"].take() {
-        Value::Object(types) => types,
-        _ => Map::new(),
-    };
-    let types = types.into_iter().chain([(T::schema_name().into(), root)]);
+    let mut generator = settings.into_generator();
+    adds(&mut generator);
+    let types = generator.take_definitions(true).into_iter();
     types.map(|(name, its)| (name, type_of(&its))).collect()
+}
+
+fn phone_types() -> BTreeMap<String, Type> {
+    types_of(|all| {
+        all.subschema_for::<GatewayStatus>();
+        all.subschema_for::<DeviceList>();
+        all.subschema_for::<DeviceLoad>();
+    })
 }
 
 fn type_of(schema: &Value) -> Type {
@@ -90,14 +102,17 @@ fn fields_of(schema: &Value) -> Vec<Field> {
                 is_always_sent(name),
                 "send null instead of leaving out {name}"
             );
-            field_of(name, its)
+            Field {
+                name: name.to_owned(),
+                its: item_of(its),
+            }
         })
         .collect();
     fields.sort_by(|a, b| a.name.cmp(&b.name));
     fields
 }
 
-fn field_of(name: &str, schema: &Value) -> Field {
+fn item_of(schema: &Value) -> Item {
     let choices = match (schema["anyOf"].as_array(), schema["type"].as_array()) {
         (Some(all), _) => all.clone(),
         (None, Some(all)) => {
@@ -114,8 +129,7 @@ fn field_of(name: &str, schema: &Value) -> Field {
     let [kind] = kinds[..] else {
         unsupported(schema)
     };
-    Field {
-        name: name.to_owned(),
+    Item {
         kind: kind_of(kind),
         is_optional: !nulls.is_empty(),
     }
@@ -128,7 +142,11 @@ fn kind_of(schema: &Value) -> Kind {
     match (schema["type"].as_str(), schema["format"].as_str()) {
         (Some("string"), None) => Kind::Text,
         (Some("boolean"), _) => Kind::Flag,
-        (Some("integer"), Some("uint32" | "uint64")) => Kind::Integer,
+        (Some("integer"), Some("uint8" | "uint32" | "uint64")) => Kind::Integer,
+        (Some("number"), Some("float" | "double")) => Kind::Number,
+        (Some("array"), _) if schema["items"].is_object() => {
+            Kind::List(Box::new(item_of(&schema["items"])))
+        }
         _ => unsupported(schema),
     }
 }
@@ -139,14 +157,12 @@ fn unsupported(schema: &Value) -> ! {
 
 impl Field {
     fn in_swift(&self) -> String {
-        let kind = self.kind.in_swift();
-        let optional = if self.is_optional { "?" } else { "" };
-        format!("{}: {kind}{optional}", camel_case(&self.name))
+        format!("{}: {}", camel_case(&self.name), self.its.in_swift())
     }
 
     fn read_in_swift(&self) -> String {
-        let (name, kind) = (camel_case(&self.name), self.kind.in_swift());
-        let read = if self.is_optional {
+        let (name, kind) = (camel_case(&self.name), self.its.kind.in_swift());
+        let read = if self.its.is_optional {
             "decodeIfPresent"
         } else {
             "decode"
@@ -155,32 +171,49 @@ impl Field {
     }
 
     fn in_kotlin(&self) -> String {
-        let (name, kind) = (camel_case(&self.name), self.kind.in_kotlin());
+        let (name, its) = (camel_case(&self.name), self.its.in_kotlin());
         let sent_as = match name == self.name {
             true => String::new(),
             false => format!("@SerialName(\"{}\") ", self.name),
         };
-        let optional = if self.is_optional { "?" } else { "" };
-        format!("{sent_as}val {name}: {kind}{optional}")
+        format!("{sent_as}val {name}: {its}")
+    }
+}
+
+impl Item {
+    fn in_swift(&self) -> String {
+        self.kind.in_swift() + self.or_null()
+    }
+
+    fn in_kotlin(&self) -> String {
+        self.kind.in_kotlin() + self.or_null()
+    }
+
+    fn or_null(&self) -> &'static str {
+        if self.is_optional { "?" } else { "" }
     }
 }
 
 impl Kind {
-    fn in_swift(&self) -> &str {
+    fn in_swift(&self) -> String {
         match self {
-            Self::Text => "String",
-            Self::Flag => "Bool",
-            Self::Integer => "Int",
-            Self::Named(name) => name,
+            Self::Text => "String".to_owned(),
+            Self::Flag => "Bool".to_owned(),
+            Self::Integer => "Int".to_owned(),
+            Self::Number => "Double".to_owned(),
+            Self::Named(name) => name.clone(),
+            Self::List(item) => format!("[{}]", item.in_swift()),
         }
     }
 
-    fn in_kotlin(&self) -> &str {
+    fn in_kotlin(&self) -> String {
         match self {
-            Self::Text => "String",
-            Self::Flag => "Boolean",
-            Self::Integer => "Long",
-            Self::Named(name) => name,
+            Self::Text => "String".to_owned(),
+            Self::Flag => "Boolean".to_owned(),
+            Self::Integer => "Long".to_owned(),
+            Self::Number => "Double".to_owned(),
+            Self::Named(name) => name.clone(),
+            Self::List(item) => format!("List<{}>", item.in_kotlin()),
         }
     }
 }
@@ -193,14 +226,14 @@ fn swift(name: &str, its: &Type) -> String {
     match its {
         Type::Struct(fields) => {
             let fields = lines(fields.iter().map(|it| format!("    let {}", it.in_swift())));
-            format!("struct {name}: Decodable, Equatable, Sendable {{\n{fields}}}\n")
+            format!("struct {name}: Decodable, Hashable, Sendable {{\n{fields}}}\n")
         }
         Type::Choice(choices) => {
             let choices = lines(choices.iter().map(|sent_as| match camel_case(sent_as) {
                 name if name == *sent_as => format!("    case {name}"),
                 name => format!("    case {name} = \"{sent_as}\""),
             }));
-            format!("enum {name}: String, Decodable, Sendable {{\n{choices}}}\n")
+            format!("enum {name}: String, Codable, Sendable {{\n{choices}}}\n")
         }
         Type::Union(variants) => swift_union(name, variants),
     }
@@ -235,7 +268,7 @@ fn swift_union(name: &str, variants: &[Variant]) -> String {
         }
     }));
     format!(
-        "enum {name}: Decodable, Equatable, Sendable {{
+        "enum {name}: Decodable, Hashable, Sendable {{
 {cases}
     private enum Key: CodingKey {{
         case {keys}
@@ -294,7 +327,7 @@ fn kotlin_fields(fields: &[Field], indent: &str) -> String {
 }
 
 fn written(write: fn(&str, &Type) -> String) -> String {
-    let types = types_of::<GatewayStatus>();
+    let types = phone_types();
     let types: Vec<_> = types.iter().map(|(name, its)| write(name, its)).collect();
     types.join("\n")
 }
@@ -312,73 +345,18 @@ fn the_mobile_apps_have_these_types() {
 }
 
 #[test]
-fn kotlin_reads_what_rust_sends() {
-    let (trouble, why) = (
-        || "Can't reach atlas".to_owned(),
-        || "Nothing answered.".to_owned(),
-    );
-    let least = |standing| GatewayStatus {
-        standing,
-        access_revoked: None,
-        gateway: None,
-        gateway_key: None,
-        address: None,
-        last_heard_ms: None,
-        outbox_waiting: 0,
-        you: None,
-    };
-    let offline = |why, is_updating| Standing::Offline {
-        trouble: trouble(),
-        why,
-        is_updating,
-    };
-    let all = [
-        least(Standing::Unpaired),
-        least(Standing::Connecting),
-        GatewayStatus {
-            standing: Standing::Online,
-            access_revoked: None,
-            gateway: Some("atlas".to_owned()),
-            gateway_key: Some("key".to_owned()),
-            address: Some("https://atlas:7433".to_owned()),
-            last_heard_ms: Some(1_797_300_000_000),
-            outbox_waiting: u32::MAX,
-            you: Some("phone".to_owned()),
-        },
-        least(offline(Some(why()), false)),
-        least(offline(None, true)),
-        GatewayStatus {
-            access_revoked: Some(AccessRevoked::Blocked),
-            ..least(Standing::Suspended { why: why() })
-        },
-        GatewayStatus {
-            access_revoked: Some(AccessRevoked::Removed),
-            ..least(Standing::Removed { why: why() })
-        },
-        least(Standing::TooOld {
-            trouble: trouble(),
-            why: why(),
-        }),
-    ];
-    generated_file_is_current(SAMPLES, &format!("{:#}\n", json!(all)));
-}
-
-#[test]
 #[should_panic(expected = "send null instead of leaving out note")]
 fn a_field_thats_left_out_is_refused() {
-    #[derive(serde::Serialize, JsonSchema)]
+    #[derive(serde::Serialize, schemars::JsonSchema)]
     struct Said {
         #[serde(skip_serializing_if = "Option::is_none")]
         note: Option<String>,
     }
-    types_of::<Said>();
+    types_of(|all| _ = all.subschema_for::<Said>());
 }
 
 #[test]
 #[should_panic(expected = "can't write this yet")]
 fn a_field_of_either_kind_is_refused() {
-    field_of(
-        "either",
-        &json!({"anyOf": [{"type": "string"}, {"type": "boolean"}]}),
-    );
+    item_of(&serde_json::json!({"anyOf": [{"type": "string"}, {"type": "boolean"}]}));
 }

@@ -1,0 +1,223 @@
+[
+  {
+    "device": "01MB7GXXKJNHCTDAEGTVSGYPSS",
+    "is_old": false,
+    "opens_on": "memory",
+    "beside": null,
+    "why_none": null,
+    "meters": [],
+    "report": null
+  },
+  {
+    "device": "01MB7GXXKJNHCTDAEGTVSGYPSS",
+    "is_old": true,
+    "opens_on": "memory",
+    "beside": null,
+    "why_none": "Can't reach atlas.",
+    "meters": [],
+    "report": {
+      "cpu": {
+        "title": "Last 24 hours",
+        "has_data": true,
+        "split": null,
+        "scale": {
+          "top": "100%",
+          "middle": "50%",
+          "bottom": "0"
+        },
+        "times": [
+          "10:00",
+          "16:00"
+        ],
+        "steps": [],
+        "threads": {
+          "heading": "Busiest threads",
+          "none": "No thread is busy",
+          "lines": []
+        }
+      },
+      "memory": {
+        "title": "Last 24 hours",
+        "has_data": true,
+        "split": {
+          "threads": null,
+          "others": null
+        },
+        "scale": {
+          "top": "100%",
+          "middle": "50%",
+          "bottom": "0"
+        },
+        "times": [
+          "10:00",
+          "16:00"
+        ],
+        "steps": [],
+        "threads": {
+          "heading": "Busiest threads",
+          "none": "No thread is busy",
+          "lines": []
+        }
+      },
+      "disk": {
+        "title": "Used by meh",
+        "total": "3 GB",
+        "of_used": "of 300 GB used",
+        "parts": [
+          {
+            "name": "Worktrees",
+            "size": "2 GB",
+            "share": 0.75
+          }
+        ],
+        "threads": {
+          "heading": "Busiest threads",
+          "none": "No thread is busy",
+          "lines": [
+            {
+              "thread": "01MB7PZCP4K48AX857ANA442AE",
+              "title": "Port the parser",
+              "about": "calc",
+              "says": "30%"
+            }
+          ]
+        }
+      },
+      "cleaned": null,
+      "has_threads": false
+    }
+  },
+  {
+    "device": "01MB7GXXKJNHCTDAEGTVSGYPSS",
+    "is_old": false,
+    "opens_on": "disk",
+    "beside": "3 of 8 agents running",
+    "why_none": null,
+    "meters": [
+      {
+        "kind": "cpu",
+        "name": "Memory",
+        "value": "18 GB left",
+        "percent": 42,
+        "note": "Of 64 GB",
+        "is_short": false,
+        "needs_you": false
+      },
+      {
+        "kind": "memory",
+        "name": "Memory",
+        "value": "18 GB left",
+        "percent": 42,
+        "note": "Of 64 GB",
+        "is_short": false,
+        "needs_you": false
+      },
+      {
+        "kind": "disk",
+        "name": "Memory",
+        "value": "18 GB left",
+        "percent": 42,
+        "note": "Of 64 GB",
+        "is_short": true,
+        "needs_you": true
+      }
+    ],
+    "report": {
+      "cpu": {
+        "title": "Last 24 hours",
+        "has_data": true,
+        "split": {
+          "threads": "20%",
+          "others": "20%"
+        },
+        "scale": {
+          "top": "100%",
+          "middle": "50%",
+          "bottom": "0"
+        },
+        "times": [
+          "10:00",
+          "16:00"
+        ],
+        "steps": [
+          null,
+          {
+            "threads": 0.25,
+            "others": 0.5
+          }
+        ],
+        "threads": {
+          "heading": "Busiest threads",
+          "none": "No thread is busy",
+          "lines": [
+            {
+              "thread": "01MB7PZCP4K48AX857ANA442AE",
+              "title": "Port the parser",
+              "about": "calc",
+              "says": "30%"
+            }
+          ]
+        }
+      },
+      "memory": {
+        "title": "Last 24 hours",
+        "has_data": true,
+        "split": {
+          "threads": null,
+          "others": null
+        },
+        "scale": {
+          "top": "100%",
+          "middle": "50%",
+          "bottom": "0"
+        },
+        "times": [
+          "10:00",
+          "16:00"
+        ],
+        "steps": [],
+        "threads": {
+          "heading": "Busiest threads",
+          "none": "No thread is busy",
+          "lines": []
+        }
+      },
+      "disk": {
+        "title": "Used by meh",
+        "total": "3 GB",
+        "of_used": "of 300 GB used",
+        "parts": [
+          {
+            "name": "Worktrees",
+            "size": "2 GB",
+            "share": 0.75
+          }
+        ],
+        "threads": {
+          "heading": "Busiest threads",
+          "none": "No thread is busy",
+          "lines": [
+            {
+              "thread": "01MB7PZCP4K48AX857ANA442AE",
+              "title": "Port the parser",
+              "about": "calc",
+              "says": "30%"
+            }
+          ]
+        }
+      },
+      "cleaned": {
+        "freed": "30 GB in 7 days",
+        "threads": [
+          {
+            "thread": "01MB7PZCP4K48AX857ANA442AE",
+            "title": "Port the parser",
+            "about": "calc",
+            "says": "30%"
+          }
+        ]
+      },
+      "has_threads": true
+    }
+  }
+]

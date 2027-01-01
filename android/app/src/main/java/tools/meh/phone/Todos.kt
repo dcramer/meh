@@ -17,11 +17,11 @@ internal fun TodoRow(gateway: Gateway, row: JSONObject, isFirst: Boolean, isLast
     val words = row.str("words")
     val notNow = "Not now" to { gateway.ask("put_off", "key" to row.str("key")) }
     val signIn = row.str("sign_in")
-    val actions = row.rows("actions")
+    val actions = remember(row) { row.typed<List<DeviceAction>>("actions") }
     val proof = row.rows("proof")
-    var confirmRemove by remember { mutableStateOf<JSONObject?>(null) }
+    var confirmRemove by remember { mutableStateOf<DeviceAction?>(null) }
     confirmRemove?.let { pending ->
-        RemoveDeviceDialog(gateway, pending.str("device"), { confirmRemove = null }) {
+        RemoveDeviceDialog(gateway, pending.device, { confirmRemove = null }) {
             gateway.deviceAction(pending)
             confirmRemove = null
         }
@@ -49,9 +49,8 @@ internal fun TodoRow(gateway: Gateway, row: JSONObject, isFirst: Boolean, isLast
             } else if (actions.isNotEmpty()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (action in actions) {
-                        val label = action.str("label")
-                        PlainButton(label, "$label, $words") {
-                            if (action.bool("danger")) confirmRemove = action
+                        PlainButton(action.label, "${action.label}, $words") {
+                            if (action.command == DeviceCommand.Remove) confirmRemove = action
                             else gateway.deviceAction(action)
                         }
                     }

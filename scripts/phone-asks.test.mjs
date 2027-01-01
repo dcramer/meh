@@ -59,14 +59,3 @@ test('both phone apps only ask what Ask in meh-phone answers', () => {
     }
   }
 });
-
-test('the iPhone knows every state a thread can be in, or its whole view stops updating', () => {
-  const status = readFileSync(join(root, 'crates/meh-proto/src/thread/status.rs'), 'utf8');
-  const states = status.match(/pub enum State \{([^}]*)\}/)[1];
-  const sent = [...states.matchAll(/^\s+([A-Z]\w*),/gm)].map(([, name]) => snakeCase(name));
-  const gateway = readFileSync(join(root, 'ios/Meh/Gateway.swift'), 'utf8');
-  const cases = gateway.match(/enum RowState[^{]*\{([^}]*)\}/)[1];
-  const read = [...cases.matchAll(/case (\w+)(?: = "(\w+)")?/g)].map(([, name, raw]) => raw ?? name);
-  assert.ok(sent.length > 3, `only found ${sent.length} states`);
-  assert.deepEqual(read.toSorted(), sent.toSorted());
-});

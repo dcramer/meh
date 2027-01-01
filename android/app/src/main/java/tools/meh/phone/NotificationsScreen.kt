@@ -163,7 +163,7 @@ private fun NotificationRow(gateway: Gateway, line: JSONObject, go: (String) -> 
             if (security == null && line.str("detail").isNotEmpty()) Text(line.str("detail"), style = Type.note, color = look.faint)
             Text(line.str("when"), style = Type.note, color = look.faint)
         }
-        if (isUpdate) Icon(line.str("icon"), color = look.faint) else StateMark(line.str("state"))
+        if (isUpdate) Icon(line.str("icon"), color = look.faint) else StateMark(rowState(line.str("state")))
     }
     val proof = security?.rows("proof").orEmpty()
     if (proof.isNotEmpty()) ProofRows(
@@ -207,7 +207,7 @@ private fun AutomationFindingRow(gateway: Gateway, finding: JSONObject, go: (Str
             }
         }
         Text(finding.str("when"), style = Type.note, color = look.faint)
-        StateMark(if (isError) "failed" else "unread")
+        StateMark(if (isError) RowState.Failed else RowState.Unread)
     }
 }
 

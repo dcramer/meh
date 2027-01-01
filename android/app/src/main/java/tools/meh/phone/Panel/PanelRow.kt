@@ -45,7 +45,7 @@ fun PanelRow(on: OnPanel, row: JSONObject) {
             ) {
                 val hasTrend = row.rows("trend").isNotEmpty()
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (!row.isNull("state")) StateMark(row.str("state"), row.bool("working")) else RowIcon(row)
+                    if (!row.isNull("state")) StateMark(rowState(row.str("state")), row.bool("working")) else RowIcon(row)
                     Words(row, Modifier.weight(1f))
                     row.counts()?.let { LineCounts(it) }
                     if (hasTrend && opens != null) SmallTrend(row)

@@ -210,7 +210,7 @@ fun SubthreadPanelRow(row: JSONObject, turnIndex: Int, turnCount: Int, press: ()
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(OverviewLayout.iconGap)
     ) {
-        StateMark(row.str("state"), row.bool("working"), turnIndex, turnCount, Size.markColumn)
+        StateMark(rowState(row.str("state")), row.bool("working"), turnIndex, turnCount, Size.markColumn)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 row.str("title"),

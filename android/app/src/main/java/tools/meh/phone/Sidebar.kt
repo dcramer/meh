@@ -589,7 +589,7 @@ private fun BellCircle(gateway: Gateway, active: Boolean, size: Dp, action: () -
             Box(
                 Modifier.offset(x = 8.dp, y = (-8).dp).size(11.dp).background(fill, CircleShape),
                 contentAlignment = Alignment.Center
-            ) { StateMark(news) }
+            ) { StateMark(rowState(news)) }
         } else if (updating.isNotEmpty()) {
             Box(
                 Modifier.offset(x = 8.dp, y = (-8).dp).size(12.dp).background(fill, CircleShape),
@@ -624,7 +624,7 @@ private fun SectionToggle(name: String, folded: Boolean, hides: JSONObject?, act
             overflow = TextOverflow.Ellipsis
         )
         Icon(if (folded) "chevron-right" else "chevron-down", 13.dp, look.faint)
-        hides?.let { StateMark(it.str("state")) }
+        hides?.let { StateMark(rowState(it.str("state"))) }
     }
 }
 
@@ -671,7 +671,7 @@ private fun ProjectTile(
                             }
                     )
                     else -> Box(Modifier.graphicsLayer { scaleX = 0.85f; scaleY = 0.85f }) {
-                        StateMark(state, working, boxSize = 10.dp)
+                        StateMark(rowState(state), working, boxSize = 10.dp)
                     }
                 }
             }
@@ -818,7 +818,7 @@ private fun Result(row: JSONObject, turnIndex: Int, turnCount: Int, choose: () -
                 Icon(row.str("icon"))
             }
         } else {
-            StateMark(row.str("state"), row.bool("working"), turnIndex, turnCount, Size.markColumn)
+            StateMark(rowState(row.str("state")), row.bool("working"), turnIndex, turnCount, Size.markColumn)
         }
         val title = @Composable { modifier: Modifier ->
             Text(row.str("title"), modifier, color = if (row.bool("archived")) look.quiet else look.text,

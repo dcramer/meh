@@ -53,7 +53,7 @@ struct TodoRow: View {
                     HStack(spacing: 8) {
                         ForEach(actions, id: \.self) { action in
                             PlainButton(words: action.label, name: "\(action.label), \(row.words)") {
-                                if action.danger == true {
+                                if action.command == .remove {
                                     confirmRemove = action
                                 } else {
                                     gateway.deviceAction(action)

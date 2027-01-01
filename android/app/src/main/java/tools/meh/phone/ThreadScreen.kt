@@ -425,7 +425,7 @@ internal fun UnavailableBar(words: String, column: ReadingColumn, icon: String? 
 private fun NextBar(title: String, column: ReadingColumn, action: () -> Unit) {
     val look = LocalLook.current
     ThreadBar(column, action) {
-        StateMark("needs_you")
+        StateMark(RowState.NeedsYou)
         Text("Next", style = Type.sans(Size.control, FontWeight.SemiBold), color = look.text)
         Text(
             title, Modifier.weight(1f), style = Type.control, color = look.quiet,

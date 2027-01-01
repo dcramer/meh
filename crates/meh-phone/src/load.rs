@@ -9,17 +9,21 @@ use meh_link::{
     api::{Index, devices::GetLoad},
     system_load::{LoadReport, LoadSample, ResourcePressure, SystemLoad, disk_size, memory_size},
 };
+use meh_phone_api::{
+    CleanedUp, DeviceLoad, DiskPart, LoadDay, LoadDetails, LoadDisk, LoadKind, LoadMeter,
+    LoadScale, LoadSplit, LoadStep, LoadThread, LoadThreads, PhoneEvent,
+};
 use meh_proto::id::DeviceId;
 use serde_json::{Value, json};
 
 const PARTS: usize = 4;
 
 #[derive(Default)]
-pub struct DeviceLoad {
+pub struct ShownLoad {
     shown: Option<LiveQuery<GetLoad>>,
 }
 
-impl DeviceLoad {
+impl ShownLoad {
     pub fn looks_at(&mut self, board: &ClientState, device: Option<DeviceId>) {
         let device = device.filter(|&id| !meh_client::devices::is_client(&board.index, id));
         let shown = self.shown.as_ref();
@@ -46,7 +50,8 @@ impl DeviceLoad {
     pub fn news(&self, board: &ClientState, is_looked_at: bool, now_ms: u64) -> Option<Value> {
         let shown = self.shown.as_ref()?;
         let (device, load) = (shown.of().device, shown.seen(is_looked_at));
-        Some(said(&board.index, device, &load, board.as_of(), now_ms))
+        let load = device_load(&board.index, device, &load, board.as_of(), now_ms);
+        Some(json!(PhoneEvent::DeviceLoad(Box::new(load))))
     }
 }
 
@@ -55,15 +60,46 @@ fn wanted(load: &SystemLoad) -> String {
     format!("Load {:.0} on {cores}", load.average)
 }
 
+fn kind(what: ResourcePressure) -> LoadKind {
+    match what {
+        ResourcePressure::Cpu => LoadKind::Cpu,
+        ResourcePressure::Memory => LoadKind::Memory,
+        ResourcePressure::Disk => LoadKind::Disk,
+    }
+}
+
+fn threads(lines: Vec<load::ThreadLine>) -> Vec<LoadThread> {
+    let lines = lines.into_iter().map(|line| LoadThread {
+        thread: line.thread,
+        title: line.title,
+        about: line.about,
+        says: line.says,
+    });
+    lines.collect()
+}
+
+fn threads_using(
+    index: &Index,
+    report: &LoadReport,
+    what: ResourcePressure,
+    now_ms: u64,
+) -> LoadThreads {
+    LoadThreads {
+        heading: load::heading(what).to_owned(),
+        none: load::says_none(report, what).to_owned(),
+        lines: threads(load::lines(index, report, what, now_ms)),
+    }
+}
+
 fn meter(
     index: &Index,
     id: DeviceId,
     load: &SystemLoad,
     is_now: bool,
+    is_old: bool,
     what: ResourcePressure,
-) -> Value {
-    let device = index.device(id);
-    let is_short = is_now && device.is_short_of(what);
+) -> LoadMeter {
+    let is_short = is_now && !is_old && index.device(id).is_short_of(what);
     let (name, value, percent, note) = match what {
         ResourcePressure::Cpu => (
             "CPU",
@@ -89,39 +125,50 @@ fn meter(
     } else {
         (String::new(), 0)
     };
-    json!({
-        "kind": what,
-        "name": name,
-        "value": value,
-        "percent": percent,
-        "note": note,
-        "is_short": is_short,
-        "needs_you": is_short && what == ResourcePressure::Disk,
-    })
+    LoadMeter {
+        kind: kind(what),
+        name: name.to_owned(),
+        value,
+        percent,
+        note,
+        is_short,
+        needs_you: is_short && what == ResourcePressure::Disk,
+    }
 }
 
-fn shares(what: ResourcePressure, moment: &LoadSample, load: &SystemLoad) -> [f32; 2] {
+fn shares(what: ResourcePressure, moment: &LoadSample, load: &SystemLoad) -> LoadStep {
     let of_memory = |amount: u64| amount as f32 / load.memory.all_bytes.max(1) as f32;
     match what {
         ResourcePressure::Memory => {
             let others = moment.memory_bytes.saturating_sub(moment.threads_bytes);
-            [of_memory(moment.threads_bytes), of_memory(others)]
+            LoadStep {
+                threads: of_memory(moment.threads_bytes),
+                others: of_memory(others),
+            }
         }
         ResourcePressure::Cpu | ResourcePressure::Disk => {
             let threads = moment.threads_cpu_percent.unwrap_or(0);
             let others = moment.cpu_percent.saturating_sub(threads);
-            [f32::from(threads) / 100., f32::from(others) / 100.]
+            LoadStep {
+                threads: f32::from(threads) / 100.,
+                others: f32::from(others) / 100.,
+            }
         }
     }
 }
 
-fn scale(what: ResourcePressure, load: &SystemLoad) -> [String; 3] {
-    match what {
+fn scale(what: ResourcePressure, load: &SystemLoad) -> LoadScale {
+    let (top, middle) = match what {
         ResourcePressure::Memory => {
             let half = memory_size(load.memory.all_bytes.next_multiple_of(1 << 30) / 2);
-            [load.memory_in_all(), half, "0".into()]
+            (load.memory_in_all(), half)
         }
-        ResourcePressure::Cpu | ResourcePressure::Disk => ["100%".into(), "50%".into(), "0".into()],
+        ResourcePressure::Cpu | ResourcePressure::Disk => ("100%".to_owned(), "50%".to_owned()),
+    };
+    LoadScale {
+        top,
+        middle,
+        bottom: "0".to_owned(),
     }
 }
 
@@ -132,142 +179,99 @@ fn day_pane(
     is_now: bool,
     what: ResourcePressure,
     now_ms: u64,
-) -> Value {
+) -> LoadDay {
     let day = load::day(report, now_ms);
     let has_data = day.iter().any(|step| step.moment.is_some());
-    let steps: Vec<Option<[f32; 2]>> = day
-        .iter()
-        .map(|step| step.moment.as_ref().map(|m| shares(what, m, load)))
-        .collect();
+    let steps = day.iter().map(|step| {
+        let moment = step.moment.as_ref();
+        moment.map(|moment| shares(what, moment, load))
+    });
     let step_by = (day.len() / PARTS).max(1);
-    let times: Vec<String> = day
+    let times = day
         .iter()
         .step_by(step_by)
         .take(PARTS)
-        .map(|step| clock(step.at_ms))
-        .collect();
-    let split = load::split(report, load, what);
-    json!({
-        "title": "Last 24 hours",
-        "has_data": has_data,
-        "threads_label": is_now.then(|| split.as_ref().map(|s| s.threads.clone())).flatten(),
-        "others_label": is_now.then(|| split.as_ref().map(|s| s.others.clone())).flatten(),
-        "has_split": split.is_some(),
-        "scale": scale(what, load),
-        "times": times,
-        "steps": steps,
-        "heading": load::heading(what),
-        "none": load::says_none(report, what),
-        "threads": load::lines(index, report, what, now_ms),
-    })
+        .map(|step| clock(step.at_ms));
+    let split = load::split(report, load, what).map(|split| LoadSplit {
+        threads: is_now.then_some(split.threads),
+        others: is_now.then_some(split.others),
+    });
+    LoadDay {
+        title: "Last 24 hours".to_owned(),
+        has_data,
+        split,
+        scale: scale(what, load),
+        times: times.collect(),
+        steps: steps.collect(),
+        threads: threads_using(index, report, what, now_ms),
+    }
 }
 
-fn disk_pane(index: &Index, report: &LoadReport, now_ms: u64) -> Value {
+fn disk_pane(index: &Index, report: &LoadReport, now_ms: u64) -> LoadDisk {
     let its = disk::breakdown(index, report);
     let used = disk_size(report.load.disk.used_bytes());
-    let parts: Vec<Value> = its
-        .parts
-        .iter()
-        .map(|part| {
-            json!({
-                "name": part.name,
-                "size": bytes(part.bytes),
-                "share": part.bytes as f32 / its.bytes.max(1) as f32,
-                "holds": part.holds,
-            })
-        })
-        .collect();
-    json!({
-        "title": its.title,
-        "total": bytes(its.bytes),
-        "of_used": format!("of {used} used"),
-        "parts": parts,
-        "heading": load::heading(ResourcePressure::Disk),
-        "none": load::says_none(report, ResourcePressure::Disk),
-        "threads": load::lines(index, report, ResourcePressure::Disk, now_ms),
-    })
+    let parts = its.parts.iter().map(|part| DiskPart {
+        name: part.name.clone(),
+        size: bytes(part.bytes),
+        share: part.bytes as f32 / its.bytes.max(1) as f32,
+    });
+    LoadDisk {
+        title: its.title.to_owned(),
+        total: bytes(its.bytes),
+        of_used: format!("of {used} used"),
+        parts: parts.collect(),
+        threads: threads_using(index, report, ResourcePressure::Disk, now_ms),
+    }
 }
 
-fn said(
+fn details_of(
+    index: &Index,
+    report: &LoadReport,
+    load: &SystemLoad,
+    is_now: bool,
+    now_ms: u64,
+) -> LoadDetails {
+    let day = |what| day_pane(index, report, load, is_now, what, now_ms);
+    LoadDetails {
+        cpu: day(ResourcePressure::Cpu),
+        memory: day(ResourcePressure::Memory),
+        disk: disk_pane(index, report, now_ms),
+        cleaned: disk::cleaned_up(index, report, now_ms).map(|it| CleanedUp {
+            freed: it.freed,
+            threads: threads(it.newest),
+        }),
+        has_threads: load::most_lines(index, report, now_ms) > 0,
+    }
+}
+
+fn device_load(
     index: &Index,
     id: DeviceId,
     shown: &Shows<LoadReport>,
     as_of: Option<String>,
     now_ms: u64,
-) -> Value {
+) -> DeviceLoad {
     let report = shown.here().map(|its| &**its);
     let load = load::last_load(index, id, report);
     let is_now = index.loads.contains_key(&id);
-    let as_of = as_of.filter(|_| is_now);
-    let device = index.device(id);
-    let meters: Vec<Value> = match load {
-        Some(load) => [
-            ResourcePressure::Cpu,
-            ResourcePressure::Memory,
-            ResourcePressure::Disk,
-        ]
-        .into_iter()
-        .map(|what| {
-            let mut meter = meter(index, id, load, is_now, what);
-            if as_of.is_some() {
-                meter["is_short"] = json!(false);
-                meter["needs_you"] = json!(false);
-            }
-            meter
-        })
-        .collect(),
-        None => vec![],
-    };
-    let running = load
-        .filter(|_| is_now)
-        .map(|load| load::agents_running(index, id, load));
-    let (cpu, memory, disk, cleaned, has_threads) = match (report, load) {
-        (Some(report), Some(load)) => {
-            let cleaned = disk::cleaned_up(index, report, now_ms).map(|it| {
-                json!({
-                    "freed": it.freed,
-                    "threads": it.newest,
-                })
-            });
-            (
-                Some(day_pane(
-                    index,
-                    report,
-                    load,
-                    is_now,
-                    ResourcePressure::Cpu,
-                    now_ms,
-                )),
-                Some(day_pane(
-                    index,
-                    report,
-                    load,
-                    is_now,
-                    ResourcePressure::Memory,
-                    now_ms,
-                )),
-                Some(disk_pane(index, report, now_ms)),
-                cleaned,
-                load::most_lines(index, report, now_ms) > 0,
-            )
-        }
-        _ => (None, None, None, None, false),
-    };
-    json!({
-        "heard": "device_load",
-        "device": id,
-        "is_now": is_now,
-        "opens_on": load::opens_on(&device),
-        "beside": running.filter(|_| as_of.is_none()),
-        "is_old": as_of.is_some(),
-        "why_none": shown.why_not().filter(|_| report.is_none()),
-        "meters": meters,
-        "cpu": cpu,
-        "memory": memory,
-        "disk": disk,
-        "cleaned": cleaned,
-        "has_threads": has_threads,
-    })
+    let is_old = is_now && as_of.is_some();
+    let all = [
+        ResourcePressure::Cpu,
+        ResourcePressure::Memory,
+        ResourcePressure::Disk,
+    ];
+    let meters = load.map(|load| all.map(|what| meter(index, id, load, is_now, is_old, what)));
+    let running = load.filter(|_| is_now && !is_old);
+    let details = report.zip(load);
+    DeviceLoad {
+        device: id,
+        is_old,
+        opens_on: kind(load::opens_on(&index.device(id))),
+        beside: running.map(|load| load::agents_running(index, id, load)),
+        why_none: shown.why_not().filter(|_| report.is_none()),
+        meters: meters.into_iter().flatten().collect(),
+        report: details.map(|(report, load)| details_of(index, report, load, is_now, now_ms)),
+    }
 }
 
 #[cfg(test)]
@@ -309,20 +313,18 @@ mod tests {
                 most_turns: 8,
             },
         );
-        let value = said(&index, id, &Shows::NotYet { is_slow: false }, None, NOW);
-        assert_eq!(value["heard"], "device_load");
-        assert_eq!(value["beside"], "0 of 8 agents running");
-        assert_eq!(value["meters"].as_array().unwrap().len(), 3);
-        assert_eq!(value["meters"][0]["value"], "42%");
-        assert_eq!(value["meters"][1]["value"], "18 GB left");
-        assert_eq!(value["cpu"], Value::Null);
+        let shown = device_load(&index, id, &Shows::NotYet { is_slow: false }, None, NOW);
+        assert_eq!(shown.beside.as_deref(), Some("0 of 8 agents running"));
+        let values: Vec<_> = shown.meters.iter().map(|it| &*it.value).collect();
+        assert_eq!(values, ["42%", "18 GB left", "395 GB left"]);
+        assert_eq!(shown.report, None);
 
         let [as_of, why] = ["As of 5 minutes ago", "Can't reach atlas."].map(String::from);
-        let value = said(&index, id, &Shows::Not { why }, Some(as_of), NOW);
-        assert_eq!(value["beside"], Value::Null);
-        assert_eq!(value["is_old"], true);
-        assert_eq!(value["meters"][0]["value"], "42%");
-        assert_eq!(value["why_none"], "Can't reach atlas.");
+        let shown = device_load(&index, id, &Shows::Not { why }, Some(as_of), NOW);
+        assert_eq!(shown.beside, None);
+        assert!(shown.is_old);
+        assert_eq!(shown.meters[0].value, "42%");
+        assert_eq!(shown.why_none.as_deref(), Some("Can't reach atlas."));
     }
 
     #[tokio::test]
@@ -339,7 +341,7 @@ mod tests {
         board.hears(News::All {
             index: Box::default(),
         });
-        let (mut load, device) = (DeviceLoad::default(), DeviceId::made_at(1));
+        let (mut load, device) = (ShownLoad::default(), DeviceId::made_at(1));
         for times in 1..=2 {
             load.looks_at(&board, Some(device));
             let shown = load.shown.as_ref().unwrap();
@@ -407,10 +409,9 @@ mod tests {
             answer: report.into(),
             is: Fresh::Now,
         };
-        let value = said(&index, id, &shown, None, NOW);
-        assert_eq!(value["cpu"]["has_data"], true);
-        assert_eq!(value["memory"]["has_data"], true);
-        assert_eq!(value["disk"]["title"], "Used by meh");
-        assert_eq!(value["disk"]["parts"].as_array().unwrap().len(), 2);
+        let report = device_load(&index, id, &shown, None, NOW).report.unwrap();
+        assert!(report.cpu.has_data && report.memory.has_data);
+        assert_eq!(report.disk.title, "Used by meh");
+        assert_eq!(report.disk.parts.len(), 2);
     }
 }

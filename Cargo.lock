@@ -6345,6 +6345,7 @@ dependencies = [
 name = "meh-phone-api"
 version = "0.0.0"
 dependencies = [
+ "meh-proto",
  "meh-testing",
  "schemars",
  "serde",

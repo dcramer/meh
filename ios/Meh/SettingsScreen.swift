@@ -164,7 +164,7 @@ struct ProfilesScreen: View {
     @Environment(\.look) private var look
 
     private var canAdd: Bool {
-        gateway.devices.contains { $0.worker && $0.online }
+        gateway.devices.contains { $0.worker && $0.isOnline }
     }
 
     private var shown: [ProfileInfo] {
@@ -319,8 +319,8 @@ struct DeviceScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             if let device {
-                let canRename = (device.canRename ?? false) && !gateway.devicesAreOld
-                let canManage = (device.canManage ?? false) && !gateway.devicesAreOld
+                let canRename = device.canRename && !gateway.devicesAreOld
+                let canManage = device.canManage && !gateway.devicesAreOld
                 TopBar(title: device.name, note: note(of: device), back: back) {
                     if canRename || canManage {
                         Menu {
@@ -328,7 +328,7 @@ struct DeviceScreen: View {
                                 Button("Rename") { renaming = true }
                             }
                             if canManage {
-                                if device.suspended == true {
+                                if device.suspended {
                                     Button("Unblock") { gateway.resumeDevice(device.id) }
                                 } else {
                                     Button("Block") { gateway.suspendDevice(device.id) }
@@ -371,12 +371,11 @@ struct DeviceScreen: View {
                         if device.worker, let load {
                             DeviceLoadSection(load: load, openThread: openThread)
                         }
-                        let switches = device.switches ?? []
-                        if !switches.isEmpty {
-                            let canEdit = (device.canChangeScopes ?? false) && !gateway.devicesAreOld
+                        if !device.switches.isEmpty {
+                            let canEdit = device.canChangeScopes && !gateway.devicesAreOld
                             VStack(alignment: .leading, spacing: 8) {
                                 RowGroup(title: "Permissions") {
-                                    ForEach(switches, id: \.scope) { item in
+                                    ForEach(device.switches, id: \.scope) { item in
                                         ClientSwitchRow(deviceId: device.id, item: item, canEdit: canEdit)
                                     }
                                 }
@@ -394,7 +393,7 @@ struct DeviceScreen: View {
                                 ForEach(facts, id: \.label) { FactRow(label: $0.label, value: $0.value) }
                             }
                         }
-                        if device.worker, let cleaned = load?.cleaned {
+                        if device.worker, let cleaned = load?.report?.cleaned {
                             DeviceCleanedSection(cleaned: cleaned, openThread: openThread)
                         }
                     }
@@ -758,7 +757,6 @@ private struct NeedRow: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        let actions = need.actions ?? []
         Panel {
             HStack(spacing: 12) {
                 StateMark(state: need.state)
@@ -768,15 +766,15 @@ private struct NeedRow: View {
                         .foregroundStyle(look.text)
                         .fixedSize(horizontal: false, vertical: true)
                 } second: {
-                    if let to = need.signIn, let button = need.button {
-                        PlainButton(words: button, name: "\(button), \(need.words)") { gateway.signIn(to) }
-                            .accessibilityLabel("\(button), \(need.words)")
+                    if let button = need.signIn {
+                        PlainButton(words: button.label, name: "\(button.label), \(need.words)") { gateway.signIn(button.to) }
+                            .accessibilityLabel("\(button.label), \(need.words)")
                             .disabled(gateway.devicesAreOld)
-                    } else if !actions.isEmpty {
+                    } else if !need.actions.isEmpty {
                         HStack(spacing: 8) {
-                            ForEach(actions, id: \.self) { action in
+                            ForEach(need.actions, id: \.self) { action in
                                 PlainButton(words: action.label, name: "\(action.label), \(need.words)") {
-                                    if action.danger == true {
+                                    if action.command == .remove {
                                         confirmRemove = action
                                     } else {
                                         gateway.deviceAction(action)

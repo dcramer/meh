@@ -63,7 +63,7 @@ internal fun ReachabilitySheet(gateway: Gateway, dismiss: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (gateway.isUpdating && !isNoInternet) Spinner(Size.markColumn) else StateMark("failed")
+                    if (gateway.isUpdating && !isNoInternet) Spinner(Size.markColumn) else StateMark(RowState.Failed)
                     Text(headline, style = Type.barTitle, color = look.text)
                 }
                 if (detail.isNotEmpty()) Text(detail, Modifier.padding(bottom = 14.dp), style = Type.control, color = look.quiet)

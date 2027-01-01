@@ -82,7 +82,7 @@ internal fun ColumnScope.KeySections(gateway: Gateway, key: String, name: String
     SettingsGroup {
         Setting("Models", trailing = {
             Text(page.str("on"), style = Type.control, color = look.quiet)
-            if (page.bool("needs_a_model")) StateMark("needs_you")
+            if (page.bool("needs_a_model")) StateMark(RowState.NeedsYou)
         }) { picking = true }
     }
     if (picking) Sheet({ picking = false }, large = true) {

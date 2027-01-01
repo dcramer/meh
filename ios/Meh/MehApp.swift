@@ -294,7 +294,7 @@ struct Root: View {
         case .device:
             if case .device(let id) = trail.place {
                 return gateway.standing == .online && placed && gateway.deviceLoad?.device == id
-                    && gateway.deviceLoad?.hasReport == true
+                    && gateway.deviceLoad?.report != nil
             }
             return false
         case .settings, .devices, .connectors, .connector, .skills, .skillSource, .extensions, .extensionDetail:

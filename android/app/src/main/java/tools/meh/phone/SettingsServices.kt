@@ -40,7 +40,7 @@ internal fun ConnectorsScreen(
                 item.str("only_for").contains(query, ignoreCase = true)
         }
     }
-    val note = if (gateway.state.bool("devices_are_old")) gateway.state.str("devices_say") else ""
+    val note = if (gateway.devices.isOld) gateway.devices.says else ""
     SettingsPage("Connectors", back, note, spacing = 20.dp) {
         if (summary?.bool("search_connectors") == true || typed.isNotEmpty()) {
             FilterField("Search connectors", typed, hasIcon = true) { typed = it }
@@ -61,7 +61,7 @@ internal fun ConnectorsScreen(
                         tag = connector.str("only_for"),
                         aloud = connector.str("aloud"),
                         leading = { Icon(connector.str("icon")) },
-                        trailing = { if (mark.isNotEmpty()) StateMark(mark) }
+                        trailing = { if (mark.isNotEmpty()) StateMark(rowState(mark)) }
                     ) { openConnector(connector.str("id")) }
                 }
             }
@@ -144,7 +144,7 @@ internal fun SkillsScreen(
                 }
         }
     }
-    val note = if (gateway.state.bool("devices_are_old")) gateway.state.str("devices_say") else ""
+    val note = if (gateway.devices.isOld) gateway.devices.says else ""
     SettingsPage("Skills", back, note, spacing = 20.dp) {
         if (summary?.bool("search_skills") == true || typed.isNotEmpty()) {
             FilterField("Search skills", typed, hasIcon = true) { typed = it }
@@ -179,8 +179,8 @@ internal fun SkillsScreen(
                                     color = if (onCount > 0) look.text else look.quiet
                                 )
                             }
-                            if (needsYou) StateMark("needs_you")
-                            else if (hasTrouble) StateMark("failed")
+                            if (needsYou) StateMark(RowState.NeedsYou)
+                            else if (hasTrouble) StateMark(RowState.Failed)
                         }
                     ) { openSource(source.str("id")) }
                 }
@@ -413,7 +413,7 @@ private fun SkillItemRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                StateMark("needs_you")
+                StateMark(RowState.NeedsYou)
                 PlainButton("Review", "Review $name", action = onReview)
             }
         }
@@ -446,7 +446,7 @@ internal fun ExtensionsScreen(
                 item.str("subtitle").contains(query, ignoreCase = true)
         }
     }
-    val note = if (gateway.state.bool("devices_are_old")) gateway.state.str("devices_say") else ""
+    val note = if (gateway.devices.isOld) gateway.devices.says else ""
     SettingsPage("Extensions", back, note, spacing = 20.dp) {
         if (summary?.bool("search_extensions") == true || typed.isNotEmpty()) {
             FilterField("Search extensions", typed, hasIcon = true) { typed = it }
@@ -467,7 +467,7 @@ internal fun ExtensionsScreen(
                         tag = if (item.bool("is_experimental")) "Experimental" else "",
                         aloud = item.str("aloud"),
                         leading = { Icon(item.str("icon")) },
-                        trailing = { if (mark.isNotEmpty()) StateMark(mark) }
+                        trailing = { if (mark.isNotEmpty()) StateMark(rowState(mark)) }
                     ) { openExtension(item.str("id")) }
                 }
             }
@@ -503,7 +503,7 @@ internal fun ExtensionScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        StateMark("needs_you")
+                        StateMark(RowState.NeedsYou)
                         Text(setupNote, Modifier.weight(1f), style = Type.control, color = look.text)
                     }
                 }
@@ -574,7 +574,7 @@ private fun ServiceAccountCard(gateway: Gateway, account: JSONObject) {
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (account.bool("needs_you")) StateMark("needs_you")
+                    if (account.bool("needs_you")) StateMark(RowState.NeedsYou)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(account.str("words"), style = Type.sans(Size.control, FontWeight.Medium), color = look.text)
                         if (about.isNotEmpty()) {
@@ -608,7 +608,7 @@ private fun ProblemRow(words: String) {
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            StateMark("failed")
+            StateMark(RowState.Failed)
             Text(words, Modifier.weight(1f), style = Type.control, color = LocalLook.current.text)
         }
     }

@@ -1,98 +1,31 @@
 import SwiftUI
 
-struct DeviceLoad: Codable, Equatable, Sendable {
-    struct Meter: Codable, Equatable, Identifiable, Sendable {
-        let kind: String
-        let name: String
-        let value: String
-        let percent: Int
-        let note: String
-        let isShort: Bool
-        let needsYou: Bool
-        var id: String { kind }
-    }
+extension LoadMeter: Identifiable {
+    var id: LoadKind { kind }
+}
 
-    struct ThreadLine: Codable, Equatable, Identifiable, Sendable {
-        let thread: String
-        let title: String
-        let about: String
-        let says: String
-        var id: String { thread }
-    }
+extension LoadThread: Identifiable {
+    var id: String { thread }
+}
 
-    struct DayPane: Codable, Equatable, Sendable {
-        let title: String
-        let hasData: Bool
-        let threadsLabel: String?
-        let othersLabel: String?
-        let hasSplit: Bool
-        let scale: [String]
-        let times: [String]
-        let steps: [[Double]?]
-        let heading: String
-        let none: String
-        let threads: [ThreadLine]
-    }
-
-    struct DiskPart: Codable, Equatable, Identifiable, Sendable {
-        let name: String
-        let size: String
-        let share: Double
-        let holds: String
-        var id: String { name }
-    }
-
-    struct DiskPane: Codable, Equatable, Sendable {
-        let title: String
-        let total: String
-        let ofUsed: String
-        let parts: [DiskPart]
-        let heading: String
-        let none: String
-        let threads: [ThreadLine]
-    }
-
-    struct CleanedUp: Codable, Equatable, Sendable {
-        let freed: String
-        let threads: [ThreadLine]
-    }
-
-    let device: String
-    let isNow: Bool
-    let opensOn: String
-    let beside: String?
-    let isOld: Bool
-    let whyNone: String?
-    let meters: [Meter]
-    let cpu: DayPane?
-    let memory: DayPane?
-    let disk: DiskPane?
-    let cleaned: CleanedUp?
-    let hasThreads: Bool
-
-    var hasReport: Bool { cpu != nil || memory != nil || disk != nil }
+extension DiskPart: Identifiable {
+    var id: String { name }
 }
 
 struct DeviceLoadSection: View {
     let load: DeviceLoad
     let openThread: (String) -> Void
-    @State private var chosen: String?
+    @State private var chosen: LoadKind?
     @Environment(\.look) private var look
 
-    private var selected: String { chosen ?? load.opensOn }
+    private var selected: LoadKind { chosen ?? load.opensOn }
 
-    private var selectedThreads: (heading: String, none: String, lines: [DeviceLoad.ThreadLine])? {
-        guard load.hasThreads else { return nil }
+    private var selectedThreads: LoadThreads? {
+        guard let report = load.report, report.hasThreads else { return nil }
         switch selected {
-        case "cpu":
-            guard let pane = load.cpu else { return nil }
-            return (pane.heading, pane.none, pane.threads)
-        case "disk":
-            guard let pane = load.disk else { return nil }
-            return (pane.heading, pane.none, pane.threads)
-        default:
-            guard let pane = load.memory else { return nil }
-            return (pane.heading, pane.none, pane.threads)
+        case .cpu: return report.cpu.threads
+        case .memory: return report.memory.threads
+        case .disk: return report.disk.threads
         }
     }
 
@@ -120,16 +53,16 @@ struct DeviceLoadSection: View {
                                 MeterSegment(
                                     meter: meter,
                                     isOld: load.isOld,
-                                    isSelected: load.hasReport && selected == meter.kind,
-                                    isInteractive: load.hasReport
+                                    isSelected: load.report != nil && selected == meter.kind,
+                                    isInteractive: load.report != nil
                                 ) {
                                     chosen = meter.kind
                                 }
                             }
                         }
                         .fixedSize(horizontal: false, vertical: true)
-                        if load.hasReport {
-                            pane
+                        if let report = load.report {
+                            pane(of: report)
                                 .padding(.horizontal, 10)
                                 .padding(.top, 14)
                                 .padding(.bottom, 8)
@@ -174,20 +107,17 @@ struct DeviceLoadSection: View {
     }
 
     @ViewBuilder
-    private var pane: some View {
+    private func pane(of report: LoadDetails) -> some View {
         switch selected {
-        case "cpu":
-            if let cpu = load.cpu { DayPaneView(pane: cpu) }
-        case "disk":
-            if let disk = load.disk { DiskPaneView(pane: disk) }
-        default:
-            if let memory = load.memory { DayPaneView(pane: memory) }
+        case .cpu: DayPaneView(pane: report.cpu)
+        case .memory: DayPaneView(pane: report.memory)
+        case .disk: DiskPaneView(pane: report.disk)
         }
     }
 }
 
 struct DeviceCleanedSection: View {
-    let cleaned: DeviceLoad.CleanedUp
+    let cleaned: CleanedUp
     let openThread: (String) -> Void
     @Environment(\.look) private var look
 
@@ -215,7 +145,7 @@ struct DeviceCleanedSection: View {
 }
 
 private struct MeterSegment: View {
-    let meter: DeviceLoad.Meter
+    let meter: LoadMeter
     let isOld: Bool
     let isSelected: Bool
     let isInteractive: Bool
@@ -272,7 +202,7 @@ private struct MeterSegment: View {
 }
 
 private struct DayPaneView: View {
-    let pane: DeviceLoad.DayPane
+    let pane: LoadDay
     @Environment(\.textScale) private var scale
     @Environment(\.look) private var look
 
@@ -286,10 +216,10 @@ private struct DayPaneView: View {
                     .foregroundStyle(look.quiet)
                     .lineLimitIfUsual()
             } second: {
-                if pane.hasSplit {
+                if let split = pane.split {
                     InALine(spacing: 10) {
-                        legendItem(colour: look.quiet, name: "Threads", value: pane.threadsLabel)
-                        legendItem(colour: look.ring, name: "Other", value: pane.othersLabel)
+                        legendItem(colour: look.quiet, name: "Threads", value: split.threads)
+                        legendItem(colour: look.ring, name: "Other", value: split.others)
                     }
                 }
             }
@@ -301,11 +231,11 @@ private struct DayPaneView: View {
             } else {
                 HStack(alignment: .top, spacing: 8) {
                     VStack(alignment: .trailing, spacing: 0) {
-                        Text(pane.scale[0])
+                        Text(pane.scale.top)
                         Spacer(minLength: 0)
-                        Text(pane.scale[1])
+                        Text(pane.scale.middle)
                         Spacer(minLength: 0)
-                        Text(pane.scale[2])
+                        Text(pane.scale.bottom)
                     }
                     .font(.note)
                     .monospacedDigit()
@@ -322,10 +252,10 @@ private struct DayPaneView: View {
                             let count = max(pane.steps.count, 1)
                             let slot = size.width / CGFloat(count)
                             let barWidth = max(1, slot - 1)
-                            for (index, pair) in pane.steps.enumerated() {
-                                guard let pair else { continue }
-                                let threadsH = (CGFloat(pair[0]) * size.height).rounded()
-                                let othersH = (CGFloat(pair[1]) * size.height).rounded()
+                            for (index, step) in pane.steps.enumerated() {
+                                guard let step else { continue }
+                                let threadsH = (CGFloat(step.threads) * size.height).rounded()
+                                let othersH = (CGFloat(step.others) * size.height).rounded()
                                 let x = CGFloat(index) * slot
                                 var bottom = size.height
                                 if threadsH >= 1 {
@@ -381,7 +311,7 @@ private struct DayPaneView: View {
 }
 
 private struct DiskPaneView: View {
-    let pane: DeviceLoad.DiskPane
+    let pane: LoadDisk
     @Environment(\.textScale) private var scale
     @Environment(\.look) private var look
 
@@ -434,15 +364,15 @@ private struct DiskPaneView: View {
         }
     }
 
-    private func name(of part: DeviceLoad.DiskPart) -> some View {
+    private func name(of part: DiskPart) -> some View {
         Text(part.name).font(.note).foregroundStyle(look.text)
     }
 
-    private func size(of part: DeviceLoad.DiskPart) -> some View {
+    private func size(of part: DiskPart) -> some View {
         Text(part.size).font(.note).monospacedDigit().foregroundStyle(look.quiet)
     }
 
-    private func bar(of part: DeviceLoad.DiskPart) -> some View {
+    private func bar(of part: DiskPart) -> some View {
         GeometryReader { space in
             let width = max(3, space.size.width * part.share)
             HatchBar(colour: look.quiet)
@@ -454,7 +384,7 @@ private struct DiskPaneView: View {
 }
 
 private struct LoadThreadRow: View {
-    let line: DeviceLoad.ThreadLine
+    let line: LoadThread
     let open: () -> Void
     @Environment(\.look) private var look
 

@@ -1171,7 +1171,7 @@ fn the_devices_say_how_old_they_are_while_the_gateway_is_away() {
     let mut bench = bench();
     let view = |bench: &mut Bench| {
         let view = viewed(bench);
-        ["devices_say", "devices_are_old"].map(|what| view[what].clone())
+        ["says", "is_old"].map(|what| view["devices"][what].clone())
     };
     assert_eq!(view(&mut bench), [json!(""), json!(false)]);
     bench.actor.a_minute_passes();

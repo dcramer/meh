@@ -22,7 +22,8 @@ use meh_link::{
     keys::replace_private,
     shared::{ExtensionSummary, SkillOrigin, ToolOwner},
 };
-use meh_proto::extension::ExtensionId;
+use meh_phone_api::DeviceInfo;
+use meh_proto::{extension::ExtensionId, thread::State};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -504,7 +505,7 @@ pub fn extensions(index: &Index, its: &Services) -> Vec<Value> {
 }
 
 pub struct SummaryInputs<'a> {
-    pub devices: &'a [Value],
+    pub devices: &'a [DeviceInfo],
     pub profiles: &'a [Value],
     pub connectors: &'a [Value],
     pub skill_sources: &'a [Value],
@@ -542,7 +543,7 @@ pub fn summary(inputs: SummaryInputs<'_>) -> Value {
         .iter()
         .map(|source| source["total_count"].as_u64().unwrap_or(0).max(1) as usize)
         .sum();
-    let devices_needs_you = !stale && devices.iter().any(|d| d["mark"] == "needs_you");
+    let devices_needs_you = !stale && devices.iter().any(|it| it.mark == Some(State::NeedsYou));
     let profiles_needs_you = !stale && manages && profiles.iter().any(|p| p["needs_you"] == true);
     let connectors_needs_you =
         !stale && manages && connectors.iter().any(|c| c["needs_you"] == true);

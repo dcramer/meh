@@ -67,7 +67,7 @@ fun SettingsScreen(
     val pages = rememberSaveableStateHolder()
     val page = path.last()
     val profiles = gateway.state.rows("profiles")
-    val devices = gateway.state.rows("devices")
+    val devices = gateway.devices.devices
     val connectors = gateway.state.rows("connectors")
     val skillSources = gateway.state.rows("skill_sources")
     val extensions = gateway.state.rows("extensions")
@@ -91,12 +91,12 @@ fun SettingsScreen(
                 val id = page.substringAfter(':', profiles.firstOrNull()?.str("id").orEmpty())
                 ProfileScreen(gateway, profiles.find { it.str("id") == id }, ::back)
             }
-            "devices" -> DevicesScreen(gateway, devices, device, ::back) { open("device:$it") }
+            "devices" -> DevicesScreen(gateway, device, ::back) { open("device:$it") }
             "device" -> {
-                val workers = devices.filter { it.bool("worker") }
-                val shown = workers.firstOrNull { it.rows("needs").isNotEmpty() } ?: workers.firstOrNull()
-                val id = page.substringAfter(':', shown?.str("id").orEmpty())
-                DeviceScreen(gateway, devices.find { it.str("id") == id }, device, ::back, openThread)
+                val workers = devices.filter { it.worker }
+                val shown = workers.firstOrNull { it.needs.isNotEmpty() } ?: workers.firstOrNull()
+                val id = page.substringAfter(':', shown?.id.orEmpty())
+                DeviceScreen(gateway, devices.find { it.id == id }, device, ::back, openThread)
             }
             "connectors" -> ConnectorsScreen(gateway, ::back) { open("connector:$it") }
             "connector" -> {
@@ -261,7 +261,7 @@ internal fun HubRow(
     }
     Setting(title, aloud = spoken, leading = { Icon(icon) }, trailing = {
         if (value.isNotEmpty()) Text(value, style = Type.control, color = look.quiet)
-        if (needsYou) StateMark("needs_you")
+        if (needsYou) StateMark(RowState.NeedsYou)
     }, open = open)
 }
 
@@ -343,7 +343,7 @@ private fun Settings(gateway: Gateway, device: String, showSidebar: (() -> Unit)
     SettingsPage("Settings", null, showSidebar = showSidebar, backToThreads = true) {
         RowGroup("Gateway") {
             HubRow(
-                Icons.computer, "Devices", gateway.state.str("devices_say"),
+                Icons.computer, "Devices", gateway.devices.says,
                 needsYou = summary?.bool("devices_needs_you") == true
             ) { open("devices") }
             HubRow(
@@ -416,37 +416,37 @@ private fun Settings(gateway: Gateway, device: String, showSidebar: (() -> Unit)
 @Composable
 private fun DevicesScreen(
     gateway: Gateway,
-    devices: List<JSONObject>,
     device: String,
     back: () -> Unit,
     open: (String) -> Unit
 ) {
     val look = LocalLook.current
-    val areOld = gateway.state.bool("devices_are_old")
+    val devices = gateway.devices.devices
+    val areOld = gateway.devices.isOld
     val summary = gateway.state.obj("settings")
     var typed by rememberSaveable { mutableStateOf("") }
     val query = typed.trim()
     val shown = remember(devices, query) {
         if (query.isEmpty()) devices
         else devices.filter { one ->
-            one.str("name").contains(query, ignoreCase = true) ||
-                one.str("system").contains(query, ignoreCase = true) ||
-                one.str("agent_names").contains(query, ignoreCase = true) ||
-                one.strings("tags").any { it.contains(query, ignoreCase = true) }
+            one.name.contains(query, ignoreCase = true) ||
+                one.system.contains(query, ignoreCase = true) ||
+                one.agentNames.contains(query, ignoreCase = true) ||
+                one.tags.any { it.contains(query, ignoreCase = true) }
         }
     }
-    val (computers, clients) = shown.partition { it.bool("gateway") || it.bool("worker") }
-    val row = @Composable { one: JSONObject ->
-        val isThis = one.bool("you")
+    val (computers, clients) = shown.partition { it.gateway || it.worker }
+    val row = @Composable { one: DeviceInfo ->
+        val isThis = one.you
         Setting(
-            one.str("name"), if (isThis && one.isNull("mark")) "This $device" else one.str("says"),
-            isFaint = areOld && !isThis, isEmphasized = one.bool("is_short") && !areOld,
-            tag = if (one.bool("gateway")) "Gateway" else "",
-            leading = { Icon(one.str("icon")) },
-            trailing = { if (!one.isNull("mark")) StateMark(one.str("mark")) }
-        ) { open(one.str("id")) }
+            one.name, if (isThis && one.mark == null) "This $device" else one.says,
+            isFaint = areOld && !isThis, isEmphasized = one.isShort && !areOld,
+            tag = if (one.gateway) "Gateway" else "",
+            leading = { Icon(one.icon) },
+            trailing = { if (one.mark != null) StateMark(one.mark) }
+        ) { open(one.id) }
     }
-    SettingsPage("Devices", back, if (areOld) gateway.state.str("devices_say") else "") {
+    SettingsPage("Devices", back, if (areOld) gateway.devices.says else "") {
         if (summary?.bool("search_devices") == true || typed.isNotEmpty()) {
             FilterField("Search devices", typed, hasIcon = true) { typed = it }
         }
@@ -461,13 +461,13 @@ private fun DevicesScreen(
 @Composable
 private fun DeviceScreen(
     gateway: Gateway,
-    one: JSONObject?,
+    one: DeviceInfo?,
     device: String,
     back: () -> Unit,
     openThread: (String) -> Unit
 ) {
-    val id = one?.str("id").orEmpty()
-    val isWorker = one?.bool("worker") == true
+    val id = one?.id.orEmpty()
+    val isWorker = one?.worker == true
     LaunchedEffect(id, isWorker) {
         if (id.isEmpty() || !isWorker) return@LaunchedEffect
         while (true) {
@@ -478,27 +478,27 @@ private fun DeviceScreen(
     DisposableEffect(id) {
         onDispose { gateway.ask("device_load", "device" to JSONObject.NULL) }
     }
-    val state = one?.str("state").orEmpty()
-    val kind = one?.str("kind").orEmpty()
+    val state = one?.state.orEmpty()
+    val kind = one?.kind.orEmpty()
     val status = when {
-        one?.bool("you") == true -> "This $device"
-        one?.bool("gateway") == true -> "Gateway, ${state.replaceFirstChar { it.lowercase() }}"
+        one?.you == true -> "This $device"
+        one?.gateway == true -> "Gateway, ${state.replaceFirstChar { it.lowercase() }}"
         !isWorker && kind.isNotEmpty() -> if (state.isEmpty()) kind else "$kind, ${state.replaceFirstChar { it.lowercase() }}"
         else -> state
     }
-    val load = gateway.deviceLoad?.takeIf { it.str("device") == id }
-    val areOld = gateway.state.bool("devices_are_old")
-    val asOf = if (areOld) gateway.state.str("devices_say") else ""
+    val load = gateway.deviceLoad?.takeIf { it.device == id }
+    val areOld = gateway.devices.isOld
+    val asOf = if (areOld) gateway.devices.says else ""
     val note = when {
         asOf.isEmpty() -> status
         status.isEmpty() -> asOf
         else -> "$asOf: ${status.replaceFirstChar { it.lowercase() }}"
     }
     val look = LocalLook.current
-    val name = one?.str("name") ?: "Device"
-    val canRename = one?.bool("can_rename") == true && !areOld
-    val canManage = one?.bool("can_manage") == true && !areOld
-    val isSuspended = one?.bool("suspended") == true
+    val name = one?.name ?: "Device"
+    val canRename = one?.canRename == true && !areOld
+    val canManage = one?.canManage == true && !areOld
+    val isSuspended = one?.suspended == true
     var menu by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf<String?>(null) }
     SettingsPage(name, back, note, trailing = {
@@ -527,31 +527,27 @@ private fun DeviceScreen(
         }
     }) {
         if (one == null) return@SettingsPage
-        val needs = one.rows("needs")
+        val needs = one.needs
         if (needs.isNotEmpty()) SettingsGroup {
             for (need in needs) NeedRow(gateway, need, areOld)
         }
-        if (one.bool("worker") && load != null) {
+        if (one.worker && load != null) {
             DeviceLoadSection(load, openThread)
         }
-        val switches = one.rows("switches")
+        val switches = one.switches
         if (switches.isNotEmpty()) {
-            val canEdit = one.bool("can_change_scopes") && !areOld
+            val canEdit = one.canChangeScopes && !areOld
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 RowGroup("Permissions") {
                     for (item in switches) {
-                        val scope = item.str("scope")
-                        val title = item.str("title")
-                        val detail = item.str("detail")
-                        val isOn = item.bool("on")
                         Box(
                             Modifier
-                                .press(canEdit, Role.Switch) { gateway.turnScope(id, scope, !isOn) }
+                                .press(canEdit, Role.Switch) { gateway.turnScope(id, item.scope, !item.on) }
                                 .clearAndSetSemantics {
-                                    contentDescription = title
+                                    contentDescription = item.title
                                     role = Role.Switch
-                                    toggleableState = ToggleableState(isOn)
-                                    stateDescription = if (isOn) "On" else "Off"
+                                    toggleableState = ToggleableState(item.on)
+                                    stateDescription = if (item.on) "On" else "Off"
                                 }
                         ) {
                             Panel {
@@ -561,18 +557,18 @@ private fun DeviceScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Text(title, style = Type.control, color = LocalLook.current.text)
-                                        Text(detail, style = Type.note, color = LocalLook.current.quiet)
+                                        Text(item.title, style = Type.control, color = LocalLook.current.text)
+                                        Text(item.detail, style = Type.note, color = LocalLook.current.quiet)
                                     }
                                     Box(Modifier.alpha(if (canEdit) 1f else 0.5f)) {
-                                        Switch(isOn)
+                                        Switch(item.on)
                                     }
                                 }
                             }
                         }
                     }
                 }
-                if (one.bool("you")) {
+                if (one.you) {
                     Text(
                         "Change these permissions on another device.",
                         Modifier.padding(horizontal = 4.dp),
@@ -583,14 +579,14 @@ private fun DeviceScreen(
             }
         }
         val facts = listOf(
-            "System" to one.str("system"), "Graphics" to one.str("graphics"), "Version" to one.str("release"),
-            "Agents" to one.str("agent_names"), "Tags" to one.strings("tags").joinToString(", ")
+            "System" to one.system, "Graphics" to one.graphics.orEmpty(), "Version" to one.release,
+            "Agents" to one.agentNames, "Tags" to one.tags.joinToString(", ")
         ).filter { it.second.isNotEmpty() }
         if (facts.isNotEmpty()) RowGroup("Details") {
             for ((label, value) in facts) Fact(label, value)
         }
-        if (one.bool("worker")) {
-            load?.obj("cleaned")?.let { DeviceCleanedSection(it, openThread) }
+        if (one.worker) {
+            load?.report?.cleaned?.let { DeviceCleanedSection(it, openThread) }
         }
     }
     when (dialog) {
@@ -607,12 +603,12 @@ private fun DeviceScreen(
 @Composable
 internal fun RemoveDeviceDialog(gateway: Gateway, device: String, dismiss: () -> Unit, remove: () -> Unit) {
     val look = LocalLook.current
-    val its = gateway.state.rows("devices").find { it.str("id") == device }
-    val name = its?.str("name") ?: "this device"
-    val removal = its?.obj("removal")
-    val commands = removal?.strings("commands").orEmpty()
+    val its = gateway.devices.devices.find { it.id == device }
+    val name = its?.name ?: "this device"
+    val removal = its?.removal
+    val commands = removal?.commands.orEmpty()
     ConfirmAction("Remove $name?", "Remove device", dismiss, remove, removes = true) {
-        if (removal != null) Text(removal.str("says"), style = Type.control, color = look.quiet)
+        if (removal != null) Text(removal.says, style = Type.control, color = look.quiet)
         if (commands.isNotEmpty()) SelectionContainer {
             Text(commands.joinToString("\n"), style = Type.mono(Size.label), color = look.text)
         }
@@ -620,28 +616,27 @@ internal fun RemoveDeviceDialog(gateway: Gateway, device: String, dismiss: () ->
 }
 
 @Composable
-private fun NeedRow(gateway: Gateway, need: JSONObject, isOld: Boolean) {
-    val (words, button) = need.str("words") to need.str("button")
-    val actions = need.rows("actions")
-    var confirmRemove by remember { mutableStateOf<JSONObject?>(null) }
+private fun NeedRow(gateway: Gateway, need: DeviceNeed, isOld: Boolean) {
+    val words = need.words
+    var confirmRemove by remember { mutableStateOf<DeviceAction?>(null) }
     confirmRemove?.let { pending ->
-        RemoveDeviceDialog(gateway, pending.str("device"), { confirmRemove = null }) {
+        RemoveDeviceDialog(gateway, pending.device, { confirmRemove = null }) {
             gateway.deviceAction(pending)
             confirmRemove = null
         }
     }
     Panel {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            StateMark(need.str("state"))
+            StateMark(need.state)
             Text(words, Modifier.weight(1f), style = Type.control, color = LocalLook.current.text)
-            if (button.isNotEmpty()) {
-                PlainButton(button, "$button, $words", isOn = !isOld) { gateway.signIn(need.str("sign_in")) }
-            } else if (actions.isNotEmpty()) {
+            if (need.signIn != null) {
+                val label = need.signIn.label
+                PlainButton(label, "$label, $words", isOn = !isOld) { gateway.signIn(need.signIn.to) }
+            } else if (need.actions.isNotEmpty()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (action in actions) {
-                        val label = action.str("label")
-                        PlainButton(label, "$label, $words", isOn = !isOld) {
-                            if (action.bool("danger")) confirmRemove = action
+                    for (action in need.actions) {
+                        PlainButton(action.label, "${action.label}, $words", isOn = !isOld) {
+                            if (action.command == DeviceCommand.Remove) confirmRemove = action
                             else gateway.deviceAction(action)
                         }
                     }

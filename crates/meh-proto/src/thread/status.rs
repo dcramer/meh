@@ -11,6 +11,11 @@ use serde::{Deserialize, Serialize};
     derive(ts_rs::TS),
     ts(rename = "SubthreadState")
 )]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    schemars(rename = "RowState")
+)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
     NeedsYou,

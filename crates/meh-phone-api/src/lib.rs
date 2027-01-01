@@ -1,12 +1,17 @@
 #[cfg(test)]
 mod codegen;
+mod device_load;
+mod devices;
 
+pub use device_load::*;
+pub use devices::*;
 use serde::Serialize;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "heard", rename_all = "snake_case")]
 pub enum PhoneEvent {
     Standing(GatewayStatus),
+    DeviceLoad(Box<DeviceLoad>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

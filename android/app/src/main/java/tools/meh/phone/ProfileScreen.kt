@@ -28,8 +28,8 @@ import org.json.JSONObject
 
 internal val Gateway.manages: Boolean get() = state.bool("manages")
 
-internal val Gateway.onlineWorkers: List<JSONObject>
-    get() = state.rows("devices").filter { it.bool("worker") && it.bool("online") }
+internal val Gateway.onlineWorkers: List<DeviceInfo>
+    get() = devices.devices.filter { it.worker && it.isOnline }
 
 @Composable
 internal fun ProfilesScreen(gateway: Gateway, back: () -> Unit, open: (String) -> Unit) {
@@ -75,7 +75,7 @@ internal fun ProfilesScreen(gateway: Gateway, back: () -> Unit, open: (String) -
                     aloud = profile.str("aloud"),
                     leading = { Icon(profile.str("icon"), 22.dp, look.code) },
                     trailing = {
-                        if (profile.bool("needs_you")) StateMark("needs_you")
+                        if (profile.bool("needs_you")) StateMark(RowState.NeedsYou)
                         else if (profile.bool("has_update")) Icon("arrow-up", 14.dp, look.quiet)
                     }
                 ) { open(profile.str("id")) }
@@ -202,7 +202,7 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
             SettingsGroup {
                 Panel {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        StateMark("needs_you")
+                        StateMark(RowState.NeedsYou)
                         Text(profile.str("needs"), Modifier.weight(1f), style = Type.sans(Size.control, FontWeight.Medium), color = look.text)
                         if (!profile.isNull("sign_in_button")) {
                             PlainButton(profile.str("sign_in_button")) { signingIn = needs }
@@ -214,7 +214,7 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
             SettingsGroup {
                 Panel {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        StateMark("needs_you")
+                        StateMark(RowState.NeedsYou)
                         Text("No model selected", Modifier.weight(1f), style = Type.sans(Size.control, FontWeight.Medium), color = look.text)
                         if (gateway.manages) {
                             PlainButton("Choose models") { pickingModels = true }

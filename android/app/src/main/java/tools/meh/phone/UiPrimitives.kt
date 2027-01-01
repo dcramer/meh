@@ -374,20 +374,20 @@ internal fun spinAngle(turns: Boolean, roundMs: Long): () -> Float {
 
 @Composable
 fun StateMark(
-    state: String,
+    state: RowState?,
     working: Boolean = false,
     turnIndex: Int = 0,
     turnCount: Int = 1,
     boxSize: Dp = Size.icon
 ) {
     val look = LocalLook.current
-    val clock = ringClock(state == "working" && working && !LocalStill.current)
+    val clock = ringClock(state == RowState.Working && working && !LocalStill.current)
     Box(Modifier.size(boxSize), contentAlignment = Alignment.Center) {
         when (state) {
-            "needs_you" -> Dot(look.needsYou)
-            "failed" -> Dot(look.failed)
-            "unread" -> Dot(look.news)
-            "working" -> {
+            RowState.NeedsYou -> Dot(look.needsYou)
+            RowState.Failed -> Dot(look.failed)
+            RowState.Unread -> Dot(look.news)
+            RowState.Working -> {
                 Spacer(
                     Modifier
                         .size(10.dp)
@@ -407,7 +407,7 @@ fun StateMark(
                         }
                 )
             }
-            "later" -> {
+            RowState.Later -> {
                 Spacer(
                     Modifier
                         .size(10.dp)
@@ -426,6 +426,7 @@ fun StateMark(
                         }
                 )
             }
+            RowState.Quiet, null -> {}
         }
     }
 }

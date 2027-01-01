@@ -42,15 +42,6 @@ struct ReplyTo: Equatable, Sendable {
     }
 }
 
-enum RowState: String, Codable, Sendable {
-    case needsYou = "needs_you"
-    case failed
-    case unread
-    case working
-    case later
-    case quiet
-}
-
 struct ProjectIconInfo: Codable, Hashable, Sendable {
     let kind: String
     let label: String?
@@ -239,61 +230,7 @@ struct SpeechWord: Codable, Identifiable, Equatable, Sendable {
     var id: String { word }
 }
 
-struct ClientSwitch: Codable, Hashable, Sendable {
-    let scope: String
-    let title: String
-    let detail: String
-    let on: Bool
-}
-
-struct DeviceAction: Codable, Hashable, Sendable {
-    let label: String
-    let action: String
-    let device: String
-    let question: String?
-    let danger: Bool?
-}
-
-struct DeviceRemoval: Codable, Equatable, Sendable {
-    let says: String
-    let commands: [String]
-}
-
-struct DeviceInfo: Codable, Identifiable, Equatable, Sendable {
-    let id: String
-    let name: String
-    let icon: String
-    let kind: String?
-    let gateway: Bool
-    let you: Bool
-    let state: String
-    let says: String
-    let isShort: Bool
-    let mark: RowState?
-    let needs: [DeviceNeed]
-    let switches: [ClientSwitch]?
-    let canChangeScopes: Bool?
-    let canRename: Bool?
-    let canManage: Bool?
-    let removal: DeviceRemoval?
-    let online: Bool
-    let suspended: Bool?
-    let worker: Bool
-    let agents: [String]
-    let agentNames: String
-    let tags: [String]
-    let system: String
-    let graphics: String?
-    let release: String
-}
-
-struct DeviceNeed: Codable, Hashable, Sendable {
-    let words: String
-    let state: RowState
-    let signIn: String?
-    let button: String?
-    let actions: [DeviceAction]?
-}
+extension DeviceInfo: Identifiable {}
 
 struct ProfileDevice: Codable, Identifiable, Equatable, Sendable {
     let id: String
@@ -374,7 +311,7 @@ struct SignInPrompt: Equatable, Sendable {
     let habitat: String?
 }
 
-struct Todo: Codable, Identifiable, Equatable, Sendable {
+struct Todo: Decodable, Identifiable, Equatable, Sendable {
     let key: String
     let words: String
     let icon: String
@@ -437,7 +374,7 @@ struct PinnedArtifact: Codable, Equatable, Identifiable, Sendable {
     let menu: [[ArtifactMenuItem]]?
 }
 
-private struct ViewHeard: Codable {
+private struct ViewHeard: Decodable {
     let synced: Bool
     let greeting: String
     let illustration: String
@@ -453,9 +390,7 @@ private struct ViewHeard: Codable {
     let conversationView: String?
     let threads: [String: ThreadInfo]
     let projects: [ProjectInfo]
-    let devices: [DeviceInfo]
-    let devicesSay: String
-    let devicesAreOld: Bool
+    let devices: DeviceList
     let manages: Bool
     let canOperate: Bool?
     let canAdmin: Bool?
@@ -1484,9 +1419,9 @@ final class Gateway {
         conversationView = view.conversationView ?? "summary"
         threads = view.threads
         projects = view.projects
-        devices = view.devices
-        devicesSay = view.devicesSay
-        devicesAreOld = view.devicesAreOld
+        devices = view.devices.devices
+        devicesSay = view.devices.says
+        devicesAreOld = view.devices.isOld
         manages = view.manages
         canOperate = view.canOperate ?? true
         canAdmin = view.canAdmin ?? false
@@ -1674,19 +1609,12 @@ final class Gateway {
     }
 
     func deviceAction(_ action: DeviceAction) {
-        switch action.action {
-        case "settle":
-            if let question = action.question {
-                tell(["ask": "settle_question", "device": action.device, "question": question])
-            }
-        case "suspend":
-            tell(["ask": "suspend_device", "device": action.device])
-        case "resume":
-            tell(["ask": "resume_device", "device": action.device])
-        case "remove":
-            tell(["ask": "remove_device", "device": action.device])
-        default:
-            break
+        switch action.command {
+        case .settle(let question):
+            tell(["ask": "settle_question", "device": action.device, "question": question])
+        case .suspend: suspendDevice(action.device)
+        case .resume: resumeDevice(action.device)
+        case .remove: removeDevice(action.device)
         }
     }
 
