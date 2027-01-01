@@ -1962,13 +1962,15 @@ test("pictures side by side are as tall as each other, and whole", async () => {
   }
 });
 
-test("background commands show a terminal mark in mono, helpers keep the ring, and the unified dock sits right below", async () => {
+test("background commands show a terminal mark and read like the other rows, helpers keep the ring, and the unified dock sits right below", async () => {
   const { tab, scene } = await host.open("queue");
   await teller(tab, scene)({ kind: "background", tasks: [{ id: "b1", subject: "npm test" }, { id: "b2", subject: "Check routes", helper: "h1" }] });
   const apart = await tab.run<number>(`const at = (all) => [...document.querySelectorAll(all)].at(-1).getBoundingClientRect(); return at(".going").top - at(".turn:last-child .fold .act").bottom`);
   assert.ok(apart >= 10 && apart <= 18, `${apart}`);
   const kinds = await tab.run<{ isCommand: boolean; icon: string }[]>(`return [...document.querySelectorAll(".task")].map((row) => ({ isCommand: row.classList.contains("is-command"), icon: row.querySelector(".mark .icon").classList[1] }))`);
   assert.deepEqual(kinds, [{ isCommand: true, icon: "is-run" }, { isCommand: false, icon: "is-background" }]);
+  const fonts = await tab.run<string[]>(`return [...document.querySelectorAll(".going .title")].map((title) => getComputedStyle(title).font)`);
+  assert.equal(new Set(fonts).size, 1, fonts.join("\n"));
   const marks = await tab.run<string[]>(`return [".task:not(.is-command) .mark", ".plan .doing .mark"].map((all) => document.querySelector(all + " .icon").innerHTML)`);
   assert.equal(new Set(marks).size, 1, marks.join("\n"));
   const rows = await tab.run<number[]>(`return [...document.querySelectorAll(".plan li")].map((row) => row.getBoundingClientRect().height)`);

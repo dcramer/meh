@@ -200,7 +200,6 @@ main:has(> .agent-off:not([hidden])) .resume { display: none; }
 :is(.going, .subthreads) .mark { display: grid; place-items: center; }
 .task { grid-template-columns: var(--mark) minmax(0, auto) minmax(0, 1fr) auto auto; }
 .task .title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.task.is-command .title { font-family: var(--mono); font-size: 13px; font-weight: 400; }
 .task.is-command > .mark .icon { color: var(--ring); }
 .task .latest-line { font-size: 12px; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 .task .took { min-width: 3ch; text-align: right; }
