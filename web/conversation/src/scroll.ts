@@ -1,7 +1,6 @@
 import type { Place } from "./proto.ts";
 
 export const SMALLEST_WINDOW = 100;
-const NEAR_BOTTOM_PX = 48;
 const STILL_MS = 150;
 const IN_SIGHT_PX = 64;
 const BELOW_THE_FADE_PX = 20;
@@ -86,7 +85,7 @@ export class Scroll {
 
   settle() {
     if (this.#paused) return;
-    if (this.#following && this.#viewSize() === this.#settledSize && this.#youWentUp()) this.#follow(false);
+    if (this.#box.scrollTop !== this.#lastTop && this.#viewSize() === this.#settledSize) this.#trackMovement();
     if (this.#following) {
       if (!this.#isGliding) this.#box.scrollTop = this.#box.scrollHeight;
     } else if (this.#anchor?.node.isConnected) {
@@ -108,8 +107,13 @@ export class Scroll {
     this.settle();
   }
 
-  #youWentUp(): boolean {
-    return this.#box.scrollTop < this.#lastTop - (this.#isGliding ? 0 : 1) && !this.#atBottom();
+  #trackMovement() {
+    if (!this.#following && this.#box.scrollTop < this.#lastTop && this.#atBottom()) {
+      this.#youMoved(0);
+      this.#lastTop = this.#box.scrollTop;
+    }
+    if (this.#atBottom()) this.#follow(true);
+    else if (this.#box.scrollTop < this.#lastTop) this.#follow(false);
   }
 
   #takeBack(moved: number) {
@@ -136,7 +140,7 @@ export class Scroll {
 
   #atBottom(): boolean {
     const { scrollTop, scrollHeight, clientHeight } = this.#box;
-    return scrollHeight - scrollTop - clientHeight <= NEAR_BOTTOM_PX;
+    return scrollHeight - scrollTop - clientHeight < 1;
   }
 
   #holdsBadly(node: Element): boolean {
@@ -247,8 +251,7 @@ export class Scroll {
     if (this.#isTouched) this.#isGliding = true;
     if (this.#viewSize() !== this.#settledSize) this.settle();
     else {
-      if (this.#atBottom()) this.#follow(true);
-      else if (this.#youWentUp()) this.#follow(false);
+      this.#trackMovement();
       if (!this.#following) this.#youMoved(this.#box.scrollTop - this.#lastTop);
       this.#lastTop = this.#box.scrollTop;
     }

@@ -2923,6 +2923,107 @@ test("a slow scroll leaves the end while a question is too far away to be drawn,
   assert.equal(await line(), "asking-line");
 });
 
+async function writing() {
+  const { tab, scene } = await host.open("long", { height: 700, edit: (scene) => Object.assign(scene, many(3, NOW)) });
+  const tell = teller(tab, scene);
+  await tell({ kind: "turn_started" });
+  await tab.run(atRest);
+  const write = (id: string) => tell({ kind: "replied", id, content: [{ type: "text", text: "The tests passed.\n\nHere are the results." }] });
+  const top = () => tab.run<number>(`return ${box('[data-key="a2"] p')}.top`);
+  return { tab, write, top };
+}
+
+test("a slow scroll leaves growing output in place until you return to the end", async () => {
+  const { tab, write, top } = await writing();
+  const from = await top();
+  assert.ok(from > 0 && from < 600);
+  let went = 0;
+  for (const by of [1, 2, 6, 12, 12, 12, 6]) {
+    await wheelUp(tab, by);
+    went += by;
+    await write(`reply-${went}`);
+    assert.equal(await top(), from + went);
+    assert.ok(await tab.run<number>(pxFromEnd) > went);
+  }
+  assert.equal(await tab.run("return document.querySelector('.latest').innerText.trim()"), "Latest, 7 new");
+  await tab.run(`const b = document.querySelector(".scroll"); b.scrollTop = b.scrollHeight - b.clientHeight - 1; ${frame}`);
+  assert.equal(await tab.run(pxFromEnd), 1);
+  await write("almost");
+  assert.ok(await tab.run<number>(pxFromEnd) > 1);
+  await tab.run(`document.querySelector(".scroll").scrollTop = 1e6; ${frame}`);
+  await write("back");
+  assert.equal(await tab.run(pxFromEnd), 0);
+});
+
+test("a reply leaves the scroll bar where you hold it", async () => {
+  const { tab, write, top } = await writing();
+  const x = await tab.run<number>("const b = document.querySelector('.scroll'); return (b.clientWidth + b.offsetWidth) / 2");
+  const mouse = (type: string, y: number) => tab.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+  await mouse("mousePressed", 620);
+  await mouse("mouseMoved", 608);
+  const gap = await tab.until<number>(pxFromEnd);
+  assert.ok(gap > 0 && gap < 48, String(gap));
+  const before = await top();
+  await write("more");
+  await tab.run(atRest);
+  assert.equal(await top(), before);
+  await mouse("mouseReleased", 608);
+});
+
+test("returning to the end counts even when the composer grows before the scroll event", async () => {
+  const { tab, write } = await writing();
+  await tab.run(back(100));
+  await tab.run(`document.querySelector(".scroll").scrollTop = 1e6; meh.hear({ tell: "inset", bottom: 120, joined: true }); ${frame}`);
+  await write("more");
+  assert.equal(await tab.run(pxFromEnd), 0);
+});
+
+test("when content above shrinks past the end, the line you're reading stays put", async () => {
+  const { tab, top } = await writing();
+  await tab.run(`document.querySelector(".turn").style.paddingBottom = "100px"; ${atRest}`);
+  await wheelUp(tab, 20);
+  const before = await top();
+  await tab.run(`document.querySelector(".turn").style.paddingBottom = "";
+    meh.hear({ tell: "inset", bottom: 20, joined: true });
+    ${atRest}`);
+  assert.equal(await top(), before);
+  assert.equal(await tab.run(pxFromEnd), 40);
+});
+
+test("the end stays followed as a step folds, the composer changes height and the keyboard opens", async () => {
+  const { tab, scene } = await host.open("running", { platform: "mobile", width: 375, height: 240 });
+  const end = async () => {
+    await tab.run(atRest);
+    assert.equal(await tab.run(pxFromEnd), 0);
+    assert.equal(await tab.run("return document.querySelector('.latest').hidden"), true);
+  };
+  await tab.run(`meh.hear({ tell: "inset", bottom: 80, joined: true }); ${unfold} ${frame} ${goingOn}.click(); ${frame} meh.hear({ tell: "latest" });`);
+  await end();
+  const height = await tab.run<number>("return document.querySelector('.scroll').scrollHeight");
+  await tab.run(`${goingOn}.click();`);
+  await end();
+  assert.ok(await tab.run<number>("return document.querySelector('.scroll').scrollHeight") < height);
+  for (const bottom of [120, 119, 32]) {
+    await tab.run(`meh.hear({ tell: "inset", bottom: ${bottom}, joined: true });`);
+    await end();
+  }
+  await tab.size(375, 160);
+  await end();
+  await tab.size(375, 240);
+  await end();
+  await teller(tab, scene)(said("more", "The limiter works.\n\nI'll check the headers next."));
+  await end();
+  await tab.run(`const b = document.querySelector(".scroll");
+    b.dispatchEvent(new TouchEvent("touchstart", { bubbles: true }));
+    b.scrollTop -= 1;
+    meh.hear({ tell: "inset", bottom: 120, joined: true });
+    ${frame}
+    b.dispatchEvent(new TouchEvent("touchend", { bubbles: true }));
+    b.scrollTop -= 2;
+    ${atRest}`);
+  assert.equal(await tab.run(pxFromEnd), 1 + (120 - 32) + 2);
+});
+
 test("a question taller than what's seen starts at its top, also once a keyboard takes the room", async () => {
   const much = await host.open("asksMuch", { width: 375, height: 460, platform: "mobile" });
   await much.tab.run(atRest);
