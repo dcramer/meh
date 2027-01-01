@@ -13,6 +13,7 @@ mod composer;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod dock;
 mod draft_field;
+mod drawing;
 mod escape_key;
 mod file_download;
 #[cfg(debug_assertions)]
@@ -23,6 +24,7 @@ mod icon_picker;
 mod icon_tiles;
 mod icons;
 mod keys;
+mod landscape;
 #[cfg(target_os = "linux")]
 mod linux;
 mod logos;

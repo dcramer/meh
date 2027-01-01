@@ -216,7 +216,7 @@ export const programs = {
         const on = (t, off) => [from[0] + dx * t - dy * off * out, from[1] + dy * t + dx * off * out];
         return smooth([on(0, 0), on(0.36, 0.02), on(0.4, 0.07), on(0.33, 0.17), on(0.5, 0.27), on(0.67, 0.17), on(0.6, 0.07), on(0.64, 0.02), on(1, 0)], { apart: 3 });
       };
-      const [a, b, d, e] = [[x - 14, y - 150], [x - 150, y - 150], [x - 150, y + 4], [x - 14, y + 4]];
+      const [a, b, d, e] = [[x - 14, y - 150], [x - 150, y - 150], [x - 150, y + 18], [x - 14, y + 18]];
       const piece = [a, b, d, ...side(d, e, -1), ...side(e, a, 1)];
       const disc = ellipse(x, y, r, r, { steps: 80 });
       body("moon", x, y, r, { lids: 0.35, gaze: [-0.08, 0] });
@@ -257,8 +257,8 @@ export const programs = {
 
   sunrise: {
     paint({ body, inside, sea, stars, line }) {
-      const level = 188;
-      inside([[0, 0], [720, 0], [720, level + 4], [0, level + 4]], () => body("sun", 360, level, 108, { lids: 0.35, gaze: [0, 0.01] }));
+      const level = 202;
+      inside([[0, 0], [720, 0], [720, level + 4], [0, level + 4]], () => body("sun", 360, level - 14, 108, { lids: 0.35, gaze: [0, 0.01] }));
       sea(level, 310, { first: 5, grow: 1.15 });
       for (const [x, y, wide] of [[120, 84, 60], [156, 96, 80], [604, 70, 70], [574, 82, 56]]) line([[x - wide / 2, y], [x + wide / 2, y]], 1.6);
       stars([50, 40, 6], [210, 36, 4], [90, 140, 4], [520, 30, 4], [676, 40, 6], [650, 140, 4]);

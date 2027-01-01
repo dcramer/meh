@@ -5916,6 +5916,7 @@ dependencies = [
  "qrcode",
  "rand 0.10.5",
  "raw-window-handle",
+ "resvg",
  "rust-embed",
  "serde",
  "serde_json",

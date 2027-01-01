@@ -21,7 +21,6 @@ const BUILT_INTO_NOTHING = [
 ];
 const ALSO_READ_BY = [
   { files: /^agents\//, crates: ['mehd', 'meh-claude'] },
-  { files: /^brand\/greetings\//, crates: [APP] },
   { files: /^web\/conversation\//, crates: [APP, PAGES], browser: true },
   { files: /^web\/conversation\/(src\/proto\.ts|src\/frame\/limits\.ts|src\/frame\/tokens\.css|src\/frame\/pr-status\.ts|src\/pr-status\.ts|src\/live-status\.ts|src\/column\.css|src\/corners\.css|src\/buttons\.css|dev\/looks\.ts|test\/from-rust\.ts)$/, crates: ['meh-client'] },
   { files: /^scripts\/(pages\.sh|packages\.sh|packages-to-install\.mjs)$/, crates: [PAGES] },

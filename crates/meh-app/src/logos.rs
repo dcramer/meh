@@ -84,40 +84,10 @@ pub fn is_in_the_app(name: &str) -> bool {
     in_the_app(&format!("icons/{name}.svg")).is_some()
 }
 
-fn greeting(name: &str) -> Option<&'static [u8]> {
-    macro_rules! images {
-        ($($scene:literal),*) => {
-            match name {
-                $(
-                    concat!($scene, "-light") => Some(include_bytes!(concat!("../../../brand/greetings/", $scene, "-light.png"))),
-                    concat!($scene, "-dark") => Some(include_bytes!(concat!("../../../brand/greetings/", $scene, "-dark.png"))),
-                    concat!($scene, "-light-writing") => Some(include_bytes!(concat!("../../../brand/greetings/", $scene, "-light-writing.png"))),
-                    concat!($scene, "-dark-writing") => Some(include_bytes!(concat!("../../../brand/greetings/", $scene, "-dark-writing.png"))),
-                )*
-                _ => None,
-            }
-        };
-    }
-    images!(
-        "lamp-morning",
-        "lamp-afternoon",
-        "lamp-evening",
-        "typewriter-morning",
-        "typewriter-afternoon",
-        "typewriter-evening",
-        "spool-morning",
-        "spool-afternoon",
-        "spool-evening"
-    )
-}
-
 pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        if let Some(name) = path.strip_prefix("greetings/") {
-            return Ok(greeting(name).map(|png| Cow::Owned(in_an_svg(png, 760, 310))));
-        }
         let or_puzzle = || path.starts_with("icons/").then(|| in_the_app(PUZZLE))?;
         Ok(in_the_app(path).or_else(or_puzzle))
     }

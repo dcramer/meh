@@ -266,7 +266,7 @@ impl Composer {
         });
     }
 
-    fn field(&self) -> &Entity<TextareaState> {
+    pub(crate) fn field(&self) -> &Entity<TextareaState> {
         self.input.field()
     }
 

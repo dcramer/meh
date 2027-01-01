@@ -172,7 +172,8 @@ impl Shell {
         let show_horizon = f32::from(window.viewport_size().height) >= 560.;
         frame
             .when(show_horizon, |its| {
-                its.child(sky::render_horizon(needs_you, cx))
+                let is_new_thread = matches!(self.at, At::New(_)) && !self.shows_trouble;
+                its.child(self.horizon.render(needs_you, is_new_thread, cx))
             })
             .children(self.render_trouble_line(cx))
             .child(self.render_sidebar_footer(cx))

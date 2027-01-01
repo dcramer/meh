@@ -17,6 +17,8 @@ use crate::{
     escape_key::EscapeKey,
     file_download::FileDownload,
     html_page::{HtmlView, HtmlViewEvent},
+    landscape::NewThreadHorizon,
+    mascot::Mascot,
     motion::{News, pace},
     overlays::{Answer, Kind, Overlay, then},
     page::{self, PageEvent},
@@ -221,6 +223,8 @@ pub struct Shell {
     back: Vec<At>,
     pub composer: Composer,
     pub tips: Entity<Tips>,
+    pub horizon: crate::sidebar::sky::Horizon,
+    new_thread_face: Entity<Mascot>,
     pub over: Option<Overlay>,
     pub opened: usize,
     pub news: News,
@@ -576,6 +580,8 @@ impl Shell {
             back: vec![],
             composer,
             tips: cx.new(|_| Tips::new()),
+            horizon: Default::default(),
+            new_thread_face: cx.new(|_| Mascot::on_horizon()),
             over: None,
             opened: 0,
             news: News::default(),
@@ -1530,10 +1536,8 @@ impl Shell {
         if !self.hub.read(cx).may(meh_link::api::Scope::Operate) {
             return;
         }
-        if matches!(self.at, At::New(_)) && self.is_composer_empty(cx) {
-            self.hub
-                .update(cx, |hub, _| hub.board.illustrations.advance());
-            cx.notify();
+        if matches!(self.at, At::New(_)) {
+            self.new_thread_face.update(cx, Mascot::blink);
         }
         self.chooses(At::New(None), cx);
         self.starts_with_a_new_thread(window, cx);
@@ -2566,6 +2570,26 @@ impl Shell {
         self.is_split_expanded() || self.is_on_main_tab(window)
     }
 
+    fn room_for_new_thread_face(&self, window: &Window, cx: &App) -> f32 {
+        let window = window.viewport_size();
+        let pane = Bounds::new(Point::default(), size(self.room.get(), window.height));
+        NewThreadHorizon::within(pane, window, look(cx).dark)
+            .map_or(0., |horizon| f32::from(window.height) - horizon.top())
+    }
+
+    fn render_new_thread_face(&self, cx: &mut Context<Self>) -> Div {
+        let field = self.composer.field().read(cx);
+        let caret = field.cursor_layout().map(|(caret, _)| caret.origin);
+        if let Some(caret) = caret.filter(|_| !field.value().is_empty()) {
+            self.new_thread_face
+                .update(cx, |face, cx| face.look_at_caret(caret, cx));
+        }
+        div()
+            .absolute()
+            .inset_0()
+            .child(self.new_thread_face.clone())
+    }
+
     fn render_main(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let refused = matches!(
             self.hub.read(cx).status,
@@ -2603,6 +2627,7 @@ impl Shell {
                 self.page.read(cx).strip_height().min(max_strip)
             })
             .filter(|height| *height > 1.);
+        let room_for_face = self.room_for_new_thread_face(window, cx);
         let pane_info = self.render_pane_info(window, cx);
         let note = self.render_note(cx);
         let unavailable = self.why_unavailable(cx).map(|why| render_banner(why, cx));
@@ -2622,6 +2647,7 @@ impl Shell {
                 .inset_0(),
             )
             .overflow_hidden()
+            .children(is_centred.then(|| self.render_new_thread_face(cx)))
             .children(pane_info)
             .children(unavailable)
             .children(note)
@@ -2681,7 +2707,16 @@ impl Shell {
                                 .flex_grow(SPACE_BELOW_TO_ABOVE)
                                 .flex_basis(px(0.))
                                 .min_h_0()
-                                .child(only_if_it_fits(self.render_tip())),
+                                .relative()
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .top_0()
+                                        .left_0()
+                                        .right_0()
+                                        .bottom(px(room_for_face))
+                                        .child(only_if_it_fits(self.render_tip())),
+                                ),
                         )
                     }),
             )

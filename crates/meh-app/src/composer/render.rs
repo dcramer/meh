@@ -2,7 +2,6 @@ use super::{draft_of, lists};
 use crate::{
     keys,
     middle_click::{MiddleClick as _, insert, point_at},
-    motion,
     overlays::Kind,
     shell::{At, Shell},
     theme::{SLAB, look},
@@ -329,7 +328,7 @@ impl Shell {
             })
             .map(|area| {
                 if is_new {
-                    area.child(self.render_greeting(notice, cx).max_w(widest))
+                    area.child(self.render_greeting(notice).max_w(widest))
                 } else {
                     area.children(notice)
                 }
@@ -372,77 +371,31 @@ impl Shell {
         )
     }
 
-    fn render_greeting(&self, notice: Option<Div>, cx: &App) -> Div {
-        let now = meh_client::now_ms();
-        let words_need = if notice.is_some() { 400. } else { 300. };
-        let gap = 12.;
-        let available =
-            (f32::from(self.room.get()) - 2. * self.column().margin).min(Column::READING);
-        let width = (available - words_need - gap).min(352.);
-        let drawing = (width >= 170.).then(|| {
-            let look = look(cx);
-            let name = self.hub.read(cx).board.illustrations.drawing(now);
-            let theme = if look.dark { "dark" } else { "light" };
-            let path = format!("greetings/{name}-{theme}");
-            let writing = !self.composer.value(cx).trim().is_empty();
-            let frame = div()
-                .relative()
-                .flex_none()
-                .w(px(width))
-                .h(px(width * 31. / 76.));
-            let draw = move |frame: Div, amount: f32| {
-                let image = |suffix: &str| {
-                    svg()
-                        .path(format!("{path}{suffix}"))
-                        .size_full()
-                        .text_color(look.text)
-                };
-                frame
-                    .when(amount < 1., |frame| frame.child(image("")))
-                    .when(amount > 0., |frame| {
-                        frame.child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .bg(look.ink)
-                                .opacity(amount)
-                                .child(image("-writing")),
-                        )
-                    })
-            };
-            let target = if writing { 1. } else { 0. };
-            if cx.reduce_motion() {
-                draw(frame, target).into_any_element()
-            } else {
-                motion::follow(frame, "greeting", target, draw, cx)
-            }
-        });
+    fn render_greeting(&self, notice: Option<Div>) -> Div {
         div()
             .flex()
-            .items_end()
-            .gap(px(gap))
+            .flex_col()
+            .items_center()
+            .gap(px(6.))
             .w_full()
             .min_h_0()
             .overflow_hidden()
+            .pb(px(20.))
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .pb(px(16.))
-                    .child(
-                        div()
-                            .font_family(SLAB)
-                            .font_weight(FontWeight::EXTRA_BOLD)
-                            .text_size(px(32.))
-                            .line_height(relative(1.15))
-                            .child(say(Moment::NewThread, now)),
-                    )
-                    .children(notice.map(|notice| notice.px(px(0.)).py(px(0.)))),
+                    .font_family(SLAB)
+                    .font_weight(FontWeight::EXTRA_BOLD)
+                    .text_size(px(36.))
+                    .line_height(relative(1.15))
+                    .child(say(Moment::NewThread, meh_client::now_ms())),
             )
-            .children(drawing)
+            .children(notice.map(|notice| {
+                notice
+                    .w_auto()
+                    .px(px(0.))
+                    .py(px(0.))
+                    .bg(transparent_black())
+            }))
     }
 
     fn render_artifact_origin(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
