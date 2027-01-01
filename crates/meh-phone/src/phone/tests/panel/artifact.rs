@@ -243,8 +243,7 @@ fn rename_artifact_validates_checks_permission_and_refreshes_open_panel() {
         "command": {"do": "rename", "name": "  Metro Map  "},
     }));
 
-    let _ = its.until(|ev| ev["heard"] == "artifact");
-    let sent = sent_manage(&its.says);
+    let sent = meh_testing::blocks_until(|| sent_manage(&its.says), |sent| !sent.is_empty());
     assert_eq!(sent.len(), 1);
     let sent_req: ManageArtifact = serde_json::from_value(sent[0].clone()).unwrap();
     assert_eq!(sent_req.artifact, art);
