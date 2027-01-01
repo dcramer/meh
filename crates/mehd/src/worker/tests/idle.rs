@@ -30,6 +30,7 @@ impl Bench {
 #[tokio::test]
 async fn an_idle_agent_stops_unseen_and_the_next_message_starts_its_session_again() {
     let mut bench = Bench::new();
+    bench.fake.0.lock().unwrap().keeps_the_old_fake = true;
     let thread = bench.thread("one").await;
     bench.started().await;
     let before = bench.finish().await;

@@ -103,6 +103,7 @@ struct Script {
     key: Option<String>,
     env: BTreeMap<String, String>,
     closes_after: Option<Arc<tokio::sync::Notify>>,
+    keeps_the_old_fake: bool,
     starts_after: Option<Arc<tokio::sync::Notify>>,
     starting: usize,
     dies_at_once: bool,
@@ -254,6 +255,24 @@ impl Fake {
                 output,
             }))
             .unwrap();
+    }
+
+    fn end_session(&self, run_id: &str) {
+        let mut script = self.0.lock().unwrap();
+        if !script.keeps_the_old_fake
+            && script.run_id == run_id
+            && let Some(say) = script.say.take()
+        {
+            script.next_seq += 1;
+            let seq = script.next_seq;
+            let _ = say.send(SessionOutput::Durable(NumberedOutput {
+                form: false,
+                counted: None,
+                seq,
+                output: DurableOutput::Ended { error: None },
+            }));
+        }
+        script.ended.push(run_id.to_owned());
     }
 
     fn sync_capabilities(&self) {
@@ -534,7 +553,7 @@ impl RunnerSession for FakeSession {
             if let Some(closes_after) = closes_after {
                 closes_after.notified().await;
             }
-            self.0.lock().unwrap().ended.push(self.run_id.clone());
+            self.fake.end_session(&self.run_id);
             Ok(CloseOutcome::Closed)
         })
     }
@@ -565,7 +584,7 @@ impl RunnerSession for FakeSession {
             if let Some(ends_after) = ends_after {
                 ends_after.notified().await;
             }
-            self.0.lock().unwrap().ended.push(self.run_id.clone());
+            self.fake.end_session(&self.run_id);
             Ok(())
         })
     }
@@ -1196,6 +1215,7 @@ async fn leaves_tests_running(bench: &mut Bench) -> ThreadId {
 #[tokio::test]
 async fn a_real_left_task_blocks_a_move_until_stopped() {
     let mut bench = Bench::new();
+    bench.fake.0.lock().unwrap().keeps_the_old_fake = true;
     let thread = bench.thread("one").await;
     bench.started().await;
     bench.fake.say(EventKind::Background {
@@ -1279,6 +1299,7 @@ async fn a_turn_carrying_on_at_once_blocks_a_move() {
 #[tokio::test]
 async fn stopping_a_thread_also_stops_what_it_left_in_the_background() {
     let mut bench = Bench::new();
+    bench.fake.0.lock().unwrap().keeps_the_old_fake = true;
     let thread = leaves_tests_running(&mut bench).await;
     bench.worker.stop_turn(thread).await.unwrap();
     bench
