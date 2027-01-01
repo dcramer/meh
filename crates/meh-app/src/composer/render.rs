@@ -21,6 +21,10 @@ use meh_client::{
 use meh_link::api::profiles::Room;
 use meh_proto::id::ThreadId;
 
+const FIELD_PADDING_X: Pixels = px(10.);
+const FIELD_PADDING_Y: Pixels = px(8.);
+const ABOVE_CAPITALS: Pixels = px(3.);
+
 impl Shell {
     fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let index = &self.hub.read(cx).index;
@@ -254,13 +258,15 @@ impl Shell {
             .when(self.is_composer_drop_lit(window, cx), |box_| {
                 box_.bg(look.pick)
             })
-            .p(px(10.))
+            .p(px(column.padding - ui::OUTLINE))
             .children(self.render_reply_to(window, cx))
             .children(self.render_artifact_origin(cx))
             .children(self.render_attached(cx))
             .child(
                 div()
-                    .mx(px(column.padding - 21.))
+                    .mx(-FIELD_PADDING_X)
+                    .mt(-FIELD_PADDING_Y - ABOVE_CAPITALS)
+                    .mb(-FIELD_PADDING_Y)
                     .text_size(ui::text::BODY)
                     .line_height(px(23.))
                     .on_middle_click_paste(pastes)
