@@ -23,14 +23,15 @@ private const val line = 22.5f
 @Composable
 fun YourWords(words: String, most: Int?, modifier: Modifier, correct: () -> Unit) {
     val look = LocalLook.current
+    val shown = withMentionNames(words)
     BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.BottomEnd) {
         val highest = if (most == null) Dp.Infinity else (most * line).dp + Bubble.over * 2
         Text(
-            words,
+            shown,
             Modifier.widthIn(max = maxWidth * widest).heightIn(max = highest)
                 .clip(RoundedCornerShape(Bubble.corner)).background(look.raise2)
                 .press(action = correct)
-                .semantics { contentDescription = "Your message, not sent yet: $words" }
+                .semantics { contentDescription = "Your message, not sent yet: ${shown.text}" }
                 .verticalScroll(rememberScrollState(), reverseScrolling = true)
                 .padding(horizontal = Bubble.side, vertical = Bubble.over).clearAndSetSemantics {},
             style = Type.reading.copy(lineHeight = line.sp), color = look.quiet

@@ -4,6 +4,7 @@ struct SkillChoice: Codable, Sendable {
     let name: String
     let about: String
     let from: String
+    let icon: String?
     let written: String
     let isTyped: Bool
     let review: SkillToReview?
@@ -297,11 +298,17 @@ private struct SkillRow: View {
         }
     }
 
+    private var name: Text {
+        guard choice.name.hasPrefix(choice.from) else { return Text(choice.name) }
+        return Text("\(Text(choice.from).foregroundStyle(look.quiet))\(choice.name.dropFirst(choice.from.count))")
+    }
+
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
+                if let icon = choice.icon { Icon(name: icon).foregroundStyle(look.quiet) }
                 BesideOrBelow(spacing: 8, isApart: false) {
-                    Text("\(Text(choice.from).foregroundStyle(look.quiet))\(choice.name.dropFirst(choice.from.count))")
+                    name
                         .font(.control)
                         .foregroundStyle(look.text)
                         .truncationMode(.middle)

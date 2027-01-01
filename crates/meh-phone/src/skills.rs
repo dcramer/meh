@@ -145,7 +145,8 @@ pub fn read(
                 json!({
                     "name": choice.name,
                     "about": choice.scope_label,
-                    "from": "Artifact",
+                    "from": "",
+                    "icon": choice.icon,
                     "written": choice.written,
                     "is_typed": false,
                     "review": null,
@@ -181,6 +182,7 @@ fn shown(index: &Index, place: Range<usize>, menu: Option<&Menu>) -> Value {
                 "name": choice.name,
                 "about": choice.about,
                 "from": choice.from,
+                "icon": null,
                 "written": choice.written,
                 "is_typed": choice.is_typed,
                 "review": choice.off.as_ref().map(|off| ToReview::of(index, off)),
@@ -203,8 +205,14 @@ fn shown(index: &Index, place: Range<usize>, menu: Option<&Menu>) -> Value {
 mod tests {
     use super::*;
     use meh_client::client_state::Stores;
-    use meh_link::{api::SkillsThere, shared::Skills};
-    use meh_proto::{id::ThreadId, skills::Skill};
+    use meh_link::{
+        api::{Listed, SkillsThere},
+        shared::Skills,
+    };
+    use meh_proto::{
+        id::{ArtifactId, DeviceId, ProfileId, ProjectId, ThreadId},
+        skills::Skill,
+    };
 
     fn whose() -> Whose {
         let thread = ThreadId::made_at(1);
@@ -236,6 +244,60 @@ mod tests {
         read(&mut offers(&of), &board(), Some(of), None, text, cursor)
     }
 
+    fn board_with_artifacts(names: &[&str]) -> (ClientState, MentionContext) {
+        let mut index = Index::default();
+        let (project, thread) = (ProjectId::made_at(1), ThreadId::made_at(2));
+        index.state.projects.insert(project, Default::default());
+        let summary = meh_testing::thread_summary("Plan", ProfileId::made_at(1), 1);
+        let listed = Listed::new(DeviceId::made_at(1), project, summary);
+        index.threads.insert(thread, listed);
+        for (at, name) in (1..).zip(names) {
+            let id = ArtifactId::made_at(at);
+            let summary = json!({
+                "id": id, "kind": "widget", "owner": thread, "name": name,
+                "icon": (*name == "UI").then_some("map"), "latest_version": 1,
+                "state_schema_version": 1, "state_rev": 1, "created_at_ms": 1,
+                "updated_at_ms": at,
+            });
+            let summary = serde_json::from_value(summary).expect("an artifact");
+            index.artifacts.insert(id, summary);
+        }
+        let mut board = board();
+        board.index.beneath(|its| its.clone_from(&index));
+        (board, MentionContext::Thread(thread))
+    }
+
+    #[test]
+    fn what_a_name_comes_from_is_always_how_it_starts() {
+        let all = ["UI", "App", "Dashboard", "Übersicht 🙂"];
+        let (board, context) = board_with_artifacts(&all);
+        let read_mention = |text: &str| {
+            let offers = &mut Offers::default();
+            read(offers, &board, None, Some(context), text, text.len())
+        };
+        let menu = read_mention("See @");
+        assert_eq!(names(&menu), ["Übersicht 🙂", "Dashboard", "App", "UI"]);
+        let skills = read_at("/sh", 3);
+        for menu in [&menu, &skills] {
+            for choice in menu["choices"].as_array().expect("choices") {
+                let (name, from) = (choice["name"].as_str(), choice["from"].as_str());
+                let (name, from) = (name.expect("a name"), from.expect("a start"));
+                assert!(name.starts_with(from), "{name} doesn't start with {from}");
+            }
+        }
+        let mut artifacts = board.index.artifacts.values();
+        let id = artifacts.find(|its| its.name == "UI").expect("UI").id;
+        let choice = json!({
+            "name": "UI", "about": "Thread · Plan", "from": "", "icon": "map",
+            "written": format!("@UI [artifact:{id}] "), "is_typed": false, "review": null,
+        });
+        assert_eq!(
+            read_mention("See @u"),
+            json!({"start": 4, "end": 6, "choices": [choice], "usage": null, "likely": 0})
+        );
+        assert_eq!(read_mention("@App")["choices"][0]["icon"], "layout-grid");
+    }
+
     fn names(menu: &Value) -> Vec<&str> {
         let choices = menu["choices"].as_array().expect("choices");
         let names = choices.iter().map(|choice| choice["name"].as_str());
@@ -247,7 +309,7 @@ mod tests {
         let menu = read_at("Then $ship-", 11);
         let choice = json!({
             "name": "acme-skills:ship-it", "about": "What ship-it is for.", "from": "acme-skills:",
-            "written": "$acme-skills:ship-it ", "is_typed": false, "review": null,
+            "icon": null, "written": "$acme-skills:ship-it ", "is_typed": false, "review": null,
         });
         assert_eq!(
             menu,

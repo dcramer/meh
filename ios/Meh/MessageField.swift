@@ -23,6 +23,25 @@ struct MessageField: View {
             clearedCursorAtStart: { gateway.draftCursorAtStart.removeValue(forKey: draft) }
         )
         .id(draft)
+        .padding(.leading, -WritingView.pillEdge)
+    }
+}
+
+extension MessageField {
+    static func withMentionNames(_ words: String, color: Color) -> AttributedString {
+        let text = words as NSString
+        var shown = AttributedString()
+        var from = 0
+        for item in WritingView.parseMarkers(in: words) {
+            guard case .mention(let label) = item.kind else { continue }
+            let before = NSRange(location: from, length: item.marker.location - from)
+            shown += AttributedString(text.substring(with: before))
+            var name = AttributedString(label)
+            name.foregroundColor = color
+            shown += name
+            from = item.marker.upperBound
+        }
+        return shown + AttributedString(text.substring(from: from))
     }
 }
 
@@ -86,11 +105,20 @@ private struct Writing: UIViewRepresentable {
 }
 
 private final class WritingView: UITextView {
-    private enum MarkerKind {
+    fileprivate enum MarkerKind {
         case bullet
         case ordered(String)
         case task(checked: Bool)
+        case mention(label: String)
     }
+
+    private struct Mention {
+        let whole: NSRange
+        let label: NSRange
+        var hidden: NSRange { NSRange(location: label.upperBound, length: whole.upperBound - label.upperBound) }
+    }
+
+    static let pillEdge: CGFloat = 5
 
     private struct StyledMarker {
         let line: NSRange
@@ -113,16 +141,22 @@ private final class WritingView: UITextView {
     }
     private var face: UIFont
     private var tabularFace: UIFont
+    private var pillFace: UIFont
 
     private let asking = UILabel()
+    private let pillLayer = CAShapeLayer()
     private let fillLayer = CAShapeLayer()
     private let strokeLayer = CAShapeLayer()
     private let checkLayer = CAShapeLayer()
     private var markers: [StyledMarker] = []
+    private var mentions: [Mention] = []
+    private var styledText = ""
+    private var lastSelected = NSRange(location: 0, length: 0)
     private var hasPainted = false
     private var textInk = UIColor.label
     private var quietInk = UIColor.secondaryLabel
     private var groundInk = UIColor.systemBackground
+    private var pillInk = UIColor.secondarySystemFill
     var attach: ([UIImage]) -> Void = { _ in }
     weak var skills: SkillPicker?
     private var measured: [CGFloat: CGFloat] = [:]
@@ -137,11 +171,11 @@ private final class WritingView: UITextView {
 
     init(scale: TextScale) {
         self.scale = scale
-        (face, tabularFace) = Self.faces(at: scale)
+        (face, tabularFace, pillFace) = Self.faces(at: scale)
         super.init(frame: .zero, textContainer: nil)
         font = face
         backgroundColor = .clear
-        textContainerInset = .zero
+        textContainerInset = UIEdgeInsets(top: 0, left: Self.pillEdge, bottom: 0, right: 0)
         textContainer.lineFragmentPadding = 0
         isScrollEnabled = false
         keyboardDismissMode = .interactive
@@ -157,12 +191,15 @@ private final class WritingView: UITextView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("it's only made in code") }
 
-    private static func faces(at scale: TextScale) -> (UIFont, UIFont) {
-        (Lettering.reading.uiFont(at: scale), Lettering.reading.monospacedDigit().uiFont(at: scale))
+    private static func faces(at scale: TextScale) -> (UIFont, UIFont, UIFont) {
+        (
+            Lettering.reading.uiFont(at: scale), Lettering.reading.monospacedDigit().uiFont(at: scale),
+            Lettering.control.uiFont(at: scale)
+        )
     }
 
     private func scaleChanged() {
-        (face, tabularFace) = Self.faces(at: scale)
+        (face, tabularFace, pillFace) = Self.faces(at: scale)
         asking.font = face
         wordsChanged()
     }
@@ -173,6 +210,8 @@ private final class WritingView: UITextView {
             "fillColor": NSNull(),
             "strokeColor": NSNull(),
         ]
+        pillLayer.actions = instant
+        pillLayer.zPosition = -1
         fillLayer.actions = instant
         fillLayer.zPosition = 1
         strokeLayer.actions = instant
@@ -185,13 +224,20 @@ private final class WritingView: UITextView {
         checkLayer.lineCap = .round
         checkLayer.lineJoin = .round
         checkLayer.zPosition = 2
+        layer.insertSublayer(pillLayer, at: 0)
         layer.addSublayer(fillLayer)
         layer.addSublayer(strokeLayer)
         layer.addSublayer(checkLayer)
     }
 
     override var accessibilityValue: String? {
-        get { text.isEmpty ? prompt : text }
+        get {
+            guard !text.isEmpty else { return prompt }
+            guard styledText == text else { return text }
+            let shown = NSMutableString(string: text)
+            for mention in mentions.reversed() { shown.deleteCharacters(in: mention.hidden) }
+            return shown as String
+        }
         set { super.accessibilityValue = newValue }
     }
 
@@ -244,7 +290,8 @@ private final class WritingView: UITextView {
         if isScrollEnabled != overflows { isScrollEnabled = overflows }
         super.layoutSubviews()
         if startsToScroll { scrollRangeToVisible(selectedRange) }
-        asking.frame = CGRect(x: 0, y: 0, width: bounds.width, height: lineHeight.rounded(.up))
+        asking.frame = CGRect(
+            x: Self.pillEdge, y: 0, width: bounds.width - Self.pillEdge, height: lineHeight.rounded(.up))
         updateMarkerLayers()
     }
 
@@ -252,14 +299,19 @@ private final class WritingView: UITextView {
         let nextText = UIColor(look.text)
         let nextQuiet = UIColor(look.quiet)
         let nextGround = UIColor(look.composer)
-        if hasPainted, textInk == nextText, quietInk == nextQuiet, groundInk == nextGround { return }
+        let nextPill = UIColor(look.pick)
+        if hasPainted, textInk == nextText, quietInk == nextQuiet, groundInk == nextGround, pillInk == nextPill {
+            return
+        }
         hasPainted = true
         textInk = nextText
         quietInk = nextQuiet
         groundInk = nextGround
+        pillInk = nextPill
         textColor = nextText
         tintColor = nextText
         asking.textColor = nextQuiet
+        pillLayer.fillColor = nextPill.cgColor
         fillLayer.fillColor = nextQuiet.cgColor
         strokeLayer.strokeColor = nextQuiet.cgColor
         checkLayer.strokeColor = nextGround.cgColor
@@ -275,6 +327,62 @@ private final class WritingView: UITextView {
 
     func markerEnding(at location: Int) -> NSRange? {
         markers.first(where: { $0.marker.upperBound == location })?.marker
+    }
+
+    func withWholeMentions(_ range: NSRange) -> NSRange {
+        if styledText != text { styleLists() }
+        return mentions.filter { NSIntersectionRange($0.whole, range).length > 0 }
+            .reduce(range) { NSUnionRange($0, $1.whole) }
+    }
+
+    func keepSelectionOutsideMentions() {
+        let selected = selectedRange
+        guard markedTextRange == nil, styledText == text else {
+            lastSelected = selected
+            return
+        }
+        func outside(_ at: Int, was: Int?, edge: (Mention) -> Int) -> Int {
+            guard let mention = mentions.first(where: { at > $0.whole.location && at < $0.whole.upperBound })
+            else { return at }
+            let (start, end) = (mention.whole.location, mention.whole.upperBound)
+            if was == start { return end }
+            if was == end { return start }
+            return edge(mention)
+        }
+        let start: Int
+        let end: Int
+        if selected.length == 0 {
+            start = outside(selected.location, was: lastSelected.upperBound) {
+                selected.location - $0.whole.location <= $0.label.length / 2 ? $0.whole.location : $0.whole.upperBound
+            }
+            end = start
+        } else {
+            let keepsEnd = selected.upperBound == lastSelected.upperBound
+            let keepsStart = selected.location == lastSelected.location
+            start = outside(selected.location, was: keepsEnd ? lastSelected.location : nil) { $0.whole.location }
+            end = outside(selected.upperBound, was: keepsStart ? lastSelected.upperBound : nil) { $0.whole.upperBound }
+        }
+        let kept = NSRange(location: min(start, end), length: abs(end - start))
+        lastSelected = kept
+        if kept != selected { selectedRange = kept }
+    }
+
+    override func caretRect(for position: UITextPosition) -> CGRect {
+        let rect = super.caretRect(for: position)
+        let at = offset(from: beginningOfDocument, to: position)
+        guard let mention = mentions.first(where: { $0.whole.upperBound == at }),
+            let label = textRange(of: mention.label),
+            let line = selectionRects(for: label).last(where: { $0.rect.width > 0 })?.rect
+        else { return rect }
+        let x = min(line.maxX + Self.pillEdge, bounds.width - rect.width)
+        return CGRect(x: x, y: line.minY, width: rect.width, height: line.height)
+    }
+
+    private func textRange(of range: NSRange) -> UITextRange? {
+        guard let start = position(from: beginningOfDocument, offset: range.location),
+            let end = position(from: start, offset: range.length)
+        else { return nil }
+        return textRange(from: start, to: end)
     }
 
     func syncTypingAttributes() {
@@ -298,6 +406,7 @@ private final class WritingView: UITextView {
         let spaceWidth = (" " as NSString).size(withAttributes: [.font: face]).width
         var styled: [StyledMarker] = []
         styled.reserveCapacity(parsed.count)
+        var mentioned: [Mention] = []
 
         textStorage.beginEditing()
         if whole.length > 0 {
@@ -317,6 +426,16 @@ private final class WritingView: UITextView {
                 item.marker.upperBound <= whole.length,
                 item.marker.length > 0
             else { continue }
+            if case .mention = item.kind {
+                let hidden = nsText.range(of: " [", options: .backwards, range: item.marker)
+                guard hidden.location != NSNotFound else { continue }
+                let shown = NSRange(
+                    location: item.marker.location, length: hidden.location - item.marker.location)
+                let mention = Mention(whole: item.marker, label: shown)
+                stylePill(mention, startsLine: item.line.location == item.marker.location, line: item.line)
+                mentioned.append(mention)
+                continue
+            }
             let indentRange = NSRange(location: item.line.location, length: item.marker.location - item.line.location)
             let indentWidth = indentRange.length > 0
                 ? (nsText.substring(with: indentRange) as NSString).size(withAttributes: [.font: face]).width
@@ -373,6 +492,8 @@ private final class WritingView: UITextView {
                         textStorage.addAttribute(.kern, value: delta, range: lastChar)
                     }
                 }
+            case .mention:
+                continue
             }
 
             styled.append(StyledMarker(line: item.line, marker: item.marker, kind: item.kind, style: style))
@@ -380,12 +501,47 @@ private final class WritingView: UITextView {
         textStorage.endEditing()
 
         markers = styled
+        mentions = mentioned
+        styledText = full
         syncTypingAttributes()
         setNeedsLayout()
         updateMarkerLayers()
     }
 
+    private func stylePill(_ mention: Mention, startsLine: Bool, line: NSRange) {
+        textStorage.addAttribute(.font, value: pillFace, range: mention.label)
+        textStorage.addAttributes(
+            [.font: UIFont.systemFont(ofSize: 0.01), .foregroundColor: UIColor.clear], range: mention.hidden)
+        textStorage.addAttribute(
+            .kern, value: Self.pillEdge, range: NSRange(location: mention.hidden.location, length: 1))
+        if startsLine {
+            let style = NSMutableParagraphStyle()
+            style.firstLineHeadIndent = Self.pillEdge
+            textStorage.addAttribute(.paragraphStyle, value: style, range: line)
+        } else {
+            let before = mention.whole.location - 1
+            let kern = textStorage.attribute(.kern, at: before, effectiveRange: nil) as? CGFloat ?? 0
+            textStorage.addAttribute(
+                .kern, value: kern + Self.pillEdge, range: NSRange(location: before, length: 1))
+        }
+    }
+
     private func updateMarkerLayers() {
+        let pills = UIBezierPath()
+        for mention in mentions {
+            guard let label = textRange(of: mention.label) else { continue }
+            let lines = selectionRects(for: label).map(\.rect).filter { $0.width > 0 }
+            let words = textStorage.attributedSubstring(from: mention.label).size().width
+            for line in lines {
+                let start = lines.count == 1 ? line.maxX - words : line.minX
+                let left = max(start - Self.pillEdge, 0)
+                let right = min(line.maxX + Self.pillEdge, bounds.width)
+                let height = min(line.height, lineHeight)
+                let pill = CGRect(x: left, y: line.midY - height / 2, width: right - left, height: height)
+                pills.append(UIBezierPath(roundedRect: pill, cornerRadius: Rounded.small))
+            }
+        }
+        pillLayer.path = pills.cgPath
         let fills = UIBezierPath()
         let strokes = UIBezierPath()
         let checks = UIBezierPath()
@@ -411,7 +567,7 @@ private final class WritingView: UITextView {
                 } else {
                     strokes.append(UIBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 2.5))
                 }
-            case .ordered:
+            case .ordered, .mention:
                 break
             }
         }
@@ -420,7 +576,7 @@ private final class WritingView: UITextView {
         checkLayer.path = checks.cgPath
     }
 
-    private static func parseMarkers(in text: String) -> [(line: NSRange, marker: NSRange, kind: MarkerKind)] {
+    fileprivate static func parseMarkers(in text: String) -> [(line: NSRange, marker: NSRange, kind: MarkerKind)] {
         guard !text.isEmpty else { return [] }
         var answer = ""
         withUnsafeMutablePointer(to: &answer) { pointer in
@@ -446,6 +602,7 @@ private final class WritingView: UITextView {
             case "ordered": kind = .ordered(item.label)
             case "task_open": kind = .task(checked: false)
             case "task_done": kind = .task(checked: true)
+            case "mention": kind = .mention(label: item.label)
             default: return nil
             }
             return (
@@ -480,6 +637,10 @@ private final class Writer: NSObject, UITextViewDelegate {
             replace(in: view, range: marker, with: "")
         {
             return false
+        }
+        if range.length > 0, let writing = view as? WritingView {
+            let whole = writing.withWholeMentions(range)
+            if whole != range, replace(in: view, range: whole, with: text) { return false }
         }
         guard text == "\n",
             let full = view.text,
@@ -531,6 +692,7 @@ private final class Writer: NSObject, UITextViewDelegate {
     }
 
     func textViewDidChangeSelection(_ view: UITextView) {
+        (view as? WritingView)?.keepSelectionOutsideMentions()
         (view as? WritingView)?.syncTypingAttributes()
         sayCursor(in: view)
     }
