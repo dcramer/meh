@@ -22,6 +22,7 @@ use crate::{
 };
 use meh_daemon_common::{home::Home, mcp::Refusal};
 use meh_harness::Host;
+use meh_harness::process::{ProcessHandle, ProcessTracker};
 use meh_link::{api::Takes, dev_overrides, pairing::Bytes, release::Version};
 use meh_proto::{
     event::EventKind,
@@ -51,6 +52,10 @@ const DRAINS_WITHIN: Duration = Duration::from_millis(250);
 const ANSWERS_WITHIN: Duration = Duration::from_secs(10);
 const TAKES_A_MESSAGE_WITHIN: Duration = Duration::from_secs(60);
 const FRAMES_ON_THE_WAY: usize = 1;
+const START_WAIT: Duration = Duration::from_secs(17);
+const LAST_AGENT_NOT_CLOSED: &str =
+    "The last agent for this thread hasn't closed yet. Send a message to try again.";
+const NOBODY_WAITS: &str = "mehd left before it had started";
 
 struct ScreenWatch {
     sends: AbortHandle,
@@ -132,6 +137,7 @@ struct SessionEntry {
     instructions: String,
     agent: Arc<dyn LiveAgent>,
     _door: Option<adapted::Door>,
+    processes: Vec<ProcessHandle>,
     state: Mutex<SessionState>,
     drained: Notify,
     may_go_on: Notify,
@@ -231,12 +237,48 @@ impl Drop for CallDropGuard {
     }
 }
 
-struct StartingGuard(Arc<Engine>);
+type Gate = Arc<tokio::sync::Mutex<()>>;
+
+struct StartingGuard(Arc<Engine>, ThreadId, Option<ProcessTracker>, Gate);
 
 impl Drop for StartingGuard {
     fn drop(&mut self) {
+        if Arc::strong_count(&self.3) == 2 {
+            self.0.start_gates.lock().unwrap().remove(&self.1);
+        }
         self.0.starting.fetch_sub(1, Ordering::SeqCst);
         self.0.something_ended.notify_one();
+        if let Some(processes) = self.2.take() {
+            let handles = processes.handles();
+            if !handles.is_empty() && tokio::runtime::Handle::try_current().is_ok() {
+                self.0
+                    .begin_ending(self.1, None, handles, None, false, None);
+            }
+        }
+    }
+}
+
+struct Ending {
+    closed: watch::Sender<Option<Result<(), String>>>,
+    done: watch::Sender<bool>,
+    stop_now: Notify,
+    stop_all_scripts: AtomicBool,
+    stop_scripts: Mutex<Option<ProgramMatch>>,
+}
+
+impl Ending {
+    async fn wait_closed(&self) -> Result<(), String> {
+        let mut closed = self.closed.subscribe();
+        let _ = closed.wait_for(Option::is_some).await;
+        (*closed.borrow()).clone().unwrap_or(Ok(()))
+    }
+
+    async fn stop_requested_scripts(&self, thread: ThreadId) {
+        let all = self.stop_all_scripts.swap(false, Ordering::SeqCst);
+        let program = self.stop_scripts.lock().unwrap().take();
+        if all || program.is_some() {
+            scripts::stop_processes(&[thread], if all { None } else { program }).await;
+        }
     }
 }
 
@@ -321,9 +363,12 @@ pub struct Engine {
     tokens: Arc<Mutex<RunnerTokens>>,
     telemetry_lock: Mutex<()>,
     attached: Mutex<Option<AttachedLink>>,
+    reattach_lock: Mutex<()>,
     next_conn_id: AtomicU64,
     sessions: Mutex<HashMap<RunId, Arc<SessionEntry>>>,
     doors: Mutex<HashMap<ThreadId, RunId>>,
+    ending: Mutex<HashMap<ThreadId, Arc<Ending>>>,
+    start_gates: Mutex<HashMap<ThreadId, Gate>>,
     pending_doors: Mutex<HashMap<ThreadId, PendingDoor>>,
     scripts: Mutex<HashMap<ScriptId, ScriptEntry>>,
     pending_calls: Mutex<HashMap<CallId, PendingCall>>,
@@ -421,9 +466,12 @@ impl Engine {
                 tokens: Arc::new(Mutex::default()),
                 telemetry_lock: Mutex::default(),
                 attached: Mutex::default(),
+                reattach_lock: Mutex::default(),
                 next_conn_id: AtomicU64::new(0),
                 sessions: Mutex::default(),
                 doors: Mutex::default(),
+                ending: Mutex::default(),
+                start_gates: Mutex::default(),
                 pending_doors: Mutex::default(),
                 scripts: Mutex::default(),
                 pending_calls: Mutex::default(),
@@ -955,6 +1003,7 @@ impl Engine {
     }
 
     fn attach(&self, conn_id: u64, conn: Connection, req: AttachRequest) -> RunnerReply {
+        let _reattach = self.reattach_lock.lock().unwrap();
         if self.is_ending.load(Ordering::SeqCst) {
             return RunnerReply::Error {
                 message: "this runner is ending".to_owned(),
@@ -989,7 +1038,6 @@ impl Engine {
         if let Some(link) = attached.as_mut().filter(|link| link.id == conn_id) {
             link.said_were_open.clone_from(&inventory.terminals);
         }
-        drop(attached);
         RunnerReply::Inventory(Box::new(inventory))
     }
 
@@ -1026,9 +1074,9 @@ impl Engine {
             let conn = link.conn.clone();
             self.says_which_closed(link);
 
-            let mut removed_any = false;
+            let removed_any;
             {
-                let mut sessions = self.sessions.lock().unwrap();
+                let sessions = self.sessions.lock().unwrap();
                 let mut to_remove = vec![];
                 for (run_id, entry) in sessions.iter() {
                     let mut state = entry.state.lock().unwrap();
@@ -1048,8 +1096,11 @@ impl Engine {
                         to_remove.push(run_id.clone());
                     }
                 }
+                removed_any = !to_remove.is_empty();
                 for run_id in to_remove {
-                    removed_any |= self.forgets_session(&mut sessions, &run_id);
+                    let entry = sessions.get(&run_id).unwrap().clone();
+                    let handles = entry.processes.clone();
+                    self.begin_ending(entry.thread, Some(entry), handles, None, false, None);
                 }
             }
 
@@ -1244,12 +1295,14 @@ impl Engine {
         self.starting.load(Ordering::SeqCst) == 0
             && self.sessions.lock().unwrap().is_empty()
             && self.scripts.lock().unwrap().is_empty()
+            && self.ending.lock().unwrap().is_empty()
             && self.services.can_drain()
     }
 
     fn door_entry(&self, thread: ThreadId) -> Option<Arc<SessionEntry>> {
+        let sessions = self.sessions.lock().unwrap();
         let run_id = self.doors.lock().unwrap().get(&thread).cloned()?;
-        self.sessions.lock().unwrap().get(&run_id).cloned()
+        sessions.get(&run_id).cloned()
     }
 
     fn door_tools(&self, thread: ThreadId) -> Option<Value> {
@@ -1426,10 +1479,46 @@ impl Engine {
         mut spec: StartSession,
         program_match: Option<ProgramMatch>,
     ) -> RunnerReply {
-        self.starting.fetch_add(1, Ordering::SeqCst);
-        let _guard = StartingGuard(self.clone());
-        let run_id = format!("{:032x}", rand::random::<u128>());
         let thread = spec.thread;
+        self.starting.fetch_add(1, Ordering::SeqCst);
+        let gate = self
+            .start_gates
+            .lock()
+            .unwrap()
+            .entry(thread)
+            .or_default()
+            .clone();
+        let mut guard = StartingGuard(self.clone(), thread, None, gate);
+        let deadline = tokio::time::Instant::now() + START_WAIT;
+        let _hold = match tokio::time::timeout_at(deadline, guard.3.lock()).await {
+            Ok(hold) => hold,
+            Err(_) => return failed_start(LAST_AGENT_NOT_CLOSED),
+        };
+        let ending = {
+            let _reattach = self.reattach_lock.lock().unwrap();
+            if !self.is_attached_to(asked_by) {
+                return failed_start(NOBODY_WAITS);
+            }
+            self.door_entry(thread)
+                .map(|old| {
+                    let handles = old.processes.clone();
+                    self.begin_ending(thread, Some(old), handles, None, false, None)
+                })
+                .or_else(|| self.ending.lock().unwrap().get(&thread).cloned())
+        };
+        if let Some(ending) = ending {
+            let mut done = ending.done.subscribe();
+            if tokio::time::timeout_at(deadline, done.wait_for(|it| *it))
+                .await
+                .is_err()
+            {
+                return failed_start(LAST_AGENT_NOT_CLOSED);
+            }
+            if !self.is_attached_to(asked_by) {
+                return failed_start(NOBODY_WAITS);
+            }
+        }
+        let run_id = format!("{:032x}", rand::random::<u128>());
         let profile = spec.profile;
         let resumed = spec.resume.clone();
         let harness = spec.harness;
@@ -1456,17 +1545,19 @@ impl Engine {
             thread,
             run_id: run_id.clone(),
         };
-
         let environment = session_environment(
             &spec.sign_in.env,
             self.agent_socket.environment(thread, spec.port),
             &spec.told.environment,
             spec.path.as_deref(),
         );
+        let processes = ProcessTracker::default();
+        guard.2 = Some(processes.clone());
         let env = LiveEnv {
             program: self.agent_socket.program.clone(),
             agent_socket: self.agent_socket.socket().to_path_buf(),
             host: Arc::new(EngineHost(self.clone())),
+            processes: processes.clone(),
         };
         let shared = shared_skills(&self.home, harness, &spec.folder).await;
         spec.skills.extend(shared);
@@ -1511,18 +1602,22 @@ impl Engine {
         };
         let started = match starting {
             Ok(started) => started,
-            Err(error) => return RunnerReply::StartSession(StartOutcome::Failed(error)),
+            Err(error) => {
+                return RunnerReply::StartSession(StartOutcome::Failed(error));
+            }
         };
         match started {
-            LiveStart::Started { agent, .. } if !self.is_attached_to(asked_by) => {
-                let _ = agent.close().await;
-                let nobody_waits = "mehd left before it had started".to_owned();
-                RunnerReply::StartSession(StartOutcome::Failed(nobody_waits))
-            }
             LiveStart::Started { agent, outputs } => {
                 let session_id = agent.session();
                 let capabilities = agent.capabilities();
-                let entry = SessionEntry {
+                let _reattach = self.reattach_lock.lock().unwrap();
+                if !self.is_attached_to(asked_by) {
+                    guard.2 = None;
+                    let handles = processes.handles();
+                    self.begin_ending(thread, None, handles, Some(agent), false, None);
+                    return failed_start(NOBODY_WAITS);
+                }
+                let entry = Arc::new(SessionEntry {
                     run_id: run_id.clone(),
                     thread,
                     harness,
@@ -1536,11 +1631,22 @@ impl Engine {
                     instructions,
                     agent: Arc::from(agent),
                     _door: host_door,
+                    processes: processes.handles(),
                     state: Mutex::new(SessionState::of(session_id.clone(), capabilities, resumed)),
                     drained: Notify::new(),
                     may_go_on: Notify::new(),
-                };
-                self.has_started(entry, outputs);
+                });
+                guard.2 = None;
+                {
+                    let mut sessions = self.sessions.lock().unwrap();
+                    let mut doors = self.doors.lock().unwrap();
+                    sessions.insert(run_id.clone(), entry.clone());
+                    doors.insert(thread, run_id.clone());
+                }
+                drop(_reattach);
+                self.push_using_paths();
+                let engine = self.clone();
+                tokio::spawn(async move { engine.forward_outputs(entry, outputs).await });
                 RunnerReply::StartSession(StartOutcome::Started {
                     run_id,
                     session: session_id,
@@ -1550,23 +1656,6 @@ impl Engine {
             LiveStart::NotSignedIn => RunnerReply::StartSession(StartOutcome::NotSignedIn),
             LiveStart::SessionGone => RunnerReply::StartSession(StartOutcome::SessionGone),
         }
-    }
-
-    fn has_started(
-        self: &Arc<Self>,
-        entry: SessionEntry,
-        outputs: mpsc::UnboundedReceiver<Output>,
-    ) {
-        let entry = Arc::new(entry);
-        {
-            let mut sessions = self.sessions.lock().unwrap();
-            let mut doors = self.doors.lock().unwrap();
-            sessions.insert(entry.run_id.clone(), entry.clone());
-            doors.insert(entry.thread, entry.run_id.clone());
-        }
-        self.push_using_paths();
-        let engine = self.clone();
-        tokio::spawn(async move { engine.forward_outputs(entry, outputs).await });
     }
 
     async fn forward_outputs(
@@ -2007,6 +2096,69 @@ impl Engine {
         }
     }
 
+    fn begin_ending(
+        self: &Arc<Self>,
+        thread: ThreadId,
+        entry: Option<Arc<SessionEntry>>,
+        handles: Vec<ProcessHandle>,
+        agent: Option<Box<dyn LiveAgent>>,
+        stop_all: bool,
+        stop_program: Option<ProgramMatch>,
+    ) -> Arc<Ending> {
+        let mut ending = self.ending.lock().unwrap();
+        if let Some(existing) = ending.get(&thread) {
+            if stop_all {
+                existing.stop_all_scripts.store(true, Ordering::SeqCst);
+            } else if let Some(program) = stop_program {
+                existing.stop_scripts.lock().unwrap().get_or_insert(program);
+            }
+            existing.stop_now.notify_one();
+            return existing.clone();
+        }
+        let (closed, _) = watch::channel(None);
+        let (done, _) = watch::channel(false);
+        let task = Arc::new(Ending {
+            closed,
+            done,
+            stop_now: Notify::new(),
+            stop_all_scripts: AtomicBool::new(stop_all),
+            stop_scripts: Mutex::new(stop_program),
+        });
+        ending.insert(thread, task.clone());
+        drop(ending);
+        let (engine, ending) = (self.clone(), task.clone());
+        tokio::spawn(async move {
+            handles.iter().for_each(ProcessHandle::ensure_ending);
+            let result = if let Some(entry) = &entry {
+                engine.close_and_dismiss(entry).await
+            } else {
+                if let Some(agent) = agent {
+                    let _ = timeout(ENDS_WITHIN, agent.close()).await;
+                }
+                Ok(())
+            };
+            ending.stop_requested_scripts(thread).await;
+            ending.closed.send_replace(Some(result));
+            loop {
+                tokio::select! {
+                    () = ending.stop_now.notified() => ending.stop_requested_scripts(thread).await,
+                    () = async {
+                        for handle in &handles { handle.wait_gone().await; }
+                    } => break,
+                }
+            }
+            ending.stop_requested_scripts(thread).await;
+            let mut all = engine.ending.lock().unwrap();
+            if all.get(&thread).is_some_and(|it| Arc::ptr_eq(it, &ending)) {
+                all.remove(&thread);
+            }
+            drop(all);
+            ending.done.send_replace(true);
+            engine.something_ended.notify_one();
+        });
+        task
+    }
+
     fn forgets_session(
         &self,
         sessions: &mut HashMap<RunId, Arc<SessionEntry>>,
@@ -2056,7 +2208,7 @@ impl Engine {
         result
     }
 
-    async fn close_session(&self, run_id: &str, when: CloseWhen) -> RunnerReply {
+    async fn close_session(self: &Arc<Self>, run_id: &str, when: CloseWhen) -> RunnerReply {
         let Some(entry) = self.sessions.lock().unwrap().get(run_id).cloned() else {
             return RunnerReply::Close {
                 outcome: CloseOutcome::NotFound,
@@ -2072,7 +2224,9 @@ impl Engine {
             };
         }
         processes::remember_whose_is_what().await;
-        match self.close_and_dismiss(&entry).await {
+        let handles = entry.processes.clone();
+        let ending = self.begin_ending(entry.thread, Some(entry), handles, None, false, None);
+        match ending.wait_closed().await {
             Ok(()) => RunnerReply::Close {
                 outcome: CloseOutcome::Closed,
             },
@@ -2081,7 +2235,7 @@ impl Engine {
     }
 
     async fn end_session(
-        &self,
+        self: &Arc<Self>,
         run_id: &str,
         interrupt_if_read: bool,
         has_unread: bool,
@@ -2095,32 +2249,26 @@ impl Engine {
         if interrupt_if_read && !(has_unread && entry.agent.may_begin_what_it_hasnt_read()) {
             let _ = timeout(ENDS_WITHIN, entry.agent.interrupt()).await;
         }
-        let _ = self.close_and_dismiss(&entry).await;
-        if stop_all {
-            scripts::stop_processes(&[entry.thread], None).await;
-        } else {
-            let matcher = program_match.or_else(|| entry.program_match.clone());
-            if matcher.is_some() {
-                scripts::stop_processes(&[entry.thread], matcher).await;
-            }
-        }
+        let handles = entry.processes.clone();
+        let program = program_match.or_else(|| entry.program_match.clone());
+        let ending = self.begin_ending(entry.thread, Some(entry), handles, None, stop_all, program);
+        let _ = ending.wait_closed().await;
         RunnerReply::Ok
     }
 
-    fn ack(&self, run_id: &str, seq: u64) {
-        let removed = {
-            let mut sessions = self.sessions.lock().unwrap();
-            let is_done = sessions.get(run_id).is_some_and(|entry| {
-                let mut state = entry.state.lock().unwrap();
-                state.acked = state.acked.max(seq);
-                let acked = state.acked;
-                state.unacked.retain(|item| item.seq > acked);
-                state.ended && state.unacked.is_empty()
-            });
-            is_done && self.forgets_session(&mut sessions, run_id)
-        };
-        if removed {
-            self.push_using_paths();
+    fn ack(self: &Arc<Self>, run_id: &str, seq: u64) {
+        let sessions = self.sessions.lock().unwrap();
+        let is_done = sessions.get(run_id).is_some_and(|entry| {
+            let mut state = entry.state.lock().unwrap();
+            state.acked = state.acked.max(seq);
+            let acked = state.acked;
+            state.unacked.retain(|item| item.seq > acked);
+            state.ended && state.unacked.is_empty()
+        });
+        if is_done {
+            let entry = sessions.get(run_id).unwrap().clone();
+            let handles = entry.processes.clone();
+            self.begin_ending(entry.thread, Some(entry), handles, None, false, None);
         }
     }
 
@@ -2161,36 +2309,30 @@ impl Engine {
         RunnerReply::ScriptStarted { script_id }
     }
 
-    pub async fn end_all_sessions(&self) {
-        let entries: Vec<_> = {
-            let mut sessions = self.sessions.lock().unwrap();
-            let drained: Vec<_> = sessions.drain().map(|(_, entry)| entry).collect();
-            self.doors.lock().unwrap().clear();
-            drained
-        };
-        let scripts: Vec<_> = {
-            let mut scripts = self.scripts.lock().unwrap();
-            scripts.drain().map(|(_, entry)| entry).collect()
-        };
-        processes::remember_whose_is_what().await;
-        let mut threads = BTreeSet::new();
-        for entry in scripts {
-            if entry.finished.is_none() {
-                threads.insert(entry.thread);
-                entry.abort.abort();
-            }
+    pub async fn end_all_sessions(self: &Arc<Self>) {
+        let entries: Vec<_> = self.sessions.lock().unwrap().values().cloned().collect();
+        let mut endings: Vec<_> = entries
+            .into_iter()
+            .map(|entry| {
+                let handles = entry.processes.clone();
+                self.begin_ending(entry.thread, Some(entry), handles, None, true, None)
+            })
+            .collect();
+        let scripts = std::mem::take(&mut *self.scripts.lock().unwrap());
+        for script in scripts.into_values().filter(|s| s.finished.is_none()) {
+            script.abort.abort();
+            endings.push(self.begin_ending(script.thread, None, vec![], None, true, None));
         }
+        endings.extend(self.ending.lock().unwrap().values().cloned());
         self.pending_calls.lock().unwrap().clear();
-        for entry in &entries {
-            threads.insert(entry.thread);
-            let _ = timeout(ENDS_WITHIN, entry.agent.close()).await;
+        processes::remember_whose_is_what().await;
+        for ending in endings {
+            let _ = ending.wait_closed().await;
         }
-        let threads: Vec<_> = threads.into_iter().collect();
-        scripts::stop_processes(&threads, None).await;
         self.push_using_paths();
     }
 
-    pub async fn stop_all(&self, leaves: Leaves) {
+    pub async fn stop_all(self: &Arc<Self>, leaves: Leaves) {
         for (_, watch) in self.screen_watches.lock().unwrap().drain() {
             watch.sends.abort();
         }
@@ -2198,6 +2340,10 @@ impl Engine {
         self.services.stop_all().await;
         let _ = meh_telemetry::blocking(move || leaves.stop_the_rest()).await;
     }
+}
+
+fn failed_start(message: &str) -> RunnerReply {
+    RunnerReply::StartSession(StartOutcome::Failed(message.to_owned()))
 }
 
 fn is_an_answer(handover: &str) -> bool {
@@ -2240,6 +2386,25 @@ mod tests {
     use meh_testing::soon;
     use std::future::pending;
     use tokio::net::UnixStream;
+
+    impl Engine {
+        fn has_started(
+            self: &Arc<Self>,
+            entry: SessionEntry,
+            outputs: mpsc::UnboundedReceiver<Output>,
+        ) {
+            let entry = Arc::new(entry);
+            {
+                let mut sessions = self.sessions.lock().unwrap();
+                let mut doors = self.doors.lock().unwrap();
+                sessions.insert(entry.run_id.clone(), entry.clone());
+                doors.insert(entry.thread, entry.run_id.clone());
+            }
+            self.push_using_paths();
+            let engine = self.clone();
+            tokio::spawn(async move { engine.forward_outputs(entry, outputs).await });
+        }
+    }
 
     enum Agent {
         NeverAnswers,
@@ -2427,6 +2592,7 @@ mod tests {
                 instructions: String::new(),
                 agent: Arc::new(agent),
                 _door: None,
+                processes: vec![],
                 state: Mutex::new(SessionState::of(
                     "session".into(),
                     super::super::Capabilities::default(),
@@ -3058,7 +3224,7 @@ mod tests {
         let bench = Bench::new();
         let mehd = bench.is_attached(|| Value::Null, |_| {});
         bench.engine.starting.fetch_add(1, Ordering::SeqCst);
-        let starts = StartingGuard(bench.engine.clone());
+        let starts = StartingGuard(bench.engine.clone(), bench.thread, None, Default::default());
         let order = serde_json::to_value(RunnerRequest::ShutdownIfEmpty).unwrap();
         let answer = bench.engine.handle_raw_request(1, &mehd, order).await;
         assert_eq!(answer, json!({"reply": "bool", "value": false}));
@@ -3107,6 +3273,993 @@ mod tests {
         }
         soon(all.join_all()).await;
         assert_eq!(bench.engine.pending_call_count(), 0);
+    }
+
+    #[derive(Clone)]
+    enum Close {
+        Ok,
+        Waits {
+            began: Arc<Notify>,
+            release: Arc<Notify>,
+        },
+        Pending,
+    }
+
+    #[derive(Clone)]
+    enum Step {
+        Starts {
+            close: Close,
+            keep_output: bool,
+        },
+        FailsAfterSpawn,
+        GoneAfterSpawn,
+        WaitsThenStarts {
+            entered: Arc<Notify>,
+            release: Arc<Notify>,
+            close: Close,
+        },
+    }
+
+    struct FakeProcess {
+        thread: ThreadId,
+        handle: ProcessHandle,
+        done: bool,
+    }
+
+    struct FakeState {
+        starts: usize,
+        handles: Vec<FakeProcess>,
+        agents: Vec<FakeAgent>,
+        overlapped: bool,
+    }
+
+    #[derive(Clone)]
+    struct FakeHarness {
+        steps: Arc<Mutex<VecDeque<Step>>>,
+        state: Arc<Mutex<FakeState>>,
+    }
+
+    impl FakeHarness {
+        fn new(steps: impl IntoIterator<Item = Step>) -> Self {
+            Self {
+                steps: Arc::new(Mutex::new(steps.into_iter().collect())),
+                state: Arc::new(Mutex::new(FakeState {
+                    starts: 0,
+                    handles: vec![],
+                    agents: vec![],
+                    overlapped: false,
+                })),
+            }
+        }
+
+        fn bench(&self) -> Bench {
+            let harness = self.clone();
+            let harnesses = LiveHarnesses::default().each(move |_| Box::new(harness.clone()));
+            Bench::with_harnesses(harnesses)
+        }
+
+        fn spawn(&self, thread: ThreadId, env: &LiveEnv) {
+            let mut state = self.state.lock().unwrap();
+            if state
+                .handles
+                .iter()
+                .any(|process| process.thread == thread && !process.done)
+            {
+                state.overlapped = true;
+            }
+            let handle = env.processes.stuck();
+            state.handles.push(FakeProcess {
+                thread,
+                handle,
+                done: false,
+            });
+            state.starts += 1;
+        }
+
+        fn start_agent(
+            &self,
+            close: Close,
+            keep_output: bool,
+        ) -> (FakeAgent, mpsc::UnboundedReceiver<Output>) {
+            let (say, outputs) = mpsc::unbounded_channel();
+            let agent = FakeAgent {
+                say: Arc::new(Mutex::new(Some(say))),
+                close: close.clone(),
+                keep_output,
+                closes: Arc::new(AtomicUsize::new(0)),
+            };
+            self.state.lock().unwrap().agents.push(agent.clone());
+            (agent, outputs)
+        }
+
+        fn starts(&self) -> usize {
+            self.state.lock().unwrap().starts
+        }
+
+        fn live(&self) -> usize {
+            self.state
+                .lock()
+                .unwrap()
+                .handles
+                .iter()
+                .filter(|process| !process.done)
+                .count()
+        }
+
+        fn overlapped(&self) -> bool {
+            self.state.lock().unwrap().overlapped
+        }
+
+        fn finish(&self, at: usize) {
+            let mut state = self.state.lock().unwrap();
+            let process = &mut state.handles[at];
+            process.done = true;
+            process.handle.finish();
+        }
+
+        fn finish_all(&self) {
+            for process in &mut self.state.lock().unwrap().handles {
+                process.done = true;
+                process.handle.finish();
+            }
+        }
+
+        fn agent(&self, at: usize) -> FakeAgent {
+            self.state.lock().unwrap().agents[at].clone()
+        }
+    }
+
+    #[derive(Clone)]
+    struct FakeAgent {
+        say: Arc<Mutex<Option<mpsc::UnboundedSender<Output>>>>,
+        close: Close,
+        keep_output: bool,
+        closes: Arc<AtomicUsize>,
+    }
+
+    impl FakeAgent {
+        fn take_say(&self) -> mpsc::UnboundedSender<Output> {
+            self.say.lock().unwrap().take().unwrap()
+        }
+
+        fn closes(&self) -> usize {
+            self.closes.load(Ordering::SeqCst)
+        }
+    }
+
+    impl LiveAgent for FakeAgent {
+        fn session(&self) -> String {
+            "session".to_owned()
+        }
+        fn capabilities(&self) -> super::super::Capabilities {
+            super::super::Capabilities::default()
+        }
+        fn send<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a [Block],
+            _: &'a ModelChoice,
+        ) -> Reply<'a, (), NotSent> {
+            Box::pin(pending())
+        }
+        fn steer<'a>(&'a self, _: &'a str, _: &'a [Block]) -> Reply<'a, (), NotSent> {
+            Box::pin(pending())
+        }
+        fn give_back<'a>(&'a self, _: &'a str) -> Reply<'a, GivenBack> {
+            Box::pin(pending())
+        }
+        fn move_to_background(&self) -> Reply<'_, bool> {
+            meh_harness::moves_nothing_to_the_background()
+        }
+        fn interrupt(&self) -> Reply<'_, ()> {
+            Box::pin(async { Ok(()) })
+        }
+        fn close(&self) -> Reply<'_, ()> {
+            self.closes.fetch_add(1, Ordering::SeqCst);
+            let say = self.say.clone();
+            let keep_output = self.keep_output;
+            let close = self.close.clone();
+            Box::pin(async move {
+                if !keep_output {
+                    drop(say.lock().unwrap().take());
+                }
+                match close {
+                    Close::Ok => Ok(()),
+                    Close::Waits { began, release } => {
+                        began.notify_one();
+                        release.notified().await;
+                        Ok(())
+                    }
+                    Close::Pending => pending().await,
+                }
+            })
+        }
+        fn stop_task<'a>(&'a self, _: &'a str) -> Reply<'a, ()> {
+            Box::pin(pending())
+        }
+        fn answer<'a>(&'a self, _: QuestionId, _: &'a str) -> Reply<'a, (), NotSent> {
+            Box::pin(pending())
+        }
+        fn may_begin_what_it_hasnt_read(&self) -> bool {
+            false
+        }
+        fn can_rest(&self) -> bool {
+            false
+        }
+    }
+
+    impl LiveHarness for FakeHarness {
+        fn start<'a>(
+            &'a self,
+            env: &'a LiveEnv,
+            spec: StartSession,
+            _: meh_harness::processes::Environment,
+        ) -> Reply<'a, LiveStart> {
+            let this = self.clone();
+            Box::pin(async move {
+                let step = this
+                    .steps
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .unwrap_or(Step::Starts {
+                        close: Close::Ok,
+                        keep_output: false,
+                    });
+                match step {
+                    Step::GoneAfterSpawn => {
+                        this.spawn(spec.thread, env);
+                        Ok(LiveStart::SessionGone)
+                    }
+                    Step::FailsAfterSpawn => {
+                        this.spawn(spec.thread, env);
+                        Err("couldn't start".to_owned())
+                    }
+                    Step::Starts { close, keep_output } => {
+                        this.spawn(spec.thread, env);
+                        let (agent, outputs) = this.start_agent(close, keep_output);
+                        Ok(LiveStart::Started {
+                            agent: Box::new(agent),
+                            outputs,
+                        })
+                    }
+                    Step::WaitsThenStarts {
+                        entered,
+                        release,
+                        close,
+                    } => {
+                        this.spawn(spec.thread, env);
+                        let (agent, outputs) = this.start_agent(close, false);
+                        entered.notify_one();
+                        release.notified().await;
+                        Ok(LiveStart::Started {
+                            agent: Box::new(agent),
+                            outputs,
+                        })
+                    }
+                }
+            })
+        }
+    }
+
+    fn spec_for(bench: &Bench, thread: ThreadId, resume: Option<String>) -> StartSession {
+        StartSession {
+            resume,
+            ..StartSession::pretend(thread, Harness::ClaudeCode, bench._folder.to_path_buf())
+        }
+    }
+
+    fn stubborn_spec(bench: &Bench, resume: Option<String>) -> StartSession {
+        spec_for(bench, bench.thread, resume)
+    }
+
+    fn started(reply: RunnerReply) -> String {
+        match reply {
+            RunnerReply::StartSession(StartOutcome::Started { run_id, .. }) => run_id,
+            other => panic!("expected Started, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_second_start_ends_the_older_session_before_spawning() {
+        let close = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let harness = FakeHarness::new([
+            Step::Starts {
+                close: Close::Waits {
+                    began: close.clone(),
+                    release: release.clone(),
+                },
+                keep_output: false,
+            },
+            Step::Starts {
+                close: Close::Ok,
+                keep_output: false,
+            },
+        ]);
+        let bench = harness.bench();
+        let _mehd = bench.is_attached(|| Value::Null, |_| {});
+        let _first = started(
+            bench
+                .engine
+                .start_session(1, stubborn_spec(&bench, None), None)
+                .await,
+        );
+        let engine = bench.engine.clone();
+        let spec = stubborn_spec(&bench, None);
+        let second = tokio::spawn(async move { engine.start_session(1, spec, None).await });
+        close.notified().await;
+        assert_eq!(harness.starts(), 1);
+        harness.finish(0);
+        release.notify_one();
+        let second = started(second.await.unwrap());
+        assert_eq!(harness.starts(), 2);
+        assert_eq!(harness.live(), 1);
+        assert!(!harness.overlapped());
+        assert_eq!(harness.agent(0).closes(), 1);
+        assert!(!bench.engine.sessions.lock().unwrap().contains_key(&_first));
+        assert!(bench.engine.sessions.lock().unwrap().contains_key(&second));
+    }
+
+    #[tokio::test]
+    async fn an_ack_waits_for_the_ending_task_and_its_group() {
+        let close = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let harness = FakeHarness::new([
+            Step::Starts {
+                close: Close::Waits {
+                    began: close.clone(),
+                    release: release.clone(),
+                },
+                keep_output: false,
+            },
+            Step::Starts {
+                close: Close::Ok,
+                keep_output: false,
+            },
+        ]);
+        let bench = harness.bench();
+        let _mehd = bench.is_attached(|| Value::Null, |_| {});
+        let run_id = started(
+            bench
+                .engine
+                .start_session(1, stubborn_spec(&bench, None), None)
+                .await,
+        );
+        drop(harness.agent(0).take_say());
+        let entry = bench.engine.sessions.lock().unwrap()[&run_id].clone();
+        meh_testing::until(async || entry.state.lock().unwrap().ended, |ended| *ended).await;
+        let seq = entry.state.lock().unwrap().next_seq;
+        bench.engine.ack(&run_id, seq);
+        let engine = bench.engine.clone();
+        let spec = stubborn_spec(&bench, None);
+        let second = tokio::spawn(async move { engine.start_session(1, spec, None).await });
+        close.notified().await;
+        assert_eq!(harness.starts(), 1);
+        harness.finish(0);
+        release.notify_one();
+        started(second.await.unwrap());
+        assert_eq!(harness.starts(), 2);
+        assert_eq!(harness.live(), 1);
+        assert!(!harness.overlapped());
+    }
+
+    #[tokio::test]
+    async fn a_start_during_close_waits_for_the_drain_and_keeps_its_output() {
+        let harness = FakeHarness::new([
+            Step::Starts {
+                close: Close::Ok,
+                keep_output: true,
+            },
+            Step::Starts {
+                close: Close::Ok,
+                keep_output: false,
+            },
+        ]);
+        let bench = harness.bench();
+        let (push, mut pushed) = mpsc::unbounded_channel();
+        let _mehd = bench.is_attached(
+            || Value::Null,
+            move |body| {
+                push.send(serde_json::from_value::<RunnerPush>(body).unwrap())
+                    .unwrap()
+            },
+        );
+        let run_id = started(
+            bench
+                .engine
+                .start_session(1, stubborn_spec(&bench, None), None)
+                .await,
+        );
+        let agent = harness.agent(0);
+        let say = agent.take_say();
+        let engine = bench.engine.clone();
+        let closing =
+            tokio::spawn(async move { engine.close_session(&run_id, CloseWhen::Always).await });
+        meh_testing::until(|| async { agent.closes() == 1 }, |closed| *closed).await;
+        let engine = bench.engine.clone();
+        let spec = stubborn_spec(&bench, None);
+        let second = tokio::spawn(async move { engine.start_session(1, spec, None).await });
+        meh_testing::comes_to_rest().await;
+        assert_eq!(harness.starts(), 1);
+        let message = EventKind::AgentMessage {
+            id: MessageId::made_at(2),
+            content: vec![Block::text("Still draining.")],
+        };
+        say.send(Output::Event(message.clone())).unwrap();
+        drop(say);
+        harness.finish(0);
+        started(second.await.unwrap());
+        assert!(matches!(
+            closing.await.unwrap(),
+            RunnerReply::Close {
+                outcome: CloseOutcome::Closed
+            }
+        ));
+        assert_eq!(harness.starts(), 2);
+        assert_eq!(harness.live(), 1);
+        assert!(!harness.overlapped());
+        let pushed: Vec<_> = std::iter::from_fn(|| pushed.try_recv().ok()).collect();
+        assert!(
+            pushed.iter().any(|push| matches!(
+                push,
+                RunnerPush::SessionOutput {
+                    output: SessionOutput::Durable(NumberedOutput {
+                        seq: 1,
+                        output: DurableOutput::Event(EventKind::AgentMessage { .. }),
+                        ..
+                    }),
+                    ..
+                }
+            )),
+            "the draining message was kept: {pushed:?}"
+        );
+        assert!(pushed.iter().any(|push| matches!(
+            push,
+            RunnerPush::SessionOutput {
+                output: SessionOutput::Durable(NumberedOutput {
+                    output: DurableOutput::Ended { .. },
+                    ..
+                }),
+                ..
+            }
+        )));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_cancelled_end_all_keeps_the_thread_ending_and_a_retry_is_safe() {
+        let close = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let harness = FakeHarness::new([
+            Step::Starts {
+                close: Close::Waits {
+                    began: close.clone(),
+                    release: release.clone(),
+                },
+                keep_output: false,
+            },
+            Step::Starts {
+                close: Close::Ok,
+                keep_output: false,
+            },
+        ]);
+        let bench = harness.bench();
+        let _mehd = bench.is_attached(|| Value::Null, |_| {});
+        started(
+            bench
+                .engine
+                .start_session(1, stubborn_spec(&bench, None), None)
+                .await,
+        );
+        let engine = bench.engine.clone();
+        let ending = tokio::spawn(async move { engine.end_all_sessions().await });
+        close.notified().await;
+        ending.abort();
+        assert!(ending.await.unwrap_err().is_cancelled());
+        assert!(!bench.engine.is_empty());
+        let engine = bench.engine.clone();
+        let retry = tokio::spawn(async move { engine.end_all_sessions().await });
+        harness.finish(0);
+        release.notify_one();
+        meh_testing::soon(retry).await.unwrap();
+        assert!(bench.engine.is_empty());
+        let second = bench
+            .engine
+            .start_session(1, stubborn_spec(&bench, None), None)
+            .await;
+        started(second);
+        assert_eq!(harness.starts(), 2);
+        assert!(!harness.overlapped());
+    }
+
+    #[tokio::test]
+    async fn end_all_does_not_stop_a_group_that_started_while_it_was_ending() {
+        let close_a = Arc::new(Notify::new());
+        let release_a = Arc::new(Notify::new());
+        let harness = FakeHarness::new([
+            Step::Starts {
+                close: Close::Waits {
+                    began: close_a.clone(),
+                    release: release_a.clone(),
+                },
+                keep_output: false,
+            },
+            Step::Starts {
+                close: Close::Ok,
+                keep_output: false,
+            },
+            Step::Starts {
+                close: Close::Ok,
+                keep_output: false,
+            },
+        ]);
+        let bench = harness.bench();
+        let _mehd = bench.is_attached(|| Value::Null, |_| {});
+        let thread_a = bench.thread;
+        let thread_b = ThreadId::made_at(42);
+        started(
+            bench
+                .engine
+                .start_session(1, spec_for(&bench, thread_a, None), None)
+                .await,
+        );
+        started(
+            bench
+                .engine
+                .start_session(1, spec_for(&bench, thread_b, None), None)
+                .await,
+        );
+        let engine = bench.engine.clone();
+        let ending = tokio::spawn(async move { engine.end_all_sessions().await });
+        close_a.notified().await;
+        harness.finish(1);
+        started(
+            bench
+                .engine
+                .start_session(1, spec_for(&bench, thread_b, None), None)
+                .await,
+        );
+        let mut child = tokio::process::Command::new("sleep")
+            .arg("60")
+            .env("MEH_THREAD", thread_b.to_string())
+            .spawn()
+            .unwrap();
+        release_a.notify_one();
+        ending.await.unwrap();
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "the new session's process is still alive"
+        );
+        let _ = child.kill().await;
+        let _ = child.wait().await;
+        harness.finish_all();
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_close_request_does_not_stop_the_ending_task() {
+        let close = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let harness = FakeHarness::new([
+            Step::Starts {
+                close: Close::Waits {
+                    began: close.clone(),
+                    release: release.clone(),
+                },
+                keep_output: false,
+            },
+            Step::Starts {
+                close: Close::Ok,
+                keep_output: false,
+            },
+        ]);
+        let bench = harness.bench();
+        let _mehd = bench.is_attached(|| Value::Null, |_| {});
+        let run_id = started(
+            bench
+                .engine
+                .start_session(1, stubborn_spec(&bench, None), None)
+                .await,
+        );
+        let agent = harness.agent(0);
+        let engine = bench.engine.clone();
+        let run = run_id.clone();
+        let closing =
+            tokio::spawn(async move { engine.close_session(&run, CloseWhen::Always).await });
+        close.notified().await;
+        closing.abort();
+        assert!(closing.await.unwrap_err().is_cancelled());
+        let engine = bench.engine.clone();
+        let spec = stubborn_spec(&bench, None);
+        let second = tokio::spawn(async move { engine.start_session(1, spec, None).await });
+        meh_testing::comes_to_rest().await;
+        assert_eq!(harness.starts(), 1);
+        harness.finish(0);
+        release.notify_one();
+        started(second.await.unwrap());
+        assert_eq!(harness.starts(), 2);
+        assert_eq!(harness.live(), 1);
+        assert!(!harness.overlapped());
+        assert_eq!(agent.closes(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stuck_group_keeps_the_next_start_waiting_until_the_deadline() {
+        let harness = FakeHarness::new([
+            Step::Starts {
+                close: Close::Ok,
+                keep_output: false,
+            },
+            Step::Starts {
+                close: Close::Ok,
+                keep_output: false,
+            },
+        ]);
+        let bench = harness.bench();
+        let _mehd = bench.is_attached(|| Value::Null, |_| {});
+        started(
+            bench
+                .engine
+                .start_session(1, stubborn_spec(&bench, None), None)
+                .await,
+        );
+        let reply = bench
+            .engine
+            .start_session(1, stubborn_spec(&bench, None), None)
+            .await;
+        match reply {
+            RunnerReply::StartSession(StartOutcome::Failed(message)) => {
+                assert!(
+                    message.contains("hasn't closed") && message.contains("message"),
+                    "{message}"
+                );
+            }
+            other => panic!("expected the start to fail, got {other:?}"),
+        }
+        assert_eq!(harness.starts(), 1);
+        assert!(!harness.overlapped());
+        harness.finish_all();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_second_start_times_out_while_another_holds_the_gate() {
+        let entered = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let harness = FakeHarness::new([
+            Step::WaitsThenStarts {
+                entered: entered.clone(),
+                release: release.clone(),
+                close: Close::Ok,
+            },
+            Step::Starts {
+                close: Close::Ok,
+                keep_output: false,
+            },
+        ]);
+        let bench = harness.bench();
+        let _mehd = bench.is_attached(|| Value::Null, |_| {});
+        let engine = bench.engine.clone();
+        let first_spec = stubborn_spec(&bench, None);
+        let first = tokio::spawn(async move { engine.start_session(1, first_spec, None).await });
+        entered.notified().await;
+        let reply = bench
+            .engine
+            .start_session(1, stubborn_spec(&bench, None), None)
+            .await;
+        match reply {
+            RunnerReply::StartSession(StartOutcome::Failed(message)) => {
+                assert!(message.contains("hasn't closed") && message.contains("message"));
+            }
+            other => panic!("expected the second start to time out, got {other:?}"),
+        }
+        assert_eq!(harness.starts(), 1);
+        release.notify_one();
+        started(first.await.unwrap());
+        assert_eq!(harness.starts(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_unrelated_thread_is_not_held_up_while_a_group_keeps_ending() {
+        let harness = FakeHarness::new([
+            Step::Starts {
+                close: Close::Ok,
+                keep_output: false,
+            },
+            Step::Starts {
+                close: Close::Ok,
+                keep_output: false,
+            },
+        ]);
+        let bench = harness.bench();
+        let _mehd = bench.is_attached(|| Value::Null, |_| {});
+        let run_id = started(
+            bench
+                .engine
+                .start_session(1, stubborn_spec(&bench, None), None)
+                .await,
+        );
+        assert!(matches!(
+            bench.engine.close_session(&run_id, CloseWhen::Always).await,
+            RunnerReply::Close {
+                outcome: CloseOutcome::Closed
+            }
+        ));
+        assert!(!bench.engine.is_empty());
+        let other = ThreadId::made_at(2);
+        let second = bench
+            .engine
+            .start_session(1, spec_for(&bench, other, None), None)
+            .await;
+        started(second);
+        assert_eq!(harness.starts(), 2);
+        assert_eq!(harness.live(), 2);
+        assert!(!harness.overlapped());
+        harness.finish_all();
+    }
+
+    #[tokio::test]
+    async fn a_failed_resume_waits_for_its_process_before_the_fresh_start() {
+        let harness = FakeHarness::new([
+            Step::GoneAfterSpawn,
+            Step::Starts {
+                close: Close::Ok,
+                keep_output: false,
+            },
+        ]);
+        let bench = harness.bench();
+        let _mehd = bench.is_attached(|| Value::Null, |_| {});
+        let first = bench
+            .engine
+            .start_session(1, stubborn_spec(&bench, Some("gone".to_owned())), None)
+            .await;
+        assert!(
+            matches!(first, RunnerReply::StartSession(StartOutcome::SessionGone)),
+            "{first:?}"
+        );
+        let engine = bench.engine.clone();
+        let spec = stubborn_spec(&bench, None);
+        let second = tokio::spawn(async move { engine.start_session(1, spec, None).await });
+        meh_testing::comes_to_rest().await;
+        assert_eq!(harness.starts(), 1);
+        harness.finish(0);
+        started(second.await.unwrap());
+        assert_eq!(harness.starts(), 2);
+        assert_eq!(harness.live(), 1);
+        assert!(!harness.overlapped());
+    }
+
+    #[tokio::test]
+    async fn a_failed_start_after_spawning_waits_for_its_process_first() {
+        let harness = FakeHarness::new([
+            Step::FailsAfterSpawn,
+            Step::Starts {
+                close: Close::Ok,
+                keep_output: false,
+            },
+        ]);
+        let bench = harness.bench();
+        let _mehd = bench.is_attached(|| Value::Null, |_| {});
+        let first = bench
+            .engine
+            .start_session(1, stubborn_spec(&bench, None), None)
+            .await;
+        assert!(matches!(
+            first,
+            RunnerReply::StartSession(StartOutcome::Failed(_))
+        ));
+        let engine = bench.engine.clone();
+        let spec = stubborn_spec(&bench, None);
+        let second = tokio::spawn(async move { engine.start_session(1, spec, None).await });
+        meh_testing::comes_to_rest().await;
+        assert_eq!(harness.starts(), 1);
+        harness.finish(0);
+        started(second.await.unwrap());
+        assert_eq!(harness.starts(), 2);
+        assert_eq!(harness.live(), 1);
+        assert!(!harness.overlapped());
+    }
+
+    #[tokio::test]
+    async fn a_detached_start_neither_ends_nor_launches_anything() {
+        let harness = FakeHarness::new([
+            Step::Starts {
+                close: Close::Ok,
+                keep_output: false,
+            },
+            Step::Starts {
+                close: Close::Ok,
+                keep_output: false,
+            },
+        ]);
+        let bench = harness.bench();
+        let _mehd = bench.is_attached(|| Value::Null, |_| {});
+        let run_id = started(
+            bench
+                .engine
+                .start_session(1, stubborn_spec(&bench, None), None)
+                .await,
+        );
+        bench.engine.on_disconnect(1);
+        let reply = bench
+            .engine
+            .start_session(1, stubborn_spec(&bench, None), None)
+            .await;
+        assert!(matches!(
+            reply,
+            RunnerReply::StartSession(StartOutcome::Failed(_))
+        ));
+        assert_eq!(harness.starts(), 1);
+        assert!(bench.engine.sessions.lock().unwrap().contains_key(&run_id));
+        assert_eq!(harness.agent(0).closes(), 0);
+        harness.finish_all();
+    }
+
+    #[tokio::test]
+    async fn a_reattach_between_check_and_publish_does_not_lose_the_session() {
+        let entered = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let harness = FakeHarness::new([Step::WaitsThenStarts {
+            entered: entered.clone(),
+            release: release.clone(),
+            close: Close::Ok,
+        }]);
+        let bench = harness.bench();
+        let _mehd = bench.is_attached(|| Value::Null, |_| {});
+        let engine = bench.engine.clone();
+        let spec = stubborn_spec(&bench, None);
+        let old = tokio::spawn(async move { engine.start_session(1, spec, None).await });
+        entered.notified().await;
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let conn = Connection::spawn(
+            ours,
+            Arc::new(|_, _| Box::pin(async { Value::Null })),
+            Arc::new(|_| {}),
+        );
+        let inventory = bench.engine.attach(
+            2,
+            conn,
+            AttachRequest {
+                protocol_version: super::super::PROTOCOL_VERSION,
+                mehd_version: Version::own(),
+                says_may_go_on: true,
+                form_questions: true,
+            },
+        );
+        assert!(matches!(inventory, RunnerReply::Inventory(_)));
+        release.notify_one();
+        assert!(matches!(
+            old.await.unwrap(),
+            RunnerReply::StartSession(StartOutcome::Failed(_))
+        ));
+        assert!(bench.engine.sessions.lock().unwrap().is_empty());
+        harness.finish(0);
+        let second = bench
+            .engine
+            .start_session(2, stubborn_spec(&bench, None), None)
+            .await;
+        started(second);
+        assert_eq!(harness.starts(), 2);
+        assert_eq!(bench.engine.sessions.lock().unwrap().len(), 1);
+        drop(theirs);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_close_that_times_out_returns_closed_while_the_group_keeps_ending() {
+        let harness = FakeHarness::new([
+            Step::Starts {
+                close: Close::Pending,
+                keep_output: false,
+            },
+            Step::Starts {
+                close: Close::Ok,
+                keep_output: false,
+            },
+        ]);
+        let bench = harness.bench();
+        let _mehd = bench.is_attached(|| Value::Null, |_| {});
+        let run_id = started(
+            bench
+                .engine
+                .start_session(1, stubborn_spec(&bench, None), None)
+                .await,
+        );
+        assert!(matches!(
+            bench.engine.close_session(&run_id, CloseWhen::Always).await,
+            RunnerReply::Close {
+                outcome: CloseOutcome::Closed
+            }
+        ));
+        assert!(!bench.engine.is_empty());
+        let reply = bench
+            .engine
+            .start_session(1, stubborn_spec(&bench, None), None)
+            .await;
+        assert!(matches!(
+            reply,
+            RunnerReply::StartSession(StartOutcome::Failed(_))
+        ));
+        assert_eq!(harness.starts(), 1);
+        harness.finish(0);
+        started(
+            bench
+                .engine
+                .start_session(1, stubborn_spec(&bench, None), None)
+                .await,
+        );
+        assert_eq!(harness.starts(), 2);
+        assert!(!harness.overlapped());
+    }
+
+    #[tokio::test]
+    async fn a_quick_close_leaves_no_ending_record_and_the_next_start_is_immediate() {
+        let harness = FakeHarness::new([
+            Step::Starts {
+                close: Close::Ok,
+                keep_output: false,
+            },
+            Step::Starts {
+                close: Close::Ok,
+                keep_output: false,
+            },
+        ]);
+        let bench = harness.bench();
+        let _mehd = bench.is_attached(|| Value::Null, |_| {});
+        let run_id = started(
+            bench
+                .engine
+                .start_session(1, stubborn_spec(&bench, None), None)
+                .await,
+        );
+        harness.finish(0);
+        assert!(matches!(
+            bench.engine.close_session(&run_id, CloseWhen::Always).await,
+            RunnerReply::Close {
+                outcome: CloseOutcome::Closed
+            }
+        ));
+        assert!(bench.engine.ending.lock().unwrap().is_empty());
+        assert!(bench.engine.is_empty());
+        started(
+            bench
+                .engine
+                .start_session(1, stubborn_spec(&bench, None), None)
+                .await,
+        );
+        assert_eq!(harness.starts(), 2);
+        assert!(bench.engine.start_gates.lock().unwrap().is_empty());
+        harness.finish_all();
+    }
+
+    #[tokio::test]
+    async fn a_runner_told_to_go_waits_while_a_group_is_still_ending() {
+        let harness = FakeHarness::new([Step::Starts {
+            close: Close::Ok,
+            keep_output: false,
+        }]);
+        let bench = harness.bench();
+        let mehd = bench.is_attached(|| Value::Null, |_| {});
+        let run_id = started(
+            bench
+                .engine
+                .start_session(1, stubborn_spec(&bench, None), None)
+                .await,
+        );
+        assert!(matches!(
+            bench.engine.close_session(&run_id, CloseWhen::Always).await,
+            RunnerReply::Close {
+                outcome: CloseOutcome::Closed
+            }
+        ));
+        assert!(!bench.engine.is_empty());
+        let order = serde_json::to_value(RunnerRequest::ShutdownIfEmpty).unwrap();
+        let answer = bench.engine.handle_raw_request(1, &mehd, order).await;
+        assert_eq!(answer, json!({"reply": "bool", "value": false}));
+        let goes = bench.engine.was_told_to_go_and_is_empty();
+        let mut goes = std::pin::pin!(goes);
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(goes.as_mut().poll(&mut context).is_pending());
+        harness.finish_all();
+        soon(goes).await;
+        assert!(bench.engine.ending.lock().unwrap().is_empty());
     }
 
     #[test]

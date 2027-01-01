@@ -98,6 +98,7 @@ impl LiveHarness for Served {
                 program: env.program.clone(),
                 agent_socket: env.agent_socket.clone(),
                 host: env.host.clone(),
+                processes: env.processes.clone(),
             },
             spec: spec.clone(),
             environment: environment.clone(),

@@ -555,7 +555,7 @@ impl LiveHarness for Live {
             if let (Some(_), Some(path)) = (&spec.commands, path) {
                 more.extend(session::keeps_the_path(path));
             }
-            let mut process = session::spawn(
+            let process = session::spawn(
                 &spec.program.path,
                 &spec.sign_in,
                 &spec.folder,
@@ -564,8 +564,9 @@ impl LiveHarness for Live {
                 path,
             )
             .map_err(|e| format!("couldn't start Codex: {e}"))?;
-            let (stdout, stdin) = pipes(&mut process)?;
             let process = Process::new(process);
+            env.processes.track(&process);
+            let (stdout, stdin) = process.pipes()?;
             let options = Options {
                 folder: spec.folder,
                 resume: spec.resume,

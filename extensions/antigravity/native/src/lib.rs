@@ -302,7 +302,7 @@ impl LiveHarness for Live {
                 environment,
                 servers: spec.servers,
             };
-            let mut process = session::spawn(
+            let process = session::spawn(
                 &spec.program.path,
                 &spec.sign_in,
                 &spec.folder,
@@ -310,8 +310,9 @@ impl LiveHarness for Live {
                 spec.path.as_deref(),
             )
             .map_err(|e| format!("couldn't start Antigravity: {e}"))?;
-            let (stdout, stdin) = pipes(&mut process)?;
             let process = Process::new(process);
+            env.processes.track(&process);
+            let (stdout, stdin) = process.pipes()?;
             let options = Options {
                 folder: spec.folder,
                 resume: spec.resume,

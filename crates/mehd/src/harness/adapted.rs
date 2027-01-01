@@ -14,7 +14,7 @@ mod session;
 use super::{LiveEnv, LiveStart};
 use crate::{
     habitat::sandbox::restrict_macos_keychain_lookups,
-    process::{Process, pipes},
+    process::{Process, ProcessTracker},
     processes::Environment,
     rpc,
     runner::{AdapterSpec, ProviderSpec, SignInSpec, StartSession},
@@ -108,6 +108,10 @@ struct Runs {
     provider: Option<Provider>,
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "it carries the launch and its tracker"
+)]
 async fn runs(
     adapter: &AdapterSpec,
     provider: Option<&ProviderSpec>,
@@ -116,6 +120,7 @@ async fn runs(
     folder: &Path,
     environment: &Environment,
     lookup: Option<TokenLookup>,
+    processes: &ProcessTracker,
 ) -> Result<Runs, String> {
     let name = &adapter.name;
     let (door, provider) = match provider.cloned() {
@@ -139,9 +144,11 @@ async fn runs(
         .spawn()
         .map_err(failed)?;
     rpc::log_errors(name, &mut process);
-    let (stdout, stdin) = pipes(&mut process)?;
+    let process = Process::new(process);
+    processes.track(&process);
+    let (stdout, stdin) = process.pipes()?;
     Ok(Runs {
-        process: Process::new(process),
+        process,
         stdout,
         stdin,
         door,
@@ -170,6 +177,7 @@ pub(crate) async fn start(
         folder,
         &environment,
         lookup,
+        &env.processes,
     )
     .await?;
     let process = Arc::new(its.process);
@@ -178,7 +186,9 @@ pub(crate) async fn start(
         writer: its.stdin,
         ends: Box::new(move || {
             let process = process.clone();
-            Box::pin(async move { process.end().await })
+            Box::pin(async move {
+                process.end().await;
+            })
         }),
     };
     let leads = its.door.zip(its.provider);
@@ -285,6 +295,7 @@ impl Probing {
             &folder,
             environment,
             None,
+            &Default::default(),
         )
         .await?;
         let open = Open {

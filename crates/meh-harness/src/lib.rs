@@ -457,6 +457,7 @@ pub struct LiveEnv {
     pub program: PathBuf,
     pub agent_socket: PathBuf,
     pub host: Arc<dyn Host>,
+    pub processes: crate::process::ProcessTracker,
 }
 
 pub trait LiveHarness: Send + Sync {
