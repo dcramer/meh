@@ -7,6 +7,8 @@ mod delivering;
 #[cfg(test)]
 mod extension_install;
 #[cfg(test)]
+mod settings_in_spaces;
+#[cfg(test)]
 mod skills_add;
 #[cfg(test)]
 mod skills_finder;

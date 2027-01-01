@@ -13,6 +13,8 @@ use meh_proto::{
 
 pub const NEEDS_SIGN_IN: &str = "it needs a sign-in first, under Settings > Extensions";
 const NOT_USED_HERE: &str = "it isn't used in this project. That's under Settings > Extensions";
+const NOT_USED_IN_SPACE: &str =
+    "it isn't used in this space or its linked projects. That's under Settings > Extensions";
 const OFF_ON_ITS_DEVICE: &str =
     "it's off for this thread's device. That's under Settings > Extensions";
 const NOT_ON_ITS_DEVICE: &str =
@@ -96,8 +98,11 @@ pub fn whats_missing(
         }
         _ => true,
     };
-    if !by.is_none_or(is_used) {
-        return Some(NOT_USED_HERE);
+    if let Some(by) = by.filter(|by| !is_used(*by)) {
+        return Some(match by.target.space() {
+            Some(_) => NOT_USED_IN_SPACE,
+            None => NOT_USED_HERE,
+        });
     }
     if !by.is_none_or(|by| is_on_its_device(before, settings, by.thread, extension)) {
         return Some(OFF_ON_ITS_DEVICE);
