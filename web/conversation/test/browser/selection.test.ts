@@ -47,3 +47,21 @@ test("a triple-click marks its paragraph, and no gap that WebKit fills between b
   }
   assert.deepEqual(tab.errors, []);
 });
+
+for (const [scene, container, words] of [
+  ["answered", ".wide", "th, td"],
+  ["everything", ".plot", "text"],
+  ["everything", ".plot svg", "text"],
+  ["permissionWithoutNote", ".permissions", "p"],
+  ["permissionArtifact", ".permission-words", "p"],
+  ["waitingMany", ".waits", "span"],
+] as const) {
+  test(`a selection over ${container} marks its words, and not the space around them`, async () => {
+    const { tab } = await host.open(scene);
+    const marked = await tab.run<{ space: boolean[]; words: boolean[] }>(`
+      const isMarked = (node) => getComputedStyle(node, "::selection").backgroundColor !== "rgba(0, 0, 0, 0)";
+      const areMarked = (selector) => [...new Set([...document.querySelectorAll(selector)].map(isMarked))];
+      return { space: areMarked(${JSON.stringify(container)}), words: areMarked(${JSON.stringify(`${container} :is(${words})`)}) };`);
+    assert.deepEqual(marked, { space: [false], words: [true] });
+  });
+}
