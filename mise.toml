@@ -9,17 +9,18 @@ cargo-zigbuild = "0.25.0"
 zig = "0.17.1"
 cmake = { version = "4.5.2", os = ["macos"] }
 "npm:sentry" = "4.9.0"
-mr-boxington = { version = "2.5.1", os = ["linux", "macos/arm64"] }
-"cargo:mbx" = { version = "2.5.1", os = ["macos/x64"] }
+mr-boxington = { version = "2.6.1", os = ["linux", "macos/arm64"] }
+"cargo:mbx" = { version = "2.6.1", os = ["macos/x64"] }
 cargo-deny = { version = "0.22.3", os = ["linux", "macos/arm64"] }
 "cargo:cargo-deny" = { version = "0.22.3", os = ["macos/x64"] }
 xcodegen = { version = "2.49.1", os = ["macos"], lazy = true }
 java = { version = "temurin-17", lazy = true }
 "github:indygreg/apple-platform-rs" = { version = "apple-codesign/0.29.0", os = ["linux"] }
 
+# Without MBX_TARGET_SEED, mbx fills a new worktree with crates from several others, and doesn't check that they fit its macros (#199)
 [wrappers.cargo]
 command = "mbx"
-env = { MBX_CARGO_SHIM_MODE = "1" }
+env = { MBX_CARGO_SHIM_MODE = "1", MBX_TARGET_SEED = "0" }
 
 [env]
 NEXTEST_USER_CONFIG_FILE = "{{config_root}}/.config/nextest-user.toml"
