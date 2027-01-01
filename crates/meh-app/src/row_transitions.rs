@@ -33,7 +33,7 @@ struct Place {
     from: f32,
     moved: Option<Instant>,
     lifted: Option<Instant>,
-    came: Option<Instant>,
+    came: bool,
 }
 
 impl Default for Kept {
@@ -88,8 +88,7 @@ impl RowTransitions {
     }
 
     fn join(&self, key: &SharedString, label: bool, element: Div, cx: &App) -> AnyElement {
-        let length = motion::paced(motion::USUAL, cx);
-        if self.0.borrow_mut().join(key, label, length) {
+        if self.0.borrow_mut().join(key, label) {
             let id = SharedString::from(format!("came-{key}"));
             motion::arrive(element, id, motion::USUAL, cx)
         } else {
@@ -116,17 +115,17 @@ impl Kept {
         self.rows.retain(|key, _| there.contains(key));
     }
 
-    fn join(&mut self, key: &SharedString, label: bool, length: Duration) -> bool {
+    fn join(&mut self, key: &SharedString, label: bool) -> bool {
         self.order.push(Name {
             key: key.clone(),
             label,
         });
-        let came = (!self.before.is_empty()).then_some(self.now);
+        let came = !self.before.is_empty();
         let place = self.rows.entry(key.clone()).or_insert(Place {
             came,
             ..Place::default()
         });
-        is_going(place.came, self.now, length)
+        place.came
     }
 
     fn place(
@@ -318,7 +317,7 @@ mod tests {
             self.kept.next(self.start + Duration::from_millis(ms));
             for row in rows {
                 let label = row.starts_with(char::is_uppercase);
-                self.kept.join(&row.into(), label, LENGTH);
+                self.kept.join(&row.into(), label);
             }
             let mut y = -10.;
             rows.map(|row| {
@@ -380,15 +379,15 @@ mod tests {
     }
 
     #[test]
-    fn only_what_joins_the_others_arrives() {
+    fn only_what_joins_the_others_arrives_and_stays_the_same_element() {
         let mut kept = Kept::default();
         let start = kept.now;
-        assert!(!kept.join(&"a".into(), false, LENGTH), "the first look");
+        assert!(!kept.join(&"a".into(), false), "the first look");
         kept.next(start + Duration::from_millis(10));
-        assert!(!kept.join(&"a".into(), false, LENGTH));
-        assert!(kept.join(&"b".into(), false, LENGTH));
+        assert!(!kept.join(&"a".into(), false));
+        assert!(kept.join(&"b".into(), false));
         kept.next(start + Duration::from_millis(300));
-        assert!(!kept.join(&"b".into(), false, LENGTH), "not for long");
+        assert!(kept.join(&"b".into(), false), "or it forgets a press");
     }
 
     #[test]
