@@ -915,19 +915,20 @@ kbd { font: 600 12px/20px var(--mono); color: var(--thread); background: var(--b
 .tray-card { min-height: 0; display: flex; flex-direction: column; padding: 5px; border-radius: var(--corner-frame); border: var(--edge); background: var(--pop); }
 [data-joined] .tray-card { border-bottom: 0; border-radius: var(--corner-frame) var(--corner-frame) 0 0; }
 [data-platform="mobile"] .tray-card { padding: 0; border-radius: var(--corner-card); }
+.tray:has(.tray-sheet:not([hidden])) > .tray-card { border-radius: var(--corner-popup); }
 .alone > .tray-card { display: none; }
 .tray-reason { position: relative; flex: none; display: flex; padding: var(--gap) var(--box-inset) 10px; background: var(--ink); color: var(--quiet); }
 .tray-reason::before { content: ""; position: absolute; inset: -8px 0 100%; pointer-events: none; background: linear-gradient(to top, var(--ink), transparent); }
 .tray-reason > .mark { flex: none; display: grid; place-items: center; width: var(--mark); height: 20px; margin-right: calc(var(--indent) - var(--mark)); }
 .tray-reason p { text-wrap: pretty; }
 .tray-reason span { color: var(--text); }
-.tray-line { display: flex; align-items: center; width: 100%; min-height: 44px; padding: 0 var(--box-inset); border-radius: var(--corner-card); }
+.tray-line { display: flex; align-items: center; width: 100%; min-height: 44px; padding: 0 calc(var(--box-inset) - 1px); border-radius: var(--corner-card); }
 .tray-line > .mark { flex: none; display: grid; place-items: center; width: var(--mark); margin-right: calc(var(--indent) - var(--mark)); }
 .tray-line > .is-opens { margin: 0; }
 .tray-summary { flex: none; margin-right: 8px; color: var(--text); font-weight: 500; }
 .tray-preview { flex: 1; min-width: 0; margin-right: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--quiet); }
 .goal { --under: var(--pop); position: relative; flex: none; display: flex; width: 100%; padding-left: calc(var(--box-inset) - 6px); border-radius: var(--corner-control); background: var(--under); color: var(--text); text-align: left; }
-button.goal { align-items: center; min-height: 44px; padding: 0 var(--box-inset); border-radius: var(--corner-card); background: none; }
+button.goal { align-items: center; min-height: 44px; padding: 0 calc(var(--box-inset) - 1px); border-radius: var(--corner-card); background: none; }
 .goal > .mark { flex: none; display: grid; place-items: center; width: var(--mark); height: 30px; margin-right: calc(var(--indent) - var(--mark)); }
 .goal-line { width: 100%; min-width: 0; display: flex; align-items: baseline; gap: 6px; }
 .goal-label { flex: none; font-size: 12px; line-height: 18px; font-weight: 500; color: var(--faint); }
