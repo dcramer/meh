@@ -120,6 +120,11 @@ impl Fields {
             account_nav: self.account_nav,
             meter: self.meter,
             searches: self.searches,
+            project_icons: self
+                .project_icons
+                .into_iter()
+                .filter(|(_, work)| work.busy.is_some())
+                .collect(),
             ..Self::default()
         }
     }
@@ -336,6 +341,7 @@ impl Shell {
 mod tests {
     use super::*;
     use meh_client::views::PageHistoryEntry;
+    use meh_proto::id::ProjectId;
     use serde_json::json;
     use std::prelude::v1::test;
 
@@ -405,6 +411,21 @@ mod tests {
                 );
             },
         );
+    }
+
+    #[test]
+    fn an_icon_still_uploading_stays_busy_when_you_leave_its_page() {
+        let (uploads, failed) = (ProjectId::made_at(1), ProjectId::made_at(2));
+        let mut fields = Fields::default();
+        let work = |busy| ProjectIconWork {
+            busy,
+            message: None,
+            generation: 1,
+        };
+        let busy = Some(ProjectIconBusy::Uploading);
+        fields.project_icons = [(uploads, work(busy)), (failed, work(None))].into();
+        let after = fields.start_over().project_icons;
+        assert_eq!(after.into_keys().collect::<Vec<_>>(), [uploads]);
     }
 
     #[test]

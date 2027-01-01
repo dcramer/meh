@@ -477,13 +477,14 @@ fn a_glyph_keeps_the_rest_of_the_icon_and_outlives_a_colour_from_an_older_app() 
         project,
         glyph: glyph.map(str::to_owned),
     };
-    all.state.projects.get_mut(&project).unwrap().icon =
-        Some(IconOverride::from_image(crate::icons::Icon {
-            sum: "abc".into(),
-            fades_on_dark: false,
-            fades_on_light: false,
-        }));
+    let uploaded = Some(IconOverride::from_image(crate::icons::Icon {
+        sum: "abc".into(),
+        fades_on_dark: false,
+        fades_on_light: false,
+    }));
+    all.state.projects.get_mut(&project).unwrap().icon = uploaded.clone();
     for (change, expected) in [
+        (draws(None), uploaded),
         (draws(Some("cat")), Some(icon(None, None, Some("cat")))),
         (
             sets(Some(icon(None, Some(2), None))),

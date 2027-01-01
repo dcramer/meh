@@ -535,6 +535,10 @@ impl Setting for Change {
             Self::ProjectGlyph { project, glyph } => {
                 not_for_chats(state, *project)?;
                 let kept = &mut there(&mut state.projects, project, "project")?.icon;
+                let has_image = kept.as_ref().is_some_and(|icon| icon.image.is_some());
+                if glyph.is_none() && has_image {
+                    return Ok(());
+                }
                 let next = IconOverride {
                     glyph: glyph.clone(),
                     image: None,

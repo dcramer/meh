@@ -178,7 +178,8 @@ impl Shell {
                 "Save",
                 move |shell, typed, _, cx| {
                     shell.fields.project_icons.remove(&id);
-                    let trimmed = typed.trim();
+                    let letters: String =
+                        typed.trim().chars().flat_map(char::to_uppercase).collect();
                     let mut next = current.clone().unwrap_or_default();
                     next.image = None;
                     next.glyph = None;
@@ -186,13 +187,8 @@ impl Shell {
                         .as_ref()
                         .and_then(|it| it.label.as_deref())
                         .is_some();
-                    let unchanged_default = !had_custom_label
-                        && trimmed
-                            .chars()
-                            .flat_map(char::to_uppercase)
-                            .eq(default_label.chars());
-                    next.label =
-                        (!trimmed.is_empty() && !unchanged_default).then(|| trimmed.to_owned());
+                    let unchanged_default = !had_custom_label && letters == default_label;
+                    next.label = (!letters.is_empty() && !unchanged_default).then_some(letters);
                     let only_drops_glyph = current.as_ref().is_some_and(|current| {
                         current.glyph.is_some() && current.label == next.label
                     });
