@@ -666,8 +666,9 @@ async fn openrouter_gets_a_key_like_one_you_paste() {
     let key = office.has_signed_in(OPENROUTER, profile).await;
     let (to, sent) = office.site(|site| site.asked[0].clone());
     assert_eq!(to, "openrouter.ai/api/v1/auth/keys");
-    let sent: Vec<_> = sent.as_object().unwrap().keys().cloned().collect();
-    assert_eq!(sent, ["code", "code_verifier", "code_challenge_method"]);
+    let mut sent: Vec<_> = sent.as_object().unwrap().keys().cloned().collect();
+    sent.sort();
+    assert_eq!(sent, ["code", "code_challenge_method", "code_verifier"]);
 
     let made = office.site(|site| site.keys.first().cloned().unwrap());
     let account = office.account(profile);

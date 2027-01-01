@@ -61,7 +61,7 @@ fn sentry_receiver() -> (u16, Receiver<String>) {
 
 fn report_error(label: &str) {
     let err = std::io::Error::other(format!("failed in {label}"));
-    meh_telemetry::report!(err, "runner error {label}");
+    meh_telemetry::report!(err, "test error {label}");
 }
 
 #[tokio::test]
@@ -115,7 +115,7 @@ async fn runner_follows_diagnostics_redacted_names_and_signed_notice_over_connec
     report_error("ApolloSecret on RigZero");
     let report = meh_testing::next_from(&built_in_rx);
     assert!(report.contains("/api/7/envelope/"), "{report}");
-    assert!(report.contains("runner error [name] on [name]"), "{report}");
+    assert!(report.contains("test error [name] on [name]"), "{report}");
     assert!(!report.contains("ApolloSecret"), "{report}");
     assert!(!report.contains("RigZero"), "{report}");
     assert!(
@@ -161,7 +161,7 @@ async fn runner_follows_diagnostics_redacted_names_and_signed_notice_over_connec
     let redirected = meh_testing::next_from(&notice_rx);
     assert!(redirected.contains("/api/8/envelope/"), "{redirected}");
     assert!(
-        redirected.contains("runner error notice-redirect"),
+        redirected.contains("test error notice-redirect"),
         "{redirected}"
     );
     assert!(!redirected.contains("after-notice-nowhere"), "{redirected}");
@@ -194,7 +194,7 @@ async fn runner_follows_diagnostics_redacted_names_and_signed_notice_over_connec
     report_error("ApolloSecret after restart");
     let report = meh_testing::next_from(&built_in_rx);
     assert!(
-        report.contains("runner error [name] after restart"),
+        report.contains("test error [name] after restart"),
         "{report}"
     );
     assert!(!report.contains("ApolloSecret"), "{report}");
@@ -346,10 +346,10 @@ async fn freshly_spawned_runner_receives_stored_telemetry_in_begin() {
         meh_telemetry::is_on(),
         "freshly spawned runner must apply telemetry during Begin"
     );
-    report_error("SpawnedSecret from fresh runner");
+    report_error("SpawnedSecret from a fresh start");
     let report = meh_testing::next_from(&rx);
     assert!(
-        report.contains("runner error [name] from fresh runner"),
+        report.contains("test error [name] from a fresh start"),
         "{report}"
     );
     assert!(!report.contains("SpawnedSecret"), "{report}");
