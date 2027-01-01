@@ -108,6 +108,7 @@ POST   /v2/gateway/expect               admin    ExpectGateway
 PUT    /v2/gateway/incoming             ticket   SendGateway any size
 POST   /v2/gateway/join                 admin    JoinGateway
 POST   /v2/gateway/move                 admin    MoveGateway
+POST   /v2/gateway/move-blockers        admin    MoveBlockers
 POST   /v2/gateway/out                  admin    MoveOut
 POST   /v2/gateway/settle               member   SettleMove
 GET    /v2/github/repositories          admin    GetRepositories

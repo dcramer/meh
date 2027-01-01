@@ -36,8 +36,8 @@ use meh_client::{
 };
 use meh_link::{
     api::{
-        Endpoint, ErrorCode, Index, Listed, News, PutAway, SidebarItem, SidebarOrder, StartThread,
-        ThreadNews, Threads, TurnPage, Why,
+        Endpoint, ErrorCode, Index, Listed, Moved, News, PutAway, SidebarItem, SidebarOrder,
+        StartThread, ThreadNews, Threads, TurnPage, Why,
         activity::GetActivity,
         artifacts::{
             ArtifactDisposition, ManageArtifact, ManageArtifactAction, PinArtifact, ReadArtifact,
@@ -49,6 +49,10 @@ use meh_link::{
         family,
         files::GetFile,
         flags::FlagEntry,
+        gateway_migration::{
+            BlockingThread, BlockingThreads, CancelMove, CheckGateway, CouldBeAt, MoveBlockers,
+            MoveGateway,
+        },
         icons::GetIcon,
         members::TurnScope,
         notifications::{
@@ -101,7 +105,7 @@ use meh_link::{
 use meh_proto::{
     compact_events::{Turn, outline},
     content::{Block, words},
-    event::{Archived, Event, EventKind, TurnEnd, Usage},
+    event::{Archived, BackgroundTask, Event, EventKind, TurnEnd, Usage},
     excerpt, goal,
     id::{ArtifactId, BlobId, DeviceId, MessageId, ThreadId},
     pr::{PrCard, PrId},
@@ -113,7 +117,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use spaces::SpaceContents;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, Ordering},
@@ -145,6 +149,24 @@ struct World {
     offline: Option<String>,
     refused: Option<String>,
     is_suspended: bool,
+    move_address: Option<String>,
+    move_error: Option<String>,
+    older_gateway: bool,
+    ignored_stops: BTreeSet<ThreadId>,
+    stop_error: Option<String>,
+    stop_refusals: BTreeMap<ThreadId, (String, bool)>,
+    hidden_blockers: BTreeMap<ThreadId, DeviceId>,
+    move_blockers_takes: Option<Duration>,
+    move_blockers_attempts: usize,
+    move_gateway_takes: Option<Duration>,
+    stop_takes: Option<Duration>,
+    stop_attempts: usize,
+    fail_move_blockers: Option<String>,
+    fail_next_move_blockers: Option<String>,
+    fail_blocker_after_stop: Option<String>,
+    stop_requests: Vec<ThreadId>,
+    move_requests: Vec<DeviceId>,
+    blocker_requests: Vec<DeviceId>,
     clock_ms: u64,
     news: Vec<UnboundedSender<Told>>,
     thread_news: HashMap<ThreadId, Vec<UnboundedSender<ThreadNews>>>,
@@ -169,6 +191,24 @@ impl World {
             offline: seed.initial_offline,
             refused: seed.initial_refused,
             is_suspended: seed.is_suspended,
+            move_address: None,
+            move_error: None,
+            older_gateway: false,
+            ignored_stops: BTreeSet::new(),
+            stop_error: None,
+            stop_refusals: BTreeMap::new(),
+            hidden_blockers: BTreeMap::new(),
+            move_blockers_takes: None,
+            move_blockers_attempts: 0,
+            move_gateway_takes: None,
+            stop_takes: None,
+            stop_attempts: 0,
+            fail_move_blockers: None,
+            fail_next_move_blockers: None,
+            fail_blocker_after_stop: None,
+            stop_requests: vec![],
+            move_requests: vec![],
+            blocker_requests: vec![],
             clock_ms: seed.now_ms,
             news: vec![],
             thread_news: HashMap::new(),
@@ -376,6 +416,118 @@ impl Mock {
         world.broadcast(Told::News(News::All { index }));
     }
 
+    pub fn start_turn(&self, thread: ThreadId) {
+        self.append_event(thread, EventKind::TurnStarted);
+    }
+
+    pub fn finish_turn(&self, thread: ThreadId) {
+        self.append_event(
+            thread,
+            EventKind::turn_finished(TurnEnd::Interrupted, Usage::default()),
+        );
+    }
+
+    pub fn move_address(&self, address: impl Into<String>) {
+        self.lock().move_address = Some(address.into());
+    }
+
+    pub fn fail_move(&self, why: Option<&str>) {
+        self.lock().move_error = why.map(str::to_owned);
+    }
+
+    pub fn older_gateway(&self) {
+        self.lock().older_gateway = true;
+    }
+
+    pub fn ignore_stop(&self, thread: ThreadId) {
+        self.lock().ignored_stops.insert(thread);
+    }
+
+    pub fn unignore_stop(&self, thread: ThreadId) {
+        self.lock().ignored_stops.remove(&thread);
+    }
+
+    pub fn delay_move_blockers(&self, takes: Option<Duration>) {
+        self.lock().move_blockers_takes = takes;
+    }
+
+    pub fn delay_move_gateway(&self, takes: Option<Duration>) {
+        self.lock().move_gateway_takes = takes;
+    }
+
+    pub fn delay_stop(&self, takes: Option<Duration>) {
+        self.lock().stop_takes = takes;
+    }
+
+    pub fn stop_attempts(&self) -> usize {
+        self.lock().stop_attempts
+    }
+
+    pub fn blocker_attempts(&self) -> usize {
+        self.lock().move_blockers_attempts
+    }
+
+    pub fn fail_move_blockers(&self, why: Option<&str>) {
+        self.lock().fail_move_blockers = why.map(str::to_owned);
+    }
+
+    pub fn fail_next_move_blockers(&self, why: impl Into<String>) {
+        self.lock().fail_next_move_blockers = Some(why.into());
+    }
+
+    pub fn fail_blocker_query_after_stop(&self, why: impl Into<String>) {
+        self.lock().fail_blocker_after_stop = Some(why.into());
+    }
+
+    pub fn fail_stop(&self, why: Option<&str>) {
+        self.lock().stop_error = why.map(str::to_owned);
+    }
+
+    pub fn refuse_stop(&self, thread: ThreadId, why: impl Into<String>) {
+        self.lock()
+            .stop_refusals
+            .insert(thread, (why.into(), false));
+    }
+
+    pub fn allow_stop(&self, thread: ThreadId) {
+        self.lock().stop_refusals.remove(&thread);
+    }
+
+    pub fn refuse_stop_after_finishing(&self, thread: ThreadId, why: impl Into<String>) {
+        self.lock().stop_refusals.insert(thread, (why.into(), true));
+    }
+
+    pub fn leave_background(&self, thread: ThreadId) {
+        self.append_event(
+            thread,
+            EventKind::Background {
+                tasks: vec![BackgroundTask {
+                    id: "left".into(),
+                    subject: "a build".into(),
+                    since_ms: None,
+                    is_left: true,
+                    helper: None,
+                }],
+            },
+        );
+    }
+
+    pub fn add_hidden_blocker(&self, thread: ThreadId, device: DeviceId) {
+        self.lock().hidden_blockers.insert(thread, device);
+    }
+
+    pub fn stop_requests(&self) -> Vec<ThreadId> {
+        self.lock().stop_requests.clone()
+    }
+
+    pub fn move_requests(&self) -> Vec<DeviceId> {
+        self.lock().move_requests.clone()
+    }
+
+    pub fn blocker_requests(&self) -> Vec<DeviceId> {
+        self.lock().blocker_requests.clone()
+    }
+
     pub fn push_alert(&self, thread: ThreadId, why: Why, text: impl Into<String>) {
         let text = text.into();
         let mut world = self.lock();
@@ -525,6 +677,103 @@ impl Mock {
         Self::check_online(&world)?;
         match name {
             GetIndex::NAME => reply(&world.index),
+            CheckGateway::NAME => {
+                let CheckGateway { device } = parse(body)?;
+                if !world.index.state.devices.contains_key(&device) {
+                    return Err(unavailable());
+                }
+                let threads = move_blockers(&world, self.0.paired.gateway, device);
+                if !threads.is_empty() {
+                    let message = format!(
+                        "{} is running a thread. Wait for it to finish, or stop it",
+                        threads[0].device_name
+                    );
+                    if world.older_gateway {
+                        return Err(ClientError::Refused {
+                            code: ErrorCode::Refused,
+                            message,
+                        });
+                    }
+                    return Err(ClientError::ThreadsRunning {
+                        code: ErrorCode::Refused,
+                        message,
+                        threads,
+                    });
+                }
+                let address = world
+                    .move_address
+                    .clone()
+                    .unwrap_or_else(|| "127.0.0.1:1".to_owned());
+                reply(&CouldBeAt {
+                    addresses: vec![address],
+                })
+            }
+            MoveBlockers::NAME => {
+                let MoveBlockers { to } = parse(body)?;
+                world.blocker_requests.push(to);
+                if world.older_gateway {
+                    return Err(ClientError::Refused {
+                        code: ErrorCode::UnknownRequest,
+                        message: "that request doesn't exist".into(),
+                    });
+                }
+                if let Some(why) = world
+                    .fail_next_move_blockers
+                    .take()
+                    .or_else(|| world.fail_move_blockers.clone())
+                {
+                    return Err(ClientError::Refused {
+                        code: ErrorCode::Refused,
+                        message: why,
+                    });
+                }
+                let threads = move_blockers(&world, self.0.paired.gateway, to);
+                reply(&BlockingThreads { threads })
+            }
+            MoveGateway::NAME => {
+                let MoveGateway { to } = parse(body)?;
+                world.move_requests.push(to);
+                if let Some(why) = world.move_error.clone() {
+                    return Err(ClientError::Refused {
+                        code: ErrorCode::Refused,
+                        message: why,
+                    });
+                }
+                let threads = move_blockers(&world, self.0.paired.gateway, to);
+                if !threads.is_empty() {
+                    let message = format!(
+                        "{} is running a thread. Wait for it to finish, or stop it",
+                        threads[0].device_name
+                    );
+                    if world.older_gateway {
+                        return Err(ClientError::Refused {
+                            code: ErrorCode::Refused,
+                            message,
+                        });
+                    }
+                    return Err(ClientError::ThreadsRunning {
+                        code: ErrorCode::Refused,
+                        message,
+                        threads,
+                    });
+                }
+                let name = world
+                    .index
+                    .state
+                    .devices
+                    .get(&to)
+                    .map(|device| device.name.clone())
+                    .unwrap_or_default();
+                let addresses = world.move_address.clone().into_iter().collect();
+                reply(&Moved {
+                    gateway: to,
+                    key: self.0.paired.gateway_key,
+                    name,
+                    addresses,
+                    certificate: self.0.paired.certificate.clone(),
+                })
+            }
+            CancelMove::NAME => reply(&()),
             GetUsage::NAME => reply(&world.usage),
             GetActivity::NAME => reply(&fixtures::activity(&world.index, &parse(body)?)),
             SearchTitles::NAME => {
@@ -1130,7 +1379,11 @@ impl Mock {
         let Ok(About { thread }) = parse(body.clone()) else {
             return Err(unavailable());
         };
-        if !self.lock().threads.contains_key(&thread) {
+        let known = {
+            let world = self.lock();
+            world.threads.contains_key(&thread) || world.hidden_blockers.contains_key(&thread)
+        };
+        if !known {
             return Err(no_thread());
         }
         match name {
@@ -1310,10 +1563,43 @@ impl Mock {
                 reply(&())
             }
             StopThread::NAME => {
-                self.append_event(
-                    thread,
-                    EventKind::turn_finished(TurnEnd::Interrupted, Usage::default()),
-                );
+                let (ignored, hidden, refused) = {
+                    let mut world = self.lock();
+                    world.stop_requests.push(thread);
+                    if let Some(why) = world.fail_blocker_after_stop.take() {
+                        world.fail_next_move_blockers = Some(why);
+                    }
+                    if let Some(why) = world.stop_error.clone() {
+                        return Err(ClientError::Refused {
+                            code: ErrorCode::Refused,
+                            message: why,
+                        });
+                    }
+                    let refused = world.stop_refusals.get(&thread).cloned();
+                    let hidden = world.hidden_blockers.remove(&thread).is_some();
+                    let ignored = world.ignored_stops.contains(&thread);
+                    (ignored, hidden, refused)
+                };
+                if let Some((why, finish)) = refused {
+                    if finish {
+                        self.append_event(
+                            thread,
+                            EventKind::turn_finished(TurnEnd::Interrupted, Usage::default()),
+                        );
+                        self.append_event(thread, EventKind::Background { tasks: vec![] });
+                    }
+                    return Err(ClientError::Refused {
+                        code: ErrorCode::Refused,
+                        message: why,
+                    });
+                }
+                if !hidden && !ignored {
+                    self.append_event(
+                        thread,
+                        EventKind::turn_finished(TurnEnd::Interrupted, Usage::default()),
+                    );
+                    self.append_event(thread, EventKind::Background { tasks: vec![] });
+                }
                 reply(&())
             }
             ReadThread::NAME | MarkUnread::NAME => {
@@ -1579,6 +1865,38 @@ impl Fake for Mock {
         if name == GetAccounts::NAME && self.scenario() == Scenario::Accounts {
             return self.finds_accounts(body);
         }
+        if name == MoveBlockers::NAME {
+            let takes = self.lock().move_blockers_takes;
+            if let Some(takes) = takes {
+                self.lock().move_blockers_attempts += 1;
+                let mock = self.clone();
+                return Box::pin(async move {
+                    tokio::time::sleep(takes).await;
+                    mock.handle_ask(name, body)
+                });
+            }
+        }
+        if name == MoveGateway::NAME {
+            let takes = self.lock().move_gateway_takes;
+            if let Some(takes) = takes {
+                let mock = self.clone();
+                return Box::pin(async move {
+                    tokio::time::sleep(takes).await;
+                    mock.handle_ask(name, body)
+                });
+            }
+        }
+        if name == StopThread::NAME {
+            let takes = self.lock().stop_takes;
+            if let Some(takes) = takes {
+                self.lock().stop_attempts += 1;
+                let mock = self.clone();
+                return Box::pin(async move {
+                    tokio::time::sleep(takes).await;
+                    mock.handle_thread_ask(name, body)
+                });
+            }
+        }
         let takes = views::takes(name, &body);
         let answer = self.handle_ask(name, body);
         Box::pin(async move {
@@ -1733,6 +2051,32 @@ impl Fake for Mock {
         });
         rx
     }
+}
+
+fn move_blockers(world: &World, gateway: DeviceId, to: DeviceId) -> Vec<BlockingThread> {
+    let listed = world.index.threads.iter().filter(|(_, listed)| {
+        listed.summary.blocks_move() && (listed.worker == gateway || listed.worker == to)
+    });
+    let mut threads: Vec<_> = listed
+        .map(|(thread, listed)| BlockingThread {
+            thread: *thread,
+            title: listed.summary.title.clone(),
+            device: listed.worker,
+            device_name: world.index.state.device_name(listed.worker),
+        })
+        .collect();
+    let hidden = world
+        .hidden_blockers
+        .iter()
+        .filter(|(_, device)| **device == gateway || **device == to);
+    threads.extend(hidden.map(|(thread, device)| BlockingThread {
+        thread: *thread,
+        title: String::new(),
+        device: *device,
+        device_name: world.index.state.device_name(*device),
+    }));
+    threads.sort_by_key(|listed| listed.thread);
+    threads
 }
 
 fn no_thread() -> ClientError {

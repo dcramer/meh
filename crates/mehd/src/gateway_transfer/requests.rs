@@ -11,8 +11,8 @@ use meh_gateway::{Caller, Gateway, GatewayError, IncomingTransfer, Routes};
 use meh_link::api::{
     Hidden, Moved,
     gateway_migration::{
-        CancelMove, CheckGateway, CouldBeAt, ExpectGateway, Expected, JoinGateway, MoveGateway,
-        MoveOut, SendGateway, SettleMove,
+        BlockingThreads, CancelMove, CheckGateway, CouldBeAt, ExpectGateway, Expected, JoinGateway,
+        MoveBlockers, MoveGateway, MoveOut, SendGateway, SettleMove,
     },
 };
 use meh_proto::id::DeviceId;
@@ -23,6 +23,7 @@ pub fn routes(worker: Option<Worker>) -> Routes {
     let [for_transfer, for_move, for_receive, for_join] = std::array::from_fn(|_| worker.clone());
     Routes::default()
         .on(check_gateway)
+        .on(move_blockers)
         .on(move |gateway, caller, asked| {
             move_gateway(gateway, for_transfer.clone(), caller, asked)
         })
@@ -32,7 +33,15 @@ pub fn routes(worker: Option<Worker>) -> Routes {
         .takes_file(move |gateway, ticket, asked, database| {
             send_gateway(gateway, for_receive.clone(), ticket, asked, database)
         })
-        .on(move |gateway, caller, asked| join_gateway(gateway, for_join.clone(), caller, asked))
+        .on(move |gateway: Gateway, caller, asked| {
+            let hiding = gateway.clone();
+            let for_join = for_join.clone();
+            async move {
+                join_gateway(gateway, for_join, caller, asked)
+                    .await
+                    .map_err(|error| hiding.hide_unlisted_blocker_titles(error))
+            }
+        })
         .on(settle_move)
 }
 
@@ -46,13 +55,24 @@ async fn check_gateway(
     Ok(CouldBeAt { addresses })
 }
 
+async fn move_blockers(
+    gateway: Gateway,
+    caller: Caller,
+    MoveBlockers { to }: MoveBlockers,
+) -> Result<BlockingThreads> {
+    gateway.move_blockers(caller.device(), to)
+}
+
 async fn move_gateway(
     gateway: Gateway,
     worker: Option<Worker>,
     caller: Caller,
     MoveGateway { to }: MoveGateway,
 ) -> Result<Moved> {
-    gateway_transfer::transfer(gateway, worker, caller.device(), to).await
+    let hiding = gateway.clone();
+    gateway_transfer::transfer(gateway, worker, caller.device(), to)
+        .await
+        .map_err(|error| hiding.hide_unlisted_blocker_titles(error))
 }
 
 async fn cancel_move(gateway: Gateway, caller: Caller, CancelMove {}: CancelMove) -> Result<()> {
@@ -73,7 +93,10 @@ async fn move_out(
     caller: Caller,
     MoveOut { expected }: MoveOut,
 ) -> Result<Moved> {
-    move_out::move_out(gateway, worker, caller.device(), expected).await
+    let hiding = gateway.clone();
+    move_out::move_out(gateway, worker, caller.device(), expected)
+        .await
+        .map_err(|error| hiding.hide_unlisted_blocker_titles(error))
 }
 
 async fn send_gateway(

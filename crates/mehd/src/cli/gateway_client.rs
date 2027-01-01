@@ -155,15 +155,17 @@ pub fn problem(error: ClientError, gateway_is_here: bool) -> CliError {
         ClientError::Unreachable { .. } | ClientError::WrongGateway { .. } | ClientError::Lost => {
             CliError::unreachable(text).hint("meh doctor")
         }
-        ClientError::Refused { code, .. } => match code {
-            ErrorCode::SignedOut
-            | ErrorCode::NotPaired
-            | ErrorCode::Suspended
-            | ErrorCode::WrongCode => CliError::refused(text),
-            ErrorCode::Offline | ErrorCode::Moving => CliError::unreachable(text),
-            ErrorCode::TooSlow => CliError::timed_out(text),
-            _ => text.into(),
-        },
+        ClientError::Refused { code, .. } | ClientError::ThreadsRunning { code, .. } => {
+            match code {
+                ErrorCode::SignedOut
+                | ErrorCode::NotPaired
+                | ErrorCode::Suspended
+                | ErrorCode::WrongCode => CliError::refused(text),
+                ErrorCode::Offline | ErrorCode::Moving => CliError::unreachable(text),
+                ErrorCode::TooSlow => CliError::timed_out(text),
+                _ => text.into(),
+            }
+        }
         ClientError::TooOld => CliError::from(text).hint(INSTALL_AGAIN),
         ClientError::GaveUp(_)
         | ClientError::OlderGateway { .. }

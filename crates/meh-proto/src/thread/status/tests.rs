@@ -239,6 +239,17 @@ fn working_always_moves_and_older_away_statuses_map_to_later() {
 }
 
 #[test]
+fn a_turn_that_carries_on_at_once_still_blocks_a_move() {
+    let mut summary = idle();
+    summary.due = true;
+    summary.goes_on = true;
+    let its = Status::of(&summary, HERE);
+    assert!(its.is_running, "status counts it as running");
+    assert!(!summary.now().is_running(), "its turn has not begun");
+    assert!(summary.blocks_move(), "but a move must wait for it");
+}
+
+#[test]
 fn a_thread_that_left_something_running_can_be_stopped_but_isnt_at_work() {
     let left = OnItsDevice {
         has_left_something: true,
@@ -262,6 +273,9 @@ fn a_thread_that_left_something_running_can_be_stopped_but_isnt_at_work() {
             helper: None,
         }];
     };
+    let mut left_summary = idle();
+    codex_left(&mut left_summary);
+    assert!(left_summary.blocks_move());
     let its = status(HERE, &[codex_left]);
     assert!(its.can_stop && !its.is_running);
     assert!(!status(left, &[ARCHIVED]).can_stop);

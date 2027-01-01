@@ -22,7 +22,7 @@ pub fn move_gateway(link: &Link, to: DeviceId, name: String) -> Asked<Moved> {
         let there = own.ask(CheckGateway { device: to }).await?;
         if !can_reach(&there.addresses).await {
             let at = there.addresses.join(" or ");
-            let message = format!("this app can't reach {name} at {at}, so nothing changed");
+            let message = format!("this app can't reach {name} at {at}");
             return Err(ClientError::GaveUp(message));
         }
         own.tell(MoveGateway { to }).await

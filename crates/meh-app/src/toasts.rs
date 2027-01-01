@@ -55,6 +55,12 @@ impl Toasts {
         let expected = Words::of(what).what;
         self.queue.all().iter().any(|t| t.words.what == expected)
     }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn has_toast_for_test(&self, what: &str, why: &str) -> bool {
+        let expected = Words::failed(what, why);
+        self.queue.all().iter().any(|toast| toast.words == expected)
+    }
 }
 
 pub const CORNER: Pixels = ui::corner::POPUP;

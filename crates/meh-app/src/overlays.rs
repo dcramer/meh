@@ -2,6 +2,7 @@ pub mod artifact_extension;
 pub mod confirmation;
 pub mod devices;
 mod permission;
+pub mod stop_threads;
 
 use crate::{
     automations::form::AutomationForm,
@@ -30,6 +31,7 @@ use gpui_kit::{component::input::InputState, *};
 use meh_client::actions::{Act, NotDone};
 use meh_client::empty_states::{Moment, say};
 use meh_client::filter_threshold::is_many;
+use meh_client::link::{Asked, Link};
 use meh_client::project_icon::ProjectIcon;
 use meh_client::query::LiveQuery;
 use meh_client::skills::Usage;
@@ -39,15 +41,27 @@ use meh_client::usage::EachDayKept;
 use meh_client::{search::Quoted, sidebar::Place};
 use meh_link::{
     api::{
+        gateway_migration::BlockingThread,
         permissions::Question,
-        threads::{SuggestTitle, SuggestedTitle},
+        threads::{StopThread, SuggestTitle, SuggestedTitle},
     },
     thread_search::score,
 };
 use meh_proto::{
     extension::ExtensionId, id::ThreadId, pr::display::Tone, profile::Harness, thread::State,
 };
-use std::{cell::Cell, cmp::Reverse, rc::Rc, time::Duration};
+use std::{
+    cell::Cell,
+    cmp::Reverse,
+    collections::BTreeSet,
+    pin::Pin,
+    rc::Rc,
+    task::Poll,
+    time::{Duration, Instant},
+};
+use stop_threads::{
+    BlockerQuery, StopFailure, StopOutcome, StopThreads, ThreadStops, started_notice,
+};
 
 pub type Then = Rc<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
 pub type Submit = Rc<dyn Fn(&mut Shell, String, &mut Window, &mut Context<Shell>) -> Answer>;
@@ -404,6 +418,8 @@ pub struct Dialog {
     removes: bool,
     pub option: Option<DialogOption>,
     pub artifacts: Option<DialogArtifactDisposition>,
+    pub stop_threads: Option<Box<StopThreads>>,
+    pub(crate) blockers_task: Option<Task<()>>,
     pub button: String,
     pub then: Submit,
 }
@@ -428,6 +444,8 @@ impl Dialog {
             removes: false,
             option: None,
             artifacts: None,
+            stop_threads: None,
+            blockers_task: None,
             button: String::new(),
             then: Rc::new(|_, _, _, _| Answer::Done),
         }
@@ -1621,19 +1639,43 @@ impl Shell {
                 .confirmation
                 .review
                 .as_ref()
-                .is_none_or(|review| review.connect_is_ready(self, cx));
+                .is_none_or(|review| review.connect_is_ready(self, cx))
+            && !dialog
+                .stop_threads
+                .as_ref()
+                .is_some_and(|stop| stop.is_stopping);
         if !is_ready || dialog.confirmation.just_opened() {
             return;
         }
         if dialog.confirmation.is_review() {
             return self.answer_review(window, cx);
         }
-        let Some(Overlay::Dialog(mut dialog)) = self.over.take() else {
+        let has_blockers = dialog
+            .stop_threads
+            .as_ref()
+            .is_some_and(|stop| !stop.threads().is_empty());
+        if has_blockers {
+            self.start_stop_threads(window, cx);
+            return;
+        }
+        let Some(Overlay::Dialog(dialog)) = self.over.take() else {
             return;
         };
         self.focus_opener(window, cx);
+        let typed = typed.unwrap_or_default();
+        self.run_dialog(dialog, typed, window, cx);
+        cx.notify();
+    }
+
+    fn run_dialog(
+        &mut self,
+        mut dialog: Dialog,
+        typed: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let run = dialog.then.clone();
-        match run(self, typed.unwrap_or_default(), window, cx) {
+        match run(self, typed, window, cx) {
             Answer::Done => {}
             Answer::Not(why) => {
                 dialog.confirmation.trouble = Some(why);
@@ -1643,6 +1685,183 @@ impl Shell {
                 let opened = self.waits(dialog, window, cx);
                 starts(self, opened, window, cx);
             }
+        }
+    }
+
+    fn start_stop_threads(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (opened, stops, query, timing) = {
+            let Some(Overlay::Dialog(dialog)) = &mut self.over else {
+                return;
+            };
+            let opened = dialog.confirmation.opened;
+            dialog.confirmation.trouble = None;
+            let Some(stop) = dialog.stop_threads.as_mut() else {
+                return;
+            };
+            if stop.is_stopping || stop.threads().is_empty() {
+                return;
+            }
+            stop.begin();
+            (opened, stop.stops(), stop.query(), stop.timing())
+        };
+        let Some(link) = self.link(cx) else {
+            if let Some(Overlay::Dialog(dialog)) = &mut self.over
+                && dialog.confirmation.opened == opened
+                && let Some(stop) = dialog.stop_threads.as_mut()
+            {
+                stop.is_stopping = false;
+                dialog.confirmation.trouble =
+                    Some("Couldn't reach your gateway. Try again.".to_owned());
+            }
+            cx.notify();
+            return;
+        };
+        let background = cx.background_executor().clone();
+        let task = cx.spawn_in(window, async move |shell, cx| {
+            let outcome = stop_until_done(link, stops, query, timing, &background).await;
+            let _ = shell.update_in(cx, |shell, window, cx| {
+                shell.finish_stop_threads(opened, outcome, window, cx);
+            });
+        });
+        if let Some(Overlay::Dialog(dialog)) = &mut self.over
+            && dialog.confirmation.opened == opened
+            && let Some(stop) = dialog.stop_threads.as_mut()
+        {
+            stop.set_task(Some(task));
+        } else {
+            drop(task);
+        }
+        cx.notify();
+    }
+
+    fn finish_stop_threads(
+        &mut self,
+        opened: usize,
+        outcome: StopOutcome,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let StopOutcome::CheckFailed(error) = outcome {
+            let same = matches!(
+                &self.over,
+                Some(Overlay::Dialog(dialog)) if dialog.confirmation.opened == opened
+            );
+            if !same {
+                return;
+            }
+            let why = self.hub.read(cx).why(&error);
+            if stop_threads::is_lost_connection(&error) {
+                if let Some(Overlay::Dialog(dialog)) = &mut self.over {
+                    if let Some(stop) = dialog.stop_threads.as_mut() {
+                        stop.is_stopping = false;
+                        stop.stops().mark_check_failed();
+                    }
+                    dialog.confirmation.trouble = Some(stop_threads::check_failed_message(&why));
+                    dialog.confirmation.starts_reading();
+                }
+                cx.notify();
+                return;
+            }
+            let stops = match &self.over {
+                Some(Overlay::Dialog(dialog)) => {
+                    dialog.stop_threads.as_ref().map(|stop| stop.stops())
+                }
+                _ => None,
+            };
+            if let Some(stops) = stops {
+                self.move_check_failed(&error, &stops, window, cx);
+            }
+            return;
+        }
+        let trouble = match &outcome {
+            StopOutcome::Failed(failure) => {
+                if let Some((listed, error)) = &failure.stop_error {
+                    let name = match listed.title.as_str() {
+                        "" => "the thread".to_owned(),
+                        title => format!("“{title}”"),
+                    };
+                    let why = self.hub.read(cx).why(error);
+                    Some(format!("Couldn't stop {name}. {}", sentence(&why)))
+                } else if let Some(error) = &failure.check_error {
+                    let why = self.hub.read(cx).why(error);
+                    Some(format!(
+                        "Couldn't check whether the threads stopped. {}",
+                        sentence(&why)
+                    ))
+                } else if !failure.timed_out.is_empty() {
+                    Some(not_stopped_message(&failure.timed_out))
+                } else {
+                    Some("Couldn't stop the threads. Try again.".to_owned())
+                }
+            }
+            _ => None,
+        };
+        let ready = {
+            let Some(Overlay::Dialog(dialog)) = &mut self.over else {
+                return;
+            };
+            if dialog.confirmation.opened != opened {
+                return;
+            }
+            let Some(stop) = dialog.stop_threads.as_mut() else {
+                return;
+            };
+            stop.is_stopping = false;
+            match outcome {
+                StopOutcome::Stopped { blockers, accepted } => {
+                    stop.stops().mark_checked();
+                    let started = stop.stops().count_new(&blockers);
+                    stop.stops().update(&blockers, &accepted);
+                    let current = stop.stops().current();
+                    if current.is_empty() {
+                        dialog.confirmation.trouble = None;
+                        true
+                    } else {
+                        stop.notice = (started > 0).then(|| started_notice(started));
+                        dialog.confirmation.trouble = None;
+                        dialog.confirmation.starts_reading();
+                        false
+                    }
+                }
+                StopOutcome::NewlyStarted { blockers, started } => {
+                    stop.stops().mark_checked();
+                    stop.stops().update(&blockers, &[]);
+                    stop.notice = Some(started_notice(started));
+                    dialog.confirmation.trouble = None;
+                    dialog.confirmation.starts_reading();
+                    false
+                }
+                StopOutcome::Failed(failure) => {
+                    if failure.check_error.is_some() {
+                        stop.stops().mark_check_failed();
+                    } else {
+                        stop.stops().mark_checked();
+                    }
+                    let started = failure
+                        .blockers
+                        .as_ref()
+                        .map(|blockers| stop.stops().count_new(blockers));
+                    if let Some(blockers) = failure.blockers {
+                        stop.stops().update(&blockers, &failure.accepted);
+                    } else {
+                        stop.stops().remember_accepted(&failure.accepted);
+                    }
+                    if started.is_some_and(|started| started > 0) {
+                        stop.notice = started.map(started_notice);
+                    }
+                    dialog.confirmation.trouble = trouble;
+                    dialog.confirmation.starts_reading();
+                    false
+                }
+                StopOutcome::CheckFailed(_) => unreachable!(),
+            }
+        };
+        if ready {
+            let Some(Overlay::Dialog(dialog)) = self.over.take() else {
+                return;
+            };
+            self.focus_opener(window, cx);
+            self.run_dialog(dialog, String::new(), window, cx);
         }
         cx.notify();
     }
@@ -2412,6 +2631,10 @@ impl Shell {
     ) -> AnyElement {
         let its = &dialog.confirmation;
         its.is_drawn();
+        let is_stopping = dialog
+            .stop_threads
+            .as_ref()
+            .is_some_and(|stop| stop.is_stopping);
         let connect_step = its.review.as_ref().and_then(|review| review.connect_step());
         let is_automation = dialog.automation_form.is_some();
         let size = if is_automation
@@ -2468,7 +2691,7 @@ impl Shell {
                 provenance,
                 caution,
                 details,
-                button,
+                mut button,
                 badge,
                 is_danger,
             } = match dialog.question.as_deref() {
@@ -2489,6 +2712,18 @@ impl Shell {
                 .badge(badge.map(|(icon, tone)| dialog::badge(&icon, tone, cx)))
                 .subtitle(text)
                 .below(provenance);
+            if let Some(stop) = &dialog.stop_threads {
+                if stop.is_stopping {
+                    button = "Stopping".to_owned();
+                } else if !stop.threads().is_empty() {
+                    button = stop.stop_label.clone();
+                }
+            }
+            let agree = its.agree(button);
+            let stop_section = dialog
+                .stop_threads
+                .as_ref()
+                .map(|stop| stop.section(&self.hub.read(cx).index, cx));
             let commands = dialog.commands.iter().map(|(label, command)| {
                 div()
                     .flex()
@@ -2501,12 +2736,16 @@ impl Shell {
                     .child(self.command_box(command.clone(), cx))
                     .into_any_element()
             });
-            let agree = its.agree(button);
-            let details: Vec<_> = details.into_iter().chain(commands).collect();
+            let details: Vec<_> = details
+                .into_iter()
+                .chain(commands)
+                .chain(stop_section)
+                .collect();
             (header, caution, details, agree, is_danger)
         };
         let is_ready = its.is_ready()
             && dialog.field_is_ready(cx)
+            && !is_stopping
             && its
                 .review
                 .as_ref()
@@ -2614,9 +2853,9 @@ impl Shell {
                     } else {
                         Weight::Main
                     };
-                    ui::button("agree", button, weight, cx)
+                    ui::button(("agree", its.revision), button, weight, cx)
                         .unavailable(!is_ready, weight, cx)
-                        .children(ui::working(its.waits, cx))
+                        .children(ui::working(its.waits || is_stopping, cx))
                         .on_click(cx.listener(|shell, _, window, cx| shell.agree(window, cx)))
                 });
                 let buttons = cancel.into_iter().chain(extra).chain(confirm);
@@ -2665,6 +2904,164 @@ pub fn centred(top: Pixels, child: impl IntoElement) -> Div {
         .flex()
         .justify_center()
         .child(child)
+}
+
+async fn wait_for_all<F: Future>(futures: impl IntoIterator<Item = F>) -> Vec<F::Output> {
+    let mut futures: Vec<Option<Pin<Box<F>>>> =
+        futures.into_iter().map(|it| Some(Box::pin(it))).collect();
+    let mut answers: Vec<Option<F::Output>> = futures.iter().map(|_| None).collect();
+    std::future::poll_fn(|cx| {
+        let mut is_waiting = false;
+        for (at, slot) in futures.iter_mut().enumerate() {
+            let Some(mut future) = slot.take() else {
+                continue;
+            };
+            match future.as_mut().poll(cx) {
+                Poll::Ready(answer) => answers[at] = Some(answer),
+                Poll::Pending => {
+                    *slot = Some(future);
+                    is_waiting = true;
+                }
+            }
+        }
+        if is_waiting {
+            Poll::Pending
+        } else {
+            Poll::Ready(
+                answers
+                    .drain(..)
+                    .map(|answer| answer.expect("every future finished"))
+                    .collect(),
+            )
+        }
+    })
+    .await
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the stop dialog shows stopping and explains a refusal"
+)]
+fn ask_stop(link: &Link, thread: ThreadId) -> Asked<()> {
+    link.tell(StopThread { thread })
+}
+
+async fn stop_until_done(
+    link: Link,
+    stops: ThreadStops,
+    query: BlockerQuery,
+    timing: stop_threads::StopTiming,
+    background: &BackgroundExecutor,
+) -> StopOutcome {
+    let fresh = match query(link.clone()).await {
+        Ok(blockers) => blockers,
+        Err(error) => return StopOutcome::CheckFailed(error),
+    };
+    let started = stops.count_new(&fresh);
+    if started > 0 {
+        return StopOutcome::NewlyStarted {
+            blockers: fresh,
+            started,
+        };
+    }
+    if fresh.is_empty() {
+        return StopOutcome::Stopped {
+            blockers: fresh,
+            accepted: vec![],
+        };
+    }
+    let targets = fresh;
+    let asks = targets
+        .iter()
+        .map(|listed| ask_stop(&link, listed.thread).while_its_wanted());
+    let answers = wait_for_all(asks).await;
+    let mut accepted = vec![];
+    let mut stop_error = None;
+    for (target, answer) in targets.iter().zip(answers) {
+        match answer {
+            Ok(()) => accepted.push(target.thread),
+            Err(error) => {
+                if stop_error.is_none() {
+                    stop_error = Some((target.clone(), error));
+                }
+            }
+        }
+    }
+    let mut checked = query(link.clone()).await;
+    if stop_error.is_some() {
+        return match checked {
+            Ok(blockers) => StopOutcome::Failed(Box::new(StopFailure {
+                stop_error,
+                check_error: None,
+                blockers: Some(blockers),
+                accepted,
+                timed_out: vec![],
+            })),
+            Err(error) => StopOutcome::Failed(Box::new(StopFailure {
+                stop_error,
+                check_error: Some(error),
+                blockers: None,
+                accepted,
+                timed_out: vec![],
+            })),
+        };
+    }
+    let target_ids: BTreeSet<_> = targets.iter().map(|listed| listed.thread).collect();
+    let began = Instant::now();
+    let mut last = None;
+    loop {
+        match checked {
+            Ok(blockers) => {
+                let remaining: Vec<_> = blockers
+                    .iter()
+                    .filter(|blocker| target_ids.contains(&blocker.thread))
+                    .cloned()
+                    .collect();
+                if remaining.is_empty() {
+                    return StopOutcome::Stopped { blockers, accepted };
+                }
+                last = Some(blockers);
+                if began.elapsed() >= timing.give_up_after {
+                    return StopOutcome::Failed(Box::new(StopFailure {
+                        stop_error: None,
+                        check_error: None,
+                        blockers: last,
+                        accepted,
+                        timed_out: remaining,
+                    }));
+                }
+            }
+            Err(error) => {
+                return StopOutcome::Failed(Box::new(StopFailure {
+                    stop_error: None,
+                    check_error: Some(error),
+                    blockers: last,
+                    accepted,
+                    timed_out: vec![],
+                }));
+            }
+        }
+        background.timer(timing.every).await;
+        checked = query(link.clone()).await;
+    }
+}
+
+fn not_stopped_message(threads: &[BlockingThread]) -> String {
+    let names: Vec<_> = threads
+        .iter()
+        .map(|listed| match listed.title.as_str() {
+            "" => "the hidden thread".to_owned(),
+            title => format!("“{title}”"),
+        })
+        .collect();
+    match names.as_slice() {
+        [one] if one == "the hidden thread" => "A thread hasn't stopped yet. Try again.".to_owned(),
+        [one] => format!("{one} hasn't stopped yet. Try again."),
+        _ => format!(
+            "These threads haven't stopped yet: {}. Try again.",
+            names.join(", ")
+        ),
+    }
 }
 
 pub fn confirmation_says(its: &Confirmation, cx: &App) -> impl Iterator<Item = AnyElement> + use<> {

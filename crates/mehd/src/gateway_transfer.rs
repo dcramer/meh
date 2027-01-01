@@ -19,12 +19,16 @@ use meh_daemon_common::{
 };
 use meh_gateway::{Gateway, GatewayError, GatewayStorage, delete_unfinished_copies, empty_secrets};
 use meh_link::{
-    api::{ErrorCode, Index, Moved, devices::GetIndex, gateway_rpc::TakeOver, worker_commands},
+    api::{
+        ErrorCode, Index, Moved, devices::GetIndex, gateway_migration::BlockingThread,
+        gateway_rpc::TakeOver, worker_commands,
+    },
     client::{Client, ClientError, Paired, can_reach},
     dev_overrides,
     keys::DeviceKey,
     listen,
     pairing::Bytes,
+    rpc::{RpcError, RpcErrorKind},
     tls::GatewayCertificate,
 };
 use meh_proto::id::DeviceId;
@@ -131,10 +135,11 @@ pub async fn take_over(
     worker: &Worker,
     gateway_client: Option<GatewayClient>,
     take: TakeOver,
-) -> Result<(), String> {
+) -> Result<(), RpcError> {
     let _lock = OperationLock::try_transfer("this device")?;
     let TakeOver { to, size } = take;
     let config = Config::load(home).map_err(error_string)?;
+    let (device, name) = (config.device, config.name.clone());
     let Role::Worker { paired, hosted } = config.role else {
         return Err("this device doesn't belong to that gateway".into());
     };
@@ -145,7 +150,9 @@ pub async fn take_over(
     let port = port.ok_or("it didn't say which port to use")?;
     check_not_on_trial(home)?;
     if !worker.hold_turns() {
-        return Err("a thread is running there. Wait for it, or stop it".into());
+        let threads = running_blockers(worker, device, &name);
+        let why = "a thread is running there. Wait for it, or stop it";
+        return Err(RpcError::new(RpcErrorKind::Other, why).with_blocked_by(threads));
     }
     let held = RESERVED.lock().unwrap().take();
     let before = Before { paired, hosted };
@@ -157,7 +164,7 @@ pub async fn take_over(
     };
     if let Err(error) = becomes.await {
         worker.let_turns();
-        return Err(error);
+        return Err(error.into());
     }
     if let Some(mut held) = held {
         held.keep_for(UNTIL_AGAIN);
@@ -313,6 +320,27 @@ pub(crate) fn refusal(why: String) -> GatewayError {
     GatewayError::Worker(why.into())
 }
 
+pub(crate) fn blocked(why: String, blocked_by: Vec<BlockingThread>) -> GatewayError {
+    GatewayError::Worker(RpcError::new(RpcErrorKind::Other, why).with_blocked_by(blocked_by))
+}
+
+pub(crate) fn running_blockers(
+    worker: &Worker,
+    device: DeviceId,
+    device_name: &str,
+) -> Vec<BlockingThread> {
+    worker
+        .running_threads()
+        .into_iter()
+        .map(|(thread, title)| BlockingThread {
+            thread,
+            title,
+            device,
+            device_name: device_name.to_owned(),
+        })
+        .collect()
+}
+
 fn pause(
     gateway: &Gateway,
     worker: Option<&Worker>,
@@ -325,9 +353,13 @@ fn pause(
         return Ok(lock);
     }
     gateway.unfreeze();
-    Err(refusal(format!(
-        "{own} is running a thread. Wait for it to finish, or stop it"
-    )))
+    let threads = worker
+        .map(|worker| running_blockers(worker, gateway.id(), own))
+        .unwrap_or_default();
+    Err(blocked(
+        format!("{own} is running a thread. Wait for it to finish, or stop it"),
+        threads,
+    ))
 }
 
 fn resume(gateway: &Gateway, worker: Option<&Worker>) {
@@ -642,6 +674,91 @@ mod tests {
         config
     }
 
+    #[tokio::test]
+    async fn pausing_names_the_running_threads() {
+        use crate::{
+            simulation::FakeAgentRuntime,
+            store::Store,
+            worker::{NewThread, Worker},
+        };
+        use meh_link::api::gateway_migration::BlockingThread;
+        use meh_proto::{
+            content::Block,
+            event::ModelChoice,
+            id::{ProfileId, ProjectId, ThreadId},
+        };
+        use std::sync::Arc;
+
+        let dir = meh_testing::TestDir::new();
+        let repo = dir.repository("repo");
+        let root = dir.to_path_buf();
+        let runtime = Arc::new(FakeAgentRuntime::led());
+        let worker = Worker::start(Store::in_memory().unwrap(), runtime.clone(), runtime).unwrap();
+        let thread = ThreadId::made_at(7);
+        let new = NewThread {
+            id: thread,
+            title: Some("Fix race".into()),
+            target: ProjectId::made_at(1).into(),
+            profile: ProfileId::made_at(1),
+            choice: ModelChoice {
+                model: "m".into(),
+                effort: None,
+            },
+            repo,
+            is_chat: false,
+            opens: None,
+            root,
+            from: "HEAD".into(),
+            sandbox: None,
+            parent: None,
+            sender: None,
+            artifact: None,
+            message: None,
+            content: vec![Block::text("Fix the race")],
+            device: None,
+            setup: Default::default(),
+            notes: Default::default(),
+            not_fetched: None,
+            automation: None,
+        };
+        worker.create(new).await.unwrap();
+        meh_testing::until(
+            async || {
+                worker
+                    .summary(thread)
+                    .is_ok_and(|its| its.now().is_running())
+            },
+            |running| *running,
+        )
+        .await;
+        let device = DeviceId::made_at(2);
+        let expected = vec![BlockingThread {
+            thread,
+            title: "Fix race".into(),
+            device,
+            device_name: "studio".into(),
+        }];
+        assert_eq!(running_blockers(&worker, device, "studio"), expected);
+        let own = DeviceId::made_at(1);
+        let gateway = Gateway::open(dir.as_ref(), own, DeviceKey::generate(), "atlas").unwrap();
+        let refused = match pause(&gateway, Some(&worker), "atlas", "studio") {
+            Err(error) => error,
+            Ok(_) => panic!("a running thread should block the move"),
+        };
+        assert_eq!(
+            refused.blocked_by(),
+            [BlockingThread {
+                device: own,
+                device_name: "atlas".into(),
+                ..expected[0].clone()
+            }]
+        );
+        assert_eq!(
+            refused.to_string(),
+            "atlas is running a thread. Wait for it to finish, or stop it"
+        );
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_new_gateway_waits_for_the_one_before_it() {
         let home = home();
@@ -760,7 +877,7 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert!(refused.starts_with("couldn't get"), "{refused}");
+        assert!(refused.to_string().starts_with("couldn't get"), "{refused}");
         assert_eq!(Config::load(home).unwrap(), config);
         assert!(
             local_device.worker().hold_turns(),

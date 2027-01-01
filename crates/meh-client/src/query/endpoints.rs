@@ -6,7 +6,7 @@ use crate::{
 };
 use meh_link::api::devices::GetCloneFolders;
 use meh_link::api::devices::GetIndex;
-use meh_link::api::gateway_migration::CheckGateway;
+use meh_link::api::gateway_migration::{CheckGateway, MoveBlockers};
 use meh_link::api::permissions::{GetPermission, ReadRequestedSkill, ReadRequestedSkillFile};
 use meh_link::api::profiles::GetAccounts;
 use meh_link::api::project_guide::GetGuideFile;
@@ -265,6 +265,7 @@ macro_rules! reads {
 reads!(
     GetProjectOffers,
     CheckGateway,
+    MoveBlockers,
     CountExpiring,
     GetActivity,
     GetBuildPart,

@@ -119,7 +119,7 @@ impl From<&str> for CliError {
 }
 
 impl From<RpcError> for CliError {
-    fn from(RpcError { kind, words }: RpcError) -> Self {
+    fn from(RpcError { kind, words, .. }: RpcError) -> Self {
         let exit = match kind {
             RpcErrorKind::Unreachable => ExitCode::Unreachable,
             RpcErrorKind::TimedOut | RpcErrorKind::NotYet => ExitCode::TimedOut,

@@ -488,6 +488,7 @@ pub fn problem(error: &GatewayError) -> Response {
         detail: &detail,
         code,
         moved,
+        blocked_by: error.blocked_by().to_vec(),
     };
     let body = serde_json::to_vec(&body).expect("problems always serialize");
     (status, [(header::CONTENT_TYPE, PROBLEM)], body).into_response()

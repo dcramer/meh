@@ -343,6 +343,11 @@ impl AppState {
         self.mock.is_some()
     }
 
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn mock(&self) -> Option<Mock> {
+        self.mock.clone()
+    }
+
     pub fn enter_mock(&mut self, scenario: Scenario, cx: &mut Context<Self>) {
         let mock = Mock::new(scenario, Pacing::Interactive);
         let paired = mock.paired().clone();

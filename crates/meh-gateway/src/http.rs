@@ -131,12 +131,22 @@ impl IntoResponse for GatewayError {
         let (error, code) = (self.to_string(), self.code());
         let status = StatusCode::from_u16(code.status());
         let status = status.expect("each code has a real status");
+        let blocked_by = self.blocked_by().to_vec();
         let moved = match self {
             Self::Moved(to) => Some(to),
             _ => None,
         };
         let code = Some(code);
-        (status, Json(Problem { error, code, moved })).into_response()
+        (
+            status,
+            Json(Problem {
+                error,
+                code,
+                moved,
+                blocked_by,
+            }),
+        )
+            .into_response()
     }
 }
 

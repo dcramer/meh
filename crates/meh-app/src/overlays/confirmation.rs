@@ -10,6 +10,7 @@ const TOO_SOON_TO_HAVE_READ: Duration = Duration::from_millis(600);
 
 pub struct Confirmation {
     pub opened: usize,
+    pub revision: usize,
     pub(super) review: Option<Review>,
     pub(super) read_first: Option<ReadingTime>,
     pub trouble: Option<String>,
@@ -20,6 +21,7 @@ impl Confirmation {
     pub fn new(opened: usize) -> Self {
         Self {
             opened,
+            revision: 0,
             review: None,
             read_first: None,
             trouble: None,
@@ -61,6 +63,7 @@ impl Confirmation {
 
     pub fn starts_reading(&mut self) {
         self.read_first = Some(ReadingTime::default());
+        self.revision = self.revision.wrapping_add(1);
     }
 
     #[cfg(all(test, target_os = "linux"))]
@@ -68,6 +71,14 @@ impl Confirmation {
         if let Some(read) = &self.read_first {
             read.drawn
                 .set(Some(Instant::now() - Duration::from_secs(2)));
+        }
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn still_reading_for_test(&mut self) {
+        if let Some(read) = &self.read_first {
+            read.drawn
+                .set(Some(Instant::now() + Duration::from_secs(60)));
         }
     }
 

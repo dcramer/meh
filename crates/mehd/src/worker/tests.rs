@@ -1177,6 +1177,13 @@ fn tests_in_the_background() -> BackgroundTask {
     }
 }
 
+fn tests_left_in_the_background() -> BackgroundTask {
+    BackgroundTask {
+        is_left: true,
+        ..tests_in_the_background()
+    }
+}
+
 async fn leaves_tests_running(bench: &mut Bench) -> ThreadId {
     let thread = bench.thread("one").await;
     bench.started().await;
@@ -1184,6 +1191,89 @@ async fn leaves_tests_running(bench: &mut Bench) -> ThreadId {
     bench.fake.say(EventKind::Background { tasks: vec![tests] });
     bench.finish().await;
     thread
+}
+
+#[tokio::test]
+async fn a_real_left_task_blocks_a_move_until_stopped() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.fake.say(EventKind::Background {
+        tasks: vec![tests_left_in_the_background()],
+    });
+    bench.finish().await;
+    let summary = bench.worker.summary(thread).unwrap();
+    assert!(!summary.now().is_running(), "a left task is not a turn");
+    assert!(summary.blocks_move());
+    assert!(
+        bench
+            .worker
+            .running_threads()
+            .iter()
+            .any(|(id, _)| *id == thread),
+        "a left task is named as blocking a move"
+    );
+    bench.worker.stop_turn(thread).await.unwrap();
+    bench
+        .until(|kind| says(kind, "Stopped this in the background: Run the tests."))
+        .await;
+    bench.is_settled().await;
+    let summary = bench.worker.summary(thread).unwrap();
+    assert!(summary.background.is_empty(), "the real stop cleared it");
+    assert!(
+        !bench
+            .worker
+            .running_threads()
+            .iter()
+            .any(|(id, _)| *id == thread),
+        "and it no longer blocks a move"
+    );
+}
+
+#[tokio::test]
+async fn a_turn_carrying_on_at_once_blocks_a_move() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.finish().await;
+    let mut store = bench.store();
+    let say = EventKind::UserMessage {
+        id: MessageId::made_at(1),
+        content: vec![Block::text("again")],
+        device: None,
+        queued: false,
+        from: None,
+        artifact: None,
+        reply_to: None,
+    };
+    let end = EventKind::TurnFinished {
+        end: TurnEnd::Finished,
+        usage: Usage::default().into(),
+        nothing_for_you: false,
+        goes_on: true,
+    };
+    store
+        .commit(
+            thread,
+            now_ms(),
+            &Change {
+                events: vec![say, end],
+                ..Change::default()
+            },
+        )
+        .unwrap();
+    let summary = bench.worker.summary(thread).unwrap();
+    assert!(meh_proto::thread::Status::of(&summary, Default::default()).is_running);
+    assert!(!summary.now().is_running());
+    assert!(summary.blocks_move());
+    assert!(
+        bench
+            .worker
+            .running_threads()
+            .iter()
+            .any(|(id, _)| *id == thread),
+        "a turn that carries on at once is still a blocker"
+    );
 }
 
 #[tokio::test]
@@ -1199,6 +1289,14 @@ async fn stopping_a_thread_also_stops_what_it_left_in_the_background() {
         bench.worker.summary(thread).unwrap().mark(),
         Mark::Idle,
         "and it didn't fail"
+    );
+    assert!(
+        !bench
+            .worker
+            .running_threads()
+            .iter()
+            .any(|(id, _)| *id == thread),
+        "stopping cleared what was left running"
     );
     assert!(bench.worker.stop_turn(thread).await.is_err());
 
@@ -1230,13 +1328,22 @@ fn in_line(room: &Room, thread: ThreadId) -> bool {
 #[tokio::test]
 async fn holding_turns_waits_for_what_runs_in_the_background() {
     let mut bench = Bench::new();
-    leaves_tests_running(&mut bench).await;
+    let thread = leaves_tests_running(&mut bench).await;
     assert!(!bench.worker.hold_turns());
+    assert!(
+        bench
+            .worker
+            .running_threads()
+            .iter()
+            .any(|(id, _)| *id == thread),
+        "a left background task blocks a move"
+    );
     bench.fake.say(EventKind::Background { tasks: vec![] });
     bench
         .until(|kind| *kind == EventKind::Background { tasks: vec![] })
         .await;
     assert!(bench.worker.hold_turns(), "it gave its places back");
+    assert!(bench.worker.running_threads().is_empty());
 }
 
 fn people_said(bench: &Bench, thread: ThreadId) -> Vec<String> {

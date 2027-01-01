@@ -1,3 +1,4 @@
+use crate::api::gateway_migration::BlockingThread;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::fmt;
@@ -29,12 +30,22 @@ pub enum RpcErrorKind {
 pub struct RpcError {
     pub kind: RpcErrorKind,
     pub words: String,
+    pub blocked_by: Vec<BlockingThread>,
 }
 
 impl RpcError {
     pub fn new(kind: RpcErrorKind, words: impl Into<String>) -> Self {
         let words = words.into();
-        Self { kind, words }
+        Self {
+            kind,
+            words,
+            blocked_by: vec![],
+        }
+    }
+
+    pub fn with_blocked_by(mut self, blocked_by: Vec<BlockingThread>) -> Self {
+        self.blocked_by = blocked_by;
+        self
     }
 }
 
@@ -99,11 +110,15 @@ pub mod sent {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
     use serde_json::Value;
 
+    use super::BlockingThread;
+
     #[derive(Serialize, Deserialize)]
     struct Sent<R> {
         result: R,
         #[serde(default, skip_serializing_if = "is_other")]
         kind: RpcErrorKind,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        blocked_by: Vec<BlockingThread>,
     }
 
     fn is_other(kind: &RpcErrorKind) -> bool {
@@ -114,12 +129,30 @@ pub mod sent {
         let kind = answer.as_ref().err().map(|failure| failure.kind);
         let kind = kind.unwrap_or_default();
         let result = answer.as_ref().map_err(|failure| failure.words.as_str());
-        Sent { result, kind }.serialize(to)
+        let blocked_by = answer
+            .as_ref()
+            .err()
+            .map(|failure| failure.blocked_by.clone())
+            .unwrap_or_default();
+        Sent {
+            result,
+            kind,
+            blocked_by,
+        }
+        .serialize(to)
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<RpcResult, D::Error> {
-        let Sent { result, kind } = Sent::<Result<Value, String>>::deserialize(from)?;
-        Ok(result.map_err(|words| RpcError { kind, words }))
+        let Sent {
+            result,
+            kind,
+            blocked_by,
+        } = Sent::<Result<Value, String>>::deserialize(from)?;
+        Ok(result.map_err(|words| RpcError {
+            kind,
+            words,
+            blocked_by,
+        }))
     }
 }
 
