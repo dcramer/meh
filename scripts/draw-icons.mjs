@@ -33,9 +33,32 @@ function table(names) {
   return `export const ICONS = {\n${paths.join('')}} as const;\n\nexport type IconName = keyof typeof ICONS;\n`;
 }
 
+const OUTLINE = /M([-\d. ]+)l([-\d. ]+)Z/g;
+const MOST_APART = 0.08;
+
+function pointsOf([, start, steps]) {
+  const [x, y] = start.match(NUMBER).map(Number);
+  const points = [[x, y]];
+  const by = steps.match(NUMBER).map(Number);
+  for (let i = 0; i < by.length; i += 2) points.push([points.at(-1)[0] + by[i], points.at(-1)[1] + by[i + 1]]);
+  return points;
+}
+
+function distanceToSide([x, y], [ax, ay], [bx, by]) {
+  const [dx, dy] = [bx - ax, by - ay];
+  const along = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(x - ax - along * dx, y - ay - along * dy);
+}
+
+const isOn = (points, outline) => points.every((p) => outline.some((q, i) => distanceToSide(p, q, outline[(i + 1) % outline.length]) < MOST_APART));
+
 function isSameDrawing(before, after) {
-  const [a, b] = [before, after].map((text) => ({ shape: text.replaceAll(NUMBER, '').replaceAll(' ', ''), at: text.match(NUMBER) ?? [] }));
-  return a.shape === b.shape && a.at.length === b.at.length && a.at.every((n, i) => Math.abs(n - b.at[i]) < MOST_ROUNDING);
+  const [a, b] = [before, after].map((text) => {
+    const rest = text.replaceAll(OUTLINE, 'outline');
+    return { outlines: [...text.matchAll(OUTLINE)].map(pointsOf), shape: rest.replaceAll(NUMBER, '').replaceAll(' ', ''), at: rest.match(NUMBER) ?? [] };
+  });
+  const isSameRest = a.shape === b.shape && a.at.length === b.at.length && a.at.every((n, i) => Math.abs(n - b.at[i]) < MOST_ROUNDING);
+  return isSameRest && a.outlines.every((outline, i) => isOn(outline, b.outlines[i]) && isOn(b.outlines[i], outline));
 }
 
 const outputs = new Map([...icons].map(([name, svg]) => [join(engraved, name + '.svg'), svg]));
