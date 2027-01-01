@@ -8,10 +8,10 @@ use crate::{
     schedule::{
         DAILY_CATCHUP_WINDOW_MS, LATE_THRESHOLD_MS, MissDecision, WEEKLY_CATCHUP_WINDOW_MS,
         compute_next_run_ms, compute_override_next_run_ms, default_min_interval_ms,
-        evaluate_miss_policy, parse_cron, parse_timezone, snap_to_active_hours,
+        evaluate_miss_policy, event_run_due_ms, parse_cron, parse_timezone, snap_to_active_hours,
     },
     tools_list,
-    validation::validate_prompt,
+    validation::{validate_prompt, validate_schedule},
 };
 use jiff::civil::DateTime;
 use meh_link::{
@@ -19,16 +19,16 @@ use meh_link::{
         automations::{
             ActiveHours, ApprovedEnvelope, AutomationDetail, AutomationReportInput,
             AutomationReportOutcome, AutomationReportReply, AutomationSchedule,
-            AutomationUpdateOutcome, CreateAutomationInput, CreatedBy, MAX_NEXT_RUN_IN_MS,
-            MAX_PROMPT_BYTES, MIN_INTERVAL_MS, PausedReason, ReportMode, RunStatus,
-            UpdateAutomationPatch,
+            AutomationUpdateOutcome, CreateAutomationInput, CreatedBy, MAX_EVENT_ARGUMENTS_BYTES,
+            MAX_NEXT_RUN_IN_MS, MAX_PROMPT_BYTES, MIN_INTERVAL_MS, PausedReason, ReportMode,
+            RunStatus, UpdateAutomationPatch,
         },
         permissions::PermissionAnswer,
     },
     shared::Where,
 };
 use meh_proto::{
-    id::{AutomationId, ProfileId, SpaceId},
+    id::{AutomationId, ConnectorId, ProfileId, SpaceId},
     thread::ThreadTarget,
 };
 use serde_json::json;
@@ -279,6 +279,7 @@ fn envelope_classifies_autonomous_vs_approval_updates_and_prompt_newlines() {
             ..UpdateAutomationPatch::default()
         },
         now,
+        |its| its.to_string(),
     )
     .unwrap();
     assert!(matches!(auto, UpdateCheck::Autonomous(_)));
@@ -290,6 +291,7 @@ fn envelope_classifies_autonomous_vs_approval_updates_and_prompt_newlines() {
             ..UpdateAutomationPatch::default()
         },
         now,
+        |its| its.to_string(),
     )
     .unwrap();
     assert!(matches!(faster, UpdateCheck::NeedsApproval { .. }));
@@ -302,6 +304,7 @@ fn envelope_classifies_autonomous_vs_approval_updates_and_prompt_newlines() {
             ..UpdateAutomationPatch::default()
         },
         now,
+        |its| its.to_string(),
     )
     .unwrap();
     assert!(matches!(prompt_change, UpdateCheck::NeedsApproval { .. }));
@@ -313,6 +316,7 @@ fn envelope_classifies_autonomous_vs_approval_updates_and_prompt_newlines() {
             ..UpdateAutomationPatch::default()
         },
         now,
+        |its| its.to_string(),
     )
     .unwrap() else {
         panic!("pause should be autonomous");
@@ -326,6 +330,7 @@ fn envelope_classifies_autonomous_vs_approval_updates_and_prompt_newlines() {
                 ..UpdateAutomationPatch::default()
             },
             now,
+            |its| its.to_string()
         )
         .unwrap(),
         UpdateCheck::Autonomous(_)
@@ -340,6 +345,7 @@ fn envelope_classifies_autonomous_vs_approval_updates_and_prompt_newlines() {
                 ..UpdateAutomationPatch::default()
             },
             now,
+            |its| its.to_string()
         )
         .unwrap(),
         UpdateCheck::NeedsApproval { .. }
@@ -352,6 +358,7 @@ fn envelope_classifies_autonomous_vs_approval_updates_and_prompt_newlines() {
             ..UpdateAutomationPatch::default()
         },
         now,
+        |its| its.to_string(),
     )
     .unwrap();
     assert!(matches!(to_once, UpdateCheck::NeedsApproval { .. }));
@@ -371,6 +378,123 @@ fn envelope_classifies_autonomous_vs_approval_updates_and_prompt_newlines() {
 
     assert!(crate::validation::validate_prompt("Step 1\n\t⚠️ check ✅ builds 🛠️").is_ok());
     assert!(crate::validation::validate_prompt("bad \u{202E} override").is_err());
+}
+
+fn on_event(name: &str, arguments: serde_json::Value) -> AutomationSchedule {
+    AutomationSchedule::Event {
+        whose: ConnectorId::made_at(7).into(),
+        name: name.to_owned(),
+        arguments,
+    }
+}
+
+#[test]
+fn an_event_has_no_next_run_waits_for_active_hours_and_is_never_skipped() {
+    let schedule = on_event("ticket.created", json!({"project": "web"}));
+    let office = ActiveHours {
+        start_minute: 9 * 60,
+        end_minute: 17 * 60,
+        days: BTreeSet::new(),
+    };
+    let envelope = utc_envelope(MIN_INTERVAL_MS, Some(office.clone()));
+    let night = ms("UTC", 2026, 7, 1, 22, 0);
+    let next = compute_next_run_ms(&schedule, Some(&office), &envelope, None, night).unwrap();
+    assert_eq!(next, None);
+    let floor = default_min_interval_ms(&schedule, "UTC", night).unwrap();
+    assert_eq!(floor, MIN_INTERVAL_MS);
+
+    let due = |arrived, last, now| {
+        event_run_due_ms(arrived, Some(&office), &envelope, last, now).unwrap()
+    };
+    let morning = ms("UTC", 2026, 7, 2, 9, 0);
+    assert_eq!(due(night, None, night), morning);
+    assert_eq!(due(night, None, morning + 1), morning + 1);
+    let started = morning + 60_000;
+    assert_eq!(
+        due(started, Some(started), started),
+        started + MIN_INTERVAL_MS
+    );
+
+    let a_week_late = night + 7 * DAILY_CATCHUP_WINDOW_MS;
+    let miss = evaluate_miss_policy(&schedule, Some(&office), &envelope, night, a_week_late);
+    assert_eq!(miss.unwrap(), MissDecision::RunNow);
+}
+
+#[test]
+fn an_event_needs_a_name_and_arguments_that_fit_and_can_be_seen() {
+    assert!(validate_schedule(&on_event("ticket.created", json!({}))).is_ok());
+    assert!(validate_schedule(&on_event("ticket.created", json!(null))).is_ok());
+    let long = "x".repeat(MAX_EVENT_ARGUMENTS_BYTES);
+    for (name, arguments) in [
+        (" ", json!({})),
+        ("ticket\u{202e}", json!({})),
+        ("ticket.created", json!(["web"])),
+        ("ticket.created", json!({"project": "we\u{200b}b"})),
+        ("ticket.created", json!({"project": long})),
+    ] {
+        assert!(
+            validate_schedule(&on_event(name, arguments)).is_err(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn an_agent_needs_approval_for_any_change_to_from_or_between_events() {
+    let now = ms("UTC", 2026, 7, 1, 12, 0);
+    let hourly = AutomationSchedule::Interval {
+        every_ms: 3_600_000,
+    };
+    let daily = AutomationSchedule::Cron {
+        expr: "0 9 * * *".to_owned(),
+    };
+    let web = on_event("ticket.created", json!({"project": "web"}));
+    let all = on_event("ticket.created", json!({}));
+    let closed = on_event("ticket.closed", json!({"project": "web"}));
+    let defined = |schedule: &AutomationSchedule| {
+        let input = CreateAutomationInput {
+            owner: ThreadTarget::Space(SpaceId::made_at(1)),
+            name: "Triage".to_owned(),
+            prompt: "Triage it".to_owned(),
+            schedule: schedule.clone(),
+            active_hours: None,
+            min_interval_ms: None,
+            timezone: None,
+            profile: None,
+            model: None,
+            effort: None,
+            on: Where::Anywhere,
+            target_project: None,
+            allow_pay_per_use: false,
+            report_mode: ReportMode::QuietUnlessFindings,
+            enabled: true,
+        };
+        build_definition_from_create(&input, CreatedBy::Agent, now).unwrap()
+    };
+    let asks = |was: &AutomationSchedule, now_is: &AutomationSchedule| {
+        let patch = UpdateAutomationPatch {
+            schedule: Some(now_is.clone()),
+            ..UpdateAutomationPatch::default()
+        };
+        classify_agent_update(&defined(was), &patch, now, |its| its.to_string()).unwrap()
+    };
+    for (was, now_is) in [
+        (&hourly, &web),
+        (&web, &hourly),
+        (&web, &daily),
+        (&web, &all),
+        (&web, &closed),
+    ] {
+        let UpdateCheck::NeedsApproval { proposed, .. } = asks(was, now_is) else {
+            panic!("{was:?} became {now_is:?} without approval");
+        };
+        assert_eq!(proposed.schedule, *now_is);
+    }
+    let UpdateCheck::NeedsApproval { proposed, .. } = asks(&web, &daily) else {
+        unreachable!();
+    };
+    assert!(proposed.envelope.min_interval_ms > 3_600_000);
+    assert!(matches!(asks(&web, &web), UpdateCheck::Autonomous(_)));
 }
 
 #[test]

@@ -17,13 +17,13 @@ use meh_link::{
         Scope,
         automations::{
             AutomationApprovalEdit, AutomationDefinition, AutomationDetail, AutomationFieldDiff,
-            AutomationProgress, AutomationQuestion, AutomationQuestionKind,
+            AutomationProgress, AutomationQuestion, AutomationQuestionKind, MAX_EVENT_RUNS_PER_DAY,
         },
         permissions::{ApprovePermission, Question},
     },
     placement,
     rpc::RpcError,
-    shared::Where,
+    shared::{State, Where},
 };
 use meh_proto::{id::AutomationId, thread::ThreadTarget};
 use serde::{Deserialize, Serialize};
@@ -145,14 +145,14 @@ pub fn validate_definition_against_view(
         now_ms(),
     )
     .map_err(RpcError::from)?;
-    if def.enabled && next.is_none() {
+    if def.enabled && next.is_none() && !def.schedule.is_event() {
         return Err(RpcError::from("schedule and active hours produce no future run time").into());
     }
     Ok(())
 }
 
 pub fn execution_target(
-    state: &meh_link::shared::State,
+    state: &State,
     owner: ThreadTarget,
     def: &AutomationDefinition,
 ) -> Result<ThreadTarget> {
@@ -216,8 +216,12 @@ fn describe_overrides(edit: &AutomationApprovalEdit) -> Option<String> {
     (!fields.is_empty()).then(|| fields.join(", "))
 }
 
-fn format_final_summary(def: &AutomationDefinition, overrides: Option<&str>) -> String {
-    let schedule = describe_schedule(&def.schedule);
+fn format_final_summary(
+    state: &State,
+    def: &AutomationDefinition,
+    overrides: Option<&str>,
+) -> String {
+    let schedule = describe_schedule(&def.schedule, |whose| state.tool_owner_name(whose));
     let hours = describe_active_hours(def.active_hours.as_ref());
     let state = if def.enabled { "enabled" } else { "paused" };
     match overrides {
@@ -229,6 +233,17 @@ fn format_final_summary(def: &AutomationDefinition, overrides: Option<&str>) -> 
             "\"{}\" ({state}, {schedule}, active: {hours}, tz: {}, min_interval: {}ms)",
             def.name, def.envelope.timezone, def.envelope.min_interval_ms
         ),
+    }
+}
+
+fn describe_start(state: &State, def: &AutomationDefinition) -> String {
+    let schedule = describe_schedule(&def.schedule, |whose| state.tool_owner_name(whose));
+    match def.schedule.is_event() {
+        true => format!(
+            "Starts {schedule}. At most every {} minutes, and {MAX_EVENT_RUNS_PER_DAY} times a day.",
+            def.envelope.min_interval_ms / 60_000
+        ),
+        false => format!("Schedule: {schedule} ({})", def.envelope.timezone),
     }
 }
 
@@ -273,11 +288,7 @@ impl GuardedAction for CreateAutomationAction {
         let name = &self.definition.name;
         let question = Question {
             title: format!("Create automation \"{name}\"?"),
-            text: format!(
-                "Schedule: {} ({})",
-                describe_schedule(&self.definition.schedule),
-                self.definition.envelope.timezone
-            ),
+            text: describe_start(&view.index().state, &self.definition),
             button: "Approve automation".to_owned(),
             automation: Some(Box::new(AutomationQuestion {
                 kind: AutomationQuestionKind::Create,
@@ -336,7 +347,11 @@ impl GuardedAction for CreateAutomationAction {
             },
         };
         automations::insert_automation(step, &detail)?;
-        let summary = format_final_summary(&action.definition, action.user_overrides.as_deref());
+        let summary = format_final_summary(
+            &step.index().state,
+            &action.definition,
+            action.user_overrides.as_deref(),
+        );
         Ok(Outcome {
             says: format!("created automation {id}: {summary}"),
             renews_agent: false,
@@ -463,7 +478,11 @@ impl GuardedAction for UpdateAutomationAction {
             None
         };
         automations::update_automation(step, &existing)?;
-        let summary = format_final_summary(&action.proposed, action.user_overrides.as_deref());
+        let summary = format_final_summary(
+            &step.index().state,
+            &action.proposed,
+            action.user_overrides.as_deref(),
+        );
         Ok(Outcome {
             says: format!("updated automation {}: {summary}", existing.id),
             renews_agent: false,

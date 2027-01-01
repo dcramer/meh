@@ -13,7 +13,7 @@ use meh_proto::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-pub const FORMAT: u32 = 4;
+pub const FORMAT: u32 = 5;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -354,7 +354,9 @@ impl Question {
         let source = source.iter().map(Source::format);
         let asker = asker.iter().map(Asker::format);
         let skills = skills.iter().map(RequestedSkill::format);
-        let automation = automation.iter().map(|_| 3);
+        let automation = automation
+            .iter()
+            .map(|its| if its.schedule.is_event() { 5 } else { 3 });
         let parts = caution
             .chain(tone)
             .chain(badge_icon)
@@ -602,7 +604,10 @@ mod tests {
             ApprovedEnvelope, AutomationQuestionKind, AutomationSchedule, ReportMode,
         };
         use crate::shared::Where;
-        use meh_proto::{id::SpaceId, thread::ThreadTarget};
+        use meh_proto::{
+            id::{ConnectorId, SpaceId},
+            thread::ThreadTarget,
+        };
         let line = Line::default();
         let question = Question {
             caution: Some("Unverified server.".to_owned()),
@@ -619,8 +624,10 @@ mod tests {
                 owner: ThreadTarget::Space(SpaceId::made_at(1)),
                 name: "Daily check".to_owned(),
                 prompt: "Check CI".to_owned(),
-                schedule: AutomationSchedule::Interval {
-                    every_ms: 3_600_000,
+                schedule: AutomationSchedule::Event {
+                    whose: ConnectorId::made_at(1).into(),
+                    name: "ticket.created".to_owned(),
+                    arguments: json!({}),
                 },
                 active_hours: None,
                 envelope: ApprovedEnvelope {
@@ -649,8 +656,10 @@ mod tests {
             ApprovedEnvelope, AutomationQuestionKind, AutomationSchedule, ReportMode,
         };
         use crate::shared::Where;
-        use meh_proto::{id::SpaceId, thread::ThreadTarget};
-        assert_eq!(FORMAT, 4);
+        use meh_proto::{
+            id::{ConnectorId, SpaceId},
+            thread::ThreadTarget,
+        };
         let question = Question {
             automation: Some(Box::new(AutomationQuestion {
                 kind: AutomationQuestionKind::Create,
@@ -678,6 +687,14 @@ mod tests {
             ..Question::default()
         };
         assert_eq!(question.format(), 3);
+        let mut of_an_event = question.clone();
+        let automation = of_an_event.automation.as_mut().unwrap();
+        automation.schedule = AutomationSchedule::Event {
+            whose: ConnectorId::made_at(1).into(),
+            name: "ticket.created".to_owned(),
+            arguments: json!({}),
+        };
+        assert_eq!(of_an_event.format(), 5);
         let mut its = request();
         its["format"] = json!(question.format());
         let its: PermissionRequest = serde_json::from_value(its).unwrap();

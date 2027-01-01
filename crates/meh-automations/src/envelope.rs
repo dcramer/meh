@@ -8,10 +8,13 @@ use crate::{
         validate_schedule, validate_timezone,
     },
 };
-use meh_link::api::automations::{
-    ActiveHours, ApprovedEnvelope, AutomationApprovalEdit, AutomationDefinition,
-    AutomationFieldDiff, AutomationSchedule, CreateAutomationInput, CreatedBy, PausedReason,
-    UpdateAutomationPatch,
+use meh_link::{
+    api::automations::{
+        ActiveHours, ApprovedEnvelope, AutomationApprovalEdit, AutomationDefinition,
+        AutomationFieldDiff, AutomationSchedule, CreateAutomationInput, CreatedBy, PausedReason,
+        UpdateAutomationPatch,
+    },
+    shared::ToolOwner,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -227,6 +230,7 @@ pub fn classify_agent_update(
     existing: &AutomationDefinition,
     patch: &UpdateAutomationPatch,
     now_ms: u64,
+    owner_name: impl Fn(ToolOwner) -> String,
 ) -> Result<UpdateCheck, String> {
     let mut proposed = existing.clone();
     let mut reasons = Vec::new();
@@ -294,6 +298,23 @@ pub fn classify_agent_update(
         validate_schedule(schedule)?;
         if *schedule != existing.schedule {
             match (&existing.schedule, schedule) {
+                (was, AutomationSchedule::Event { .. }) => {
+                    reasons.push(
+                        match was.is_event() {
+                            true => "changes the event that starts it",
+                            false => "starts when an event happens instead of on a schedule",
+                        }
+                        .to_owned(),
+                    );
+                }
+                (AutomationSchedule::Event { .. }, _) => {
+                    reasons.push("runs on a schedule instead of when an event happens".to_owned());
+                    let floor =
+                        default_min_interval_ms(schedule, &proposed.envelope.timezone, now_ms)?;
+                    if patch.min_interval_ms.is_none() {
+                        proposed.envelope.min_interval_ms = floor;
+                    }
+                }
                 (
                     AutomationSchedule::Once { at_ms: old_at },
                     AutomationSchedule::Once { at_ms: new_at },
@@ -333,8 +354,8 @@ pub fn classify_agent_update(
             }
             changes.push(AutomationFieldDiff {
                 field: "schedule".to_owned(),
-                before: describe_schedule(&existing.schedule),
-                after: describe_schedule(schedule),
+                before: describe_schedule(&existing.schedule, &owner_name),
+                after: describe_schedule(schedule, &owner_name),
             });
             proposed.schedule = schedule.clone();
         }

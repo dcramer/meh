@@ -53,7 +53,7 @@ struct Input {
 pub fn definition(meta: Option<Map<String, Value>>) -> Value {
     let tool = json!({
         "name": TOOL_NAME,
-        "description": "Propose creating a new scheduled automation in the current owner scope. Always requires user approval through the permission dialog before taking effect.",
+        "description": "Propose creating a new automation in the current owner scope, which runs on a schedule or when a connector's event happens. Always requires user approval through the permission dialog before taking effect.",
         "inputSchema": {
             "type": "object",
             "required": ["name", "prompt", "schedule"],
@@ -68,7 +68,7 @@ pub fn definition(meta: Option<Map<String, Value>>) -> Value {
                 },
                 "schedule": {
                     "type": "object",
-                    "description": "One of {\"kind\":\"interval\",\"every_ms\":...}, {\"kind\":\"cron\",\"expr\":\"m h dom mon dow\"}, or {\"kind\":\"once\",\"at_ms\":...}."
+                    "description": "One of {\"kind\":\"interval\",\"every_ms\":...}, {\"kind\":\"cron\",\"expr\":\"m h dom mon dow\"}, {\"kind\":\"once\",\"at_ms\":...}, or {\"kind\":\"event\",\"whose\":\"<whose of event_list>\",\"name\":\"<its name>\",\"arguments\":{...}} to run when a connector's event happens. event_list says what events there are. Event runs start at most every min_interval_ms, and get the events that came since the last run."
                 },
                 "active_hours": {
                     "type": ["object", "null"],

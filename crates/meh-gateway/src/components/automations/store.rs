@@ -77,7 +77,7 @@ pub fn summary_of(detail: &AutomationDetail) -> AutomationSummary {
         enabled: detail.definition.enabled,
         paused_reason: detail.definition.paused_reason,
         paused_error: detail.definition.paused_error.clone(),
-        schedule: detail.definition.schedule.clone(),
+        schedule: detail.definition.schedule.without_arguments(),
         timezone: detail.definition.envelope.timezone.clone(),
         active_hours: detail.definition.active_hours.clone(),
         min_interval_ms: detail.definition.envelope.min_interval_ms,

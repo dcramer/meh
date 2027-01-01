@@ -128,6 +128,13 @@ impl State {
         name_or_id(&self.connectors, &id, |it| &it.name)
     }
 
+    pub fn tool_owner_name(&self, whose: ToolOwner) -> String {
+        match whose {
+            ToolOwner::Connector(id) => self.connector_name(id),
+            ToolOwner::Extension(id) => self.extension_name(id.as_str()),
+        }
+    }
+
     pub fn show(&mut self, setting: &(impl Setting + ?Sized), now_ms: u64) -> Result<(), CantSet> {
         setting.apply(self, now_ms)?;
         self.share_connectors();

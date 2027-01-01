@@ -2,7 +2,10 @@ use crate::{automations, connectors, formatting::sentence};
 use meh_link::{
     api::{
         Index, Scope,
-        automations::{AutomationApprovalEdit, AutomationQuestion, AutomationQuestionKind},
+        automations::{
+            AutomationApprovalEdit, AutomationQuestion, AutomationQuestionKind, AutomationSchedule,
+            MAX_EVENT_RUNS_PER_DAY,
+        },
         connectors::{Act as ConnectorAct, CANT_SIGN_IN, WayIn},
         permissions::{
             ApprovePermission, AwaitedAuth, AwaitedSignIn, FORMAT, MayApprove, PermissionQuestion,
@@ -397,26 +400,37 @@ pub fn why_over(row: Option<&PermissionRow>) -> String {
     }
 }
 
+pub fn automation_kicker(index: &Index, asked: &AutomationQuestion) -> String {
+    let owner = automations::owner_name(index, asked.owner);
+    match &asked.kind {
+        AutomationQuestionKind::Update { .. } => format!("{owner} requested an automation update"),
+        _ => format!("{owner} requested a new automation"),
+    }
+}
+
 pub fn automation_summary(
     index: &Index,
     asked: &AutomationQuestion,
 ) -> (String, Vec<(&'static str, String)>) {
     let owner = automations::owner_name(index, asked.owner);
-    let kicker = match &asked.kind {
-        AutomationQuestionKind::Update { .. } => format!("{owner} requested an automation update"),
-        _ => format!("{owner} requested a new automation"),
-    };
     let tz = asked.envelope.timezone.as_str();
-    let mut facts = vec![
-        (
-            "Schedule",
-            automations::describe_cadence(&asked.schedule, tz),
-        ),
-        (
-            "Reports",
-            automations::describe_report_mode(asked.envelope.report_mode).to_owned(),
-        ),
-    ];
+    let cadence = automations::describe_cadence(&index.state, &asked.schedule, tz);
+    let mut facts = match &asked.schedule {
+        AutomationSchedule::Event { arguments, .. } => {
+            let every = automations::format_duration_words(asked.envelope.min_interval_ms);
+            let limit = format!("Every {every} at most, {MAX_EVENT_RUNS_PER_DAY} times a day");
+            let arguments = arguments.as_object().filter(|all| !all.is_empty());
+            let arguments =
+                arguments.map(|all| ("Only", serde_json::Value::Object(all.clone()).to_string()));
+            let facts = [("Starts", cadence), ("Runs", limit)];
+            facts.into_iter().chain(arguments).collect()
+        }
+        _ => vec![("Schedule", cadence)],
+    };
+    facts.push((
+        "Reports",
+        automations::describe_report_mode(asked.envelope.report_mode).to_owned(),
+    ));
     if let Some(hours) = &asked.active_hours {
         facts.push((
             "Active hours",
@@ -435,5 +449,5 @@ pub fn automation_summary(
     } else if let Some(model) = asked.envelope.model.as_deref().filter(|s| !s.is_empty()) {
         facts.push(("Model", model.to_owned()));
     }
-    (kicker, facts)
+    (automation_kicker(index, asked), facts)
 }

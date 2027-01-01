@@ -783,7 +783,11 @@ impl AutomationForm {
 
     fn render_advanced_options(&self, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
-        let cadence = automations::describe_cadence(&self.draft.schedule, &self.draft.timezone);
+        let cadence = automations::describe_cadence(
+            &self.hub.read(cx).index.state,
+            &self.draft.schedule,
+            &self.draft.timezone,
+        );
         let hours_label = self
             .draft
             .active_hours
@@ -1164,7 +1168,7 @@ impl AutomationForm {
 impl Render for AutomationForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = look(cx);
-        let schedule_summary = self.draft.schedule_summary();
+        let schedule_summary = self.draft.schedule_summary(&self.hub.read(cx).index.state);
         let (connector_note, is_warn) = {
             let index = &self.hub.read(cx).index;
             automations::connector_note(index, self.owner, self.draft.target_project)

@@ -1,5 +1,5 @@
 use super::{endpoint::endpoint, permissions::PermissionAnswer};
-use crate::shared::Where;
+use crate::shared::{ToolOwner, Where};
 use meh_proto::{
     compat_serde::lenient_de,
     id::{AutomationId, AutomationRunId, DeviceId, ProfileId, ProjectId, ThreadId},
@@ -18,6 +18,12 @@ pub const MAX_NAME_LEN: usize = 120;
 pub const MAX_FINDINGS_IN_INDEX: usize = 100;
 pub const RUN_TIMEOUT_MS: u64 = 60 * 60 * 1000;
 pub const MAX_CONSECUTIVE_FAILURES: u32 = 3;
+pub const MAX_EVENT_NAME_BYTES: usize = 256;
+pub const MAX_EVENT_ARGUMENTS_BYTES: usize = 8 * 1024;
+pub const MAX_EVENTS_PER_RUN: usize = 20;
+pub const MAX_EVENT_BYTES: usize = 16 * 1024;
+pub const MAX_EVENTS_BYTES_PER_RUN: usize = 64 * 1024;
+pub const MAX_EVENT_RUNS_PER_DAY: usize = 48;
 
 pub type Automations = BTreeMap<AutomationId, AutomationSummary>;
 pub type AutomationFindings = BTreeMap<AutomationRunId, AutomationFinding>;
@@ -61,9 +67,32 @@ pub enum AutomationSchedule {
     Once {
         at_ms: u64,
     },
+    Event {
+        whose: ToolOwner,
+        name: String,
+        #[serde(default, skip_serializing_if = "Value::is_null")]
+        arguments: Value,
+    },
     #[default]
     #[serde(other)]
     Unknown,
+}
+
+impl AutomationSchedule {
+    pub fn is_event(&self) -> bool {
+        matches!(self, Self::Event { .. })
+    }
+
+    pub fn without_arguments(&self) -> Self {
+        match self {
+            Self::Event { whose, name, .. } => Self::Event {
+                whose: *whose,
+                name: name.clone(),
+                arguments: Value::Null,
+            },
+            other => other.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,6 +122,7 @@ pub enum PausedReason {
     AutoFailed,
     TargetRemoved,
     Drift,
+    TooManyRuns,
     #[default]
     #[serde(other)]
     Unknown,
@@ -261,6 +291,8 @@ pub struct AutomationProgress {
     pub last_summary: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state_json: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resumed_at_ms: Option<u64>,
     pub created_at_ms: u64,
     pub updated_at_ms: u64,
 }

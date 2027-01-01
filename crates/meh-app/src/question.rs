@@ -551,7 +551,7 @@ mod tests {
             button: "Unpublish".into(),
             ..Question::default()
         };
-        assert_eq!(q.format(), meh_link::api::permissions::FORMAT);
+        assert_eq!(q.format(), 4);
         let wire = serde_json::to_string(&q).unwrap();
         let parsed: Question = serde_json::from_str(&wire).unwrap();
         assert_eq!(parsed, q);

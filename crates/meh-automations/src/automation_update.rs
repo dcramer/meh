@@ -69,7 +69,10 @@ pub fn definition(meta: Option<Map<String, Value>>) -> Value {
                 },
                 "name": { "type": "string" },
                 "prompt": { "type": "string" },
-                "schedule": { "type": "object" },
+                "schedule": {
+                    "type": "object",
+                    "description": "The same kinds as in automation_create. Changing to, from or between events always needs approval."
+                },
                 "active_hours": { "type": ["object", "null"] },
                 "min_interval_ms": { "type": "integer" },
                 "timezone": { "type": "string" },
