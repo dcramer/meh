@@ -11,7 +11,7 @@ use crate::{
     ui_inspector::Named as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
-use meh_client::tabs::{Key, Tab, is_same_key, layout_tabs};
+use meh_client::tabs::{Key, Pane, Tab, is_same_key, layout_tabs};
 use meh_proto::{id::ThreadId, thread::State};
 
 const SPLIT_TAB_MAX: f32 = 180.;
@@ -27,7 +27,8 @@ pub(super) struct OtherThread {
 }
 
 #[derive(Default)]
-pub(super) struct SplitStrip {
+pub(super) struct PanelStrip {
+    pub panes: &'static [Pane],
     pub available: f32,
     pub thread_width: f32,
     pub drag_room: f32,
@@ -36,7 +37,8 @@ pub(super) struct SplitStrip {
     pub hides_tabs: bool,
 }
 
-struct SplitTabItem<'a> {
+struct PanelTabItem<'a> {
+    pane: Pane,
     idx: usize,
     tab: &'a Tab,
     title: &'a str,
@@ -45,7 +47,7 @@ struct SplitTabItem<'a> {
     dimmed: bool,
 }
 
-pub(super) fn estimate_split_tab_width(title: &str) -> f32 {
+pub(super) fn estimate_panel_tab_width(title: &str) -> f32 {
     (MIN_SPLIT_TAB + title.chars().count() as f32 * CHAR_WIDTH).clamp(72., SPLIT_TAB_MAX)
 }
 
@@ -70,13 +72,14 @@ pub(super) fn more_label(tabs: usize, others: &[OtherThread]) -> MoreLabel {
 }
 
 impl Shell {
-    pub(super) fn render_split_tabs(
+    pub(super) fn render_panel_tabs(
         &self,
-        strip: SplitStrip,
+        strip: PanelStrip,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> TabRow {
-        let SplitStrip {
+        let PanelStrip {
+            panes,
             available,
             thread_width,
             drag_room,
@@ -84,9 +87,20 @@ impl Shell {
             adds_from_more,
             hides_tabs,
         } = strip;
-        let tabs = &self.side.tabs.split;
-        let shown = self.shown_split_key(window);
-        let active_idx = shown.and_then(|at| tabs.iter().position(|it| is_same_key(&it.key, at)));
+        let places: Vec<(Pane, usize)> = panes
+            .iter()
+            .flat_map(|&pane| (0..self.side.tabs.of(pane).len()).map(move |idx| (pane, idx)))
+            .collect();
+        let tabs: Vec<&Tab> = places
+            .iter()
+            .map(|&(pane, idx)| &self.side.tabs.of(pane)[idx])
+            .collect();
+        let shown_in = |pane| match pane {
+            Pane::Main => self.shown_main_key(window),
+            Pane::Split => self.shown_split_key(window),
+        };
+        let active_idx = (0..tabs.len())
+            .find(|&at| shown_in(places[at].0).is_some_and(|key| is_same_key(&tabs[at].key, key)));
         let current_thread = self.active_thread_for_drop();
         let active_drag = self.active_tab_drag(cx).filter(|active| {
             current_thread.is_some() && active.drag.target_owner(current_thread) == current_thread
@@ -97,12 +111,17 @@ impl Shell {
                 .position(|it| is_same_key(&it.key, &dragged.key))
         };
         let slot = active_drag.and_then(|active| match active.target {
-            Some(DropTarget::SplitBar(slot)) => Some(slot),
-            Some(DropTarget::Side) if index_of_dragged(active).is_none() => Some(tabs.len()),
+            Some(DropTarget::MainBar(slot)) => Some((Pane::Main, slot)),
+            Some(DropTarget::Main) => Some((Pane::Main, usize::MAX)),
+            Some(DropTarget::SplitBar(slot)) => Some((Pane::Split, slot)),
+            Some(DropTarget::Side) if index_of_dragged(active).is_none() => {
+                Some((Pane::Split, usize::MAX))
+            }
             _ => None,
         });
+        let slot = slot.filter(|(pane, _)| panes.contains(pane));
         let dragged_idx = active_drag
-            .filter(|active| active.drag.from == DragFrom::SplitTab)
+            .filter(|active| matches!(active.drag.from, DragFrom::MainTab | DragFrom::SplitTab))
             .and_then(index_of_dragged);
         let remaining: Vec<usize> = (0..tabs.len())
             .filter(|&idx| !(slot.is_some() && dragged_idx == Some(idx)))
@@ -110,7 +129,7 @@ impl Shell {
         let titles: Vec<String> = tabs.iter().map(|tab| self.tab_title(tab, cx)).collect();
         let widths: Vec<f32> = remaining
             .iter()
-            .map(|&idx| estimate_split_tab_width(&titles[idx]))
+            .map(|&idx| estimate_panel_tab_width(&titles[idx]))
             .collect();
         let active_in_remaining =
             active_idx.and_then(|idx| remaining.iter().position(|&item| item == idx));
@@ -140,53 +159,80 @@ impl Shell {
             placed.overflow = (0..remaining.len()).collect();
             placed.visible.clear();
         }
+        let in_main = |at: &usize| places[remaining[*at]].0 == Pane::Main;
+        let main_tabs = placed.visible.iter().filter(|at| in_main(at)).count();
+        let slot = slot.map(|(pane, slot)| match pane {
+            Pane::Main => slot.min(main_tabs),
+            Pane::Split => slot.saturating_add(main_tabs).min(placed.visible.len()),
+        });
         let news = self.side_news(cx);
+        let has_unopened_news = self.has_unopened_news(cx);
         let mut elements = Vec::with_capacity(placed.visible.len() + 2);
         for (at, &rem_idx) in placed.visible.iter().enumerate() {
             if slot == Some(at) {
                 elements.push(render_tab_slot(cx));
             }
             let idx = remaining[rem_idx];
-            let tab = &tabs[idx];
+            let tab = tabs[idx];
             let active = active_idx == Some(idx);
-            let item = SplitTabItem {
-                idx,
+            let has_its_news = match tab.key {
+                Key::Overview => has_unopened_news,
+                _ => news.iter().any(|item| is_same_key(&item.key, &tab.key)),
+            };
+            let (pane, place) = places[idx];
+            let item = PanelTabItem {
+                pane,
+                idx: place,
                 tab,
                 title: &titles[idx],
                 active,
-                has_news: !active && news.iter().any(|item| is_same_key(&item.key, &tab.key)),
+                has_news: !active && has_its_news,
                 dimmed: slot.is_none() && dragged_idx == Some(idx),
             };
-            elements.push(self.render_split_tab(item, window, cx));
+            elements.push(self.render_panel_tab(item, window, cx));
         }
         if slot.is_some_and(|slot| slot >= placed.visible.len()) {
             elements.push(render_tab_slot(cx));
         }
+        let hides_overview = placed
+            .overflow
+            .iter()
+            .any(|&rem_idx| tabs[remaining[rem_idx]].key == Key::Overview);
         let hidden: Vec<(Key, String, String)> = placed
             .overflow
             .iter()
             .map(|&rem_idx| {
                 let idx = remaining[rem_idx];
-                let tab = &tabs[idx];
+                let tab = tabs[idx];
                 (tab.key.clone(), titles[idx].clone(), tab.icon.clone())
             })
             .collect();
         let more = (!hidden.is_empty() || !other_threads.is_empty()).then(|| {
-            self.render_more_split_tabs(hidden, other_threads, is_compact, adds_from_more, cx)
+            let id = match panes.contains(&Pane::Split) {
+                true => "more-split-tabs",
+                false => "more-main-tabs",
+            };
+            let label = more_label(hidden.len(), &other_threads);
+            self.more_tabs_button(id, &label, is_compact, cx)
+                .on_click(self.open_more_tabs(id, hidden, other_threads, adds_from_more, cx))
+                .into_any_element()
         });
         TabRow {
             tabs: elements,
             more,
+            width: available,
+            hides_overview,
         }
     }
 
-    fn render_split_tab(
+    fn render_panel_tab(
         &self,
-        item: SplitTabItem<'_>,
+        item: PanelTabItem<'_>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let SplitTabItem {
+        let PanelTabItem {
+            pane,
             idx,
             tab,
             title,
@@ -195,7 +241,11 @@ impl Shell {
             dimmed,
         } = item;
         let look = look(cx);
-        let group = SharedString::from(format!("split-tab-group-{idx}"));
+        let (id, closes, from) = match pane {
+            Pane::Main => ("main-tab", "main-close-tab", DragFrom::MainTab),
+            Pane::Split => ("split-tab", "split-close-tab", DragFrom::SplitTab),
+        };
+        let group = SharedString::from(format!("{id}-group-{idx}"));
         let icon = match self.pull_request_in(&tab.key, cx) {
             Some((icon, tone)) => ui::pr(icon, tone, &look).size(px(ICON)).into_any_element(),
             None => ui::icon(&tab.icon)
@@ -205,11 +255,11 @@ impl Shell {
         };
         let (close_key, mid_key) = (tab.key.clone(), tab.key.clone());
         let (select_key, right_key) = (tab.key.clone(), tab.key.clone());
-        let close = ui::close_tab_button(("split-close-tab", idx), title, &self.holes, cx)
+        let close = ui::close_tab_button((closes, idx), title, &self.holes, cx)
             .map(|close| hidden_until_hover(close, active, group.clone()))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 cx.stop_propagation();
-                shell.close_split_tab(&close_key, window, cx);
+                shell.close_tab(&close_key, window, cx);
             }));
         let trailing = div()
             .flex()
@@ -218,18 +268,12 @@ impl Shell {
             .gap(px(2.))
             .children(has_news.then(|| ui::dot(look.news).size(px(6.)).flex_none()))
             .child(close);
-        let drag = self.make_dragged_tab(
-            tab.clone(),
-            DragFrom::SplitTab,
-            None,
-            Some(title.to_owned()),
-            window,
-            cx,
-        );
+        let drag =
+            self.make_dragged_tab(tab.clone(), from, None, Some(title.to_owned()), window, cx);
         let rects = self.tab_drag_rects.clone();
         let thread = self.side.thread;
         tab_shell(
-            ("split-tab", idx),
+            (id, idx),
             TabShell {
                 active,
                 max_width: SPLIT_TAB_MAX,
@@ -250,7 +294,10 @@ impl Shell {
             canvas(
                 move |bounds, _, _| {
                     if let Some(thread) = thread {
-                        let scope = DragScope::Split(thread);
+                        let scope = match pane {
+                            Pane::Main => DragScope::Main(thread),
+                            Pane::Split => DragScope::Split(thread),
+                        };
                         rects.borrow_mut().push((scope, idx, bounds));
                     }
                 },
@@ -262,21 +309,21 @@ impl Shell {
         .on_click(cx.listener(
             move |shell, event: &ClickEvent, window, cx| match event.click_count() >= 2 {
                 true => shell.pin_preview_tab(&select_key, cx),
-                false => shell.select_split_tab(&select_key, window, cx),
+                false => shell.select_tab(&select_key, window, cx),
             },
         ))
         .on_mouse_down(
             MouseButton::Middle,
             cx.listener(move |shell, _, window, cx| {
                 cx.stop_propagation();
-                shell.close_split_tab(&mid_key, window, cx);
+                shell.close_tab(&mid_key, window, cx);
             }),
         )
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
                 cx.stop_propagation();
-                shell.show_split_tab_menu(&right_key, event.position, window, cx);
+                shell.show_tab_menu(&right_key, event.position, window, cx);
             }),
         )
         .when_some(drag, |el, drag| {
@@ -285,48 +332,44 @@ impl Shell {
         .into_any_element()
     }
 
-    fn render_more_split_tabs(
+    fn open_more_tabs(
         &self,
+        id: &'static str,
         tabs: Vec<(Key, String, String)>,
         others: Vec<OtherThread>,
-        is_compact: bool,
         adds: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        const ID: &str = "more-split-tabs";
-        let label = more_label(tabs.len(), &others);
-        self.more_tabs_button(ID, &label, is_compact, cx)
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                let threads = others.iter().map(|other| {
-                    let thread = other.thread;
-                    MenuLine {
-                        mark: other.mark,
-                        sits: Sits::First,
-                        ..MenuLine::new(other.title.clone(), move |shell, window, cx| {
-                            shell.select_thread_tab(thread, window, cx);
-                        })
-                    }
+        cx: &Context<Self>,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        cx.listener(move |shell, _, window, cx| {
+            let threads = others.iter().map(|other| {
+                let thread = other.thread;
+                MenuLine {
+                    mark: other.mark,
+                    sits: Sits::First,
+                    ..MenuLine::new(other.title.clone(), move |shell, window, cx| {
+                        shell.select_thread_tab(thread, window, cx);
+                    })
+                }
+            });
+            let mut lines: Vec<MenuLine> = threads.collect();
+            for (key, title, icon) in &tabs {
+                let key = key.clone();
+                let pr = shell.pull_request_in(&key, cx);
+                lines.push(MenuLine {
+                    icon: pr.is_none().then(|| ui::known_icon(icon)),
+                    pr,
+                    sits: Sits::First,
+                    ..MenuLine::new(title.clone(), move |shell, window, cx| {
+                        shell.select_tab(&key, window, cx);
+                    })
                 });
-                let mut lines: Vec<MenuLine> = threads.collect();
-                for (key, title, icon) in &tabs {
-                    let key = key.clone();
-                    let pr = shell.pull_request_in(&key, cx);
-                    lines.push(MenuLine {
-                        icon: pr.is_none().then(|| ui::known_icon(icon)),
-                        pr,
-                        sits: Sits::First,
-                        ..MenuLine::new(title.clone(), move |shell, window, cx| {
-                            shell.select_split_tab(&key, window, cx);
-                        })
-                    });
-                }
-                if adds {
-                    lines.extend(shell.tab_launcher_lines(cx));
-                }
-                let at = shell.spots.menu_from_the_left(ID);
-                shell.show_menu_of(ID, at, lines, window, cx);
-            }))
-            .into_any_element()
+            }
+            if adds {
+                lines.extend(shell.tab_launcher_lines(cx));
+            }
+            let at = shell.spots.menu_from_the_left(id);
+            shell.show_menu_of(id, at, lines, window, cx);
+        })
     }
 
     pub(super) fn render_add_tab(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -370,7 +413,7 @@ mod tests {
 
     #[test]
     fn a_tab_is_never_wider_than_its_limit_or_too_small_to_read() {
-        assert_eq!(estimate_split_tab_width(&"b".repeat(200)), SPLIT_TAB_MAX);
-        assert!(estimate_split_tab_width("Hi") >= 72.);
+        assert_eq!(estimate_panel_tab_width(&"b".repeat(200)), SPLIT_TAB_MAX);
+        assert!(estimate_panel_tab_width("Hi") >= 72.);
     }
 }

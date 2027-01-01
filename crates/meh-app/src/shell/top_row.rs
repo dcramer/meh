@@ -1,18 +1,18 @@
-mod split_tabs;
+mod panel_tabs;
 mod thread_tabs;
 #[cfg(all(test, target_os = "linux"))]
 mod window_tests;
 
 use self::{
-    split_tabs::{MIN_SPLIT_TAB, SplitStrip},
+    panel_tabs::{MIN_SPLIT_TAB, PanelStrip},
     thread_tabs::least_room_for_thread_tabs,
 };
 use super::{At, Shell, thread_header::ThreadPlace};
 use crate::{
-    Jump, ToggleConversationView,
+    Jump, ToggleConversationView, ToggleSidePanel,
     app_state::Status,
     keys,
-    panel::{artifact_menu::ArtifactMenuPlace, overview::DOCKED_WIDTH},
+    panel::artifact_menu::ArtifactMenuPlace,
     theme::look,
     titlebar,
     ui::{self, Ring as _, Weight},
@@ -21,7 +21,10 @@ use crate::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::sidebar;
+use meh_client::{
+    sidebar,
+    tabs::{Pane, Tab},
+};
 use meh_proto::{id::ArtifactId, thread::State};
 use std::{cell::Cell, rc::Rc};
 
@@ -190,6 +193,8 @@ struct TabShell {
 struct TabRow {
     tabs: Vec<AnyElement>,
     more: Option<AnyElement>,
+    width: f32,
+    hides_overview: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -312,7 +317,6 @@ fn record_bounds(into: Rc<Cell<Option<Bounds<Pixels>>>>) -> impl IntoElement {
 struct Segments {
     main: f32,
     split: Option<f32>,
-    overview: bool,
 }
 
 impl Shell {
@@ -353,19 +357,30 @@ impl Shell {
             .into_any_element()
     }
 
-    fn render_expand_main(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.is_narrow_workspace(window) || !self.side.tabs.has_split() {
-            return None;
-        }
-        Some(if self.is_split_expanded() {
-            self.render_expand_button("expand-split", None, cx, Self::restore_split)
-        } else {
-            let is_split = self.is_right_pane_visible(window);
-            let expands = is_split.then_some("conversation");
-            self.render_expand_button("expand-main", expands, cx, move |shell, window, cx| {
-                shell.show_split(!is_split, window, cx);
-            })
-        })
+    fn render_right_pane_button(&self, is_open: bool, cx: &mut Context<Self>) -> AnyElement {
+        let words = match is_open {
+            true => "Hide the right pane",
+            false => "Show the right pane",
+        };
+        let shortcut = keys::that(&ToggleSidePanel);
+        let tip = match shortcut.is_empty() {
+            true => words.to_owned(),
+            false => format!("{words} ({shortcut})"),
+        };
+        ui::icon_button("right-pane", "panel-right", tip, &self.holes, cx)
+            .occlude()
+            .on_click(cx.listener(|shell, _, window, cx| shell.toggle_right_pane(window, cx)))
+            .into_any_element()
+    }
+
+    fn covering_tab(&self, window: &Window) -> Option<Tab> {
+        let tabs = &self.side.tabs;
+        let tab = match self.is_split_alone(window) {
+            true => tabs.split_active(),
+            false => tabs.main_active(),
+        };
+        tab.filter(|_| self.is_conversation_covered(window))
+            .cloned()
     }
 
     fn top_row_layout(&self, window: &Window, cx: &App) -> Layout {
@@ -385,13 +400,13 @@ impl Shell {
     }
 
     pub(super) fn fits_in_top_row(&self, place: &ThreadPlace, window: &Window, cx: &App) -> bool {
-        if self.is_narrow_workspace(window) || self.is_side_alone(window) {
+        if self.is_narrow_workspace(window) || self.is_conversation_covered(window) {
             return false;
         }
         let layout = self.top_row_layout(window, cx);
         let widths = self.widths(window);
         let split = self.is_right_pane_visible(window);
-        let beside = widths.docked_overview() + if split { widths.right_pane() } else { 0. };
+        let beside = if split { widths.right_pane() } else { 0. };
         let main = f32::from(window.viewport_size().width) - layout.left_used() - beside;
         let right_pad = if beside > 0. {
             PANE_RIGHT
@@ -402,14 +417,18 @@ impl Shell {
         let waits = if hidden { 1. } else { 0. };
         let trouble = self.connection_status(cx).filter(|_| hidden);
         let trouble = trouble.map_or(0., |it| it.estimated_width(layout.compact_trouble));
-        let expands = self.side.tabs.has_split();
-        let buttons = waits + 3. + f32::from(u8::from(expands && !split));
+        let buttons = waits + if split { 2. } else { 4. };
+        let main_tabs = match self.side.tabs.main.len() {
+            0 => 0.,
+            tabs => MIN_SPLIT_TAB + MoreLabel::of(tabs).width(true) + 2. * TAB_GAP,
+        };
         let threads = self.thread_row(cx).map_or(1, |(_, threads)| threads.len());
         let taken = PANE_LEFT
             + right_pad
             + trouble
             + buttons * (ICON_BUTTON + TAB_GAP)
             + least_room_for_thread_tabs(threads)
+            + main_tabs
             + place.least
             + 2. * PLACE_PADDING
             + TAB_GAP;
@@ -427,25 +446,23 @@ impl Shell {
         let show_content = !refused && !self.shows_trouble;
         let split =
             (show_content && self.is_right_pane_visible(window)).then(|| widths.right_pane());
-        let overview = show_content && self.is_overview_docked(window);
-        let beside = split.unwrap_or(0.) + if overview { DOCKED_WIDTH } else { 0. };
         let segments = Segments {
-            main: window_width - layout.left_used() - beside,
+            main: window_width - layout.left_used() - split.unwrap_or(0.),
             split,
-            overview,
         };
-        let main = self.render_main_segment(&segments, layout, show_content, window, cx);
-        let split_right = if overview {
-            PANE_RIGHT
-        } else {
-            layout.right_pad
-        };
-        let split = segments
+        let (split, hides_overview) = segments
             .split
-            .map(|width| self.render_split_segment(width, split_right, window, cx));
-        let overview = segments
-            .overview
-            .then(|| self.render_overview_segment(layout.right_pad, cx));
+            .map(|width| self.render_split_segment(width, layout.right_pad, window, cx))
+            .unzip();
+        let has_overview =
+            self.is_overview_tab_in_sight(window) && !hides_overview.unwrap_or_default();
+        let mut render_main = |has_overview: bool, cx: &mut Context<Self>| {
+            self.render_main_segment(&segments, layout, show_content, has_overview, window, cx)
+        };
+        let main = match render_main(has_overview, cx) {
+            (_, true) if has_overview => render_main(false, cx).0,
+            (main, _) => main,
+        };
         div()
             .id("top-row")
             .relative()
@@ -457,7 +474,6 @@ impl Shell {
             .child(self.render_sidebar_segment(layout, refused, window, cx))
             .child(main)
             .children(split)
-            .children(overview)
             .into_any_element()
     }
 
@@ -503,9 +519,10 @@ impl Shell {
         segments: &Segments,
         layout: Layout,
         show_content: bool,
+        has_overview: bool,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> (Div, bool) {
         let look = look(cx);
         let hidden = self.is_sidebar_hidden(window);
         let thread = match self.at {
@@ -513,10 +530,15 @@ impl Shell {
             _ => None,
         };
         let has_panels = thread.is_some() && self.side.thread == thread;
-        let is_one_row = self.is_split_expanded() || self.is_narrow_workspace(window);
-        let card_action = (has_panels && is_one_row)
-            .then(|| self.render_card_action(window, cx))
-            .flatten();
+        let is_narrow = self.is_narrow_workspace(window);
+        let is_expanded = self.is_split_expanded();
+        let is_one_row = is_expanded || is_narrow;
+        let covering = self.covering_tab(window).filter(|_| has_panels);
+        let why_old = covering
+            .as_ref()
+            .filter(|_| !is_one_row)
+            .and_then(|tab| self.why_old(&tab.key, cx));
+        let card_action = self.render_card_action(covering, cx);
         let index = &self.hub.read(cx).index;
         let unread = || {
             let unread = sidebar::unread(index);
@@ -544,23 +566,29 @@ impl Shell {
         if show_content && self.is_conversation_in_sight(window, cx) {
             buttons.push(self.render_view_toggle(cx));
         }
-        if has_panels {
-            buttons.push(self.render_overview_button(window, cx));
+        if has_panels && !has_overview {
+            buttons.push(self.render_overview_button(cx));
         }
-        let expand = has_panels
-            .then(|| self.render_expand_main(window, cx))
-            .flatten();
-        let icon_buttons = buttons.len() + usize::from(expand.is_some());
+        let collapse = (has_panels && is_expanded && !is_narrow)
+            .then(|| self.render_expand_button("expand-split", None, cx, Self::restore_split));
+        let right_pane = (has_panels && !is_split && !is_narrow)
+            .then(|| self.render_right_pane_button(is_expanded, cx));
+        let icon_buttons =
+            buttons.len() + usize::from(collapse.is_some()) + usize::from(right_pane.is_some());
         buttons_width += icon_buttons as f32 * (ICON_BUTTON + TAB_GAP);
         if let Some((action, width)) = card_action {
             buttons.insert(0, action);
             buttons_width += width + TAB_GAP;
         }
-        let right_pad = match is_split || segments.overview {
+        if let Some(why) = why_old {
+            buttons.insert(0, ui::why_old(why, &self.holes, cx).into_any_element());
+            buttons_width += WHY_OLD_WIDTH + TAB_GAP;
+        }
+        let right_pad = match is_split {
             true => PANE_RIGHT,
             false => layout.right_pad,
         };
-        let has_one_row_of_tabs = is_one_row && self.side.tabs.has_split();
+        let has_one_row_of_tabs = is_one_row && self.side.tabs.all().next().is_some();
         let adds = has_panels && !is_split;
         let add_width = if adds { ICON_BUTTON + TAB_GAP } else { 0. };
         let without_add = PANE_LEFT + right_pad + trouble_width + buttons_width;
@@ -569,7 +597,8 @@ impl Shell {
             && segments.main - without_add - add_width < MIN_ROOM_FOR_TABS;
         let reserved = without_add + if adds_from_more { 0. } else { add_width };
         let threads = self.thread_row(cx).map_or(1, |(_, threads)| threads.len());
-        let has_several_tabs = threads > 1 || has_one_row_of_tabs;
+        let has_several_tabs =
+            threads > 1 || has_one_row_of_tabs || !self.side.tabs.main.is_empty();
         let place = thread
             .and_then(|id| self.render_place(id, window, cx))
             .filter(|place| self.fits_in_top_row(place, window, cx));
@@ -613,17 +642,21 @@ impl Shell {
         let add = (adds && !adds_from_more).then(|| self.render_add_tab(cx));
         let row = match self.at {
             At::Thread(current) if show_content && is_one_row => {
-                self.render_one_row_tabs(current, tabs_available, adds_from_more, window, cx)
+                let panes = &[Pane::Main, Pane::Split];
+                self.render_one_row_tabs(current, panes, tabs_available, adds_from_more, window, cx)
             }
             At::Thread(_) if show_content => self
                 .thread_row(cx)
                 .map(|(root, threads)| {
-                    self.render_thread_tabs((root, &threads), tabs_available, window, cx)
+                    self.render_main_tabs((root, &threads), tabs_available, window, cx)
                 })
                 .unwrap_or_default(),
             At::Artifact(artifact) if show_content => {
                 let tabs = vec![self.render_open_artifact_tab(artifact, window, cx)];
-                TabRow { tabs, more: None }
+                TabRow {
+                    tabs,
+                    ..TabRow::default()
+                }
             }
             _ => TabRow::default(),
         };
@@ -639,7 +672,8 @@ impl Shell {
             true => self.split_drag_row.clone(),
             false => self.tab_drag_row.clone(),
         };
-        div()
+        let hides_overview = row.hides_overview;
+        let segment = div()
             .relative()
             .flex_1()
             .min_w_0()
@@ -669,7 +703,9 @@ impl Shell {
             })
             .children(buttons.into_iter().map(centered))
             .children(add.map(centered))
-            .children(expand.map(centered))
+            .children(collapse.map(centered))
+            .children(right_pane.map(centered));
+        (segment, hides_overview)
     }
 
     fn render_split_segment(
@@ -678,17 +714,19 @@ impl Shell {
         right_pad: f32,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Div {
-        let card_action = self.render_card_action(window, cx);
-        let why_old = self.split_why_old(cx);
+    ) -> (Div, bool) {
+        let tab = self.side.tabs.split_active().cloned();
+        let why_old = tab.as_ref().and_then(|tab| self.why_old(&tab.key, cx));
+        let card_action = self.render_card_action(tab, cx);
         let action_width = card_action.as_ref().map_or(0., |(_, width)| *width);
         let old_width = if why_old.is_some() { WHY_OLD_WIDTH } else { 0. };
-        let controls = 2. * (ICON_BUTTON + TAB_GAP) + action_width + old_width;
+        let controls = 3. * (ICON_BUTTON + TAB_GAP) + action_width + old_width;
         let available = (width - PANE_RIGHT - right_pad - controls).max(0.);
         let hidden = self.side.tabs.split.len().saturating_sub(1);
         let needed = MIN_SPLIT_TAB + TAB_GAP + MoreLabel::of(hidden).width(true);
         let adds_from_more = hidden > 0 && available < needed;
-        let strip = SplitStrip {
+        let strip = PanelStrip {
+            panes: &[Pane::Split],
             available: available
                 + if adds_from_more {
                     ICON_BUTTON + TAB_GAP
@@ -696,16 +734,16 @@ impl Shell {
                     0.
                 },
             adds_from_more,
-            ..SplitStrip::default()
+            ..PanelStrip::default()
         };
-        let row = self.render_split_tabs(strip, window, cx);
+        let row = self.render_panel_tabs(strip, window, cx);
         let shown = self.side.tabs.split_active();
         let name = shown.map_or_else(|| "tab".to_owned(), |tab| self.tab_title(tab, cx));
         let expand =
             self.render_expand_button("expand-split", Some(&name), cx, |shell, window, cx| {
                 shell.expand_split(window, cx);
             });
-        div()
+        let segment = div()
             .relative()
             .flex()
             .flex_none()
@@ -723,26 +761,8 @@ impl Shell {
             .children(card_action.map(|(action, _)| action))
             .children((!adds_from_more).then(|| self.render_add_tab(cx)))
             .child(expand)
-    }
-
-    fn render_overview_segment(&self, right_pad: f32, cx: &App) -> Div {
-        let why_old = self.side_why_old();
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(TAB_GAP))
-            .w(px(DOCKED_WIDTH))
-            .h_full()
-            .pl(px(crate::panel::AROUND))
-            .pr(px(right_pad))
-            .child(
-                div()
-                    .text_size(ui::text::LABEL)
-                    .font_weight(FontWeight::MEDIUM)
-                    .child("Overview"),
-            )
-            .children(why_old.map(|why| ui::why_old(why, &self.holes, cx)))
+            .child(self.render_right_pane_button(true, cx));
+        (segment, row.hides_overview)
     }
 
     fn render_open_artifact_tab(

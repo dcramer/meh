@@ -366,6 +366,13 @@ pub fn is_passive_preview(key: &Key) -> bool {
     )
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pane {
+    Main,
+    #[default]
+    Split,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SplitOpen {
     Preview,
@@ -392,7 +399,7 @@ pub struct Tabs {
     pub open: Vec<Tab>,
     pub at: Option<Key>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    main: Vec<Tab>,
+    pub main: Vec<Tab>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub split: Vec<Tab>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -405,6 +412,8 @@ pub struct Tabs {
     split_hidden: bool,
     #[serde(skip)]
     steps_expanded: bool,
+    #[serde(skip)]
+    overview_is_default: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subthreads: Vec<OpenSubthread>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -562,6 +571,8 @@ struct RestoredTab {
 struct KeptOverview {
     place: usize,
     is_here: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    in_main: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -579,6 +590,137 @@ impl Tabs {
 
     fn split_position(&self, key: &Key) -> Option<usize> {
         self.split.iter().position(|tab| is_same_key(&tab.key, key))
+    }
+
+    fn main_position(&self, key: &Key) -> Option<usize> {
+        self.main.iter().position(|tab| is_same_key(&tab.key, key))
+    }
+
+    pub fn all(&self) -> impl Iterator<Item = &Tab> {
+        self.main.iter().chain(&self.split)
+    }
+
+    pub fn of(&self, pane: Pane) -> &[Tab] {
+        match pane {
+            Pane::Main => &self.main,
+            Pane::Split => &self.split,
+        }
+    }
+
+    pub fn pane_of(&self, key: &Key) -> Option<Pane> {
+        if self.main_position(key).is_some() {
+            return Some(Pane::Main);
+        }
+        self.split_position(key).map(|_| Pane::Split)
+    }
+
+    pub fn has_tab(&self, key: &Key) -> bool {
+        self.pane_of(key).is_some()
+    }
+
+    pub fn has_main_key(&self, key: &Key) -> bool {
+        self.main_position(key).is_some()
+    }
+
+    pub fn main_active(&self) -> Option<&Tab> {
+        let at = self.main_at.as_ref()?;
+        self.main.get(self.main_position(at)?)
+    }
+
+    pub fn main_active_key(&self) -> Option<&Key> {
+        self.main_active().map(|tab| &tab.key)
+    }
+
+    pub fn select_main(&mut self, key: &Key) -> bool {
+        let Some(pos) = self.main_position(key) else {
+            return false;
+        };
+        let next = Some(self.main[pos].key.clone());
+        let changed = self.main_at != next || self.is_split_zoomed();
+        self.active_subthread = None;
+        if changed {
+            self.main_at = next;
+            self.zoom_split(false);
+        }
+        changed
+    }
+
+    pub fn step_to_main(&mut self, key: &Key) {
+        let steps_expanded = self.steps_expanded();
+        self.select_main(key);
+        self.steps_expanded = steps_expanded;
+    }
+
+    pub fn show_conversation(&mut self) -> bool {
+        let had_a_tab = self.main_active().is_some();
+        self.main_at = None;
+        self.zoom_split(false) || had_a_tab
+    }
+
+    pub fn open_main_at(&mut self, tab: Tab, at: usize) -> Key {
+        self.go_home_from(&tab.key);
+        let tab = self.take_tab(&tab.key).unwrap_or(tab);
+        let key = tab.key.clone();
+        self.main.insert(at.min(self.main.len()), tab);
+        self.pin_preview(&key);
+        self.select_main(&key);
+        key
+    }
+
+    pub fn move_main(&mut self, key: &Key, to: usize) -> bool {
+        let Some(from) = self.main_position(key) else {
+            return false;
+        };
+        let tab = self.main.remove(from);
+        let dest = to.min(self.main.len());
+        self.main.insert(dest, tab);
+        dest != from
+    }
+
+    fn take_tab(&mut self, key: &Key) -> Option<Tab> {
+        if let Some(pos) = self.main_position(key) {
+            return Some(self.remove_main_at(pos));
+        }
+        self.split_position(key)
+            .map(|pos| self.remove_split_at(pos))
+    }
+
+    pub fn close_tab(&mut self, key: &Key) -> Option<Key> {
+        self.take_tab(key).map(|tab| tab.key)
+    }
+
+    fn remove_main_at(&mut self, pos: usize) -> Tab {
+        let removed = self.main.remove(pos);
+        if self
+            .main_at
+            .as_ref()
+            .is_some_and(|at| is_same_key(at, &removed.key))
+        {
+            self.main_at = None;
+        }
+        removed
+    }
+
+    fn has_default_overview(&self) -> bool {
+        self.overview_is_default
+            && !self.split_zoomed
+            && matches!(self.split.as_slice(), [tab] if tab.key == Key::Overview)
+    }
+
+    pub fn sync_default_overview(&mut self, is_wanted: bool) -> bool {
+        self.overview_is_default = self.has_default_overview();
+        if is_wanted && !self.has_split() && !self.has_main_key(&Key::Overview) {
+            self.split.push(Tab::overview());
+            self.split_at = Some(Key::Overview);
+            self.overview_is_default = true;
+            return true;
+        }
+        if !is_wanted && self.overview_is_default {
+            self.close_tab(&Key::Overview);
+            self.overview_is_default = false;
+            return true;
+        }
+        false
     }
 
     pub fn has_split_key(&self, key: &Key) -> bool {
@@ -605,6 +747,7 @@ impl Tabs {
     pub fn show_split(&mut self, shown: bool) -> bool {
         let before = self.is_split_shown();
         self.split_hidden = !shown && self.has_split();
+        self.overview_is_default &= shown;
         self.split_zoomed &= shown;
         self.steps_expanded = false;
         self.is_split_shown() != before
@@ -681,6 +824,11 @@ impl Tabs {
 
     pub fn open_split(&mut self, tab: Tab, mode: SplitOpen) -> Key {
         self.go_home_from(&tab.key);
+        if let Some(pos) = self.main_position(&tab.key) {
+            let key = self.main[pos].key.clone();
+            self.select_main(&key);
+            return key;
+        }
         if let Some(pos) = self.split_position(&tab.key) {
             let key = self.split[pos].key.clone();
             if mode == SplitOpen::Pinned {
@@ -706,10 +854,7 @@ impl Tabs {
 
     pub fn open_split_at(&mut self, tab: Tab, at: usize) -> Key {
         self.go_home_from(&tab.key);
-        let tab = match self.split_position(&tab.key) {
-            Some(pos) => self.split.remove(pos),
-            None => tab,
-        };
+        let tab = self.take_tab(&tab.key).unwrap_or(tab);
         let key = tab.key.clone();
         self.split.insert(at.min(self.split.len()), tab);
         self.pin_preview(&key);
@@ -737,11 +882,6 @@ impl Tabs {
         changed
     }
 
-    pub fn close_split(&mut self, key: &Key) -> Option<Key> {
-        let pos = self.split_position(key)?;
-        Some(self.remove_split_at(pos).key)
-    }
-
     pub fn step_split(&mut self, forward: bool) -> bool {
         let total = self.split.len();
         if total < 2 {
@@ -759,11 +899,17 @@ impl Tabs {
     }
 
     pub fn take_from_another_window(&mut self, stored: Self) -> bool {
-        let before = self.split_active_key().cloned();
-        let things = self.split.iter().find(|tab| tab.key == Key::Things);
-        let things = things.cloned();
+        let shown = |tabs: &Self| {
+            let main = tabs.main_active_key().cloned();
+            (main, tabs.split_active_key().cloned())
+        };
+        let before = shown(self);
+        let things = |tabs: &[Tab]| tabs.iter().find(|tab| tab.key == Key::Things).cloned();
+        let (main_things, split_things) = (things(&self.main), things(&self.split));
+        self.main = stored.main;
+        self.main.extend(main_things);
         self.split = stored.split;
-        self.split.extend(things);
+        self.split.extend(split_things);
         self.subthreads = stored.subthreads;
         self.preview = stored.preview;
         if self.split_active().is_none() {
@@ -775,7 +921,10 @@ impl Tabs {
             self.split_zoomed = false;
             self.split_hidden = false;
         }
-        self.split_active_key() != before.as_ref()
+        if self.main_active().is_none() {
+            self.main_at = None;
+        }
+        shown(self) != before
     }
 
     pub fn absorb_legacy_side(&mut self) -> bool {
@@ -783,6 +932,9 @@ impl Tabs {
             return false;
         };
         self.go_home();
+        if self.has_main_key(&tab.key) {
+            return true;
+        }
         let key = match self.split_position(&tab.key) {
             Some(pos) => self.split[pos].key.clone(),
             None => {
@@ -796,6 +948,9 @@ impl Tabs {
     }
 
     pub fn open(&mut self, tab: Tab) {
+        if self.select_main(&tab.key) || self.has_main_key(&tab.key) {
+            return;
+        }
         if let Some(pos) = self.split_position(&tab.key) {
             let key = self.split[pos].key.clone();
             self.activate_split(key);
@@ -901,32 +1056,46 @@ impl Tabs {
             self.open = vec![to];
             return;
         }
-        let Some(pos) = self.split_position(from) else {
+        if !self.has_tab(from) {
             return;
-        };
+        }
         self.go_home_from(&to.key);
-        let was_active = self
-            .split_at
-            .as_ref()
-            .is_some_and(|at| is_same_key(at, from));
-        let next = self.replace_split_at(pos, to);
-        if was_active {
-            self.activate_split(next);
+        let was_active = self.is_active(from);
+        let next = self.replace_tab(from, to);
+        match self.pane_of(&next).filter(|_| was_active) {
+            Some(Pane::Split) => drop(self.activate_split(next)),
+            Some(Pane::Main) => self.main_at = Some(next),
+            None => {}
         }
     }
 
-    fn replace_split_at(&mut self, pos: usize, tab: Tab) -> Key {
-        let other = self.split_position(&tab.key).filter(|other| *other != pos);
-        if let Some(other) = other {
-            let keep = self.split[other].key.clone();
-            self.remove_split_at(pos);
+    fn is_active(&self, key: &Key) -> bool {
+        let at = |at: &Option<Key>| at.as_ref().is_some_and(|at| is_same_key(at, key));
+        at(&self.main_at) || at(&self.split_at)
+    }
+
+    fn replace_tab(&mut self, old: &Key, tab: Tab) -> Key {
+        let other = self.all().find(|it| is_same_key(&it.key, &tab.key));
+        let other = other.map(|it| it.key.clone());
+        if let Some(keep) = other.filter(|_| !is_same_key(old, &tab.key)) {
+            self.close_tab(old);
             return keep;
         }
         let key = tab.key.clone();
-        if self.is_preview(&self.split[pos].key) {
+        if self.is_preview(old) {
             self.preview = Some(key.clone());
         }
-        self.split[pos] = tab;
+        if let Some(pos) = self.main_position(old) {
+            if self.main_at.as_ref() == Some(&self.main[pos].key) {
+                self.main_at = Some(key.clone());
+            }
+            self.main[pos] = tab;
+        } else if let Some(pos) = self.split_position(old) {
+            if self.split_at.as_ref() == Some(&self.split[pos].key) {
+                self.split_at = Some(key.clone());
+            }
+            self.split[pos] = tab;
+        }
         key
     }
 
@@ -940,7 +1109,7 @@ impl Tabs {
         };
         if has_pr(&id) {
             let key = Key::Tool(PULL_REQUEST_PANEL.to_owned());
-            if self.has_split_key(&key) {
+            if self.has_tab(&key) {
                 self.go_home();
             } else {
                 self.open(Tab::new(key, name, "git-pull-request"));
@@ -979,14 +1148,15 @@ impl Tabs {
                 again.push(old);
                 continue;
             }
-            if let Some(pos) = self.split.iter().position(|open| open.is_an_earlier(&tab)) {
-                let old = self.split[pos].key.clone();
+            let mut open = self.main.iter_mut().chain(&mut self.split);
+            if let Some(open) = open.find(|open| open.is_an_earlier(&tab)) {
+                let old = open.key.clone();
                 if matches!(old, Key::Page(_)) {
-                    (self.split[pos].name, self.split[pos].icon) = (tab.name, tab.icon);
+                    (open.name, open.icon) = (tab.name, tab.icon);
                 } else {
-                    let was_active = self.split_at.as_ref() == Some(&old);
-                    let next = self.replace_split_at(pos, tab);
-                    if was_active {
+                    let was_at = self.split_at.as_ref() == Some(&old);
+                    let next = self.replace_tab(&old, tab);
+                    if was_at && self.has_split_key(&next) {
                         self.split_at = Some(next);
                     }
                 }
@@ -1001,72 +1171,34 @@ impl Tabs {
     }
 
     pub fn kept(&self) -> Self {
-        let mut split = Vec::with_capacity(self.split.len());
-        let mut space_tabs = vec![];
-        let mut artifact_tabs = vec![];
-        let mut automation_tabs = vec![];
-        let mut overview_tab = None;
-        for (idx, tab) in self.split.iter().enumerate() {
-            let place = Some(idx);
-            let is_here = self.split_at.as_ref() == Some(&tab.key);
-            let is_preview = self.is_preview(&tab.key);
-            match tab.key {
-                Key::Things => {}
-                Key::Overview => {
-                    overview_tab = Some(KeptOverview {
-                        place: idx,
-                        is_here,
-                    })
-                }
-                Key::Space(panel) => space_tabs.push(KeptSpaceTab {
-                    panel,
-                    place,
-                    is_here,
-                    is_preview,
-                    in_split: true,
-                }),
-                Key::Artifact(id) => artifact_tabs.push(KeptArtifactTab {
-                    id,
-                    name: tab.name.clone(),
-                    icon: tab.icon.clone(),
-                    place,
-                    is_here,
-                    is_preview,
-                    in_split: true,
-                }),
-                Key::Automation(id) => automation_tabs.push(KeptAutomationTab {
-                    id,
-                    name: tab.name.clone(),
-                    place,
-                    is_here,
-                    is_preview,
-                    in_split: true,
-                }),
-                _ => split.push(tab.clone()),
+        let mut kept = Self::default();
+        let split: &[Tab] = match self.has_default_overview() {
+            true => &[],
+            false => &self.split,
+        };
+        for (pane, tabs) in [(Pane::Main, self.main.as_slice()), (Pane::Split, split)] {
+            for (place, tab) in tabs.iter().enumerate() {
+                self.keep_tab(tab, pane, place, &mut kept);
             }
         }
-        let known = |key: &Option<Key>| {
+        let known = |tabs: &[Tab], key: &Option<Key>| {
             let key = key.as_ref()?;
-            let tab = split.iter().find(|tab| is_same_key(&tab.key, key))?;
+            let tab = tabs.iter().find(|tab| is_same_key(&tab.key, key))?;
             Some(tab.key.clone())
         };
-        let mut kept = Self {
+        kept = Self {
             looked: self.looked,
             tried: self.tried,
             met: self.met.clone(),
-            split_at: known(&self.split_at),
-            preview: known(&self.preview),
-            split,
+            main_at: known(&kept.main, &self.main_at),
+            split_at: known(&kept.split, &self.split_at),
+            preview: known(&kept.split, &self.preview),
             split_zoomed: self.split_zoomed,
             split_hidden: self.split_hidden,
             steps_expanded: self.steps_expanded,
             subthreads: self.subthreads.clone(),
             active_subthread: self.active_subthread.filter(|sub| self.has_subthread(*sub)),
-            space_tabs,
-            artifact_tabs,
-            automation_tabs,
-            overview_tab,
-            ..Self::default()
+            ..kept
         };
         let Some(current) = self.current().filter(|tab| tab.key != Key::Things) else {
             return kept;
@@ -1127,7 +1259,58 @@ impl Tabs {
         kept
     }
 
-    pub fn restored(mut self) -> Self {
+    fn keep_tab(&self, tab: &Tab, pane: Pane, index: usize, kept: &mut Self) {
+        let place = Some(index);
+        let in_split = pane == Pane::Split;
+        let at = match pane {
+            Pane::Main => &self.main_at,
+            Pane::Split => &self.split_at,
+        };
+        let is_here = at.as_ref() == Some(&tab.key);
+        let is_preview = self.is_preview(&tab.key);
+        match tab.key {
+            Key::Things => {}
+            Key::Overview => {
+                kept.overview_tab = Some(KeptOverview {
+                    place: index,
+                    is_here,
+                    in_main: !in_split,
+                })
+            }
+            Key::Space(panel) => kept.space_tabs.push(KeptSpaceTab {
+                panel,
+                place,
+                is_here,
+                is_preview,
+                in_split,
+            }),
+            Key::Artifact(id) => kept.artifact_tabs.push(KeptArtifactTab {
+                id,
+                name: tab.name.clone(),
+                icon: tab.icon.clone(),
+                place,
+                is_here,
+                is_preview,
+                in_split,
+            }),
+            Key::Automation(id) => kept.automation_tabs.push(KeptAutomationTab {
+                id,
+                name: tab.name.clone(),
+                place,
+                is_here,
+                is_preview,
+                in_split,
+            }),
+            _ if in_split => kept.split.push(tab.clone()),
+            _ => kept.main.push(tab.clone()),
+        }
+    }
+
+    pub fn restored(self) -> Self {
+        self.restored_from(false)
+    }
+
+    pub fn restored_from(mut self, was_panel_open: bool) -> Self {
         for tab in &mut self.open {
             if let Key::Picture(path) = &tab.key {
                 tab.key = Key::File(path.clone());
@@ -1174,7 +1357,7 @@ impl Tabs {
             self.at = None;
         }
         self.restore_subthreads();
-        self.restore_split();
+        self.restore_split(was_panel_open);
         self
     }
 
@@ -1187,15 +1370,18 @@ impl Tabs {
         self.set_active_subthread(active);
     }
 
-    fn restore_split(&mut self) {
+    fn restore_split(&mut self, was_panel_open: bool) {
         let (mut split_at, mut preview) = (self.split_at.take(), self.preview.take());
         let zoomed = std::mem::take(&mut self.split_zoomed);
         for tab in std::mem::take(&mut self.split) {
             let end = self.split.len();
             self.restore_split_tab(tab, end);
         }
-        let mut moved = std::mem::take(&mut self.main);
-        let mut moved_at = self.main_at.take();
+        let mut main_at = self.main_at.take();
+        for tab in std::mem::take(&mut self.main) {
+            let end = self.main.len();
+            self.restore_main_tab(tab, end);
+        }
         let mut kept = self.take_kept_tabs();
         kept.sort_by_key(|its| its.place.unwrap_or(usize::MAX));
         for its in kept {
@@ -1211,44 +1397,53 @@ impl Tabs {
                     }
                 }
                 Some(place) => {
-                    moved.insert(place.min(moved.len()), its.tab);
+                    self.restore_main_tab(its.tab, place);
                     if its.is_here {
-                        moved_at = Some(key);
+                        main_at = Some(key);
                     }
                 }
-                None if !self.has_split_key(&key) => self.open(its.tab),
+                None if !self.has_tab(&key) => self.open(its.tab),
                 None => {}
             }
         }
-        for tab in moved {
-            let end = self.split.len();
-            self.restore_split_tab(tab, end);
-        }
-        let was_moved = moved_at.is_some();
         let known = |key: Option<Key>| {
             let tab = self.split.get(self.split_position(&key?)?)?;
             Some(tab.key.clone())
         };
-        let first = self.split.first().map(|tab| tab.key.clone());
-        let split_at = known(moved_at).or_else(|| known(split_at));
-        let was_at_overview = split_at.is_none();
-        let split_at = split_at.or(first);
+        let split_at = known(split_at);
         let preview = known(preview);
+        let was_at_overview = split_at.is_none() && self.has_split();
+        if was_at_overview && !self.has_tab(&Key::Overview) {
+            self.split.insert(0, Tab::overview());
+        }
+        let split_at = split_at.or_else(|| self.split.first().map(|tab| tab.key.clone()));
         self.split_at = split_at;
         self.preview = preview;
-        self.split_zoomed = (zoomed || was_moved) && self.has_split();
-        self.split_hidden |= was_at_overview;
+        self.main_at = main_at;
+        self.main_at = self.main_active_key().cloned();
+        self.split_zoomed = zoomed && self.has_split();
+        self.split_hidden |= was_at_overview && !was_panel_open;
         self.split_hidden &= self.has_split();
     }
 
-    fn restore_split_tab(&mut self, mut tab: Tab, place: usize) {
+    fn restore_main_tab(&mut self, tab: Tab, place: usize) {
+        if let Some(tab) = self.tab_to_restore(tab) {
+            self.main.insert(place.min(self.main.len()), tab);
+        }
+    }
+
+    fn restore_split_tab(&mut self, tab: Tab, place: usize) {
+        if let Some(tab) = self.tab_to_restore(tab) {
+            self.split.insert(place.min(self.split.len()), tab);
+        }
+    }
+
+    fn tab_to_restore(&self, mut tab: Tab) -> Option<Tab> {
         if let Key::Picture(path) = &tab.key {
             tab.key = Key::File(path.clone());
         }
         let is_elsewhere = self.at.as_ref().is_some_and(|at| is_same_key(at, &tab.key));
-        if tab.key != Key::Things && !is_elsewhere && !self.has_split_key(&tab.key) {
-            self.split.insert(place.min(self.split.len()), tab);
-        }
+        (tab.key != Key::Things && !is_elsewhere && !self.has_tab(&tab.key)).then_some(tab)
     }
 
     fn take_kept_tabs(&mut self) -> Vec<RestoredTab> {
@@ -1282,7 +1477,7 @@ impl Tabs {
             place: Some(its.place),
             is_here: its.is_here,
             is_preview: false,
-            in_split: true,
+            in_split: !its.in_main,
         });
         let all = spaces.chain(artifacts).chain(automations).chain(overview);
         all.collect()
@@ -1294,7 +1489,8 @@ impl Tabs {
         {
             (open.name, open.icon) = (tab.name.clone(), tab.icon.clone());
         }
-        if let Some(open) = self.split.iter_mut().find(|open| open.key == tab.key) {
+        let mut all = self.main.iter_mut().chain(&mut self.split);
+        if let Some(open) = all.find(|open| open.key == tab.key) {
             (open.name, open.icon) = (tab.name, tab.icon);
         }
         self.tried = self.tried.max(since);
@@ -1316,7 +1512,7 @@ impl Tabs {
                 None => closed.push(at),
             }
         }
-        for tab in &mut self.split {
+        for tab in self.main.iter_mut().chain(&mut self.split) {
             if !matches!(tab.key, Key::Screen { .. }) {
                 continue;
             }
@@ -2046,11 +2242,12 @@ mod tests {
             Some(id)
         );
         assert!(!dedup.absorb_legacy_side());
-        assert_eq!(dedup.split.len(), 2);
+        assert_eq!(dedup.main.len(), 2);
+        assert!(!dedup.has_split());
         assert_eq!(
-            dedup.split_active_key(),
+            dedup.main_active_key(),
             Some(&Key::Tool("files".into())),
-            "what was open at full width stays open"
+            "what was open in the main pane stays open there"
         );
     }
 
@@ -2089,13 +2286,13 @@ mod tests {
         tabs.open_split(b.clone(), SplitOpen::Pinned);
         assert!(tabs.is_split_zoomed(), "opening another keeps the width");
 
-        assert_eq!(tabs.close_split(&b.key), Some(b.key.clone()));
+        assert_eq!(tabs.close_tab(&b.key), Some(b.key.clone()));
         assert_eq!(tabs.split_active_key(), Some(&a.key));
-        assert_eq!(tabs.close_split(&a.key), Some(a.key));
+        assert_eq!(tabs.close_tab(&a.key), Some(a.key));
         assert_eq!(tabs.split_active_key(), Some(&c.key));
-        assert_eq!(tabs.close_split(&c.key), Some(c.key));
+        assert_eq!(tabs.close_tab(&c.key), Some(c.key));
         assert!(!tabs.has_split() && !tabs.is_split_shown());
-        assert_eq!(tabs.close_split(&b.key), None);
+        assert_eq!(tabs.close_tab(&b.key), None);
     }
 
     #[test]
@@ -2273,7 +2470,7 @@ mod tests {
         assert_eq!(ours.split_active_key(), Some(&tool("changes").key));
 
         ours.zoom_split(true);
-        theirs.close_split(&tool("changes").key);
+        theirs.close_tab(&tool("changes").key);
         assert!(ours.take_from_another_window(theirs));
         assert_eq!(ours.split_active_key(), Some(&tool("files").key));
         assert!(ours.is_split_zoomed());
@@ -2283,8 +2480,12 @@ mod tests {
         assert!(!ours.is_split_zoomed(), "it opens beside the thread again");
     }
 
+    fn main_keys(tabs: &Tabs) -> Vec<Key> {
+        tabs.main.iter().map(|tab| tab.key.clone()).collect()
+    }
+
     #[test]
-    fn full_width_tabs_from_an_older_app_join_the_split() {
+    fn tabs_of_the_main_pane_from_an_older_app_stay_there() {
         let shot = Key::File("/tmp/shot.png".into());
         let old = serde_json::json!({
             "main": [
@@ -2294,47 +2495,128 @@ mod tests {
             "main_at": {"picture": "/tmp/shot.png"},
             "split": [tool("changes"), tool("files")],
             "split_at": {"tool": "changes"},
+            "space_tabs": [{"panel": "brief", "place": 1, "is_here": false}],
         });
         let moved = serde_json::from_value::<Tabs>(old.clone()).unwrap();
         let moved = moved.restored();
-        assert_eq!(
-            split_keys(&moved),
-            vec![tool("changes").key, tool("files").key, shot.clone()]
-        );
-        assert_eq!(moved.split_active_key(), Some(&shot));
-        assert!(moved.is_split_zoomed(), "it was open at full width");
-        let unopened = serde_json::from_value::<Tabs>(old.clone()).unwrap();
+        assert_eq!(split_keys(&moved), vec![tool("changes").key]);
+        let brief = Key::Space(SpacePanel::Brief);
+        let in_one_pane = vec![shot.clone(), brief, tool("files").key];
+        assert_eq!(main_keys(&moved), in_one_pane);
+        assert_eq!(moved.main_active_key(), Some(&shot));
+        assert_eq!(moved.split_active_key(), Some(&tool("changes").key));
+        let unopened = serde_json::from_value::<Tabs>(old).unwrap();
         let kept = serde_json::to_value(&unopened).unwrap();
         let kept = serde_json::from_value::<Tabs>(kept).unwrap();
         assert_eq!(kept, unopened, "a thread nobody opened keeps them too");
         assert_eq!(saved_and_restored(&moved), moved);
-
-        let at_the_thread = serde_json::json!({
-            "main": [tool("files")],
-            "split": [tool("changes")],
-            "split_at": {"tool": "changes"},
-        });
-        let moved = serde_json::from_value::<Tabs>(at_the_thread).unwrap();
-        let moved = moved.restored();
-        assert_eq!(moved.split_active_key(), Some(&tool("changes").key));
-        assert!(!moved.is_split_zoomed());
 
         let at_overview = serde_json::json!({ "split": [tool("changes"), tool("files")] });
         let moved = serde_json::from_value::<Tabs>(at_overview).unwrap();
         let mut moved = moved.restored();
         assert!(!moved.is_split_shown(), "no tab was open beside the thread");
         assert!(moved.show_split(true));
-        assert_eq!(moved.split_active_key(), Some(&tool("changes").key));
+        assert_eq!(moved.split_active_key(), Some(&Key::Overview));
+        let all = [Key::Overview, tool("changes").key, tool("files").key];
+        assert_eq!(split_keys(&moved), all);
+        let at_overview = serde_json::json!({ "split": [tool("changes")] });
+        let open = serde_json::from_value::<Tabs>(at_overview).unwrap();
+        let open = open.restored_from(true);
+        assert!(open.is_split_shown(), "the panel was open at Overview");
+        assert_eq!(open.split_active_key(), Some(&Key::Overview));
 
-        let only_space = serde_json::json!({
-            "space_tabs": [{"panel": "brief", "place": 0, "is_here": true}]
-        });
-        let moved = serde_json::from_value::<Tabs>(only_space).unwrap();
-        let moved = moved.restored();
+        let missing = serde_json::json!({ "main": [tool("files")], "main_at": {"tool": "gone"} });
+        let missing = serde_json::from_value::<Tabs>(missing).unwrap().restored();
+        assert_eq!(missing.main_active_key(), None);
+    }
+
+    #[test]
+    fn a_tab_is_in_one_pane_and_moves_between_them() {
+        let (changes, files, terminal) = (tool("changes"), tool("files"), tool("terminal"));
+        let mut tabs = Tabs::default();
+        tabs.open_split(changes.clone(), SplitOpen::Pinned);
+        tabs.open_split(files.clone(), SplitOpen::Preview);
+
+        assert_eq!(tabs.open_main_at(files.clone(), 9), files.key);
+        assert_eq!(main_keys(&tabs), vec![files.key.clone()]);
+        assert_eq!(split_keys(&tabs), vec![changes.key.clone()]);
+        assert!(!tabs.is_preview(&files.key), "a moved tab stays open");
+        assert_eq!(tabs.main_active_key(), Some(&files.key));
+        assert_eq!(tabs.split_active_key(), Some(&changes.key));
+        assert!(tabs.is_split_shown(), "both panes show a tab");
+
+        tabs.open_split(terminal.clone(), SplitOpen::Pinned);
         assert_eq!(
-            moved.split_active_key(),
-            Some(&Key::Space(SpacePanel::Brief))
+            tabs.main_active_key(),
+            Some(&files.key),
+            "opening one at the right leaves the main pane alone"
         );
-        assert!(moved.is_split_zoomed());
+        tabs.show_conversation();
+        tabs.open_split(files.clone(), SplitOpen::Pinned);
+        assert_eq!(tabs.main_active_key(), Some(&files.key));
+        assert!(!tabs.has_split_key(&files.key), "it's never open twice");
+
+        tabs.open_main_at(terminal.clone(), 0);
+        assert!(tabs.move_main(&files.key, 0));
+        assert!(!tabs.move_main(&files.key, 0));
+        assert_eq!(
+            main_keys(&tabs),
+            vec![files.key.clone(), terminal.key.clone()]
+        );
+        assert_eq!(saved_and_restored(&tabs), tabs);
+
+        tabs.zoom_split(true);
+        assert!(tabs.select_main(&terminal.key));
+        assert!(!tabs.is_split_zoomed());
+        tabs.open_split_at(terminal.clone(), 0);
+        assert_eq!(
+            split_keys(&tabs),
+            vec![terminal.key.clone(), changes.key.clone()]
+        );
+        assert_eq!(tabs.main_active_key(), None, "the conversation is back");
+        tabs.select_main(&files.key);
+        assert_eq!(tabs.close_tab(&files.key), Some(files.key));
+        assert_eq!(tabs.main_active_key(), None);
+        assert!(!tabs.show_conversation(), "it already shows");
+    }
+
+    #[test]
+    fn overview_is_there_by_itself_only_while_nothing_else_is() {
+        let mut tabs = Tabs::default();
+        assert!(!tabs.sync_default_overview(false));
+        assert!(tabs.sync_default_overview(true));
+        assert!(!tabs.sync_default_overview(true));
+        assert_eq!(tabs.split_active_key(), Some(&Key::Overview));
+        assert_eq!(tabs.kept(), Tabs::default(), "nobody opened it");
+        assert!(tabs.sync_default_overview(false));
+        assert!(!tabs.has_split());
+
+        tabs.sync_default_overview(true);
+        tabs.open_split(tool("changes"), SplitOpen::Pinned);
+        assert!(
+            !tabs.sync_default_overview(false),
+            "it stays beside Changes"
+        );
+        assert_eq!(
+            split_keys(&saved_and_restored(&tabs)),
+            vec![Key::Overview, tool("changes").key]
+        );
+        tabs.close_tab(&tool("changes").key);
+        assert!(!tabs.sync_default_overview(false));
+        assert_eq!(tabs.split_active_key(), Some(&Key::Overview));
+
+        tabs.open_main_at(Tab::overview(), 0);
+        assert!(!tabs.sync_default_overview(true), "it's in the main pane");
+        let restored = saved_and_restored(&tabs);
+        assert_eq!(restored.main_active_key(), Some(&Key::Overview));
+        assert!(!restored.has_split());
+
+        let mut tabs = Tabs::default();
+        tabs.open_main_at(tool("files"), 0);
+        tabs.sync_default_overview(true);
+        assert!(tabs.show_split(false));
+        let mut back = saved_and_restored(&tabs);
+        assert!(!back.sync_default_overview(true), "it was hidden");
+        assert!(!back.is_split_shown());
     }
 }

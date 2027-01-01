@@ -10,7 +10,7 @@ mod window_tests;
 
 pub(super) use self::artifacts::ArtifactsShown;
 pub(super) use self::parts::{OverviewRow, OverviewSection, Tone, section_action, thread_dot};
-pub(crate) use self::placement::{DOCKED_WIDTH, OverviewPopover};
+pub(crate) use self::placement::OverviewPopover;
 pub(crate) use self::tasks::render_pull_request_row;
 use self::{
     parts::{dot, sections},
@@ -158,6 +158,9 @@ impl Shell {
                     .into_any_element()
             }));
         }
+        let thread = self.side.thread;
+        let place = thread.and_then(|thread| self.render_where_it_runs(thread, cx));
+        items.splice(0..0, place);
         let trouble = self.side_trouble(cx);
         items.extend(trouble.map(|trouble| ui::quiet(trouble, cx).into_any_element()));
         let details = self.render_details(&up, window, cx);

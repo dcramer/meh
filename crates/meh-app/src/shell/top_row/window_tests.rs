@@ -1,12 +1,12 @@
 use crate::{
     linux::mock_shell::{draws, runs_in_a_window, until},
     shell::{At, Shell},
-    tab_drag::DropTarget,
+    tab_drag::{DragFrom, DropTarget},
     titlebar,
     ui_inspector::CONTROLS,
 };
 use gpui_kit::*;
-use meh_client::tabs::{Key, root_of};
+use meh_client::tabs::{Key, Pane, SplitOpen, Tab, root_of};
 use meh_client_mock::Scenario;
 use meh_proto::id::ThreadId;
 use serde_json::Value;
@@ -113,11 +113,11 @@ async fn checks_every_width(row: &Row, its: &str, cx: &mut AsyncApp) -> Vec<Stri
                     true => shell.expand_split(window, cx),
                     false => shell.restore_split(window, cx),
                 }
-                let tabs = shell.side.tabs.split.iter();
+                let tabs = shell.side.tabs.all();
                 let tabs: Vec<_> = tabs.map(|tab| shell.tab_title(tab, cx)).collect();
                 (
                     shell.is_narrow_workspace(window),
-                    shell.is_side_alone(window),
+                    shell.is_conversation_covered(window),
                     tabs,
                 )
             });
@@ -144,14 +144,14 @@ async fn checks_every_width(row: &Row, its: &str, cx: &mut AsyncApp) -> Vec<Stri
             if !is_alone && !controls.iter().any(|(name, _)| name == "More") {
                 lost.push("the thread's menu");
             }
-            let place = match its {
-                "space" => " settings",
-                _ => "pull request",
-            };
             let is_below = |its: &Control| its.1[0].bottom() <= px(titlebar::HEADER + 48.);
             let near = || everything.iter().filter(|its| is_below(its));
-            if its != "subthread" && !is_alone && !near().any(|(name, _)| name.contains(place)) {
-                lost.push("where it is");
+            let is_named = near().any(|(name, _)| name.contains("pull request"));
+            if its.starts_with("thread") && !is_alone && !is_named {
+                lost.push("its pull request");
+            }
+            if !narrow && !has("the right pane") {
+                lost.push("the right pane's button");
             }
             let names = || controls.iter().map(|(name, _)| name).collect::<Vec<_>>();
             all.extend(
@@ -186,6 +186,269 @@ fn nothing_in_the_row_is_cut_off_or_covered_at_any_width() {
             all.extend(checks_every_width(&row, its, cx).await);
         }
         assert!(all.is_empty(), "{}", all.join("\n"));
+    });
+}
+
+#[test]
+fn tabs_in_both_panes_fit_at_every_width() {
+    let name = format!("{NAME}::tabs_in_both_panes_fit_at_every_width");
+    runs_in_a_window(&name, Scenario::default(), async |shell, window, cx| {
+        let row = Row { shell, window };
+        let (root, _) = row.with_a_subthread(cx).await;
+        let changes = Key::Tool("changes".to_owned());
+        let files = Key::Tool("files".to_owned());
+        row.does(cx, |shell, window, cx| {
+            shell.go_to_conversation(root, window, cx);
+            opens_tools(shell, window, cx);
+            shell.move_tab(&files, Pane::Main, window, cx);
+            shell.move_tab(&changes, Pane::Main, window, cx);
+            shell.show_conversation(window, cx);
+        });
+        let mut all = checks_every_width(&row, "thread beside its tabs", cx).await;
+        row.resizes(1400., cx).await;
+        row.does(cx, |shell, window, cx| {
+            shell.restore_split(window, cx);
+            shell.select_tab(&changes, window, cx);
+            assert!(shell.is_on_main_tab(window));
+        });
+        for width in [1400., 1100., 900., 805., 716., 700., 560.] {
+            row.resizes(width, cx).await;
+            let controls = row.controls(cx).into_iter();
+            let in_row = controls.filter(|its| its.1[0].bottom() <= px(titlebar::HEADER));
+            let found = faults(&in_row.collect::<Vec<_>>(), width).into_iter();
+            all.extend(found.map(|fault| format!("{width} on a tab: {fault}")));
+        }
+        assert!(all.is_empty(), "{}", all.join("\n"));
+    });
+}
+
+#[test]
+fn a_tab_moves_between_the_panes_and_both_stay_in_sight() {
+    let name = format!("{NAME}::a_tab_moves_between_the_panes_and_both_stay_in_sight");
+    runs_in_a_window(&name, Scenario::default(), async |shell, window, cx| {
+        let row = Row { shell, window };
+        let (root, _) = row.with_a_subthread(cx).await;
+        row.resizes(1300., cx).await;
+        let changes = Key::Tool("changes".to_owned());
+        let files = Key::Tool("files".to_owned());
+        row.does(cx, |shell, window, cx| {
+            shell.go_to_conversation(root, window, cx);
+            shell.open_tool("files", Value::Null, window, cx);
+            shell.open_tool("changes", Value::Null, window, cx);
+        });
+        draws(2, window, cx).await;
+        row.does(cx, |shell, window, cx| {
+            let drags = |shell: &Shell, pane, window: &Window, cx: &App| {
+                let (tab, from) = match pane {
+                    Pane::Main => (shell.side.tabs.main_active(), DragFrom::MainTab),
+                    Pane::Split => (shell.side.tabs.split_active(), DragFrom::SplitTab),
+                };
+                let tab = tab.unwrap().clone();
+                let drag = shell.make_dragged_tab(tab, from, None, None, window, cx);
+                drag.expect("a tab can be dragged")
+            };
+            let drag = drags(shell, Pane::Split, window, cx);
+            assert!(!shell.is_drop_target_valid(&drag, DropTarget::Side, window, cx));
+            shell.apply_tab_drop(&drag, DropTarget::Main, window, cx);
+            assert_eq!(shell.shown_keys(window), [&changes, &files]);
+            assert!(shell.is_conversation_covered(window));
+
+            let drag = drags(shell, Pane::Main, window, cx);
+            assert!(!shell.is_drop_target_valid(&drag, DropTarget::Main, window, cx));
+            shell.apply_tab_drop(&drag, DropTarget::SplitBar(0), window, cx);
+            let order = shell.side.tabs.split.iter().map(|tab| &tab.key);
+            assert_eq!(order.collect::<Vec<_>>(), [&changes, &files]);
+            assert!(!shell.is_conversation_covered(window));
+
+            let drag = drags(shell, Pane::Split, window, cx);
+            shell.apply_tab_drop(&drag, DropTarget::MainBar(0), window, cx);
+            shell.select_tab(&files, window, cx);
+            assert!(shell.close_active_tab(window, cx));
+            assert!(!shell.side.tabs.has_tab(&files), "the pane used last");
+            assert!(!shell.is_right_pane_visible(window));
+            assert_eq!(shell.shown_keys(window), [&changes]);
+            assert!(shell.close_active_tab(window, cx));
+            assert!(!shell.is_conversation_covered(window), "the thread is back");
+        });
+    });
+}
+
+#[test]
+fn the_right_panes_button_never_moves() {
+    let name = format!("{NAME}::the_right_panes_button_never_moves");
+    runs_in_a_window(&name, Scenario::default(), async |shell, window, cx| {
+        let row = Row { shell, window };
+        let (root, _) = row.with_a_subthread(cx).await;
+        row.resizes(1500., cx).await;
+        row.does(cx, |shell, window, cx| {
+            shell.go_to_conversation(root, window, cx)
+        });
+        let place = |cx: &mut AsyncApp| {
+            let mut controls = row.controls(cx).into_iter();
+            let its = controls.find(|(name, _)| name.contains("the right pane"));
+            let (name, [bounds, _]) = its.expect("the button");
+            (name.starts_with("Hide"), bounds)
+        };
+        let overview =
+            |shell: &Shell, window: &Window| shell.shown_split_key(window) == Some(&Key::Overview);
+        let (is_open, first) = place(cx);
+        assert!(is_open, "a wide window starts with Overview");
+        row.does(cx, |shell, window, cx| {
+            assert!(overview(shell, window));
+            shell.toggle_right_pane(window, cx);
+        });
+        assert_eq!(place(cx), (false, first));
+        row.does(cx, |shell, window, cx| {
+            assert!(!shell.side.tabs.has_split(), "it stays closed");
+            shell.toggle_right_pane(window, cx);
+            assert!(overview(shell, window));
+            shell.open_tool("files", Value::Null, window, cx);
+        });
+        assert_eq!(place(cx), (true, first));
+        row.does(cx, |shell, window, cx| shell.expand_split(window, cx));
+        assert_eq!(place(cx), (true, first));
+    });
+}
+
+#[test]
+fn a_tab_on_the_left_is_used_like_one_on_the_right() {
+    let name = format!("{NAME}::a_tab_on_the_left_is_used_like_one_on_the_right");
+    runs_in_a_window(&name, Scenario::default(), async |shell, window, cx| {
+        let row = Row { shell, window };
+        let (root, subthread) = row.with_a_subthread(cx).await;
+        row.resizes(1100., cx).await;
+        let files = Key::Tool("files".to_owned());
+        let changes = Key::Tool("changes".to_owned());
+        row.does(cx, |shell, window, cx| {
+            shell.go_to_conversation(root, window, cx);
+            shell.open_tool("files", Value::Null, window, cx);
+            shell.move_tab(&files, Pane::Main, window, cx);
+            shell.open_tool("changes", Value::Null, window, cx);
+        });
+        draws(2, window, cx).await;
+        row.does(cx, |shell, window, cx| {
+            assert_eq!(shell.active_key(window), Some(&changes));
+            let composer = shell.composer_bounds.get().expect("the message box");
+            shell.note_used_pane(composer.center(), window);
+            assert_eq!(shell.active_key(window), Some(&changes), "sending keeps it");
+            shell.note_used_pane(point(px(4.), px(400.)), window);
+            assert_eq!(
+                shell.active_key(window),
+                Some(&changes),
+                "so does the sidebar"
+            );
+            shell.note_used_pane(point(composer.left(), px(300.)), window);
+            assert_eq!(shell.active_key(window), Some(&files));
+
+            shell.go(At::New(None), window, cx);
+            shell.go(At::Thread(root), window, cx);
+            assert_eq!(shell.active_key(window), Some(&files), "back on the thread");
+
+            shell.toggle_expanded(window, cx);
+            assert!(!shell.is_right_pane_visible(window));
+            assert_eq!(shell.shown_keys(window), [&files]);
+            let opened = Tab::new(Key::Overview, "Overview", "layout-grid");
+            shell.open_auto_split_tab(opened, SplitOpen::Pinned, window, cx);
+            assert_eq!(
+                shell.shown_keys(window),
+                [&files],
+                "nothing opens beside it"
+            );
+            shell.toggle_expanded(window, cx);
+            assert_eq!(shell.shown_keys(window), [&files, &changes]);
+
+            shell.select_tab(&changes, window, cx);
+            shell.show_conversation(window, cx);
+            shell.expand_split(window, cx);
+        });
+        let steps = |cx: &mut AsyncApp| {
+            row.does(cx, |shell, window, cx| {
+                shell.step_tab(true, window, cx);
+                let thread = shell.at.thread();
+                let is_covered = shell.is_conversation_covered(window);
+                let shown = || shell.shown_keys(window).first().copied().cloned();
+                (thread, is_covered.then(shown).flatten())
+            })
+        };
+        let mut seen = vec![];
+        for _ in 0..8 {
+            seen.push(steps(cx));
+            draws(1, window, cx).await;
+        }
+        let round = [
+            (Some(subthread), None),
+            (Some(root), None),
+            (Some(root), Some(files.clone())),
+            (Some(root), Some(changes.clone())),
+        ];
+        assert_eq!(seen, [round.clone(), round].concat());
+
+        row.does(cx, |shell, window, cx| {
+            shell.go_to_conversation(subthread, window, cx);
+            shell.open_split_tab(Tab::overview(), SplitOpen::Pinned, window, cx);
+            shell.expand_split(window, cx);
+            shell.step_tab(true, window, cx);
+        });
+        draws(1, window, cx).await;
+        row.does(cx, |shell, window, cx| {
+            assert_eq!(shell.at, At::Thread(root));
+            shell.step_tab(false, window, cx);
+            assert_eq!(shell.at, At::Thread(subthread));
+            assert!(
+                shell.is_split_expanded(),
+                "another thread's tab is a stop too"
+            );
+            assert_eq!(shell.shown_keys(window), [&Key::Overview]);
+        });
+    });
+}
+
+#[test]
+fn overview_moves_closes_and_overflows_like_any_tab() {
+    let name = format!("{NAME}::overview_moves_closes_and_overflows_like_any_tab");
+    runs_in_a_window(&name, Scenario::default(), async |shell, window, cx| {
+        let row = Row { shell, window };
+        let (root, subthread) = row.with_a_subthread(cx).await;
+        let files = Key::Tool("files".to_owned());
+        row.resizes(1100., cx).await;
+        row.does(cx, |shell, window, cx| {
+            shell.go_to_conversation(subthread, window, cx);
+            shell.open_tool("files", Value::Null, window, cx);
+            shell.close_tab(&files, window, cx);
+            assert!(!shell.is_right_pane_visible(window));
+        });
+        row.resizes(1900., cx).await;
+        row.does(cx, |shell, window, cx| {
+            shell.go_to_conversation(root, window, cx);
+        });
+        draws(2, window, cx).await;
+        row.does(cx, |shell, window, cx| {
+            assert_eq!(
+                shell.shown_keys(window),
+                [&Key::Overview],
+                "nobody closed it"
+            );
+            shell.move_tab(&Key::Overview, Pane::Main, window, cx);
+            shell.show_conversation(window, cx);
+            shell.toggle_right_pane(window, cx);
+            assert!(!shell.is_conversation_covered(window));
+            assert_eq!(shell.shown_split_key(window), Some(&Key::Overview));
+            shell.move_tab(&Key::Overview, Pane::Main, window, cx);
+            shell.close_tab(&Key::Overview, window, cx);
+        });
+        draws(2, window, cx).await;
+        row.does(cx, |shell, window, cx| {
+            assert!(shell.shown_keys(window).is_empty(), "it stays closed");
+            shell.open_right_pane(window, cx);
+            opens_tools(shell, window, cx);
+        });
+        let has =
+            |name: &str, cx: &mut AsyncApp| row.controls(cx).iter().any(|(its, _)| its == name);
+        for width in [1900., 1100., 805., 700.] {
+            row.resizes(width, cx).await;
+            draws(2, window, cx).await;
+            assert!(has("Overview", cx), "a tab or its button at {width}");
+        }
     });
 }
 
@@ -255,20 +518,13 @@ fn an_expanded_tab_keeps_its_place_when_stepping_and_dropping() {
             shell.step_tab(true, window, cx);
             is_at(shell, root, None);
 
-            shell.select_split_tab(&files, window, cx);
+            shell.select_tab(&files, window, cx);
             shell.expand_split(window, cx);
         });
         draws(2, window, cx).await;
         row.does(cx, |shell, window, cx| {
             let tab = shell.side.tabs.split_active().unwrap().clone();
-            let drag = shell.make_dragged_tab(
-                tab,
-                crate::tab_drag::DragFrom::SplitTab,
-                None,
-                None,
-                window,
-                cx,
-            );
+            let drag = shell.make_dragged_tab(tab, DragFrom::SplitTab, None, None, window, cx);
             let drag = drag.expect("a tab can be dragged");
             assert!(shell.is_drop_target_valid(&drag, DropTarget::Side, window, cx));
             shell.apply_tab_drop(&drag, DropTarget::Side, window, cx);

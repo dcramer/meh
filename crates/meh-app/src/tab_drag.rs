@@ -8,7 +8,7 @@ use gpui_kit::*;
 use meh_client::{
     artifact_store::move_targets,
     sidebar::top_of,
-    tabs::{Key, Tab, insert_index, is_same_key, root_of},
+    tabs::{Key, Pane, Tab, insert_index, is_same_key, root_of},
 };
 use meh_link::api::{SidebarItem, SidebarSection};
 use meh_proto::{
@@ -22,6 +22,7 @@ use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DragScope {
     Subthreads(ThreadId),
+    Main(ThreadId),
     Split(ThreadId),
 }
 
@@ -37,6 +38,7 @@ const CLOSED_SIDE_TOP_SLACK: f32 = 24.;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DragFrom {
     TopTab,
+    MainTab,
     SplitTab,
     Overview,
     Artifact,
@@ -94,10 +96,13 @@ impl DraggedTab {
         }
     }
 
-    pub fn row_scope(&self) -> Option<DragScope> {
+    pub fn row_scope(&self, current_thread: Option<ThreadId>) -> Option<DragScope> {
         match &self.kind {
             DragKind::Subthread { root, .. } => Some(DragScope::Subthreads(*root)),
-            DragKind::Tab { .. } | DragKind::Artifact { .. } | DragKind::SidebarRow { .. } => None,
+            DragKind::Tab { .. } | DragKind::Artifact { .. } => {
+                self.target_owner(current_thread).map(DragScope::Main)
+            }
+            DragKind::SidebarRow { .. } => None,
         }
     }
 
@@ -106,7 +111,22 @@ impl DraggedTab {
     }
 
     pub fn can_drop_row(&self, current_thread: Option<ThreadId>, has_room_for_both: bool) -> bool {
-        has_room_for_both && current_thread.is_some() && self.row_scope().is_some()
+        has_room_for_both
+            && current_thread.is_some()
+            && matches!(self.kind, DragKind::Subthread { .. })
+    }
+
+    pub fn can_drop_main_bar(
+        &self,
+        current_thread: Option<ThreadId>,
+        has_room_for_both: bool,
+        is_expanded: bool,
+    ) -> bool {
+        !is_expanded && self.can_drop_split_bar(current_thread, has_room_for_both)
+    }
+
+    pub fn can_drop_main(&self, current_thread: Option<ThreadId>, has_room_for_both: bool) -> bool {
+        self.from != DragFrom::MainTab && self.can_drop_split_bar(current_thread, has_room_for_both)
     }
 
     pub fn can_drop_side(
@@ -116,7 +136,7 @@ impl DraggedTab {
         is_expanded: bool,
     ) -> bool {
         let is_from_here = match self.from {
-            DragFrom::Overview | DragFrom::Artifact => true,
+            DragFrom::Overview | DragFrom::Artifact | DragFrom::MainTab => true,
             DragFrom::SplitTab => is_expanded,
             DragFrom::TopTab | DragFrom::SidebarRow => false,
         };
@@ -150,7 +170,9 @@ impl DraggedTab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DropTarget {
     Row(usize),
+    MainBar(usize),
     SplitBar(usize),
+    Main,
     Side,
     Composer,
     SidebarPin,
@@ -232,6 +254,7 @@ impl Render for DragGhost {
 pub(crate) struct DropGeometry {
     pub top_row: Option<Bounds<Pixels>>,
     pub strict_top_row: bool,
+    pub takes_main_tabs: bool,
     pub split_row: Option<Bounds<Pixels>>,
     pub row_mids: Vec<f32>,
     pub split_mids: Vec<f32>,
@@ -239,6 +262,7 @@ pub(crate) struct DropGeometry {
     pub sidebar_pin: Option<Bounds<Pixels>>,
     pub sidebar_threads: Vec<(ThreadId, Bounds<Pixels>)>,
     pub side_zone: Option<Bounds<Pixels>>,
+    pub main_zone: Option<Bounds<Pixels>>,
     pub allow_side: bool,
 }
 
@@ -278,7 +302,10 @@ pub(crate) fn compute_drop_target(pos: Point<Pixels>, geo: &DropGeometry) -> Opt
     {
         let x = f32::from(pos.x);
         let slot = geo.row_mids.iter().filter(|&&mid| x > mid).count();
-        return Some(DropTarget::Row(slot));
+        return Some(match geo.takes_main_tabs {
+            true => DropTarget::MainBar(slot),
+            false => DropTarget::Row(slot),
+        });
     }
     if let Some(composer) = geo.composer
         && composer.contains(&pos)
@@ -291,7 +318,8 @@ pub(crate) fn compute_drop_target(pos: Point<Pixels>, geo: &DropGeometry) -> Opt
     {
         return Some(DropTarget::Side);
     }
-    None
+    let is_over_main = geo.main_zone.is_some_and(|main| main.contains(&pos));
+    is_over_main.then_some(DropTarget::Main)
 }
 
 fn merged_scope_rects(
@@ -398,12 +426,16 @@ impl Shell {
         match target {
             DropTarget::Row(_) => drag.can_drop_row(current_thread, has_room),
             DropTarget::SplitBar(_) => drag.can_drop_split_bar(current_thread, has_room),
+            DropTarget::MainBar(_) => {
+                drag.can_drop_main_bar(current_thread, has_room, self.is_split_expanded())
+            }
+            DropTarget::Main => drag.can_drop_main(current_thread, has_room),
             DropTarget::Side => {
                 drag.can_drop_side(current_thread, has_room, self.is_split_expanded())
             }
             DropTarget::Composer => {
                 current_thread.is_some()
-                    && !self.is_side_alone(window)
+                    && !self.is_conversation_covered(window)
                     && self.expired(cx).is_none()
             }
             DropTarget::SidebarPin => self.pinnable_dragged_artifact(drag, cx).is_some(),
@@ -473,6 +505,13 @@ impl Shell {
         self.active_tab_drag(cx).is_some_and(|active| {
             active.target == Some(DropTarget::Side)
                 && self.is_drop_target_valid(&active.drag, DropTarget::Side, window, cx)
+        })
+    }
+
+    pub(crate) fn is_main_drop_lit(&self, window: &Window, cx: &App) -> bool {
+        self.active_tab_drag(cx).is_some_and(|active| {
+            active.target == Some(DropTarget::Main)
+                && self.is_drop_target_valid(&active.drag, DropTarget::Main, window, cx)
         })
     }
 
@@ -777,11 +816,16 @@ impl Shell {
                 {
                     return false;
                 }
-                if drag.from == DragFrom::SplitTab
-                    && !self
-                        .tabs_of_thread(*owner, hub)
-                        .is_some_and(|tabs| tabs.has_split_key(&tab.key))
-                {
+                let pane = match drag.from {
+                    DragFrom::MainTab => Some(Pane::Main),
+                    DragFrom::SplitTab => Some(Pane::Split),
+                    _ => None,
+                };
+                let is_where_it_was = |pane| {
+                    self.tabs_of_thread(*owner, hub)
+                        .is_some_and(|tabs| tabs.pane_of(&tab.key) == Some(pane))
+                };
+                if pane.is_some_and(|pane| !is_where_it_was(pane)) {
                     return false;
                 }
                 if *owner == *thread
@@ -809,19 +853,24 @@ impl Shell {
                 .subthreads
                 .iter()
                 .position(|it| it.thread == *subthread),
-            DragKind::Tab { .. } | DragKind::Artifact { .. } | DragKind::SidebarRow { .. } => None,
+            DragKind::Tab { .. } => self.dragged_tab_index(drag, Pane::Main, cx),
+            DragKind::Artifact { .. } | DragKind::SidebarRow { .. } => None,
         }
     }
 
-    fn dragged_split_index(&self, drag: &DraggedTab, cx: &App) -> Option<usize> {
-        if drag.from != DragFrom::SplitTab {
+    fn dragged_tab_index(&self, drag: &DraggedTab, pane: Pane, cx: &App) -> Option<usize> {
+        let from = match pane {
+            Pane::Main => DragFrom::MainTab,
+            Pane::Split => DragFrom::SplitTab,
+        };
+        if drag.from != from {
             return None;
         }
         let DragKind::Tab { owner, tab, .. } = &drag.kind else {
             return None;
         };
         self.tabs_of_thread(*owner, self.hub.read(cx))?
-            .split
+            .of(pane)
             .iter()
             .position(|t| is_same_key(&t.key, &tab.key))
     }
@@ -840,7 +889,7 @@ impl Shell {
         let current_thread = self.active_thread_for_drop();
         let rects = self.tab_drag_rects.borrow();
         let row_mids = drag
-            .row_scope()
+            .row_scope(current_thread)
             .map(|scope| {
                 let dragged_row = self.dragged_row_index(drag, cx);
                 merged_scope_rects(&rects, scope, dragged_row)
@@ -852,7 +901,7 @@ impl Shell {
         let split_mids = drag
             .split_scope(current_thread)
             .map(|scope| {
-                let dragged_split = self.dragged_split_index(drag, cx);
+                let dragged_split = self.dragged_tab_index(drag, Pane::Split, cx);
                 merged_scope_rects(&rects, scope, dragged_split)
                     .into_iter()
                     .map(|(_, bounds)| f32::from(bounds.left() + bounds.size.width / 2.))
@@ -861,27 +910,41 @@ impl Shell {
             .unwrap_or_default();
         drop(rects);
 
-        let composer =
-            (current_thread.is_some() && !self.is_side_alone(window) && self.expired(cx).is_none())
-                .then(|| self.composer_bounds.get())
-                .flatten();
+        let composer = (current_thread.is_some()
+            && !self.is_conversation_covered(window)
+            && self.expired(cx).is_none())
+        .then(|| self.composer_bounds.get())
+        .flatten();
         let sidebar_pin = self
             .pinnable_dragged_artifact(drag, cx)
             .and_then(|_| self.sidebar_pin_bounds.get());
         let pane_open = self.is_right_pane_visible(window);
-        let allow_row = drag.can_drop_row(current_thread, !narrow);
-        let allow_split_bar = drag.can_drop_split_bar(current_thread, !narrow);
         let is_expanded = self.is_split_expanded();
+        let takes_main_tabs = drag.can_drop_main_bar(current_thread, !narrow, is_expanded);
+        let allow_row = takes_main_tabs || drag.can_drop_row(current_thread, !narrow);
+        let allow_split_bar = drag.can_drop_split_bar(current_thread, !narrow);
         let allow_side = drag.can_drop_side(current_thread, !narrow, is_expanded);
+        let viewport = window.viewport_size();
+        let widths = self.widths(window);
+        let top = px(titlebar::HEADER + if pane_open { 0. } else { CLOSED_SIDE_TOP_SLACK });
         let side_zone = allow_side.then(|| {
-            let viewport = window.viewport_size();
-            let widths = self.widths_with_split(window);
-            let right = viewport.width - px(widths.docked_overview());
             let width = px(widths.side_drop_width(pane_open));
-            let top = px(titlebar::HEADER + if pane_open { 0. } else { CLOSED_SIDE_TOP_SLACK });
             Bounds::from_corners(
-                point((right - width).max(px(0.)), top),
-                point(right, viewport.height),
+                point((viewport.width - width).max(px(0.)), top),
+                point(viewport.width, viewport.height),
+            )
+        });
+        let allow_main = drag.can_drop_main(current_thread, !narrow);
+        let main_zone = allow_main.then(|| {
+            let split = match (pane_open, is_expanded) {
+                (true, _) => widths.right_pane(),
+                (false, true) => widths.beside_sidebar() * 0.5,
+                (false, false) => 0.,
+            };
+            let left = viewport.width - px(widths.beside_sidebar());
+            Bounds::from_corners(
+                point(left, px(titlebar::HEADER + CLOSED_SIDE_TOP_SLACK)),
+                point(viewport.width - px(split), viewport.height),
             )
         });
         compute_drop_target(
@@ -889,6 +952,7 @@ impl Shell {
             &DropGeometry {
                 top_row: allow_row.then(|| self.tab_drag_row.get()).flatten(),
                 strict_top_row: drag.from != DragFrom::TopTab,
+                takes_main_tabs,
                 split_row: allow_split_bar.then(|| self.split_drag_row.get()).flatten(),
                 row_mids,
                 split_mids,
@@ -896,6 +960,7 @@ impl Shell {
                 sidebar_pin,
                 sidebar_threads: self.sidebar_thread_rects.borrow().clone(),
                 side_zone,
+                main_zone,
                 allow_side,
             },
         )
@@ -925,7 +990,7 @@ impl Shell {
                     return;
                 };
                 let scope = DragScope::Split(owner);
-                let dragged_idx = self.dragged_split_index(drag, cx);
+                let dragged_idx = self.dragged_tab_index(drag, Pane::Split, cx);
                 let visible: Vec<usize> =
                     merged_scope_rects(&self.tab_drag_rects.borrow(), scope, dragged_idx)
                         .into_iter()
@@ -943,13 +1008,34 @@ impl Shell {
                         }
                     }
                     DragFrom::TopTab | DragFrom::SidebarRow => {}
-                    DragFrom::Overview | DragFrom::Artifact => {
-                        if !self.prepare_open_dropped_tab(&tab.key, window, cx) {
-                            return;
-                        }
-                        let key = self.side.tabs.open_split_at(tab.clone(), dest);
-                        self.split_tab_opened(key, drag.initial_at.clone(), window, cx);
+                    DragFrom::MainTab | DragFrom::Overview | DragFrom::Artifact => {
+                        self.open_dropped_tab(drag, tab, (Pane::Split, dest), window, cx);
                     }
+                }
+            }
+            DropTarget::MainBar(slot) => {
+                let (Some(tab), Some(owner)) = (drag.tab(), current_thread) else {
+                    return;
+                };
+                let dragged_idx = self.dragged_tab_index(drag, Pane::Main, cx);
+                let rects = merged_scope_rects(
+                    &self.tab_drag_rects.borrow(),
+                    DragScope::Main(owner),
+                    dragged_idx,
+                );
+                let visible: Vec<usize> = rects.into_iter().map(|(idx, _)| idx).collect();
+                let dest = insert_index(&visible, dragged_idx, slot, self.side.tabs.main.len());
+                if drag.from != DragFrom::MainTab {
+                    self.open_dropped_tab(drag, tab, (Pane::Main, dest), window, cx);
+                } else if self.side.tabs.move_main(&tab.key, dest) {
+                    self.keep_tabs(cx);
+                    cx.notify();
+                }
+            }
+            DropTarget::Main => {
+                if let Some(tab) = drag.tab() {
+                    let last = self.side.tabs.main.len();
+                    self.open_dropped_tab(drag, tab, (Pane::Main, last), window, cx);
                 }
             }
             DropTarget::Row(slot) => {
@@ -983,12 +1069,11 @@ impl Shell {
                 if drag.from == DragFrom::SplitTab {
                     self.side.tabs.select_split(&tab.key);
                     self.side.tabs.zoom_split(false);
-                    self.split_tab_opened(tab.key.clone(), None, window, cx);
-                } else if self.prepare_open_dropped_tab(&tab.key, window, cx) {
+                    self.tab_opened(tab.key.clone(), None, window, cx);
+                } else {
                     let last = self.side.tabs.split.len();
                     self.side.tabs.zoom_split(false);
-                    let key = self.side.tabs.open_split_at(tab.clone(), last);
-                    self.split_tab_opened(key, drag.initial_at.clone(), window, cx);
+                    self.open_dropped_tab(drag, tab, (Pane::Split, last), window, cx);
                 }
             }
             DropTarget::Composer => {
@@ -1010,6 +1095,25 @@ impl Shell {
                 }
             }
         }
+    }
+
+    fn open_dropped_tab(
+        &mut self,
+        drag: &DraggedTab,
+        tab: &Tab,
+        (pane, at): (Pane, usize),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_moved = matches!(drag.from, DragFrom::MainTab | DragFrom::SplitTab);
+        if !is_moved && !self.prepare_open_dropped_tab(&tab.key, window, cx) {
+            return;
+        }
+        let key = match pane {
+            Pane::Main => self.side.tabs.open_main_at(tab.clone(), at),
+            Pane::Split => self.side.tabs.open_split_at(tab.clone(), at),
+        };
+        self.tab_opened(key, drag.initial_at.clone(), window, cx);
     }
 
     fn prepare_open_dropped_tab(
@@ -1043,6 +1147,7 @@ mod tests {
         let geo = DropGeometry {
             top_row: Some(rect(280., 0., 820., 44.)),
             strict_top_row: false,
+            takes_main_tabs: false,
             split_row: None,
             row_mids: vec![560., 700.],
             split_mids: vec![],
@@ -1050,6 +1155,7 @@ mod tests {
             sidebar_pin: None,
             sidebar_threads: vec![],
             side_zone: Some(rect(832., 44., 268., 756.)),
+            main_zone: None,
             allow_side: true,
         };
 
@@ -1191,7 +1297,7 @@ mod tests {
         assert_eq!(drag.target_owner(Some(active)), Some(active));
         assert_eq!(drag.target_owner(Some(other)), Some(other));
         assert_eq!(drag.target_owner(None), None);
-        assert_eq!(drag.row_scope(), None);
+        assert_eq!(drag.row_scope(Some(active)), Some(DragScope::Main(active)));
         assert_eq!(
             drag.split_scope(Some(active)),
             Some(DragScope::Split(active))

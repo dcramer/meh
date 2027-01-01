@@ -109,7 +109,7 @@ impl Shell {
             return true;
         }
         let page = self.page.read(cx);
-        if page.has_something_open() && !self.is_side_alone(window) {
+        if page.has_something_open() && !self.is_conversation_covered(window) {
             page.dismiss();
             return true;
         }

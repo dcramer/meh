@@ -10,9 +10,7 @@ use crate::{
 use gpui_kit::{component::FocusTrapElement as _, prelude::FluentBuilder as _, *};
 use meh_client::tabs::{Key, SplitOpen, Tab};
 
-pub(crate) const DOCKED_WIDTH: f32 = 300.;
-const ROOM_TO_DOCK: f32 = 1160.;
-const ROOM_TO_DOCK_BESIDE_A_SPLIT: f32 = 1420.;
+const ROOM_TO_START_OPEN: f32 = 1160.;
 const POPOVER_WIDTH: Pixels = px(340.);
 const MOST_OF_THE_WINDOW: f32 = 0.7;
 const BUTTON: &str = "overview-button";
@@ -22,44 +20,28 @@ pub(crate) struct OverviewPopover {
 }
 
 impl Shell {
-    fn has_overview_tab(&self) -> bool {
-        self.side.tabs.has_split_key(&Key::Overview)
+    pub(crate) fn is_overview_tab_in_sight(&self, window: &Window) -> bool {
+        let tabs = &self.side.tabs;
+        let is_split_in_sight = self.is_right_pane_visible(window)
+            || self.is_split_expanded()
+            || self.is_narrow_workspace(window);
+        tabs.has_main_key(&Key::Overview)
+            || (is_split_in_sight && tabs.has_split_key(&Key::Overview))
     }
 
     pub(in crate::panel) fn is_overview_popover_open(&self) -> bool {
         matches!(self.over, Some(Overlay::Overview(_)))
     }
 
-    fn can_dock_overview(&self, window: &Window) -> bool {
-        self.can_dock_overview_beside(self.is_right_pane_visible(window), window)
-    }
-
-    fn can_dock_overview_beside(&self, has_split: bool, window: &Window) -> bool {
-        let needed = match has_split {
-            true => ROOM_TO_DOCK_BESIDE_A_SPLIT,
-            false => ROOM_TO_DOCK,
-        };
+    fn wants_default_overview(&self, window: &Window) -> bool {
         matches!(self.at, At::Thread(_))
-            && !self.is_split_expanded()
-            && !self.has_overview_tab()
-            && self.undocked_widths(window).beside_sidebar() >= needed
-    }
-
-    pub(crate) fn is_overview_docked(&self, window: &Window) -> bool {
-        !self.kept.overview_hidden
-            && !self.shows_trouble
-            && !self.is_overview_popover_open()
-            && self.can_dock_overview(window)
-    }
-
-    pub(crate) fn is_overview_docked_beside_a_split(&self, window: &Window) -> bool {
-        self.is_overview_docked(window) && self.can_dock_overview_beside(true, window)
+            && self.side.thread.is_some()
+            && !self.kept.overview_hidden
+            && self.widths(window).beside_sidebar() >= ROOM_TO_START_OPEN
     }
 
     fn is_overview_shown(&self, window: &Window) -> bool {
-        self.is_overview_popover_open()
-            || self.is_overview_docked(window)
-            || self.shown_split_key(window) == Some(&Key::Overview)
+        self.is_overview_popover_open() || self.shown_keys(window).contains(&&Key::Overview)
     }
 
     pub(crate) fn is_overview_open(&self) -> bool {
@@ -67,6 +49,10 @@ impl Shell {
     }
 
     pub(crate) fn sync_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let is_wanted = self.wants_default_overview(window);
+        if self.side.tabs.sync_default_overview(is_wanted) {
+            cx.notify();
+        }
         let is_shown = self.is_overview_shown(window);
         if self.side.shows_overview == is_shown {
             return;
@@ -81,46 +67,27 @@ impl Shell {
         cx.notify();
     }
 
-    fn set_overview_hidden(&mut self, hidden: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.keep(cx, |kept| kept.overview_hidden = hidden);
-        self.sync_overview(window, cx);
-    }
-
     pub(crate) fn show_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.side.thread.is_none() || self.is_overview_shown(window) {
             return;
         }
-        if self.has_overview_tab() {
-            self.select_split_tab(&Key::Overview, window, cx);
-        } else if self.can_dock_overview(window) {
-            self.set_overview_hidden(false, window, cx);
+        if self.is_overview_tab_in_sight(window) {
+            self.select_tab(&Key::Overview, window, cx);
         } else {
             self.open_overview_popover(window, cx);
         }
     }
 
-    pub(crate) fn toggle_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.hide_overview(window, cx) {
-            self.show_overview(window, cx);
+    fn toggle_overview_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.is_overview_popover_open() {
+            true => self.dismiss(window, cx),
+            false => self.open_overview_popover(window, cx),
         }
     }
 
-    pub(in crate::panel) fn hide_overview(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if !self.is_overview_shown(window) {
-            return false;
-        }
-        if self.is_overview_popover_open() {
-            self.dismiss(window, cx);
-        } else if self.has_overview_tab() {
-            self.close_split_tab(&Key::Overview, window, cx);
-        } else {
-            self.set_overview_hidden(true, window, cx);
-        }
-        true
+    fn keep_overview_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep(cx, |kept| kept.overview_hidden = false);
+        self.open_split_tab(Tab::overview(), SplitOpen::Pinned, window, cx);
     }
 
     fn open_overview_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -141,19 +108,15 @@ impl Shell {
         }
     }
 
-    pub(crate) fn render_overview_button(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(crate) fn render_overview_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
-        let is_shown = self.is_overview_shown(window);
+        let is_shown = self.is_overview_popover_open();
         let has_news = !is_shown && self.has_unopened_news(cx);
         let says = match has_news {
             true => "Overview, new",
             false => "Overview",
         };
-        ui::icon_button(BUTTON, "layout-grid", says, &self.holes, cx)
+        let button = ui::icon_button(BUTTON, "layout-grid", says, &self.holes, cx)
             .occlude()
             .relative()
             .when(is_shown, |button| button.bg(look.pick))
@@ -167,27 +130,10 @@ impl Shell {
                 )
             })
             .child(self.spots.record(BUTTON.into()))
-            .on_click(cx.listener(|shell, _, window, cx| shell.toggle_overview(window, cx)))
-            .into_any_element()
-    }
-
-    pub(crate) fn render_docked_overview(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if !self.is_overview_docked(window) {
-            return None;
-        }
-        Some(
-            div()
-                .flex_none()
-                .w(px(DOCKED_WIDTH))
-                .h_full()
-                .overflow_hidden()
-                .child(self.render_overview(window, cx))
-                .into_any_element(),
-        )
+            .on_click(
+                cx.listener(|shell, _, window, cx| shell.toggle_overview_popover(window, cx)),
+            );
+        button.into_any_element()
     }
 
     pub(crate) fn render_overview_popover(
@@ -218,16 +164,14 @@ impl Shell {
                 .children(render_footer(footer, cx))
                 .into_any_element()
         };
-        let as_tab = ui::icon_button(
-            "overview-as-tab",
-            "columns-2",
-            "Open as a tab",
+        let keep_open = ui::icon_button(
+            "keep-overview-open",
+            "panel-right",
+            "Keep open",
             &self.holes,
             cx,
         )
-        .on_click(cx.listener(|shell, _, window, cx| {
-            shell.open_split_tab(Tab::overview(), SplitOpen::Pinned, window, cx);
-        }));
+        .on_click(cx.listener(|shell, _, window, cx| shell.keep_overview_open(window, cx)));
         let why_old = self
             .side_why_old()
             .map(|why| ui::why_old(why, &self.holes, cx));
@@ -256,7 +200,7 @@ impl Shell {
                             .child("Overview"),
                     )
                     .children(why_old)
-                    .child(as_tab),
+                    .child(keep_open),
             )
             .child(content)
             .on_mouse_down_out(cx.listener(|shell, event: &MouseDownEvent, window, cx| {

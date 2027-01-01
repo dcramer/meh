@@ -468,7 +468,7 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
             .update(cx, |_, window, cx| {
                 let s = shell.read(cx);
                 assert!(s.is_right_pane_visible(window));
-                assert!(!s.is_side_alone(window));
+                assert!(!s.is_conversation_covered(window));
                 assert!(s.raw_ambient_reply(window, cx).is_none());
                 assert!(s.reply_to(window, cx).is_none());
             })
@@ -491,7 +491,7 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
             .update(cx, |_, window, cx| {
                 let s = shell.read(cx);
                 assert!(s.is_right_pane_visible(window));
-                assert!(!s.is_side_alone(window));
+                assert!(!s.is_conversation_covered(window));
                 assert!(s.raw_ambient_reply(window, cx).is_none());
                 assert!(s.reply_to(window, cx).is_none());
             })
@@ -523,7 +523,7 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
             .update(cx, |_, window, cx| {
                 let s = shell.read(cx);
                 assert!(s.is_right_pane_visible(window));
-                assert!(!s.is_side_alone(window));
+                assert!(!s.is_conversation_covered(window));
                 assert!(s.raw_ambient_reply(window, cx).is_none());
                 assert!(s.reply_to(window, cx).is_none());
             })
@@ -538,7 +538,7 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
                 shell.update(cx, |shell, cx| {
                     shell.turn_sidebar(window, cx);
                     assert!(shell.is_narrow_workspace(window));
-                    shell.select_split_tab(&mem_key, window, cx);
+                    shell.select_tab(&mem_key, window, cx);
                 });
             })
             .unwrap();
@@ -547,7 +547,7 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
             .update(cx, |_, window, cx| {
                 shell.update(cx, |shell, cx| {
                     assert!(shell.is_narrow_showing_panel(window));
-                    assert!(shell.is_side_alone(window));
+                    assert!(shell.is_conversation_covered(window));
                     let ambient = shell
                         .active_ambient_reply(window, cx)
                         .expect("narrow folded panel must provide ambient_reply");
@@ -578,7 +578,7 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
             .update(cx, |_, window, cx| {
                 shell.update(cx, |shell, cx| {
                     shell.turn_sidebar(window, cx);
-                    shell.close_split_tab(&mem_key, window, cx);
+                    shell.close_tab(&mem_key, window, cx);
                     shell.open_tab_where(Tab::artifact(&summary), true, window, cx);
                 });
             })
@@ -588,7 +588,7 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
             .update(cx, |_, window, cx| {
                 let s = shell.read(cx);
                 assert!(s.is_split_expanded());
-                assert!(s.is_side_alone(window));
+                assert!(s.is_conversation_covered(window));
                 assert_eq!(
                     s.active_ambient_reply(window, cx),
                     Some(ReplyTo::open_artifact(art_id, "City Map".into()))
@@ -627,7 +627,7 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
         window
             .update(cx, |_, window, cx| {
                 shell.update(cx, |shell, cx| {
-                    shell.close_split_tab(&art_key, window, cx);
+                    shell.close_tab(&art_key, window, cx);
                     shell.open_tab_where(Tab::artifact(&summary), true, window, cx);
                 });
             })
@@ -660,7 +660,7 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
         window
             .update(cx, |_, window, cx| {
                 shell.update(cx, |shell, cx| {
-                    shell.close_split_tab(&art_key, window, cx);
+                    shell.close_tab(&art_key, window, cx);
                     shell.open_tab_where(Tab::artifact(&summary), true, window, cx);
                 });
             })
@@ -738,7 +738,7 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
                         },
                     ));
                     shell.open_space_files(Some("other.md".into()), true, window, cx);
-                    shell.close_split_tab(&files_key, window, cx);
+                    shell.close_tab(&files_key, window, cx);
                     assert!(
                         !shell.is_ambient_suppressed(
                             home_thread,
@@ -783,7 +783,7 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
             .update(cx, |_, window, cx| {
                 shell.update(cx, |shell, cx| {
                     assert!(shell.is_right_pane_visible(window));
-                    assert!(!shell.is_side_alone(window));
+                    assert!(!shell.is_conversation_covered(window));
                     assert!(shell.raw_ambient_reply(window, cx).is_none());
 
                     window.focus(&shell.focus, cx);
@@ -1044,7 +1044,7 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
                 shell.update(cx, |shell, cx| {
                     shell.turn_sidebar(window, cx);
                     assert!(shell.is_narrow_workspace(window));
-                    shell.select_split_tab(&art_key, window, cx);
+                    shell.select_tab(&art_key, window, cx);
                 });
             })
             .unwrap();

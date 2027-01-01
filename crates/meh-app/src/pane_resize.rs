@@ -1,4 +1,4 @@
-use crate::{panel::overview::DOCKED_WIDTH, shell::Shell, theme::look, ui_inspector::Named as _};
+use crate::{shell::Shell, theme::look, ui_inspector::Named as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_desktop::prefs;
@@ -44,7 +44,6 @@ pub struct Widths {
     sidebar_hidden: bool,
     sidebar: Option<f32>,
     split_ratio: Option<f32>,
-    docked_overview: f32,
 }
 
 impl Widths {
@@ -57,7 +56,6 @@ impl Widths {
             },
             sidebar: kept.sidebar_width,
             split_ratio: kept.split_ratio,
-            docked_overview: 0.,
         }
     }
 
@@ -79,14 +77,6 @@ impl Widths {
             self.sidebar()
         };
         self.window - sidebar
-    }
-
-    pub fn docked_overview(self) -> f32 {
-        self.docked_overview
-    }
-
-    pub fn panes(self) -> f32 {
-        self.beside_sidebar() - self.docked_overview
     }
 
     pub fn tier_with_hysteresis(self, was_narrow: bool) -> WorkspaceTier {
@@ -116,7 +106,7 @@ impl Widths {
     }
 
     pub fn right_pane(self) -> f32 {
-        let usable = self.panes().max(NARROWEST_SPLIT);
+        let usable = self.beside_sidebar().max(NARROWEST_SPLIT);
         let max_split = (usable - READABLE).max(NARROWEST_SPLIT);
         (usable * self.split_ratio()).clamp(NARROWEST_SPLIT, max_split)
     }
@@ -126,7 +116,7 @@ impl Widths {
         if pane_open {
             full
         } else {
-            full.min(self.panes() * 0.5)
+            full.min(self.beside_sidebar() * 0.5)
         }
     }
 
@@ -158,29 +148,14 @@ impl Widths {
 }
 
 impl Shell {
-    pub fn undocked_widths(&self, window: &Window) -> Widths {
+    pub fn widths(&self, window: &Window) -> Widths {
         let width = f32::from(window.viewport_size().width);
         Widths::of(&self.kept, self.opened_while_narrow, width)
     }
 
-    pub fn widths(&self, window: &Window) -> Widths {
-        self.widths_docking(self.is_overview_docked(window), window)
-    }
-
-    pub fn widths_with_split(&self, window: &Window) -> Widths {
-        self.widths_docking(self.is_overview_docked_beside_a_split(window), window)
-    }
-
-    fn widths_docking(&self, is_overview_docked: bool, window: &Window) -> Widths {
-        Widths {
-            docked_overview: if is_overview_docked { DOCKED_WIDTH } else { 0. },
-            ..self.undocked_widths(window)
-        }
-    }
-
     pub fn workspace_tier(&self, window: &Window) -> WorkspaceTier {
         let tier = self
-            .undocked_widths(window)
+            .widths(window)
             .tier_with_hysteresis(self.was_narrow_workspace.get());
         self.was_narrow_workspace.set(tier == WorkspaceTier::Narrow);
         tier
@@ -191,7 +166,7 @@ impl Shell {
     }
 
     pub fn is_sidebar_hidden(&self, window: &Window) -> bool {
-        self.undocked_widths(window).sidebar_hidden
+        self.widths(window).sidebar_hidden
     }
 
     pub fn turn_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -228,7 +203,7 @@ impl Shell {
             } else {
                 widths.sidebar()
             };
-            let workspace_width = widths.panes().max(READABLE + NARROWEST_SPLIT);
+            let workspace_width = widths.beside_sidebar().max(READABLE + NARROWEST_SPLIT);
             let ratio = widths.dragged_split_ratio(left, workspace_width, pointer);
             self.set_width(edge, Some(ratio), cx);
             return;
@@ -298,7 +273,6 @@ mod tests {
             sidebar_hidden: false,
             sidebar: None,
             split_ratio: None,
-            docked_overview: 0.,
         }
     }
 
@@ -317,7 +291,6 @@ mod tests {
             sidebar_hidden: true,
             sidebar: None,
             split_ratio: None,
-            docked_overview: 0.,
         };
         assert_eq!(
             at_beside(716.).tier_with_hysteresis(false),

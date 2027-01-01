@@ -61,8 +61,7 @@ fn compute_space_artifact_highlight(
     shows_trouble: bool,
     standalone_artifact: Option<meh_proto::id::ArtifactId>,
     parent_selected: bool,
-    split_visible: bool,
-    split_key: Option<&meh_client::tabs::Key>,
+    shown_keys: &[&meh_client::tabs::Key],
 ) -> SidebarArtifactHighlight {
     if shows_trouble {
         return SidebarArtifactHighlight::None;
@@ -73,9 +72,7 @@ fn compute_space_artifact_highlight(
     if !parent_selected {
         return SidebarArtifactHighlight::None;
     }
-    if split_visible
-        && matches!(split_key, Some(meh_client::tabs::Key::Artifact(id)) if *id == art_id)
-    {
+    if shown_keys.contains(&&meh_client::tabs::Key::Artifact(art_id)) {
         return SidebarArtifactHighlight::Split;
     }
     SidebarArtifactHighlight::None
@@ -765,12 +762,11 @@ impl Shell {
                 .is_artifacts_expanded(thread, is_space_row, artifacts_active);
         let on_visible_row_artifact = selected
             && artifacts_expanded
-            && self.is_split_expanded()
-            && matches!(
-                self.side.tabs.split_active_key(),
-                Some(meh_client::tabs::Key::Artifact(id))
-                    if row.artifacts.iter().any(|art| art.id == *id)
-            );
+            && self.is_conversation_covered(window)
+            && self.shown_keys(window).iter().any(|key| {
+                matches!(key, meh_client::tabs::Key::Artifact(id)
+                    if row.artifacts.iter().any(|art| art.id == *id))
+            });
         let row_lit = selected && !on_visible_row_artifact;
         let drop_lit = self.is_sidebar_thread_drop_lit(thread, cx);
         let base_ground = if row_lit || drop_lit {
@@ -1000,14 +996,12 @@ impl Shell {
             At::Artifact(id) => Some(id),
             _ => None,
         };
-        let split_visible = self.is_right_pane_visible(window) || self.is_side_alone(window);
         compute_space_artifact_highlight(
             art_id,
             self.shows_trouble,
             standalone,
             parent_selected,
-            split_visible,
-            self.side.tabs.split_active().map(|tab| &tab.key),
+            &self.shown_keys(window),
         )
     }
 
@@ -1405,31 +1399,31 @@ mod unit_tests {
         let key_a = Key::Artifact(art_a);
 
         assert_eq!(
-            compute_space_artifact_highlight(art_a, false, None, true, true, Some(&key_a)),
+            compute_space_artifact_highlight(art_a, false, None, true, &[&key_a]),
             SidebarArtifactHighlight::Split,
             "active split artifact gets subtle Split highlight while Space row stays lit"
         );
         assert_eq!(
-            compute_space_artifact_highlight(art_b, false, None, true, true, Some(&key_a)),
+            compute_space_artifact_highlight(art_b, false, None, true, &[&key_a]),
             SidebarArtifactHighlight::None
         );
         assert_eq!(
-            compute_space_artifact_highlight(art_a, false, None, true, false, Some(&key_a)),
+            compute_space_artifact_highlight(art_a, false, None, true, &[]),
             SidebarArtifactHighlight::None,
             "hidden split pane does not highlight the artifact row"
         );
         assert_eq!(
-            compute_space_artifact_highlight(art_a, false, Some(art_a), false, false, None),
+            compute_space_artifact_highlight(art_a, false, Some(art_a), false, &[]),
             SidebarArtifactHighlight::Main,
             "standalone pinned At::Artifact gets Main highlight"
         );
         assert_eq!(
-            compute_space_artifact_highlight(art_a, true, None, true, true, Some(&key_a)),
+            compute_space_artifact_highlight(art_a, true, None, true, &[&key_a]),
             SidebarArtifactHighlight::None,
             "trouble screen suppresses all sidebar artifact highlights"
         );
         assert_eq!(
-            compute_space_artifact_highlight(art_a, false, None, false, true, Some(&key_a)),
+            compute_space_artifact_highlight(art_a, false, None, false, &[&key_a]),
             SidebarArtifactHighlight::None,
             "unselected parent Space never highlights split artifacts"
         );
@@ -1819,7 +1813,7 @@ mod tests {
                     .update(cx, |_, window, cx| {
                         shell.update(cx, |shell, cx| {
                             shell.pin_artifact(artifact_id, false, window, cx);
-                            shell.close_split_tab(
+                            shell.close_tab(
                                 &meh_client::tabs::Key::Artifact(artifact_id),
                                 window,
                                 cx,
@@ -2438,8 +2432,8 @@ mod tests {
                 window
                     .update(cx, |_, window, cx| {
                         shell.update(cx, |shell, cx| {
-                            shell.close_split_tab(&Key::Artifact(art_a), window, cx);
-                            shell.close_split_tab(&Key::Artifact(art_b), window, cx);
+                            shell.close_tab(&Key::Artifact(art_a), window, cx);
+                            shell.close_tab(&Key::Artifact(art_b), window, cx);
                             shell.open_from_page(
                                 Opens::Artifact,
                                 &art_a.to_string(),
@@ -2466,7 +2460,7 @@ mod tests {
                 window
                     .update(cx, |_, window, cx| {
                         shell.update(cx, |shell, cx| {
-                            shell.close_split_tab(&Key::Artifact(art_a), window, cx);
+                            shell.close_tab(&Key::Artifact(art_a), window, cx);
                             shell.open_tab_in(
                                 launch_thread,
                                 Tab::artifact(&summary_a),
@@ -2493,7 +2487,7 @@ mod tests {
                 window
                     .update(cx, |_, window, cx| {
                         shell.update(cx, |shell, cx| {
-                            shell.close_split_tab(&Key::Artifact(art_a), window, cx);
+                            shell.close_tab(&Key::Artifact(art_a), window, cx);
                             shell.go_and_open(
                                 launch_sub,
                                 Tab::artifact(&summary_a),

@@ -306,14 +306,15 @@ fn closing_a_tab_closes_overview_before_the_window() {
             let launch = index.spaces.values().find(|its| its.name == "Launch");
             launch.unwrap().thread_id
         });
-        for (width, is_docked) in [(1200., false), (1800., true)] {
+        for (width, is_tab) in [(1200., false), (1800., true)] {
             its.does(cx, |_, window, _| {
                 window.resize(size(px(width), px(800.)));
             });
             draws(3, window, cx).await;
             its.opens(root, cx).await;
             its.does(cx, |shell, window, cx| {
-                assert_eq!(shell.is_overview_docked(window), is_docked);
+                let shown = shell.shown_split_key(window);
+                assert_eq!(shown == Some(&meh_client::tabs::Key::Overview), is_tab);
                 assert!(shell.is_overview_open());
                 assert!(shell.close_active_tab(window, cx), "Overview closes first");
             });

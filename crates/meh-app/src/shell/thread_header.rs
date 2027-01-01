@@ -8,11 +8,8 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{project_icon, pull_request::Together, spaces};
-use meh_link::{api::SpaceSummary, habitat::HabitatKind};
-use meh_proto::{
-    id::{SpaceId, ThreadId},
-    thread::ThreadTarget,
-};
+use meh_link::habitat::HabitatKind;
+use meh_proto::{id::ThreadId, thread::ThreadTarget};
 
 const AROUND: f32 = 4.;
 const ICON: f32 = 12.;
@@ -20,6 +17,7 @@ const PROJECT_ICON: f32 = 14.;
 const LABEL_GAP: f32 = 5.;
 const MIN_PART: f32 = 52.;
 const PART_GAP: f32 = 12. - 2. * AROUND;
+const WHERE_GAP: f32 = 12.;
 const OVERHANG: f32 = AROUND + 1.;
 const PULL_REQUESTS: &str = "pull-request-of";
 
@@ -68,122 +66,41 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<ThreadPlace> {
         let look = look(cx);
-        let hub = self.hub.read(cx);
-        let index = &hub.index;
-        let listed = index.threads.get(&thread)?;
-        let target = listed.target;
-        if let Some((space, its)) = spaces::of_thread(index, thread) {
-            let its = its.clone();
-            return Some(self.render_place_of_space(space, &its, window, cx));
+        let index = &self.hub.read(cx).index;
+        let is_root = meh_client::tabs::root_of(index, thread) == thread;
+        let parent = meh_client::parent(index, thread)
+            .filter(|_| is_root && spaces::of_thread(index, thread).is_none());
+        let pr = self.pull_requests(thread, cx);
+        if parent.is_none() && pr.is_none() {
+            return None;
         }
-        let small = |name| ui::icon(name).size(px(ICON)).text_color(look.faint);
-        let project_mark = |target: ThreadTarget| {
-            project_icon::of_target(&index.state.projects, target)
-                .map(|icon| {
-                    icon_tiles::project_tile_sized(&icon, px(PROJECT_ICON), hub, cx)
-                        .into_any_element()
-                })
-                .unwrap_or_else(|| small(meh_client::target_icon(target)).into_any_element())
-        };
         let mut width = -PART_GAP;
         let mut least = -PART_GAP;
-        let mut link = |id, icon: AnyElement, name: String, aloud: String| {
-            let its = part_width(&name, window);
+        let parent = parent.map(|(parent, title)| {
+            let its = part_width(&title, window);
             width += PART_GAP + its;
-            least += PART_GAP
-                + if id == PULL_REQUESTS {
-                    its
-                } else {
-                    its.min(MIN_PART)
-                };
-            part(id, icon, name, aloud)
-        };
-        let (within, opens) = match meh_client::parent(index, thread) {
-            Some((parent, title)) if meh_client::tabs::root_of(index, thread) == thread => {
-                let aloud = format!("Back to {title}");
-                let within = link(
-                    "within",
-                    small("corner-left-up").flex_none().into_any_element(),
-                    title,
-                    aloud,
-                );
-                (Some(within), Some(At::Thread(parent)))
-            }
-            Some(_) => (None, None),
-            None => {
-                let name = meh_client::project_name(index, target);
-                let aloud = format!("{name} settings");
-                let within = link("within", project_mark(target), name, aloud);
-                let opens = target.project().map(At::Project);
-                (Some(within), opens)
-            }
-        };
-        let elsewhere = meh_client::target_elsewhere(index, thread).map(|target| {
-            let name = meh_client::project_name(index, target);
-            let aloud = match target.project() {
-                Some(_) => format!("{name} settings"),
-                None => name.clone(),
-            };
-            let part = link("project", project_mark(target), name, aloud);
-            (
-                part.flex_none().max_w(relative(0.35)),
-                target.project().map(At::Project),
-            )
+            least += PART_GAP + its.min(MIN_PART);
+            let icon = ui::icon("corner-left-up")
+                .size(px(ICON))
+                .text_color(look.faint)
+                .flex_none();
+            let aloud = format!("Back to {title}");
+            self.lead(part("within", icon, title, aloud), cx)
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.go(At::Thread(parent), window, cx);
+                }))
         });
-        let is_in_one = index.thread_habitat(thread) == Some(HabitatKind::Sandbox);
-        let room = is_in_one.then(|| {
-            div()
-                .id("in-a-sandbox")
-                .named("In a sandbox")
-                .flex_none()
-                .px(px(AROUND))
-                .child(small(meh_client::icons::SANDBOX))
-                .tooltip(ui::tip("In a sandbox", &self.holes))
-        });
-        let device = (index.workers.len() > 1).then(|| {
-            let device = listed.worker;
-            let name = hub.device_name(device);
-            let aloud = format!("{name} settings");
-            let icon = small(logos::device(hub, device)).flex_none();
-            let part = link("on", icon.into_any_element(), name, aloud);
-            (part.flex_none().max_w(relative(0.35)), At::Device(device))
-        });
-        let pr = self.pull_requests(thread, cx).map(|pr| {
+        let pr = pr.map(|pr| {
+            let its = part_width(&pr.words, window);
+            width += PART_GAP + its;
+            least += PART_GAP + its;
             let icon = ui::pr(pr.icon, pr.tone, &look).size(px(ICON)).flex_none();
             let has_several = pr.has_several();
-            let part = link(PULL_REQUESTS, icon.into_any_element(), pr.words, pr.says)
+            let part = part(PULL_REQUESTS, icon, pr.words, pr.says)
                 .flex_none()
                 .relative()
                 .font_features(ui::even_digits())
                 .child(self.spots.record(PULL_REQUESTS.into()));
-            (part, has_several)
-        });
-        if is_in_one {
-            width += PART_GAP + ICON + 2. * AROUND;
-            least += PART_GAP + ICON + 2. * AROUND;
-        }
-        if within.is_none()
-            && elsewhere.is_none()
-            && room.is_none()
-            && device.is_none()
-            && pr.is_none()
-        {
-            return None;
-        }
-        let go = |part: Stateful<Div>, to: At| {
-            self.lead(part, cx)
-                .on_click(cx.listener(move |shell, _, window, cx| shell.go(to, window, cx)))
-        };
-        let within = within.map(|within| match opens {
-            Some(to) => go(within, to),
-            None => within,
-        });
-        let elsewhere = elsewhere.map(|(part, opens)| match opens {
-            Some(to) => go(part, to),
-            None => part,
-        });
-        let device = device.map(|(part, to)| go(part, to));
-        let pr = pr.map(|(part, has_several)| {
             self.lead(part, cx).on_click(cx.listener(
                 move |shell, event: &ClickEvent, window, cx| {
                     if has_several && !shell.has_each_pull_request(cx) {
@@ -205,45 +122,71 @@ impl Shell {
             .text_size(ui::text::NOTE)
             .line_height(px(16.))
             .text_color(look.quiet)
-            .children(within)
-            .children(elsewhere)
-            .children(room)
-            .children(device)
+            .children(parent)
             .children(pr);
         Some(ThreadPlace { line, width, least })
     }
 
-    fn render_place_of_space(
-        &self,
-        space: SpaceId,
-        its: &SpaceSummary,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> ThreadPlace {
+    pub(crate) fn render_where_it_runs(&self, thread: ThreadId, cx: &App) -> Option<AnyElement> {
         let look = look(cx);
         let hub = self.hub.read(cx);
-        let device = logos::device(hub, its.owner_device_id);
-        let device = ui::icon(device).size(px(ICON)).text_color(look.faint);
-        let aloud = format!("{} settings", its.name);
-        let where_it_is = spaces::where_it_is(&hub.index, its);
-        let width = part_width(&where_it_is, window);
-        let place = part("within", device.flex_none(), where_it_is, aloud);
-        let place =
-            self.lead(place, cx)
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.show_space_settings(space, window, cx)
-                }));
+        let index = &hub.index;
+        let listed = index.threads.get(&thread)?;
+        let small = |name| ui::icon(name).size(px(ICON)).text_color(look.quiet);
+        let named = |icon: AnyElement, name: String| {
+            div()
+                .flex()
+                .min_w_0()
+                .items_center()
+                .gap(px(LABEL_GAP))
+                .child(div().flex().flex_none().child(icon))
+                .child(div().min_w_0().truncate().child(name))
+        };
+        let project = |target: ThreadTarget| {
+            let icon = project_icon::of_target(&index.state.projects, target).map_or_else(
+                || small(meh_client::target_icon(target)).into_any_element(),
+                |icon| {
+                    icon_tiles::project_tile_sized(&icon, px(PROJECT_ICON), hub, cx)
+                        .into_any_element()
+                },
+            );
+            named(icon, meh_client::project_name(index, target))
+        };
+        let parts = match spaces::of_thread(index, thread) {
+            Some((_, its)) => {
+                let icon = small(logos::device(hub, its.owner_device_id)).into_any_element();
+                vec![named(icon, spaces::where_it_is(index, its))]
+            }
+            None => {
+                let elsewhere = meh_client::target_elsewhere(index, thread).map(project);
+                let device = (index.workers.len() > 1).then(|| {
+                    let icon = small(logos::device(hub, listed.worker)).into_any_element();
+                    named(icon, hub.device_name(listed.worker))
+                });
+                let parts = [Some(project(listed.target)), elsewhere, device];
+                parts.into_iter().flatten().collect()
+            }
+        };
+        let is_in_a_sandbox = index.thread_habitat(thread) == Some(HabitatKind::Sandbox);
+        let sandbox = is_in_a_sandbox.then(|| {
+            div()
+                .id("in-a-sandbox")
+                .named("In a sandbox")
+                .flex_none()
+                .child(small(meh_client::icons::SANDBOX))
+                .tooltip(ui::tip("In a sandbox", &self.holes))
+        });
         let line = div()
             .flex()
             .min_w_0()
             .items_center()
-            .mx(px(-OVERHANG))
+            .gap(px(WHERE_GAP))
             .text_size(ui::text::NOTE)
             .line_height(px(16.))
             .text_color(look.quiet)
-            .child(place);
-        let least = width.min(MIN_PART);
-        ThreadPlace { line, width, least }
+            .children(parts)
+            .children(sandbox);
+        Some(line.into_any_element())
     }
 
     pub(crate) fn render_whose_page(&self, at: At, cx: &mut Context<Self>) -> Option<Div> {

@@ -9,7 +9,7 @@ use meh_client::{
     artifact_commands::{ArtifactChange, ArtifactCommand, CANT_UNDO, Receipt, Undo},
     artifact_store::move_targets,
     cards::CardId,
-    tabs::{Key, Tab},
+    tabs::{Key, Pane, Tab},
     views::{needs_a_newer_gateway, places},
 };
 use meh_link::api::{artifacts::ReadArtifact, views::Inside};
@@ -74,12 +74,7 @@ impl Shell {
                 .is_some_and(|(id, _)| *id == artifact);
         let thread_open = |thread: ThreadId| {
             self.side.thread == Some(thread)
-                && self
-                    .side
-                    .tabs
-                    .split
-                    .iter()
-                    .any(|tab| tab.key == Key::Artifact(artifact))
+                && self.side.tabs.has_tab(&Key::Artifact(artifact))
                 && self
                     .cards
                     .contains(&CardId::new(thread, Key::Artifact(artifact)))
@@ -200,7 +195,7 @@ impl Shell {
             }
             ArtifactMenuPlace::SplitTab { thread, .. } => {
                 if self.side.thread == Some(thread) {
-                    self.select_split_tab(&Key::Artifact(artifact), window, cx);
+                    self.select_tab(&Key::Artifact(artifact), window, cx);
                 }
             }
             ArtifactMenuPlace::Standalone => {}
@@ -436,7 +431,7 @@ impl Shell {
                 placement.push(Line {
                     icon: Some("columns-2"),
                     ..Line::new("Open in split", move |shell, window, cx| {
-                        shell.go_and_open_split_tab(thread, tab_split.clone(), false, window, cx);
+                        shell.open_beside_conversation(thread, tab_split.clone(), window, cx);
                     })
                 });
                 placement.push(Line {
@@ -453,13 +448,7 @@ impl Shell {
                     placement.push(Line {
                         icon: Some("columns-2"),
                         ..Line::new("Open in split", move |shell, window, cx| {
-                            shell.go_and_open_split_tab(
-                                thread,
-                                tab_split.clone(),
-                                false,
-                                window,
-                                cx,
-                            );
+                            shell.open_beside_conversation(thread, tab_split.clone(), window, cx);
                         })
                     });
                     placement.push(Line {
@@ -483,7 +472,7 @@ impl Shell {
                 placement.push(Line {
                     icon: Some("columns-2"),
                     ..Line::new("Open in split", move |shell, window, cx| {
-                        shell.go_and_open_split_tab(thread, tab_split.clone(), false, window, cx);
+                        shell.open_beside_conversation(thread, tab_split.clone(), window, cx);
                     })
                 });
                 placement.push(Line {
@@ -494,8 +483,10 @@ impl Shell {
                 });
             }
             ArtifactMenuPlace::SplitTab { on_tab, .. } => {
-                let mut lines = self.split_tab_lines(Key::Artifact(artifact));
-                lines.truncate(if on_tab { lines.len() } else { 1 });
+                let mut lines = self.tab_lines(&Key::Artifact(artifact));
+                if !on_tab {
+                    lines.pop();
+                }
                 placement.extend(lines);
             }
             ArtifactMenuPlace::Standalone => {}
@@ -707,34 +698,52 @@ impl Shell {
         Some(all)
     }
 
-    fn split_tab_lines(&self, key: Key) -> Vec<Line> {
-        let is_expanded = self.is_split_expanded();
+    fn tab_lines(&self, key: &Key) -> Vec<Line> {
+        let pane = self.side.tabs.pane_of(key).unwrap_or_default();
+        let has_room = !self.was_narrow_workspace.get();
+        let tabs = &self.side.tabs;
+        let is_expanded = match pane {
+            Pane::Main => tabs.has_split() && !tabs.is_split_shown(),
+            Pane::Split => self.is_split_expanded(),
+        };
+        let can_expand = has_room && (pane == Pane::Split || tabs.has_split());
+        let (expands, moves, closes) = (key.clone(), key.clone(), key.clone());
         let (icon, words) = match is_expanded {
             true => ("minimize-2", "Collapse"),
             false => ("maximize-2", "Expand"),
         };
-        let close_key = key.clone();
-        vec![
-            Line {
-                icon: Some(icon),
-                ..Line::new(words, move |shell, window, cx| {
-                    shell.select_split_tab(&key, window, cx);
-                    match is_expanded {
-                        true => shell.restore_split(window, cx),
-                        false => shell.expand_split(window, cx),
-                    }
-                })
-            },
-            Line {
-                icon: Some("x"),
-                ..Line::new("Close tab", move |shell, window, cx| {
-                    shell.close_split_tab(&close_key, window, cx);
-                })
-            },
-        ]
+        let expand = Line {
+            icon: Some(icon),
+            ..Line::new(words, move |shell, window, cx| {
+                shell.select_tab(&expands, window, cx);
+                match (is_expanded, pane) {
+                    (false, _) => shell.expand_active_tab(window, cx),
+                    (true, Pane::Main) => shell.show_split(true, window, cx),
+                    (true, Pane::Split) => shell.restore_split(window, cx),
+                }
+            })
+        };
+        let (icon, words, to) = match pane {
+            Pane::Main => ("panel-right", "Move to the right pane", Pane::Split),
+            Pane::Split => ("panel-left", "Move to the left pane", Pane::Main),
+        };
+        let move_over = Line {
+            icon: Some(icon),
+            ..Line::new(words, move |shell, window, cx| {
+                shell.move_tab(&moves, to, window, cx);
+            })
+        };
+        let close = Line {
+            icon: Some("x"),
+            ..Line::new("Close tab", move |shell, window, cx| {
+                shell.close_tab(&closes, window, cx);
+            })
+        };
+        let expand = can_expand.then_some(expand);
+        expand.into_iter().chain([move_over, close]).collect()
     }
 
-    pub(crate) fn show_split_tab_menu(
+    pub(crate) fn show_tab_menu(
         &mut self,
         key: &Key,
         at: Point<Pixels>,
@@ -751,10 +760,7 @@ impl Shell {
             };
             return self.show_artifact_menu(*artifact, place, at, window, cx);
         }
-        let mut lines = self.split_tab_lines(key.clone());
-        if self.is_narrow_workspace(window) {
-            lines.remove(0);
-        }
+        let lines = self.tab_lines(key);
         self.show_menu(at, lines, window, cx);
     }
 }
@@ -1137,7 +1143,7 @@ mod tests {
                             assert_eq!(space_titles.last().map(String::as_str), Some("Delete…"));
                             shell.leave_over(window, cx);
 
-                            shell.show_split_tab_menu(
+                            shell.show_tab_menu(
                                 &Key::File("README.md".to_owned()),
                                 point(px(20.), px(20.)),
                                 window,
@@ -1148,7 +1154,10 @@ mod tests {
                                 .into_iter()
                                 .map(|l| l.title)
                                 .collect();
-                            assert_eq!(split_tab_titles, vec!["Expand", "Close tab"]);
+                            assert_eq!(
+                                split_tab_titles,
+                                vec!["Expand", "Move to the left pane", "Close tab"]
+                            );
                             shell.leave_over(window, cx);
 
                             let art_summary = shell

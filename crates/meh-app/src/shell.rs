@@ -1265,11 +1265,11 @@ impl Shell {
                 }
                 match focus {
                     TabFocus::Tab(key) => {
-                        self.select_split_tab(&key, window, cx);
+                        self.select_tab(&key, window, cx);
                         return;
                     }
                     TabFocus::Conversation => {
-                        if self.is_side_alone(window) {
+                        if self.is_conversation_covered(window) {
                             self.show_conversation(window, cx);
                         }
                     }
@@ -1496,7 +1496,7 @@ impl Shell {
         if let (At::Thread(thread), Some((tab, expanded))) = (at, opens) {
             self.open_tab_in(thread, tab, expanded, window, cx);
         }
-        self.side.covers_main = self.is_side_alone(window);
+        self.side.covers_main = self.is_conversation_covered(window);
         self.sync_standalone_artifact(window, cx);
         self.see_if_its_front(window, cx);
         self.read_shown(cx);
@@ -2146,7 +2146,7 @@ impl Shell {
             return None;
         }
         let thread = match self.at {
-            At::Thread(_) if self.is_side_alone(window) => return None,
+            At::Thread(_) if self.is_conversation_covered(window) => return None,
             At::Thread(thread) => thread,
             _ => return None,
         };
@@ -2186,7 +2186,7 @@ impl Shell {
         matches!(self.at, At::Thread(_))
             && !self.is_covered(cx)
             && !self.shows_trouble
-            && !self.is_side_alone(window)
+            && !self.is_conversation_covered(window)
     }
 
     pub(crate) fn toggle_conversation_view(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -2562,16 +2562,23 @@ impl Shell {
             .into_any_element()
     }
 
+    fn shows_page_strip(&self, window: &Window) -> bool {
+        self.is_split_expanded() || self.is_on_main_tab(window)
+    }
+
     fn render_main(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let refused = matches!(
             self.hub.read(cx).status,
             Status::Refused(_) | Status::Suspended | Status::TooOld
         );
-        let on_tab = self.is_side_alone(window);
-        let is_expanded = self.is_split_expanded();
+        let on_tab = self.is_conversation_covered(window);
+        let shows_strip = self.shows_page_strip(window);
         let (content, composer) = match self.at {
             _ if refused || self.shows_trouble => (self.render_nothing(cx), false),
-            At::Thread(_) if on_tab => (self.render_split_alone(window, cx), true),
+            At::Thread(_) if self.is_split_alone(window) => {
+                (self.render_split_alone(window, cx), true)
+            }
+            At::Thread(_) if on_tab => (self.render_main_tab(window, cx), true),
             At::Thread(thread) => (self.render_thread(thread, cx), true),
             At::New(_) => (div().into_any_element(), true),
             At::Licenses => (self.render_licenses(), false),
@@ -2590,7 +2597,7 @@ impl Shell {
         };
         let room = self.room.clone();
         let is_centred = composer && matches!(self.at, At::New(_));
-        let strip_height = (is_expanded && self.is_page_shown(cx) && self.expired(cx).is_none())
+        let strip_height = (shows_strip && self.is_page_shown(cx) && self.expired(cx).is_none())
             .then(|| {
                 let max_strip = (f32::from(window.viewport_size().height) * 0.45).max(160.);
                 self.page.read(cx).strip_height().min(max_strip)
@@ -2726,7 +2733,7 @@ impl Render for Shell {
         self.hide_sidebar_when_narrow_again(window);
         self.sync_overview(window, cx);
         let hidden = self.is_sidebar_hidden(window);
-        let alone = self.is_side_alone(window);
+        let alone = self.is_conversation_covered(window);
         if std::mem::replace(&mut self.side.covers_main, alone) != alone {
             self.see_if_its_front(window, cx);
             if !alone {
@@ -2827,7 +2834,6 @@ impl Render for Shell {
             self.render_setup(window, cx)
         } else {
             let right_pane = self.render_right_pane(window, cx);
-            let overview = self.render_docked_overview(window, cx);
             div()
                 .flex_1()
                 .min_h_0()
@@ -2855,27 +2861,25 @@ impl Render for Shell {
                                     main.pr(px(HANDLE))
                                         .child(self.render_edge(ResizeEdge::Split, cx))
                                 })
-                                .child(self.render_main(window, cx)),
+                                .child(self.render_main(window, cx))
+                                .children(self.render_main_drop_preview(window, cx)),
                         )
                         .children(right_pane)
-                        .children(overview)
                         .children(self.render_split_drop_preview(window, cx)),
                 )
                 .into_any_element()
         };
         let widths = self.widths(window);
         let window_width = f32::from(window.viewport_size().width);
-        let overview_left =
-            (widths.docked_overview() > 0.).then(|| window_width - widths.docked_overview());
         let split_left = self
             .is_right_pane_visible(window)
-            .then(|| overview_left.unwrap_or(window_width) - widths.right_pane());
+            .then(|| window_width - widths.right_pane());
         let place = {
             let (region, holes) = (self.region.clone(), self.holes.clone());
             let (page, under) = (self.page.clone(), self.under.clone());
             let shell_weak = cx.weak_entity();
             let can_join = self.can_join;
-            let strip_on = self.is_split_expanded();
+            let strip_on = self.shows_page_strip(window);
             let webs = self
                 .card_webs(cx)
                 .into_iter()
@@ -2996,7 +3000,7 @@ impl Render for Shell {
                 cx.listener(|shell, _: &ToggleSidebar, window, cx| shell.turn_sidebar(window, cx)),
             )
             .on_action(cx.listener(|shell, _: &ToggleSidePanel, window, cx| {
-                shell.toggle_side_panel(window, cx)
+                shell.toggle_right_pane(window, cx)
             }))
             .on_action(
                 cx.listener(|shell, _: &ToggleConversationView, window, cx| {
@@ -3102,13 +3106,14 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|shell, _: &Confirm, window, cx| shell.take_choice(window, cx)))
             .on_action(cx.listener(|shell, _: &Complete, window, cx| shell.complete(window, cx)))
-            .capture_any_mouse_down(cx.listener(|shell, event: &MouseDownEvent, _, cx| {
+            .capture_any_mouse_down(cx.listener(|shell, event: &MouseDownEvent, window, cx| {
                 if event.button == MouseButton::Left && shell.over.is_none() {
                     crate::panel::reply_menu::clear_active_code_selection(cx);
                 }
                 shell.is_used(cx);
                 shell.prompt_enter_guard.on_mouse_down();
                 shell.let_go_of_page(cx);
+                shell.note_used_pane(event.position, window);
             }))
             .on_drag_move(
                 cx.listener(|shell, event, window, cx| shell.drag_tab_move(event, window, cx)),
@@ -3145,12 +3150,7 @@ impl Render for Shell {
                             )
                             .child(line_at(sidebar_w))
                     })
-                    .children(
-                        [split_left, overview_left.map(|left| left + ui::OUTLINE)]
-                            .into_iter()
-                            .flatten()
-                            .map(line_at),
-                    )
+                    .children(split_left.map(line_at))
             })
             .children(titlebar::drag_strip(&self.grip, window))
             .when(self.is_covered(cx) && !is_first_run, |shell| {

@@ -1,8 +1,8 @@
 use super::{
     CHAR_WIDTH, DIMMED_OPACITY, DRAG_ROOM, MARK_WIDTH, MoreLabel, SLOT_WIDTH, TAB_GAP, TAB_PADDING,
-    TITLE_MIN, TabRow, TabShell, hidden_until_hover, render_tab_slot,
-    split_tabs::{MIN_SPLIT_TAB, OtherThread, SplitStrip, more_label},
-    tab_shell,
+    TITLE_MIN, TabRow, TabShell, hidden_until_hover,
+    panel_tabs::{MIN_SPLIT_TAB, OtherThread, PanelStrip, estimate_panel_tab_width, more_label},
+    render_tab_slot, tab_shell,
 };
 use crate::{
     icon_tiles,
@@ -14,7 +14,10 @@ use crate::{
     ui_inspector::Named as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
-use meh_client::{space_icon, spaces, tabs::layout_tabs};
+use meh_client::{
+    space_icon, spaces,
+    tabs::{Pane, layout_tabs},
+};
 use meh_proto::{id::ThreadId, thread::State};
 
 const THREAD_TAB_MAX: f32 = 260.;
@@ -249,6 +252,7 @@ impl Shell {
     pub(super) fn render_one_row_tabs(
         &self,
         current: ThreadId,
+        panes: &'static [Pane],
         available: f32,
         adds_from_more: bool,
         window: &Window,
@@ -259,9 +263,11 @@ impl Shell {
             .unwrap_or_else(|| (current, vec![current]));
         let others = threads.into_iter().filter(|thread| *thread != current);
         let mut other_threads: Vec<_> = others.map(|it| self.other_thread(it, cx)).collect();
-        let is_active = !self.is_side_alone(window);
+        let is_active = !self.is_conversation_covered(window);
         let close_width = if current == root { 0. } else { CLOSE_WIDTH };
-        let widest_label = more_label(self.side.tabs.split.len(), &other_threads);
+        let tabs = panes.iter().map(|pane| self.side.tabs.of(*pane).len());
+        let tabs: usize = tabs.sum();
+        let widest_label = more_label(tabs, &other_threads);
         let leading = self.thread_tab_leading_width((root, current), is_active, cx);
         let both = MIN_THREAD_TAB + leading + close_width + TAB_GAP + MIN_SPLIT_TAB;
         let needed = both + 3. * TAB_GAP + widest_label.width(true);
@@ -270,7 +276,7 @@ impl Shell {
             true => MIN_THREAD_TAB + leading + close_width,
             false => MIN_SPLIT_TAB,
         };
-        let has_more = !is_active || self.side.tabs.has_split() || !other_threads.is_empty();
+        let has_more = !is_active || tabs > 0 || !other_threads.is_empty();
         let hides_tabs = has_more && available < alone + for_more;
         let fits = (is_active && !hides_tabs) || available >= needed;
         let (thread_tab, thread_width) = if fits {
@@ -281,7 +287,8 @@ impl Shell {
             other_threads.insert(0, self.other_thread(current, cx));
             (None, 0.)
         };
-        let strip = SplitStrip {
+        let strip = PanelStrip {
+            panes,
             available,
             thread_width,
             drag_room: DRAG_ROOM,
@@ -289,7 +296,7 @@ impl Shell {
             adds_from_more,
             hides_tabs,
         };
-        let mut row = self.render_split_tabs(strip, window, cx);
+        let mut row = self.render_panel_tabs(strip, window, cx);
         if is_active && hides_tabs {
             let is_subthread = current != root;
             row.tabs
@@ -308,7 +315,7 @@ impl Shell {
         }
     }
 
-    pub(super) fn render_thread_tabs(
+    pub(super) fn render_main_tabs(
         &self,
         (root, threads): (ThreadId, &[ThreadId]),
         available: f32,
@@ -318,19 +325,74 @@ impl Shell {
         let At::Thread(current) = self.at else {
             return TabRow::default();
         };
+        let tabs = &self.side.tabs.main;
+        let target = self.active_tab_drag(cx).and_then(|active| active.target);
+        let has_slot = matches!(target, Some(DropTarget::MainBar(_) | DropTarget::Main));
+        if tabs.is_empty() && !has_slot {
+            return self.render_thread_tabs((root, threads), available, window, cx);
+        }
+        let titles = tabs.iter().map(|tab| self.tab_title(tab, cx));
+        let wanted: f32 = titles
+            .map(|title| estimate_panel_tab_width(&title) + TAB_GAP)
+            .sum();
+        let for_slot = if has_slot { SLOT_WIDTH + TAB_GAP } else { 0. };
+        let is_active = !self.is_conversation_covered(window);
+        let for_threads = match threads.len() > 1 {
+            true => min_width_of_thread_tabs(threads.len()),
+            false => MIN_THREAD_TAB + self.thread_tab_leading_width((root, root), is_active, cx),
+        };
+        let for_more = MoreLabel::of(tabs.len()).width(true) + TAB_GAP;
+        let for_tabs = TAB_GAP + MIN_SPLIT_TAB + TITLE_MIN + for_more + for_slot;
+        if available < for_threads + for_tabs {
+            return self.render_one_row_tabs(current, &[Pane::Main], available, false, window, cx);
+        }
+        let room = (available - wanted - for_slot).max(for_threads);
+        let mut row = self.render_thread_tabs((root, threads), room, window, cx);
+        let strip = PanelStrip {
+            panes: &[Pane::Main],
+            available: available - row.width.min(room) - TAB_GAP,
+            ..PanelStrip::default()
+        };
+        let panels = self.render_panel_tabs(strip, window, cx);
+        row.tabs
+            .extend(row.more.take().into_iter().chain(panels.tabs));
+        row.more = panels.more;
+        row.hides_overview = panels.hides_overview;
+        row.width = available;
+        row
+    }
+
+    fn render_thread_tabs(
+        &self,
+        (root, threads): (ThreadId, &[ThreadId]),
+        available: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> TabRow {
+        let At::Thread(current) = self.at else {
+            return TabRow::default();
+        };
+        let in_sight = !self.is_conversation_covered(window);
         if threads.len() > 1 && available < min_width_of_thread_tabs(threads.len()) {
             let others = threads.iter().filter(|thread| **thread != current);
             let others: Vec<_> = others.map(|it| self.other_thread(*it, cx)).collect();
-            let (tab, width) = self.render_thread_tab((root, current), true, THREAD_TAB_MAX, cx);
+            let (tab, width) =
+                self.render_thread_tab((root, current), in_sight, THREAD_TAB_MAX, cx);
             let label = more_label(0, &others);
             let is_compact = available < width + 2. * TAB_GAP + label.width(false);
             return TabRow {
                 tabs: vec![tab],
                 more: Some(self.render_more_threads(others, &label, is_compact, cx)),
+                width: width + TAB_GAP + label.width(is_compact),
+                hides_overview: false,
             };
         }
-        let (thread_tab, thread_width) =
-            self.render_thread_tab((root, root), current == root, THREAD_TAB_MAX, cx);
+        let (thread_tab, thread_width) = self.render_thread_tab(
+            (root, root),
+            in_sight && current == root,
+            THREAD_TAB_MAX,
+            cx,
+        );
         let subthreads: Vec<Subthread> = {
             let tabs = self.tabs_of_thread(root, self.hub.read(cx));
             let places = tabs.map(|tabs| tabs.subthreads.as_slice()).unwrap_or(&[]);
@@ -381,7 +443,7 @@ impl Shell {
                 elements.push(render_tab_slot(cx));
             }
             let subthread = &remaining[idx];
-            let is_active = subthread.thread == current;
+            let is_active = in_sight && subthread.thread == current;
             let is_dimmed = slot.is_none() && dragged == Some(subthread.thread);
             elements
                 .push(self.render_subthread_tab(root, subthread, is_active, is_dimmed, window, cx));
@@ -398,6 +460,11 @@ impl Shell {
             }
         });
         let hidden: Vec<_> = hidden.collect();
+        let shown = placed.visible.iter().map(|&at| widths[at] + TAB_GAP);
+        let mut width = thread_width + for_slot + shown.sum::<f32>();
+        if !hidden.is_empty() {
+            width += TAB_GAP + MoreLabel::of(hidden.len()).width(false);
+        }
         let more = (!hidden.is_empty()).then(|| {
             let label = MoreLabel::of(hidden.len());
             self.render_more_threads(hidden, &label, false, cx)
@@ -405,6 +472,8 @@ impl Shell {
         TabRow {
             tabs: elements,
             more,
+            width,
+            hides_overview: false,
         }
     }
 

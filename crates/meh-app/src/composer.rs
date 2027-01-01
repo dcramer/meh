@@ -564,7 +564,7 @@ impl Shell {
             .iter()
             .any(|context| context.contains("Input"));
         let here = self.composer.is_focused(window, cx);
-        let showing_chat = !self.is_side_alone(window);
+        let showing_chat = !self.is_conversation_covered(window);
         self.running(cx)
             .filter(|_| showing_chat && self.is_composer_empty(cx) && (here || !is_typing))
     }
@@ -603,7 +603,7 @@ impl Shell {
         let At::Thread(thread) = self.at else {
             return None;
         };
-        if !self.is_side_alone(window) {
+        if !self.is_conversation_covered(window) {
             return None;
         }
         let id = self.active_card_id(window)?;
