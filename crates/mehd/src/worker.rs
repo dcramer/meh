@@ -558,9 +558,17 @@ impl Shared {
 
     async fn brings_commits(self: &Arc<Self>, of: ThreadId, to: ThreadId) -> Result<()> {
         let local = |thread| self.store.with(|store| store.local(thread));
-        let (its, to_its) = (local(of)?, local(to)?);
         let apart = |local: &Local| matches!(local.lives_in, HabitatLocation::Sandbox(_));
-        if !apart(&its) || !apart(&to_its) {
+        let to_its = local(to)?;
+        if !apart(&to_its) {
+            return Ok(());
+        }
+        let its = match local(of) {
+            Ok(its) => its,
+            Err(StoreError::NoThread) => return Ok(()),
+            Err(error) => return Err(error.into()),
+        };
+        if !apart(&its) {
             return Ok(());
         }
         self.habitat(of, &its).sync_to_repo().await?;
