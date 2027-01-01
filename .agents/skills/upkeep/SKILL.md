@@ -16,9 +16,11 @@ If you were asked about one thread or one correction, go to "Learn from one thre
    - **What the person had to say twice.** Start from what you remember about them, if you have a memory, and from commits that say
      they asked. Then read their own messages in the threads behind those. Searching threads for words such as "again" finds what
      agents wrote, not them.
-   - **What was fixed twice.** Group the fixes and reverts since the last upkeep by file, and read those that may share a cause.
+   - **What was fixed twice.** Search the messages of fixes and reverts by cause, over at least two weeks. Grouped by file, they
+     only show what's busy.
    - **What reviews keep finding,** and which issues have the same cause.
-   - **What builds and checks cost,** from `mise trace` and `target/failed`.
+   - **What builds and checks cost,** from `scheduler/observations.jsonl` in mbx's cache folder, which has the recent builds of
+     every worktree on this computer. `mise trace` and `target/failed` know only their own worktree, so a new one has nothing.
 
    Builds come last because they're the easiest to count, and then they crowd out the rest. Unless you were asked about them, at
    most two picks are about time. A mistake counts once it happened twice, in separate changes. Count causes, not mentions.
