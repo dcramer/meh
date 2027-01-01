@@ -217,7 +217,7 @@
     },
     {
       "name": "wait",
-      "about": "Pause until CI checks, a PR review, a GitHub run/PR/commit URL, an unrelated thread, or a duration completes. Own subthreads wake you automatically. Returns immediately; end your turn instead of polling.",
+      "about": "Pause until CI checks, a PR review, a GitHub URL, a connector's event, an unrelated thread, or a duration completes. Own subthreads wake you automatically. Returns immediately; end your turn instead of polling.",
       "arguments": [
         {
           "name": "on",
@@ -226,16 +226,40 @@
           "about": "Targets: \"checks\" (PR or last push), \"review\", GitHub run/commit/PR URL, or unrelated thread branch/link/ID. Omit for a timer"
         },
         {
+          "name": "event",
+          "kind": "object",
+          "required": false,
+          "about": "A connector's event from event_list: {\"connector\": \"…\", \"name\": \"…\", \"arguments\": {…}}, with arguments as its input_schema says"
+        },
+        {
           "name": "why",
           "kind": "string",
           "required": false,
-          "about": "Short label for a timer or single GitHub URL wait (e.g. \"Apple to notarize\"). Ignored for checks/review/thread waits"
+          "about": "Short label for a timer or single GitHub URL wait (e.g. \"Apple to notarize\"). Ignored for checks/review/thread/event waits"
         },
         {
           "name": "deadline",
           "kind": "string",
           "required": false,
           "about": "Max wait duration, e.g. 30m, 2h, 1h30m (default 1h, max 24h). Replaces any prior timer wait"
+        }
+      ]
+    },
+    {
+      "name": "event_list",
+      "about": "List events of this thread's connectors that wait can wait for, such as a new comment, each with the arguments it takes. Use one with wait's event instead of polling a connector's tools.",
+      "arguments": [
+        {
+          "name": "connector",
+          "kind": "string",
+          "required": false,
+          "about": "Only this connector's events"
+        },
+        {
+          "name": "name",
+          "kind": "string",
+          "required": false,
+          "about": "Only the event with this name"
         }
       ]
     },

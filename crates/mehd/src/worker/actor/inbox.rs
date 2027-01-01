@@ -300,7 +300,13 @@ fn ends(over: Over) -> Change {
         .zip(notes)
         .map(|(wait, note)| {
             let (id, end) = (wait.id, over.end);
-            EventKind::WaitOver { id, end, note }
+            let taken = over.taken.clone();
+            EventKind::WaitOver {
+                id,
+                end,
+                note,
+                taken,
+            }
         })
         .collect();
     if let Some(next) = over.continue_with {

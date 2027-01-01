@@ -1,5 +1,5 @@
 use crate::{
-    local_device::LocalDevice,
+    local_device::{LocalDevice, events::AwaitedEvent},
     log_error, now_ms,
     tools::{find_here, find_raw, in_another, saved_call, state, work},
     worker::{Update, WorkerError},
@@ -31,6 +31,7 @@ const LOOK: Duration = Duration::from_secs(3);
 pub struct WaitFor {
     #[serde(default)]
     on: Vec<String>,
+    event: Option<AwaitedEvent>,
     why: Option<String>,
     minutes: Option<f64>,
 }
@@ -145,8 +146,10 @@ impl LocalDevice {
         }
         let why = wait.why.as_deref().and_then(in_a_line);
         match (&mut all[..], why) {
+            ([], _) if wait.event.is_some() => {}
             ([], None) if wait.minutes.is_none() => {
-                return Err("say what to wait for in on, or how long with deadline".into());
+                let why = "say what to wait for in on or event, or how long with deadline";
+                return Err(why.into());
             }
             ([], why) => {
                 let lasts = || formatting::minutes(until_ms - now);
@@ -155,7 +158,16 @@ impl LocalDevice {
             ([(Awaited::Build { .. }, text)], Some(why)) => *text = why,
             _ => {}
         }
-        let texts: Vec<_> = all.iter().map(|(_, text)| text.clone()).collect();
+        let mut all: Vec<_> = all
+            .into_iter()
+            .map(|its| (WaitId::made_at(now), its))
+            .collect();
+        if let Some(event) = wait.event {
+            let id = WaitId::made_at(now);
+            let event = self.subscribe_to_event(thread, id, until_ms, event);
+            all.push((id, event.await?));
+        }
+        let texts: Vec<_> = all.iter().map(|(_, (_, text))| text.clone()).collect();
         let mut reply = serde_json::json!({
             "waiting_for": texts,
             "deadline_minutes": minutes,
@@ -166,8 +178,8 @@ impl LocalDevice {
         }
         let ends = reply.to_string();
         let has_deadline = wait.minutes.is_some();
-        let waits = all.into_iter().map(|(what, text)| Wait {
-            id: WaitId::made_at(now),
+        let waits = all.into_iter().map(|(id, (what, text))| Wait {
+            id,
             what,
             text,
             until_ms,

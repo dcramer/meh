@@ -16,7 +16,7 @@ use meh_link::{
 use meh_proto::{
     content::Block,
     event::{EventKind, ModelChoice, NotePermission, PermissionEnd},
-    id::{PermissionId, ProfileId, ProjectId},
+    id::{PermissionId, ProfileId},
     thread::Needs,
 };
 use meh_testing::soon;
@@ -31,24 +31,24 @@ const NEW_NAME: &str = "atlas";
 const OUTCOME: &str = "called atlas now";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum LinkBreaks {
+pub enum LinkBreaks {
     Never,
     BeforeTheYes,
     BeforeTheAgentIsAnswered,
     BeforeTheReceipt,
 }
 
-struct Both {
-    office: Office,
-    runtime: FakeAgentRuntime,
-    device: LocalDevice,
-    breaks_now: Arc<Notify>,
+pub struct Both {
+    pub office: Office,
+    pub runtime: FakeAgentRuntime,
+    pub device: LocalDevice,
+    pub breaks_now: Arc<Notify>,
     _running: JoinSet<()>,
     _folder: meh_testing::TestDir,
 }
 
 impl Both {
-    async fn new() -> Self {
+    pub async fn new() -> Self {
         let office = Office::that_works();
         let folder = meh_testing::TestDir::new();
         let repo = folder.repository("repo");
@@ -65,7 +65,7 @@ impl Both {
             sandbox: None,
             id: office.thread,
             title: Some("Name it".into()),
-            target: ProjectId::made_at(1).into(),
+            target: office.project.into(),
             profile: ProfileId::made_at(1),
             choice: ModelChoice {
                 model: "m".into(),
@@ -100,7 +100,7 @@ impl Both {
         }
     }
 
-    async fn links(&self, breaks: LinkBreaks) -> JoinHandle<()> {
+    pub async fn links(&self, breaks: LinkBreaks) -> JoinHandle<()> {
         let (gateway, id) = (self.office.gateway.clone(), self.office.worker.id);
         let (link, mut orders) = gateway.link(id);
         let (session, mut reports) = self.device.open(None).await;
@@ -184,7 +184,7 @@ impl Both {
 }
 
 fn is_outcome(what: &GatewayRequest) -> bool {
-    matches!(what, GatewayRequest::Thread(its) if matches!(its.command, ThreadRequest::PermissionOver(_)))
+    matches!(what, GatewayRequest::Thread(its) if matches!(its.command, ThreadRequest::PermissionOver(_) | ThreadRequest::EventHappened(_)))
 }
 
 #[tokio::test]

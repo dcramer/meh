@@ -5,7 +5,7 @@ use super::{
 use crate::rpc::{RpcRequest, requests};
 use meh_proto::{
     content::Block,
-    event::{EventKind, ModelChoice, ReplyTo, Sender, WaitEnd},
+    event::{EventKind, EventOutcome, ModelChoice, ReplyTo, Sender, WaitEnd},
     excerpt,
     extension::Tried,
     folder::{Look, Place, Seen, Watched},
@@ -194,6 +194,7 @@ impl ThreadCommand {
                     id: *wait,
                     end: WaitEnd::Cancelled,
                     note: format!("Stopped waiting for {}.", its.text),
+                    taken: None,
                 })
             }
             Self::EditGoal { goal, text } => {
@@ -321,6 +322,7 @@ requests! {
             call: String,
             outcome: PermissionOutcome,
         } => OutcomeReceipt;
+        EventHappened { wait: WaitId, outcome: EventOutcome } => super::events::EventReceipt;
         SuggestTitle {
             #[serde(default, skip_serializing_if = "Option::is_none")]
             current: Option<String>,
@@ -360,6 +362,7 @@ impl ThreadRequest {
             | Self::DrewScreen(_)
             | Self::SayTried(_)
             | Self::PermissionOver(_)
+            | Self::EventHappened(_)
             | Self::SuggestTitle(_) => None,
         }
     }

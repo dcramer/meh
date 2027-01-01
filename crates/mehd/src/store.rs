@@ -115,7 +115,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 const WAITS: Duration = Duration::from_secs(5);
 const QUERIES_KEPT_READY: usize = 128;
 
-pub const STEPS: [Step; 60] = [
+pub const STEPS: [Step; 61] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -250,6 +250,7 @@ pub const STEPS: [Step; 60] = [
         "ThreadTarget: space",
     ]),
     Step::Sql(server_names::STEP),
+    Step::Saves(&["Awaited: event"]),
 ];
 
 const LISTS_ALL_IT_JUST_HEARD: &str = "

@@ -299,10 +299,28 @@ pub fn every_kind() -> Vec<EventKind> {
             is_automatic: false,
             auto_track: Default::default(),
         }),
+        EventKind::Waiting(Wait {
+            id: wait,
+            what: Awaited::Event {
+                connector: text(),
+                event: text(),
+                subscription: id::<EventSubscriptionId>(3),
+            },
+            text: text(),
+            until_ms: 1,
+            has_deadline: false,
+            is_automatic: false,
+            auto_track: Default::default(),
+        }),
         EventKind::WaitOver {
             id: wait,
             end: WaitEnd::Happened,
             note: text(),
+            taken: Some(TakenOutcome {
+                events: vec![text()],
+                omitted: 1,
+                missed_since_ms: Some(1),
+            }),
         },
         EventKind::TurnStarted,
         EventKind::AgentMessage {

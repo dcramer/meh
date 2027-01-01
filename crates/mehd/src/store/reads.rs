@@ -6,8 +6,8 @@ use super::{
 use crate::habitat::{HabitatLocation, Worktree, sandbox::SandboxLookup};
 use meh_daemon_common::blocking_mutex::BlockingMutex;
 use meh_proto::{
-    event::{Event, EventKind, Usage},
-    id::{ProjectId, ThreadId},
+    event::{Event, EventKind, TakenOutcome, Usage},
+    id::{ProjectId, ThreadId, WaitId},
     step_summary::summarize_steps,
     thread::{Summary, ThreadTarget},
 };
@@ -119,6 +119,19 @@ impl Reads<'_> {
             Ok((id(row)?, (target(row, 1)?, json(row, 4)?)))
         })?;
         Ok(all.into_iter().collect())
+    }
+
+    pub fn taken_outcome(&self, thread: ThreadId, wait: WaitId) -> Result<Option<TakenOutcome>> {
+        let over = self.each(
+            "SELECT body FROM events WHERE thread = ?1 AND body ->> '$.kind' = 'wait_over'
+             AND body ->> '$.id' = ?2 ORDER BY seq DESC LIMIT 1",
+            params![thread.to_string(), wait.to_string()],
+            |row| json::<Event>(row, 0),
+        )?;
+        Ok(over.into_iter().next().and_then(|its| match its.kind {
+            EventKind::WaitOver { taken, .. } => taken,
+            _ => None,
+        }))
     }
 
     pub fn pending_outcomes(&self) -> Result<Vec<(ThreadId, SavedOutcome)>> {

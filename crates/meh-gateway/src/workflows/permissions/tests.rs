@@ -58,11 +58,12 @@ use meh_link::{
     },
     pairing::DeviceKind,
     rpc::RpcError,
+    shared::{Connector, McpServer, ProjectScope},
 };
 #[cfg(test)]
 use meh_proto::event::PermissionEnd;
 use meh_proto::{
-    id::{DeviceId, PermissionId, ProfileId, ProjectId, ThreadId},
+    id::{ConnectorId, DeviceId, PermissionId, ProfileId, ProjectId, ThreadId},
     thread::Summary,
 };
 use meh_testing::soon;
@@ -198,17 +199,13 @@ pub fn changes() -> Vec<Change> {
 }
 
 pub struct Office {
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "keeps test dir alive and used by unit tests")
-    )]
     bench: Bench,
     pub gateway: Gateway,
     pub worker: Worker,
     laptop: DeviceId,
     #[cfg(test)]
     phone: DeviceId,
-    project: ProjectId,
+    pub project: ProjectId,
     pub thread: ThreadId,
 }
 
@@ -390,6 +387,36 @@ impl Office {
         let who = self.who(device);
         let answer = at_once(approve_permission(self.gateway.clone(), who, asked))?;
         Ok(answer.changed)
+    }
+
+    pub fn has_connector(&self, name: &str, port: u16) {
+        let connector = Connector {
+            name: name.to_owned(),
+            server: McpServer::Http {
+                url: format!("http://0.0.0.0:{port}/mcp"),
+                secrets: BTreeMap::new(),
+                sign_in: false,
+            },
+            used_in: ProjectScope::default(),
+        };
+        let id = ConnectorId::made_at(1);
+        let added = self.bench.edits(|state| {
+            state.projects.entry(self.project).or_default();
+            state.connectors.insert(id, connector);
+        });
+        added.unwrap();
+    }
+
+    pub fn polls_events(&self) {
+        crate::workflows::events::poll_now(&self.gateway);
+    }
+
+    pub fn has_undelivered_events(&self) -> bool {
+        self.gateway.with(|core| {
+            let view = core.view();
+            let mut all = crate::components::events::of(&view).listeners.values();
+            all.any(|its| !its.outcome.is_empty())
+        })
     }
 
     pub fn says_yes(&self, permission: PermissionId) {

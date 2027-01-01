@@ -322,7 +322,11 @@ pub(crate) fn waits_for(what: &Awaited, pr: &PullRequest, summary: &Summary) -> 
             let is_its = |of| is_about(of, pr, summary);
             of.as_ref().map_or_else(|| is_on_github(&pr.url), is_its)
         }
-        Awaited::Threads { .. } | Awaited::Build { .. } | Awaited::Time | Awaited::Unknown => false,
+        Awaited::Threads { .. }
+        | Awaited::Build { .. }
+        | Awaited::Time
+        | Awaited::Event { .. }
+        | Awaited::Unknown => false,
     }
 }
 
