@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Number, Value, json};
 use std::collections::BTreeMap;
 
+const LONGEST_NAME: usize = 80;
 pub const EVENTS: &str = "io.modelcontextprotocol/events";
 pub const LIST: &str = "events/list";
 pub const POLL: &str = "events/poll";
@@ -62,9 +63,17 @@ impl EventDescriptor {
         self.delivery.contains(&Delivery::Poll)
     }
 
-    pub fn display_name(&self) -> &str {
-        let title = self.title.as_deref().map(str::trim);
-        title.filter(|it| !it.is_empty()).unwrap_or(&self.name)
+    pub fn display_name(&self) -> String {
+        let in_a_line = |text: &str| {
+            let words: Vec<_> = text.split_whitespace().collect();
+            let line: String = words.join(" ").chars().take(LONGEST_NAME).collect();
+            line
+        };
+        let title = in_a_line(self.title.as_deref().unwrap_or_default());
+        match title.is_empty() {
+            true => in_a_line(&self.name),
+            false => title,
+        }
     }
 
     pub(super) fn as_tool(&self) -> Value {

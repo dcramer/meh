@@ -830,6 +830,15 @@ pub fn events_in(view: &View, target: ThreadTarget) -> Vec<ListedEvent> {
     all
 }
 
+pub fn without_events_listed(view: &View, target: ThreadTarget) -> Vec<ToolOwner> {
+    let services = &view.mine::<State>().services;
+    let all = all_in(&view.index().state, target).filter(|serving| {
+        let learned = services.learned(serving);
+        learned.is_none_or(|its| its.has_unlisted_events())
+    });
+    all.filter_map(|serving| serving.whose()).collect()
+}
+
 pub fn serves_in(settings: &Settings, target: ThreadTarget, whose: ToolOwner) -> bool {
     all_in(settings, target).any(|serving| serving.whose() == Some(whose))
 }

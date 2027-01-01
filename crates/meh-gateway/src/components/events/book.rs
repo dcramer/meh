@@ -29,7 +29,12 @@ const LONGEST_WAIT_MS: u64 = 25 * HOUR_MS;
 const MOST_RECENT: usize = 1000;
 const MOST_ACTIVE: usize = 50;
 const LARGEST_EVENT: usize = 16 * 1024;
-const LARGEST_OUTCOME: usize = 32 * 1024;
+const LARGEST_OUTCOME: usize = 36 * 1024;
+const LARGEST_CURSOR: usize = 8 * 1024;
+const LONGEST_ID: usize = 256;
+const LONGEST_TIMESTAMP: usize = 64;
+const MOST_PAGES: u32 = 10;
+pub const MOST_EVENTS: u32 = 100;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Subscription {
@@ -48,7 +53,7 @@ pub struct Progress {
     pub expected_ms: u64,
     pub next_ms: u64,
     pub failures: u32,
-    pub trouble: Option<String>,
+    pub pages: u32,
     pub recent: VecDeque<String>,
 }
 
@@ -139,8 +144,9 @@ impl Listener {
     }
 
     fn receives(&mut self, event: &ReceivedEvent) {
-        let all = self.outcome.events.iter().map(|its| its.data.len());
-        match all.sum::<usize>() + event.data.len() > LARGEST_OUTCOME {
+        let size = |its: &ReceivedEvent| its.id.len() + its.timestamp.len() + its.data.len();
+        let all = self.outcome.events.iter().map(size);
+        match all.sum::<usize>() + size(event) > LARGEST_OUTCOME {
             true => self.outcome.omitted += 1,
             false => self.outcome.events.push(event.clone()),
         }
@@ -159,8 +165,8 @@ fn received(event: EventOccurrence) -> (Option<u64>, ReceivedEvent) {
     let data = event.data.to_string();
     let kept = truncate_utf8_bytes(&data, LARGEST_EVENT);
     let received = ReceivedEvent {
-        id: event.event_id,
-        timestamp: event.timestamp,
+        id: truncate_utf8_bytes(&event.event_id, LONGEST_ID).to_owned(),
+        timestamp: truncate_utf8_bytes(&event.timestamp, LONGEST_TIMESTAMP).to_owned(),
         is_truncated: kept.len() < data.len(),
         data: kept.to_owned(),
     };
@@ -324,11 +330,9 @@ impl Book {
             progress.polled_ms = None;
         }
         let listener = self.listeners.entry((id, thread)).or_default();
-        if listener.joined_ms == 0 || listener.outcome.ended.is_some() {
-            *listener = Listener {
-                joined_ms: now_ms,
-                ..Listener::default()
-            };
+        if listener.joined_ms == 0 || listener.outcome.ended.take().is_some() {
+            listener.joined_ms = now_ms;
+            listener.has_caught_up = false;
         }
         listener.over_ms = None;
         if listener.waits.iter().all(|its| its.id != wait.id) {
@@ -369,32 +373,40 @@ impl Book {
         let may_have_missed =
             arrived.has_dropped_cursor || is_late || page.truncated && arrived.sent_cursor;
         let missed_since_ms = progress.polled_ms.filter(|_| may_have_missed);
+        let most = MOST_EVENTS as usize;
+        let unread = page.events.len().saturating_sub(most) as u64;
         let mut new = vec![];
-        for event in page.events {
-            if !progress.recent.contains(&event.event_id) {
-                progress.recent.push_back(event.event_id.clone());
-                new.push(received(event));
+        for event in page.events.into_iter().take(most) {
+            let (occurred_ms, event) = received(event);
+            if !progress.recent.contains(&event.id) {
+                progress.recent.push_back(event.id.clone());
+                new.push((occurred_ms, event));
             }
         }
+        let cursor = page.cursor.filter(|its| its.len() <= LARGEST_CURSOR);
         let extra = progress.recent.len().saturating_sub(MOST_RECENT);
         progress.recent.drain(..extra);
-        let has_moved = !new.is_empty() || progress.cursor != page.cursor;
-        let has_more = page.has_more && has_moved && page.cursor.is_some();
-        let interval_ms = match has_more {
-            true => NEXT_PAGE_MS,
-            false => page
+        let has_moved = !new.is_empty() || progress.cursor != cursor;
+        let has_more = page.has_more && has_moved && cursor.is_some();
+        let pages = match has_more && progress.pages + 1 < MOST_PAGES {
+            true => progress.pages + 1,
+            false => 0,
+        };
+        let interval_ms = match pages {
+            1.. => NEXT_PAGE_MS,
+            0 => page
                 .next_poll_ms
                 .unwrap_or_default()
                 .clamp(SHORTEST_INTERVAL_MS, LONGEST_INTERVAL_MS),
         };
         *progress = Progress {
             account: arrived.account,
-            cursor: page.cursor,
+            cursor,
+            pages,
             polled_ms: Some(now_ms),
             expected_ms: now_ms + interval_ms,
             next_ms: now_ms + interval_ms,
             failures: 0,
-            trouble: None,
             recent: std::mem::take(&mut progress.recent),
         };
         for (thread, listener) in self.listeners_of_mut(id) {
@@ -409,17 +421,12 @@ impl Book {
                     listener.receives(event);
                 }
             }
+            listener.outcome.omitted += unread;
             listener.has_caught_up |= !has_more;
         }
     }
 
-    pub fn fail(
-        &mut self,
-        id: EventSubscriptionId,
-        why: String,
-        retry_after_ms: Option<u64>,
-        now_ms: u64,
-    ) {
+    pub fn fail(&mut self, id: EventSubscriptionId, retry_after_ms: Option<u64>, now_ms: u64) {
         let Some(subscription) = self.subscriptions.get_mut(&id) else {
             return;
         };
@@ -431,7 +438,6 @@ impl Book {
         let asked_ms = retry_after_ms.unwrap_or_default();
         let wait_ms = backoff_ms.max(asked_ms.min(LONGEST_RETRY_AFTER_MS));
         progress.failures = progress.failures.saturating_add(1);
-        progress.trouble = Some(why);
         progress.next_ms = now_ms + wait_ms;
     }
 
@@ -449,7 +455,7 @@ impl Book {
 
     pub fn forget_unused(&mut self, now_ms: u64) {
         self.listeners.retain(|_, its| {
-            let is_told = its.outcome.ended.is_some() && its.waits.is_empty();
+            let is_told = its.waits.is_empty() && its.outcome.says_only_that_it_ended();
             !is_told && now_ms < its.forgotten_ms()
         });
         let listeners = &self.listeners;

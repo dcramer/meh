@@ -486,8 +486,8 @@ impl AgentGateway {
         })
     }
 
-    pub fn list_events(&self, thread: ThreadId) -> Result<Vec<AvailableEvent>> {
-        events::list(&self.gateway, self.device, thread)
+    pub async fn list_events(&self, thread: ThreadId) -> Result<Vec<AvailableEvent>> {
+        events::list(&self.gateway, self.device, thread).await
     }
 
     pub async fn subscribe_to_event(

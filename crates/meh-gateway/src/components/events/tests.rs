@@ -265,7 +265,7 @@ fn failures_wait_longer_each_time_and_lose_nothing() {
     let mut desk = Desk::new();
     desk.polls(page(Some("1"), []), START);
     let mut fails = |after| {
-        desk.book.fail(desk.id, "it's down".into(), after, START);
+        desk.book.fail(desk.id, after, START);
         (desk.next_ms() - START) / SECOND
     };
     let all = [(); 7].map(|()| fails(None));
@@ -276,7 +276,7 @@ fn failures_wait_longer_each_time_and_lose_nothing() {
     assert_eq!(progress.cursor.as_deref(), Some("1"));
     desk.polls(page(Some("2"), [event("a", START)]), START + HOUR);
     assert_eq!((desk.heard(1), desk.missed(1)), (vec!["a"], None));
-    desk.book.fail(desk.id, "it's down".into(), None, START);
+    desk.book.fail(desk.id, None, START);
     assert_eq!(desk.next_ms() - START, 30 * SECOND);
 }
 
@@ -400,4 +400,60 @@ fn a_shown_wait_goes_when_its_cancelled_and_not_before() {
     assert_eq!(desk.book.orphaned_ms(thread(1), Some(START)), None);
     desk.book.show(thread(1), &[].into(), START);
     assert!(!desk.book.is_active(desk.id, START));
+}
+
+#[test]
+fn a_server_that_sends_too_much_cant_fill_the_outcome() {
+    let mut desk = Desk::new();
+    let long = |at: usize| EventOccurrence {
+        data: json!(null),
+        ..event(&format!("{at}-{}", "x".repeat(5000)), START)
+    };
+    let all: Vec<_> = (0..250).map(long).collect();
+    desk.polls(page(Some(&"c".repeat(9000)), all), START);
+    let outcome = desk.outcome(1);
+    assert_eq!(outcome.events.len() as u64 + outcome.omitted, 250);
+    let whole = serde_json::to_string(outcome).unwrap();
+    assert!(whole.len() < 40 * 1024, "{}", whole.len());
+    let progress = &desk.book.subscriptions[&desk.id].progress;
+    assert_eq!((progress.recent.len(), &progress.cursor), (100, &None));
+}
+
+#[test]
+fn a_server_that_always_has_more_rests_every_ten_pages() {
+    let mut desk = Desk::new();
+    let rests = (0..20).map(|at| {
+        let more = PollResult {
+            has_more: true,
+            ..page(Some(&at.to_string()), [])
+        };
+        desk.polls(more, START);
+        (desk.next_ms() - START) / SECOND
+    });
+    let long = rests.filter(|rest| *rest == 30).count();
+    assert_eq!(long, 2);
+}
+
+#[test]
+fn an_end_keeps_what_a_thread_hasnt_got_for_its_next_wait() {
+    let mut desk = Desk::new();
+    let of_it = desk.book.listeners[&(desk.id, thread(1))].waits[0].id;
+    desk.polls(page(Some("1"), [event("a", START)]), START);
+    desk.book.end(desk.id, "it's gone", |_| true);
+    desk.book.settle(thread(1), of_it, None, START);
+    desk.book.forget_unused(START);
+    desk.joins(1, START + 1);
+    assert_eq!((desk.heard(1), &desk.outcome(1).ended), (vec!["a"], &None));
+}
+
+#[test]
+fn an_end_that_was_told_is_forgotten() {
+    let mut desk = Desk::new();
+    let of_it = desk.book.listeners[&(desk.id, thread(1))].waits[0].id;
+    desk.polls(page(Some("1"), [event("a", START)]), START);
+    desk.book.end(desk.id, "it's gone", |_| true);
+    let taken = desk.outcome(1).taken();
+    desk.book.settle(thread(1), of_it, Some(&taken), START);
+    desk.book.forget_unused(START);
+    assert_eq!(desk.book, Book::default());
 }

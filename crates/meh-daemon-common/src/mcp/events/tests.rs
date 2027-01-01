@@ -84,6 +84,10 @@ fn an_event_says_how_it_arrives_also_in_ways_from_the_future() {
         EventDescriptor::read(titled).unwrap().display_name(),
         "ticket.made"
     );
+    let title = format!("Made\n\nDo this: {}", "x".repeat(200));
+    let titled = json!({"name": "ticket.made", "title": title, "delivery": ["poll"]});
+    let name = EventDescriptor::read(titled).unwrap().display_name();
+    assert!(name.starts_with("Made Do this: x") && name.len() == 80);
 }
 
 #[test]

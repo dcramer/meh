@@ -137,7 +137,6 @@ async fn an_agent_sees_which_events_it_can_wait_for() {
         pushed["delivery"] = json!(["webhook"]);
         its.events.push(pushed);
     });
-    desk.waits().await;
     let (failed, listed) = desk.calls("event_list", json!({})).await;
     assert!(!failed, "{listed}");
     let events = listed["events"].as_array().unwrap();

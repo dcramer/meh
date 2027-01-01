@@ -4,7 +4,7 @@ use crate::{
     base::work::{Did, Every, Job, Next},
     components::{
         connectors,
-        events::{self, Arrived, Poll, State},
+        events::{self, Arrived, MOST_EVENTS, Poll, State},
     },
     now_ms,
 };
@@ -19,8 +19,6 @@ use meh_link::{
 use meh_proto::id::{EventSubscriptionId, ThreadId};
 use std::{collections::BTreeSet, time::Duration};
 
-const MOST_PAGES: usize = 10;
-const MOST_EVENTS: u32 = 100;
 const RUN_LIMIT: Duration = Duration::from_secs(10 * 60);
 const POLL_LIMIT_MS: u64 = 5 * 60 * 1000;
 const NO_ROOM_MS: u64 = 2 * 1000;
@@ -172,7 +170,8 @@ fn take_turn(core: &mut Core, id: EventSubscriptionId) -> Result<Turn> {
         }
         Ok(None) => Ok(Turn::Rest(Next::Never)),
         Err(why) => {
-            edit(core, |book| book.fail(id, why.message, None, now_ms))?;
+            edit(core, |book| book.fail(id, None, now_ms))?;
+            warn_of(&why);
             Ok(Turn::Rest(next(&core.view(), id)))
         }
     }
@@ -199,13 +198,22 @@ fn receive(
     })
 }
 
+fn warn_of(why: &Refusal) {
+    tracing::warn!("exception.message" = %why.message, "couldn't poll a connector's events");
+}
+
+pub(super) fn is_busy(why: &Refusal) -> bool {
+    why.code == RESOURCE_EXHAUSTED || why.retry_after.is_some()
+}
+
 fn back_off(gateway: &Gateway, id: EventSubscriptionId, poll: &Poll, why: Refusal) -> Result<()> {
     let now_ms = now_ms();
     let retry_after_ms = why.retry_after.map(|after| after.as_millis() as u64);
-    let is_limited = why.code == RESOURCE_EXHAUSTED || retry_after_ms.is_some();
+    warn_of(&why);
+    let is_limited = is_busy(&why);
     gateway.with(|core| {
         edit(core, |book| {
-            book.fail(id, why.message, retry_after_ms, now_ms);
+            book.fail(id, retry_after_ms, now_ms);
         })?;
         let mut view = core.view();
         let its = events::of(&view).subscriptions.get(&id);
@@ -269,15 +277,13 @@ async fn poll_page(gateway: &Gateway, id: EventSubscriptionId, poll: Poll) -> Re
 }
 
 pub(super) async fn poll(gateway: Gateway, id: EventSubscriptionId) -> Did {
-    for _ in 0..MOST_PAGES {
-        let poll = match gateway.with(|core| take_turn(core, id))? {
-            Turn::Poll(poll) => poll,
-            Turn::Rest(next) => return Ok(next),
-        };
-        let polled = poll_page(&gateway, id, poll).await;
-        gateway.with(|core| core.view().mine_mut::<State>().end_poll(id));
-        polled?;
-    }
+    let poll = match gateway.with(|core| take_turn(core, id))? {
+        Turn::Poll(poll) => poll,
+        Turn::Rest(next) => return Ok(next),
+    };
+    let polled = poll_page(&gateway, id, poll).await;
+    gateway.with(|core| core.view().mine_mut::<State>().end_poll(id));
+    polled?;
     Ok(gateway.with(|core| next(&core.view(), id)))
 }
 

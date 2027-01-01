@@ -486,8 +486,9 @@ fn its_time_is_up(wait: &Wait, now_ms: u64) -> Option<Over> {
             note: format!("Heard of no {what} by then, so it stopped waiting."),
             detail: format!(
                 "You were waiting for {what}. You heard of none within the time you allowed, so \
-                 the wait is over. One may have come while this device was offline: if you wait \
-                 again, you get what you missed."
+                 the wait is over. One may have come while this device was offline. If you wait \
+                 again within the hour, you get what came since, unless its connector can't \
+                 tell: look yourself to be sure."
             ),
             ..Over::happened(vec![wait.clone()], String::new(), "")
         });

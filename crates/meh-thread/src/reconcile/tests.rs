@@ -1127,7 +1127,7 @@ fn a_late_event_wait_doesnt_say_that_nothing_happened() {
     let over = &decided.over[0];
     assert_eq!((over.end, &over.taken), (WaitEnd::TooLate, &None));
     assert!(over.note.starts_with("Heard of no "), "{}", over.note);
-    assert!(over.detail.contains("you get what you missed"));
+    assert!(over.detail.contains("look yourself to be sure"));
 }
 
 #[test]
