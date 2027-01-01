@@ -596,3 +596,33 @@ async fn a_parent_still_hears_what_a_subthread_with_a_paused_goal_answers() {
     assert!(said.contains("the person paused it"), "{said}");
     assert!(!waits_for_you, "it doesn't need the person");
 }
+
+#[tokio::test]
+async fn only_a_sandboxed_parent_misses_the_commits_of_a_subthread_thats_gone() {
+    use crate::habitat::{SandboxInstance, sandbox::layout::SandboxLayout};
+
+    let mut bench = Bench::new();
+    let (parent, child) = (bench.idle_thread().await, bench.idle_thread().await);
+    let on_another_device = ThreadId::made_at(77);
+    bench.worker.delete(child).await.unwrap();
+    for gone in [child, on_another_device] {
+        bench.worker.brings_commits(gone, parent).await.unwrap();
+    }
+
+    bench.worker.shared.store.with(|store| {
+        let mut local = store.local(parent).unwrap();
+        local.lives_in = HabitatLocation::Sandbox(SandboxInstance {
+            layout: SandboxLayout::for_thread(&bench.dir.join("sandboxes"), parent),
+            store: bench.dir.join("stores/acme/api.git"),
+            repository: "acme/api".to_owned(),
+        });
+        let change = Change {
+            local: Some(local),
+            ..Change::default()
+        };
+        store.commit(parent, 1, &change).unwrap();
+    });
+    let missing = bench.worker.brings_commits(child, parent).await;
+    let missing = missing.unwrap_err();
+    assert!(matches!(missing, WorkerError::Store(StoreError::NoThread)));
+}
