@@ -1482,7 +1482,8 @@ fn a_deleted_thread_isnt_found_again() {
     let finds = |bench: &mut Bench, threads: meh_link::api::Threads| {
         bench.ask(json!({"ask": "jump", "typed": "login"}));
         let found = Ok(ThreadsFound { threads });
-        bench.actor.finished(Done::Titles("login".into(), found));
+        let generation = bench.actor.search.generation();
+        bench.actor.finished(Done::FoundTitles(generation, found));
         let mut heard = bench.heard().into_iter();
         let last = heard.rfind(|said| said["heard"] == "found");
         last.expect("it's told")["groups"].to_string()
@@ -2113,6 +2114,7 @@ mod lock;
 mod notifications;
 mod outside;
 mod panel;
+mod search;
 mod sign_ins;
 mod spaces;
 mod usage;

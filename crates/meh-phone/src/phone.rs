@@ -6,6 +6,7 @@ mod media;
 mod panel;
 mod project_icons;
 mod screens;
+mod search;
 
 use crate::{
     commands::{Ask, Asked, PageOf, WhileLocked},
@@ -68,7 +69,6 @@ use meh_client::{
     now_ms,
     oauth_callback::OAuthCallbackServer,
     pasted_env::{self, PastedEnv},
-    search::{Looking, Typed},
     sidebar,
     skills::Offers,
     speech::Vocabulary,
@@ -103,6 +103,7 @@ use meh_link::{
     habitat::HabitatKind,
     keys::DeviceKey,
     reporting,
+    search::Results,
     shared::ToolOwner,
 };
 use meh_phone_api::{self as api, GatewayStatus, PhoneEvent};
@@ -111,6 +112,7 @@ use meh_proto::{
     id::{DeviceId, ProfileId, ThreadId},
 };
 use project_icons::ProjectIcons;
+use search::{PendingJump, ThreadSearch};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -155,7 +157,8 @@ enum Done {
         Option<meh_screens::view::Side>,
         Result<Option<Said>, ClientError>,
     ),
-    Titles(String, Result<ThreadsFound, ClientError>),
+    FoundTitles(u64, Result<ThreadsFound, ClientError>),
+    FoundMessages(u64, Result<Results, ClientError>),
     DoorOpened(
         Option<u64>,
         Option<ProfileId>,
@@ -438,7 +441,8 @@ struct Actor {
     space_form: SpaceForm,
     permission_sheet: PermissionSheet,
     models: Models,
-    looking: Looking,
+    search: ThreadSearch,
+    pending_jump: Option<PendingJump>,
     usage: Usage,
     load: DeviceLoad,
     keys: Keys,
@@ -562,7 +566,8 @@ impl Actor {
             space_form: SpaceForm::default(),
             permission_sheet: PermissionSheet::default(),
             models: Models::default(),
-            looking: Looking::default(),
+            search: ThreadSearch::default(),
+            pending_jump: None,
             usage: Usage::default(),
             load: DeviceLoad::default(),
             keys: Keys::default(),
@@ -736,8 +741,8 @@ impl Actor {
             let was_disconnected = self.is_disconnected();
             self.standing = standing;
             self.tell_standing();
-            if was_disconnected != self.is_disconnected() && !self.looking.words().is_empty() {
-                self.tell_found(self.looking.words());
+            if was_disconnected != self.is_disconnected() && self.search.is_active() {
+                self.tell_found();
             }
         }
     }
@@ -1033,15 +1038,8 @@ impl Actor {
                 self.attached(id, of, generation, kept);
             }
             Done::Paired(attempt, result, id) => self.paired(attempt, result, id),
-            Done::Titles(typed, Ok(found)) => {
-                if self.looking.words() == typed.trim() {
-                    self.looking.found_titles(found);
-                    self.tell_found(&typed);
-                }
-            }
-            Done::Titles(_, Err(error)) => {
-                tracing::warn!("exception.message" = %error, "the gateway didn't search titles");
-            }
+            Done::FoundTitles(generation, answer) => self.found_titles(generation, answer),
+            Done::FoundMessages(generation, answer) => self.found_messages(generation, answer),
             Done::AgentSignInBegan(profile, began) => {
                 let said = self.sign_ins.began(&mut self.board, profile, began);
                 self.tell_each(said);
@@ -1613,6 +1611,8 @@ impl Actor {
                 }
             }
             Ask::Chose { thread } => {
+                self.pending_jump
+                    .take_if(|jump| Some(jump.thread) != thread);
                 self.you.chooses(thread, now_ms());
                 self.dirty = true;
             }
@@ -1632,6 +1632,9 @@ impl Actor {
                 self.page
                     .set_conversation_view(self.you.last().conversation_view());
                 self.page.open(&self.board, thread, None);
+                if let Some(jump) = self.pending_jump.take() {
+                    self.page.find(jump.thread, jump.seq, jump.words);
+                }
                 self.waiting = None;
                 self.dirty = true;
             }
@@ -1639,6 +1642,7 @@ impl Actor {
                 self.open_seq += 1;
                 self.you.closes(self.page.thread(), now_ms());
                 self.page.close();
+                self.pending_jump = None;
                 self.dirty = true;
             }
             Ask::OpenLink { url } => self.open_link(&url),
@@ -1657,7 +1661,9 @@ impl Actor {
                 }
                 Some(PageOf::Html | PageOf::Artifact) => {}
             },
-            Ask::JumpTo { thread, seq, words } => self.page.find(thread, seq, words),
+            Ask::JumpTo { thread, seq, words } => {
+                self.jump_to(PendingJump { thread, seq, words });
+            }
             Ask::JumpToReply { thread } => self.jump_to_reply(thread),
             Ask::Dismiss => self.page.dismiss(),
             Ask::Say {
@@ -1787,7 +1793,7 @@ impl Actor {
                 text,
                 from_prompt,
             } => return self.send_artifact_message(id, thread, artifact, name, text, from_prompt),
-            Ask::Jump { typed } => self.jump(typed),
+            Ask::Jump { typed } => self.search(&typed),
             Ask::Skills {
                 thread,
                 project,
@@ -2625,32 +2631,6 @@ impl Actor {
         }
         self.board.change(asked);
         self.reply(id, Ok(Value::Null));
-    }
-
-    fn jump(&mut self, typed: String) {
-        self.looking.start(&typed);
-        self.tell_found(&typed);
-        let titles = Typed::read(&self.board.index, &typed).titles();
-        let Some((titles, link)) = titles.zip(self.board.link.as_ref()) else {
-            return;
-        };
-        let (asked, done) = (link.ask(titles), self.done.clone());
-        self.runtime.spawn(async move {
-            let _ = done.send(Done::Titles(typed, asked.await));
-        });
-    }
-
-    fn tell_found(&self, typed: &str) {
-        let connected = self.has_synced && !self.is_disconnected();
-        let groups = view::found(
-            &self.board.index,
-            typed,
-            &self.looking,
-            now_ms(),
-            connected,
-            self.can_operate(),
-        );
-        self.tell(json!({"heard": "found", "typed": typed, "groups": groups}));
     }
 
     fn open_link(&mut self, url: &str) {

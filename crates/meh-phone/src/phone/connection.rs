@@ -15,7 +15,6 @@ use meh_client::{
     client_state::Stores,
     link::{Link, Told, forget_this_app},
     now_ms,
-    search::Looking,
     skills::Offers,
 };
 use meh_client_mock::{Mock, Pacing, Scenario};
@@ -118,7 +117,8 @@ impl Actor {
         let closed = self.permission_sheet.reset();
         self.tell_each(closed);
         self.models = Models::default();
-        self.looking = Looking::default();
+        self.search.clear();
+        self.pending_jump = None;
         self.copies.forget();
         self.handed.forgets();
         self.you.leaves_its_gateway();

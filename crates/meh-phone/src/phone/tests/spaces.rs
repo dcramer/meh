@@ -14,7 +14,7 @@ const MEMORY: &str = "space/memory";
 const FILES: &str = "space/files";
 const PICTURE: &[u8] = b"\x89PNG\r\n\x1a\nhi";
 
-struct Visit {
+pub(super) struct Visit {
     bench: Bench,
     done: UnboundedReceiver<Done>,
     mock: Mock,
@@ -22,7 +22,7 @@ struct Visit {
     heard: Vec<Value>,
 }
 
-fn visit() -> Visit {
+pub(super) fn visit() -> Visit {
     let mut bench = bench();
     let mock = Mock::new(Scenario::Spaces, Pacing::Instant);
     let link = mock.link(bench.actor.runtime.clone());
@@ -66,12 +66,23 @@ impl Visit {
         self.heard.extend(self.bench.heard());
     }
 
-    fn ask(&mut self, ask: Value) {
+    pub(super) fn ask(&mut self, ask: Value) {
         self.bench.ask(ask);
         self.draws();
     }
 
-    fn until(&mut self, is_it: impl Fn(&Value) -> bool) -> Value {
+    pub(super) fn page_finds(&mut self) -> (u64, Value) {
+        loop {
+            let finds = super::search::page_finds(&std::mem::take(&mut self.heard));
+            if let Some(found) = finds.into_iter().next() {
+                return found;
+            }
+            self.bench.page_comes();
+            self.draws();
+        }
+    }
+
+    pub(super) fn until(&mut self, is_it: impl Fn(&Value) -> bool) -> Value {
         loop {
             if let Some(at) = self.heard.iter().position(&is_it) {
                 return self.heard.drain(..=at).next_back().expect("it's there");
