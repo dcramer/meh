@@ -278,11 +278,12 @@ fn loads() -> Vec<DeviceLoad> {
 #[test]
 fn kotlin_reads_what_rust_sends() {
     let samples = [
-        ("gateway_status", serde_json::json!(statuses())),
-        ("device_list", serde_json::json!(device_lists())),
-        ("device_load", serde_json::json!(loads())),
+        ("gateway_status", serde_json::to_string_pretty(&statuses())),
+        ("device_list", serde_json::to_string_pretty(&device_lists())),
+        ("device_load", serde_json::to_string_pretty(&loads())),
     ];
     for (name, all) in samples {
-        generated_file_is_current(&format!("{FOLDER}/{name}.json"), &format!("{all:#}\n"));
+        let all = all.unwrap();
+        generated_file_is_current(&format!("{FOLDER}/{name}.json"), &format!("{all}\n"));
     }
 }
