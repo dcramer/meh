@@ -148,11 +148,11 @@ final class ThreadTests: PhoneTests {
         phone.choice("All devices").tap()
         phone.shown(search, "the search").tap()
         phone.shown(phone.keyboard, "the keyboard, once you tap the search")
+        let others = phone.app.buttons.matching(NSPredicate(format: "identifier == 'macbook' OR identifier BEGINSWITH 'atlas-'"))
+        phone.shown(others.firstMatch, "the other devices, before you type")
         search.typeText("stu")
-        Phone.comes("the search never found only studio") {
-            let found = phone.app.buttons.allElementsBoundByIndex.filter { $0.isHittable && $0.frame.maxY < search.frame.minY && $0.frame.minX >= back.minX }
-            return found.map(\.identifier) == ["studio"]
-        }
+        phone.shown(phone.app.buttons["studio"], "the device it found")
+        phone.leaves(others.firstMatch, "the other devices, once you type,")
         phone.shoot("all-devices-search")
         phone.pick("studio")
         let picked = NSPredicate(format: "identifier == 'Project' AND label CONTAINS ', studio,'")
