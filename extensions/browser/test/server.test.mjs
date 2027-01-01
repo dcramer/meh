@@ -145,6 +145,8 @@ const pretendTools = (endpoint) => {
     use: ({ url }) => `### Page\n- Page URL: ${url}`,
     navigate: async ({ id, url }) => {
       await sends(id, "Page.navigate", { url });
+      const expression = `new Promise((done) => document.readyState === "loading" ? addEventListener("DOMContentLoaded", done) : done())`;
+      await sends(id, "Runtime.evaluate", { expression, awaitPromise: true });
       return "went";
     },
     link: async ({ id, url }) => {
