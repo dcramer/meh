@@ -11,25 +11,28 @@ struct YourWords: View {
 
     private var highest: CGFloat { most.map { CGFloat($0) * scale.holds(Self.line) + Bubble.over * 2 } ?? .infinity }
 
+    private var shown: AttributedString { MessageField.withMentionNames(words, color: look.text) }
+
     var body: some View {
+        let shown = self.shown
         Beside(highest: highest) {
             Button(action: correct) {
                 ViewThatFits(in: .vertical) {
-                    text
-                    ScrollView { text }.defaultScrollAnchor(.bottom)
+                    text(shown)
+                    ScrollView { text(shown) }.defaultScrollAnchor(.bottom)
                 }
                 .background(look.raise2, in: RoundedRectangle(cornerRadius: Bubble.corner))
                 .clipShape(RoundedRectangle(cornerRadius: Bubble.corner))
             }
             .buttonStyle(Press())
-            .accessibilityLabel("Your message, not sent yet: \(words)")
+            .accessibilityLabel("Your message, not sent yet: \(String(shown.characters))")
             .accessibilityHint("Opens the keyboard to correct it")
             .named("Your words")
         }
     }
 
-    private var text: some View {
-        Text(words)
+    private func text(_ shown: AttributedString) -> some View {
+        Text(shown)
             .font(.reading)
             .lineSpacing(3)
             .foregroundStyle(look.quiet)

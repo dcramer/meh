@@ -42,6 +42,7 @@ pub use speech::Speech;
 use meh_link::api::Picture;
 use std::{
     ffi::{CStr, CString, c_char, c_void},
+    ops::Range,
     path::PathBuf,
     sync::{Arc, OnceLock},
 };
@@ -282,7 +283,7 @@ fn newline_edit(asked: &str) -> Option<String> {
 }
 
 #[derive(serde::Serialize)]
-struct WireListMarker {
+struct WireMarker {
     line_start: usize,
     line_end: usize,
     marker_start: usize,
@@ -291,12 +292,13 @@ struct WireListMarker {
     label: String,
 }
 
-fn list_markers_json(text: &str) -> Option<String> {
-    let markers = meh_client::compose::list_markers(text);
-    if markers.is_empty() {
+fn markers_json(text: &str) -> Option<String> {
+    let lists = meh_client::compose::list_markers(text);
+    let mentions = meh_client::artifact_mentions::mention_tokens(text);
+    if lists.is_empty() && mentions.is_empty() {
         return None;
     }
-    let reply: Vec<_> = markers
+    let mut reply: Vec<_> = lists
         .into_iter()
         .map(|item| {
             let (kind, label) = match item.kind {
@@ -309,7 +311,7 @@ fn list_markers_json(text: &str) -> Option<String> {
                     ("task_done", String::new())
                 }
             };
-            WireListMarker {
+            WireMarker {
                 line_start: item.line.start,
                 line_end: item.line.end,
                 marker_start: item.marker.start,
@@ -319,6 +321,18 @@ fn list_markers_json(text: &str) -> Option<String> {
             }
         })
         .collect();
+    reply.extend(mentions.into_iter().map(|mention| {
+        let Range { start, end } = mention.range;
+        WireMarker {
+            line_start: text[..start].rfind('\n').map_or(0, |at| at + 1),
+            line_end: text[end..].find('\n').map_or(text.len(), |at| end + at),
+            marker_start: start,
+            marker_end: end,
+            kind: "mention",
+            label: mention.label,
+        }
+    }));
+    reply.sort_by_key(|marker| marker.marker_start);
     serde_json::to_string(&reply).ok()
 }
 
@@ -351,7 +365,7 @@ pub unsafe extern "C" fn meh_phone_list_markers(
         hear,
         context: context as usize,
     };
-    if let Some(markers) = text(asked).and_then(|asked| list_markers_json(&asked)) {
+    if let Some(markers) = text(asked).and_then(|asked| markers_json(&asked)) {
         caller.tell(markers);
     }
 }
@@ -404,8 +418,8 @@ mod tests {
 
     #[test]
     fn list_markers_ffi_returns_bullets_ordered_and_tasks() {
-        assert_eq!(list_markers_json("plain text"), None);
-        let raw = list_markers_json("* one\n1. two\n- [x] done").unwrap();
+        assert_eq!(markers_json("plain text"), None);
+        let raw = markers_json("* one\n1. two\n- [x] done").unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(
             parsed,
@@ -415,5 +429,45 @@ mod tests {
                 {"line_start": 13, "line_end": 23, "marker_start": 13, "marker_end": 19, "kind": "task_done", "label": ""}
             ])
         );
+    }
+
+    #[test]
+    fn markers_ffi_returns_mentions_between_lists_in_order() {
+        let id = meh_proto::id::ArtifactId::made_at(5);
+        let (short, long) = (
+            format!("@UI [artifact:{id}]"),
+            format!("@Übersicht 🙂 [artifact:{id}]"),
+        );
+        let text = format!("é\n- {short} and {long} now\n- two\n{short}");
+        let raw = markers_json(&text).unwrap();
+        let parsed: Vec<serde_json::Value> = serde_json::from_str(&raw).unwrap();
+        let place = |marker: &serde_json::Value, from: &str, to: &str| {
+            let at = |key: &str| marker[key].as_u64().unwrap() as usize;
+            text[at(from)..at(to)].to_owned()
+        };
+        let found: Vec<_> = parsed
+            .iter()
+            .map(|marker| {
+                (
+                    marker["kind"].as_str().unwrap(),
+                    marker["label"].as_str().unwrap(),
+                    place(marker, "marker_start", "marker_end"),
+                )
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("bullet", "", "- ".to_owned()),
+                ("mention", "@UI", short.clone()),
+                ("mention", "@Übersicht 🙂", long.clone()),
+                ("bullet", "", "- ".to_owned()),
+                ("mention", "@UI", short.clone()),
+            ]
+        );
+        let line = |at: usize| place(&parsed[at], "line_start", "line_end");
+        assert_eq!(line(2), format!("- {short} and {long} now"));
+        assert_eq!(line(4), short);
+        assert_eq!(markers_json("@UI [artifact:nope] me@example.com"), None);
     }
 }
