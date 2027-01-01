@@ -189,7 +189,6 @@ impl Actor {
             match self.close_agent(when).await {
                 CloseOutcome::Busy => {}
                 CloseOutcome::Closed | CloseOutcome::NotFound => {
-                    self.catch_up().await;
                     if !self.summary.as_stored().running && self.unsaved.is_none() {
                         self.detach_agent();
                     }

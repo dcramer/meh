@@ -1501,8 +1501,12 @@ impl Actor {
                     }
                     DurableOutput::Dropped(handover) => self.handle_handover_dropped(handover),
                     DurableOutput::Ended { error } => {
-                        self.process.has_ended();
-                        self.agent_died(error);
+                        if !self.process.has_ended()
+                            || (self.is_running() && !self.local.hold.is_stopping())
+                        {
+                            return self.agent_died(error);
+                        }
+                        self.pending_ack = None;
                     }
                     DurableOutput::SendFailed {
                         handover,
