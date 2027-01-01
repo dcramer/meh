@@ -67,7 +67,7 @@ good result: don't fill the list.
 
 Keep it short, in this order:
 
-1. **Verdict:** one of the four in [pull-requests.md](pull-requests.md#3-check-what-it-says), with the reason in a sentence, and the
+1. **Verdict:** one of the three in [pull-requests.md](pull-requests.md#3-check-what-it-says), with the reason in a sentence, and the
    commit you read.
 2. **The cause,** in your words, and how your own fix compares with theirs in place and size.
 3. **The five questions,** a line each, with the proof and whether you ran it or only read it.
