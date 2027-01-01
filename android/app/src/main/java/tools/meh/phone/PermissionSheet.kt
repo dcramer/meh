@@ -8,6 +8,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -25,6 +26,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -154,6 +156,7 @@ fun PermissionSheet(gateway: Gateway, sheet: JSONObject) {
                                         onValueChange = { header = it },
                                         enabled = !busy,
                                         singleLine = true,
+                                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
                                         textStyle = Type.control.copy(color = look.text),
                                         cursorBrush = SolidColor(look.text),
                                         modifier = Modifier
@@ -177,6 +180,9 @@ fun PermissionSheet(gateway: Gateway, sheet: JSONObject) {
                                     onValueChange = { secret = it },
                                     enabled = !busy,
                                     singleLine = true,
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Password, autoCorrectEnabled = false
+                                    ),
                                     visualTransformation = PasswordVisualTransformation(),
                                     textStyle = Type.control.copy(color = look.text),
                                     cursorBrush = SolidColor(look.text),
