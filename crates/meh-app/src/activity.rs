@@ -735,11 +735,11 @@ impl ActivityView {
                     .child(row.name.clone()),
             )
             .child(
-                div().flex_1().min_w(px(60.)).child(
+                div().flex_1().min_w(px(60.)).overflow_hidden().child(
                     div()
                         .relative()
                         .h(px(8.))
-                        .w(relative(row.share.max(0.01)))
+                        .w(relative(row.share.clamp(0.01, 1.)))
                         .min_w(px(crate::chart_marks::STEP))
                         .child(crate::chart_marks::horizontal_bar(look.ring))
                         .child(

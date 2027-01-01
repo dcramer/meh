@@ -560,3 +560,75 @@ fn a_space_does_not_shrink_project_shares_or_inflate_other_projects() {
         found.all.tokens.to_string()
     );
 }
+
+#[test]
+fn other_row_larger_than_top_row_rescales_shares_within_unit_interval() {
+    let part = |id, tokens| Part {
+        id: fixed(id),
+        name: Some(format!("Thread {id}")),
+        amounts: amounts(tokens, 0),
+    };
+    let tokens = [100, 80, 60, 60, 50, 50, 50];
+    let threads: Vec<_> = tokens
+        .into_iter()
+        .enumerate()
+        .map(|(at, tokens)| part(at as u64 + 1, tokens))
+        .collect();
+    let found = Activity {
+        has_bounds: true,
+        part_counts: PartCounts {
+            threads: 20,
+            ..PartCounts::default()
+        },
+        all: amounts(800, 0),
+        threads,
+        ..Activity::default()
+    };
+    let shown = breakdown(
+        &found,
+        &Asked::default(),
+        &Index::default(),
+        By::Thread,
+        Measure::Tokens,
+        false,
+        "",
+    );
+    assert_eq!(shown.rows.len(), MOST_ROWS + 1);
+    for row in &shown.rows {
+        assert!(
+            row.share > 0.0 && row.share <= 1.0,
+            "{} share {}",
+            row.name,
+            row.share
+        );
+    }
+    assert_eq!(shown.rows[0].share, 0.25);
+    let other = shown.rows.last().unwrap();
+    assert!(other.is_other);
+    assert_eq!(other.name, "Other threads");
+    assert_eq!(other.says, "400");
+    assert_eq!(other.percent.as_deref(), Some("50.0%"));
+    assert_eq!(other.share, 1.0);
+
+    let only_other = Activity {
+        has_bounds: true,
+        part_counts: PartCounts {
+            threads: 10,
+            ..PartCounts::default()
+        },
+        all: amounts(500, 0),
+        ..Activity::default()
+    };
+    let shown_only_other = breakdown(
+        &only_other,
+        &Asked::default(),
+        &Index::default(),
+        By::Thread,
+        Measure::Tokens,
+        false,
+        "",
+    );
+    assert_eq!(shown_only_other.rows.len(), 1);
+    assert!(shown_only_other.rows[0].is_other);
+    assert_eq!(shown_only_other.rows[0].share, 1.0);
+}

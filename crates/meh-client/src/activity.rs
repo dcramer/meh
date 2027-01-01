@@ -755,15 +755,20 @@ pub fn breakdown(
         };
     }
 
-    let top = all_rows
-        .first()
-        .map_or(1, |(_, amount, _)| (*amount).max(1));
     let shown_count = all_rows.len().min(MOST_ROWS);
     let shown_sum: u64 = all_rows
         .iter()
         .take(shown_count)
         .map(|(_, amount, _)| *amount)
         .sum();
+    let remainder = if is_partition {
+        total.saturating_sub(hidden_sum).saturating_sub(shown_sum)
+    } else {
+        0
+    };
+    let has_other = total_rows > MOST_ROWS && remainder > 0;
+    let top = all_rows.first().map_or(0, |(_, amount, _)| *amount);
+    let scale = if has_other { top.max(remainder) } else { top }.max(1);
     let mut rows: Vec<_> = all_rows
         .into_iter()
         .take(MOST_ROWS)
@@ -771,23 +776,18 @@ pub fn breakdown(
             name,
             says: measure.says(amount),
             percent: show_percent.then(|| share_percent(amount, total)),
-            share: amount as f32 / top as f32,
+            share: (amount as f32 / scale as f32).clamp(0., 1.),
             opens,
             is_other: false,
         })
         .collect();
 
-    let remainder = if is_partition {
-        total.saturating_sub(hidden_sum).saturating_sub(shown_sum)
-    } else {
-        0
-    };
-    if total_rows > MOST_ROWS && remainder > 0 {
+    if has_other {
         rows.push(Row {
             name: format!("Other {}", by.plural()),
             says: measure.says(remainder),
             percent: show_percent.then(|| share_percent(remainder, total)),
-            share: remainder as f32 / top as f32,
+            share: (remainder as f32 / scale as f32).clamp(0., 1.),
             opens: Opens::Expand,
             is_other: true,
         });
