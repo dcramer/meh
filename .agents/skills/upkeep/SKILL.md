@@ -11,27 +11,28 @@ good result.
 
 ## Find
 
-Count what hurts here before reading what others do, in this order:
+Read the earlier reports first: search the threads for `upkeep`. What they turned down, what's on `main` and what's under way in a
+thread or issue isn't a finding. Then count what hurts here before reading what others do, in this order:
 
 1. **What changes together.** From two weeks of commits, list the files in different parts of the repository that nearly always
-   change together. Leave out generated ones. Read a few of those commits: which decision is written in each place?
+   change together. Leave out generated ones and renames. Read a few of those commits: which decision is written in each place?
 2. **What was fixed twice.** Search the messages of fixes and reverts by cause. Grouped by file, they only show what's busy.
 3. **What the person had to say twice.** Start from what you remember about them, if you have a memory, and from commits that say
    they asked. Then read their own messages in those threads. Searching threads for words such as "again" finds what agents wrote.
-4. **What reviews keep finding,** and which issues have the same cause.
+4. **What reviews keep finding,** and which issues have the same cause. Those from other people show what was noticed.
 5. **What builds and checks cost,** from `scheduler/observations.jsonl` in mbx's cache folder, which has the recent builds of every
    worktree on this computer. It comes last because it's the easiest to count. Unless you were asked about it, at most two picks are
    about time.
 
-Something counts once it happened twice, in separate changes. What's on `main`, under way in a thread or issue, or was turned down
-isn't a finding.
+Something counts once it happened twice, in separate changes.
 
 ## Is it worth it?
 
 Drop a pick that doesn't pass all of these:
 
-- **Did it matter?** Say who noticed, what they saw and for how long. What the next agent fixed within the hour, or what takes two
-  rare failures at once, usually didn't.
+- **Did it matter?** Either people saw it: say what, and for how long, from when it reached `main` until its fix. What the next agent
+  fixed within the hour, or what takes two rare failures at once, usually didn't. Or it costs work: say how many changes had to
+  be made in each place, without any bug.
 - **Is it so?** Read the code or the test that shows it, on today's `main`. Don't go by an issue's words. Numbers lie too: the cache
   answered and not the compiler, or the computer was busy.
 - **Was the rule there already?** Then words aren't what's missing.
@@ -72,9 +73,9 @@ If it happened before, treat it as a pick. If not, it gets a few words at most.
 ## Report
 
 The main finding, then at most six picks, best first. For each, in words that need no background: what goes wrong, two times it
-happened and who noticed, where it's decided now and where it would be, what gets deleted, and what it costs to run. If one needs a
-paragraph, it's probably not worth doing. Ask about each separately. A no stands, also in other words, unless its reason no longer
-holds.
+happened and why it mattered, where it's decided now and where it would be, what gets deleted, and what it costs to run. If one
+needs a paragraph, it's probably not worth doing. Ask about each separately. A no stands, also in other words, unless its reason
+no longer holds.
 
 ## Build what was chosen
 
