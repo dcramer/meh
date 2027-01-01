@@ -1,6 +1,6 @@
 use super::{Hidden, Moved, endpoint::endpoint};
 use crate::release::BuildNumber;
-use meh_proto::id::DeviceId;
+use meh_proto::id::{DeviceId, ThreadId};
 use serde::{Deserialize, Serialize};
 
 pub const DATABASE: &str = "/link/gateway";
@@ -16,6 +16,29 @@ pub struct CouldBeAt {
 }
 
 endpoint!(CheckGateway: POST "/v2/devices/{device}/check-gateway" (device), Admin => CouldBeAt);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockingThread {
+    pub thread: ThreadId,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    pub device: DeviceId,
+    pub device_name: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BlockingThreads {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub threads: Vec<BlockingThread>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MoveBlockers {
+    pub to: DeviceId,
+}
+
+endpoint!(MoveBlockers: POST "/v2/gateway/move-blockers" (), Admin => BlockingThreads);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MoveGateway {

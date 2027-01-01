@@ -21,12 +21,13 @@ use meh_link::{
     api::{
         Hidden, Moved, News,
         background_jobs::JobKind,
-        gateway_migration::{Expected, SlowMove},
+        gateway_migration::{BlockingThread, BlockingThreads, Expected, SlowMove},
         gateway_rpc,
     },
     listen::{Entrance, Through, for_others, from_afar_first},
     pairing::{Bytes, DeviceKind, Introduction},
     release::{BuildNumber, Version},
+    rpc::{RpcError, RpcErrorKind},
 };
 use meh_proto::id::DeviceId;
 use std::{path::Path, sync::MutexGuard, time::Duration};
@@ -82,9 +83,51 @@ impl Drop for IncomingTransfer {
 }
 
 impl Gateway {
-    pub fn check_transfer_to(&self, app: DeviceId, to: DeviceId) -> Result<(String, String)> {
-        let mut core = self.core();
-        core.view().beyond_doubt(app)?;
+    fn blocking_threads(&self, core: &Core, devices: &[DeviceId]) -> Vec<BlockingThread> {
+        let running =
+            core.index.threads.iter().filter(|(_, listed)| {
+                listed.summary.blocks_move() && devices.contains(&listed.worker)
+            });
+        running
+            .map(|(thread, listed)| BlockingThread {
+                thread: *thread,
+                title: if core.index.is_listed(*thread) {
+                    listed.summary.title.clone()
+                } else {
+                    String::new()
+                },
+                device: listed.worker,
+                device_name: core.device_name(listed.worker),
+            })
+            .collect()
+    }
+
+    pub fn hide_unlisted_blocker_titles(&self, error: GatewayError) -> GatewayError {
+        let GatewayError::Worker(failure) = error else {
+            return error;
+        };
+        if failure.blocked_by.is_empty() {
+            return GatewayError::Worker(failure);
+        }
+        let core = self.core();
+        let blocked_by = failure
+            .blocked_by
+            .into_iter()
+            .map(|mut blocked| {
+                if !core.index.is_listed(blocked.thread) {
+                    blocked.title.clear();
+                }
+                blocked
+            })
+            .collect();
+        GatewayError::Worker(RpcError {
+            kind: failure.kind,
+            words: failure.words,
+            blocked_by,
+        })
+    }
+
+    fn transfer_target(&self, core: &mut Core, to: DeviceId) -> Result<(String, String)> {
         let refuse = |why: String| Err(GatewayError::Worker(why.into()));
         let (own, name) = (core.device_name(self.0.own), core.device_name(to));
         if to == self.0.own {
@@ -99,16 +142,27 @@ impl Gateway {
             ));
         }
         self.check_not_on_trial(&own)?;
-        let mut threads = core.index.threads.values();
-        let running = threads.find(|listed| {
-            let here = listed.worker == to || listed.worker == self.0.own;
-            here && listed.status.is_running
-        });
-        if let Some(listed) = running {
-            let at = core.device_name(listed.worker);
-            return refuse(format!(
-                "{at} is running a thread. Wait for it to finish, or stop it"
-            ));
+        Ok((own, name))
+    }
+
+    pub fn move_blockers(&self, app: DeviceId, to: DeviceId) -> Result<BlockingThreads> {
+        let mut core = self.core();
+        core.view().beyond_doubt(app)?;
+        self.transfer_target(&mut core, to)?;
+        let threads = self.blocking_threads(&core, &[self.0.own, to]);
+        Ok(BlockingThreads { threads })
+    }
+
+    pub fn check_transfer_to(&self, app: DeviceId, to: DeviceId) -> Result<(String, String)> {
+        let mut core = self.core();
+        core.view().beyond_doubt(app)?;
+        let (own, name) = self.transfer_target(&mut core, to)?;
+        let blocked = self.blocking_threads(&core, &[self.0.own, to]);
+        if let Some(first) = blocked.first() {
+            let at = &first.device_name;
+            let why = format!("{at} is running a thread. Wait for it to finish, or stop it");
+            let failure = RpcError::new(RpcErrorKind::Other, why).with_blocked_by(blocked);
+            return Err(GatewayError::Worker(failure));
         }
         Ok((own, name))
     }
@@ -133,11 +187,12 @@ impl Gateway {
         core.view().beyond_doubt(app)?;
         let own = core.device_name(self.0.own);
         self.check_not_on_trial(&own)?;
-        let mut threads = core.index.threads.values();
-        if threads.any(|listed| listed.worker == self.0.own && listed.status.is_running) {
-            return Err(GatewayError::Worker(
-                format!("{own} is running a thread. Wait for it to finish, or stop it").into(),
-            ));
+        let blocked = self.blocking_threads(&core, &[self.0.own]);
+        if let Some(first) = blocked.first() {
+            let at = &first.device_name;
+            let why = format!("{at} is running a thread. Wait for it to finish, or stop it");
+            let failure = RpcError::new(RpcErrorKind::Other, why).with_blocked_by(blocked);
+            return Err(GatewayError::Worker(failure));
         }
         Ok(own)
     }

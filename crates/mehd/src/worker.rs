@@ -1100,6 +1100,15 @@ impl Worker {
         Ok(self.shared.look_up(|reads| reads.all())?)
     }
 
+    pub fn running_threads(&self) -> Vec<(ThreadId, String)> {
+        let all = log_error("couldn't look for running threads", self.all());
+        let all = all.unwrap_or_default();
+        all.into_iter()
+            .filter(|(_, (_, summary))| summary.blocks_move())
+            .map(|(thread, (_, summary))| (thread, summary.title))
+            .collect()
+    }
+
     pub fn look_up<T>(
         &self,
         work: impl FnOnce(Reads<'_>) -> std::result::Result<T, StoreError>,

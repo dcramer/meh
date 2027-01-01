@@ -1,4 +1,5 @@
 use super::Moved;
+use super::gateway_migration::BlockingThread;
 use meh_proto::compat_serde::if_known;
 use serde::{Deserialize, Serialize};
 
@@ -102,6 +103,8 @@ pub struct Problem {
     pub code: Option<ErrorCode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moved: Option<Box<Moved>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocked_by: Vec<BlockingThread>,
 }
 
 pub const PROBLEM: &str = "application/problem+json";
@@ -115,6 +118,8 @@ pub struct Detailed<'a> {
     pub code: ErrorCode,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub moved: Option<&'a Moved>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub blocked_by: Vec<BlockingThread>,
 }
 
 #[cfg(test)]
@@ -141,9 +146,32 @@ mod tests {
             detail: "it's archived",
             code: ErrorCode::Refused,
             moved: None,
+            blocked_by: vec![],
         };
         let read: Problem = serde_json::from_value(json!(detailed)).unwrap();
         assert_eq!(read.error, "it's archived");
         assert_eq!(read.code, Some(ErrorCode::Refused));
+    }
+
+    #[test]
+    fn blocked_threads_from_a_newer_gateway_are_read_and_older_ones_have_none() {
+        let thread = meh_proto::id::ThreadId::made_at(1);
+        let device = meh_proto::id::DeviceId::made_at(2);
+        let body = json!({
+            "error": "atlas is running a thread",
+            "code": "refused",
+            "blocked_by": [{
+                "thread": thread,
+                "title": "Fix it",
+                "device": device,
+                "device_name": "atlas"
+            }]
+        });
+        let read = serde_json::from_value::<Problem>(body).unwrap();
+        assert_eq!(read.blocked_by.len(), 1);
+        assert_eq!(read.blocked_by[0].thread, thread);
+        assert_eq!(read.blocked_by[0].device_name, "atlas");
+        let old = serde_json::from_value::<Problem>(json!({"error": "no"})).unwrap();
+        assert!(old.blocked_by.is_empty());
     }
 }

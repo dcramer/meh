@@ -93,6 +93,13 @@ impl Summary {
         self.background.iter().any(|task| !task.is_left)
     }
 
+    pub fn blocks_move(&self) -> bool {
+        let now = self.now();
+        now.is_running()
+            || (self.goes_on && now.doing == Activity::Starting)
+            || !self.background.is_empty()
+    }
+
     fn doing(&self, needs: Option<UserAction>) -> Activity {
         let has_background = self.waits_for_its_background();
         if self.archived.is_some() {

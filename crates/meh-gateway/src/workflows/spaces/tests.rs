@@ -108,7 +108,7 @@ fn is_sent(id: MessageId) -> impl Fn(&ThreadCommand) -> bool {
 
 fn why<T: std::fmt::Debug>(refused: Result<T>) -> (RpcErrorKind, String) {
     match refused {
-        Err(GatewayError::Worker(RpcError { kind, words })) => (kind, words),
+        Err(GatewayError::Worker(RpcError { kind, words, .. })) => (kind, words),
         other => panic!("{other:?}"),
     }
 }

@@ -50,6 +50,7 @@ use meh_daemon_common::{
 use meh_link::{
     api::{
         Hidden, Index, Moved, Scope,
+        gateway_migration::BlockingThread,
         members::{Did, NewCode},
     },
     keys::DeviceKey,
@@ -133,6 +134,13 @@ type Result<T> = std::result::Result<T, GatewayError>;
 impl GatewayError {
     fn is_off(&self) -> bool {
         matches!(self, Self::Offline(_) | Self::CutOff(_))
+    }
+
+    pub fn blocked_by(&self) -> &[BlockingThread] {
+        match self {
+            Self::Worker(failure) => &failure.blocked_by,
+            _ => &[],
+        }
     }
 }
 

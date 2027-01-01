@@ -327,6 +327,36 @@ fn a_kind_of_failure_from_a_newer_release_is_just_a_failure() {
 }
 
 #[test]
+fn blocked_threads_travel_beside_a_failures_words() {
+    let thread = meh_proto::id::ThreadId::made_at(1);
+    let device = meh_proto::id::DeviceId::made_at(2);
+    let sent = json!({
+        "report": "answer",
+        "order": 1,
+        "result": {"Err": "atlas is running a thread"},
+        "blocked_by": [{
+            "thread": thread,
+            "title": "Fix it",
+            "device": device,
+            "device_name": "atlas"
+        }]
+    });
+    same::<Report>(&sent);
+    let Report::Answer { result, .. } = serde_json::from_value(sent).unwrap() else {
+        panic!("not an answer");
+    };
+    let error = result.unwrap_err();
+    assert_eq!(error.words, "atlas is running a thread");
+    assert_eq!(error.blocked_by.len(), 1);
+    assert_eq!(error.blocked_by[0].device_name, "atlas");
+    let old = json!({"report": "answer", "order": 1, "result": {"Err": "no room"}});
+    let Report::Answer { result, .. } = serde_json::from_value(old).unwrap() else {
+        panic!("not an answer");
+    };
+    assert!(result.unwrap_err().blocked_by.is_empty());
+}
+
+#[test]
 fn requests_ignore_a_newer_releases_extra_fields() {
     for mut order in orders() {
         order["later"] = json!(true);

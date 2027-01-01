@@ -10,7 +10,14 @@ mod threads;
 use crate::{
     groups::Grouped,
     logos,
-    overlays::{Line, then},
+    overlays::{
+        Line, Overlay,
+        stop_threads::{
+            BlockerQuery, StopThreads, ThreadStops, check_failed_message, is_lost_connection,
+            started_notice,
+        },
+        then,
+    },
     settings::habitat::HabitatOf,
     shell::{At, Shell},
     theme::{button_ground, look},
@@ -23,7 +30,7 @@ use crate::{
     updates::Standing,
 };
 use gpui_kit::*;
-use meh_client::actions::LooksForUpdates;
+use meh_client::{actions::LooksForUpdates, link::Link};
 use meh_client::{
     device_alerts::{self, About, Answer, Ask},
     devices::{self, Act, Shows, Sign},
@@ -37,7 +44,7 @@ use meh_link::{
     api::{
         Scope, WorkerInfo,
         devices::{DeviceIs, DeviceState},
-        gateway_migration::CancelMove,
+        gateway_migration::{BlockingThread, CancelMove, MoveBlockers},
         members::{Leave, RemoveDevice, ResumeDevice, SettleQuestion, SuspendDevice},
         settings::{Change, Named},
         updates::{UpdateState, UpdateTarget},
@@ -49,7 +56,7 @@ use meh_link::{
     trust_alert::{Suspended, TrustAlert},
 };
 use meh_proto::id::DeviceId;
-use std::{collections::BTreeSet, time::Instant};
+use std::{collections::BTreeSet, rc::Rc, time::Instant};
 
 pub use threads::Manages;
 
@@ -852,31 +859,85 @@ impl Shell {
             .into_any_element()
     }
 
+    pub(crate) fn move_check_failed(
+        &mut self,
+        error: &meh_link::client::ClientError,
+        stops: &ThreadStops,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let why = self.hub.read(cx).why(error);
+        let stopped = stops.stopped();
+        let asked = stops.accepted();
+        self.dismiss(window, cx);
+        self.failed(move_check_failed_message(&stopped, &asked), &why, cx);
+        cx.notify();
+    }
+
     fn move_gateway(
         &mut self,
         to: DeviceId,
         name: String,
+        stops: ThreadStops,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(link) = self.link(cx) else { return };
+        let gateway = link.paired().gateway;
+        let opened_before = self.opened;
         self.hub.update(cx, |hub, cx| {
             (hub.moves_to, hub.cancels_move) = (Some(to), false);
             cx.notify();
         });
-        let asked = gateway_migration::move_gateway(&link, to, name);
-        self.ask_either(asked, window, cx, |shell, moved, _, cx| {
-            let was_cancelled = shell.hub.update(cx, |hub, cx| {
-                hub.moves_to = None;
-                cx.notify();
-                hub.cancels_move
+        let asked = gateway_migration::move_gateway(&link, to, name.clone());
+        cx.spawn_in(window, async move |shell, cx| {
+            let moved = asked.await;
+            let _ = shell.update_in(cx, |shell, window, cx| {
+                let was_cancelled = shell.hub.update(cx, |hub, cx| {
+                    hub.moves_to = None;
+                    cx.notify();
+                    hub.cancels_move
+                });
+                let Err(error) = moved else { return };
+                if was_cancelled {
+                    return;
+                }
+                let blocked = error.blocked_by().to_vec();
+                let stopped = stops.stopped();
+                if !blocked.is_empty() {
+                    let still_ours = shell.over.is_none()
+                        && shell.opened == opened_before
+                        && shell
+                            .hub
+                            .read(cx)
+                            .link
+                            .as_ref()
+                            .map(|link| link.paired().gateway)
+                            == Some(gateway);
+                    if still_ours {
+                        let notice = stops.has_checked().then(|| started_notice(blocked.len()));
+                        shell.show_move_dialog(
+                            to,
+                            name,
+                            stops,
+                            MovePrompt {
+                                blockers: blocked,
+                                notice,
+                            },
+                            window,
+                            cx,
+                        );
+                    } else {
+                        let why = shell.hub.read(cx).why(&error);
+                        shell.failed(move_failed_message(&stopped), &why, cx);
+                    }
+                    return;
+                }
+                let why = shell.hub.read(cx).why(&error);
+                shell.failed(move_failed_message(&stopped), &why, cx);
             });
-            if let Err(error) = moved
-                && !was_cancelled
-            {
-                shell.failed("Couldn't move your gateway", &error, cx);
-            }
-        });
+        })
+        .detach();
     }
 
     fn confirm_move(
@@ -886,18 +947,124 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let hub = self.hub.read(cx);
-        let now = hub.gateway_name();
+        let stops = ThreadStops::default();
+        let opened =
+            self.show_move_dialog(to, name, stops.clone(), MovePrompt::default(), window, cx);
+        let Some(link) = self.link(cx) else { return };
+        let query = move_blocker_query(to);
+        let task = cx.spawn_in(window, async move |shell, cx| {
+            let answer = query(link).await;
+            let _ = shell.update_in(cx, |shell, window, cx| {
+                shell.got_move_blockers(opened, to, stops, answer, window, cx);
+            });
+        });
+        if let Some(Overlay::Dialog(dialog)) = &mut self.over
+            && dialog.confirmation.opened == opened
+        {
+            dialog.blockers_task = Some(task);
+        } else {
+            drop(task);
+        }
+    }
+
+    fn got_move_blockers(
+        &mut self,
+        opened: usize,
+        to: DeviceId,
+        stops: ThreadStops,
+        answer: Result<Vec<BlockingThread>, meh_link::client::ClientError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let same = matches!(
+            &self.over,
+            Some(Overlay::Dialog(dialog)) if dialog.confirmation.opened == opened
+        );
+        if !same {
+            return;
+        }
+        match answer {
+            Err(error) if is_older_gateway(&error) => {}
+            Err(error) if is_lost_connection(&error) => {
+                let why = self.hub.read(cx).why(&error);
+                if let Some(Overlay::Dialog(dialog)) = &mut self.over {
+                    dialog.confirmation.trouble = Some(check_failed_message(&why));
+                }
+                cx.notify();
+            }
+            Err(error) => {
+                let why = self.hub.read(cx).why(&error);
+                self.dismiss(window, cx);
+                self.failed("Couldn't move your gateway", &why, cx);
+                cx.notify();
+            }
+            Ok(blockers) => {
+                stops.mark_checked();
+                if blockers.is_empty() {
+                    return;
+                }
+                let Some(Overlay::Dialog(dialog)) = &mut self.over else {
+                    return;
+                };
+                if dialog.confirmation.opened != opened || dialog.stop_threads.is_some() {
+                    return;
+                }
+                stops.update(&blockers, &[]);
+                dialog.stop_threads = Some(Box::new(StopThreads::new(
+                    stops,
+                    move_blocker_query(to),
+                    None,
+                    "Stop and move",
+                )));
+                dialog.confirmation.starts_reading();
+                cx.notify();
+            }
+        }
+    }
+
+    fn show_move_dialog(
+        &mut self,
+        to: DeviceId,
+        name: String,
+        stops: ThreadStops,
+        prompt: MovePrompt,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> usize {
+        let MovePrompt { blockers, notice } = prompt;
+        if !blockers.is_empty() {
+            stops.mark_checked();
+        }
+        stops.update(&blockers, &[]);
+        let now = self.hub.read(cx).gateway_name();
+        let action = stops.clone();
+        let action_name = name.clone();
         self.confirm(
             format!("Make {name} your gateway?"),
             format!(
                 "Your clients and other devices connect to {name} instead of {now}, so it has to stay on. What {now} keeps for them moves there: settings, API keys, sign-ins and secrets. Threads stay where they are."
             ),
             "Make it the gateway",
-            then(move |shell, window, cx| shell.move_gateway(to, name.clone(), window, cx)),
+            then(move |shell, window, cx| {
+                shell.move_gateway(to, action_name.clone(), action.clone(), window, cx)
+            }),
             window,
             cx,
         );
+        let mut opened = 0;
+        if let Some(Overlay::Dialog(dialog)) = &mut self.over {
+            opened = dialog.confirmation.opened;
+            if !blockers.is_empty() {
+                dialog.stop_threads = Some(Box::new(StopThreads::new(
+                    stops,
+                    move_blocker_query(to),
+                    notice,
+                    "Stop and move",
+                )));
+                dialog.confirmation.starts_reading();
+            }
+        }
+        opened
     }
 
     fn move_line(&self, gateway: DeviceId, at: Point<Pixels>, cx: &App) -> Option<Line> {
@@ -1048,6 +1215,78 @@ impl Shell {
     }
 }
 
+#[derive(Default)]
+struct MovePrompt {
+    blockers: Vec<BlockingThread>,
+    notice: Option<String>,
+}
+
+fn move_blocker_query(to: DeviceId) -> BlockerQuery {
+    Rc::new(move |link: Link| {
+        Box::pin(async move {
+            link.ask(MoveBlockers { to })
+                .while_its_wanted()
+                .await
+                .map(|blockers| blockers.threads)
+        })
+    })
+}
+
+fn is_older_gateway(error: &meh_link::client::ClientError) -> bool {
+    match error {
+        meh_link::client::ClientError::OlderGateway { .. } => true,
+        meh_link::client::ClientError::Refused { code, .. } => code.needs_a_newer_gateway(),
+        _ => false,
+    }
+}
+
+fn move_check_failed_message(stopped: &[BlockingThread], asked: &[BlockingThread]) -> String {
+    if asked.is_empty() {
+        return move_failed_message(stopped);
+    }
+    let asked_name = |threads: &[BlockingThread]| match threads {
+        [one] if one.title.is_empty() => "a thread".to_owned(),
+        [one] => format!("“{}”", one.title),
+        several => format!("{} threads", several.len()),
+    };
+    if stopped.is_empty() {
+        return format!(
+            "Asked {} to stop, but couldn't move your gateway",
+            asked_name(asked)
+        );
+    }
+    let stopped_name = match stopped {
+        [one] if one.title.is_empty() => "a thread".to_owned(),
+        [one] => format!("“{}”", one.title),
+        several => format!("{} threads", several.len()),
+    };
+    format!(
+        "Stopped {stopped_name} and asked {} to stop, but couldn't move your gateway",
+        asked_name(asked)
+    )
+}
+
+fn stopped_message(stopped: &[BlockingThread]) -> String {
+    match stopped {
+        [one] => match one.title.as_str() {
+            "" => "Stopped the thread, but couldn't move your gateway".to_owned(),
+            title => format!("Stopped “{title}”, but couldn't move your gateway"),
+        },
+        several => format!(
+            "Stopped {} threads, but couldn't move your gateway",
+            several.len()
+        ),
+    }
+}
+
+fn move_failed_message(stopped: &[BlockingThread]) -> String {
+    if stopped.is_empty() {
+        "Couldn't move your gateway".to_owned()
+    } else {
+        stopped_message(stopped)
+    }
+}
+
 fn joined(parts: &[String]) -> String {
     let parts = parts.iter().map(|part| part.trim_end_matches('.'));
     let parts: Vec<_> = parts.filter(|part| !part.is_empty()).collect();
@@ -1076,4 +1315,7 @@ mod tests {
             "Gateway. 0.4.4 is out."
         );
     }
+
+    #[cfg(target_os = "linux")]
+    mod moving;
 }

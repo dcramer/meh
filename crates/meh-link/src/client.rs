@@ -3,7 +3,7 @@ use crate::{
         DEFAULT_PORT, Endpoint, ErrorCode, Hidden, Moved, Problem,
         endpoint::{self, File, Live, Passed, Written},
         files::{ABOUT, About},
-        gateway_migration::SendGateway,
+        gateway_migration::{BlockingThread, SendGateway},
         members::{
             Challenge, FinishPairing, GatewaySeen, Knock, Knocked, MakeChallenge, PairingFinished,
             PairingStarted, SeeGateway, SignIn, StartPairing, Token,
@@ -111,6 +111,12 @@ pub enum ClientError {
     WrongGateway { address: String },
     #[error("{message}")]
     Refused { code: ErrorCode, message: String },
+    #[error("{message}")]
+    ThreadsRunning {
+        code: ErrorCode,
+        message: String,
+        threads: Vec<BlockingThread>,
+    },
     #[error("{0}")]
     GaveUp(String),
     #[error("{gateway} needs a newer mehd for this")]
@@ -137,13 +143,20 @@ impl ClientError {
     pub fn is_no_answer(&self) -> bool {
         match self {
             Self::Unreachable { .. } | Self::Lost => true,
-            Self::Refused { code, .. } => {
+            Self::Refused { code, .. } | Self::ThreadsRunning { code, .. } => {
                 matches!(
                     code,
                     ErrorCode::Moving | ErrorCode::Offline | ErrorCode::TooSlow | ErrorCode::Busy
                 )
             }
             _ => false,
+        }
+    }
+
+    pub fn blocked_by(&self) -> &[BlockingThread] {
+        match self {
+            Self::ThreadsRunning { threads, .. } => threads,
+            _ => &[],
         }
     }
 }
@@ -323,12 +336,18 @@ fn refusal(status: StatusCode, body: &[u8]) -> ClientError {
         error: format!("the gateway answered {status}"),
         code: None,
         moved: None,
+        blocked_by: vec![],
     });
     let code = problem.code;
     let code = code.unwrap_or_else(|| ErrorCode::of_status(status.as_u16()));
     match (problem.moved, code) {
         (Some(moved), _) => ClientError::Moved(moved),
         (None, ErrorCode::TooOld) => ClientError::TooOld,
+        (None, code) if !problem.blocked_by.is_empty() => ClientError::ThreadsRunning {
+            code,
+            message: problem.error,
+            threads: problem.blocked_by,
+        },
         (None, code) => ClientError::Refused {
             code,
             message: problem.error,
@@ -1176,6 +1195,7 @@ mod tests {
             let status = StatusCode::from_u16(status).unwrap();
             match refusal(status, body.as_bytes()) {
                 ClientError::Refused { code, message } => (code, message),
+                ClientError::ThreadsRunning { code, message, .. } => (code, message),
                 other => panic!("{other}"),
             }
         };

@@ -162,6 +162,7 @@ async fn file(State(seen): State<Arc<Seen>>, Query(asked): Query<Value>) -> Resp
             error: "gpu-01 is offline".into(),
             code: Some(ErrorCode::Offline),
             moved: None,
+            blocked_by: vec![],
         };
         return (StatusCode::SERVICE_UNAVAILABLE, Json(problem)).into_response();
     }
@@ -189,6 +190,7 @@ async fn gone() -> Response {
         error: "it's cleared".into(),
         code: Some(ErrorCode::Gone),
         moved: None,
+        blocked_by: vec![],
     };
     (StatusCode::GONE, Json(problem)).into_response()
 }
@@ -225,6 +227,7 @@ async fn unknown(State(seen): State<Arc<Seen>>, method: Method, asked: Uri) -> R
         error: "there's no such request".into(),
         code: Some(ErrorCode::UnknownRequest),
         moved: None,
+        blocked_by: vec![],
     };
     (StatusCode::NOT_FOUND, Json(problem)).into_response()
 }
