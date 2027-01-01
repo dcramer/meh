@@ -11,6 +11,7 @@ use crate::{
     shared::{
         permissions::{AnyAction, AskedBy, HEARS_OF_IT, Leads, Look, Moot, Outcome, Prompt},
         sign_ins::{self, Network, ServerAccess},
+        space_coverage::add_coverage,
     },
 };
 use meh_link::{
@@ -23,7 +24,10 @@ use meh_link::{
     placement::NOT_IN_A_PROJECT,
     rpc::RpcError,
     servers::{host_in_sight, plain_name},
-    shared::{Connector, McpServer, ProjectAccess, ProjectScope, State as Settings, ToolOwner},
+    shared::{
+        Connector, ConnectorConflict, McpServer, ProjectAccess, ProjectScope, State as Settings,
+        ToolOwner,
+    },
     text_sanitize::on_one_line,
 };
 use meh_proto::{
@@ -38,6 +42,11 @@ use url::Url;
 const NAME_ONE: &str = "say which one: give its name, or its https address if meh doesn't offer it";
 const NAME_ISNT_YOURS: &str = "leave out the name. meh names it after its address";
 const ISNT_ITS_ADDRESS: &str = "that isn't that connector's address. Give only one of them";
+const OVERRIDDEN_BY_GROUP: &str =
+    "not in this space, which has another of the same name. Use it in a subthread in its project";
+const AMBIGUOUS_NAME: &str = "not in this space, since its linked projects have different ones of the same name. Use it in a subthread in its project";
+const NEEDS_CHECKOUT: &str =
+    "not in this space, since it runs on a device. Use it in a subthread in its project";
 const IS_EXTENSION: &str = "that's an extension they have already, not a connector. settings_read \
      about extensions says if it works here or what it still needs";
 const PROJECT_IS_GONE: &str = "that project was removed";
@@ -453,13 +462,27 @@ pub(super) fn save(
     })
 }
 
+fn why_not_in_space(conflict: ConnectorConflict) -> &'static str {
+    match conflict {
+        ConnectorConflict::OverriddenByGroup => OVERRIDDEN_BY_GROUP,
+        ConnectorConflict::AmbiguousName => AMBIGUOUS_NAME,
+        ConnectorConflict::NeedsCheckout => NEEDS_CHECKOUT,
+    }
+}
+
 pub fn listed_for_agents(view: &View, by: AskedBy) -> Vec<Value> {
     let index = view.index();
     let mut there = vec![];
     let mut servers = vec![];
+    let space = by.target.space();
+    let conflicts = space.map(|space| index.state.connector_conflicts(space));
+    let conflicts = conflicts.unwrap_or_default();
     for (id, its) in &index.state.connectors {
         let state = match index.state.connector_access(*id, by.target) {
-            ProjectAccess::Elsewhere => continue,
+            ProjectAccess::Elsewhere => match conflicts.get(id) {
+                Some(conflict) => why_not_in_space(*conflict).to_owned(),
+                None => continue,
+            },
             ProjectAccess::On => state_for_agents(missing_of(index, *id)),
             ProjectAccess::Off => {
                 "off here. Only the person can turn it on, under Settings > Connectors".to_owned()
@@ -471,6 +494,19 @@ pub fn listed_for_agents(view: &View, by: AskedBy) -> Vec<Value> {
         if let Some(at) = at {
             listed["at"] = at.into();
         }
+        let group = index.state.group_of(by.target).and_then(Option::as_ref);
+        let whole_group = its.used_in.has_projects_in(group);
+        add_coverage(
+            &mut listed,
+            &index.state,
+            by.target,
+            whole_group,
+            |project| {
+                let scope = &its.used_in;
+                let project_state = index.state.projects.get(&project);
+                project_state.is_some_and(|its| scope.includes(project, its))
+            },
+        );
         there.push(listed);
     }
     let is_new = |it: &&Popular| {

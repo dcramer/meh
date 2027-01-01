@@ -4,6 +4,7 @@ use super::{
         AddSkills, RequestedRepository, RequestedVersion, full_name, joined, says_theyre_coming,
         says_theyre_on, sentences, would_replace,
     },
+    distribution::project_uses_source,
     from_github::{self, Opened, Unusable},
     is_as_it_says,
     model::{AtGitHub, CAN_CHANGE, Source},
@@ -18,6 +19,7 @@ use crate::{
         github::Visited,
         permissions::{AnyAction, AskedBy, Leads, Look, Outcome, sentence},
         repositories::source_of,
+        space_coverage::add_coverage,
     },
 };
 use meh_daemon_common::git_credentials::CredentialSource;
@@ -29,7 +31,7 @@ use meh_link::{
     api::{background_jobs::JobStatus, skill_sources::SkillIsNow},
     legacy_chats::as_project,
     placement::NOT_IN_A_PROJECT,
-    shared::SkillOrigin,
+    shared::{SkillOrigin, State as Settings},
     text_sanitize::on_one_line,
 };
 use meh_proto::{
@@ -672,7 +674,17 @@ impl SkillsToTurnOn {
     }
 }
 
+fn is_for_whole_group(settings: &Settings, by: AskedBy, from: &SkillOrigin) -> bool {
+    let SkillOrigin::Connector(whose) = from else {
+        return true;
+    };
+    let group = settings.group_of(by.target).and_then(Option::as_ref);
+    let used_in = settings.used_in(*whose);
+    used_in.is_none_or(|its| its.has_projects_in(group))
+}
+
 pub fn listed_for_agents(view: &View, by: AskedBy) -> Vec<Value> {
+    let settings = &view.index().state;
     let mut all = vec![];
     for its in visible(view, by) {
         let is_known = view.mine::<State>().sources.contains_key(&its.from);
@@ -694,7 +706,14 @@ pub fn listed_for_agents(view: &View, by: AskedBy) -> Vec<Value> {
                 SkillIsNow::CantBeUsed => format!("can't be used: {CAN_CHANGE}"),
                 SkillIsNow::Off => "off".to_owned(),
             };
-            all.push(json!({"name": offered.name(id), "from": from, "state": state}));
+            let mut listed = json!({"name": offered.name(id), "from": from, "state": state});
+            if offered.is(id) == SkillIsNow::On {
+                let whole_group = is_for_whole_group(settings, by, &its.from);
+                add_coverage(&mut listed, settings, by.target, whole_group, |project| {
+                    project_uses_source(settings, project, &its.from)
+                });
+            }
+            all.push(listed);
         }
         if offered.has_more {
             all.push(json!({"from": from, "state": LISTED_A_PART}));

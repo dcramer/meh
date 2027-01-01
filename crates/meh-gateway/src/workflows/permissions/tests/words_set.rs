@@ -245,9 +245,23 @@ async fn speech_words_work_in_spaces_and_subthreads_but_not_archived_or_unattend
         },
     );
     let overview = read_settings(&office, space_thread, "unknown").unwrap();
-    assert_eq!(overview["areas"].as_array().unwrap().len(), 1);
-    assert_eq!(overview["areas"][0]["about"], json!("words"));
-    assert!(read_settings(&office, space_thread, "extensions").is_err());
+    let areas = overview["areas"].as_array().unwrap().iter();
+    let changes = areas.map(|its| {
+        (
+            its["about"].as_str(),
+            its["changes"].as_array().map(Vec::len),
+            its["note"].is_string(),
+        )
+    });
+    assert_eq!(
+        changes.collect::<Vec<_>>(),
+        [
+            (Some("extensions"), Some(0), true),
+            (Some("connectors"), Some(0), true),
+            (Some("skills"), Some(0), true),
+            (Some("words"), Some(1), false),
+        ]
+    );
     assert!(read_settings(&office, space_thread, "words").is_ok());
     office
         .asks_for(

@@ -10,6 +10,7 @@ use crate::{
     shared::{
         permissions::{AnyAction, AskedBy, Leads},
         repositories::all_listed,
+        space_coverage::add_coverage,
     },
 };
 use meh_link::{
@@ -17,7 +18,7 @@ use meh_link::{
     legacy_chats::as_project,
     release::Version,
     rpc::RpcError,
-    shared::{self, shares},
+    shared::{self, ToolOwner, shares},
     text_sanitize::on_one_line,
 };
 use meh_proto::{
@@ -457,15 +458,25 @@ pub fn listed_for_agents(view: &View, by: AskedBy) -> Vec<Value> {
             true => origin_name(view.mine(), kept) == from,
             false => from == FROM_MEH,
         });
-        let on = on.next();
-        let on = on.map(|(id, _)| state_for_agents(view.index(), by, id));
+        let id = on.next().map(|(id, _)| id);
+        let on = id.map(|id| state_for_agents(view.index(), by, id));
         let state = match (is, on) {
             (Is::Unusable(why), None) => format!("can't be used: {why}"),
             (Is::Unusable(_) | Is::On, Some(on)) => on,
             (_, Some(on)) => format!("{on}, and there's an update"),
             (_, None) => "offered".to_owned(),
         };
-        json!({"name": name, "from": from, "state": state})
+        let mut listed = json!({"name": name, "from": from, "state": state});
+        if let Some(id) = id {
+            let owner = id.parse().ok().map(ToolOwner::Extension);
+            let used_in = owner.and_then(|owner| settings.used_in(owner));
+            let group = settings.group_of(by.target).and_then(Option::as_ref);
+            let whole_group = used_in.is_none_or(|its| its.has_projects_in(group));
+            add_coverage(&mut listed, settings, by.target, whole_group, |project| {
+                settings.uses(project, id)
+            });
+        }
+        listed
     });
     let mut all: Vec<_> = all.collect();
     all.sort_by_key(ToString::to_string);

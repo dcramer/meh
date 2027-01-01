@@ -4,13 +4,11 @@ use crate::{
     components::{connectors, extensions, skills},
     shared::{account::refused, permissions::AskedBy},
 };
-use meh_link::placement::NOT_IN_A_PROJECT;
 use meh_proto::id::ThreadId;
 use serde_json::{Map, Value, json};
 
 struct Area {
     name: &'static str,
-    allows_spaces: bool,
     has_name: fn(&str) -> bool,
     may_access: fn(&View, ThreadId) -> Result<()>,
     changes: &'static [&'static str],
@@ -21,7 +19,6 @@ struct Area {
 const AREAS: &[Area] = &[
     Area {
         name: "extensions",
-        allows_spaces: false,
         has_name: |_| false,
         may_access: |_, _| Ok(()),
         changes: &["extension_install"],
@@ -30,7 +27,6 @@ const AREAS: &[Area] = &[
     },
     Area {
         name: "connectors",
-        allows_spaces: false,
         has_name: connectors::names_a_known_one,
         may_access: |_, _| Ok(()),
         changes: &["connector_add"],
@@ -39,7 +35,6 @@ const AREAS: &[Area] = &[
     },
     Area {
         name: "skills",
-        allows_spaces: false,
         has_name: |_| false,
         may_access: |_, _| Ok(()),
         changes: &["skills_add"],
@@ -48,7 +43,6 @@ const AREAS: &[Area] = &[
     },
     Area {
         name: "words",
-        allows_spaces: true,
         has_name: vocabulary::names_vocabulary,
         may_access: vocabulary::may_access,
         changes: &["words_set"],
@@ -59,11 +53,13 @@ const AREAS: &[Area] = &[
 
 const CALL_AGAIN: &str = "Call settings_read again with about set to exactly one of these areas";
 const THE_REST: &str = "Everything else in meh is the person's to change, under Settings";
+const NOT_FROM_A_SPACE: &str = "A space can't change these. The person can, in Settings, or ask for it in a thread of the project itself";
 const SPACE_DELETING: &str = "that space is being deleted";
 
 impl Area {
-    fn changes(&self) -> Vec<Value> {
+    fn changes(&self, is_space: bool) -> Vec<Value> {
         let all = self.changes.iter().filter_map(|name| change_called(name));
+        let all = all.filter(|its| !is_space || its.allows_spaces());
         let changes = all.map(|its| {
             let with = its.values.iter();
             let with: Map<_, _> = with
@@ -74,8 +70,17 @@ impl Area {
         changes.collect()
     }
 
+    fn add_changes(&self, out: &mut Value, is_space: bool) {
+        let changes = self.changes(is_space);
+        if changes.len() < self.changes.len() {
+            out["note"] = NOT_FROM_A_SPACE.into();
+        }
+        out["changes"] = changes.into();
+    }
+
     fn describe(&self, view: &View, by: AskedBy) -> Value {
-        let mut out = json!({self.name: (self.lists)(view, by), "changes": self.changes()});
+        let mut out = json!({self.name: (self.lists)(view, by)});
+        self.add_changes(&mut out, by.target.space().is_some());
         if let Some(extra) = self.extra {
             let (key, value) = extra();
             out[key] = value;
@@ -97,10 +102,11 @@ impl Area {
 fn overview(view: &View, thread: ThreadId, is_space: bool) -> Value {
     let areas = AREAS
         .iter()
-        .filter(|its| (!is_space || its.allows_spaces) && (its.may_access)(view, thread).is_ok())
+        .filter(|its| (its.may_access)(view, thread).is_ok())
         .map(|its| {
-            let changes = its.changes();
-            json!({"about": its.name, "changes": changes})
+            let mut area = json!({"about": its.name});
+            its.add_changes(&mut area, is_space);
+            area
         });
     let areas: Vec<_> = areas.collect();
     json!({"areas": areas, "next": CALL_AGAIN, "rest": THE_REST})
@@ -126,9 +132,6 @@ pub fn read(view: &View, thread: ThreadId, about: &str) -> Result<String> {
         [] => has_name(),
         _ => None,
     };
-    if is_space && area.is_some_and(|its| !its.allows_spaces) {
-        return Err(refused(NOT_IN_A_PROJECT));
-    }
     let its = match area {
         Some(area) => {
             (area.may_access)(view, thread)?;
