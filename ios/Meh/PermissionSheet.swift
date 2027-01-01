@@ -44,7 +44,10 @@ struct PermissionAutomation: Codable, Equatable, Sendable {
 }
 
 struct PermissionConnectKey: Codable, Equatable, Sendable {
+    let barTitle: String
     let fixedHeader: Bool
+    let headerLabel: String
+    let headerHint: String
     let headerDefault: String
     let keyLabel: String
 }
@@ -102,7 +105,7 @@ struct PermissionSheet: View {
 
     private var barTitle: String {
         switch sheet.mode {
-        case "connect_key": "Add a key"
+        case "connect_key": sheet.connectKey?.barTitle ?? "Add a key"
         case "connect_sign_in": "Sign in"
         default: "Review"
         }
@@ -233,13 +236,13 @@ struct PermissionSheet: View {
         if let cfg = sheet.connectKey {
             if !cfg.fixedHeader {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Header")
+                    Text(cfg.headerLabel)
                         .font(.note)
                         .foregroundStyle(look.quiet)
                     TextField(
-                        "Header",
+                        cfg.headerLabel,
                         text: $header,
-                        prompt: Text("Authorization").foregroundStyle(look.quiet)
+                        prompt: Text(cfg.headerHint).foregroundStyle(look.quiet)
                     )
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()

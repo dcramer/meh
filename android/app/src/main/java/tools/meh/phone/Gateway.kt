@@ -101,6 +101,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     var usage by mutableStateOf<JSONObject?>(null)
     var deviceLoad by mutableStateOf<JSONObject?>(null)
     var keyPage by mutableStateOf<JSONObject?>(null)
+    private var servicePage by mutableStateOf<JSONObject?>(null)
     var signIn by mutableStateOf<JSONObject?>(null)
     var showsUsage by mutableStateOf<String?>(null)
     var callback by mutableStateOf<String?>(null)
@@ -405,7 +406,18 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
 
     fun startConnectSignIn() = ask("start_connect_sign_in")
 
-    fun signInService(owner: String) = ask("sign_in_service", "owner" to owner)
+    fun act(act: JSONObject, owner: String) {
+        val its = json("kind" to act.str("kind"))
+        if (!act.isNull("name")) its.put("name", act.str("name"))
+        ask("act_on_service", "owner" to owner, "act" to its)
+    }
+
+    fun lookAtService(owner: String?) {
+        if (owner != servicePage?.str("owner")) servicePage = null
+        ask("look_at_service", "owner" to (owner ?: JSONObject.NULL))
+    }
+
+    fun servicePage(owner: String) = servicePage?.takeIf { it.str("owner") == owner }
 
     fun setNotifyFinished(on: Boolean) = ask("notify_finished", "on" to on)
 
@@ -795,6 +807,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             "usage" -> usage = event
             "device_load" -> deviceLoad = event
             "key" -> keyPage = event
+            "service" -> servicePage = event
             "screens" -> screens = event
             "glass" -> glassMoved?.invoke()
             "sign_in" -> signIn = event
@@ -984,6 +997,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         showsUsage = null
         deviceLoad = null
         keyPage = null
+        servicePage = null
         signIn = null
         callback = null
         agentSignIn = null

@@ -13,6 +13,7 @@ use meh_proto::id::DeviceId;
 
 const NOT_LET_IN: &str = "It says you aren't allowed in";
 const LONGEST_SCOPE: usize = 60;
+const SCOPES_IN_SIGHT: usize = 12;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct FailedOn {
@@ -25,6 +26,16 @@ pub struct FailedOn {
 
 pub fn scopes(page: &ConnectorPage) -> Vec<String> {
     page.scopes.iter().map(|it| scope(it)).collect()
+}
+
+pub fn scopes_in_brief(scopes: &[String]) -> String {
+    match scopes.get(..SCOPES_IN_SIGHT) {
+        Some(first) if scopes.len() > SCOPES_IN_SIGHT => {
+            let more = scopes.len() - SCOPES_IN_SIGHT;
+            format!("{} and {more} more", first.join(" "))
+        }
+        _ => scopes.join(" "),
+    }
 }
 
 fn scope(said: &str) -> String {
@@ -92,6 +103,16 @@ mod tests {
         keys::DeviceKey,
         pairing::{DeviceKind, Introduction},
     };
+
+    #[test]
+    fn a_long_list_of_what_it_may_do_starts_short() {
+        let all = (1..=SCOPES_IN_SIGHT + 2).map(|at| format!("s{at}"));
+        let all: Vec<_> = all.collect();
+        let first = all[..SCOPES_IN_SIGHT].join(" ");
+        assert_eq!(scopes_in_brief(&all), format!("{first} and 2 more"));
+        assert_eq!(scopes_in_brief(&all[..SCOPES_IN_SIGHT]), first);
+        assert_eq!(scopes_in_brief(&[]), "");
+    }
 
     const NOW: u64 = 1_797_300_000_000;
     const MINUTE: u64 = 60_000;

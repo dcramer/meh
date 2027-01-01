@@ -63,7 +63,7 @@ fun PermissionSheet(gateway: Gateway, sheet: JSONObject) {
 
     val barTitle = when {
         readingSkill != null -> readingSkill!!.str("name")
-        mode == "connect_key" -> "Add a key"
+        mode == "connect_key" -> connectKey?.str("bar_title").orEmpty().ifEmpty { "Add a key" }
         mode == "connect_sign_in" -> "Sign in"
         else -> "Review"
     }
@@ -145,9 +145,10 @@ fun PermissionSheet(gateway: Gateway, sheet: JSONObject) {
                         mode == "connect_key" && connectKey != null -> {
                             val fixedHeader = connectKey.bool("fixed_header")
                             val keyLabel = connectKey.str("key_label").ifEmpty { "Key" }
+                            val headerLabel = connectKey.str("header_label")
                             if (!fixedHeader) {
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text("Header", style = Type.note, color = look.quiet)
+                                    Text(headerLabel, style = Type.note, color = look.quiet)
                                     BasicTextField(
                                         value = header,
                                         onValueChange = { header = it },
@@ -159,10 +160,10 @@ fun PermissionSheet(gateway: Gateway, sheet: JSONObject) {
                                             .fillMaxWidth()
                                             .typingGround()
                                             .padding(12.dp)
-                                            .semantics { contentDescription = "Header" },
+                                            .semantics { contentDescription = headerLabel },
                                         decorationBox = { inner ->
                                             if (header.isEmpty()) {
-                                                Text("Authorization", style = Type.control, color = look.quiet)
+                                                Text(connectKey.str("header_hint"), style = Type.control, color = look.quiet)
                                             }
                                             inner()
                                         }

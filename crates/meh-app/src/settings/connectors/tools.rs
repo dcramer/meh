@@ -87,15 +87,10 @@ impl Shell {
         match tools.count() {
             0 => vec![Row::new("No tools").render(cx)],
             count if is_many(count) => {
-                let can_change = match tools.that_can_change() {
-                    0 => None,
-                    1 => Some("1 says it can change things".to_owned()),
-                    its => Some(format!("{its} say they can change things")),
-                };
                 let id = it.id;
                 let row = Row::new(formatting::count(count as u64, "tool"))
                     .icon("wrench", cx)
-                    .detail(can_change.unwrap_or_default())
+                    .detail(tools.how_many_can_change().unwrap_or_default())
                     .opens(
                         "tools",
                         cx.listener(move |shell, _, window, cx| {

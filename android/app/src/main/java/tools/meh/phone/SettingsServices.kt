@@ -84,14 +84,17 @@ internal fun ConnectorScreen(
         return
     }
     val host = connector.str("host")
-    SettingsPage(connector.str("name"), back, host) {
-        connector.obj("account")?.let { ServiceAccountCard(gateway, it) }
+    val account = connector.obj("account")
+    LooksAtService(gateway, account)
+    SettingsPage(connector.str("name"), back, host, trailing = { ServiceMenu(gateway, account) }) {
+        account?.let { ServiceAccountCard(gateway, it) }
         val problems = connector.strings("problems")
         if (problems.isNotEmpty()) {
             SettingsGroup {
                 for (problem in problems) ProblemRow(problem)
             }
         }
+        ServiceToolsGroup(gateway, account)
         connector.obj("skills")?.let { skills ->
             SettingsGroup {
                 HubRow(
@@ -489,8 +492,10 @@ internal fun ExtensionScreen(
         return
     }
     val setupNote = item.str("setup_note")
-    SettingsPage(item.str("name"), back, item.str("host")) {
-        item.obj("account")?.let { ServiceAccountCard(gateway, it) }
+    val account = item.obj("account")
+    LooksAtService(gateway, account)
+    SettingsPage(item.str("name"), back, item.str("host"), trailing = { ServiceMenu(gateway, account) }) {
+        account?.let { ServiceAccountCard(gateway, it) }
         if (setupNote.isNotEmpty()) {
             SettingsGroup {
                 Panel {
@@ -528,6 +533,7 @@ internal fun ExtensionScreen(
                 }
             }
         }
+        ServiceToolsGroup(gateway, account)
         item.obj("skills")?.let { skills ->
             SettingsGroup {
                 HubRow(
@@ -543,7 +549,7 @@ internal fun ExtensionScreen(
             Fact("Type", item.str("kind"))
             if (usedIn.isNotEmpty()) Fact("Used in", usedIn)
         }
-        if (item.obj("account") == null && setupNote.isEmpty() && profiles.isEmpty() && pages.isEmpty() && item.obj("skills") == null) {
+        if (account == null && setupNote.isEmpty() && profiles.isEmpty() && pages.isEmpty() && item.obj("skills") == null) {
             Text(
                 "Manage this extension in the desktop app.",
                 Modifier.padding(horizontal = 16.dp),
@@ -556,10 +562,10 @@ internal fun ExtensionScreen(
 @Composable
 private fun ServiceAccountCard(gateway: Gateway, account: JSONObject) {
     val look = LocalLook.current
-    val inBrowser = account.bool("in_browser")
-    val words = if (inBrowser) "Finish in your browser" else account.str("words")
-    val about = if (inBrowser) "" else account.str("about")
-    val action = account.str("action")
+    val about = account.str("about")
+    val owner = account.str("owner")
+    val main = account.obj("main")
+    val doing = account.str("doing")
     val desktopNote = account.str("desktop_note")
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SettingsGroup {
@@ -570,19 +576,20 @@ private fun ServiceAccountCard(gateway: Gateway, account: JSONObject) {
                 ) {
                     if (account.bool("needs_you")) StateMark("needs_you")
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(words, style = Type.sans(Size.control, FontWeight.Medium), color = look.text)
+                        Text(account.str("words"), style = Type.sans(Size.control, FontWeight.Medium), color = look.text)
                         if (about.isNotEmpty()) {
                             Text(about, style = Type.control, color = look.quiet)
                         }
                     }
                     when {
-                        inBrowser -> PlainButton("Cancel") { gateway.ask("stop_sign_in") }
-                        action.isNotEmpty() -> PlainButton(action) {
-                            gateway.signInService(account.str("owner"))
-                        }
+                        account.bool("in_browser") -> PlainButton("Cancel") { gateway.ask("stop_sign_in") }
+                        doing.isNotEmpty() -> Waiting(doing)
+                        main != null -> PlainButton(main.str("words")) { gateway.act(main, owner) }
                     }
                 }
             }
+            if (account.bool("is_checking")) Panel(isSlim = true) { Waiting("Checking") }
+            gateway.servicePage(owner)?.obj("access")?.let { ServiceAccessRow(it) }
         }
         if (desktopNote.isNotEmpty()) {
             Text(

@@ -659,6 +659,7 @@ final class Gateway {
     var showsUsage: String?
     var deviceLoad: DeviceLoad?
     var keyPage: KeyPage?
+    private var servicePage: ServicePage?
     private(set) var skillsHeard = 0
     private(set) var savings: [Saving] = []
     let speech: Speech
@@ -1189,6 +1190,7 @@ final class Gateway {
         case "usage": usage = Self.read(Usage.self, from: data)
         case "device_load": deviceLoad = Self.read(DeviceLoad.self, from: data)
         case "key": keyPage = Self.read(KeyPage.self, from: data)
+        case "service": servicePage = Self.read(ServicePage.self, from: data)
         case "models": models = Self.read(ThreadModels.self, from: data)?.each ?? [:]
         case "start": start = Self.read(StartChoices.self, from: data)
         case "space_form": spaceForm = Self.read(SpaceFormHeard.self, from: data)?.form
@@ -1442,7 +1444,7 @@ final class Gateway {
         history = nil
         (usage, showsUsage) = (nil, nil)
         deviceLoad = nil
-        keyPage = nil
+        (keyPage, servicePage) = (nil, nil)
         connectors = []
         skillSources = []
         extensions = []
@@ -1626,8 +1628,19 @@ final class Gateway {
         tell(["ask": "start_connect_sign_in"])
     }
 
-    func signInService(_ owner: String) {
-        tell(["ask": "sign_in_service", "owner": owner])
+    func act(_ act: ServiceAct, on owner: String) {
+        var its = ["kind": act.kind]
+        if let name = act.name { its["name"] = name }
+        tell(["ask": "act_on_service", "owner": owner, "act": its])
+    }
+
+    func lookAtService(_ owner: String?) {
+        if owner != servicePage?.owner { servicePage = nil }
+        tell(["ask": "look_at_service", "owner": owner.map { $0 as Any } ?? NSNull()])
+    }
+
+    func servicePage(of owner: String) -> ServicePage? {
+        servicePage.flatMap { $0.owner == owner ? $0 : nil }
     }
 
     func setNotifyFinished(_ on: Bool) {

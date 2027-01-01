@@ -9,8 +9,8 @@ use crate::{
     now_ms,
     servers::{self, LeadsTo},
 };
-pub use auth::{Act, WayIn};
-use auth::{cant_sign_in, in_the_menu, way_in};
+pub use auth::{Act, KeyShown, WayIn};
+use auth::{cant_sign_in, in_the_menu, key_named, way_in};
 use meh_link::{
     api::{
         Index,
@@ -22,7 +22,7 @@ use meh_proto::{
     extension::ExtensionId,
     id::{ConnectorId, DeviceId, ProjectId},
 };
-pub use page::{FailedOn, failed_on, scopes};
+pub use page::{FailedOn, failed_on, scopes, scopes_in_brief};
 pub use query::{OffersFor, page_of, tools_of};
 pub use source::{Source, by_source};
 
@@ -148,6 +148,10 @@ pub fn state(index: &Index, whose: ToolOwner) -> Option<&ConnectorState> {
         ToolOwner::Connector(id) => index.connectors.get(&id),
         ToolOwner::Extension(id) => index.services.get(id.as_str()),
     }
+}
+
+pub fn key_of(index: &Index, whose: ToolOwner, name: &str) -> KeyShown {
+    key_named(state(index, whose), name)
 }
 
 pub fn is_signed_in(index: &Index, id: ExtensionId) -> bool {

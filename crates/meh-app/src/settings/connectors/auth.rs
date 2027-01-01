@@ -13,7 +13,6 @@ use meh_client::connectors::{self, Act, Row as Connector};
 use meh_link::api::connectors::TryConnector;
 use meh_link::{api::connectors::SignOut, shared::ToolOwner};
 
-const SCOPES_IN_SIGHT: usize = 12;
 const MORE: &str = "more-of-sign-in";
 
 impl Shell {
@@ -69,8 +68,10 @@ impl Shell {
             return None;
         }
         let shows_all = self.fields.connectors.shows_scopes;
-        let row = Row::new("Access").code(in_sight(scopes, shows_all));
-        let row = match scopes.len() > SCOPES_IN_SIGHT {
+        let (all, brief) = (scopes.join(" "), connectors::scopes_in_brief(scopes));
+        let is_long = all != brief;
+        let row = Row::new("Access").code(if shows_all { all } else { brief });
+        let row = match is_long {
             true => {
                 let words = if shows_all { "Show less" } else { "Show all" };
                 let more = ui::button("scopes", words, Weight::Plain, cx).on_click(cx.listener(
@@ -133,32 +134,5 @@ impl Shell {
     fn sign_out_of_connector(&self, connector: ToolOwner, cx: &mut Context<Self>) {
         self.stops(|its: &TryConnector| its.connector == connector, cx);
         self.does(SignOut { connector }, cx);
-    }
-}
-
-fn in_sight(scopes: &[String], shows_all: bool) -> String {
-    match scopes.get(..SCOPES_IN_SIGHT) {
-        Some(first) if !shows_all && scopes.len() > SCOPES_IN_SIGHT => {
-            let more = scopes.len() - SCOPES_IN_SIGHT;
-            format!("{} and {more} more", first.join(" "))
-        }
-        _ => scopes.join(" "),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::prelude::v1::test;
-
-    #[test]
-    fn a_long_list_of_what_it_may_do_starts_short() {
-        let all: Vec<_> = (1..=SCOPES_IN_SIGHT + 2)
-            .map(|at| format!("s{at}"))
-            .collect();
-        let first = all[..SCOPES_IN_SIGHT].join(" ");
-        assert_eq!(in_sight(&all, false), format!("{first} and 2 more"));
-        assert_eq!(in_sight(&all, true), all.join(" "));
-        assert_eq!(in_sight(&all[..SCOPES_IN_SIGHT], false), first);
     }
 }

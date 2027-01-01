@@ -1,6 +1,9 @@
 use crate::{
-    panel::space::shown_space, profiles, session_state::Last, settings, sign_ins, thread_menu,
-    todos, usage,
+    panel::space::shown_space,
+    profiles,
+    services::{Doing, Services},
+    session_state::Last,
+    settings, sign_ins, thread_menu, todos, usage,
 };
 use meh_client::{
     active_updates::{self, Mark, Row},
@@ -602,9 +605,16 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
     let [profiles, todos, devices] = [json!(profiles), todos, json!(devices)]
         .map(|all| if manages { all } else { only_to_read(all) });
     let stale = as_of.is_some() || !board.is_up_to_date();
-    let connectors = settings::connectors(index, in_browser, manages, stale);
+    let doing = |owner| Doing::of(board, owner);
+    let services = Services {
+        in_browser,
+        may: &own_may,
+        doing: &doing,
+        stale,
+    };
+    let connectors = settings::connectors(index, &services);
     let skill_sources = settings::skill_sources(index, manages, stale, now);
-    let extensions = settings::extensions(index, in_browser, manages, stale);
+    let extensions = settings::extensions(index, &services);
     let settings_summary = settings::summary(settings::SummaryInputs {
         devices: devices.as_array().map_or(&[], Vec::as_slice),
         profiles: profiles.as_array().map_or(&[], Vec::as_slice),

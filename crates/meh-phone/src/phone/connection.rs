@@ -123,6 +123,8 @@ impl Actor {
         self.handed.forgets();
         self.you.leaves_its_gateway();
         self.sign_ins = SignIns::default();
+        let closed = self.service.is_shut_out();
+        self.tell_each(closed);
         self.offers = Offers::default();
         self.notifications.forgets();
         (self.panel, self.large) = (Panel::default(), None);
@@ -409,6 +411,8 @@ impl Actor {
                 self.tell_each(closed);
                 let closed = self.permission_sheet.reset();
                 self.tell_each(closed);
+                let closed = self.service.is_shut_out();
+                self.tell_each(closed);
                 self.clear_toasts();
                 self.board.was_refused();
                 let next = Standing::Removed(why);
@@ -425,6 +429,8 @@ impl Actor {
                 let closed = self.space_form.reset();
                 self.tell_each(closed);
                 let closed = self.permission_sheet.reset();
+                self.tell_each(closed);
+                let closed = self.service.is_shut_out();
                 self.tell_each(closed);
                 self.clear_toasts();
                 if self.standing == Standing::Suspended && !was_blocked {

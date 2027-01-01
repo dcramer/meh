@@ -33,6 +33,7 @@ use crate::{
         Eye, Screens, Which, locked,
         viewport::{Does as OnGlass, Glass, Wants as FromGlass},
     },
+    services::{Doing, ServiceAct, ServicePage, Services},
     session_state::{self, Last},
     settings::{self, Prefs},
     sign_ins::{self, Goes, ISNT_OPEN, SignIns},
@@ -53,7 +54,7 @@ use meh_client::{
     access_revoked::{AccessRevoked, AccessRevokedStore},
     actions::{Act, Ended},
     client_state::{ClientState, Happened, Notice, Problem, Stores},
-    compose,
+    compose, connectors,
     conversation::{Around, Came, Conversation, Own, View, Waiting},
     device_alerts::how_to_resume,
     domain_proxy::{DomainProxy, Gates},
@@ -85,6 +86,7 @@ use meh_link::{
         agents::InstallAgent,
         artifacts::PinArtifact,
         automations::DismissAutomationFindings,
+        connectors::{SignOut, TryConnector},
         extensions::PinPage,
         notifications::SayHere,
         profiles::{
@@ -101,6 +103,7 @@ use meh_link::{
     habitat::HabitatKind,
     keys::DeviceKey,
     reporting,
+    shared::ToolOwner,
 };
 use meh_proto::{
     formatting,
@@ -220,7 +223,7 @@ enum Done {
         u64,
         Result<meh_link::api::permissions::ApprovalAnswer, String>,
     ),
-    ConnectorKeySaved(u64, Result<(), String>),
+    ConnectorKeySaved(u64, u64, Result<(), String>),
     ArtifactInspectEvent(
         u64,
         meh_proto::id::ArtifactId,
@@ -431,6 +434,7 @@ struct Actor {
     usage: Usage,
     load: DeviceLoad,
     keys: Keys,
+    service: ServicePage,
     panel: Panel,
     html: HtmlView,
     artifact: ArtifactView,
@@ -553,6 +557,7 @@ impl Actor {
             usage: Usage::default(),
             load: DeviceLoad::default(),
             keys: Keys::default(),
+            service: ServicePage::default(),
             panel: Panel::default(),
             html: HtmlView::new(ToApp {
                 ear: html.clone(),
@@ -940,7 +945,8 @@ impl Actor {
         let usage = self.usage.news(&self.board.index, is_looked_at, now_ms());
         let load = self.load.news(&self.board, is_looked_at, now_ms());
         let key = self.keys.news(&self.board, is_looked_at, now_ms());
-        self.tell_each([usage, load, key].into_iter().flatten());
+        let service = self.service_news(is_looked_at);
+        self.tell_each([usage, load, key, service].into_iter().flatten());
         self.tell_panel();
         if self.artifact.sync_glances(&self.board) {
             self.tell_artifact();
@@ -995,6 +1001,7 @@ impl Actor {
         self.usage.looks_again();
         self.load.looks_again();
         self.keys.looks_again();
+        self.service.looks_again();
         self.dirty = true;
     }
 
@@ -1171,7 +1178,8 @@ impl Actor {
                 }
                 self.sync_permission_sheet();
             }
-            Done::ConnectorKeySaved(session_id, result) => {
+            Done::ConnectorKeySaved(generation, ..) if generation != self.gateway_generation => {}
+            Done::ConnectorKeySaved(_, session_id, result) => {
                 if let Some(why) = self.permission_sheet.key_saved(session_id, result) {
                     self.toast_failed("Couldn't save key", &why);
                 }
@@ -1907,18 +1915,9 @@ impl Actor {
                     self.sign_in(to);
                 }
             }
-            Ask::SignInService { owner } => {
-                if !self.manages() {
-                    return self.toast_cant(DOESNT_MANAGE);
-                }
-                let Some(row) = meh_client::connectors::row_of(&self.board.index, owner) else {
-                    return self.toast_cant(ISNT_THERE);
-                };
-                if settings::mobile_oauth_action(&row).is_none() {
-                    return self.toast_cant(ON_YOUR_COMPUTER);
-                }
-                let page = self.sign_ins.opens_its_page(&mut self.board, owner);
-                self.tell_each(page);
+            Ask::ActOnService { owner, act } => return self.act_on_service(owner, act),
+            Ask::LookAtService { owner } => {
+                self.service.looks_at(owner);
                 self.dirty = true;
             }
             Ask::StopSignIn => {
@@ -2292,13 +2291,14 @@ impl Actor {
                             self.tell_permission_sheet();
                             return;
                         };
-                        let done = self.done.clone();
+                        let (done, generation) = (self.done.clone(), self.gateway_generation);
                         self.runtime.spawn(async move {
                             let result = link
                                 .tell(asked)
                                 .await
                                 .map_err(|error| paired::words(&error));
-                            let _ = done.send(Done::ConnectorKeySaved(session_id, result));
+                            let _ =
+                                done.send(Done::ConnectorKeySaved(generation, session_id, result));
                         });
                     }
                     Err(why) => {
@@ -2368,6 +2368,62 @@ impl Actor {
             }
         }
         self.reply(id, Ok(Value::Null));
+    }
+
+    fn act_on_service(&mut self, owner: ToolOwner, act: ServiceAct) {
+        let Some(row) = connectors::row_of(&self.board.index, owner) else {
+            return self.toast_cant(ISNT_THERE);
+        };
+        if !self.own_may(act.scope()) {
+            return self.toast_cant(DOESNT_MANAGE);
+        }
+        let offers = self.with_services(|_, its| its.offers(&row));
+        if !offers.has(&act) {
+            return self.toast_cant("That can't be done right now.");
+        }
+        match act {
+            ServiceAct::SignIn | ServiceAct::SwitchAccount => {
+                self.board
+                    .stops(|its: &TryConnector| its.connector == owner);
+                let page = self.sign_ins.opens_its_page(&mut self.board, owner);
+                self.tell_each(page);
+            }
+            ServiceAct::SignOut => {
+                self.board
+                    .stops(|its: &TryConnector| its.connector == owner);
+                drop(self.board.does(SignOut { connector: owner }));
+            }
+            ServiceAct::Check => {
+                self.service.looks_again();
+                drop(self.board.does(TryConnector { connector: owner }));
+            }
+            ServiceAct::AddKey | ServiceAct::SetKey { .. } => {
+                match self.permission_sheet.open_key(&self.board, owner, act) {
+                    Ok(_) => self.tell_permission_sheet(),
+                    Err(why) => self.toast_cant(&why),
+                }
+            }
+        }
+        self.dirty = true;
+    }
+
+    fn with_services<T>(&self, asks: impl FnOnce(&ClientState, &Services) -> T) -> T {
+        let may = |scope| self.own_may(scope);
+        let doing = |owner| Doing::of(&self.board, owner);
+        let its = Services {
+            in_browser: self.sign_ins.in_browser(),
+            may: &may,
+            doing: &doing,
+            stale: self.board.as_of().is_some() || !self.board.is_up_to_date(),
+        };
+        asks(&self.board, &its)
+    }
+
+    fn service_news(&mut self, is_looked_at: bool) -> Option<Value> {
+        let mut service = std::mem::take(&mut self.service);
+        let said = self.with_services(|board, its| service.news(board, its, is_looked_at));
+        self.service = service;
+        said
     }
 
     fn tell_space_form(&mut self) {
