@@ -133,7 +133,7 @@ struct ProfileScreen: View {
                     NameDialog(title: "New group", action: "Save", label: "Group name", change: setGroup)
                 }
                 .sheet(isPresented: $addingEnv) {
-                    EnvDialog(variable: nil, save: setEnv)
+                    EnvDialog(variable: nil, save: setEnv, paste: pasteEnv)
                 }
                 .sheet(item: $editingEnv) { variable in
                     EnvDialog(variable: variable, save: setEnv)
@@ -194,6 +194,16 @@ struct ProfileScreen: View {
                 envTrouble = error.localizedDescription
             }
         }
+    }
+
+    private func pasteEnv(_ text: String) async -> PastedEnv? {
+        let said = try? await gateway.askObject(["ask": "paste_profile_env", "profile": id, "text": text])
+        if let variable = said?["variable"] as? [String: String], let name = variable["name"], let value = variable["value"] {
+            return .one(name: name, value: value)
+        }
+        guard let added = said?["added"] as? [String: Any] else { return nil }
+        envTrouble = added["refused"] as? String
+        return .several
     }
 
     @ViewBuilder
@@ -1436,14 +1446,24 @@ struct AddProfileSheet: View {
     }
 }
 
+private enum PastedEnv {
+    case one(name: String, value: String)
+    case several
+}
+
 private struct EnvDialog: View {
     let variable: ProfileEnvVar?
     let save: (String, String?) -> Void
+    let paste: (String) async -> PastedEnv?
     @State private var name = ""
     @State private var value: String
+    @Environment(\.dismiss) private var dismiss
 
-    init(variable: ProfileEnvVar?, save: @escaping (String, String?) -> Void) {
-        (self.variable, self.save) = (variable, save)
+    init(
+        variable: ProfileEnvVar?, save: @escaping (String, String?) -> Void,
+        paste: @escaping (String) async -> PastedEnv? = { _ in nil }
+    ) {
+        (self.variable, self.save, self.paste) = (variable, save, paste)
         _value = State(initialValue: variable?.value ?? "")
     }
 
@@ -1456,9 +1476,26 @@ private struct EnvDialog: View {
             if !named.isEmpty { save(named, value) }
         } content: {
             if variable == nil {
-                Field(words: "Name", text: $name, prompt: "NAME", startsFocused: true)
+                Field(words: "Name", text: $name, prompt: "NAME", startsFocused: true, keepsPastedLines: true)
             }
             Field(words: "Value", text: $value, prompt: "Value", startsFocused: variable != nil)
+        }
+        .onChange(of: name) { before, typed in
+            let hasPressedReturn = typed.count == before.count + 1 && typed.filter(\.isNewline).count > before.filter(\.isNewline).count
+            if hasPressedReturn {
+                name = before
+                return
+            }
+            let isTypedByHand = before.contains("=") && abs(typed.count - before.count) <= 1
+            guard typed.contains("="), !isTypedByHand else { return }
+            Task {
+                switch await paste(typed) {
+                case .one(let itsName, let itsValue):
+                    if name == typed { (name, value) = (itsName, itsValue) }
+                case .several: dismiss()
+                case nil: break
+                }
+            }
         }
     }
 }

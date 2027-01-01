@@ -67,6 +67,7 @@ use meh_client::{
     link::{Following, Link, Network, Told},
     now_ms,
     oauth_callback::OAuthCallbackServer,
+    pasted_env::{self, PastedEnv},
     search::{Looking, Typed},
     sidebar,
     skills::Offers,
@@ -1977,6 +1978,23 @@ impl Actor {
                         value,
                     },
                 );
+            }
+            Ask::PasteProfileEnv { profile, text } => {
+                let state = &self.board.index.state;
+                let pasted = pasted_env::read(state, profile, &text, now_ms());
+                let said = match pasted.filter(|_| self.manages()) {
+                    Some(PastedEnv::One { name, value }) if !text.ends_with('=') => {
+                        json!({"variable": {"name": name, "value": value}})
+                    }
+                    Some(PastedEnv::Several { changes, refused }) => {
+                        for change in changes {
+                            self.board.change(change);
+                        }
+                        json!({"added": {"refused": refused}})
+                    }
+                    _ => json!({}),
+                };
+                return self.reply(id, Ok(said));
             }
             Ask::RemoveProfile { profile } => self.board.change(RemoveProfile { profile }),
             Ask::PinPage {

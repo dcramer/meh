@@ -22,6 +22,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -161,6 +162,14 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
         }
     }
 
+    suspend fun pasteEnv(text: String) = try {
+        gateway.request(json("ask" to "paste_profile_env", "profile" to id, "text" to text)) as? JSONObject
+    } catch (error: kotlinx.coroutines.CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        null
+    }
+
     SettingsPage(name, back, profile.str("account"), spacing = 28.dp, trailing = {
         if (gateway.manages) Box {
             IconButton("ellipsis", "More") { menu = true }
@@ -288,7 +297,7 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
             gateway.ask("rename_profile", "profile" to id, "name" to it)
         }
         "group" -> NameDialog("New group", "Save", "Group name", "", { dialog = null }, ::group)
-        "add_env" -> EnvDialog({ dialog = null }, ::setEnv)
+        "add_env" -> EnvDialog({ dialog = null }, ::setEnv, ::pasteEnv) { envTrouble = it }
         "remove" -> ConfirmAction("Remove $name?", "Remove profile", { dialog = null }, {
             gateway.ask("remove_profile", "profile" to id)
             back()
@@ -444,7 +453,12 @@ internal fun NameDialog(
 }
 
 @Composable
-private fun EnvDialog(close: () -> Unit, add: suspend (String, String) -> String?) {
+private fun EnvDialog(
+    close: () -> Unit,
+    add: suspend (String, String) -> String?,
+    paste: suspend (String) -> JSONObject?,
+    refuse: (String?) -> Unit
+) {
     var key by remember { mutableStateOf("") }
     var value by remember { mutableStateOf("") }
     var trouble by remember { mutableStateOf<String?>(null) }
@@ -463,8 +477,21 @@ private fun EnvDialog(close: () -> Unit, add: suspend (String, String) -> String
     }) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             ProfileField("Name", "NAME", key, focused = true) {
+                val isTypedByHand = '=' in key && abs(it.length - key.length) <= 1
                 key = it
                 trouble = null
+                if ('=' in it && !isTypedByHand) scope.launch {
+                    val pasted = paste(it)
+                    val variable = pasted?.obj("variable")
+                    val added = pasted?.obj("added")
+                    if (variable != null && key == it) {
+                        key = variable.str("name")
+                        value = variable.str("value")
+                    } else if (added != null) {
+                        refuse(added.str("refused").ifEmpty { null })
+                        close()
+                    }
+                }
             }
             ProfileField("Value", "Value", value) {
                 value = it

@@ -66,6 +66,7 @@ pub mod notifications;
 pub mod oauth_callback;
 pub mod outbox;
 pub mod overview;
+pub mod pasted_env;
 pub mod pending_changes;
 pub mod pending_messages;
 pub mod permissions;

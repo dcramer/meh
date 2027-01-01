@@ -134,16 +134,68 @@ const BLOCKED_SUFFIXES: &[&str] = &[
 
 const BLOCKED_CONTAINS: &[&str] = &["_API_KEY_", "_CLIENT_CERT_", "_CLIENT_KEY_", "_OAUTH_"];
 
-pub fn validate_profile_env_entry(name: &str, value: &str) -> Result<(), String> {
-    if name.is_empty() || name.len() > MAX_PROFILE_ENV_NAME_LEN {
-        return Err("Environment variable name must be 1 to 128 characters.".to_owned());
+pub fn parse_profile_env(text: &str) -> Option<Vec<(String, String)>> {
+    let lines = text.split(['\n', '\r']).map(str::trim);
+    let lines = lines.filter(|line| !line.is_empty() && !line.starts_with('#'));
+    let variables = lines.map(parse_assignment).collect::<Option<Vec<_>>>()?;
+    (!variables.is_empty()).then_some(variables)
+}
+
+fn parse_assignment(line: &str) -> Option<(String, String)> {
+    let line = match line.strip_prefix("export") {
+        Some(after) if after.starts_with(char::is_whitespace) => after.trim_start(),
+        _ => line,
+    };
+    let (name, value) = line.split_once('=')?;
+    let value = match value.chars().next() {
+        Some(quote @ ('"' | '\'')) => {
+            let (value, rest) = quoted_value(&value[1..], quote)?;
+            let has_ended = rest.is_empty() || rest.starts_with(char::is_whitespace);
+            let rest = rest.trim_start();
+            (has_ended && (rest.is_empty() || rest.starts_with('#'))).then_some(value)?
+        }
+        _ => {
+            let mut hashes = value.match_indices('#').map(|(at, _)| &value[..at]);
+            let before_comment = hashes.find(|before| before.ends_with(char::is_whitespace));
+            before_comment.unwrap_or(value).trim_end().to_owned()
+        }
+    };
+    is_env_name(name).then(|| (name.to_owned(), value))
+}
+
+fn quoted_value(text: &str, quote: char) -> Option<(String, &str)> {
+    let mut value = String::new();
+    let mut chars = text.char_indices();
+    while let Some((at, c)) = chars.next() {
+        if c == quote {
+            return Some((value, &text[at + 1..]));
+        }
+        if c == '\\' && quote == '"' {
+            let (_, escaped) = chars.next()?;
+            if !matches!(escaped, '"' | '\\' | '$' | '`') {
+                value.push(c);
+            }
+            value.push(escaped);
+        } else {
+            value.push(c);
+        }
     }
+    None
+}
+
+fn is_env_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     let starts_ok = bytes
         .next()
         .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_');
-    let rest_ok = bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_');
-    if !starts_ok || !rest_ok {
+    starts_ok && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+pub fn validate_profile_env_entry(name: &str, value: &str) -> Result<(), String> {
+    if name.is_empty() || name.len() > MAX_PROFILE_ENV_NAME_LEN {
+        return Err("Environment variable name must be 1 to 128 characters.".to_owned());
+    }
+    if !is_env_name(name) {
         return Err(format!(
             "{name} isn't a valid environment variable name. Use letters, digits and underscores."
         ));
@@ -265,5 +317,73 @@ mod tests {
         assert!(validate_profile_env_entry("FOO-BAR", "1").is_err());
         assert!(validate_profile_env_entry("GOOD", "line1\nline2").is_err());
         assert!(validate_profile_env_entry("GOOD", "a\0b").is_err());
+    }
+
+    fn parsed(text: &str) -> Option<Vec<(String, String)>> {
+        parse_profile_env(text)
+    }
+
+    fn variables<const N: usize>(all: [(&str, &str); N]) -> Option<Vec<(String, String)>> {
+        let owned = all.map(|(name, value)| (name.to_owned(), value.to_owned()));
+        Some(owned.into())
+    }
+
+    #[test]
+    fn parses_one_assignment_however_it_was_written() {
+        for (text, value) in [
+            ("LIMIT=400000", "400000"),
+            ("  export LIMIT=400000 \n", "400000"),
+            ("LIMIT=\"400 000\"", "400 000"),
+            ("LIMIT='a \"b\" \\n'", "a \"b\" \\n"),
+            (r#"LIMIT="a \"b\" \n \$c""#, r#"a "b" \n $c"#),
+            ("LIMIT=some words", "some words"),
+            ("LIMIT=a=b#c", "a=b#c"),
+            ("LIMIT=-Xmx1g -Dkey=value", "-Xmx1g -Dkey=value"),
+            ("LIMIT=1 # why", "1"),
+            ("LIMIT=", ""),
+            ("LIMIT=é", "é"),
+        ] {
+            assert_eq!(parsed(text), variables([("LIMIT", value)]), "{text}");
+        }
+    }
+
+    #[test]
+    fn parses_one_on_each_line_and_skips_comments() {
+        let text =
+            "# Claude, was A=0\nexport A=1\n\n  B=\"two words\" # why\n  # OLD=3\nC=\nD=a KEY=b;\n";
+        let all = variables([("A", "1"), ("B", "two words"), ("C", ""), ("D", "a KEY=b;")]);
+        assert_eq!(parsed(text), all);
+        assert_eq!(parsed(&text.replace('\n', "\r\n")), all);
+    }
+
+    #[test]
+    fn keeps_a_value_with_an_equals_sign_whole() {
+        for value in [
+            "ssh -o StrictHostKeyChecking=no",
+            "host=db;User ID=sa;Password=x;",
+            "-Xmx1g HTTP_PROXY=http://p",
+        ] {
+            assert_eq!(parsed(&format!("A={value}")), variables([("A", value)]));
+        }
+        assert_eq!(parsed("A=64000 # was A=32000"), variables([("A", "64000")]));
+    }
+
+    #[test]
+    fn parses_nothing_if_a_line_is_something_else() {
+        for text in [
+            "",
+            "LIMIT",
+            "=1",
+            "1A=2",
+            "some words=1",
+            "A=1\nwords",
+            "A=\"1",
+            "A=\"1\"2",
+            "A=\"1\" 2",
+            "A=\"1\nB=2\"",
+            "# A=1",
+        ] {
+            assert_eq!(parsed(text), None, "{text}");
+        }
     }
 }

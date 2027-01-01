@@ -189,6 +189,7 @@ struct Field: View {
     @Binding var text: String
     let prompt: String
     var startsFocused = false
+    var keepsPastedLines = false
     @FocusState private var isTypedIn: Bool
     @Environment(\.look) private var look
 
@@ -197,17 +198,21 @@ struct Field: View {
             Text(words)
                 .font(.sans(Size.note, .semibold))
                 .foregroundStyle(look.quiet)
-            TextField(words, text: $text, prompt: Text(prompt).foregroundStyle(look.quiet))
-                .font(.control)
-                .foregroundStyle(look.text)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .padding(.horizontal, 12)
-                .holdsText()
-                .typingGround()
-                .focused($isTypedIn)
-                .named(words)
-                .onAppear { if startsFocused { isTypedIn = true } }
+            TextField(
+                words, text: $text, prompt: Text(prompt).foregroundStyle(look.quiet), axis: keepsPastedLines ? .vertical : .horizontal
+            )
+            .lineLimit(1...(keepsPastedLines ? 3 : 1))
+            .font(.control)
+            .foregroundStyle(look.text)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .padding(.horizontal, 12)
+            .padding(.vertical, keepsPastedLines ? 12 : 0)
+            .holdsText()
+            .typingGround()
+            .focused($isTypedIn)
+            .named(words)
+            .onAppear { if startsFocused { isTypedIn = true } }
         }
     }
 }

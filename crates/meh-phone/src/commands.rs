@@ -429,6 +429,10 @@ pub enum Ask {
         #[serde(default)]
         value: Option<String>,
     },
+    PasteProfileEnv {
+        profile: ProfileId,
+        text: String,
+    },
     RemoveProfile {
         profile: ProfileId,
     },
@@ -810,6 +814,7 @@ impl Ask {
             | Self::SuggestTitle { .. }
             | Self::GroupProfile { .. }
             | Self::SetProfileEnv { .. }
+            | Self::PasteProfileEnv { .. }
             | Self::RemoveProfile { .. }
             | Self::InstallAgent { .. }
             | Self::CheckAgent { .. }

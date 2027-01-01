@@ -12,6 +12,7 @@ use gpui_kit::{
     component::input::{InputEvent, InputState},
     *,
 };
+use meh_client::pasted_env::{self, PastedEnv};
 use meh_link::{api::profiles::SetProfileEnv, shared::setting::CantSet};
 use meh_proto::id::ProfileId;
 
@@ -125,6 +126,7 @@ impl Shell {
                         }
                         InputEvent::Change => {
                             shell.fields.profile_env.trouble = None;
+                            shell.split_typed_env(id, window, cx);
                             cx.notify();
                         }
                         _ => {}
@@ -162,9 +164,21 @@ impl Shell {
             .trouble
             .as_deref()
             .map(|why| ui::trouble_line(why, cx));
+        let shell = cx.weak_entity();
         let name_input = ui_inspector::field(
             "Environment variable name",
-            ui::input(&name).aria_label("Environment variable name"),
+            ui::input(&name)
+                .aria_label("Environment variable name")
+                .on_paste(move |item, window, cx| {
+                    let Some(text) = item.text() else {
+                        return false;
+                    };
+                    shell
+                        .update(cx, |shell, cx| {
+                            shell.paste_profile_env(id, &text, window, cx)
+                        })
+                        .unwrap_or(false)
+                }),
         );
         let value_input = ui_inspector::field(
             "Environment variable value",
@@ -184,6 +198,72 @@ impl Shell {
         panel()
             .id("adds-profile-env")
             .child(both.child(line).children(trouble))
+    }
+
+    fn read_env(&self, id: ProfileId, text: &str, cx: &App) -> Option<PastedEnv> {
+        let state = &self.hub.read(cx).index.state;
+        pasted_env::read(state, id, text, meh_client::now_ms())
+    }
+
+    fn split_typed_env(&mut self, id: ProfileId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(field) = &self.fields.profile_env.name else {
+            return;
+        };
+        let typed = field.read(cx).value();
+        match self.read_env(id, &typed, cx) {
+            Some(PastedEnv::One { name, value }) if value.is_empty() => {
+                self.fill_profile_env(name, value, window, cx);
+            }
+            _ => {}
+        }
+    }
+
+    fn paste_profile_env(
+        &mut self,
+        id: ProfileId,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match self.read_env(id, text, cx) {
+            Some(PastedEnv::One { name, value }) => {
+                self.fields.profile_env.trouble = None;
+                self.fill_profile_env(name, value, window, cx);
+            }
+            Some(PastedEnv::Several { changes, refused }) => {
+                for change in changes {
+                    self.change(change, cx);
+                }
+                self.fields.profile_env.trouble = refused;
+                if let Some(field) = &self.fields.profile_env.name {
+                    field.update(cx, |field, cx| field.set_value("", window, cx));
+                }
+            }
+            None => return false,
+        }
+        cx.notify();
+        true
+    }
+
+    fn fill_profile_env(
+        &self,
+        name: String,
+        value: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let env = &self.fields.profile_env;
+        if let Some(field) = &env.name {
+            field.update(cx, |field, cx| field.set_value(name, window, cx));
+        }
+        if let Some(field) = &env.value {
+            field.update(cx, |field, cx| {
+                if !value.is_empty() {
+                    field.set_value(value, window, cx);
+                }
+                field.focus(window, cx);
+            });
+        }
     }
 
     fn add_profile_env(&mut self, id: ProfileId, window: &mut Window, cx: &mut Context<Self>) {

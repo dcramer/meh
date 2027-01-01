@@ -9,7 +9,7 @@ pub use auth_methods::{AuthMethods, BillingKind, OAuthFlow, OAuthSite, SandboxAu
 use custom_harness::CustomHarness;
 pub use env::{
     MAX_PROFILE_ENV_ENTRIES, MAX_PROFILE_ENV_NAME_LEN, MAX_PROFILE_ENV_VALUE_LEN,
-    filter_profile_env, validate_profile_env, validate_profile_env_entry,
+    filter_profile_env, parse_profile_env, validate_profile_env, validate_profile_env_entry,
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 use std::{fmt, str::FromStr};

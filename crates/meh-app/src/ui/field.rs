@@ -54,6 +54,14 @@ impl Field {
         Self { input, ..self }
     }
 
+    pub fn on_paste(
+        self,
+        takes: impl Fn(&ClipboardItem, &mut Window, &mut App) -> bool + 'static,
+    ) -> Self {
+        let input = self.input.on_paste(takes);
+        Self { input, ..self }
+    }
+
     pub fn cleanable(self) -> Self {
         let input = self.input.cleanable(true);
         Self { input, ..self }
