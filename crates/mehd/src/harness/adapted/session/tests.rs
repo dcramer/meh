@@ -381,7 +381,7 @@ async fn each_turn_is_paid_by_the_profile_or_isnt_given() {
 fn agent(session: Session) -> Adapted {
     Adapted {
         session,
-        ends: Box::new(|| Box::pin(async {})),
+        ends: Box::new(|| Box::pin(async { Ok(()) })),
         _door: None,
     }
 }

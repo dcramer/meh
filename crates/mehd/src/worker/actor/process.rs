@@ -15,8 +15,57 @@ use meh_proto::{
 };
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 use tokio::sync::{mpsc::UnboundedReceiver, watch};
+use tokio::time::timeout;
 use tracing::Instrument;
 
+pub(super) const MOST_CLOSE_ATTEMPTS: usize = 3;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CloseAgentOutcome {
+    Busy,
+    Done,
+    Retrying,
+    GaveUp,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ClosingAction {
+    Close(CloseWhen),
+    End {
+        interrupt_if_read: bool,
+        has_unread: bool,
+        stop_all: bool,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum CloseResult {
+    Gone,
+    Busy,
+    Proven { run_id: RunId, last_seq: u64 },
+    LegacyClosed,
+    Unproven(String),
+}
+
+struct Closing {
+    action: ClosingAction,
+    attempts: usize,
+    proof: Option<(RunId, u64)>,
+    gave_up: bool,
+    reported_gave_up: bool,
+}
+
+impl Closing {
+    fn new(action: ClosingAction) -> Self {
+        Self {
+            action,
+            attempts: 0,
+            proof: None,
+            gave_up: false,
+            reported_gave_up: false,
+        }
+    }
+}
 pub(in crate::worker) const STARTS_WITHIN: Duration = Duration::from_secs(15 * 60);
 
 type Starting = Pin<Box<dyn Future<Output = Start> + Send>>;
@@ -65,6 +114,7 @@ struct Runs {
     fresh: Option<Fresh>,
     accounting: SessionAccounting,
     has_ended: bool,
+    closing: Option<Closing>,
 }
 
 #[derive(Default)]
@@ -83,15 +133,6 @@ impl SessionAccounting {
 
     fn disconnected(&mut self) -> Option<UsageTotals> {
         self.crash_checkpoint.take()
-    }
-}
-
-impl Runs {
-    async fn end(self, interrupt_if_read: bool, has_unread: bool, all: bool) {
-        let ending = self
-            .session
-            .end(interrupt_if_read, has_unread, all, self.program_match);
-        let _ = ending.await;
     }
 }
 
@@ -140,6 +181,7 @@ async fn start_one(
             fresh: None,
             accounting: SessionAccounting::default(),
             has_ended: false,
+            closing: None,
         }))),
         Ok(StartResult::NotSignedIn) => Ok(PreparedStart::NotSignedIn),
         Ok(StartResult::SessionGone) => match resume {
@@ -195,6 +237,7 @@ impl Process {
             fresh: None,
             accounting,
             has_ended: false,
+            closing: None,
         }));
     }
 
@@ -248,7 +291,60 @@ impl Process {
     }
 
     pub(super) fn has_exited(&self) -> bool {
-        self.runs().is_some_and(|runs| runs.outputs.is_closed())
+        self.runs()
+            .is_some_and(|runs| runs.closing.is_none() && runs.outputs.is_closed())
+    }
+
+    pub(super) fn is_closing(&self) -> bool {
+        self.runs().is_some_and(|runs| runs.closing.is_some())
+    }
+
+    pub(super) fn closing_gave_up(&self) -> bool {
+        self.runs()
+            .and_then(|runs| runs.closing.as_ref())
+            .is_some_and(|closing| closing.gave_up)
+    }
+
+    pub(super) fn closing_action(&self) -> Option<ClosingAction> {
+        self.runs()
+            .and_then(|runs| runs.closing.as_ref())
+            .map(|closing| closing.action)
+    }
+
+    pub(super) fn record_close_failure(&mut self) -> bool {
+        let Some(closing) = self.runs_mut().and_then(|runs| runs.closing.as_mut()) else {
+            return false;
+        };
+        closing.attempts += 1;
+        if closing.attempts >= MOST_CLOSE_ATTEMPTS {
+            closing.gave_up = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn take_gave_up_report(&mut self) -> bool {
+        let Some(closing) = self.runs_mut().and_then(|runs| runs.closing.as_mut()) else {
+            return false;
+        };
+        if closing.gave_up && !closing.reported_gave_up {
+            closing.reported_gave_up = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn closed_cleanly(&mut self, run_id: &str) {
+        let matches = self.runs().is_some_and(|runs| runs.run_id == run_id);
+        if !matches {
+            return;
+        }
+        let State::Runs(mut runs) = std::mem::replace(&mut self.state, State::Gone) else {
+            return;
+        };
+        runs.accounting.closed_cleanly();
     }
 
     pub(super) fn has_said_more(&self) -> bool {
@@ -357,26 +453,29 @@ impl Process {
                 self.state = State::Gone;
                 Next::Started(start)
             }
-            State::Runs(runs) => Next::Said(runs.outputs.recv().await.map(Box::new)),
+            State::Runs(runs) => match runs.outputs.recv().await {
+                Some(output) => Next::Said(Some(Box::new(output))),
+                None if runs.closing.is_some() => std::future::pending().await,
+                None => Next::Said(None),
+            },
         }
     }
 
     pub(super) fn leave(&mut self) -> Option<UsageTotals> {
-        match std::mem::take(&mut self.state) {
-            State::Runs(mut runs) => {
-                let counted = runs.accounting.disconnected();
-                if !runs.has_ended {
-                    let (is_left, leaving) = watch::channel(());
-                    self.leaving = Some(leaving);
-                    tokio::spawn(async move {
-                        runs.end(false, false, false).await;
-                        drop(is_left);
-                    });
-                }
-                counted
-            }
-            State::Gone | State::Starting(_) => None,
+        let State::Runs(runs) = &mut self.state else {
+            return None;
+        };
+        let counted = runs.accounting.disconnected();
+        if runs.has_ended {
+            self.state = State::Gone;
+        } else if runs.closing.is_none() {
+            runs.closing = Some(Closing::new(ClosingAction::End {
+                interrupt_if_read: false,
+                has_unread: false,
+                stop_all: false,
+            }));
         }
+        counted
     }
 
     pub(super) fn has_ended(&mut self) {
@@ -399,19 +498,83 @@ impl Process {
         }
     }
 
-    pub(super) async fn close(&mut self, when: CloseWhen) -> (CloseOutcome, bool) {
+    pub(super) async fn close(&mut self, when: CloseWhen) -> CloseResult {
+        self.request_close(ClosingAction::Close(when)).await
+    }
+
+    pub(super) async fn request_close(&mut self, action: ClosingAction) -> CloseResult {
         let Some(runs) = self.runs_mut() else {
-            return (CloseOutcome::NotFound, true);
+            return CloseResult::Gone;
         };
-        let closed = tokio::time::timeout(CLOSES_WITHIN, runs.session.close(when)).await;
-        match closed {
-            Ok(Ok(CloseOutcome::Busy)) => (CloseOutcome::Busy, true),
-            Ok(Ok(outcome)) => {
-                runs.accounting.closed_cleanly();
-                (outcome, true)
+        if let Some(closing) = &mut runs.closing {
+            if closing.action == action {
+                if let Some((run_id, last_seq)) = &closing.proof {
+                    return CloseResult::Proven {
+                        run_id: run_id.clone(),
+                        last_seq: *last_seq,
+                    };
+                }
+            } else {
+                closing.action = action;
+                closing.proof = None;
             }
-            Ok(Err(_)) | Err(_) => (CloseOutcome::Closed, false),
         }
+        let run_id = runs.run_id.clone();
+        let result = match action {
+            ClosingAction::Close(when) => timeout(CLOSES_WITHIN, runs.session.close(when)).await,
+            ClosingAction::End {
+                interrupt_if_read,
+                has_unread,
+                stop_all,
+            } => {
+                timeout(
+                    CLOSES_WITHIN,
+                    runs.session.end(
+                        interrupt_if_read,
+                        has_unread,
+                        stop_all,
+                        runs.program_match.clone(),
+                    ),
+                )
+                .await
+            }
+        };
+        let result = match result {
+            Err(_) => CloseResult::Unproven("the runner didn't answer in time".to_owned()),
+            Ok(Err(error)) => CloseResult::Unproven(error),
+            Ok(Ok(CloseOutcome::Busy)) => CloseResult::Busy,
+            Ok(Ok(CloseOutcome::Closed)) => CloseResult::LegacyClosed,
+            Ok(Ok(CloseOutcome::NotFound)) => {
+                CloseResult::Unproven("its runner doesn't have that agent anymore".to_owned())
+            }
+            Ok(Ok(CloseOutcome::Proven {
+                run_id: proof_run,
+                last_seq,
+            })) if proof_run == run_id => CloseResult::Proven {
+                run_id: proof_run,
+                last_seq,
+            },
+            Ok(Ok(CloseOutcome::Proven { .. })) => {
+                CloseResult::Unproven("its runner named a different run".to_owned())
+            }
+            Ok(Ok(CloseOutcome::Unproven { reason })) => CloseResult::Unproven(reason),
+        };
+        if !matches!(result, CloseResult::Busy) {
+            let closing = runs.closing.get_or_insert_with(|| Closing::new(action));
+            closing.action = action;
+            match &result {
+                CloseResult::Proven {
+                    run_id: proof_run,
+                    last_seq,
+                } => {
+                    closing.proof = Some((proof_run.clone(), *last_seq));
+                    closing.gave_up = false;
+                }
+                CloseResult::LegacyClosed | CloseResult::Unproven(_) => {}
+                CloseResult::Gone | CloseResult::Busy => {}
+            }
+        }
+        result
     }
 
     pub(super) async fn interrupt(&mut self, has_unread: bool) -> InterruptOutcome {
@@ -431,15 +594,23 @@ impl Process {
         interrupt_if_read: bool,
         has_unread: bool,
         all: bool,
-    ) {
+    ) -> CloseResult {
         let interrupt_if_read = interrupt_if_read && self.is_in_use();
-        if let State::Runs(runs) = std::mem::take(&mut self.state) {
-            return runs.end(interrupt_if_read, has_unread, all).await;
+        if self.runs().is_some() {
+            return self
+                .request_close(ClosingAction::End {
+                    interrupt_if_read,
+                    has_unread,
+                    stop_all: all,
+                })
+                .await;
         }
+        let _ = std::mem::take(&mut self.state);
         self.is_left().await;
         if all {
             let _ = runtime.stop_processes(&[thread], None).await;
         }
+        CloseResult::Gone
     }
 }
 

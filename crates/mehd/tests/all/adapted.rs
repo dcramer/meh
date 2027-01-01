@@ -624,7 +624,7 @@ impl Talks {
 
     async fn closes(&self) {
         let closing = async || self.session.close(CloseWhen::Idle).await.unwrap();
-        meh_testing::until(closing, |it| *it == CloseOutcome::Closed).await;
+        meh_testing::until(closing, |it| matches!(it, CloseOutcome::Proven { .. })).await;
     }
 }
 

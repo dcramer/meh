@@ -443,3 +443,135 @@ async fn a_changed_profile_env_restarts_an_idle_agent_on_the_next_turn() {
     assert_eq!(bench.fake.heard(), ["send one", "close ", "send two"]);
     assert_eq!(bench.launches(), [None, Some("session-1".to_owned())]);
 }
+
+#[tokio::test]
+async fn an_idle_close_without_proof_does_not_start_another_and_stops_trying() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.finish().await;
+    let old_run = {
+        let mut script = bench.fake.0.lock().unwrap();
+        script.never_closes = true;
+        script.run_id.clone()
+    };
+    passes(bench.idle_close_after()).await;
+    meh_testing::until(
+        async || {
+            bench
+                .fake
+                .heard()
+                .iter()
+                .filter(|it| *it == "close ")
+                .count()
+        },
+        |closed| *closed >= 3,
+    )
+    .await;
+    passes(bench.idle_close_after() * 2).await;
+    bench.is_settled().await;
+    assert_eq!(
+        bench
+            .fake
+            .heard()
+            .iter()
+            .filter(|it| *it == "close ")
+            .count(),
+        3,
+        "it stops trying by itself after three times"
+    );
+    assert_eq!(bench.launches(), [None], "no second agent started");
+    let log = bench.worker.after(thread, 0, 1000).unwrap();
+    assert!(
+        log.iter().any(|event| matches!(
+            &event.kind,
+            EventKind::Note { text, .. } if text.contains("couldn't be stopped")
+        )),
+        "{log:?}"
+    );
+
+    bench.fake.0.lock().unwrap().never_closes = false;
+    bench.say_as_a_person(thread, "two").await;
+    bench.started().await;
+    assert_eq!(bench.launches(), [None, Some("session-1".into())]);
+    assert!(bench.fake.0.lock().unwrap().ended.contains(&old_run));
+}
+
+#[tokio::test]
+async fn an_old_runners_closed_is_accepted_and_its_last_output_is_saved() {
+    let mut bench = Bench::new();
+    let thread = bench.idle_thread().await;
+    let old_run = bench.fake.0.lock().unwrap().run_id.clone();
+    let closes = Arc::new(Notify::new());
+    {
+        let mut script = bench.fake.0.lock().unwrap();
+        script.closes_after = Some(closes.clone());
+        script.close_answers = vec![Ok(CloseOutcome::Closed)];
+    }
+    passes(bench.idle_close_after()).await;
+    meh_testing::until(
+        async || bench.fake.heard(),
+        |heard| heard.last().is_some_and(|it| it == "close "),
+    )
+    .await;
+    let message = EventKind::AgentMessage {
+        id: MessageId::made_at(250),
+        content: vec![Block::text("Saved from an older runner.")],
+    };
+    bench.fake.say(message.clone());
+    closes.notify_one();
+    bench.is_settled().await;
+    let log = bench.worker.after(thread, 0, 1000).unwrap();
+    assert!(log.iter().any(|event| event.kind == message), "{log:?}");
+    assert!(bench.fake.0.lock().unwrap().ended.contains(&old_run));
+    assert_eq!(bench.launches(), [None]);
+}
+
+#[tokio::test]
+async fn closing_on_purpose_does_not_cut_the_turn_off() {
+    let mut bench = Bench::new();
+    let thread = bench.idle_thread().await;
+    let closes = Arc::new(Notify::new());
+    bench.fake.0.lock().unwrap().closes_after = Some(closes.clone());
+    passes(bench.idle_close_after()).await;
+    meh_testing::until(
+        async || bench.fake.heard(),
+        |heard| heard.last().is_some_and(|it| it == "close "),
+    )
+    .await;
+    bench.fake.durable(DurableOutput::Ended {
+        error: Some("it stopped".into()),
+    });
+    closes.notify_one();
+    bench.is_settled().await;
+    let log = bench.worker.after(thread, 0, 1000).unwrap();
+    assert!(
+        !log.iter().any(|event| matches!(
+            &event.kind,
+            EventKind::Paused { cut_off, .. } if cut_off.is_some()
+        )),
+        "{log:?}"
+    );
+    let summary = bench.worker.summary(thread).unwrap();
+    assert_eq!(summary.waits_for_you, None);
+    assert!(!summary.now().failed);
+    assert!(bench.fake.heard().iter().all(|it| it != "send two"));
+}
+
+#[tokio::test]
+async fn a_message_waiting_while_close_is_retried_runs_once_proven() {
+    let mut bench = Bench::new();
+    let thread = bench.idle_thread().await;
+    bench.fake.0.lock().unwrap().never_closes = true;
+    passes(bench.idle_close_after()).await;
+    meh_testing::until(
+        async || bench.fake.heard(),
+        |heard| heard.last().is_some_and(|it| it == "close "),
+    )
+    .await;
+    bench.say_as_a_person(thread, "two").await;
+    bench.fake.0.lock().unwrap().never_closes = false;
+    bench.started().await;
+    assert_eq!(bench.launches(), [None, Some("session-1".into())]);
+    assert!(bench.fake.heard().iter().any(|it| it.contains("two")));
+}

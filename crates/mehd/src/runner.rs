@@ -151,7 +151,7 @@ pub trait Session: Send + Sync {
         has_unread: bool,
         stop_all: bool,
         program_match: Option<ProgramMatch>,
-    ) -> Reply<'_, ()>;
+    ) -> Reply<'_, CloseOutcome>;
 }
 
 pub struct StartedSession {

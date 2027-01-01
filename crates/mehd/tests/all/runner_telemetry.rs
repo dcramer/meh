@@ -235,6 +235,7 @@ async fn runner_follows_diagnostics_redacted_names_and_signed_notice_over_connec
             mehd_version: Version::own(),
             says_may_go_on: true,
             form_questions: true,
+            proves_close: true,
         }))
         .await
         .unwrap();

@@ -27,8 +27,8 @@ use crate::{
     log_error, now_ms,
     panics::{Panics, panicked},
     runner::{
-        AttachedSession, DurableOutput, EphemeralOutput, NotSent, NumberedOutput, RunId, ScriptId,
-        SessionOutput, transport::CONNECTION_CLOSED,
+        AttachedSession, CloseOutcome, DurableOutput, EphemeralOutput, NotSent, NumberedOutput,
+        RunId, ScriptId, SessionOutput,
     },
     store::{
         Change, Local, PlannedStart, SavedRun, Store, StoreError,
@@ -50,7 +50,7 @@ use meh_proto::{
         Sender, StepStatus, TurnEnd,
     },
     excerpt,
-    id::{DeviceId, EditId, MessageId, QuestionId, SecretRequestId, ThreadId},
+    id::{DeviceId, EditId, MessageId, ProfileId, QuestionId, SecretRequestId, ThreadId},
     quota::keep_newest,
     thread::{Summary, WaitsForYou},
     usage_totals::UsageTotals,
@@ -59,7 +59,7 @@ use meh_thread::{
     ClientCursor, EnqueueOutcome, ExternalUpdate, Interrupt, ItemKind, Question, RunnerState,
     arrives, is_quiet_turn, look_again_at,
 };
-use process::{Next, Process};
+use process::{CloseAgentOutcome, CloseResult, MOST_CLOSE_ATTEMPTS, Next, Process};
 use session_probe::{SessionProbe, await_probe};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -73,7 +73,7 @@ use tokio::{
     time::Instant,
 };
 
-const CLOSES_WITHIN: Duration = Duration::from_secs(10);
+const CLOSES_WITHIN: Duration = Duration::from_secs(30);
 const MINUTE_MS: u64 = 60 * 1000;
 pub(crate) const WRITE_AGAIN: Duration = Duration::from_secs(5);
 const UNATTENDED_DISMISS_REASON: &str =
@@ -222,13 +222,29 @@ struct Reconcile {
     deliver_answer: Option<(QuestionId, String, bool)>,
 }
 
+struct RejectedClosing {
+    session: AttachedSession,
+    attempts: usize,
+    gave_up: bool,
+}
+
+impl RejectedClosing {
+    fn new(session: AttachedSession) -> Self {
+        Self {
+            session,
+            attempts: 0,
+            gave_up: false,
+        }
+    }
+}
+
 pub(super) struct Actor {
     shared: Arc<Shared>,
     thread: ThreadId,
     pub(super) summary: Summary,
     local: Local,
     process: Process,
-    closing: Option<AttachedSession>,
+    closing: Option<RejectedClosing>,
     closing_at: Option<Instant>,
     renewal_was_busy: bool,
     native: Option<QuestionId>,
@@ -276,6 +292,13 @@ const CLOSES_AGAIN_WITHIN: Duration = if cfg!(test) {
     Duration::from_secs(5)
 };
 
+fn output_seq(output: &SessionOutput) -> Option<u64> {
+    match output {
+        SessionOutput::Durable(NumberedOutput { seq, .. }) => Some(*seq),
+        SessionOutput::Ephemeral(_) => None,
+    }
+}
+
 impl Actor {
     pub(super) fn attach_session(&mut self, session: AttachedSession) -> bool {
         if let Some(profile) = session.profile
@@ -288,7 +311,7 @@ impl Actor {
                 thread_profile = %self.summary.profile,
                 "a surviving agent belongs to another profile, so meh won't attach to it"
             );
-            self.closing = Some(session);
+            self.closing = Some(RejectedClosing::new(session));
             return false;
         }
         if let Some(saved) = self.local.session.as_deref()
@@ -302,7 +325,7 @@ impl Actor {
                 agent_sessions = ?session.session_ids,
                 "a surviving agent belongs to another session, so meh won't attach to it"
             );
-            self.closing = Some(session);
+            self.closing = Some(RejectedClosing::new(session));
             return false;
         }
         let interrupt = self.local.interrupt.as_ref();
@@ -341,7 +364,14 @@ impl Actor {
     }
 
     pub(super) fn is_closing_session(&self) -> bool {
-        self.closing.is_some()
+        self.closing.is_some() || self.process.is_closing()
+    }
+
+    pub(super) fn blocks_start(&self) -> bool {
+        self.closing
+            .as_ref()
+            .is_some_and(|closing| !closing.gave_up)
+            || (self.process.is_closing() && !self.process.closing_gave_up())
     }
 
     fn let_rejected_session_go(&mut self) {
@@ -351,31 +381,70 @@ impl Actor {
     }
 
     async fn close_rejected_session(&mut self) {
-        let Some(session) = self.closing.take() else {
-            return;
-        };
-        let run_id = session.run_id.clone();
-        if session.ended {
-            self.shared.runtime.ack(&run_id, session.last_seq);
-            self.let_rejected_session_go();
-            return;
+        self.retry_closing(false).await;
+    }
+
+    pub(super) async fn retry_closing(&mut self, force: bool) {
+        if let Some(closing) = self.closing.take() {
+            if closing.gave_up && !force {
+                if closing.gave_up {
+                    self.look_soon(false);
+                }
+                self.closing = Some(closing);
+            } else if let Some(closing) = self.finish_rejected_closing(closing).await {
+                if closing.gave_up {
+                    self.look_soon(false);
+                }
+                self.closing = Some(closing);
+            }
         }
-        let program_match = session.program_match.clone();
+        if self.process.is_closing()
+            && (force || !self.process.closing_gave_up())
+            && let Some(action) = self.process.closing_action()
+        {
+            let result = self.process.request_close(action).await;
+            let _ = self.handle_process_close(result).await;
+        }
+    }
+
+    fn rejected_retry(&mut self, closing: &mut RejectedClosing) {
+        closing.attempts += 1;
+        if closing.attempts >= MOST_CLOSE_ATTEMPTS {
+            closing.gave_up = true;
+        } else {
+            self.closing_at = Some(Instant::now() + CLOSES_AGAIN_WITHIN);
+        }
+    }
+
+    async fn finish_rejected_closing(
+        &mut self,
+        mut closing: RejectedClosing,
+    ) -> Option<RejectedClosing> {
+        let run_id = closing.session.run_id.clone();
+        if closing.session.ended {
+            let last_seq = closing.session.last_seq;
+            if self
+                .save_closing_stream(&mut closing.session, last_seq)
+                .await
+            {
+                self.shared.runtime.ack(&run_id, last_seq);
+                self.let_rejected_session_go();
+                return None;
+            }
+            self.closing_at = Some(Instant::now() + CLOSES_AGAIN_WITHIN);
+            return Some(closing);
+        }
+        let program_match = closing.session.program_match.clone();
         let ended = tokio::time::timeout(
             CLOSES_WITHIN,
-            session.session.end(false, false, false, program_match),
+            closing
+                .session
+                .session
+                .end(false, false, false, program_match),
         )
         .await;
-        match ended {
-            Ok(Ok(())) => self.let_rejected_session_go(),
-            Ok(Err(error)) if error == CONNECTION_CLOSED => {
-                tracing::warn!(
-                    "gen_ai.conversation.id" = %self.thread,
-                    run_id = %run_id,
-                    "the runner is gone, so its rejected agent is gone too"
-                );
-                self.let_rejected_session_go();
-            }
+        let outcome = match ended {
+            Ok(Ok(outcome)) => outcome,
             Ok(Err(error)) => {
                 tracing::warn!(
                     "gen_ai.conversation.id" = %self.thread,
@@ -383,8 +452,8 @@ impl Actor {
                     exception.message = %error,
                     "a rejected agent wasn't ended; not starting another for this thread yet"
                 );
-                self.closing = Some(session);
-                self.closing_at = Some(Instant::now() + CLOSES_AGAIN_WITHIN);
+                self.rejected_retry(&mut closing);
+                return Some(closing);
             }
             Err(_) => {
                 tracing::warn!(
@@ -392,10 +461,156 @@ impl Actor {
                     run_id = %run_id,
                     "a rejected agent wasn't ended in time; not starting another for this thread yet"
                 );
-                self.closing = Some(session);
+                self.rejected_retry(&mut closing);
+                return Some(closing);
+            }
+        };
+        match outcome {
+            CloseOutcome::Proven {
+                run_id: proof_run,
+                last_seq,
+            } if proof_run == run_id => {
+                if self
+                    .save_closing_stream(&mut closing.session, last_seq)
+                    .await
+                {
+                    self.shared.runtime.ack(&run_id, last_seq);
+                    self.let_rejected_session_go();
+                    return None;
+                }
+                closing.session.ended = true;
+                closing.session.last_seq = last_seq;
                 self.closing_at = Some(Instant::now() + CLOSES_AGAIN_WITHIN);
+                Some(closing)
+            }
+            CloseOutcome::Closed => {
+                self.save_closing_legacy(&mut closing.session).await;
+                self.shared.runtime.ack(&run_id, closing.session.last_seq);
+                self.let_rejected_session_go();
+                None
+            }
+            other => {
+                tracing::warn!(
+                    "gen_ai.conversation.id" = %self.thread,
+                    run_id = %run_id,
+                    outcome = ?other,
+                    "a rejected agent wasn't proven gone; not starting another for this thread yet"
+                );
+                self.rejected_retry(&mut closing);
+                Some(closing)
             }
         }
+    }
+
+    async fn handle_process_close(&mut self, result: CloseResult) -> CloseAgentOutcome {
+        match result {
+            CloseResult::Gone => CloseAgentOutcome::Done,
+            CloseResult::Busy => CloseAgentOutcome::Busy,
+            CloseResult::Proven { run_id, last_seq } => {
+                if self.save_process_through(&run_id, last_seq).await {
+                    self.shared.runtime.ack(&run_id, last_seq);
+                    self.process.closed_cleanly(&run_id);
+                    self.look_soon(false);
+                    CloseAgentOutcome::Done
+                } else {
+                    self.closing_at = Some(Instant::now() + CLOSES_AGAIN_WITHIN);
+                    CloseAgentOutcome::Retrying
+                }
+            }
+            CloseResult::LegacyClosed => {
+                let Some(run_id) = self.process.run_id().map(str::to_owned) else {
+                    return CloseAgentOutcome::Done;
+                };
+                let last_seq = self.save_process_legacy(&run_id).await;
+                if last_seq > 0 {
+                    self.shared.runtime.ack(&run_id, last_seq);
+                }
+                self.process.closed_cleanly(&run_id);
+                self.look_soon(false);
+                CloseAgentOutcome::Done
+            }
+            CloseResult::Unproven(reason) => {
+                tracing::warn!(
+                    "gen_ai.conversation.id" = %self.thread,
+                    exception.message = %reason,
+                    "an agent didn't close yet"
+                );
+                let gave_up = self.process.record_close_failure();
+                if gave_up {
+                    if self.closing.as_ref().is_none_or(|closing| closing.gave_up) {
+                        self.closing_at = None;
+                    }
+                    if self.process.take_gave_up_report() {
+                        self.record(EventKind::note(
+                            "The old agent couldn't be stopped, so meh stopped trying. Send a \
+                             message to try again.",
+                        ));
+                    }
+                    self.look_soon(false);
+                    CloseAgentOutcome::GaveUp
+                } else {
+                    self.closing_at = Some(Instant::now() + CLOSES_AGAIN_WITHIN);
+                    CloseAgentOutcome::Retrying
+                }
+            }
+        }
+    }
+
+    fn saved_seq_for(&self, run_id: &str) -> u64 {
+        self.next_local()
+            .run
+            .as_ref()
+            .filter(|run| run.id == run_id)
+            .map_or(0, |run| run.acked)
+    }
+
+    fn is_saved_for(&self, run_id: &str, seq: u64) -> bool {
+        seq == 0 || self.saved_seq_for(run_id) >= seq
+    }
+
+    async fn save_process_through(&mut self, run_id: &str, last_seq: u64) -> bool {
+        let profile = self.process.profile();
+        while let Some(output) = self.process.already_said() {
+            self.output_for(Some(run_id.to_owned()), profile, Some(output), true)
+                .await;
+        }
+        let _ = self.write_unsaved();
+        self.is_saved_for(run_id, last_seq)
+    }
+
+    async fn save_process_legacy(&mut self, run_id: &str) -> u64 {
+        let profile = self.process.profile();
+        let mut last = self.saved_seq_for(run_id);
+        while let Some(output) = self.process.already_said() {
+            if let Some(seq) = output_seq(&output) {
+                last = last.max(seq);
+            }
+            self.output_for(Some(run_id.to_owned()), profile, Some(output), true)
+                .await;
+        }
+        let _ = self.write_unsaved();
+        last
+    }
+
+    async fn save_closing_stream(&mut self, session: &mut AttachedSession, last_seq: u64) -> bool {
+        let run_id = session.run_id.clone();
+        let profile = session.profile;
+        while let Ok(output) = session.outputs.try_recv() {
+            self.output_for(Some(run_id.clone()), profile, Some(output), true)
+                .await;
+        }
+        let _ = self.write_unsaved();
+        self.is_saved_for(&run_id, last_seq)
+    }
+
+    async fn save_closing_legacy(&mut self, session: &mut AttachedSession) {
+        let run_id = session.run_id.clone();
+        let profile = session.profile;
+        while let Ok(output) = session.outputs.try_recv() {
+            self.output_for(Some(run_id.clone()), profile, Some(output), true)
+                .await;
+        }
+        let _ = self.write_unsaved();
     }
 
     pub(super) fn attach_setup_script(&mut self, script: crate::runner::AttachedScript) {
@@ -557,7 +772,15 @@ impl Actor {
                     Next::Started(start) => self.has_started(start),
                     Next::Said(output) => {
                         self.idle_close_at = None;
-                        self.output(output.map(|output| *output)).await;
+                        if self.process.is_closing() {
+                            if let Some(output) = output {
+                                let run_id = self.process.run_id().map(str::to_owned);
+                                let profile = self.process.profile();
+                                self.output_for(run_id, profile, Some(*output), true).await;
+                            }
+                        } else {
+                            self.output(output.map(|output| *output)).await;
+                        }
                     }
                 },
                 () = is_left, if may_leave_then => {}
@@ -1438,6 +1661,15 @@ impl Actor {
         self.summary.as_stored().running && !self.has_ended()
     }
 
+    pub(super) fn leave_process(&mut self) -> Option<UsageTotals> {
+        let was_closing = self.process.is_closing();
+        let counted = self.process.leave();
+        if !was_closing && self.process.is_closing() {
+            self.closing_at = Some(Instant::now());
+        }
+        counted
+    }
+
     async fn delete(&mut self) -> Result<()> {
         self.finish_unpacking().await;
         self.halt().await;
@@ -1506,6 +1738,18 @@ impl Actor {
     }
 
     async fn output(&mut self, output: Option<SessionOutput>) {
+        let run_id = self.process.run_id().map(str::to_owned);
+        let profile = self.process.profile();
+        self.output_for(run_id, profile, output, false).await;
+    }
+
+    async fn output_for(
+        &mut self,
+        source_run: Option<String>,
+        source_profile: Option<ProfileId>,
+        output: Option<SessionOutput>,
+        closing: bool,
+    ) {
         match output {
             Some(SessionOutput::Durable(NumberedOutput {
                 seq,
@@ -1513,7 +1757,7 @@ impl Actor {
                 form,
                 counted,
             })) => {
-                let run_id = self.process.run_id().map(str::to_owned);
+                let run_id = source_run;
                 if let Some(run_id) = &run_id
                     && seq > 0
                 {
@@ -1538,8 +1782,10 @@ impl Actor {
                             let mut local = self.next_local();
                             local.leave_session();
                             local.session = Some(session.clone());
-                            self.process.set_session_id(session);
-                            self.process.changed_session(local.counted.clone());
+                            if self.process.run_id() == run_id.as_deref() {
+                                self.process.set_session_id(session);
+                                self.process.changed_session(local.counted.clone());
+                            }
                             self.happened(Change {
                                 events: self.forgets_the_context().into_iter().collect(),
                                 local: Some(local),
@@ -1568,7 +1814,9 @@ impl Actor {
                     DurableOutput::Dropped(handover) => self.handle_handover_dropped(handover),
                     DurableOutput::Ended { error } => {
                         self.process.has_ended();
-                        self.agent_died(error);
+                        if !closing {
+                            self.agent_died(error);
+                        }
                     }
                     DurableOutput::SendFailed {
                         handover,
@@ -1605,7 +1853,7 @@ impl Actor {
                     }
                 }
                 EphemeralOutput::Quota(readings) => {
-                    let profile = self.process.profile().unwrap_or(self.summary.profile);
+                    let profile = source_profile.unwrap_or(self.summary.profile);
                     {
                         let mut quotas = self.shared.quotas.lock().unwrap();
                         keep_newest(quotas.entry(profile).or_default(), readings.clone());
@@ -1616,7 +1864,9 @@ impl Actor {
                         .send(Update::Quota { profile, readings });
                 }
                 EphemeralOutput::Capabilities(capabilities) => {
-                    self.process.set_capabilities(capabilities);
+                    if self.process.run_id() == source_run.as_deref() {
+                        self.process.set_capabilities(capabilities);
+                    }
                 }
                 EphemeralOutput::ToolDone => {
                     self.shared.tool_done_counted(self.thread);
@@ -1625,7 +1875,8 @@ impl Actor {
                     self.look_soon(true);
                 }
             },
-            None => self.agent_died(None),
+            None if !closing => self.agent_died(None),
+            None => {}
         }
     }
 
@@ -1839,7 +2090,7 @@ impl Actor {
                 });
                 if self.summary.sign_in.is_some() {
                     change.and(self.clear_background_work(None));
-                    self.process.leave();
+                    self.leave_process();
                 }
             }
             EventKind::Step(step) => {

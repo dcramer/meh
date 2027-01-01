@@ -318,7 +318,7 @@ async fn mehd_adapted_session_runs_full_turn_and_resume_through_acp_bridge() {
 
     let live = Adapted {
         session,
-        ends: Box::new(|| Box::pin(async {})),
+        ends: Box::new(|| Box::pin(async { Ok(()) })),
         _door: None,
     };
     assert_eq!(live.session(), SESSION);

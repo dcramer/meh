@@ -3,12 +3,13 @@ use super::{
     event_commit::{didnt_get, failed},
     item_text::MAY_ALREADY_BE_KNOWN,
     permissions::TOOLS_COME_LATER,
+    process::CloseAgentOutcome,
     replies,
 };
 use crate::{
     adapter::new_uuid,
     notes::note,
-    runner::{CloseOutcome, GivenBack, NotSent},
+    runner::{GivenBack, NotSent},
     store::{
         Change, Local, Renewal, StoreError,
         inbox::{Body, Id, Item, ItemChange, NewItem, PAST, past},
@@ -183,17 +184,38 @@ impl Actor {
         if self.unsaved.is_some() || self.begin_setup() {
             return;
         }
+        if self.closing.is_some() || self.process.is_closing() {
+            self.retry_closing(true).await;
+            if self.closing.is_some() || self.process.is_closing() {
+                if !self.blocks_start() {
+                    self.fail_turn_start(
+                        "The old agent couldn't be stopped, so meh didn't start another.",
+                    );
+                }
+                return;
+            }
+            if !self.summary.as_stored().running && self.unsaved.is_none() {
+                self.detach_agent();
+            }
+        }
         if !self.summary.as_stored().running
             && let Some(when) = self.replacement_close_reason()
         {
             match self.close_agent(when).await {
-                CloseOutcome::Busy => {}
-                CloseOutcome::Closed | CloseOutcome::NotFound => {
+                CloseAgentOutcome::Busy => {}
+                CloseAgentOutcome::Done => {
                     self.catch_up().await;
                     if !self.summary.as_stored().running && self.unsaved.is_none() {
                         self.detach_agent();
                     }
                     return self.look_soon(false);
+                }
+                CloseAgentOutcome::Retrying => return self.look_soon(false),
+                CloseAgentOutcome::GaveUp => {
+                    self.fail_turn_start(
+                        "The old agent couldn't be stopped, so meh didn't start another.",
+                    );
+                    return;
                 }
             }
         }
@@ -334,7 +356,7 @@ impl Actor {
         let so_far = match so_far {
             Ok(so_far) => so_far,
             Err(error) => {
-                self.process.leave();
+                self.leave_process();
                 return self.fail_turn_start(&error.to_string());
             }
         };
@@ -345,7 +367,7 @@ impl Actor {
         local.accounting.begin(choice.clone());
         if !self.record_turn_handover(&mut local, &batch, so_far.is_some(), &handover) {
             if is_new_session {
-                self.process.leave();
+                self.leave_process();
             }
             return;
         }
@@ -407,7 +429,7 @@ impl Actor {
             return self.detach_agent();
         }
         if is_new_session {
-            self.process.leave();
+            self.leave_process();
         }
         let (choice, usage) = self.settle_forced_usage(&mut before);
         let mut change = Change {
@@ -489,7 +511,7 @@ impl Actor {
     }
 
     pub(super) fn handle_startup_exit(&mut self, error: Option<String>) {
-        self.process.leave();
+        self.leave_process();
         if !self.is_next_step_idle() {
             let error = error.unwrap_or_else(|| NotSent::Stopped.to_string());
             self.fail_turn_start(&error);

@@ -606,3 +606,47 @@ async fn turning_its_agent_off_drops_what_it_planned() {
     let summary = bench.worker.summary(thread).unwrap();
     assert_eq!((summary.wake_ups, bench.agents_left()), (vec![], 0));
 }
+
+#[tokio::test]
+async fn stop_still_works_while_an_agent_cannot_be_closed() {
+    let mut bench = Bench::new();
+    let thread = bench.idle_thread().await;
+    {
+        let mut script = bench.fake.0.lock().unwrap();
+        script.is_outdated = true;
+        script.never_closes = true;
+    }
+    bench.say_as_a_person(thread, "two").await;
+    meh_testing::until(
+        async || bench.fake.heard(),
+        |heard| heard.last().is_some_and(|it| it == "close "),
+    )
+    .await;
+    bench.worker.stop_turn(thread).await.unwrap();
+    bench.is_settled().await;
+    let summary = bench.worker.summary(thread).unwrap();
+    assert_eq!(summary.waits_for_you, Some(YouStoppedIt));
+    assert_eq!(bench.launches(), [None], "no other agent started");
+    assert!(
+        !bench.fake.heard().iter().any(|heard| heard.contains("two")),
+        "{:?}",
+        bench.fake.heard()
+    );
+}
+
+#[tokio::test]
+async fn closing_an_idle_agent_leaves_a_dev_server_running() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.finish().await;
+    let mut server = bench.dev_server(thread);
+    meh_testing::passes(bench.worker.shared.idle_close_after).await;
+    meh_testing::until(
+        async || bench.fake.heard(),
+        |heard| heard.iter().any(|it| it == "close "),
+    )
+    .await;
+    bench.is_settled().await;
+    assert!(server.is_running(), "a dev server isn't the agent");
+}

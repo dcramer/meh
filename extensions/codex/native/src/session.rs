@@ -1037,8 +1037,11 @@ impl LiveAgent for Codex {
 
     fn close(&self) -> Reply<'_, ()> {
         Box::pin(async {
-            self.process.end().await;
-            Ok(())
+            if self.process.end().await {
+                Ok(())
+            } else {
+                Err("its process is still running".to_owned())
+            }
         })
     }
 

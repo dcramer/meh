@@ -178,7 +178,13 @@ pub(crate) async fn start(
         writer: its.stdin,
         ends: Box::new(move || {
             let process = process.clone();
-            Box::pin(async move { process.end().await })
+            Box::pin(async move {
+                if process.end().await {
+                    Ok(())
+                } else {
+                    Err("its process is still running".to_owned())
+                }
+            })
         }),
     };
     let leads = its.door.zip(its.provider);
@@ -228,7 +234,7 @@ pub async fn speaks(
     let may_go_on = Box::new(move || host.finished_a_step(thread));
     let started = Session::start(paid, line.reader, line.writer, &start, may_go_on).await;
     if started.is_err() {
-        (line.ends)().await;
+        let _ = (line.ends)().await;
     }
     match started {
         Ok((session, outputs)) => Ok(LiveStart::Started {
@@ -304,6 +310,6 @@ impl Probing {
     }
 
     pub async fn end(self) {
-        self.process.end().await;
+        let _ = self.process.end().await;
     }
 }

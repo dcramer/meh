@@ -70,6 +70,7 @@ pub(crate) struct FakeAgentRuntime(Arc<Mutex<FakeRuntimeState>>);
 
 struct FakeSession {
     thread: ThreadId,
+    run_id: String,
     title: String,
     runtime: FakeAgentRuntime,
 }
@@ -180,12 +181,36 @@ impl Session for FakeSession {
     fn close(&self, when: CloseWhen) -> Reply<'_, CloseOutcome> {
         let outcome = match when {
             CloseWhen::Idle | CloseWhen::MakeWay => CloseOutcome::Busy,
-            CloseWhen::Always => CloseOutcome::Closed,
+            CloseWhen::Always => CloseOutcome::Proven {
+                run_id: self.run_id.clone(),
+                last_seq: self
+                    .runtime
+                    .0
+                    .lock()
+                    .unwrap()
+                    .next_seq
+                    .get(&self.thread)
+                    .copied()
+                    .unwrap_or(0),
+            },
         };
         Box::pin(async move { Ok(outcome) })
     }
-    fn end(&self, _: bool, _: bool, _: bool, _: Option<ProgramMatch>) -> Reply<'_, ()> {
-        Box::pin(async { Ok(()) })
+    fn end(&self, _: bool, _: bool, _: bool, _: Option<ProgramMatch>) -> Reply<'_, CloseOutcome> {
+        let last_seq = self
+            .runtime
+            .0
+            .lock()
+            .unwrap()
+            .next_seq
+            .get(&self.thread)
+            .copied()
+            .unwrap_or(0);
+        let outcome = CloseOutcome::Proven {
+            run_id: self.run_id.clone(),
+            last_seq,
+        };
+        Box::pin(async move { Ok(outcome) })
     }
     fn stop_task<'a>(&'a self, _: &'a str) -> Reply<'a, ()> {
         let tasks = vec![];
@@ -241,8 +266,10 @@ impl Runtime for FakeAgentRuntime {
         let title = spec.title.unwrap_or_default();
         let id = format!("session of {title}");
         let runtime = self.clone();
+        let run_id = format!("{:032x}", rand::random::<u128>());
         let session = FakeSession {
             thread,
+            run_id: run_id.clone(),
             title,
             runtime,
         };
@@ -254,7 +281,7 @@ impl Runtime for FakeAgentRuntime {
         };
         Box::pin(async move {
             Ok(StartResult::Started(StartedSession {
-                run_id: format!("{:032x}", rand::random::<u128>()),
+                run_id,
                 runner_id: "crowd".to_owned(),
                 session: Box::new(session),
                 id,

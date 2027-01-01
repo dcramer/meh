@@ -47,7 +47,8 @@ use tokio::{
 
 const GOES_ON_WITHIN: Duration = Duration::from_secs(2);
 const ENDS_WITHIN: Duration = Duration::from_secs(5);
-const DRAINS_WITHIN: Duration = Duration::from_millis(250);
+const CLOSE_PROCESS_WITHIN: Duration = Duration::from_secs(10);
+const DRAINS_WITHIN: Duration = Duration::from_secs(5);
 const ANSWERS_WITHIN: Duration = Duration::from_secs(10);
 const TAKES_A_MESSAGE_WITHIN: Duration = Duration::from_secs(60);
 const FRAMES_ON_THE_WAY: usize = 1;
@@ -64,6 +65,7 @@ struct AttachedLink {
     detaching: bool,
     says_may_go_on: bool,
     form_questions: bool,
+    proves_close: bool,
     said_were_open: Vec<TerminalInventory>,
     closed_before_begin: BTreeSet<String>,
     said_closed: BTreeSet<String>,
@@ -77,6 +79,7 @@ struct SessionState {
     ended: bool,
     drained: bool,
     closing: bool,
+    process_gone: bool,
     dismissed: bool,
     pending_question: Option<QuestionId>,
     pending_form: bool,
@@ -106,6 +109,7 @@ impl SessionState {
             ended: false,
             drained: false,
             closing: false,
+            process_gone: false,
             dismissed: false,
             pending_question: None,
             pending_form: false,
@@ -439,6 +443,27 @@ impl Engine {
         })
     }
 
+    fn proves_close(&self) -> bool {
+        self.attached
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|link| link.proves_close)
+    }
+
+    fn close_reply(&self, outcome: CloseOutcome) -> RunnerReply {
+        if self.proves_close() {
+            return RunnerReply::Close { outcome };
+        }
+        match outcome {
+            CloseOutcome::Proven { .. } => RunnerReply::Close {
+                outcome: CloseOutcome::Closed,
+            },
+            CloseOutcome::Unproven { reason } => RunnerReply::Error { message: reason },
+            other => RunnerReply::Close { outcome: other },
+        }
+    }
+
     fn push_if_began(&self, push: &RunnerPush) {
         let attached = self.attached.lock().unwrap();
         if let Some(link) = attached.as_ref().filter(|link| link.began) {
@@ -685,7 +710,19 @@ impl Engine {
                 self.interrupt(&run_id, has_unread).await
             }
             RunnerRequest::StopTask { run_id, task } => self.stop_task(&run_id, &task).await,
-            RunnerRequest::Close { run_id, when } => self.close_session(&run_id, when).await,
+            RunnerRequest::Close { run_id, when } => {
+                let outcome = self.close_session(&run_id, when).await;
+                if !self.proves_close() && matches!(outcome, CloseOutcome::Proven { .. }) {
+                    let removed = {
+                        let mut sessions = self.sessions.lock().unwrap();
+                        self.forgets_session(&mut sessions, &run_id)
+                    };
+                    if removed {
+                        self.push_using_paths();
+                    }
+                }
+                self.close_reply(outcome)
+            }
             RunnerRequest::End {
                 run_id,
                 interrupt_if_read,
@@ -693,14 +730,29 @@ impl Engine {
                 stop_all,
                 program_match,
             } => {
-                self.end_session(
-                    &run_id,
-                    interrupt_if_read,
-                    has_unread,
-                    stop_all,
-                    program_match,
-                )
-                .await
+                let outcome = self
+                    .end_session(
+                        &run_id,
+                        interrupt_if_read,
+                        has_unread,
+                        stop_all,
+                        program_match,
+                    )
+                    .await;
+                if self.proves_close() {
+                    RunnerReply::Ended { outcome }
+                } else {
+                    if matches!(outcome, CloseOutcome::Proven { .. }) {
+                        let removed = {
+                            let mut sessions = self.sessions.lock().unwrap();
+                            self.forgets_session(&mut sessions, &run_id)
+                        };
+                        if removed {
+                            self.push_using_paths();
+                        }
+                    }
+                    RunnerReply::Ok
+                }
             }
             RunnerRequest::Ack { run_id, seq } => {
                 self.ack(&run_id, seq);
@@ -974,6 +1026,7 @@ impl Engine {
                 detaching: false,
                 says_may_go_on: req.says_may_go_on,
                 form_questions: req.form_questions,
+                proves_close: req.proves_close,
                 said_were_open: vec![],
                 closed_before_begin: BTreeSet::new(),
                 said_closed: BTreeSet::new(),
@@ -2022,62 +2075,60 @@ impl Engine {
         true
     }
 
-    async fn close_and_dismiss(&self, entry: &SessionEntry) -> Result<(), String> {
-        entry.state.lock().unwrap().closing = true;
-        let closed = timeout(ENDS_WITHIN, entry.agent.close()).await;
-        let closed_cleanly = matches!(closed, Ok(Ok(())));
-        let result = match closed {
-            Ok(result) => result,
-            Err(_) => Ok(()),
-        };
-        let already_drained = entry.state.lock().unwrap().drained;
-        if !already_drained {
-            let drained = entry.drained.notified();
-            tokio::pin!(drained);
-            drained.as_mut().enable();
-            let is_drained = entry.state.lock().unwrap().drained;
-            if !is_drained {
-                let wait = if closed_cleanly {
-                    ENDS_WITHIN
-                } else {
-                    DRAINS_WITHIN
-                };
-                let _ = timeout(wait, drained).await;
-            }
+    async fn wait_drained(entry: &SessionEntry, within: Duration) -> bool {
+        let drained = entry.drained.notified();
+        tokio::pin!(drained);
+        drained.as_mut().enable();
+        if entry.state.lock().unwrap().drained {
+            return true;
         }
-        let removed = {
-            let mut sessions = self.sessions.lock().unwrap();
-            entry.state.lock().unwrap().dismissed = true;
-            self.forgets_session(&mut sessions, &entry.run_id)
-        };
-        if removed {
-            self.push_using_paths();
-        }
-        result
+        timeout(within, drained).await.is_ok()
     }
 
-    async fn close_session(&self, run_id: &str, when: CloseWhen) -> RunnerReply {
+    async fn close_and_dismiss(&self, entry: &SessionEntry) -> CloseOutcome {
+        let process_gone = {
+            let mut state = entry.state.lock().unwrap();
+            state.closing = true;
+            state.process_gone
+        };
+        if !process_gone {
+            let closed = timeout(CLOSE_PROCESS_WITHIN, entry.agent.close()).await;
+            match closed {
+                Ok(Ok(())) => entry.state.lock().unwrap().process_gone = true,
+                Ok(Err(reason)) => return CloseOutcome::Unproven { reason },
+                Err(_) => {
+                    return CloseOutcome::Unproven {
+                        reason: "the agent didn't stop in time".to_owned(),
+                    };
+                }
+            }
+        }
+        if !Self::wait_drained(entry, DRAINS_WITHIN).await {
+            return CloseOutcome::Unproven {
+                reason: "its output didn't finish".to_owned(),
+            };
+        }
+        let last_seq = entry.state.lock().unwrap().next_seq;
+        CloseOutcome::Proven {
+            run_id: entry.run_id.clone(),
+            last_seq,
+        }
+    }
+
+    async fn close_session(&self, run_id: &str, when: CloseWhen) -> CloseOutcome {
         let Some(entry) = self.sessions.lock().unwrap().get(run_id).cloned() else {
-            return RunnerReply::Close {
-                outcome: CloseOutcome::NotFound,
+            return CloseOutcome::NotFound;
+        };
+        let allowed = entry.state.lock().unwrap().closing
+            || match when {
+                CloseWhen::Idle | CloseWhen::MakeWay => entry.agent.can_rest(),
+                CloseWhen::Always => true,
             };
-        };
-        let allowed = match when {
-            CloseWhen::Idle | CloseWhen::MakeWay => entry.agent.can_rest(),
-            CloseWhen::Always => true,
-        };
         if !allowed {
-            return RunnerReply::Close {
-                outcome: CloseOutcome::Busy,
-            };
+            return CloseOutcome::Busy;
         }
         processes::remember_whose_is_what().await;
-        match self.close_and_dismiss(&entry).await {
-            Ok(()) => RunnerReply::Close {
-                outcome: CloseOutcome::Closed,
-            },
-            Err(message) => RunnerReply::Error { message },
-        }
+        self.close_and_dismiss(&entry).await
     }
 
     async fn end_session(
@@ -2087,15 +2138,19 @@ impl Engine {
         has_unread: bool,
         stop_all: bool,
         program_match: Option<ProgramMatch>,
-    ) -> RunnerReply {
+    ) -> CloseOutcome {
         let Some(entry) = self.sessions.lock().unwrap().get(run_id).cloned() else {
-            return RunnerReply::Ok;
+            return CloseOutcome::NotFound;
         };
         processes::remember_whose_is_what().await;
-        if interrupt_if_read && !(has_unread && entry.agent.may_begin_what_it_hasnt_read()) {
+        let closing = entry.state.lock().unwrap().closing;
+        if !closing
+            && interrupt_if_read
+            && !(has_unread && entry.agent.may_begin_what_it_hasnt_read())
+        {
             let _ = timeout(ENDS_WITHIN, entry.agent.interrupt()).await;
         }
-        let _ = self.close_and_dismiss(&entry).await;
+        let outcome = self.close_and_dismiss(&entry).await;
         if stop_all {
             scripts::stop_processes(&[entry.thread], None).await;
         } else {
@@ -2104,7 +2159,7 @@ impl Engine {
                 scripts::stop_processes(&[entry.thread], matcher).await;
             }
         }
-        RunnerReply::Ok
+        outcome
     }
 
     fn ack(&self, run_id: &str, seq: u64) {
@@ -2183,7 +2238,7 @@ impl Engine {
         self.pending_calls.lock().unwrap().clear();
         for entry in &entries {
             threads.insert(entry.thread);
-            let _ = timeout(ENDS_WITHIN, entry.agent.close()).await;
+            let _ = self.close_and_dismiss(entry).await;
         }
         let threads: Vec<_> = threads.into_iter().collect();
         scripts::stop_processes(&threads, None).await;
@@ -2244,6 +2299,11 @@ mod tests {
     enum Agent {
         NeverAnswers,
         Closes(Arc<Notify>),
+        CloseWaits {
+            began: Arc<Notify>,
+            release: Arc<Notify>,
+        },
+        CloseFails(Arc<std::sync::atomic::AtomicBool>),
     }
 
     impl LiveAgent for Agent {
@@ -2267,18 +2327,22 @@ mod tests {
         fn give_back<'a>(&'a self, handover: &'a str) -> Reply<'a, GivenBack> {
             match self {
                 Self::NeverAnswers => Box::pin(pending()),
-                Self::Closes(_) => Box::pin(async move {
-                    Ok(match handover {
-                        "unread" => GivenBack::Back,
-                        _ => GivenBack::Read,
+                Self::Closes(_) | Self::CloseWaits { .. } | Self::CloseFails(_) => {
+                    Box::pin(async move {
+                        Ok(match handover {
+                            "unread" => GivenBack::Back,
+                            _ => GivenBack::Read,
+                        })
                     })
-                }),
+                }
             }
         }
         fn interrupt(&self) -> Reply<'_, ()> {
             match self {
                 Self::NeverAnswers => Box::pin(pending()),
-                Self::Closes(_) => Box::pin(async { Ok(()) }),
+                Self::Closes(_) | Self::CloseWaits { .. } | Self::CloseFails(_) => {
+                    Box::pin(async { Ok(()) })
+                }
             }
         }
         fn close(&self) -> Reply<'_, ()> {
@@ -2288,6 +2352,24 @@ mod tests {
                     closed.notify_one();
                     Ok(())
                 }),
+                Self::CloseWaits { began, release } => {
+                    let (began, release) = (began.clone(), release.clone());
+                    Box::pin(async move {
+                        began.notify_one();
+                        release.notified().await;
+                        Ok(())
+                    })
+                }
+                Self::CloseFails(still_there) => {
+                    let still_there = still_there.clone();
+                    Box::pin(async move {
+                        if still_there.load(std::sync::atomic::Ordering::SeqCst) {
+                            Err("its process is still running".to_owned())
+                        } else {
+                            Ok(())
+                        }
+                    })
+                }
             }
         }
         fn stop_task<'a>(&'a self, _: &'a str) -> Reply<'a, ()> {
@@ -2454,6 +2536,16 @@ mod tests {
             answers: impl Fn() -> Value + Send + Sync + 'static,
             pushed: impl Fn(Value) + Send + Sync + 'static,
         ) -> Connection {
+            self.attaches_on(1, true, answers, pushed)
+        }
+
+        fn attaches_on(
+            &self,
+            conn_id: u64,
+            proves_close: bool,
+            answers: impl Fn() -> Value + Send + Sync + 'static,
+            pushed: impl Fn(Value) + Send + Sync + 'static,
+        ) -> Connection {
             let (ours, theirs) = UnixStream::pair().unwrap();
             let mehd = Connection::spawn(
                 theirs,
@@ -2473,8 +2565,9 @@ mod tests {
                 mehd_version: Version::own(),
                 says_may_go_on: true,
                 form_questions: true,
+                proves_close,
             };
-            self.engine.attach(1, conn, request);
+            self.engine.attach(conn_id, conn, request);
             mehd
         }
 
@@ -2614,15 +2707,22 @@ mod tests {
                         .engine
                         .end_session("run", true, false, false, None)
                         .await;
-                    assert!(matches!(reply, RunnerReply::Ok));
+                    assert_eq!(
+                        reply,
+                        CloseOutcome::Proven {
+                            run_id: "run".into(),
+                            last_seq: 2
+                        }
+                    );
                 } else {
                     let reply = bench.engine.close_session("run", CloseWhen::Always).await;
-                    assert!(matches!(
+                    assert_eq!(
                         reply,
-                        RunnerReply::Close {
-                            outcome: CloseOutcome::Closed
+                        CloseOutcome::Proven {
+                            run_id: "run".into(),
+                            last_seq: 2
                         }
-                    ));
+                    );
                 }
             };
             let flush = async {
@@ -2634,6 +2734,7 @@ mod tests {
                 drop(say);
             };
             soon(async { tokio::join!(finish, flush) }).await;
+            bench.engine.ack("run", 2);
             assert!(bench.engine.is_empty());
             for (seq, output) in [
                 (1, DurableOutput::Event(message)),
@@ -2681,7 +2782,7 @@ mod tests {
         let expected = counted.clone();
         let flush = async move {
             closed.notified().await;
-            tokio::time::sleep(DRAINS_WITHIN + Duration::from_millis(50)).await;
+            tokio::time::sleep(DRAINS_WITHIN / 2).await;
             say.send(Output::TurnFinished {
                 end: TurnEnd::Finished,
                 usage: Box::new(counted.clone()),
@@ -2692,12 +2793,13 @@ mod tests {
         };
         let closing = bench.engine.close_session("run", CloseWhen::Always);
         let (reply, ()) = soon(async { tokio::join!(closing, flush) }).await;
-        assert!(matches!(
+        assert_eq!(
             reply,
-            RunnerReply::Close {
-                outcome: CloseOutcome::Closed
+            CloseOutcome::Proven {
+                run_id: "run".into(),
+                last_seq: 2
             }
-        ));
+        );
         let first = soon(pushed.recv()).await.unwrap();
         match first {
             RunnerPush::SessionOutput {
@@ -2730,7 +2832,8 @@ mod tests {
                 ..
             }
         ));
-        assert!(bench.engine.is_empty(), "forgotten cleanly after close");
+        bench.engine.ack("run", 2);
+        assert!(bench.engine.is_empty(), "forgotten cleanly after ack");
         assert!(matches!(
             soon(pushed.recv()).await,
             Some(RunnerPush::UsingPaths { .. })
@@ -2811,6 +2914,7 @@ mod tests {
             mehd_version: Version::own(),
             says_may_go_on: true,
             form_questions: false,
+            proves_close: true,
         };
         bench.engine.attach(2, mehd, older);
         ask(2);
@@ -2965,15 +3069,20 @@ mod tests {
             mehd_version: Version::own(),
             says_may_go_on: true,
             form_questions: true,
+            proves_close: true,
         };
         let taken = bench.engine.attach(2, mehd.clone(), next);
         assert!(matches!(taken, RunnerReply::Error { .. }), "{taken:?}");
-        let ends = timeout(ENDS_WITHIN * 2, told.wait_for(Option::is_some)).await;
+        let ends = timeout(
+            CLOSE_PROCESS_WITHIN + ENDS_WITHIN,
+            told.wait_for(Option::is_some),
+        )
+        .await;
         assert!(ends.is_ok(), "it keeps running, with nobody left to end it");
     }
 
     #[tokio::test(start_paused = true)]
-    async fn an_agent_that_never_answers_can_still_be_stopped_and_closed() {
+    async fn an_agent_that_never_answers_isnt_proven_closed() {
         let bench = Bench::new();
         let _say = bench.runs("run", Agent::NeverAnswers);
         let engine = &bench.engine;
@@ -3012,14 +3121,187 @@ mod tests {
         ));
         let closed = engine.close_session("run", CloseWhen::Always);
         assert!(matches!(
-            timeout(ENDS_WITHIN + Duration::from_secs(1), closed)
+            timeout(CLOSE_PROCESS_WITHIN + Duration::from_secs(1), closed)
                 .await
                 .unwrap(),
-            RunnerReply::Close {
-                outcome: CloseOutcome::Closed
+            CloseOutcome::Unproven { .. }
+        ));
+        assert!(!engine.is_empty(), "an unproven close keeps the session");
+    }
+
+    #[tokio::test]
+    async fn a_close_that_cant_kill_the_group_is_unproven_and_keeps_its_output() {
+        let bench = Bench::new();
+        let still_there = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let say = bench.runs("run", Agent::CloseFails(still_there.clone()));
+        let (push, mut pushed) = mpsc::unbounded_channel();
+        let _mehd = bench.is_attached(
+            || Value::Null,
+            move |body| push.send(serde_json::from_value(body).unwrap()).unwrap(),
+        );
+        let failed = bench.engine.close_session("run", CloseWhen::Always).await;
+        assert!(matches!(failed, CloseOutcome::Unproven { .. }));
+        assert!(
+            bench.engine.sessions.lock().unwrap().contains_key("run"),
+            "an unproven close doesn't forget the session"
+        );
+        let message = EventKind::AgentMessage {
+            id: MessageId::made_at(3),
+            content: vec![Block::text("After the failed close.")],
+        };
+        say.send(Output::Event(message.clone())).unwrap();
+        let pushed_first = soon(pushed.recv()).await.unwrap();
+        assert!(matches!(
+            pushed_first,
+            RunnerPush::SessionOutput {
+                output: SessionOutput::Durable(NumberedOutput { seq: 1, .. }),
+                ..
             }
         ));
-        assert!(engine.is_empty());
+        drop(say);
+        still_there.store(false, std::sync::atomic::Ordering::SeqCst);
+        let closed = bench.engine.close_session("run", CloseWhen::Always).await;
+        assert_eq!(
+            closed,
+            CloseOutcome::Proven {
+                run_id: "run".into(),
+                last_seq: 2
+            }
+        );
+        assert!(matches!(
+            soon(pushed.recv()).await,
+            Some(RunnerPush::SessionOutput {
+                output: SessionOutput::Durable(NumberedOutput {
+                    seq: 2,
+                    output: DurableOutput::Ended { .. },
+                    ..
+                }),
+                ..
+            })
+        ));
+        bench.engine.ack("run", 2);
+        assert!(bench.engine.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_close_lost_with_the_connection_is_replayed_after_mehd_comes_back() {
+        let bench = Bench::new();
+        let began = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let say = bench.runs(
+            "run",
+            Agent::CloseWaits {
+                began: began.clone(),
+                release: release.clone(),
+            },
+        );
+        let _mehd = bench.is_attached(|| Value::Null, |_| {});
+        let engine = bench.engine.clone();
+        let closing =
+            tokio::spawn(async move { engine.close_session("run", CloseWhen::Always).await });
+        soon(began.notified()).await;
+        let message = EventKind::AgentMessage {
+            id: MessageId::made_at(4),
+            content: vec![Block::text("Lost with the connection.")],
+        };
+        say.send(Output::Event(message.clone())).unwrap();
+        drop(say);
+        bench.engine.on_disconnect(1);
+        release.notify_one();
+        let outcome = soon(closing).await.unwrap();
+        assert_eq!(
+            outcome,
+            CloseOutcome::Proven {
+                run_id: "run".into(),
+                last_seq: 2
+            }
+        );
+        assert!(
+            bench.engine.sessions.lock().unwrap().contains_key("run"),
+            "the runner keeps it until mehd acknowledges the output"
+        );
+        let (push, mut pushed) = mpsc::unbounded_channel();
+        let _mehd = bench.attaches_on(
+            2,
+            true,
+            || Value::Null,
+            move |body| push.send(body).unwrap(),
+        );
+        bench.engine.begin(
+            2,
+            super::super::TokenBundle::default(),
+            BTreeMap::new(),
+            None,
+        );
+        let first = soon(pushed.recv()).await.unwrap();
+        assert_eq!(first["push"], "session_output");
+        assert_eq!(first["output"]["Durable"]["seq"], 1);
+        let second = soon(pushed.recv()).await.unwrap();
+        assert_eq!(second["output"]["Durable"]["seq"], 2);
+        bench.engine.ack("run", 2);
+        assert!(bench.engine.is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_older_mehd_gets_the_old_close_and_end_answers() {
+        for close in [true, false] {
+            let bench = Bench::new();
+            let say = bench.runs("run", Agent::Closes(Arc::default()));
+            let mehd = bench.attaches_on(1, false, || Value::Null, |_| {});
+            bench.begins();
+            drop(say);
+            let request = match close {
+                true => RunnerRequest::Close {
+                    run_id: "run".into(),
+                    when: CloseWhen::Always,
+                },
+                false => RunnerRequest::End {
+                    run_id: "run".into(),
+                    interrupt_if_read: false,
+                    has_unread: false,
+                    stop_all: false,
+                    program_match: None,
+                },
+            };
+            let answer = bench
+                .engine
+                .handle_raw_request(1, &mehd, serde_json::to_value(request).unwrap())
+                .await;
+            if close {
+                assert_eq!(
+                    answer,
+                    serde_json::to_value(RunnerReply::Close {
+                        outcome: CloseOutcome::Closed
+                    })
+                    .unwrap()
+                );
+            } else {
+                assert_eq!(answer, serde_json::to_value(RunnerReply::Ok).unwrap());
+            }
+            assert!(bench.engine.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn an_older_mehd_gets_a_parseable_error_when_close_isnt_proven() {
+        let bench = Bench::new();
+        let _say = bench.runs(
+            "run",
+            Agent::CloseFails(Arc::new(std::sync::atomic::AtomicBool::new(true))),
+        );
+        let mehd = bench.attaches_on(1, false, || Value::Null, |_| {});
+        bench.begins();
+        let request = RunnerRequest::Close {
+            run_id: "run".into(),
+            when: CloseWhen::Always,
+        };
+        let answer = bench
+            .engine
+            .handle_raw_request(1, &mehd, serde_json::to_value(request).unwrap())
+            .await;
+        let reply: RunnerReply = serde_json::from_value(answer).unwrap();
+        assert!(matches!(reply, RunnerReply::Error { .. }));
+        assert!(!bench.engine.is_empty());
     }
 
     #[tokio::test]

@@ -310,7 +310,7 @@ impl Actor {
             return Change::default();
         }
         local.leave_session();
-        self.process.leave();
+        self.leave_process();
         let mut change = self.clear_background_work(None);
         change.items.push(ItemChange::WithdrawAll(PAST));
         change

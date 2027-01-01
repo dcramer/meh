@@ -101,7 +101,7 @@ impl Actor {
                 || self.has_to_save_first
                 || self.out_of_room
                 || self.reconciling()
-                || self.closing.is_some()
+                || self.blocks_start()
                 || self.process.has_exited()
                 || waiting.is_err(),
             told: self.delivery_status(),

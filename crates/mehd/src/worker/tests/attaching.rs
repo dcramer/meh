@@ -479,20 +479,34 @@ async fn attach_accepts_a_surviving_agent_that_just_started_a_new_session() {
 async fn attach_acknowledges_a_rejected_agent_that_already_ended() {
     let mut bench = Bench::new();
     let thread = bench.idle_thread().await;
-    let run_id = bench.fake.0.lock().unwrap().run_id.clone();
+    let (run_id, last_seq) = {
+        let script = bench.fake.0.lock().unwrap();
+        (script.run_id.clone(), script.next_seq)
+    };
     bench.worker.detach().await;
+    let proof = last_seq + 1;
     attaches_again(&mut bench, thread, |session| {
         session.session_id = "another-session".into();
         session.session_ids = vec!["another-session".into()];
         session.ended = true;
-        session.last_seq += 100;
+        session.last_seq = proof;
     });
+    let say = bench.fake.0.lock().unwrap().say.clone().unwrap();
+    say.send(SessionOutput::Durable(NumberedOutput {
+        form: false,
+        counted: None,
+        seq: proof,
+        output: DurableOutput::Ended { error: None },
+    }))
+    .unwrap();
     bench.is_settled().await;
 
     let acked = bench.fake.0.lock().unwrap().acked.clone();
     assert!(
-        acked.iter().any(|(run, _)| run == &run_id),
-        "an ended rejected agent must be acknowledged: {acked:?}"
+        acked
+            .iter()
+            .any(|(run, seq)| run == &run_id && *seq == proof),
+        "an ended rejected agent must be acknowledged through its last seq: {acked:?}"
     );
     assert!(!bench.fake.heard().iter().any(|heard| heard == "close "));
 }
@@ -549,27 +563,26 @@ async fn attach_keeps_the_thread_held_until_ending_a_rejected_agent_succeeds() {
 }
 
 #[tokio::test]
-async fn attach_goes_on_when_the_runner_is_gone() {
+async fn attach_waits_for_proof_when_the_runner_is_lost_without_one() {
     let mut bench = Bench::new();
     let thread = bench.idle_thread().await;
-    let run_id = bench.fake.0.lock().unwrap().run_id.clone();
     bench.worker.detach().await;
     {
         let mut script = bench.fake.0.lock().unwrap();
-        script.end_answers = vec![Err(crate::runner::transport::CONNECTION_CLOSED.to_owned())];
+        let lost = || Err(crate::runner::transport::CONNECTION_CLOSED.to_owned());
+        script.end_answers = vec![lost(), lost(), lost()];
     }
     attaches_again(&mut bench, thread, |session| {
         session.session_id = "another-session".into();
         session.session_ids = vec!["another-session".into()];
     });
+    meh_testing::until(
+        async || bench.fake.0.lock().unwrap().end_requests.len(),
+        |requests| *requests >= 3,
+    )
+    .await;
     bench.is_settled().await;
-    meh_testing::passes(Duration::from_millis(30)).await;
-    assert_eq!(
-        bench.fake.0.lock().unwrap().end_requests.len(),
-        1,
-        "a gone runner is not retried"
-    );
-    bench.fake.0.lock().unwrap().ended.push(run_id);
+    assert_eq!(bench.launches(), [None], "no other agent without proof");
     bench.say_as_a_person(thread, "two").await;
     bench.started().await;
     assert_eq!(bench.launches(), [None, Some("session-1".into())]);
@@ -898,11 +911,11 @@ async fn attach_ends_sessions_whose_threads_are_gone() {
             _: bool,
             stop_all: bool,
             _: Option<crate::runner::ProgramMatch>,
-        ) -> crate::adapter::Reply<'_, ()> {
+        ) -> crate::adapter::Reply<'_, crate::runner::CloseOutcome> {
             if stop_all {
                 self.ended.store(true, Ordering::SeqCst);
             }
-            Box::pin(async { Ok(()) })
+            Box::pin(async { Ok(crate::runner::CloseOutcome::Closed) })
         }
     }
 
@@ -948,4 +961,62 @@ async fn attach_ends_sessions_whose_threads_are_gone() {
         Worker::start_with_attached(store, both.clone(), both, Limits::default(), attached)
             .unwrap();
     meh_testing::until(|| async { ended.load(Ordering::SeqCst) }, |done| *done).await;
+}
+
+#[tokio::test]
+async fn restarting_after_a_close_saves_every_output_through_the_proof_seq() {
+    let mut bench = Bench::new();
+    let thread = bench.idle_thread().await;
+    let run_id = bench.fake.0.lock().unwrap().run_id.clone();
+    let old_last = bench.fake.0.lock().unwrap().next_seq;
+    bench.worker.detach().await;
+    let proof = old_last + 2;
+    attaches_again(&mut bench, thread, |session| {
+        session.ended = true;
+        session.in_turn = false;
+        session.last_seq = proof;
+    });
+    let message = EventKind::AgentMessage {
+        id: MessageId::made_at(400),
+        content: vec![Block::text("Saved before the restart forgot it.")],
+    };
+    let say = bench.fake.0.lock().unwrap().say.clone().unwrap();
+    say.send(SessionOutput::Durable(NumberedOutput {
+        form: false,
+        counted: None,
+        seq: old_last + 1,
+        output: DurableOutput::Event(message.clone()),
+    }))
+    .unwrap();
+    say.send(SessionOutput::Durable(NumberedOutput {
+        form: false,
+        counted: None,
+        seq: proof,
+        output: DurableOutput::Ended { error: None },
+    }))
+    .unwrap();
+    drop(say);
+    meh_testing::until(
+        async || bench.worker.after(thread, 0, 1000).unwrap(),
+        |log| log.iter().any(|event| event.kind == message),
+    )
+    .await;
+    meh_testing::until(
+        async || bench.fake.0.lock().unwrap().acked.clone(),
+        |acked| acked.iter().any(|(id, seq)| id == &run_id && *seq == proof),
+    )
+    .await;
+    bench.is_settled().await;
+    let log = bench.worker.after(thread, 0, 1000).unwrap();
+    assert!(
+        !log.iter().any(|event| matches!(
+            event.kind,
+            EventKind::Paused { cut_off, .. } if cut_off.is_some()
+        )),
+        "{log:?}"
+    );
+    let summary = bench.worker.summary(thread).unwrap();
+    assert_eq!(summary.waits_for_you, None);
+    assert!(!summary.now().failed);
+    assert_eq!(bench.launches(), [None]);
 }

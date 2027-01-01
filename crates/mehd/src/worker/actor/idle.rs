@@ -1,5 +1,6 @@
 use super::Actor;
-use crate::runner::{CloseOutcome, CloseWhen};
+use super::process::{CloseAgentOutcome, ClosingAction};
+use crate::runner::CloseWhen;
 use meh_thread::look_again_at;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -15,7 +16,7 @@ impl Actor {
             || self.waiting.is_some()
             || self.unsaved.is_some()
             || self.reconciling();
-        self.process.is_running() && !is_at_work && !has_more_coming
+        self.process.is_running() && !self.process.is_closing() && !is_at_work && !has_more_coming
     }
 
     pub(super) fn can_exit_archived(&self) -> bool {
@@ -80,16 +81,21 @@ impl Actor {
         if !self.process.is_running() {
             return true;
         }
-        if self.close_agent(CloseWhen::Idle).await == CloseOutcome::Busy {
-            return false;
+        match self.close_agent(CloseWhen::Idle).await {
+            CloseAgentOutcome::Done => {
+                self.catch_up().await;
+                self.handle_agent_disconnect(None);
+                self.look_soon(false);
+                tracing::info!("gen_ai.conversation.id" = %self.thread, "stopped an idle agent");
+                true
+            }
+            CloseAgentOutcome::Busy => false,
+            CloseAgentOutcome::Retrying => {
+                tracing::info!("gen_ai.conversation.id" = %self.thread, "an idle agent hasn't closed yet");
+                false
+            }
+            CloseAgentOutcome::GaveUp => false,
         }
-        self.catch_up().await;
-        if self.process.is_running() {
-            self.handle_agent_disconnect(None);
-            self.look_soon(false);
-        }
-        tracing::info!("gen_ai.conversation.id" = %self.thread, "stopped an idle agent");
-        true
     }
 
     pub(super) fn replacement_close_reason(&self) -> Option<CloseWhen> {
@@ -107,9 +113,22 @@ impl Actor {
         is_outdated.then_some(CloseWhen::MakeWay)
     }
 
-    pub(super) async fn close_agent(&mut self, when: CloseWhen) -> CloseOutcome {
-        let (outcome, ok) = self.process.close(when).await;
-        if !ok {
+    pub(super) async fn close_agent(&mut self, when: CloseWhen) -> CloseAgentOutcome {
+        let result = match self.process.is_closing() {
+            true => {
+                let action = match self.process.closing_action() {
+                    Some(ClosingAction::Close(_)) | None => ClosingAction::Close(when),
+                    Some(action) => action,
+                };
+                self.process.request_close(action).await
+            }
+            false => self.process.close(when).await,
+        };
+        let outcome = self.handle_process_close(result).await;
+        if matches!(
+            outcome,
+            CloseAgentOutcome::Retrying | CloseAgentOutcome::GaveUp
+        ) {
             tracing::warn!("gen_ai.conversation.id" = %self.thread, "an agent didn't close");
         }
         outcome

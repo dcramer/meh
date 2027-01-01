@@ -80,7 +80,9 @@ fn waits_for_you() -> String {
 #[derive(Default)]
 struct Script {
     heard: Vec<String>,
-    end_answers: Vec<std::result::Result<(), String>>,
+    end_answers: Vec<std::result::Result<CloseOutcome, String>>,
+    close_answers: Vec<std::result::Result<CloseOutcome, String>>,
+    never_closes: bool,
     end_requests: Vec<(bool, Option<ProgramMatch>)>,
     launches: Vec<Option<String>>,
     counted: Vec<u64>,
@@ -134,6 +136,7 @@ struct Script {
     reads_one_meanwhile: bool,
     can_move: bool,
     went_on_after: Vec<usize>,
+    observed_usage: meh_proto::usage_totals::UsageTotals,
     is_deaf: bool,
     saves_nothing: bool,
     couldnt_say: bool,
@@ -274,6 +277,14 @@ impl Fake {
     fn say(&self, kind: EventKind) {
         let begins = kind == EventKind::TurnStarted;
         let ends = matches!(kind, EventKind::TurnFinished { .. });
+        {
+            let mut script = self.0.lock().unwrap();
+            if let EventKind::TurnStarted = &kind {
+                script.observed_usage = Default::default();
+            } else if let EventKind::Responded(response) = &kind {
+                script.observed_usage.add_response(response);
+            }
+        }
         let begins_by_itself = self.0.lock().unwrap().begins_by_itself;
         if ends && !begins_by_itself {
             let unread = std::mem::take(&mut self.0.lock().unwrap().unread);
@@ -520,7 +531,8 @@ impl RunnerSession for FakeSession {
             return Box::pin(async { Ok(InterruptOutcome::Failed("it's stuck".into())) });
         }
         if !self.0.lock().unwrap().wont_stop {
-            self.say(finished(TurnEnd::Interrupted));
+            let usage = self.0.lock().unwrap().observed_usage.all;
+            self.say(EventKind::turn_finished(TurnEnd::Interrupted, usage));
         }
         Box::pin(async { Ok(InterruptOutcome::Interrupted) })
     }
@@ -529,13 +541,39 @@ impl RunnerSession for FakeSession {
             return Box::pin(async { Ok(CloseOutcome::Busy) });
         }
         self.hear("close", &[]);
-        let closes_after = self.0.lock().unwrap().closes_after.clone();
+        let (closes_after, configured, never_closes) = {
+            let mut script = self.0.lock().unwrap();
+            let configured =
+                (!script.close_answers.is_empty()).then(|| script.close_answers.remove(0));
+            (script.closes_after.clone(), configured, script.never_closes)
+        };
         Box::pin(async move {
             if let Some(closes_after) = closes_after {
                 closes_after.notified().await;
             }
-            self.0.lock().unwrap().ended.push(self.run_id.clone());
-            Ok(CloseOutcome::Closed)
+            if never_closes {
+                return Ok(CloseOutcome::Unproven {
+                    reason: "its process is still running".to_owned(),
+                });
+            }
+            if let Some(result) = configured {
+                if matches!(
+                    result,
+                    Ok(CloseOutcome::Closed | CloseOutcome::Proven { .. })
+                ) {
+                    self.0.lock().unwrap().ended.push(self.run_id.clone());
+                }
+                return result;
+            }
+            let last_seq = {
+                let mut script = self.0.lock().unwrap();
+                script.ended.push(self.run_id.clone());
+                script.next_seq
+            };
+            Ok(CloseOutcome::Proven {
+                run_id: self.run_id.clone(),
+                last_seq,
+            })
         })
     }
     fn end(
@@ -544,14 +582,22 @@ impl RunnerSession for FakeSession {
         has_unread: bool,
         stop_all: bool,
         program_match: Option<ProgramMatch>,
-    ) -> Reply<'_, ()> {
-        let configured = {
+    ) -> Reply<'_, CloseOutcome> {
+        let (configured, never_closes) = {
             let mut script = self.0.lock().unwrap();
             script.end_requests.push((stop_all, program_match));
-            (!script.end_answers.is_empty()).then(|| script.end_answers.remove(0))
+            let configured = (!script.end_answers.is_empty()).then(|| script.end_answers.remove(0));
+            (configured, script.never_closes)
         };
         if let Some(answer) = configured {
             return Box::pin(async move { answer });
+        }
+        if never_closes {
+            return Box::pin(async {
+                Ok(CloseOutcome::Unproven {
+                    reason: "its process is still running".to_owned(),
+                })
+            });
         }
         let thread = self.0.lock().unwrap().thread;
         Box::pin(async move {
@@ -565,8 +611,15 @@ impl RunnerSession for FakeSession {
             if let Some(ends_after) = ends_after {
                 ends_after.notified().await;
             }
-            self.0.lock().unwrap().ended.push(self.run_id.clone());
-            Ok(())
+            let last_seq = {
+                let mut script = self.0.lock().unwrap();
+                script.ended.push(self.run_id.clone());
+                script.next_seq
+            };
+            Ok(CloseOutcome::Proven {
+                run_id: self.run_id.clone(),
+                last_seq,
+            })
         })
     }
     fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()> {

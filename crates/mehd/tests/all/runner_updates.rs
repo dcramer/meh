@@ -130,6 +130,12 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     writeLine({ id, result: { has: wanted.filter((h) => seenHandovers.has(h)), would_show_the_rest: true } });
     return;
   }
+  if (method === 'stop') {
+    runs.delete(params.run);
+    writeLine({ method: 'closed', params: { run: params.run } });
+    writeLine({ id, result: {} });
+    return;
+  }
   if (method === 'send') {
     const info = runs.get(params.run);
     const stateDir = info.configDir;

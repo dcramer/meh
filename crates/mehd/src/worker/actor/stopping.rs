@@ -25,12 +25,13 @@ impl Actor {
             self.catch_up().await;
         }
         let (is_running, is_in_use) = (self.is_running(), self.process.is_in_use());
+        let is_closing = self.process.is_closing() || self.closing.is_some();
         let is_starting = self.process.is_starting();
         let is_stopped_already = self.summary.as_stored().due && self.local.hold.is_stopping();
         if !is_running && is_stopped_already {
             return Ok(());
         }
-        let is_about_to = is_running || is_starting || self.summary.as_stored().due;
+        let is_about_to = is_running || is_starting || self.summary.as_stored().due || is_closing;
         let runs_beside = !is_running && !self.summary.background.is_empty();
         if why == WaitsForYou::AgentOff {
             self.wont_go_on_by_itself()?;
@@ -46,7 +47,7 @@ impl Actor {
             read = self.stops_for(why, &mut local);
             self.keep(local);
         }
-        if is_running && is_in_use {
+        if is_running && is_in_use && !is_closing {
             self.cancel_forms();
             before.elicitation = None;
             match self
@@ -80,7 +81,11 @@ impl Actor {
             self.close_agent(CloseWhen::Always).await;
             self.catch_up().await;
         }
-        let is_about_to = is_starting || self.summary.as_stored().due || self.is_running();
+        let is_about_to = is_starting
+            || self.summary.as_stored().due
+            || self.is_running()
+            || self.process.is_closing()
+            || self.closing.is_some();
         self.end(!is_in_use || runs_beside).await;
         let mut local = self.next_local();
         let mut change = self.clear_background_work(Some("Stopped this in the background"));
@@ -255,26 +260,18 @@ impl Actor {
         if self.summary.archived.is_some() {
             return Ok(());
         }
+        let was_running = self.summary.as_stored().running;
+        self.halt().await;
         let mut local = self.next_local();
         local.hold.archive(why);
         let items = self.drops_its_interrupt(&mut local);
-        let was_running = self.summary.as_stored().running;
-        if was_running {
-            self.commit(Change {
-                items,
-                local: Some(local.clone()),
-                ..Change::default()
-            })?;
-        }
-        self.halt().await;
         let mut change = self.clear_background_work(None);
+        if was_running {
+            change.items.extend(items);
+        }
         change.and(self.ends_with(&mut local, by));
         change.local = Some(local);
-        if !was_running {
-            return self.commit(change);
-        }
-        self.happened(change);
-        Ok(())
+        self.commit(change)
     }
 
     pub(super) async fn halt(&mut self) {
@@ -288,7 +285,8 @@ impl Actor {
         self.setup = None;
         self.native = None;
         self.waiting = None;
-        self.process
+        let result = self
+            .process
             .end(
                 &*self.shared.runtime,
                 self.thread,
@@ -297,6 +295,7 @@ impl Actor {
                 all,
             )
             .await;
+        let _ = self.handle_process_close(result).await;
         self.slot = None;
     }
 

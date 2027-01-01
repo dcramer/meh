@@ -108,7 +108,7 @@ impl Actor {
         self.native = None;
         self.drops_its_interrupt(local);
         local.accounting.interrupted();
-        if let Some(counted) = self.process.leave() {
+        if let Some(counted) = self.leave_process() {
             local.counted = counted;
         }
         self.wake_waiting_saved();

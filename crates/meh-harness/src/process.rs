@@ -16,7 +16,10 @@ pub const GRACE: Duration = Duration::from_secs(5);
 const DYING: Duration = Duration::from_secs(2);
 const BETWEEN_LOOKS: Duration = Duration::from_millis(20);
 
-pub struct Process(Mutex<Option<Group>>);
+pub struct Process {
+    group: Mutex<Option<Group>>,
+    ending: tokio::sync::Mutex<()>,
+}
 
 struct Group {
     first: Child,
@@ -66,40 +69,78 @@ impl Process {
 
     fn counted(first: Child, is_there: Option<IsThere>, in_use: Option<Arc<()>>) -> Self {
         let id = first.id().and_then(|id| Pid::from_raw(id.cast_signed()));
-        Self(Mutex::new(id.map(|id| Group {
-            first,
-            id,
-            _is_there: is_there,
-            _in_use: in_use,
-        })))
+        Self {
+            group: Mutex::new(id.map(|id| Group {
+                first,
+                id,
+                _is_there: is_there,
+                _in_use: in_use,
+            })),
+            ending: tokio::sync::Mutex::new(()),
+        }
     }
 
     pub fn id(&self) -> Option<u32> {
-        let group = self.0.lock().unwrap();
+        let group = self.group.lock().unwrap();
         Some(group.as_ref()?.id.as_raw_pid().cast_unsigned())
     }
 
-    pub async fn end(&self) {
-        self.end_within(GRACE).await;
+    pub async fn end(&self) -> bool {
+        self.end_within(GRACE).await
     }
 
-    pub async fn end_within(&self, grace: Duration) {
-        let group = self.0.lock().unwrap().take();
-        if let Some(group) = group {
-            group.signal(Signal::TERM);
-            let goes_on_without_us = tokio::spawn(group.insist_within(grace));
-            let _ = goes_on_without_us.await;
-        }
+    pub async fn end_within(&self, grace: Duration) -> bool {
+        self.end_using(grace, DYING, |group, signal| group.signal(signal))
+            .await
     }
 
-    pub async fn kill(&self) {
-        let group = self.0.lock().unwrap().take();
-        if let Some(mut group) = group {
-            group.signal(Signal::KILL);
-            let goes_on_without_us =
-                tokio::spawn(async move { timeout(DYING, group.is_over()).await });
-            let _ = goes_on_without_us.await;
+    async fn end_using(
+        &self,
+        grace: Duration,
+        dying: Duration,
+        signal: impl Fn(&Group, Signal),
+    ) -> bool {
+        let _ending = self.ending.lock().await;
+        let mut held = Held {
+            slot: &self.group,
+            group: self.group.lock().unwrap().take(),
+        };
+        let Some(group) = held.group.as_mut() else {
+            return true;
+        };
+        signal(group, Signal::TERM);
+        if timeout(grace, group.is_over()).await.is_ok() {
+            held.group = None;
+            return true;
         }
+        signal(group, Signal::KILL);
+        if timeout(dying, group.is_over()).await.is_ok() {
+            held.group = None;
+            return true;
+        }
+        false
+    }
+
+    pub async fn kill(&self) -> bool {
+        self.kill_using(DYING, |group, signal| group.signal(signal))
+            .await
+    }
+
+    async fn kill_using(&self, dying: Duration, signal: impl Fn(&Group, Signal)) -> bool {
+        let _ending = self.ending.lock().await;
+        let mut held = Held {
+            slot: &self.group,
+            group: self.group.lock().unwrap().take(),
+        };
+        let Some(group) = held.group.as_mut() else {
+            return true;
+        };
+        signal(group, Signal::KILL);
+        if timeout(dying, group.is_over()).await.is_ok() {
+            held.group = None;
+            return true;
+        }
+        false
     }
 
     pub async fn exits(&self) {
@@ -109,7 +150,7 @@ impl Process {
     }
 
     fn has_exited(&self) -> bool {
-        let group = self.0.lock().unwrap();
+        let group = self.group.lock().unwrap();
         group.as_ref().is_none_or(|group| {
             let leaves_its_id_in_use = WaitIdOptions::NOWAIT;
             let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | leaves_its_id_in_use;
@@ -118,9 +159,26 @@ impl Process {
     }
 }
 
+struct Held<'a> {
+    slot: &'a Mutex<Option<Group>>,
+    group: Option<Group>,
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        let Some(group) = self.group.take() else {
+            return;
+        };
+        let mut slot = self.slot.lock().unwrap();
+        if slot.is_none() {
+            *slot = Some(group);
+        }
+    }
+}
+
 impl Drop for Process {
     fn drop(&mut self) {
-        let Some(group) = self.0.lock().unwrap().take() else {
+        let Some(group) = self.group.lock().unwrap().take() else {
             return;
         };
         group.signal(Signal::TERM);
@@ -199,6 +257,62 @@ mod tests {
                 assert!(!left.unwrap().status.success(), "{script}");
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_group_that_survives_the_final_kill_is_reported_and_kept_for_another_try() {
+        let mut child = tokio::process::Command::new("sh")
+            .args([
+                "-c",
+                "trap '' TERM; echo ready; while :; do sleep 0.1; done",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let (mut out, _stdin) = pipes(&mut child).unwrap();
+        out.read_exact(&mut [0; "ready\n".len()]).await.unwrap();
+        let process = Process::new(child);
+        let survives = process
+            .end_using(
+                Duration::from_millis(20),
+                Duration::from_millis(20),
+                |group, signal| {
+                    if signal != Signal::KILL {
+                        group.signal(signal);
+                    }
+                },
+            )
+            .await;
+        assert!(
+            !survives,
+            "a kill that doesn't finish is not proof it's gone"
+        );
+        assert!(process.id().is_some(), "the group is kept for another try");
+        assert!(process.end_within(Duration::from_millis(20)).await);
+        assert!(process.id().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_kill_that_doesnt_make_the_group_gone_is_reported_and_retried() {
+        let mut child = tokio::process::Command::new("sleep")
+            .arg("60")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let (_out, _stdin) = pipes(&mut child).unwrap();
+        let process = Process::new(child);
+        assert!(
+            !process
+                .kill_using(Duration::from_millis(20), |_, _| {})
+                .await
+        );
+        assert!(process.id().is_some());
+        assert!(process.kill().await);
+        assert!(process.id().is_none());
     }
 
     #[tokio::test]

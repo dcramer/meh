@@ -385,6 +385,7 @@ impl Runners {
                 mehd_version: self.own_version,
                 says_may_go_on: true,
                 form_questions: true,
+                proves_close: true,
             });
             let reply = tokio::time::timeout(
                 within,
@@ -601,9 +602,15 @@ impl Runners {
                 state.succeeded_terminals.insert(id, runner.id.clone());
             }
         });
+        let runners = self.clone();
         for stale in stale_runs {
+            let runners = runners.clone();
             tokio::spawn(async move {
-                let _ = stale.end(false, false, false, None).await;
+                if let Ok(CloseOutcome::Proven { run_id, last_seq }) =
+                    stale.end(false, false, false, None).await
+                {
+                    runners.ack(&run_id, last_seq);
+                }
             });
         }
     }
@@ -1265,6 +1272,7 @@ impl Runners {
             mehd_version: self.own_version,
             says_may_go_on: true,
             form_questions: true,
+            proves_close: true,
         });
         let inv = match tokio::time::timeout(
             ATTACH_TIMEOUT,
@@ -1415,6 +1423,13 @@ impl Runners {
         };
         if let Some(runner_id) = runner_id {
             self.spawn_drain_check(runner_id);
+        }
+    }
+
+    fn mark_ended(&self, run_id: &str, last_seq: u64) {
+        let mut state = self.state.lock().unwrap();
+        if let Some(handle) = state.sessions.get_mut(run_id) {
+            handle.ended_seq = Some(handle.ended_seq.unwrap_or(0).max(last_seq));
         }
     }
 
@@ -1633,10 +1648,18 @@ impl Session for RemoteSession {
                 Ok(_) => Err("unexpected runner reply".to_owned()),
                 Err(error) => Err(error),
             };
-            if !matches!(outcome, Ok(CloseOutcome::Busy))
-                && let Some(runners) = self.runners.upgrade()
-            {
-                runners.remove_session_and_maybe_drain(&self.run_id);
+            match &outcome {
+                Ok(CloseOutcome::Closed) => {
+                    if let Some(runners) = self.runners.upgrade() {
+                        runners.remove_session_and_maybe_drain(&self.run_id);
+                    }
+                }
+                Ok(CloseOutcome::Proven { last_seq, .. }) => {
+                    if let Some(runners) = self.runners.upgrade() {
+                        runners.mark_ended(&self.run_id, *last_seq);
+                    }
+                }
+                _ => {}
             }
             outcome
         })
@@ -1648,7 +1671,7 @@ impl Session for RemoteSession {
         has_unread: bool,
         stop_all: bool,
         program_match: Option<ProgramMatch>,
-    ) -> Reply<'_, ()> {
+    ) -> Reply<'_, CloseOutcome> {
         let is_older = self
             .runners
             .upgrade()
@@ -1666,13 +1689,28 @@ impl Session for RemoteSession {
         };
         Box::pin(async move {
             let result = self.conn.request::<RunnerRequest, RunnerReply>(&req).await;
-            if let Some(runners) = self.runners.upgrade() {
-                runners.remove_session_and_maybe_drain(&self.run_id);
+            let outcome = match result {
+                Ok(RunnerReply::Ended { outcome }) => Ok(outcome),
+                Ok(RunnerReply::Ok) => Ok(CloseOutcome::Closed),
+                Ok(RunnerReply::Close { outcome }) => Ok(outcome),
+                Ok(RunnerReply::Error { message }) => Err(message),
+                Ok(_) => Err("unexpected runner reply".to_owned()),
+                Err(error) => Err(error),
+            };
+            match &outcome {
+                Ok(CloseOutcome::Closed) => {
+                    if let Some(runners) = self.runners.upgrade() {
+                        runners.remove_session_and_maybe_drain(&self.run_id);
+                    }
+                }
+                Ok(CloseOutcome::Proven { last_seq, .. }) => {
+                    if let Some(runners) = self.runners.upgrade() {
+                        runners.mark_ended(&self.run_id, *last_seq);
+                    }
+                }
+                _ => {}
             }
-            match result? {
-                RunnerReply::Ok => Ok(()),
-                _ => Err("unexpected runner reply".to_owned()),
-            }
+            outcome
         })
     }
 }

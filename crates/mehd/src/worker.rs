@@ -825,8 +825,32 @@ impl Worker {
         for (_, session) in attached.sessions {
             let program_match = session.program_match;
             let live = session.session;
+            let run_id = session.run_id;
+            let runtime = runtime.clone();
             tokio::spawn(async move {
-                let _ = live.end(false, false, true, program_match).await;
+                let mut tries = 0;
+                loop {
+                    match live.end(false, false, true, program_match.clone()).await {
+                        Ok(crate::runner::CloseOutcome::Proven {
+                            run_id: proof_run,
+                            last_seq,
+                        }) if proof_run == run_id => {
+                            runtime.ack(&run_id, last_seq);
+                            return;
+                        }
+                        Ok(crate::runner::CloseOutcome::Closed) => return,
+                        Ok(crate::runner::CloseOutcome::Unproven { .. })
+                        | Ok(crate::runner::CloseOutcome::NotFound)
+                        | Ok(crate::runner::CloseOutcome::Busy)
+                        | Err(_) => {}
+                        Ok(crate::runner::CloseOutcome::Proven { .. }) => return,
+                    }
+                    tries += 1;
+                    if tries >= 3 {
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
             });
         }
         for (_, script) in attached.scripts {

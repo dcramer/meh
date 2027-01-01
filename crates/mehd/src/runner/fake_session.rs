@@ -118,8 +118,8 @@ impl<F: Fn(&Says, &str, &[Block]) + Send + Sync> Session for Hears<F> {
     fn close(&self, _: CloseWhen) -> Reply<'_, CloseOutcome> {
         Box::pin(async { Ok(CloseOutcome::Closed) })
     }
-    fn end(&self, _: bool, _: bool, _: bool, _: Option<ProgramMatch>) -> Reply<'_, ()> {
-        Box::pin(async { Ok(()) })
+    fn end(&self, _: bool, _: bool, _: bool, _: Option<ProgramMatch>) -> Reply<'_, CloseOutcome> {
+        Box::pin(async { Ok(CloseOutcome::Closed) })
     }
     fn stop_task<'a>(&'a self, _: &'a str) -> Reply<'a, ()> {
         Box::pin(async { Ok(()) })

@@ -114,7 +114,10 @@ impl LiveHarness for Served {
             ends: Box::new(move || {
                 let _ = tells_it.send(true);
                 let mut serves = serves.clone();
-                Box::pin(async move { while serves.changed().await.is_ok() {} })
+                Box::pin(async move {
+                    while serves.changed().await.is_ok() {}
+                    Ok(())
+                })
             }),
         };
         let adapter = AdapterSpec {

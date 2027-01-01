@@ -109,11 +109,13 @@ pub enum CloseWhen {
     Always,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CloseOutcome {
     Closed,
     Busy,
     NotFound,
+    Proven { run_id: RunId, last_seq: u64 },
+    Unproven { reason: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -282,6 +284,8 @@ pub struct AttachRequest {
     pub says_may_go_on: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub form_questions: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub proves_close: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -738,6 +742,9 @@ pub enum RunnerReply {
     Close {
         outcome: CloseOutcome,
     },
+    Ended {
+        outcome: CloseOutcome,
+    },
     Interrupt {
         outcome: InterruptOutcome,
     },
@@ -1054,6 +1061,7 @@ mod tests {
                     mehd_version: Version::new(1, 2, 3),
                     says_may_go_on: true,
                     form_questions: false,
+                    proves_close: false,
                 }))
                 .unwrap(),
             },
@@ -1652,6 +1660,23 @@ mod tests {
             r#"{"reply":"close","outcome":"Busy"}"#,
             &RunnerReply::Close {
                 outcome: CloseOutcome::Busy,
+            },
+        );
+        assert_wire_json(
+            r#"{"reply":"close","outcome":{"Proven":{"run_id":"r1","last_seq":7}}}"#,
+            &RunnerReply::Close {
+                outcome: CloseOutcome::Proven {
+                    run_id: "r1".to_owned(),
+                    last_seq: 7,
+                },
+            },
+        );
+        assert_wire_json(
+            r#"{"reply":"ended","outcome":{"Unproven":{"reason":"still there"}}}"#,
+            &RunnerReply::Ended {
+                outcome: CloseOutcome::Unproven {
+                    reason: "still there".to_owned(),
+                },
             },
         );
         assert_wire_json(

@@ -588,7 +588,7 @@ async fn listen(
     tell(state.lock().unwrap().is_gone(error));
 }
 
-pub type Ends = Box<dyn Fn() -> Work<()> + Send + Sync>;
+pub type Ends = Box<dyn Fn() -> Work<Result<(), String>> + Send + Sync>;
 
 pub struct Adapted {
     pub session: Session,
@@ -669,10 +669,7 @@ impl LiveAgent for Adapted {
     }
 
     fn close(&self) -> Reply<'_, ()> {
-        Box::pin(async {
-            (self.ends)().await;
-            Ok(())
-        })
+        Box::pin(async { (self.ends)().await })
     }
 
     fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()> {
