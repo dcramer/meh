@@ -445,9 +445,11 @@ async fn in_an_artifact(
         if given.from != from {
             return Ok(None);
         }
-        Result::Ok(Some(given))
+        let id = extension.parse().ok();
+        let sign_in = id.and_then(|id| view.index().state.resource_sign_in(id));
+        Result::Ok(Some((given, sign_in)))
     });
-    let Some(given) = seen? else {
+    let Some((given, sign_in)) = seen? else {
         return Ok(Did::Changed.into());
     };
     let Action { does, about } = match action(about) {
@@ -463,7 +465,8 @@ async fn in_an_artifact(
     let hosts = its_artifact.hosts.clone();
     let clicks = Arc::new(InArtifact::new(
         (gateway.clone(), caller.clone()),
-        (artifact, extension.clone(), hosts),
+        (artifact, extension.clone()),
+        (hosts, sign_in),
         (click, its, user_activation),
     ));
     let runs = (gateway.clone(), caller, given.clone(), clicks.clone());

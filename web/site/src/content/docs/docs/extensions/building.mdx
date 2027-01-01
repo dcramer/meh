@@ -255,7 +255,7 @@ Leading `ui.pick` controls on a page sit beside the page title without their lab
 <Part is="buttons">
 `ui.buttons(…)`
 
-Holds `ui.button(label, action, { about, primary, danger, quiet, confirm, ask })`, `ui.link(label, url)`, `ui.copy(label, text, { primary })`, `ui.prompt(label, text, { source, primary })`, and `ui.destination(label, { page, at }, { primary })`. `danger` marks a destructive action, `quiet` softens a secondary action, and `confirm` asks a confirmation question first. `ui.copy` copies `text` to the clipboard without calling the extension. `ui.prompt` opens the New thread composer prefilled with `text` and optional `source` mapping (panel or page, requires `"api": 19`). `ui.destination` navigates to another page of the same scope in the same extension (pages only, requires `"api": 20`).
+Holds `ui.button(label, action, { about, primary, danger, quiet, confirm, ask })`, `ui.link(label, url)`, `ui.copy(label, text, { primary })`, `ui.prompt(label, text, { source, primary })`, `ui.destination(label, { page, at }, { primary })`, and `ui.sign_in(label, { primary })`. `danger` marks a destructive action, `quiet` softens a secondary action, and `confirm` asks a confirmation question first. `ui.copy` copies `text` to the clipboard without calling the extension. `ui.prompt` opens the New thread composer prefilled with `text` and optional `source` mapping (panel or page, requires `"api": 19`). `ui.destination` navigates to another page of the same scope in the same extension (pages only, requires `"api": 20`). `ui.sign_in` starts the sign-in of an account with a `resource`, and the view is drawn again once you're signed in (an artifact's view only, requires `"api": 22`).
 
 `ask: { label, initial }` puts a single-line text field beside the button, up to 80 characters, such as a name. The action receives `{ text, about }`, and `text` is never empty. Never ask for a key here; use an [account](#account) instead.
 </Part>
@@ -1014,7 +1014,7 @@ by a third, and a response over 32 MB ends the connection to your server.
 
 ## Account<a id="an-account" />
 
-For a service that you sign in to. It needs a use: [a server at an address](#a-server-at-an-address), [settings](#settings), [a page](#a-page-of-an-account) or [a command](#commands).
+For a service that you sign in to. It needs a use: [a server at an address](#a-server-at-an-address), [settings](#settings), [a page](#a-page-of-an-account), [a command](#commands) or a `resource`.
 
 ```json
 "account": {
@@ -1032,10 +1032,12 @@ agent or code of the extension gets it.
 | | |
 | --- | --- |
 | `authorize`, `token` | Where you sign in, with OAuth and PKCE. Both on the same host, without a `?` |
+| `revoke` | Where a sign-in is ended when you sign out. On the same host as `token`. Requires `"api": 22` |
 | `client` | The ID of the app you made at the service. It has no secret, and allows `http://127.0.0.1/auth/callback` with any port |
 | `scopes` | What it asks the service for. Leave it out if the service needs none |
 | `who` | Where the service says who signed in, as a [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901) into the answer: `{ "url": "https://api.acme.dev/me", "pointer": "/login" }`. On one of the `hosts`. A name, a login or an email: one line of 100 characters at most, or meh doesn't show it. Without it, meh only shows since when |
 | `hosts` | Who gets the sign-in, and the word before it: `Bearer`, unless the service says another. `Basic acme` sends it as the password of `acme`. Whole names, 16 at most. A server on any other host is called without it |
+| `resource` | The one service this sign-in is for, such as `https://files.acme.dev`, as in [RFC 8707](https://www.rfc-editor.org/rfc/rfc8707). `hosts` then has only that one. What an artifact's view or a [tool for agents](#tools-for-agents) requests there goes with the sign-in, and the extension's code never sees it. It replaces an `Authorization` header of your own. Requires `"api": 22` |
 
 You see where you sign in and which other hosts get it before you add the extension. If an update changes any of this, you sign in again.
 

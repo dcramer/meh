@@ -6,9 +6,10 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client_mock::Scenario;
-use meh_link::api::views::Saw;
+use meh_link::api::{Hidden, connectors::FinishSignIn, views::Saw};
 use meh_proto::{
     artifact::{ArtifactKind, ArtifactSummary},
+    extension::ExtensionId,
     id::{ArtifactId, ThreadId},
     ui::View,
 };
@@ -340,5 +341,51 @@ fn artifact_extension_modal_occludes_webviews_runs_actions_and_dismisses() {
             );
             assert!(!shell.covers_pages(KeySource::ExtensionPage, cx));
         });
+    });
+}
+
+#[test]
+fn a_signed_out_share_dialog_signs_in_and_then_publishes() {
+    let name = "overlays::artifact_extension::tests::\
+        a_signed_out_share_dialog_signs_in_and_then_publishes";
+    runs_in_a_window(name, Scenario::SignIns, async move |shell, window, cx| {
+        let artifact = window
+            .update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    let artifact = add_artifact(shell, cx);
+                    shell.open_artifact_extension(artifact, SHARE_EXTENSION.to_owned(), window, cx);
+                    artifact
+                })
+            })
+            .unwrap();
+        let signs_in = until(cx, "signed-out share view", |cx| {
+            loaded_view(shell.read(cx)).filter(View::has_sign_ins)
+        })
+        .await;
+        assert!(!format!("{signs_in:?}").contains("Publish publicly"));
+        draws(2, window, cx).await;
+
+        let link = shell.read_with(cx, |shell, cx| shell.hub.read(cx).board.link.clone());
+        let connector = SHARE_EXTENSION.parse::<ExtensionId>().unwrap().into();
+        let back = Hidden("http://127.0.0.1/auth/callback?code=mock".to_owned());
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the browser finishes a sign-in, not the app"
+        )]
+        let finishes = link
+            .expect("the mock gateway")
+            .tell(FinishSignIn { connector, back });
+        finishes.await.unwrap();
+        until(cx, "share view once signed in", |cx| {
+            let view = loaded_view(shell.read(cx))?;
+            format!("{view:?}")
+                .contains("Publish publicly")
+                .then_some(())
+        })
+        .await;
+        let is_same = shell.read_with(cx, |shell, _| {
+            shell.artifact_extension.as_ref().map(|its| its.artifact) == Some(artifact)
+        });
+        assert!(is_same, "the dialog stays open while you sign in");
     });
 }

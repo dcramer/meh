@@ -59,6 +59,8 @@ private fun OnPanel.presses(
     }
     val destination = button.str("destination")
     if (destination.isNotEmpty()) return navigate(destination)
+    val signIn = button.str("sign_in")
+    if (signIn.isNotEmpty()) return gateway.signIn(signIn)
     if (typed?.isBlank() == true) return
     val click = click(button.str("action"))
     if (typed != null) click.put("typed", typed)
@@ -110,8 +112,9 @@ fun PanelButton(
     val copy = button.str("copy")
     val hasPrompt = button.obj("prompt") != null
     val hasDestination = button.str("destination").isNotEmpty()
-    if (link.isEmpty() && copy.isEmpty() && !hasPrompt && !hasDestination && button.str("action").isEmpty()) return
-    val isLocal = link.isNotEmpty() || copy.isNotEmpty() || hasPrompt || hasDestination
+    val signsIn = button.str("sign_in").isNotEmpty()
+    val isLocal = link.isNotEmpty() || copy.isNotEmpty() || hasPrompt || hasDestination || signsIn
+    if (!isLocal && button.str("action").isEmpty()) return
     val primary = button.bool("primary")
     val danger = button.bool("danger")
     val quiet = button.bool("quiet")

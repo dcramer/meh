@@ -13,7 +13,7 @@ import {
 type SavedPublication = {
   host: string;
   token: string;
-  manage_token: string;
+  manage_token?: string;
   url: string;
   published_version: number;
   published_state_rev: number;
@@ -28,7 +28,6 @@ type At = {
 
 type PublishReply = {
   token?: string;
-  manage_token?: string;
   url?: string;
   expires_at_ms?: number;
   error?: string;
@@ -50,7 +49,6 @@ function readSaved(artifact: Artifact): SavedPublication | null {
   if (
     typeof rec.host !== "string" ||
     typeof rec.token !== "string" ||
-    typeof rec.manage_token !== "string" ||
     typeof rec.url !== "string" ||
     typeof rec.published_version !== "number" ||
     typeof rec.expires_at_ms !== "number"
@@ -61,7 +59,7 @@ function readSaved(artifact: Artifact): SavedPublication | null {
   return {
     host: rec.host,
     token: rec.token,
-    manage_token: rec.manage_token,
+    ...(typeof rec.manage_token === "string" ? { manage_token: rec.manage_token } : {}),
     url: rec.url,
     published_version: rec.published_version,
     published_state_rev: typeof rec.published_state_rev === "number" ? rec.published_state_rev : 0,
@@ -69,6 +67,11 @@ function readSaved(artifact: Artifact): SavedPublication | null {
     published_at_ms: typeof rec.published_at_ms === "number" ? rec.published_at_ms : 0,
     expires_at_ms: rec.expires_at_ms,
   };
+}
+
+function liveLink(artifact: Artifact): SavedPublication | null {
+  const saved = readSaved(artifact);
+  return saved && Date.now() < saved.expires_at_ms ? saved : null;
 }
 
 function isOutdated(artifact: Artifact, saved: SavedPublication): boolean {
@@ -96,7 +99,17 @@ function includeStateFrom(about: Json | undefined, fallback: boolean): boolean {
 }
 
 const PUBLISHING_MS = 5 * 60 * 1000;
+const SIGN_IN_FIRST =
+  "The person has to sign in before you can publish or change a link. Ask them to open this artifact’s Share publicly in meh and sign in there, then try again.";
 const BUSY = "This artifact is already being published or changed. Try again in a moment.";
+
+function isSignedOut(artifact: Artifact): boolean {
+  return artifact.account?.signed_in === false;
+}
+
+function canUnpublish(artifact: Artifact, saved: SavedPublication): boolean {
+  return saved.manage_token !== undefined || !isSignedOut(artifact);
+}
 
 function savedLink(artifact: Artifact): string {
   const saved = readSaved(artifact);
@@ -140,14 +153,13 @@ async function publishFresh(artifact: ClickedArtifact, includeState: boolean, re
     compress: "gzip",
   });
   const reply = res.json;
-  if (res.status < 200 || res.status >= 300 || !reply?.token || !reply.manage_token || !reply.url) {
+  if (res.status < 200 || res.status >= 300 || !reply?.token || !reply.url) {
     throw new Error(reply?.error || `${host} answered ${res.status}`);
   }
   const now = Date.now();
   const saved: SavedPublication = {
     host,
     token: reply.token,
-    manage_token: reply.manage_token,
     url: reply.url,
     published_version: artifact.version,
     published_state_rev: artifact.state_rev,
@@ -170,11 +182,49 @@ async function publishFresh(artifact: ClickedArtifact, includeState: boolean, re
 async function deletePublication(artifact: ClickedArtifact, existing: SavedPublication) {
   const res = await artifact.http.delete<PublishReply>(
     `https://${existing.host}/api/publish/${existing.token}`,
-    { headers: { Authorization: `Bearer ${existing.manage_token}` } },
+    existing.manage_token ? { headers: { "X-Manage-Token": existing.manage_token } } : undefined,
   );
-  if (res.status !== 404 && (res.status < 200 || res.status >= 300)) {
+  const isGone = res.status === 404 || res.status === 410;
+  if (!isGone && (res.status < 200 || res.status >= 300)) {
     throw new Error(res.json?.error || `${existing.host} answered ${res.status}`);
   }
+}
+
+type Updated = { saved: SavedPublication; is_new: boolean };
+
+async function updateInPlace(
+  artifact: ClickedArtifact,
+  existing: SavedPublication,
+  includeState: boolean,
+): Promise<Updated> {
+  const publishesNew = async (replaced?: SavedPublication) => ({
+    saved: await publishFresh(artifact, includeState, replaced),
+    is_new: true,
+  });
+  if (existing.manage_token) return publishesNew(existing);
+  const host = activeHost(artifact);
+  const bundle = await artifact.bundle({ include_state: includeState });
+  const res = await artifact.http.put<PublishReply>(`https://${host}/api/publish/${existing.token}`, undefined, {
+    body_handle: bundle.handle,
+    compress: "gzip",
+  });
+  if (res.status === 404) return publishesNew();
+  const reply = res.json;
+  if (res.status === 410) await artifact.save(undefined);
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(reply?.error || `${host} answered ${res.status}`);
+  }
+  const now = Date.now();
+  const saved: SavedPublication = {
+    ...existing,
+    published_version: artifact.version,
+    published_state_rev: artifact.state_rev,
+    included_state: includeState,
+    published_at_ms: now,
+    expires_at_ms: reply?.expires_at_ms ?? now + 30 * DAY_MS,
+  };
+  await artifact.save(saved);
+  return { saved, is_new: false };
 }
 
 const LIVE_API_PATTERNS: readonly [string, RegExp][] = [
@@ -208,11 +258,13 @@ async function detectLiveWarnings(artifact: Artifact): Promise<string[]> {
   ];
 }
 
+const signIn = ui.sign_in("Sign in with GitHub", { primary: true });
+
 const artifactPanel: ArtifactPanel<At> = {
   glance(artifact) {
-    const saved = readSaved(artifact);
-    if (!saved || Date.now() >= saved.expires_at_ms) return { says: "Share" };
-    if (isOutdated(artifact, saved)) {
+    const active = liveLink(artifact);
+    if (!active) return { says: "Share" };
+    if (isOutdated(artifact, active)) {
       return { says: "Public · outdated", tone: "warn" };
     }
     return { says: "Public", tone: "good" };
@@ -220,8 +272,7 @@ const artifactPanel: ArtifactPanel<At> = {
 
   async render(artifact, at) {
     const host = artifact.hosts[0] ?? "mehusercontent.com";
-    const saved = readSaved(artifact);
-    const active = saved && Date.now() < saved.expires_at_ms ? saved : null;
+    const active = liveLink(artifact);
 
     if (active) {
       const outdated = isOutdated(artifact, active);
@@ -243,37 +294,42 @@ const artifactPanel: ArtifactPanel<At> = {
             { tone: "warn" },
           )
         : null;
-      const footer = outdated
-        ? ui.buttons(
-            ui.button("Unpublish", "unpublish", {
-              danger: true,
-              confirm: "Take down this public link? Changes propagate within about a minute.",
-            }),
-            ui.button("New link", "publish", {
-              about: { include_state: active.included_state },
-              confirm: "Replace this public link? The old one stops working within about a minute.",
-              quiet: true,
-            }),
-            ui.button("Update link", "update", {
-              about: { include_state: active.included_state },
-              primary: true,
-            }),
-          )
-        : ui.buttons(
-            ui.button("Unpublish", "unpublish", {
-              danger: true,
-              confirm: "Take down this public link? Changes propagate within about a minute.",
-            }),
-            ui.button("New link", "publish", {
-              about: { include_state: active.included_state },
-              confirm: "Replace this public link? The old one stops working within about a minute.",
-              quiet: true,
-            }),
-            ui.button("Extend 30 days", "update", {
-              about: { include_state: active.included_state },
-            }),
-          );
+      const unpublish = ui.button("Unpublish", "unpublish", {
+        danger: true,
+        confirm: "Take down this public link? Changes propagate within about a minute.",
+      });
+      if (isSignedOut(artifact)) {
+        return ui.column(
+          status,
+          linkBar,
+          outdatedNotice,
+          ui.quiet("Sign in to change this link."),
+          ui.buttons(canUnpublish(artifact, active) && unpublish, signIn),
+        );
+      }
+      const about = { include_state: active.included_state };
+      const isLegacy = active.manage_token !== undefined;
+      const newLink = ui.button("New link", "publish", {
+        about,
+        confirm: "Replace this public link? The old one stops working within about a minute.",
+        ...(isLegacy && outdated ? { primary: true } : { quiet: true }),
+      });
+      const update = outdated
+        ? ui.button("Update link", "update", { about, primary: true })
+        : ui.button("Extend 30 days", "update", { about });
+      const footer = ui.buttons(unpublish, newLink, !isLegacy && update);
       return ui.column(status, linkBar, outdatedNotice, footer);
+    }
+
+    const aboutLink = ui.quiet(
+      `Anyone with the secret link on ${host} can view a static snapshot for 30 days.`,
+    );
+    if (isSignedOut(artifact)) {
+      return ui.column(
+        aboutLink,
+        ui.quiet("Sign in to publish. Your links are kept under your GitHub account."),
+        ui.buttons(signIn),
+      );
     }
 
     const includeState = typeof at?.include_state === "boolean" ? at.include_state : true;
@@ -283,9 +339,7 @@ const artifactPanel: ArtifactPanel<At> = {
     const warnings = await detectLiveWarnings(artifact);
 
     return ui.column(
-      ui.quiet(
-        `Anyone with the secret link on ${host} can view a static snapshot for 30 days.`,
-      ),
+      aboutLink,
       warnings.length > 0 ? ui.notice(warnings.join(" "), { tone: "warn" }) : null,
       hasState
         ? ui.pick(
@@ -310,49 +364,23 @@ const artifactPanel: ArtifactPanel<At> = {
     async publish(artifact, about) {
       return oneAtATime(artifact, async () => {
         const includeState = includeStateFrom(about, true);
-        const saved = await publishFresh(artifact, includeState, readSaved(artifact));
+        const saved = await publishFresh(artifact, includeState, liveLink(artifact));
         return { copy: saved.url, toast: "Published and copied link" };
       });
     },
 
     async update(artifact, about) {
       return oneAtATime(artifact, async () => {
-        const existing = readSaved(artifact);
-        const includeState = includeStateFrom(about, existing?.included_state ?? true);
+        const existing = liveLink(artifact);
+        const includeState = includeStateFrom(about, readSaved(artifact)?.included_state ?? true);
         if (!existing) {
           const saved = await publishFresh(artifact, includeState);
           return { copy: saved.url, toast: "Published and copied link" };
         }
-        const host = activeHost(artifact);
-        const bundle = await artifact.bundle({ include_state: includeState });
-        const res = await artifact.http.put<PublishReply>(
-          `https://${host}/api/publish/${existing.token}`,
-          undefined,
-          {
-            headers: { Authorization: `Bearer ${existing.manage_token}` },
-            body_handle: bundle.handle,
-            compress: "gzip",
-          },
-        );
-        if (res.status === 404) {
-          const fresh = await publishFresh(artifact, includeState);
-          return { copy: fresh.url, toast: "Previous link expired — published new link and copied" };
-        }
-        const reply = res.json;
-        if (res.status < 200 || res.status >= 300) {
-          throw new Error(reply?.error || `${host} answered ${res.status}`);
-        }
-        const now = Date.now();
-        const updated: SavedPublication = {
-          ...existing,
-          published_version: artifact.version,
-          published_state_rev: artifact.state_rev,
-          included_state: includeState,
-          published_at_ms: now,
-          expires_at_ms: reply?.expires_at_ms ?? now + 30 * DAY_MS,
-        };
-        await artifact.save(updated);
-        return { toast: `Updated public link to v${artifact.version}` };
+        const { saved, is_new } = await updateInPlace(artifact, existing, includeState);
+        return is_new
+          ? { copy: saved.url, toast: "Published a new link and copied it" }
+          : { toast: `Updated public link to v${artifact.version}` };
       });
     },
 
@@ -369,8 +397,27 @@ const artifactPanel: ArtifactPanel<At> = {
 };
 
 function publishPrompt(artifact: Artifact, includeState: boolean): ToolPromptHint {
-  const saved = readSaved(artifact);
-  const active = saved && Date.now() < saved.expires_at_ms ? saved : null;
+  const active = liveLink(artifact);
+  if (active?.manage_token) {
+    return {
+      title: "Replace public link for {name}",
+      text: "This link can’t be updated. You get a new one for 30 days, and the old one stops working within about a minute.",
+      caution: `Everything in {version}’s files${includeState ? " and saved state" : ""} becomes public at the new link.`,
+      button: "Replace public link",
+      badge_icon: "refresh-cw",
+      says: "Public Artifacts · Replaces existing link",
+      doing: "Replacing public link for {name}…",
+      done: "Replaced public link for {name} ({version})",
+      facts: [
+        {
+          icon: "link",
+          words: active.url.replace(/^https?:\/\//, ""),
+          more: "Stops working",
+          is_mono: true,
+        },
+      ],
+    };
+  }
   if (active) {
     return {
       title: "Update public link for {name}",
@@ -434,8 +481,7 @@ const tools = {
   async status(ctx: ToolContext) {
     const artifact = requireArtifact(ctx.artifact);
     const host = artifact.hosts[0] ?? "mehusercontent.com";
-    const saved = readSaved(artifact);
-    const active = saved && Date.now() < saved.expires_at_ms ? saved : null;
+    const active = liveLink(artifact);
     if (!active) {
       return {
         text: `"${artifact.name}" (v${artifact.version}) is not currently published on ${host}.`,
@@ -474,6 +520,7 @@ const tools = {
   publish: {
     async describe(ctx: ReadOnlyToolContext, args: ToolArgs) {
       const artifact = requireArtifact(ctx.artifact);
+      if (isSignedOut(artifact)) throw new Error(SIGN_IN_FIRST);
       const state = await artifact.state();
       const hasState = isNonEmptyObject(state);
       if (hasState && typeof args.include_state !== "boolean") {
@@ -496,42 +543,11 @@ const tools = {
           );
         }
         const includeState = typeof args.include_state === "boolean" ? args.include_state : false;
-        const existing = readSaved(artifact);
-        const active = existing && Date.now() < existing.expires_at_ms ? existing : null;
+        const active = liveLink(artifact);
 
         if (active) {
-          const host = activeHost(artifact);
-          const bundle = await artifact.bundle({ include_state: includeState });
-          const headers: Record<string, string> = {
-            Authorization: `Bearer ${active.manage_token}`,
-          };
-          if (artifact.idempotency_key) {
-            headers["Idempotency-Key"] = artifact.idempotency_key;
-          }
-          const res = await artifact.http.put<PublishReply>(
-            `https://${host}/api/publish/${active.token}`,
-            undefined,
-            {
-              headers,
-              body_handle: bundle.handle,
-              compress: "gzip",
-            },
-          );
-          if (res.status === 404) return publishedResult(artifact, await publishFresh(artifact, includeState));
-          const reply = res.json;
-          if (res.status < 200 || res.status >= 300) {
-            throw new Error(reply?.error || `${host} answered ${res.status}`);
-          }
-          const now = Date.now();
-          const updated: SavedPublication = {
-            ...active,
-            published_version: artifact.version,
-            published_state_rev: artifact.state_rev,
-            included_state: includeState,
-            published_at_ms: now,
-            expires_at_ms: reply?.expires_at_ms ?? now + 30 * DAY_MS,
-          };
-          await artifact.save(updated);
+          const { saved: updated, is_new } = await updateInPlace(artifact, active, includeState);
+          if (is_new) return publishedResult(artifact, updated);
           return {
             text: `Updated public link for "${artifact.name}" to v${artifact.version} at ${updated.url} (expires ${formatDate(updated.expires_at_ms)}).`,
             data: {
@@ -559,14 +575,8 @@ const tools = {
           data: { unpublished: false, already_private: true },
         };
       }
-      const host = activeHost(artifact);
-      const res = await artifact.http.delete<PublishReply>(
-        `https://${host}/api/publish/${existing.token}`,
-        { headers: { Authorization: `Bearer ${existing.manage_token}` } },
-      );
-      if (res.status !== 404 && (res.status < 200 || res.status >= 300)) {
-        throw new Error(res.json?.error || `${host} answered ${res.status}`);
-      }
+      if (!canUnpublish(artifact, existing)) throw new Error(SIGN_IN_FIRST);
+      await deletePublication(artifact, existing);
       await artifact.save(undefined);
       return {
         text: `Unpublished "${artifact.name}" (removed ${existing.url}; your artifact in meh is untouched).`,

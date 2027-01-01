@@ -1018,6 +1018,10 @@ impl Mock {
                 let todos = &mut world.index.todos;
                 todos.retain(|its| its.what != What::SignIn(to));
                 world.says_todos();
+                if asked.connector == views::shares().into() {
+                    views::signs_in_to_share(&mut world.index);
+                    world.says_settings();
+                }
                 reply(&())
             }
             PinThread::NAME => {
@@ -1265,6 +1269,12 @@ impl Mock {
             LookAtArtifact::NAME => {
                 let asked: LookAtArtifact = parse(body)?;
                 let published = world.published_artifacts.get(&asked.artifact).copied();
+                let sharing = views::shares();
+                let is_signed_in = world.index.state.is_signed_in_to_resource(sharing);
+                if published.is_none() && is_signed_in == Some(false) {
+                    let from = views::from(&world.index, views::SHARE);
+                    return reply(&views::wants_a_sign_in_to_share(from));
+                }
                 reply(&mock_artifact_extension_view(
                     asked.artifact,
                     published,

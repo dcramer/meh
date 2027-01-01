@@ -28,7 +28,8 @@ keeps an extension's **account**, calls its **server at an address**, passes on 
   and to nothing else. Only a settings view and a page of an account can have it read there, and those see no thread, so no
   view can carry one to a service. An `artifact` action (after a user click) or a declared gateway-hosted MCP tool in `tools`
   (automatically for `approval: "none"` outside sandboxes, or inside a verified `GuardedAction` confirmation for
-  `approval: "always"`) may call the extension's declared `hosts` without sign-in tokens, and an artifact view sees no thread. A
+  `approval: "always"`) may call the extension's declared `hosts`, and an artifact view sees no thread. The gateway adds the
+  sign-in only to requests for the account's `resource`, never shows it to the code, and refuses if somebody else has signed in since. A
   row there with a thread's ID never tells the extension whether that thread is here.
 - **A panel gets `resources` of its server, and never chooses the request.** The gateway fills in the project's GitHub
   repository and reads them itself before `render`, only when an app or an agent looks at the panel, signed in and used in that project. The

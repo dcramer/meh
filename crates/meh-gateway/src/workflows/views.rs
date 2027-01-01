@@ -1,6 +1,6 @@
 pub(crate) mod actions;
 mod artifact_host;
-mod context;
+pub mod context;
 mod host;
 mod html_page;
 pub(crate) mod render;

@@ -36,6 +36,20 @@
           },
           "type": "object"
         },
+        "resource": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revoke": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "scopes": {
           "default": [],
           "items": {
@@ -824,7 +838,7 @@
         },
         "api": {
           "format": "uint32",
-          "maximum": 21,
+          "maximum": 22,
           "minimum": 16,
           "type": "integer"
         },

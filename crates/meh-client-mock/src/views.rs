@@ -1,15 +1,18 @@
 use super::{ThreadLog, folder::see};
 use meh_client::views::{CHANGE, FILE};
-use meh_link::api::{
-    Index, WorkerInfo,
-    views::{Inside, LookAtPanel, Looked, Panels, Saw},
+use meh_link::{
+    api::{
+        Index, WorkerInfo,
+        views::{Inside, LookAtPanel, Looked, Panels, Saw},
+    },
+    shared::SignedIn,
 };
 use meh_proto::{
     event::FileChange,
-    extension::{InstalledExtension, Package},
+    extension::{ExtensionId, InstalledExtension, Package},
     folder::{Entry, File, Found, Look},
     formatting,
-    ui::{Around, Button, Glance, Icon, Row, Search, Step, Tab, View},
+    ui::{Around, Button, Does, Glance, Icon, Row, Search, Step, Tab, View},
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -61,12 +64,45 @@ pub fn adds(index: &mut Index) {
     }}});
     keeps(index, OVER_TIME, &sentry);
     let share = json!({"name": "meh-public-artifacts", "extensions": {"tools.meh": {
-        "api": 21, "name": "Public Artifacts", "icon": "globe", "scopes": {"artifacts": true},
+        "api": 22, "name": "Public Artifacts", "icon": "globe", "scopes": {"artifacts": true},
         "hosts": ["mehusercontent.com"],
+        "account": {
+            "authorize": "https://id.meh.tools/authorize", "token": "https://id.meh.tools/token",
+            "client": "meh", "resource": "https://mehusercontent.com",
+            "hosts": {"mehusercontent.com": "Bearer"},
+        },
         "artifact": {"name": "Share publicly", "icon": "globe"},
     }}});
     keeps(index, SHARE, &share);
     follows(index);
+}
+
+pub(super) fn shares() -> ExtensionId {
+    SHARE.parse().expect("an extension's ID")
+}
+
+pub(super) fn signs_in_to_share(index: &mut Index) {
+    index.state.accounts.insert(shares(), SignedIn::default());
+}
+
+pub(super) fn wants_a_sign_in_to_share(from: String) -> Looked {
+    let quiet = |text: &str| View::Quiet {
+        text: text.to_owned(),
+    };
+    let sign_in = Button {
+        does: Does::SignIn(true),
+        ..Button::new("Sign in with GitHub", Value::Null).primary()
+    };
+    let children = vec![
+        quiet(
+            "Anyone with the secret link on mehusercontent.com can view a static snapshot for 30 days.",
+        ),
+        quiet("Sign in to publish. Your links are kept under your GitHub account."),
+        View::Buttons {
+            buttons: vec![sign_in],
+        },
+    ];
+    looked(View::Column { children }, Around::default(), from)
 }
 
 pub(super) fn keeps(index: &mut Index, id: &str, manifest: &Value) {

@@ -169,14 +169,31 @@ pub fn whole(view: &View, around: &Around) -> Value {
     view
 }
 
-pub fn dialog(view: &View, around: &Around) -> (Value, Value) {
+fn names_who_signs_in(its: &mut Value, to: &str) {
+    match its {
+        Value::Array(all) => all.iter_mut().for_each(|its| names_who_signs_in(its, to)),
+        Value::Object(all) => {
+            if let Some(its) = all.get_mut("sign_in") {
+                *its = json!(to);
+            }
+            all.values_mut().for_each(|its| names_who_signs_in(its, to));
+        }
+        _ => {}
+    }
+}
+
+pub fn dialog(view: &View, around: &Around, sign_in: &str) -> (Value, Value) {
     let DialogView { body, footer } = DialogView::of(view, FOOTER_BUTTONS_ON_A_PHONE);
     let body = body.unwrap_or(View::Column { children: vec![] });
     let mut footer = json!(
         footer.map(|its| { json!({"apart": its.apart, "more": its.more, "buttons": its.buttons}) })
     );
     keeps_as_text(&mut footer);
-    (whole(&body, around), footer)
+    let mut body = whole(&body, around);
+    for its in [&mut body, &mut footer] {
+        names_who_signs_in(its, sign_in);
+    }
+    (body, footer)
 }
 
 pub fn picks(view: &View, around: &Around) -> Vec<Value> {
@@ -514,7 +531,7 @@ mod tests {
             ]},
         ]}));
         let index = Index::default();
-        let (body, footer) = dialog(&its, &around(&its, &index, &BTreeMap::new()));
+        let (body, footer) = dialog(&its, &around(&its, &index, &BTreeMap::new()), "");
         assert_eq!(body["view"], "rows");
         let buttons = &body["rows"][0]["buttons"];
         assert_eq!(buttons[0]["icon"], "copy");
@@ -523,6 +540,21 @@ mod tests {
         assert!(footer["apart"]["action"].is_string());
         assert_eq!(footer["buttons"][0]["label"], "Copy link");
         assert_eq!(footer["more"], json!([]));
+    }
+
+    #[test]
+    fn a_dialogs_sign_in_button_names_who_it_signs_in() {
+        let sign_in = json!({"label": "Sign in", "sign_in": true, "primary": true});
+        let its = view(json!({"view": "column", "children": [
+            {"view": "quiet", "text": "Sign in to publish."},
+            {"view": "nothing", "title": "Signed out", "button": sign_in},
+            {"view": "buttons", "buttons": [sign_in]},
+        ]}));
+        let index = Index::default();
+        let (body, footer) = dialog(&its, &around(&its, &index, &BTreeMap::new()), "connector:x");
+        assert_eq!(body["children"][1]["button"]["sign_in"], "connector:x");
+        assert_eq!(footer["buttons"][0]["sign_in"], "connector:x");
+        assert!(footer["buttons"][0]["action"].is_null());
     }
 
     #[test]

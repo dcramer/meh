@@ -434,7 +434,7 @@ impl<'de> Deserialize<'de> for Button {
             Some(Value::Null) | None => None,
             Some(v) => Some(Asks::deserialize(v).map_err(serde::de::Error::custom)?),
         };
-        let known_count = ["action", "link", "copy", "prompt", "destination"]
+        let known_count = ["action", "link", "copy", "prompt", "destination", "sign_in"]
             .into_iter()
             .filter(|k| map.contains_key(*k))
             .count();
@@ -452,6 +452,8 @@ impl<'de> Deserialize<'de> for Button {
             Does::Prompt(PromptTarget::deserialize(v).map_err(serde::de::Error::custom)?)
         } else if let Some(v) = map.remove("destination") {
             Does::Destination(PageDestination::deserialize(v).map_err(serde::de::Error::custom)?)
+        } else if let Some(v) = map.remove("sign_in") {
+            Does::SignIn(bool::deserialize(v).map_err(serde::de::Error::custom)?)
         } else if !map.is_empty() {
             Does::Unknown
         } else {
@@ -506,6 +508,7 @@ pub enum Does {
     Copy(String),
     Prompt(PromptTarget),
     Destination(PageDestination),
+    SignIn(bool),
     #[cfg_attr(feature = "schema", schemars(skip))]
     #[serde(other)]
     Unknown,
@@ -618,6 +621,7 @@ impl View {
             | Does::Link(_)
             | Does::Copy(_)
             | Does::Destination(_)
+            | Does::SignIn(_)
             | Does::Unknown => None,
         };
         match self {
@@ -812,6 +816,17 @@ impl View {
         }
     }
 
+    pub fn has_sign_ins(&self) -> bool {
+        let signs_in = |button: &Button| matches!(button.does, Does::SignIn(_));
+        match self {
+            Self::Column { children } => children.iter().any(Self::has_sign_ins),
+            Self::Buttons { buttons } => buttons.iter().any(signs_in),
+            Self::Nothing { button, .. } => button.iter().any(signs_in),
+            Self::Rows { rows, .. } => rows.iter().any(|row| row.buttons.iter().any(signs_in)),
+            _ => false,
+        }
+    }
+
     pub fn uses_api_19(&self) -> bool {
         let prompts = |button: &Button| matches!(button.does, Does::Prompt(_));
         match self {
@@ -844,6 +859,7 @@ impl View {
                 | Does::Link(_)
                 | Does::Copy(_)
                 | Does::Prompt(_)
+                | Does::SignIn(_)
                 | Does::Unknown => None,
             }
         }

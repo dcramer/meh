@@ -93,6 +93,11 @@ impl State {
             .and_then(|id| self.options_on.get(&id))
             .filter(|its| !its.is_empty());
         let it = (id, &kept.installation, kept.on_since_ms, &kept.mark);
+        if inside == Inside::Artifact
+            && let Some(signed_in) = its.and_then(|id| self.is_signed_in_to_resource(id))
+        {
+            return mark_of(&(it, sign_in, signed_in, page, options));
+        }
         match (inside, page, options) {
             (Inside::Thread, None, None) if !ours.resources.is_empty() => mark_of(&(it, sign_in)),
             (Inside::Thread, None, Some(options)) if !ours.resources.is_empty() => {

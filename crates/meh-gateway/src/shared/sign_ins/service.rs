@@ -331,8 +331,12 @@ pub(super) fn asking_which_account(mut page: Url) -> Url {
     page
 }
 
-fn resource<'a>(made_for: Option<&Account>, server: &'a str) -> Option<(&'static str, &'a str)> {
-    made_for.is_none().then_some(("resource", server))
+fn resource<'a>(made_for: Option<&'a Account>, server: &'a str) -> Option<(&'static str, &'a str)> {
+    let of = match made_for {
+        Some(account) => account.resource(),
+        None => Some(server),
+    };
+    of.map(|its| ("resource", its))
 }
 
 fn begin_with(account: Account, redirect: String) -> Result<(Url, Attempt)> {
@@ -355,7 +359,7 @@ fn begin_with(account: Account, redirect: String) -> Result<(Url, Attempt)> {
             secret: None,
             sends_secret_in_body: false,
             token_endpoint: account.token().to_owned(),
-            revocation_endpoint: None,
+            revocation_endpoint: account.revoke().map(str::to_owned),
         },
         made_for: Some(account),
     };

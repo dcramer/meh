@@ -272,6 +272,7 @@ pub(crate) fn click_of_button<H: ViewHost>(host: &H, button: &Button) -> ClickFn
             button.label.clone(),
             host.view_now(),
         ),
+        Does::SignIn(_) => host.on_sign_in(),
         Does::Unknown => Box::new(|_: &ClickEvent, _: &mut Window, _: &mut App| {}),
     }
 }

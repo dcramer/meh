@@ -2,35 +2,22 @@ use crate::{
     Gateway, Keep, While,
     components::{artifacts, extensions::OwnCache},
     shared::{
+        extension_http::{ExtensionHttp, SendFailure},
         permissions::{
-            Approval, delete_tool_receipt, host_supports_idempotency, record_host_idempotent,
+            Approval, delete_tool_receipt, host_supports_idempotency,
             save_tool_receipt_may_have_worked, save_tool_receipt_started,
         },
-        sign_ins,
     },
     workflows::artifacts::snapshot::{
         ArtifactMetadataView, PinnedArtifactSnapshot, answer_snapshot_read, load_pinned_snapshot,
     },
 };
-use meh_artifact_bundle::{MAX_GZIPPED_BUNDLE_BYTES, gzip_bytes};
 use meh_extensions::{Ask, HttpAsk, OfArtifact};
-use meh_link::address::{self, LARGEST_ANSWER, is_usual};
-use meh_proto::{
-    extension::fits,
-    id::{ArtifactId, DeviceId, PermissionId},
-};
-use reqwest::{
-    Method, StatusCode,
-    header::{HeaderName, HeaderValue},
-};
+use meh_proto::{extension::fits, id::DeviceId};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, sync::Mutex, time::Duration};
-use tokio::time::timeout;
+use std::{collections::BTreeMap, sync::Mutex};
 
 use super::action::ExtensionToolAction;
-
-const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
-const ALLOWED_HEADERS: [&str; 4] = ["authorization", "content-type", "accept", "idempotency-key"];
 
 type Said<T> = std::result::Result<T, String>;
 
@@ -68,7 +55,7 @@ pub struct AutoToolHost {
     gateway: Gateway,
     caller_worker: DeviceId,
     extension_id: String,
-    hosts: Vec<String>,
+    http: ExtensionHttp,
     metadata: Option<ArtifactMetadataView>,
     lazy_snapshot: tokio::sync::OnceCell<PinnedArtifactSnapshot>,
     is_sandboxed: bool,
@@ -81,16 +68,17 @@ impl AutoToolHost {
         gateway: Gateway,
         caller_worker: DeviceId,
         extension_id: String,
-        hosts: Vec<String>,
+        (hosts, drawn_for): (Vec<String>, Option<String>),
         metadata: Option<ArtifactMetadataView>,
         is_sandboxed: bool,
     ) -> Self {
         let cache = gateway.with(|core| OwnCache::of(&core.view(), &extension_id));
+        let http = ExtensionHttp::new(gateway.clone(), extension_id.clone(), hosts, drawn_for);
         Self {
             gateway,
             caller_worker,
             extension_id,
-            hosts,
+            http,
             metadata,
             lazy_snapshot: tokio::sync::OnceCell::new(),
             is_sandboxed,
@@ -163,10 +151,11 @@ impl AutoToolHost {
                             .to_owned(),
                     );
                 }
-                execute_http(&self.gateway, &self.hosts, http_ask, &self.bundles, None)
-                    .await
-                    .map(|out| out.response)
-                    .map_err(|err| err.message)
+                let prepared = self.http.prepare(http_ask, &self.bundles).await?;
+                let host = prepared.host().to_owned();
+                let sent = self.http.send(prepared).await;
+                sent.map(|answered| answered.response)
+                    .map_err(|failure| failure.words(&host))
             }
             Ask::Cache(_) if self.is_sandboxed => {
                 Err("sandboxed threads and artifacts can't save external state".to_owned())
@@ -187,7 +176,7 @@ struct ApprovedState {
 pub struct ApprovedToolHost {
     gateway: Gateway,
     approval: Approval<ExtensionToolAction>,
-    hosts: Vec<String>,
+    http: ExtensionHttp,
     snapshot: Option<PinnedArtifactSnapshot>,
     bundles: Mutex<BTreeMap<String, Vec<u8>>>,
     cache: OwnCache,
@@ -201,12 +190,19 @@ impl ApprovedToolHost {
         hosts: Vec<String>,
         snapshot: Option<PinnedArtifactSnapshot>,
     ) -> Self {
-        let extension = approval.action().extension.as_str();
+        let action = approval.action();
+        let extension = action.extension.as_str();
         let cache = gateway.with(|core| OwnCache::of(&core.view(), extension));
+        let http = ExtensionHttp::new(
+            gateway.clone(),
+            extension.to_owned(),
+            hosts,
+            action.drawn_for.clone(),
+        );
         Self {
             gateway,
             approval,
-            hosts,
+            http,
             snapshot,
             bundles: Mutex::default(),
             cache,
@@ -234,6 +230,76 @@ impl ApprovedToolHost {
                 delete_tool_receipt(step, &key)
             })
         });
+    }
+
+    fn save_started_receipt(&self, host: &str) -> Said<()> {
+        let action = self.approval.action();
+        let by = Some(self.approval.by());
+        let saved = self.gateway.with(|core| {
+            core.save_by(by, While::ItsTheGateway, Keep::ForSure, |step| {
+                save_tool_receipt_started(
+                    step,
+                    &action.idempotency_key,
+                    self.approval.request(),
+                    action.extension.as_str(),
+                    &action.tool,
+                    self.snapshot.as_ref().map(|snapshot| snapshot.summary.id),
+                    Some(host),
+                )
+            })
+        });
+        saved.map_err(|error| error.to_string())
+    }
+
+    fn save_uncertain_receipt(&self, why: String) {
+        let key = self.approval.action().idempotency_key.clone();
+        let by = Some(self.approval.by());
+        let _ = self.gateway.with(|core| {
+            core.save_by(by, While::ItsTheGateway, Keep::ForSure, |step| {
+                save_tool_receipt_may_have_worked(step, &key, &why)
+            })
+        });
+        self.state.lock().unwrap().may_have_worked = Some(why);
+    }
+
+    async fn http(&self, ask: HttpAsk) -> Said<Value> {
+        let prepared = self.http.prepare(ask, &self.bundles).await?;
+        let host = prepared.host().to_owned();
+        let is_write = prepared.is_write();
+        let is_unsafe_to_repeat = is_write && !host_is_idempotent(&self.gateway, &host);
+        if is_write {
+            self.save_started_receipt(&host)?;
+        }
+        let failure = match self.http.send(prepared).await {
+            Ok(answered) => {
+                if is_write && (400..500).contains(&answered.status) {
+                    self.clear_started_receipt();
+                }
+                let mut state = self.state.lock().unwrap();
+                state.last_host = Some(host);
+                state.had_uncertain_write = false;
+                return Ok(answered.response);
+            }
+            Err(failure) => failure,
+        };
+        let words = failure.words(&host);
+        let reason = match &failure {
+            SendFailure::NeverArrived | SendFailure::Redirected(_) => None,
+            SendFailure::Lost => Some("connection lost"),
+            SendFailure::TimedOut => Some("timed out"),
+            SendFailure::ServerError(_) => Some(&*words),
+            SendFailure::Unread { is_idempotent, .. } => (!is_idempotent).then_some(&*words),
+        };
+        if is_write {
+            match failure.did_nothing() {
+                true => self.clear_started_receipt(),
+                false => self.state.lock().unwrap().had_uncertain_write = true,
+            }
+        }
+        if let Some(reason) = reason.filter(|_| is_unsafe_to_repeat) {
+            self.save_uncertain_receipt(may_have_run(&host, reason));
+        }
+        Err(words)
     }
 
     pub async fn answer(&self, ask: Ask) -> Said<Value> {
@@ -291,92 +357,9 @@ impl ApprovedToolHost {
                 }
                 answer_snapshot_read(snapshot, &self.bundles, of)
             }
-            Ask::Http(http_ask) => {
-                let action = self.approval.action();
-                let pre_write = PreWriteReceipt {
-                    approval: &self.approval,
-                    idempotency_key: &action.idempotency_key,
-                    permission_id: self.approval.request(),
-                    extension_id: action.extension.as_str(),
-                    tool: &action.tool,
-                    artifact_id: self.snapshot.as_ref().map(|s| s.summary.id),
-                };
-                let outcome = execute_http(
-                    &self.gateway,
-                    &self.hosts,
-                    http_ask,
-                    &self.bundles,
-                    Some(pre_write),
-                )
-                .await;
-                match outcome {
-                    Ok(done) => {
-                        if done.wrote_started && (400..500).contains(&done.status) {
-                            self.clear_started_receipt();
-                        }
-                        let mut st = self.state.lock().unwrap();
-                        st.last_host = Some(done.host);
-                        st.had_uncertain_write = false;
-                        Ok(done.response)
-                    }
-                    Err(err) => {
-                        if err.definitive_no_mutation {
-                            self.clear_started_receipt();
-                        } else if err.wrote_started {
-                            self.state.lock().unwrap().had_uncertain_write = true;
-                        }
-                        if let Some(uncertain) = err.uncertain_post {
-                            let mut st = self.state.lock().unwrap();
-                            st.may_have_worked = Some(uncertain.clone());
-                            st.had_uncertain_write = true;
-                            let key = self.approval.action().idempotency_key.clone();
-                            let by = Some(self.approval.by());
-                            let _ = self.gateway.with(|core| {
-                                core.save_by(by, While::ItsTheGateway, Keep::ForSure, |step| {
-                                    save_tool_receipt_may_have_worked(step, &key, &uncertain)
-                                })
-                            });
-                        }
-                        Err(err.message)
-                    }
-                }
-            }
+            Ask::Http(http_ask) => self.http(http_ask).await,
             Ask::Cache(ask) => self.cache.run(ask).await,
             _ => Err("this tool can't ask for that".to_owned()),
-        }
-    }
-}
-
-struct PreWriteReceipt<'a> {
-    approval: &'a Approval<ExtensionToolAction>,
-    idempotency_key: &'a str,
-    permission_id: Option<PermissionId>,
-    extension_id: &'a str,
-    tool: &'a str,
-    artifact_id: Option<ArtifactId>,
-}
-
-struct HttpDone {
-    status: u16,
-    wrote_started: bool,
-    host: String,
-    response: Value,
-}
-
-struct HttpErr {
-    message: String,
-    uncertain_post: Option<String>,
-    definitive_no_mutation: bool,
-    wrote_started: bool,
-}
-
-impl From<String> for HttpErr {
-    fn from(message: String) -> Self {
-        Self {
-            message,
-            uncertain_post: None,
-            definitive_no_mutation: false,
-            wrote_started: false,
         }
     }
 }
@@ -390,270 +373,4 @@ pub fn may_have_run(host: &str, why: &str) -> String {
 fn host_is_idempotent(gateway: &Gateway, host: &str) -> bool {
     let found = gateway.with(|core| core.view().read(|db| host_supports_idempotency(db, host)));
     found.unwrap_or(false)
-}
-
-async fn execute_http(
-    gateway: &Gateway,
-    allowed_hosts: &[String],
-    ask: HttpAsk,
-    bundles: &Mutex<BTreeMap<String, Vec<u8>>>,
-    pre_write: Option<PreWriteReceipt<'_>>,
-) -> std::result::Result<HttpDone, HttpErr> {
-    let HttpAsk::Http {
-        method,
-        url,
-        headers,
-        body,
-        body_handle,
-        compress,
-    } = ask;
-
-    let req_method = match method.to_ascii_uppercase().as_str() {
-        "GET" => Method::GET,
-        "POST" => Method::POST,
-        "PUT" => Method::PUT,
-        "PATCH" => Method::PATCH,
-        "DELETE" => Method::DELETE,
-        other => return Err(format!("unsupported HTTP method: {other}").into()),
-    };
-
-    let at = address::read(&url)?;
-    let host = at.host_str().unwrap_or_default().to_owned();
-    if !is_usual(&at) || !allowed_hosts.iter().any(|allowed| allowed == &host) {
-        return Err(format!("{host} isn't in this extension's declared hosts").into());
-    }
-
-    let mut req_headers = Vec::new();
-    let mut has_content_type = false;
-    let mut has_idempotency_key = false;
-    for (k, v) in headers {
-        let lower = k.to_ascii_lowercase();
-        let allowed = ALLOWED_HEADERS.contains(&lower.as_str()) || lower.starts_with("x-");
-        if !allowed {
-            return Err(format!("header {k:?} isn't allowed").into());
-        }
-        if lower == "content-type" {
-            has_content_type = true;
-        }
-        if lower == "idempotency-key" && !v.trim().is_empty() {
-            has_idempotency_key = true;
-        }
-        let name = HeaderName::from_bytes(lower.as_bytes())
-            .map_err(|_| format!("invalid header name: {k}"))?;
-        let val = HeaderValue::from_str(&v).map_err(|_| format!("invalid header value for {k}"))?;
-        req_headers.push((name, val));
-    }
-
-    let mut payload: Option<Vec<u8>> = None;
-    let mut default_ct: Option<&'static str> = None;
-    if let Some(handle) = body_handle {
-        let bytes = bundles
-            .lock()
-            .unwrap()
-            .get(&handle)
-            .cloned()
-            .ok_or_else(|| format!("unknown artifact bundle handle: {handle}"))?;
-        payload = Some(bytes);
-        default_ct = Some("text/html; charset=utf-8");
-    } else if let Some(val) = body {
-        match val {
-            Value::String(text) => {
-                payload = Some(text.into_bytes());
-                default_ct = Some("text/plain; charset=utf-8");
-            }
-            other => {
-                payload = Some(other.to_string().into_bytes());
-                default_ct = Some("application/json");
-            }
-        }
-    }
-
-    if let Some(mode) = compress {
-        if mode != "gzip" {
-            return Err(format!("unsupported compression: {mode}").into());
-        }
-        if let Some(raw) = payload {
-            let gz = meh_telemetry::blocking(move || gzip_bytes(&raw))
-                .await
-                .map_err(|err| err.to_string())??;
-            if gz.len() > MAX_GZIPPED_BUNDLE_BYTES {
-                return Err(format!(
-                    "compressed payload is {} bytes, exceeding the {}-byte upload limit",
-                    gz.len(),
-                    MAX_GZIPPED_BUNDLE_BYTES
-                )
-                .into());
-            }
-            payload = Some(gz);
-            default_ct = Some("application/octet-stream");
-        }
-    } else if let Some(ref raw) = payload
-        && raw.len() > MAX_GZIPPED_BUNDLE_BYTES
-    {
-        return Err(format!(
-            "payload is {} bytes, exceeding the {}-byte upload limit",
-            raw.len(),
-            MAX_GZIPPED_BUNDLE_BYTES
-        )
-        .into());
-    }
-
-    let http = gateway.with(|core| sign_ins::guarded(&core.view()));
-    let http = http.map_err(str::to_owned)?;
-
-    let is_write = req_method != Method::GET;
-    let is_unsafe_to_repeat = is_write && !host_is_idempotent(gateway, &host);
-    let mut wrote_started = false;
-
-    if is_write && let Some(receipt) = pre_write {
-        let by = Some(receipt.approval.by());
-        let saved = gateway.with(|core| {
-            core.save_by(by, While::ItsTheGateway, Keep::ForSure, |step| {
-                save_tool_receipt_started(
-                    step,
-                    receipt.idempotency_key,
-                    receipt.permission_id,
-                    receipt.extension_id,
-                    receipt.tool,
-                    receipt.artifact_id,
-                    Some(&host),
-                )
-            })
-        });
-        saved.map_err(|err| err.to_string())?;
-        wrote_started = true;
-    }
-
-    let mut builder = http.client().request(req_method.clone(), at.clone());
-    for (name, val) in req_headers {
-        builder = builder.header(name, val);
-    }
-    if !has_content_type && let Some(ct) = default_ct {
-        builder = builder.header("content-type", ct);
-    }
-    if let Some(bytes) = payload {
-        builder = builder.body(bytes);
-    }
-
-    let may_have_msg = |reason: &str| is_unsafe_to_repeat.then(|| may_have_run(&host, reason));
-
-    let sent = timeout(HTTP_TIMEOUT, builder.send()).await;
-    let response = match sent {
-        Ok(Ok(resp)) => resp,
-        Ok(Err(error)) => {
-            if error.is_connect() || !is_write {
-                return Err(HttpErr {
-                    message: format!("couldn't reach {host}"),
-                    uncertain_post: None,
-                    definitive_no_mutation: error.is_connect(),
-                    wrote_started,
-                });
-            }
-            let msg = format!("lost the connection to {host}");
-            return Err(HttpErr {
-                uncertain_post: may_have_msg("connection lost"),
-                message: msg,
-                definitive_no_mutation: false,
-                wrote_started,
-            });
-        }
-        Err(_) => {
-            let msg = format!("{host} took too long");
-            return Err(HttpErr {
-                uncertain_post: may_have_msg("timed out"),
-                message: msg,
-                definitive_no_mutation: false,
-                wrote_started,
-            });
-        }
-    };
-
-    let status = response.status();
-    let resp_headers: BTreeMap<String, String> = response
-        .headers()
-        .iter()
-        .filter_map(|(k, v)| {
-            let val = v.to_str().ok()?;
-            Some((k.as_str().to_ascii_lowercase(), val.to_owned()))
-        })
-        .collect();
-    let confirmed_idempotent = req_method == Method::POST
-        && has_idempotency_key
-        && status.is_success()
-        && resp_headers
-            .get("x-meh-idempotent")
-            .is_some_and(|v| v.trim() == "1");
-    if confirmed_idempotent {
-        let _ = gateway.with(|core| {
-            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-                record_host_idempotent(step, &host)
-            })
-        });
-    }
-
-    if status.is_redirection() {
-        return Err(HttpErr {
-            message: format!("{host} tried to redirect ({})", status.as_u16()),
-            uncertain_post: None,
-            definitive_no_mutation: true,
-            wrote_started,
-        });
-    }
-    if status.is_server_error() {
-        let msg = format!("{host} answered {}", status.as_u16());
-        return Err(HttpErr {
-            uncertain_post: may_have_msg(&msg),
-            message: msg,
-            definitive_no_mutation: false,
-            wrote_started,
-        });
-    }
-
-    let bytes = read_bounded(response, &host).await.map_err(|why| HttpErr {
-        uncertain_post: may_have_msg(&why).filter(|_| !confirmed_idempotent),
-        message: why,
-        definitive_no_mutation: status.is_client_error(),
-        wrote_started,
-    })?;
-
-    let parsed_json = if bytes.is_empty() {
-        None
-    } else {
-        serde_json::from_slice::<Value>(&bytes).ok()
-    };
-    let text = if parsed_json.is_none() && !bytes.is_empty() {
-        Some(String::from_utf8_lossy(&bytes).into_owned())
-    } else {
-        None
-    };
-
-    Ok(HttpDone {
-        status: status.as_u16(),
-        wrote_started,
-        host,
-        response: json!({
-            "status": status.as_u16(),
-            "headers": resp_headers,
-            "json": parsed_json,
-            "text": text,
-        }),
-    })
-}
-
-async fn read_bounded(mut resp: reqwest::Response, host: &str) -> Said<Vec<u8>> {
-    if resp.status() == StatusCode::NO_CONTENT {
-        return Ok(Vec::new());
-    }
-    let mut out = Vec::new();
-    while let Some(chunk) = resp
-        .chunk()
-        .await
-        .map_err(|_| format!("lost the connection to {host}"))?
-    {
-        if out.len().saturating_add(chunk.len()) > LARGEST_ANSWER {
-            return Err(format!("{host} answered more than meh takes"));
-        }
-        out.extend_from_slice(&chunk);
-    }
-    Ok(out)
 }

@@ -6,6 +6,7 @@ mod query;
 pub mod serialize;
 pub mod space;
 
+use crate::sign_ins;
 use html_page::{Source, Visible};
 use meh_client::{
     client_state::ClientState,
@@ -15,9 +16,13 @@ use meh_client::{
     query::{LiveQueries, LiveQuery, Shows},
     views::{Clicks, Leads, is_being_tried, needs_a_newer_gateway, updated_label},
 };
-use meh_link::api::{
-    Index,
-    views::{ClickInArtifact, ClickInPanel, LookAtArtifact, LookAtPanel, Looked, Saw},
+use meh_link::{
+    api::{
+        Index,
+        sign_ins::SignInTo,
+        views::{ClickInArtifact, ClickInPanel, LookAtArtifact, LookAtPanel, Looked, Saw},
+    },
+    shared::ToolOwner,
 };
 use meh_proto::{
     extension::ExtensionId,
@@ -359,8 +364,10 @@ impl OnScreen {
             said["view"] = serialize::whole(view, &around);
             return said;
         }
-        if matches!(self.on, Where::Artifact { .. }) {
-            let (body, footer) = serialize::dialog(view, &around);
+        if let Where::Artifact { extension, .. } = &self.on {
+            let owner = extension.parse().ok().map(ToolOwner::Extension);
+            let to = owner.map(|connector| sign_ins::id(SignInTo::Connector { connector }));
+            let (body, footer) = serialize::dialog(view, &around, &to.unwrap_or_default());
             said["view"] = body;
             said["footer"] = footer;
             return said;

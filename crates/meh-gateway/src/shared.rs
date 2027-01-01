@@ -4,6 +4,7 @@ pub mod api;
 pub mod commands;
 pub mod devices;
 pub mod error;
+pub mod extension_http;
 pub mod flags;
 pub mod github;
 pub mod legacy_chats;

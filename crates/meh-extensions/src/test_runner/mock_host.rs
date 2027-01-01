@@ -1,8 +1,8 @@
 use super::{Part, edge_cases::FallbackHost, id_aliases::IdAliases};
 use crate::{
-    Account, ActionFeedback, Artifact, Ask, CacheAsk, CacheBudget, Destination, Extension, GitHub,
-    HttpAsk, InAccount, List, MemoryCache, OfAccount, OfArtifact, Project, ResourceRead, Say,
-    SendsTo, Thread, ThreadInList, cache::now_ms,
+    Account, ActionFeedback, Artifact, ArtifactAccount, Ask, CacheAsk, CacheBudget, Destination,
+    Extension, GitHub, HttpAsk, InAccount, List, MemoryCache, OfAccount, OfArtifact, Project,
+    ResourceRead, Say, SendsTo, Thread, ThreadInList, cache::now_ms,
 };
 use meh_artifact_bundle::{BundleOptions, BundleTarget, bundle_standalone};
 use meh_link::{
@@ -92,6 +92,12 @@ impl MockFixture {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MockArtifactAccount {
+    pub signed_in: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct MockArtifact {
@@ -105,6 +111,7 @@ pub struct MockArtifact {
     pub archived: bool,
     pub is_sandboxed: bool,
     pub hosts: Option<Vec<String>>,
+    pub account: Option<MockArtifactAccount>,
     pub saved: Option<Value>,
     pub files: Option<BTreeMap<String, String>>,
     pub state: Option<Value>,
@@ -113,6 +120,8 @@ pub struct MockArtifact {
 
 impl MockArtifact {
     pub fn known(&self, extension: &Extension) -> Artifact {
+        let signed_in = self.account.is_none_or(|its| its.signed_in);
+        let resource = extension.is.resource_host();
         Artifact {
             id: self.id.unwrap_or_else(|| ArtifactId::made_at(1)),
             name: self
@@ -130,6 +139,7 @@ impl MockArtifact {
                 .hosts
                 .clone()
                 .unwrap_or_else(|| extension.is.hosts.clone()),
+            account: resource.map(|_| ArtifactAccount { signed_in }),
             saved: self.saved.clone().filter(|v| !v.is_null()),
             idempotency_key: None,
         }

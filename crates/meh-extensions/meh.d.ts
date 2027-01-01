@@ -136,6 +136,7 @@ declare module "meh" {
     readonly archived: boolean;
     readonly is_sandboxed: boolean;
     readonly hosts: readonly string[];
+    readonly account?: { readonly signed_in: boolean };
     readonly saved?: Json;
     files(): Promise<ArtifactFile[]>;
     read(path: string): Promise<File>;
@@ -334,6 +335,7 @@ declare module "meh" {
     copy(label: string, text: string, more?: { primary?: boolean }): Button;
     prompt(label: string, text: string, more?: { source?: string; primary?: boolean }): Button;
     destination(label: string, target: PageDestination, more?: { primary?: boolean }): Button;
+    sign_in(label: string, more?: { primary?: boolean }): Button;
   };
 
   export type Theme = "dark" | "light";
@@ -444,6 +446,7 @@ declare module "meh/test" {
     archived?: boolean;
     is_sandboxed?: boolean;
     hosts?: string[];
+    account?: { signed_in: boolean };
     saved?: Json;
     files?: Record<string, string>;
     state?: Json;

@@ -82,6 +82,11 @@
           "required": [
             "destination"
           ]
+        },
+        {
+          "required": [
+            "sign_in"
+          ]
         }
       ],
       "properties": {
@@ -138,6 +143,9 @@
         },
         "quiet": {
           "type": "boolean"
+        },
+        "sign_in": {
+          "const": true
         }
       },
       "required": [

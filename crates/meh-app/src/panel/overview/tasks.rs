@@ -78,9 +78,12 @@ fn dragged_pull_request(
 fn is_about(next: &Button, pr: &PrDisplay, leading: Option<&str>) -> bool {
     let named = match &next.does {
         Does::Action(action) => action.get("pr").map(PrId::deserialize),
-        Does::Link(_) | Does::Prompt(_) | Does::Destination(_) | Does::Copy(_) | Does::Unknown => {
-            None
-        }
+        Does::Link(_)
+        | Does::Prompt(_)
+        | Does::Destination(_)
+        | Does::Copy(_)
+        | Does::SignIn(_)
+        | Does::Unknown => None,
     };
     match named {
         Some(named) => named.ok() == PrId::of_url(&pr.url),
@@ -535,7 +538,7 @@ impl Shell {
                                 shell.open_prompt_from_page(text, None, None, window, cx);
                             }
                         }
-                        Does::Destination(_) | Does::Unknown => {}
+                        Does::Destination(_) | Does::SignIn(_) | Does::Unknown => {}
                         Does::Copy(text) => {
                             #[expect(
                                 clippy::disallowed_methods,

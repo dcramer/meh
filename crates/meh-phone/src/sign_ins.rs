@@ -7,6 +7,7 @@ use meh_client::{
     actions::{Ended, SignsIn},
     agent_sign_in::AgentSignIn,
     client_state::ClientState,
+    connectors,
     oauth_callback::OAuthCallbackServer,
     sign_ins,
 };
@@ -302,7 +303,13 @@ pub enum Goes {
 
 pub fn goes(index: &Index, to: SignInTo) -> Option<Goes> {
     let is_wanted = sign_ins::wanted(index).any(|its| its == to);
-    is_wanted.then(|| match to {
+    let is_offered = match to {
+        SignInTo::Connector { connector } => {
+            connectors::row_of(index, connector).is_some_and(|row| row.wants_sign_in.is_some())
+        }
+        SignInTo::Profile { .. } => false,
+    };
+    (is_wanted || is_offered).then(|| match to {
         SignInTo::Connector { connector } => Goes::ToItsPage(connector),
         SignInTo::Profile { profile, on } => Goes::Asks {
             profile,

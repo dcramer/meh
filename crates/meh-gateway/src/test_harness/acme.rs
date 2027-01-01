@@ -50,6 +50,7 @@ struct Known {
     asked: Vec<Asked>,
     wrote: Vec<(String, Value)>,
     granted: usize,
+    exchanges: Vec<String>,
     who: Option<&'static str>,
     user_id: Option<&'static str>,
     user_name: Option<String>,
@@ -74,7 +75,10 @@ impl Service {
         let query = request.uri().query().map(|its| format!("?{its}"));
         let url = format!("https://{to}{}", query.unwrap_or_default());
         if to == "acme.dev/token" || to == "sentry.io/oauth/token/" {
+            let form = to_bytes(request.into_body(), usize::MAX).await.unwrap();
+            let form = String::from_utf8_lossy(&form).into_owned();
             let mut known = self.known.lock().unwrap();
+            known.exchanges.push(form);
             known.granted += 1;
             let token = format!("access-{}", known.granted);
             let refresh = known.renews.then(|| format!("refresh-{}", known.granted));
@@ -166,6 +170,7 @@ impl Acme {
             asked: vec![],
             wrote: vec![],
             granted: 0,
+            exchanges: vec![],
             who: None,
             user_id: None,
             user_name: None,
@@ -329,6 +334,10 @@ impl Acme {
 
     pub fn asked(&self) -> Vec<Asked> {
         std::mem::take(&mut self.service.known.lock().unwrap().asked)
+    }
+
+    pub fn exchanges(&self) -> Vec<String> {
+        std::mem::take(&mut self.service.known.lock().unwrap().exchanges)
     }
 
     pub fn wrote(&self) -> Vec<(String, Value)> {

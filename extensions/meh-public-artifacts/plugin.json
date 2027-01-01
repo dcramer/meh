@@ -5,12 +5,26 @@
   "homepage": "https://mehusercontent.com",
   "extensions": {
     "tools.meh": {
-      "api": 21,
+      "api": 22,
       "name": "Public Artifacts",
       "icon": "globe",
       "self_hostable": true,
       "scopes": {
         "artifacts": true
+      },
+      "account": {
+        "authorize": "https://id.meh.tools/authorize",
+        "token": "https://id.meh.tools/token",
+        "revoke": "https://id.meh.tools/revoke",
+        "client": "meh",
+        "resource": "https://mehusercontent.com",
+        "who": {
+          "url": "https://mehusercontent.com/api/me",
+          "pointer": "/login"
+        },
+        "hosts": {
+          "mehusercontent.com": "Bearer"
+        }
       },
       "hosts": [
         "mehusercontent.com"
@@ -38,7 +52,7 @@
         },
         {
           "name": "publish",
-          "description": "Publish a static snapshot of an artifact to a secret public link, or update its existing active link in place. Always asks the user to confirm.",
+          "description": "Publish a static snapshot of an artifact to a secret public link, or update its existing active link in place. Always asks the user to confirm. They have to be signed in.",
           "approval": "always",
           "target": "artifact",
           "input_schema": {

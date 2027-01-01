@@ -3,8 +3,8 @@ mod host;
 #[cfg(test)]
 mod tests;
 
-use action::ArtifactPin;
 pub use action::ExtensionToolAction;
+use action::{ArtifactPin, artifact_in};
 
 use crate::{
     Gateway, Result, View,
@@ -16,7 +16,10 @@ use crate::{
         artifacts::snapshot::{load_metadata_view, load_pinned_snapshot, saved_hash},
         for_agents::may_access_existing_artifact,
         permissions::ask_internal,
-        views::render::{in_turn, turns},
+        views::{
+            context::artifact_for_extension,
+            render::{in_turn, turns},
+        },
     },
 };
 use axum::response::Response;
@@ -25,7 +28,7 @@ use meh_daemon_common::{
     mcp::{Refusal, skills},
     mcp_servers::{ServerSource, extension_tools_for},
 };
-use meh_extensions::{Artifact, Extension};
+use meh_extensions::Extension;
 use meh_link::{
     api::mcp::{AskConnector, ConnectorReply},
     placement,
@@ -317,26 +320,20 @@ async fn run_auto_tool(
 
     let is_sandboxed =
         thread_is_sandboxed || metadata.as_ref().is_some_and(|m| m.summary.is_sandboxed);
-    let artifact_arg = metadata.as_ref().map(|meta| Artifact {
-        id: meta.summary.id,
-        name: meta.summary.name.clone(),
-        icon: meta.summary.icon.clone(),
-        version: meta.summary.latest_version,
-        state_rev: meta.summary.state_rev,
-        updated_at_ms: meta.summary.updated_at_ms,
-        scope: "thread".to_owned(),
-        archived: meta.summary.archived_at_ms.is_some(),
-        is_sandboxed: meta.summary.is_sandboxed,
-        hosts: hosts.clone(),
-        saved: meta.saved.clone(),
-        idempotency_key: None,
+    let (artifact_arg, sign_in) = gateway.with(|core| {
+        let view = core.view();
+        let state = &view.index().state;
+        let its = metadata
+            .as_ref()
+            .map(|meta| artifact_for_extension(state, &ext_id, &meta.summary, meta.saved.clone()));
+        (its, state.resource_sign_in(extension_id))
     });
 
     let host = Arc::new(AutoToolHost::new(
         gateway.clone(),
         worker,
         ext_id.clone(),
-        hosts.clone(),
+        (hosts.clone(), sign_in),
         metadata,
         is_sandboxed,
     ));
@@ -440,10 +437,11 @@ async fn request_gated_tool(
                 return Err(FROM_SANDBOXED_ARTIFACT.to_owned());
             }
         }
-        extensions::package(&view, &ext_id)
-            .ok_or_else(|| "that extension isn't installed".to_owned())
+        let package = extensions::package(&view, &ext_id)
+            .ok_or_else(|| "that extension isn't installed".to_owned())?;
+        Ok((package, view.index().state.resource_sign_in(extension_id)))
     });
-    let package = loaded.map_err(Refusal::from)?;
+    let (package, drawn_for) = loaded.map_err(Refusal::from)?;
 
     let snapshot = match artifact_id {
         Some(art_id) => {
@@ -461,20 +459,9 @@ async fn request_gated_tool(
         None => None,
     };
 
-    let artifact_arg = snapshot.as_ref().map(|snap| Artifact {
-        id: snap.summary.id,
-        name: snap.summary.name.clone(),
-        icon: snap.summary.icon.clone(),
-        version: snap.version.version,
-        state_rev: snap.summary.state_rev,
-        updated_at_ms: snap.summary.updated_at_ms,
-        scope: "thread".to_owned(),
-        archived: snap.summary.archived_at_ms.is_some(),
-        is_sandboxed: snap.summary.is_sandboxed,
-        hosts: hosts.clone(),
-        saved: snap.saved.clone(),
-        idempotency_key: None,
-    });
+    let artifact_arg = snapshot
+        .as_ref()
+        .map(|snap| artifact_in(gateway, extension_id, snap));
 
     let ro_host = Arc::new(ReadOnlyToolHost::new(snapshot.clone()));
     let tool_name = tool_def.name.clone();
@@ -544,6 +531,7 @@ async fn request_gated_tool(
         arguments,
         target_artifact,
         prompt_hint,
+        drawn_for,
         idempotency_key,
     };
 

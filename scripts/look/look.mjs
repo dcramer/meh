@@ -7,6 +7,7 @@ import { delimiter, dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import * as connectors from './connectors.mjs';
 import * as dibs from './dibs.mjs';
+import * as publicArtifacts from './public_artifacts.mjs';
 import * as github from './github.mjs';
 import { png } from './png.mjs';
 
@@ -175,7 +176,7 @@ function furnish({ agents, theme, wsl, ssh, signedIn, projects, found, connector
   if (lacks) put(join(home, '.claude/lacks'), lacks);
   if (agents.includes('codex')) put(join(home, '.meh/accounts/codex/auth.json'), '{}');
   if (agents.includes('antigravity')) put(join(home, '.meh/accounts/antigravity/.gemini/antigravity-cli/antigravity-oauth-token'), 'pretend');
-  put(join(base, 'bin/xdg-open'), `#!/bin/sh\necho "$1" >> "${opened}"\ncase "$1" in https://github.com/login/oauth/authorize*|https://${dibs.host}/authorize*|https://*/pretend/authorize*|https://sentry.io/oauth/authorize/*) (sleep 8; curl -sL "$1") >/dev/null 2>&1 & esac\n`, 0o755);
+  put(join(base, 'bin/xdg-open'), `#!/bin/sh\necho "$1" >> "${opened}"\ncase "$1" in https://github.com/login/oauth/authorize*|https://${dibs.host}/authorize*|https://${publicArtifacts.SIGN_IN}/authorize*|https://*/pretend/authorize*|https://sentry.io/oauth/authorize/*) (sleep 8; curl -sL "$1") >/dev/null 2>&1 & esac\n`, 0o755);
   if (process.env.LOOK_NO_SANDBOXES) put(join(base, 'bin/bwrap'), '#!/bin/sh\nexit 1\n', 0o755);
   put(join(base, 'bin/systemctl'), '#!/bin/sh\nexit 1\n', 0o755);
   put(join(base, 'bin/ssh'), PRETEND_SSH(ssh), 0o755);

@@ -132,12 +132,24 @@ struct PanelButtonView: View {
     @Environment(Gateway.self) private var gateway
     @Environment(\.openURL) private var openURL
 
-    private var isLocal: Bool { button.link != nil || button.copy != nil || button.prompt != nil || button.destination != nil }
+    private var isLocal: Bool { button.link != nil || button.copy != nil || button.prompt != nil || button.destination != nil || button.signIn != nil }
 
     var body: some View {
         drawn
             .disabled(!isLocal && gateway.looks.clicking == on.place)
             .allowsHitTesting(isLocal || !on.waits)
+            .sheet(item: signInPage) { sheet in
+                if case .page(let url) = sheet { SignInPage(url: url, done: gateway.stopSignIn).coversToasts() }
+            }
+    }
+
+    private var signInPage: Binding<SignInSheet?> {
+        Binding {
+            guard button.signIn != nil, case .page = gateway.signInSheet else { return nil }
+            return gateway.signInSheet
+        } set: {
+            gateway.signInSheet = $0
+        }
     }
 
     @ViewBuilder
@@ -184,6 +196,8 @@ struct PanelButtonView: View {
             gateway.openPrompt(text: prompt.text, source: prompt.source)
         } else if let destination = button.destination {
             on.navigate(destination)
+        } else if let signIn = button.signIn {
+            gateway.signIn(signIn)
         } else {
             button.press(on, typed: typed, through: gateway, taken: taken, failed: failed)
         }

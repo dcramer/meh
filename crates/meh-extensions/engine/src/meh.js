@@ -118,4 +118,5 @@ export const ui = {
   copy: (label, copy, { primary } = {}) => ({ label, copy, primary }),
   prompt: (label, text, { source, primary } = {}) => ({ label, prompt: { text, source }, primary }),
   destination: (label, destination, { primary } = {}) => ({ label, destination, primary }),
+  sign_in: (label, { primary } = {}) => ({ label, sign_in: true, primary }),
 };

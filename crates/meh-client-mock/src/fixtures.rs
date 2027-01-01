@@ -1231,6 +1231,10 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
         threads.insert(long_thread, long_log);
     }
 
+    if scenario != Scenario::SignIns {
+        super::views::signs_in_to_share(&mut index);
+    }
+
     if scenario == Scenario::SignIns {
         let signed_in = index.sign_ins.get_mut(&tickets_id);
         signed_in.expect("Linear is signed in").is_over = true;

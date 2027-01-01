@@ -154,8 +154,12 @@ fn connectors_on(index: &Index) -> impl Iterator<Item = (ToolOwner, &ConnectorSt
 }
 
 fn of_connectors(index: &Index, found: &mut Found) {
+    let waits_for_its_use = |whose| match whose {
+        ToolOwner::Extension(id) => index.state.signs_in_only_when_used(id),
+        ToolOwner::Connector(_) => false,
+    };
     for (connector, its) in connectors_on(index) {
-        if needs_a_sign_in(its) {
+        if needs_a_sign_in(its) && !waits_for_its_use(connector) {
             let to = SignInTo::Connector { connector };
             found.entry(What::SignIn(to)).or_default();
         }

@@ -458,6 +458,11 @@ pub struct Project {
     pub options: BTreeMap<String, bool>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct ArtifactAccount {
+    pub signed_in: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Artifact {
     pub id: ArtifactId,
@@ -471,6 +476,8 @@ pub struct Artifact {
     pub archived: bool,
     pub is_sandboxed: bool,
     pub hosts: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<ArtifactAccount>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub saved: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1474,6 +1481,11 @@ impl Extension {
         }
         if is_artifact && drawn.view.has_prompts() {
             return Err("an artifact view can't have prompt buttons".to_owned());
+        }
+        if drawn.view.has_sign_ins() && !(is_artifact && self.is.resource_host().is_some()) {
+            return Err(
+                "ui.sign_in is for an artifact view, with an account for a resource".to_owned(),
+            );
         }
         let destinations = drawn.view.destinations();
         if !destinations.is_empty() {

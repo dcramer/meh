@@ -22,7 +22,10 @@ use meh_client::{
     query::{Fresh, LiveQuery, Shows},
     views::{Clicks, DialogView, FOOTER_BUTTONS, Footer, SelectAction, SelectControl, To, places},
 };
-use meh_link::api::views::{ClickInArtifact, Inside, LookAtArtifact, Looked, Saw};
+use meh_link::{
+    api::views::{ClickInArtifact, Inside, LookAtArtifact, Looked, Saw},
+    shared::ToolOwner,
+};
 use meh_proto::{
     id::ArtifactId,
     ui::{PageDestination, PromptTarget, html_page::sanitize_prompt},
@@ -49,6 +52,10 @@ pub struct ArtifactExtensionDialog {
 }
 
 impl ArtifactExtensionDialog {
+    fn owner(&self) -> Option<ToolOwner> {
+        self.extension.parse().ok().map(ToolOwner::Extension)
+    }
+
     pub fn turn_to(&mut self, at: Option<Value>) {
         self.at = at.clone();
         self.look.turns_to(LookAtArtifact {
@@ -158,6 +165,16 @@ impl ViewHost for ArtifactExtensionHost<'_> {
             entity.update(cx, |shell, cx| {
                 shell.artifact_extension = None;
                 shell.open_destination(destination, window, cx);
+            });
+        })
+    }
+
+    fn on_sign_in(&self) -> ClickFn {
+        let entity = self.entity.clone();
+        Box::new(move |_, window, cx| {
+            cx.stop_propagation();
+            entity.update(cx, |shell, cx| {
+                shell.sign_in_for_artifact_extension(window, cx)
             });
         })
     }
@@ -456,10 +473,23 @@ impl Shell {
         }
     }
 
+    fn sign_in_for_artifact_extension(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dialog = self.artifact_extension.as_ref();
+        if let Some(owner) = dialog.and_then(ArtifactExtensionDialog::owner) {
+            self.sign_in_to_connector(owner, window, cx);
+        }
+    }
+
     pub fn is_artifact_extension_waiting(&self, cx: &App) -> bool {
         let Some(dialog) = &self.artifact_extension else {
             return false;
         };
+        if dialog
+            .owner()
+            .is_some_and(|owner| self.is_signing_in(owner, cx))
+        {
+            return true;
+        }
         let artifact = dialog.artifact;
         let extension = &dialog.extension;
         self.hub

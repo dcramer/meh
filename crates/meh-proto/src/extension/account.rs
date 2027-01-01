@@ -20,6 +20,10 @@ pub struct Account {
     client: String,
     scopes: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    revoke: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    resource: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     who: Option<Who>,
     hosts: BTreeMap<String, String>,
 }
@@ -54,6 +58,10 @@ pub(super) struct Said {
     #[serde(default)]
     scopes: BTreeSet<String>,
     #[serde(default)]
+    revoke: Option<String>,
+    #[serde(default)]
+    resource: Option<String>,
+    #[serde(default)]
     who: Option<Who>,
     hosts: BTreeMap<String, String>,
 }
@@ -67,6 +75,8 @@ impl TryFrom<Said> for Account {
             token,
             client,
             scopes,
+            revoke,
+            resource,
             who,
             hosts,
         } = said;
@@ -75,6 +85,11 @@ impl TryFrom<Said> for Account {
         let signs_in_at = host_of(&authorize).map_err(|why| at("authorize", why))?;
         if signs_in_at != host_of(&token).map_err(|why| at("token", why))? {
             return refused("authorize and token need the same host");
+        }
+        if let Some(revoke) = &revoke
+            && signs_in_at != host_of(revoke).map_err(|why| at("revoke", why))?
+        {
+            return refused("revoke and token need the same host");
         }
         if !is_plain(&client) {
             return refused("client can't be sent");
@@ -95,6 +110,15 @@ impl TryFrom<Said> for Account {
         {
             return Err(format!("account: {word:?} can't come before a token"));
         }
+        if let Some(resource) = &resource {
+            let host = host_of(resource).map_err(|why| at("resource", why))?;
+            if *resource != format!("https://{host}") {
+                return refused("resource is only https:// and a host");
+            }
+            if !hosts.keys().eq([host]) {
+                return refused("with a resource, hosts has only its host");
+            }
+        }
         if let Some(Who { url, pointer }) = &who {
             let host = host_of(url).map_err(|why| at("who", why))?;
             if !hosts.contains_key(host) {
@@ -109,6 +133,8 @@ impl TryFrom<Said> for Account {
             token,
             client,
             scopes,
+            revoke,
+            resource,
             who,
             hosts,
         })
@@ -173,6 +199,27 @@ impl Account {
         self.who.as_ref()
     }
 
+    pub fn revoke(&self) -> Option<&str> {
+        self.revoke.as_deref()
+    }
+
+    pub fn resource(&self) -> Option<&str> {
+        self.resource.as_deref()
+    }
+
+    pub fn resource_host(&self) -> Option<&str> {
+        self.resource()?.strip_prefix("https://")
+    }
+
+    pub(super) fn names_a_resource(&self) -> bool {
+        self.resource.is_some() || self.revoke.is_some()
+    }
+
+    pub(super) fn hosts_of_its_service(&self) -> impl Iterator<Item = &str> {
+        let signs_in_at = self.resource.is_none().then(|| self.signs_in_at());
+        self.hosts().chain(signs_in_at)
+    }
+
     pub(super) fn is_of_an_older_api(&self) -> bool {
         self.who.is_none() && !self.hosts.values().any(|word| name_in(word).is_some())
     }
@@ -223,14 +270,25 @@ impl Account {
     }
 
     pub fn is_that_of_another_build(&self, then: &Self) -> bool {
-        (&self.authorize, &self.token, &self.scopes, &self.hosts)
-            == (&then.authorize, &then.token, &then.scopes, &then.hosts)
+        let what = |its: &Self| {
+            let Self {
+                authorize,
+                token,
+                scopes,
+                resource,
+                hosts,
+                ..
+            } = its.clone();
+            (authorize, token, scopes, resource, hosts)
+        };
+        what(self) == what(then)
     }
 
     pub fn is_within(&self, had: &Self) -> bool {
         let is_had = |(host, word): (&String, &String)| had.hosts.get(host) == Some(word);
         let who_ok = self.who.is_none() || self.who == had.who;
         (&self.authorize, &self.token, &self.client) == (&had.authorize, &had.token, &had.client)
+            && self.resource == had.resource
             && who_ok
             && self.scopes.is_subset(&had.scopes)
             && self.hosts.iter().all(is_had)
@@ -330,6 +388,50 @@ mod tests {
             let refused = who(url, at).unwrap_err();
             assert!(refused.contains(why), "{url} {at}: {refused}");
         }
+    }
+
+    #[test]
+    fn a_resource_is_the_one_host_that_its_tokens_are_for() {
+        let resource = |url: &str, hosts: Value| {
+            let mut said = said();
+            said["resource"] = json!(url);
+            said["hosts"] = hosts;
+            serde_json::from_value::<Account>(said).map_err(|error| error.to_string())
+        };
+        let its = || json!({"files.dev": "Bearer"});
+        let it = resource("https://files.dev", its()).unwrap();
+        assert_eq!(it.resource(), Some("https://files.dev"));
+        assert_eq!(it.resource_host(), Some("files.dev"));
+        assert_eq!(it.hosts_of_its_service().collect::<Vec<_>>(), ["files.dev"]);
+        let again = serde_json::to_value(&it).unwrap();
+        assert_eq!(serde_json::from_value::<Account>(again).unwrap(), it);
+        for (url, hosts, why) in [
+            ("https://files.dev/", its(), "only https:// and a host"),
+            ("https://files.dev/api", its(), "only https:// and a host"),
+            ("http://files.dev", its(), "whole address"),
+            ("https://other.dev", its(), "only its host"),
+            (
+                "https://files.dev",
+                json!({"files.dev": "Bearer", "acme.dev": "Bearer"}),
+                "only its host",
+            ),
+        ] {
+            let refused = resource(url, hosts).unwrap_err();
+            assert!(refused.contains(why), "{url}: {refused}");
+        }
+        let before = with("hosts", its()).unwrap();
+        assert!(!it.is_what_was_signed_in_to(&before));
+        assert!(!it.is_within(&before) && !before.is_within(&it));
+    }
+
+    #[test]
+    fn a_sign_in_is_revoked_where_it_was_made() {
+        let it = with("revoke", json!("https://acme.dev/oauth/revoke")).unwrap();
+        assert_eq!(it.revoke(), Some("https://acme.dev/oauth/revoke"));
+        let refused = with("revoke", json!("https://evil.dev/revoke")).unwrap_err();
+        assert!(refused.contains("same host"), "{refused}");
+        let before: Account = serde_json::from_value(said()).unwrap();
+        assert!(it.is_what_was_signed_in_to(&before) && it.is_within(&before));
     }
 
     #[test]

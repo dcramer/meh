@@ -38,7 +38,7 @@ pub fn schema() -> Value {
         ),
         (
             "Button/properties",
-            json!({"action": action, "link": {"type": "string"}, "copy": {"type": "string"}, "prompt": prompt, "destination": destination}),
+            json!({"action": action, "link": {"type": "string"}, "copy": {"type": "string"}, "prompt": prompt, "destination": destination, "sign_in": {"const": true}}),
         ),
         (
             "Button",
@@ -48,6 +48,7 @@ pub fn schema() -> Value {
                 {"required": ["copy"]},
                 {"required": ["prompt"]},
                 {"required": ["destination"]},
+                {"required": ["sign_in"]},
             ]}),
         ),
         (

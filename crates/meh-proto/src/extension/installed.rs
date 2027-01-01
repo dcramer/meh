@@ -331,18 +331,8 @@ impl InstalledExtension {
 
     pub fn only_host(&self) -> Option<String> {
         let ours = ours_in(&self.manifest).ok()?;
-        let hosts: BTreeSet<&str> = ours
-            .account
-            .iter()
-            .flat_map(|its| its.hosts().chain([its.signs_in_at()]))
-            .chain(self.service.iter().map(Service::host))
-            .chain(ours.hosts.iter().map(String::as_str))
-            .collect();
-        let mut all = hosts.into_iter();
-        match (all.next(), all.next()) {
-            (Some(host), None) => Some(host.to_owned()),
-            _ => None,
-        }
+        let host = ours.only_host(self.service.as_ref());
+        host.map(str::to_owned)
     }
 
     pub fn package_without_provider_oauth(&self) -> Option<Package> {

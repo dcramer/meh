@@ -69,6 +69,7 @@ struct PanelButton: Decodable, Equatable, Sendable {
     let copy: String?
     let prompt: PanelPrompt?
     let destination: String?
+    let signIn: String?
     let primary: Bool
     let danger: Bool
     let quiet: Bool
@@ -77,7 +78,7 @@ struct PanelButton: Decodable, Equatable, Sendable {
     let icon: String?
 
     private enum CodingKeys: String, CodingKey {
-        case label, action, link, copy, prompt, destination, primary, danger, quiet, confirm, ask, icon
+        case label, action, link, copy, prompt, destination, signIn, primary, danger, quiet, confirm, ask, icon
     }
 
     init(from decoder: Decoder) throws {
@@ -88,6 +89,7 @@ struct PanelButton: Decodable, Equatable, Sendable {
         copy = try c.decodeIfPresent(String.self, forKey: .copy)
         prompt = try c.decodeIfPresent(PanelPrompt.self, forKey: .prompt)
         destination = try c.decodeIfPresent(String.self, forKey: .destination)
+        signIn = try c.decodeIfPresent(String.self, forKey: .signIn)
         primary = try c.decodeIfPresent(Bool.self, forKey: .primary) ?? false
         danger = try c.decodeIfPresent(Bool.self, forKey: .danger) ?? false
         quiet = try c.decodeIfPresent(Bool.self, forKey: .quiet) ?? false

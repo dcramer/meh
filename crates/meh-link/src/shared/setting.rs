@@ -4,7 +4,7 @@ mod tests;
 use super::{AUTO_FIX, ChatRoom, GITHUB, McpServer, Profile, State, ToolOwner};
 use crate::{api::extensions::DeviceScope, text_sanitize};
 use meh_proto::{
-    extension::{ExtensionId, Origin, is_own, name_of, ours_in},
+    extension::{ExtensionId, Origin, Ours, is_own, name_of, ours_in},
     hlc::Stamp,
     id::{ChatId, ConnectorId, DeviceId, ProfileId, ProjectId},
     profile::Harness,
@@ -214,6 +214,32 @@ impl State {
         let installation = installation.as_deref().unwrap_or_default();
         let signed_in_ms = self.accounts.get(&id)?.since_ms;
         Some(format!("{installation}/{signed_in_ms}/{on_since_ms}"))
+    }
+
+    pub fn signs_in_only_when_used(&self, id: ExtensionId) -> bool {
+        let Some(kept) = self.extensions.get(id.as_str()) else {
+            return false;
+        };
+        let is_only_for_its_resource = |ours: Ours| {
+            let has_another_use = ours.reads_its_account() || !ours.commands.is_empty();
+            ours.resource_host().is_some() && !has_another_use
+        };
+        kept.service.is_none() && ours_in(&kept.manifest).is_ok_and(is_only_for_its_resource)
+    }
+
+    fn has_a_resource(&self, id: ExtensionId) -> bool {
+        let kept = self.extensions.get(id.as_str());
+        let ours = kept.and_then(|kept| ours_in(&kept.manifest).ok());
+        ours.is_some_and(|ours| ours.resource_host().is_some())
+    }
+
+    pub fn resource_sign_in(&self, id: ExtensionId) -> Option<String> {
+        self.drawn_for(id).filter(|_| self.has_a_resource(id))
+    }
+
+    pub fn is_signed_in_to_resource(&self, id: ExtensionId) -> Option<bool> {
+        let is_signed_in = || self.drawn_for(id).is_some() && !self.has_expired(id);
+        self.has_a_resource(id).then(is_signed_in)
     }
 
     pub fn has_expired(&self, id: ExtensionId) -> bool {

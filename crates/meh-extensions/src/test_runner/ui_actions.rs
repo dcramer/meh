@@ -173,6 +173,7 @@ fn clicks(button: &Button, typed: Option<&str>) -> Result<SelectAction, String> 
     let action = match &button.does {
         Does::Link(url) => return Err(format!("{label:?} is a link to {url}")),
         Does::Copy(text) => return Err(format!("{label:?} copies {text:?}")),
+        Does::SignIn(_) => return Err(format!("{label:?} signs in")),
         Does::Unknown => return Err(format!("{label:?} does something unknown")),
         Does::Prompt(prompt) => {
             return match &prompt.source {

@@ -8,6 +8,7 @@ import * as github from './github.mjs';
 import * as icons from './icons.mjs';
 import * as opencodeGo from './opencode-go.mjs';
 import * as openrouter from './openrouter.mjs';
+import * as publicArtifacts from './public_artifacts.mjs';
 import * as radius from './radius.mjs';
 import * as sentry from './sentry.mjs';
 import { answers } from './tickets.mjs';
@@ -74,7 +75,7 @@ export const ODD = {
   variables: { command: 'tickets', env: Object.fromEntries(many(150, (at) => [`VARIABLE_${at}`, '1'])) },
 };
 
-export const hosts = () => [...new Set([dibs.host, SENTRY, TAKES_A_TOKEN, ...sentry.hosts(), ...PROVIDERS.flatMap((it) => it.hosts()), ...[...fs.readFileSync(LIST, 'utf8').matchAll(/"https:\/\/((?:mcp|api)\.[^/"]+)/g)].map(([, host]) => host)])];
+export const hosts = () => [...new Set([dibs.host, publicArtifacts.SIGN_IN, publicArtifacts.host, SENTRY, TAKES_A_TOKEN, ...sentry.hosts(), ...PROVIDERS.flatMap((it) => it.hosts()), ...[...fs.readFileSync(LIST, 'utf8').matchAll(/"https:\/\/((?:mcp|api)\.[^/"]+)/g)].map(([, host]) => host)])];
 
 export function certify(folder) {
   const at = (name) => join(folder, name);
@@ -119,6 +120,10 @@ async function answer(request, response) {
     const { status, body: its, headers } = github.answers(new URL(request.url, here), request, body);
     return response.writeHead(status, { 'content-type': 'application/json', ...headers }).end(its);
   }
+  if (host === publicArtifacts.host) {
+    const [status, its] = publicArtifacts.answers(request.method, pathname, request.headers.authorization);
+    return say(its, status);
+  }
   const signsIn = !LETS_EVERYBODY_IN.includes(host) && host !== TAKES_A_TOKEN;
   if (signsIn && pathname.startsWith('/.well-known/oauth-protected-resource')) return say({ resource: here, authorization_servers: [here] });
   if (signsIn && pathname === '/.well-known/oauth-authorization-server') {
@@ -151,7 +156,7 @@ async function answer(request, response) {
     const expires_in = host === SIGNS_OUT_SOON ? 5 : 3600;
     return say({ access_token: 'pretend', refresh_token: 'pretend', expires_in, scope: MAY[host], ...(host !== SENTRY && { id_token: WHO }) });
   }
-  if (pathname === '/pretend/authorize' || (host === dibs.host && pathname === '/authorize')) return response.writeHead(302, { location: sendBack(host, searchParams) }).end();
+  if (pathname === '/pretend/authorize' || ([dibs.host, publicArtifacts.SIGN_IN].includes(host) && pathname === '/authorize')) return response.writeHead(302, { location: sendBack(host, searchParams) }).end();
   if (host === dibs.host && request.method === 'GET') {
     if (!isLetIn(host, request.headers.authorization)) return say({}, 401);
     const board = dibs.read(pathname);

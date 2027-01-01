@@ -63,6 +63,9 @@ pub(crate) trait ViewHost {
     fn on_open_destination(&self, _destination: PageDestination) -> ClickFn {
         Box::new(|_, _, _| {})
     }
+    fn on_sign_in(&self) -> ClickFn {
+        Box::new(|_, _, _| {})
+    }
     fn on_open_link(&self, url: String) -> ClickFn;
     fn on_open_link_url(&self) -> LinkFn;
     fn on_copy(&self, text: String) -> ClickFn {

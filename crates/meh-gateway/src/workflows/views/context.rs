@@ -9,7 +9,8 @@ use crate::{
     shared::{access::Asker, account, api::where_it_runs},
 };
 use meh_extensions::{
-    Account, Artifact, Extension, InAccount, Project, SendsTo, Thread, ThreadInList,
+    Account, Artifact, ArtifactAccount, Extension, InAccount, Project, SendsTo, Thread,
+    ThreadInList,
 };
 use meh_link::{
     api::{
@@ -23,6 +24,7 @@ use meh_link::{
     shared::State as Settings,
 };
 use meh_proto::{
+    artifact::ArtifactSummary,
     extension::{
         ExtensionId, Origin, Package, PageId, PageOf as ManifestPageOf, ours_in, scopes_in,
     },
@@ -31,7 +33,7 @@ use meh_proto::{
     thread::ThreadTarget,
     ui::{MEHS_PANELS, PageKey},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -338,25 +340,7 @@ impl Given {
                 artifact_pin = Some((summary.latest_version, summary.ownership_generation));
                 let saved =
                     view.read(|db| Ok(artifacts::load_extension_note(db, artifact, id)))??;
-                let hosts = state
-                    .extensions
-                    .get(id)
-                    .map(|kept| kept.hosts())
-                    .unwrap_or_default();
-                let its = Artifact {
-                    id: summary.id,
-                    name: summary.name.clone(),
-                    icon: summary.icon.clone(),
-                    version: summary.latest_version,
-                    state_rev: summary.state_rev,
-                    updated_at_ms: summary.updated_at_ms,
-                    scope: "thread".to_owned(),
-                    archived: summary.archived_at_ms.is_some(),
-                    is_sandboxed: summary.is_sandboxed,
-                    hosts,
-                    saved,
-                    idempotency_key: None,
-                };
+                let its = artifact_for_extension(state, id, summary, saved);
                 (About::Artifact(Box::new(its)), vec![])
             }
             Of::Project(project, _) => {
@@ -418,6 +402,32 @@ impl Given {
             .as_ref()
             .map(|its| (&its.installation, &its.generation));
         mark_of(&(&self.who, about, &self.listed, cache, &self.resources))
+    }
+}
+
+pub fn artifact_for_extension(
+    state: &Settings,
+    id: &str,
+    summary: &ArtifactSummary,
+    saved: Option<Value>,
+) -> Artifact {
+    let kept = state.extensions.get(id);
+    let account = id.parse().ok();
+    let account = account.and_then(|id| state.is_signed_in_to_resource(id));
+    Artifact {
+        id: summary.id,
+        name: summary.name.clone(),
+        icon: summary.icon.clone(),
+        version: summary.latest_version,
+        state_rev: summary.state_rev,
+        updated_at_ms: summary.updated_at_ms,
+        scope: "thread".to_owned(),
+        archived: summary.archived_at_ms.is_some(),
+        is_sandboxed: summary.is_sandboxed,
+        hosts: kept.map(|kept| kept.hosts()).unwrap_or_default(),
+        account: account.map(|signed_in| ArtifactAccount { signed_in }),
+        saved,
+        idempotency_key: None,
     }
 }
 

@@ -75,6 +75,7 @@ code `wrong` is refused, and Agent Platform only knows the project `acme-1`.
   Haiku slower to start. What models did in `search` is only read in part, `gateway` is over its limit and `payments` is down. Threads
   you send there are in its lists.
   `LOOK_SENTRY_WHO=no` is a sign-in that doesn't say who it is.
+- With `--connectors`, `artifact` makes one whose **Share publicly** signs in, publishes and unpublishes.
 - `tickets` is a command you can add as a connector. `tickets --broken` stops as it starts and prints why, with its
   `TICKETS_KEY`, and `tickets --broken forge` only does on the device called forge.
   `tickets --many` has 86 tools, `tickets --lots` has 1,007, `tickets --none` has none, and `tickets --long` has very long and odd ones,

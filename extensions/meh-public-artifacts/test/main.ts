@@ -30,7 +30,6 @@ test("publish action uploads gzipped bundle, saves record, and copies link", asy
           status: 201,
           json: {
             token: "abc123def456ghi789jkl01",
-            manage_token: "v1.secret-manage-token",
             url: "https://mehusercontent.com/s/abc123def456ghi789jkl01",
             expires_at_ms: FUTURE,
           },
@@ -52,7 +51,6 @@ test("glance flags outdated version and update action puts in place", async () =
   const saved = {
     host: "mehusercontent.com",
     token: "abc123def456ghi789jkl01",
-    manage_token: "v1.secret-manage-token",
     url: "https://mehusercontent.com/s/abc123def456ghi789jkl01",
     published_version: 1,
     published_state_rev: 0,
@@ -85,7 +83,7 @@ test("glance flags outdated version and update action puts in place", async () =
 
   const after = await view.click("Update link");
   assert.equal(after.effects.http?.[0]?.method, "PUT");
-  assert.equal(after.effects.http?.[0]?.headers?.Authorization, "Bearer v1.secret-manage-token");
+  assert.equal(after.effects.http?.[0]?.headers?.["X-Manage-Token"], undefined);
   assert.match(after.text, /Public · v2/);
 });
 
@@ -93,7 +91,6 @@ test("unpublish deletes remote blob and clears saved record", async () => {
   const saved = {
     host: "mehusercontent.com",
     token: "abc123def456ghi789jkl01",
-    manage_token: "v1.secret-manage-token",
     url: "https://mehusercontent.com/s/abc123def456ghi789jkl01",
     published_version: 1,
     published_state_rev: 0,
@@ -123,7 +120,6 @@ test("unpublish deletes remote blob and clears saved record", async () => {
 const PUBLISHED = {
   host: "mehusercontent.com",
   token: "abc123def456ghi789jkl01",
-  manage_token: "v1.secret-manage-token",
   url: "https://mehusercontent.com/s/abc123def456ghi789jkl01",
   published_version: 1,
   published_state_rev: 0,
@@ -147,7 +143,6 @@ test("a new link replaces the old one, which goes once the new one is there", as
           status: 201,
           json: {
             token: "new123def456ghi789jkl02",
-            manage_token: "v1.new-manage-token",
             url: "https://mehusercontent.com/s/new123def456ghi789jkl02",
             expires_at_ms: FUTURE,
           },
@@ -157,7 +152,6 @@ test("a new link replaces the old one, which goes once the new one is there", as
   });
   const after = await view.click("New link");
   assert.deepEqual(after.effects.http?.map((its) => its.method), ["POST", "DELETE"]);
-  assert.equal(after.effects.http?.[1]?.headers?.Authorization, "Bearer v1.secret-manage-token");
   assert.deepEqual(after.effects.copied, ["https://mehusercontent.com/s/new123def456ghi789jkl02"]);
 });
 
@@ -172,7 +166,6 @@ test("an old link that can't be taken down stays, and the new one goes", async (
           status: 201,
           json: {
             token: "new123def456ghi789jkl02",
-            manage_token: "v1.new-manage-token",
             url: "https://mehusercontent.com/s/new123def456ghi789jkl02",
             expires_at_ms: FUTURE,
           },
@@ -202,7 +195,6 @@ test("status tool reports unpublished and published artifacts without HTTP calls
   const saved = {
     host: "mehusercontent.com",
     token: "abc123def456ghi789jkl01",
-    manage_token: "v1.secret-manage-token",
     url: "https://mehusercontent.com/s/abc123def456ghi789jkl01",
     published_version: 1,
     published_state_rev: 0,
@@ -250,7 +242,7 @@ test("publish tool requires explicit include_state when saved state is non-empty
   assert.match(asked.caution, /saved state becomes public/);
 });
 
-test("publish tool sends Idempotency-Key and saves manage_token", async () => {
+test("publish tool sends Idempotency-Key and saves its link", async () => {
   const ran = await render.tool({
     tool: "publish",
     args: { include_state: false },
@@ -265,7 +257,6 @@ test("publish tool sends Idempotency-Key and saves manage_token", async () => {
           headers: { "x-meh-idempotent": "1" },
           json: {
             token: "tok12345678901234567890",
-            manage_token: "v1.secret-manage",
             url: "https://mehusercontent.com/s/tok12345678901234567890",
             expires_at_ms: FUTURE,
           },
@@ -281,14 +272,13 @@ test("publish tool sends Idempotency-Key and saves manage_token", async () => {
     (ran.result as { text: string }).text,
     /Published "Board" v3 to https:\/\/mehusercontent\.com\/s\/tok12345678901234567890 \(expires /,
   );
-  assert.equal((ran.saved as { manage_token?: string })?.manage_token, "v1.secret-manage");
+  assert.equal((ran.saved as { token?: string })?.token, "tok12345678901234567890");
 });
 
 test("publish tool updates its link in place, and publishes a new one if that link is gone", async () => {
   const saved = {
     host: "mehusercontent.com",
     token: "tok12345678901234567890",
-    manage_token: "v1.secret-manage",
     url: "https://mehusercontent.com/s/tok12345678901234567890",
     published_version: 2,
     published_state_rev: 0,
@@ -344,7 +334,6 @@ test("publish tool updates its link in place, and publishes a new one if that li
           status: 201,
           json: {
             token: "new12345678901234567890",
-            manage_token: "v1.new",
             url: "https://mehusercontent.com/s/new12345678901234567890",
             expires_at_ms: FUTURE,
           },
@@ -360,7 +349,6 @@ test("unpublish tool deletes remote link and clears saved record", async () => {
   const saved = {
     host: "mehusercontent.com",
     token: "tok12345678901234567890",
-    manage_token: "v1.secret-manage",
     url: "https://mehusercontent.com/s/tok12345678901234567890",
     published_version: 3,
     published_state_rev: 0,
@@ -392,7 +380,6 @@ const NEW_LINK = {
     status: 201,
     json: {
       token: "abc123def456ghi789jkl01",
-      manage_token: "v1.secret-manage-token",
       url: "https://mehusercontent.com/s/abc123def456ghi789jkl01",
       expires_at_ms: FUTURE,
     },
@@ -436,4 +423,73 @@ test("a publish goes on when it runs again after a restart", async () => {
   const artifact = { id: "01K6D0000000000000000000A1", files: { "index.html": "hi" }, responses: NEW_LINK };
   const ran = await render.tool({ tool: "publish", args: {}, artifact, idempotency_key: "key-1", cache: shared });
   assert.equal(ran.effects.http?.length, 1);
+});
+
+const SIGNED_OUT = { signed_in: false };
+const LEGACY = { ...PUBLISHED, manage_token: "v1.secret-manage-token" };
+const TAKEN_AWAY = {
+  "DELETE https://mehusercontent.com/api/publish/abc123def456ghi789jkl01": { status: 200, json: { deleted: true } },
+};
+
+test("somebody who isn't signed in is asked to, and can't publish", async () => {
+  const view = await render.artifact({ artifact: { version: 1, account: SIGNED_OUT, state: { count: 1 } } });
+  assert.match(view.text, /Sign in with GitHub/);
+  assert.ok(!/Publish publicly|Include current data/.test(view.text));
+
+  const published = await render.artifact({ artifact: { version: 2, account: SIGNED_OUT, saved: PUBLISHED } });
+  assert.match(published.text, /Sign in with GitHub/);
+  assert.match(published.text, /abc123def456ghi789jkl01/);
+  assert.ok(!/Update link|New link|Unpublish/.test(published.text));
+});
+
+test("an agent hears that the person has to sign in first", async () => {
+  const artifact = { version: 1, account: SIGNED_OUT, saved: PUBLISHED };
+  await assert.rejects(render.tool({ tool: "publish", mode: "describe", args: { include_state: false }, artifact }), /sign in/);
+  await assert.rejects(render.tool({ tool: "unpublish", artifact }), /sign in/);
+});
+
+test("a link from before sign-ins can be unpublished without one", async () => {
+  const artifact = { version: 1, account: SIGNED_OUT, saved: LEGACY, responses: TAKEN_AWAY };
+  const after = await (await render.artifact({ artifact })).click("Unpublish");
+  assert.equal(after.effects.http?.[0]?.headers?.["X-Manage-Token"], "v1.secret-manage-token");
+  const ran = await render.tool({ tool: "unpublish", artifact });
+  assert.equal(ran.effects.http?.[0]?.headers?.["X-Manage-Token"], "v1.secret-manage-token");
+});
+
+test("a link from before sign-ins is only ever replaced, and says so", async () => {
+  const artifact = { version: 2, saved: LEGACY, files: { "index.html": "hi" }, responses: { ...NEW_LINK, ...TAKEN_AWAY } };
+  const view = await render.artifact({ artifact });
+  assert.ok(!/Update link|Extend 30 days/.test(view.text));
+  const after = await view.click("New link");
+  assert.deepEqual(after.effects.http?.map((its) => its.method), ["POST", "DELETE"]);
+
+  const args = { include_state: false };
+  const asked = await render.tool({ tool: "publish", mode: "describe", args, artifact });
+  assert.match(JSON.stringify(asked.result), /Replace public link for/);
+  const ran = await render.tool({ tool: "publish", args, artifact });
+  assert.deepEqual(ran.effects.http?.map((its) => its.method), ["POST", "DELETE"]);
+});
+
+test("an expired link of somebody else doesn't stop a new one", async () => {
+  const saved = { ...PUBLISHED, expires_at_ms: Date.now() - 1000 };
+  const view = await render.artifact({ artifact: { version: 2, saved, files: { "index.html": "hi" }, responses: NEW_LINK } });
+  const after = await view.click("Publish publicly");
+  assert.deepEqual(after.effects.http?.map((its) => its.method), ["POST"]);
+});
+
+test("a link that was taken down isn't published again by itself", async () => {
+  const view = await render.artifact({
+    artifact: {
+      version: 2,
+      saved: PUBLISHED,
+      files: { "index.html": "hi" },
+      responses: {
+        "PUT https://mehusercontent.com/api/publish/abc123def456ghi789jkl01": {
+          status: 410,
+          json: { code: "taken_down", error: "This link was taken down." },
+        },
+      },
+    },
+  });
+  await assert.rejects(view.click("Update link"), /was taken down/);
 });

@@ -176,31 +176,24 @@ impl Package {
 
     pub(super) fn uses_its_account(&self) -> Result<bool, String> {
         let ours = ours_in(&self.manifest)?;
-        let has_a_use = ours.reads_its_account() || !ours.commands.is_empty();
+        let has_a_use =
+            ours.reads_its_account() || ours.resource_host().is_some() || !ours.commands.is_empty();
         Ok(ours.account.is_none() || has_a_use || self.service()?.is_some())
     }
 
     fn only_host(&self) -> Result<String, String> {
         let ours = ours_in(&self.manifest)?;
-        let account = ours.account;
         let service = self.service()?;
-        let has_account_and_service = account.is_some() && service.is_some();
+        let has_account_and_service = ours.account.is_some() && service.is_some();
         let has_direct_hosts = !ours.hosts.is_empty();
-        let hosts: BTreeSet<_> = account
-            .iter()
-            .flat_map(|its| its.hosts().chain([its.signs_in_at()]))
-            .chain(service.iter().map(Service::host))
-            .chain(ours.hosts.iter().map(String::as_str))
-            .collect();
-        let mut all = hosts.into_iter();
-        match (all.next(), all.next()) {
-            (Some(host), None) if has_account_and_service || has_direct_hosts => {
-                Ok(host.to_owned())
-            }
-            _ => Err(format!(
+        let host = ours
+            .only_host(service.as_ref())
+            .filter(|_| has_account_and_service || has_direct_hosts);
+        host.map(str::to_owned).ok_or_else(|| {
+            format!(
                 "{MANIFEST}: self_hostable needs its account and server both at one host, or one host in hosts"
-            )),
-        }
+            )
+        })
     }
 
     pub fn self_hosted_at(&self) -> Option<String> {
@@ -617,6 +610,30 @@ mod tests {
         ] {
             assert!(its.hosted_at(host).is_err(), "{host}");
         }
+    }
+
+    #[test]
+    fn only_the_resource_moves_to_another_host_and_the_sign_in_stays() {
+        let manifest = json!({"name": "acme", "extensions": {"tools.meh": {
+            "api": API, "name": "Acme", "self_hostable": true, "scopes": {"artifacts": true},
+            "hosts": ["files.dev"], "artifact": {"name": "Share"},
+            "account": {
+                "authorize": "https://acme.dev/authorize", "token": "https://acme.dev/token",
+                "revoke": "https://acme.dev/revoke", "client": "1",
+                "resource": "https://files.dev", "hosts": {"files.dev": "Bearer"},
+                "who": {"url": "https://files.dev/api/me", "pointer": "/login"},
+            },
+        }}});
+        let its = Package::new(manifest.to_string(), "");
+        assert_eq!(its.self_hosted_at().as_deref(), Some("files.dev"));
+        let moved = its.hosted_at("files.example.org").unwrap();
+        let ours = ours_in(&moved.manifest).unwrap();
+        assert_eq!(ours.resource_host(), Some("files.example.org"));
+        let account = ours.account.unwrap();
+        assert_eq!(account.resource(), Some("https://files.example.org"));
+        assert_eq!(account.hosts().collect::<Vec<_>>(), ["files.example.org"]);
+        assert_eq!(account.signs_in_at(), "acme.dev");
+        assert_eq!(account.revoke(), Some("https://acme.dev/revoke"));
     }
 
     #[test]

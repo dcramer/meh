@@ -39,6 +39,8 @@ use meh_proto::{
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod sign_in;
+
 fn tool_publisher_package() -> Package {
     let manifest = json!({
         "name": "acme",
@@ -571,8 +573,8 @@ async fn publish_enforces_hygiene_approves_saves_note_and_recovers_idempotently(
             .unwrap()
     });
     assert_eq!(
-        saved_note.as_ref().unwrap()["manage_token"].as_str(),
-        Some("v1.secret-manage-token")
+        saved_note.as_ref().unwrap()["token"].as_str(),
+        Some("tok_pub1234567890123456")
     );
     let receipt = acme.gateway.with(|core| {
         core.view()
@@ -970,7 +972,6 @@ async fn an_unconfirmed_host_isnt_asked_twice_and_a_dead_link_gets_a_new_one() {
                 Some(&json!({
                     "host": "acme.dev",
                     "token": "tok_gone123456789012345",
-                    "manage_token": "v1.manage",
                     "url": "https://acme.dev/s/tok_gone123456789012345",
                     "published_version": 1,
                     "published_state_rev": 0,
@@ -1011,7 +1012,6 @@ async fn an_unconfirmed_host_isnt_asked_twice_and_a_dead_link_gets_a_new_one() {
         None,
         json!({
             "token": "tok_new1234567890123456",
-            "manage_token": "v1.new",
             "url": "https://acme.dev/s/tok_new1234567890123456",
             "expires_at_ms": future,
         }),

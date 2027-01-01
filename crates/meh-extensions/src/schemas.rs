@@ -1,6 +1,6 @@
 use crate::{
     Call, Drawn, Extension,
-    api::{examples, frozen, package, within},
+    api::{DRAWS, examples, frozen, package, within},
     has_nested_updated_ms,
     test_runner::{Part, TestRunner},
 };
@@ -267,6 +267,7 @@ fn whole() -> Value {
         "account": {
             "authorize": "https://acme.dev/oauth/authorize",
             "token": "https://acme.dev/oauth/token",
+            "revoke": "https://acme.dev/oauth/revoke",
             "client": "meh",
             "scopes": ["org:read"],
             "who": {"url": "https://api.acme.dev/me", "pointer": "/id"},
@@ -293,6 +294,14 @@ fn a_schema_and_the_gateway_take_and_refuse_the_same_manifests() {
         json!({"api": API, "name": "Toy", "page": {"of": "project"}, "scopes": {"read": false}}),
         json!({"api": API, "name": "Toy", "pages": {"traces": {"name": "Traces"}}}),
         json!({"api": API, "panel": {"name": "Toy"}, "scopes": {"read": true}}),
+        json!({
+            "api": API, "name": "Toy", "scopes": {"artifacts": true},
+            "hosts": ["share.acme.dev"], "artifact": {"name": "Share"},
+            "account": {
+                "authorize": "https://acme.dev/authorize", "token": "https://acme.dev/token", "client": "meh",
+                "resource": "https://share.acme.dev", "hosts": {"share.acme.dev": "Bearer"},
+            },
+        }),
     ];
     let same = |at: &str, to: Value| changed(&whole, at, to);
     fine.extend([
@@ -533,6 +542,15 @@ fn examples_draw() -> (Extension, Vec<(Call, Value)>) {
     (Extension::own(&package).unwrap(), drew)
 }
 
+fn signed_artifact_views() -> Vec<Value> {
+    let its = frozen()
+        .join(API.to_string())
+        .join("examples/signed-artifact");
+    let all = fs::read_to_string(its.join(DRAWS)).unwrap();
+    let all: Vec<Value> = serde_json::from_str(&all).unwrap();
+    all.into_iter().map(|its| its["gives"].clone()).collect()
+}
+
 #[test]
 fn a_schema_and_the_gateway_take_and_refuse_the_same_views() {
     let schema = now(VIEW);
@@ -556,7 +574,14 @@ fn a_schema_and_the_gateway_take_and_refuse_the_same_views() {
         }
     }
     assert!(odd.is_empty(), "\n{}", odd.join("\n"));
-    let drew_values: Vec<_> = drew.into_iter().map(|(_, one)| one).collect();
+    let drew_values: Vec<_> = drew
+        .into_iter()
+        .map(|(_, one)| one)
+        .chain(signed_artifact_views())
+        .collect();
+    for one in &drew_values {
+        assert_eq!(its.validate(one).err().map(|why| why.to_string()), None);
+    }
     is_all_used(&schema, &drew_values);
 
     let button = json!({"label": "Go", "action": {"does": "goes"}});
@@ -765,8 +790,13 @@ fn a_mistake_in_a_manifest_says_its_place() {
     assert!(why.contains("line 3 column 1"), "{why}");
 }
 
-fn without_html(mut schema: Value) -> Value {
+fn for_a_page_of_parts(mut schema: Value) -> Value {
     let definitions = schema["definitions"].as_object_mut().unwrap();
+    let button = &mut definitions["Button"];
+    let only_in_artifacts = button["properties"].as_object_mut().unwrap();
+    assert!(only_in_artifacts.remove("sign_in").is_some());
+    let does = button["oneOf"].as_array_mut().unwrap();
+    does.retain(|its| its["required"][0] != "sign_in");
     let its_own = ["Html", "ThreadRef"].map(|name| definitions.remove(name));
     assert!(its_own.iter().all(Option::is_some));
     let kinds = definitions["View"]["oneOf"].as_array_mut().unwrap();
@@ -780,7 +810,7 @@ fn one_set_has_every_part_usual_long_empty_and_failed() {
     let set: Vec<Value> = serde_json::from_str(&set).unwrap();
     let names: BTreeSet<_> = set.iter().map(|page| page["page"].as_str()).collect();
     assert_eq!(names.len(), set.len(), "two pages have one name");
-    let schema = without_html(now(VIEW));
+    let schema = for_a_page_of_parts(now(VIEW));
     let checks = checks(&schema);
     let (mut drawn, mut there) = (vec![], BTreeSet::new());
     for its in set.iter().flat_map(|page| page["has"].as_array().unwrap()) {

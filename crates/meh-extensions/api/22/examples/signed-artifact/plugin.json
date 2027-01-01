@@ -1,0 +1,33 @@
+{
+  "name": "signed-artifact",
+  "description": "An artifact's view whose requests go with your sign-in",
+  "extensions": {
+    "tools.meh": {
+      "api": 22,
+      "name": "Signed artifact",
+      "icon": "globe",
+      "scopes": {
+        "artifacts": true
+      },
+      "hosts": ["files.acme.dev"],
+      "account": {
+        "authorize": "https://acme.dev/authorize",
+        "token": "https://acme.dev/token",
+        "revoke": "https://acme.dev/revoke",
+        "client": "meh",
+        "resource": "https://files.acme.dev",
+        "who": {
+          "url": "https://files.acme.dev/api/me",
+          "pointer": "/login"
+        },
+        "hosts": {
+          "files.acme.dev": "Bearer"
+        }
+      },
+      "artifact": {
+        "name": "Upload",
+        "icon": "globe"
+      }
+    }
+  }
+}

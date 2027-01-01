@@ -1,7 +1,7 @@
 use crate::ui::Around;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod account;
 mod agent;
@@ -87,7 +87,7 @@ pub const ACTIVITY_TYPES: &str = "tools.meh/thread_activity.d.ts";
 pub const SCHEMA: &str = "tools.meh/plugin.schema.json";
 pub const TEST: &str = "test/main.ts";
 pub const SERVERS: &str = "mcp.json";
-pub const API: u32 = 21;
+pub const API: u32 = 22;
 const FOR_A_NEWER_MEH: &str = "it's made for a newer meh";
 
 const SINCE_ACCOUNTS: u32 = 2;
@@ -124,6 +124,7 @@ const SINCE_SELF_HOSTABLE: u32 = 21;
 pub const SINCE_ARTIFACTS: u32 = 21;
 const SINCE_RESOURCES: u32 = 21;
 pub const SINCE_PROVIDER_OAUTH: u32 = 21;
+pub const SINCE_ACCOUNT_RESOURCES: u32 = 22;
 pub const MAX_WIDGETS: usize = 32;
 pub const MAX_WIDGET_TOOL_NAME: usize = 128;
 pub const MAX_ARTIFACT_FOLDERS: usize = 16;
@@ -373,6 +374,22 @@ impl Ours {
         self.settings.is_some() || self.has_any_account_page()
     }
 
+    pub fn resource_host(&self) -> Option<&str> {
+        let host = self.account.as_ref()?.resource_host()?;
+        self.hosts.iter().any(|its| its == host).then_some(host)
+    }
+
+    fn only_host<'a>(&'a self, service: Option<&'a Service>) -> Option<&'a str> {
+        let account = self.account.iter();
+        let hosts: BTreeSet<_> = account
+            .flat_map(Account::hosts_of_its_service)
+            .chain(service.map(Service::host))
+            .chain(self.hosts.iter().map(String::as_str))
+            .collect();
+        let mut all = hosts.into_iter();
+        all.next().filter(|_| all.next().is_none())
+    }
+
     pub fn settings_write(&self) -> bool {
         self.settings.is_some_and(|settings| settings.writes)
     }
@@ -485,6 +502,11 @@ impl Ours {
                 account.is_some_and(|its| !its.is_of_an_older_api()),
                 "who, and Basic with a name,",
                 SINCE_WHO,
+            ),
+            (
+                account.is_some_and(Account::names_a_resource),
+                "resource and revoke",
+                SINCE_ACCOUNT_RESOURCES,
             ),
             (
                 newest_command.is_some(),

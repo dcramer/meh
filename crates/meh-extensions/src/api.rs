@@ -14,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const DRAWS: &str = "draws.json";
+pub const DRAWS: &str = "draws.json";
 
 #[derive(Deserialize, Serialize)]
 struct Once {
@@ -118,6 +118,9 @@ async fn gives(it: &Extension, once: &Once) -> Value {
             it.page_of_account(&its.known(it), once.page, at, false, asks)
                 .await,
         ),
+        ("draws", MockFixture::Artifact(its)) => {
+            as_drawn(it.artifact(&its.known(it), at, asks).await)
+        }
         ("settings", MockFixture::Account(its)) => {
             let at = Some(at).filter(|at| !at.is_null());
             let view = it.settings(&its.known(it), at, asks).await;

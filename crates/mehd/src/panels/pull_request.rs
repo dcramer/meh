@@ -887,6 +887,7 @@ mod tests {
             | Does::Prompt(_)
             | Does::Destination(_)
             | Does::Copy(_)
+            | Does::SignIn(_)
             | Does::Unknown => false,
         };
         assert!(

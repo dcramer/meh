@@ -867,3 +867,13 @@ async fn sending_to_an_automation_run_preserves_promoted_automation_metadata() {
         "append_event via listed_after must preserve promoted automation metadata"
     );
 }
+
+#[tokio::test]
+async fn only_the_scenario_for_sign_ins_has_to_sign_in_to_share() {
+    for scenario in [Scenario::SignIns, Scenario::Typical] {
+        let link = Mock::new(scenario, Pacing::Instant).link(Handle::current());
+        let index = link.index().await.unwrap();
+        let is_signed_in = index.state.is_signed_in_to_resource(crate::views::shares());
+        assert_eq!(is_signed_in, Some(scenario == Scenario::Typical));
+    }
+}

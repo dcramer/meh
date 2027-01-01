@@ -329,6 +329,10 @@ impl Permission {
 
     fn to_line(&self, state: &State) -> Line {
         match self {
+            Self::AccountSignIn(account) if let Some(host) = account.resource_host() => {
+                let site = account.signs_in_at();
+                permission_line("log-in", format!("Sign in at {site} to use {host}"))
+            }
             Self::AccountSignIn(account) => {
                 let also: Vec<_> = account.also_used_at().map(str::to_owned).collect();
                 let site = account.signs_in_at();

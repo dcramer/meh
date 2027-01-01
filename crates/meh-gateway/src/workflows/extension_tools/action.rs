@@ -1,15 +1,18 @@
 use super::host::{ApprovedToolHost, may_have_run};
 use crate::{
-    Keep, Result, Step, View,
+    Gateway, Keep, Result, Step, View,
     components::{artifacts, extensions, permissions::is_subthread},
     shared::permissions::{
         Approval, GuardedAction, Look, Moot, Outcome, Prompt, ToolReceiptStatus, asker,
         host_supports_idempotency, load_tool_receipt, save_tool_receipt_done,
     },
     workflows::{
-        artifacts::snapshot::{load_pinned_snapshot, saved_hash},
+        artifacts::snapshot::{PinnedArtifactSnapshot, load_pinned_snapshot, saved_hash},
         for_agents::may_access_existing_artifact,
-        views::render::{in_turn, turns},
+        views::{
+            context::artifact_for_extension,
+            render::{in_turn, turns},
+        },
     },
 };
 use meh_extensions::{Artifact, Extension, ToolPromptHint};
@@ -72,6 +75,8 @@ pub struct ExtensionToolAction {
     pub target_artifact: Option<ArtifactPin>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt_hint: Option<ToolPromptHint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawn_for: Option<String>,
     pub idempotency_key: String,
 }
 
@@ -187,6 +192,7 @@ impl GuardedAction for ExtensionToolAction {
             && self.thread == other.thread
             && self.arguments == other.arguments
             && self.target_artifact == other.target_artifact
+            && self.drawn_for == other.drawn_for
     }
 
     fn prepared_moot(ready: &Self::Prepared) -> Option<Moot> {
@@ -235,6 +241,11 @@ impl GuardedAction for ExtensionToolAction {
         if kept.mark != self.extension_mark {
             return Ok(Err(Moot::Gone(
                 "that extension changed since the request was made".to_owned(),
+            )));
+        }
+        if state.resource_sign_in(self.extension) != self.drawn_for {
+            return Ok(Err(Moot::Gone(
+                "its sign-in changed since the request was made. Ask again".to_owned(),
             )));
         }
         let Ok(ours) = ours_in(&kept.manifest) else {
@@ -452,20 +463,22 @@ impl GuardedAction for ExtensionToolAction {
             }],
             ..Question::default()
         };
-        let basis = json!({
+        let mut basis = json!({
             "mark": self.extension_mark,
             "hosts": hosts,
             "tool": self.tool,
             "arguments": self.arguments,
-        })
-        .to_string();
+        });
+        if let Some(sign_in) = &self.drawn_for {
+            basis["sign_in"] = json!(sign_in);
+        }
         Ok(Ok(Prompt {
             title,
             doing,
             done,
             declined,
             question,
-            basis,
+            basis: basis.to_string(),
             card_says: Some(card_says),
             target_artifact: self.pinned_target_artifact(),
         }))
@@ -521,18 +534,8 @@ impl GuardedAction for ExtensionToolAction {
         };
 
         let artifact_arg = snapshot.as_ref().map(|snap| Artifact {
-            id: snap.summary.id,
-            name: snap.summary.name.clone(),
-            icon: snap.summary.icon.clone(),
-            version: snap.version.version,
-            state_rev: snap.summary.state_rev,
-            updated_at_ms: snap.summary.updated_at_ms,
-            scope: "thread".to_owned(),
-            archived: snap.summary.archived_at_ms.is_some(),
-            is_sandboxed: snap.summary.is_sandboxed,
-            hosts: hosts.clone(),
-            saved: snap.saved.clone(),
             idempotency_key: Some(action.idempotency_key.clone()),
+            ..artifact_in(&gateway, action.extension, snap)
         });
 
         let host = Arc::new(ApprovedToolHost::new(
@@ -611,6 +614,21 @@ impl GuardedAction for ExtensionToolAction {
             ToolPrepared::Done(outcome) => Ok(outcome),
             ToolPrepared::Gone(why) => Err(RpcError::from(why).into()),
         }
+    }
+}
+
+pub fn artifact_in(
+    gateway: &Gateway,
+    extension: ExtensionId,
+    snapshot: &PinnedArtifactSnapshot,
+) -> Artifact {
+    let (id, saved) = (extension.as_str(), snapshot.saved.clone());
+    let its = gateway.with(|core| {
+        artifact_for_extension(&core.view().index().state, id, &snapshot.summary, saved)
+    });
+    Artifact {
+        version: snapshot.version.version,
+        ..its
     }
 }
 
