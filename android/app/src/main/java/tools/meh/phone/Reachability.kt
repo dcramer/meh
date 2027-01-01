@@ -32,12 +32,6 @@ internal fun openAppUpdate(context: Context) {
     }
 }
 
-internal fun Gateway.cutOff(device: String) = when (standing) {
-    "offline" -> "Can't reach ${name.ifEmpty { "your gateway" }}"
-    "too_old" -> "meh is too old"
-    else -> null
-}
-
 @Composable
 internal fun ReachabilitySheet(gateway: Gateway, dismiss: () -> Unit) {
     val look = LocalLook.current
@@ -46,7 +40,7 @@ internal fun ReachabilitySheet(gateway: Gateway, dismiss: () -> Unit) {
     val isNoInternet = gateway.standing == "offline" && !gateway.isNetworkSatisfied
     val headline = when {
         isNoInternet -> "No internet connection"
-        else -> gateway.cutOff(device) ?: "Gateway offline"
+        else -> gateway.trouble.ifEmpty { "Gateway offline" }
     }
     val detail = when {
         isNoInternet -> "meh will reconnect automatically once this $device is back online."
@@ -69,7 +63,7 @@ internal fun ReachabilitySheet(gateway: Gateway, dismiss: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    StateMark("failed")
+                    if (gateway.isUpdating && !isNoInternet) Spinner(Size.markColumn) else StateMark("failed")
                     Text(headline, style = Type.barTitle, color = look.text)
                 }
                 if (detail.isNotEmpty()) Text(detail, Modifier.padding(bottom = 14.dp), style = Type.control, color = look.quiet)

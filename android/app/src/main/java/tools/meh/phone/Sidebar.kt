@@ -64,7 +64,6 @@ fun Sidebar(
 ) {
     val look = LocalLook.current
     val focus = LocalFocusManager.current
-    val device = deviceKind()
     var looking by remember { mutableStateOf(gateway.shot == "jump") }
     var showsReachability by remember { mutableStateOf(gateway.shot == "reachability") }
     var renamingArtifact by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -176,7 +175,7 @@ fun Sidebar(
             }
         }
         if (gateway.hasConnectionBox) {
-            ConnectionBox(gateway, device) { showsReachability = true }
+            ConnectionBox(gateway) { showsReachability = true }
             Spacer(Modifier.height(4.dp))
         }
         PullToRefreshBox(
@@ -823,14 +822,14 @@ private fun Result(row: JSONObject, turnIndex: Int, turnCount: Int, choose: () -
 }
 
 @Composable
-private fun ConnectionBox(gateway: Gateway, device: String, action: () -> Unit) {
+private fun ConnectionBox(gateway: Gateway, action: () -> Unit) {
     val look = LocalLook.current
     val context = LocalContext.current
     val isNoInternet = gateway.standing == "offline" && !gateway.isNetworkSatisfied
     val isTooOld = gateway.standing == "too_old"
     val iconName = if (isTooOld) Icons.updateAvailable else Icons.offline
     val iconColor = if (isTooOld) look.needsYou else look.failed
-    val words = if (isNoInternet) "No internet" else gateway.cutOff(device) ?: "Can't reach ${gateway.name.ifEmpty { "your gateway" }}"
+    val words = if (isNoInternet) "No internet" else gateway.trouble
     val unsent = if (!isTooOld && gateway.outboxWaiting > 0) "${gateway.outboxWaiting} unsent" else null
     val description = if (unsent != null) "$words, $unsent" else words
 
@@ -849,7 +848,7 @@ private fun ConnectionBox(gateway: Gateway, device: String, action: () -> Unit) 
                 Modifier.padding(start = Edge.icon, end = 10.dp).width(Size.projectTile),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(iconName, Size.markColumn, iconColor)
+                if (gateway.isUpdating && !isNoInternet) Spinner(Size.markColumn) else Icon(iconName, Size.markColumn, iconColor)
             }
             Text(
                 words,

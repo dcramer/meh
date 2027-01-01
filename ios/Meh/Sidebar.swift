@@ -823,7 +823,16 @@ private struct ConnectionBox: View {
 
     private var words: String {
         if isNoInternet { return "No internet" }
-        return gateway.cutOff ?? "Can't reach \(gateway.gatewayName ?? "your gateway")"
+        return gateway.trouble ?? ""
+    }
+
+    @ViewBuilder
+    private var mark: some View {
+        if gateway.isUpdating && !isNoInternet {
+            Spinner(size: Size.markColumn)
+        } else {
+            Icon(name: iconName, size: Size.markColumn).foregroundStyle(iconColor)
+        }
     }
 
     private var unsent: String? {
@@ -840,8 +849,7 @@ private struct ConnectionBox: View {
         HStack(spacing: 0) {
             Button(action: action) {
                 HStack(spacing: 0) {
-                    Icon(name: iconName, size: Size.markColumn)
-                        .foregroundStyle(iconColor)
+                    mark
                         .frame(width: Size.projectTile)
                         .padding(.leading, Sidebar.toIcon)
                         .padding(.trailing, 10)
@@ -911,7 +919,7 @@ private struct ReachabilitySheet: View {
 
     private var headline: String {
         if isNoInternet { return "No internet connection" }
-        return gateway.cutOff ?? "Gateway offline"
+        return gateway.trouble ?? "Gateway offline"
     }
 
     private var detail: String {
@@ -929,7 +937,11 @@ private struct ReachabilitySheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                StateMark(state: .failed)
+                if gateway.isUpdating && !isNoInternet {
+                    Spinner(size: Size.markColumn)
+                } else {
+                    StateMark(state: .failed)
+                }
                 Text(headline)
                     .font(.barTitle)
                     .foregroundStyle(look.text)

@@ -1,6 +1,6 @@
 use crate::{sign_ins, view::icon};
 use meh_client::{
-    device_alerts::{self, About},
+    device_alerts::{self, About, why_suspended},
     devices::{self, hardware},
     formatting::capital,
     todos,
@@ -154,19 +154,20 @@ struct Needs {
 fn needs(index: &Index, id: DeviceId, own: DeviceId, gateway: Option<DeviceId>, now: u64) -> Needs {
     let its = index.device(id);
     if its.is == DeviceIs::Suspended {
-        let mut all = vec![];
-        if devices::can_manage_device(index, own, gateway, id) {
-            all.push(Need {
-                actions: vec![DeviceAction {
-                    label: "Unblock",
-                    action: "resume",
-                    device: id,
-                    question: None,
-                    danger: false,
-                }],
-                ..Need::of(State::NeedsYou, "Blocked".to_owned())
-            });
-        }
+        let can_manage = devices::can_manage_device(index, own, gateway, id);
+        let unblock = can_manage.then_some(DeviceAction {
+            label: "Unblock",
+            action: "resume",
+            device: id,
+            question: None,
+            danger: false,
+        });
+        let suspended = index.state.devices.get(&id).and_then(|it| it.suspended);
+        let all = suspended.map(|suspended| Need {
+            actions: unblock.into_iter().collect(),
+            ..Need::of(State::NeedsYou, why_suspended(&suspended).to_owned())
+        });
+        let all = all.into_iter().collect();
         return Needs { first: None, all };
     }
     let mut all = sign_ins_on(index, id, &its);
@@ -347,7 +348,7 @@ mod tests {
     use super::*;
     use meh_client_mock::{Mock, Pacing, Scenario};
     use meh_link::{
-        api::{AppInfo, members::Question},
+        api::{AppInfo, Scope, members::Question},
         hardware::Hardware,
         keys::DeviceKey,
         system_load::{Capacity, SystemLoad},
@@ -460,6 +461,27 @@ mod tests {
         script.suspended = Some(Suspended { since_ms, why });
         assert_eq!(its(&bench, bench.script)["state"], "Blocked");
         assert_eq!(online(&Index::default()), "");
+    }
+
+    #[test]
+    fn a_blocked_device_says_why_also_to_a_phone_that_cant_unblock_it() {
+        let mut bench = bench();
+        let mut blocked = |why, is_admin| {
+            let devices = &mut bench.index.state.devices;
+            let phone = devices.get_mut(&bench.phone).unwrap();
+            phone.turn(Scope::Admin, is_admin);
+            let suspended = Suspended { since_ms: 1, why };
+            devices.get_mut(&bench.laptop).unwrap().suspended = Some(suspended);
+            let needs = its(&bench, bench.laptop)["needs"].clone();
+            assert_eq!(needs.as_array().unwrap().len(), 1);
+            let can_unblock = needs[0]["actions"][0]["action"] == "resume";
+            (needs[0]["words"].as_str().unwrap().to_owned(), can_unblock)
+        };
+        let cut_off = "It's cut off until you unblock it.".to_owned();
+        assert_eq!(blocked(None, true), (cut_off.clone(), true));
+        assert_eq!(blocked(None, false), (cut_off, false));
+        let (copied, _) = blocked(Some(TrustAlert::CopiedKey), true);
+        assert!(copied.starts_with("Its key was copied."), "{copied}");
     }
 
     #[tokio::test]

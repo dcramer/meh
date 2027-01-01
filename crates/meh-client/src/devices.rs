@@ -74,11 +74,13 @@ pub fn cant_update(update: &UpdateState) -> bool {
     update.is.blocked().is_some_and(Blocked::needs_you)
 }
 
-pub const RESTARTS_WITHIN: Duration = Duration::from_secs(30);
+const RESTARTS_WITHIN: Duration = Duration::from_secs(30);
 
-pub fn is_restarting(index: &Index, id: DeviceId, gone_for: Duration) -> bool {
+pub fn restart_ends_in(index: &Index, id: DeviceId, gone_for: Duration) -> Option<Duration> {
     let is_restarting = |update: UpdateState| matches!(update.is, Updating::Restarting { .. });
-    index.update_of(id).is_some_and(is_restarting) && gone_for < RESTARTS_WITHIN
+    let left = RESTARTS_WITHIN.checked_sub(gone_for)?;
+    let is_late = left.is_zero() || !index.update_of(id).is_some_and(is_restarting);
+    (!is_late).then_some(left)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -490,7 +492,7 @@ pub(crate) mod tests {
         let mut bench = Bench::new();
         let first = bench.first;
         let is_restarting = |bench: &Bench, seconds| {
-            super::is_restarting(&bench.told(), first, Duration::from_secs(seconds))
+            super::restart_ends_in(&bench.told(), first, Duration::from_secs(seconds)).is_some()
         };
         assert!(!is_restarting(&bench, 1), "it didn't say so");
         bench.at(first).update.is_restarting = true;

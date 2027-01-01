@@ -864,6 +864,24 @@ impl ClientState {
         self.is_away
     }
 
+    pub fn is_gateway_updating(&self) -> bool {
+        self.update_ends_in().is_some()
+    }
+
+    pub fn update_ends_in(&self) -> Option<Duration> {
+        let gateway = self.link.as_ref()?.paired().gateway;
+        let gone_ms = now_ms().checked_sub(self.cut_off_since_ms()?)?;
+        devices::restart_ends_in(&self.index, gateway, Duration::from_millis(gone_ms))
+    }
+
+    pub fn why_away(&self) -> String {
+        let gateway = self.gateway_name();
+        match self.is_gateway_updating() {
+            true => format!("Updating {gateway}"),
+            false => format!("Can't reach {gateway}"),
+        }
+    }
+
     pub fn cut_off_since_ms(&self) -> Option<u64> {
         let is_old = self.is_away && self.heard_ms > 0;
         is_old.then_some(self.heard_ms)
@@ -1875,6 +1893,7 @@ pub(crate) mod tests {
             HeldAnswer, ScreenRef, SidebarOrder, There,
             devices::GetLoad,
             threads::{DeleteThread, PinThread},
+            updates::{UpdateState, Updating},
         },
         client::Paired,
         keys::DeviceKey,
@@ -1939,6 +1958,31 @@ pub(crate) mod tests {
         assert!(matches!(*told, Notice::Drawings(all) if all.is_empty()));
         let asked = happened.recv().await.unwrap().0;
         assert!(matches!(asked, What::Drawing(its, _) if its == sum));
+    }
+
+    #[tokio::test]
+    async fn a_gateway_that_restarts_is_updating_until_it_takes_too_long() {
+        let (mut board, _happened) = board(Bench::new());
+        (board.has_the_list, board.is_listening) = (true, true);
+        board.is_cut_off();
+        assert_eq!(board.why_away(), "Can't reach atlas");
+        let gateway = board.link.as_ref().unwrap().paired().gateway;
+        let is = Updating::Restarting {
+            version: "0.4.4".into(),
+        };
+        let update = UpdateState {
+            is,
+            ..UpdateState::default()
+        };
+        board
+            .index
+            .beneath(|index| index.updates = Some([(gateway, update)].into()));
+        assert_eq!(board.why_away(), "Updating atlas");
+        board.heard_ms -= 31_000;
+        board.is_cut_off();
+        assert_eq!(board.why_away(), "Can't reach atlas");
+        board.reaches();
+        assert!(!board.has_lost_its_gateway());
     }
 
     #[tokio::test]

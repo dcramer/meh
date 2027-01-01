@@ -566,6 +566,8 @@ final class Gateway {
     }
 
     var standing: Standing = .starting
+    private(set) var trouble: String?
+    private(set) var isUpdating = false
     var shutOut: ShutOut?
     var gatewayEpoch = 0
     var pairingFromBlocked = false
@@ -906,15 +908,6 @@ final class Gateway {
         tell(["ask": "toasts_visible", "on": on, "frozen": Shot.asked != nil])
     }
 
-    var cutOff: String? {
-        switch standing {
-        case .offline: "Can't reach \(gatewayName ?? "your gateway")"
-        case .suspended: "This \(Platform.device) is blocked"
-        case .tooOld: "meh is too old"
-        case .starting, .unpaired, .connecting, .online, .removed: nil
-        }
-    }
-
     var isBlocked: Bool {
         shutOut == .blocked
     }
@@ -928,7 +921,7 @@ final class Gateway {
     }
 
     var hasConnectionBox: Bool {
-        cutOff != nil && !isShutOut
+        trouble != nil && !isShutOut
     }
 
     func chose(_ thread: String? = nil) {
@@ -1406,6 +1399,8 @@ final class Gateway {
         }
         you = said["you"] as? String
         let why = said["why"] as? String ?? ""
+        trouble = said["trouble"] as? String
+        isUpdating = said["is_updating"] as? Bool ?? false
         switch said["standing"] as? String {
         case "unpaired":
             standing = .unpaired

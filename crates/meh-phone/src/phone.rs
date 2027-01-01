@@ -453,6 +453,7 @@ struct Actor {
     last_heard_ms: Option<u64>,
     writing: Writing,
     told_outbox: usize,
+    told_updating: bool,
     has_synced: bool,
     sync: SyncStatus,
     news: Option<Following<Told>>,
@@ -582,6 +583,7 @@ impl Actor {
             last_heard_ms: None,
             writing: Writing::default(),
             told_outbox: 0,
+            told_updating: false,
             has_synced: false,
             sync: SyncStatus::default(),
             news: None,
@@ -650,10 +652,17 @@ impl Actor {
 
     fn tell_standing(&mut self) {
         self.told_outbox = self.board.waiting();
+        self.told_updating = self.is_gateway_updating();
+        let trouble = match &self.standing {
+            Standing::Offline(_) => Some(self.board.why_away()),
+            Standing::TooOld => Some("meh is too old".to_owned()),
+            _ => None,
+        };
         let (standing, why) = match &self.standing {
             Standing::Unpaired => ("unpaired", None),
             Standing::Connecting => ("connecting", None),
             Standing::Online => ("online", None),
+            Standing::Offline(_) if self.told_updating => ("offline", None),
             Standing::Offline(why) => ("offline", Some(sentence(why))),
             Standing::Suspended => ("suspended", Some(how_to_resume(&self.board.gateway_name()))),
             Standing::Removed(why) => ("removed", Some(why.clone())),
@@ -669,6 +678,8 @@ impl Actor {
             "standing": standing,
             "shut_out": self.shut_out.get().map(AccessRevoked::as_str),
             "why": why,
+            "trouble": trouble,
+            "is_updating": self.told_updating,
             "gateway": paired.map(|paired| &paired.gateway_name),
             "gateway_key": paired.map(|paired| paired.gateway_key.to_string()),
             "address": link.and_then(Link::address),
@@ -676,6 +687,10 @@ impl Actor {
             "outbox_waiting": self.told_outbox,
             "you": self.own(),
         }));
+    }
+
+    fn is_gateway_updating(&self) -> bool {
+        matches!(self.standing, Standing::Offline(_)) && self.board.is_gateway_updating()
     }
 
     fn is_locked(&self) -> bool {
@@ -778,6 +793,8 @@ impl Actor {
             let locks = after(self.lock.locks_in(Moment::now()));
             let settles = after(self.you.says_in(Instant::now()));
             let sync_changes = after(self.sync.next_change_in(Instant::now()));
+            let update_ends_in = self.board.update_ends_in().unwrap_or_default();
+            let update_ends = after(self.told_updating.then_some(update_ends_in));
             let toast_expires = after(self.toasts.next_in(Instant::now()));
             let can_refresh = self.is_looked_at() && self.has_synced && !self.is_disconnected();
             let file_refreshes = after(
@@ -811,6 +828,7 @@ impl Actor {
                 () = locks => {}
                 () = settles => {}
                 () = sync_changes => {}
+                () = update_ends => {}
                 () = toast_expires => {}
                 () = file_refreshes => {}
             }
@@ -821,6 +839,9 @@ impl Actor {
     fn settle(&mut self) {
         self.settle_toasts_at(Instant::now());
         self.settle_sync_at(Instant::now());
+        if self.told_updating != self.is_gateway_updating() {
+            self.tell_standing();
+        }
         if let Some(said) = self.sign_ins.follows_the_browser(&self.board) {
             self.dirty = true;
             self.tell(said);

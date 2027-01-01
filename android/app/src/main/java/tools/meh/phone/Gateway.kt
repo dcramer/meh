@@ -118,6 +118,10 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         private set
     var standing by mutableStateOf("starting")
         private set
+    var trouble by mutableStateOf("")
+        private set
+    var isUpdating by mutableStateOf(false)
+        private set
     var shutOut by mutableStateOf<String?>(null)
         private set
     var gatewayEpoch by mutableIntStateOf(0)
@@ -765,6 +769,8 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                 you = event.str("you")
                 name = event.str("gateway")
                 why = event.str("why")
+                trouble = event.str("trouble")
+                isUpdating = event.bool("is_updating")
                 gatewayAddress = event.str("address").ifEmpty { null }
                 outboxWaiting = event.optInt("outbox_waiting")
                 if (!event.isNull("last_heard_ms")) lastHeardMs = event.getLong("last_heard_ms")

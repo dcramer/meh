@@ -15,7 +15,7 @@ impl Shell {
         let hub = self.hub.read(cx);
         let is_current = match hub.status {
             Status::Online => true,
-            Status::Offline(_) => hub.is_gateway_updating(),
+            Status::Offline(_) => hub.board.is_gateway_updating(),
             _ => false,
         };
         let app_goes_to = match hub.updates.standing {

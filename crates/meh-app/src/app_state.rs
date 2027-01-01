@@ -12,7 +12,7 @@ use meh_client::{
     client_state::{ClientState, Ended, FilledIn, Happened, Notice, Problem, Stores},
     conversation_status::OutOfReach,
     device_alerts::{self, About, Ask},
-    devices::{self, RESTARTS_WITHIN},
+    devices,
     drafts::{self, Arrived, Brings, Of},
     fleet_fixture::FleetFixture,
     link::{Link, Network, Told},
@@ -130,7 +130,6 @@ pub struct AppState {
     pub start_failed: Option<String>,
     pub hosted_here: bool,
     tried: bool,
-    gone_since: Option<Instant>,
     here: Option<DeviceId>,
     awake_for: BTreeSet<DeviceId>,
     answered: bool,
@@ -227,7 +226,6 @@ impl AppState {
             speech,
             starting: false,
             start_failed: None,
-            gone_since: None,
             hosted_here: false,
             tried: false,
             here: None,
@@ -397,11 +395,7 @@ impl AppState {
     }
 
     pub fn trouble(&self) -> Option<String> {
-        let name = self.gateway_name();
-        matches!(self.status, Status::Offline(_)).then(|| match self.is_gateway_updating() {
-            true => format!("Updating {name}"),
-            false => format!("Can't reach {name}"),
-        })
+        matches!(self.status, Status::Offline(_)).then(|| self.board.why_away())
     }
 
     pub fn why_not_online(&self) -> Option<String> {
@@ -417,10 +411,10 @@ impl AppState {
 
     pub fn trouble_line(&self) -> Option<TroubleLine> {
         match &self.status {
-            Status::Offline(_) if !self.is_gateway_updating() => Some(TroubleLine {
+            Status::Offline(_) if !self.board.is_gateway_updating() => Some(TroubleLine {
                 icon: meh_client::icons::OFFLINE,
                 is_warning: false,
-                words: format!("Can't reach {}", self.gateway_name()),
+                words: self.board.why_away(),
             }),
             Status::TooOld => Some(TroubleLine {
                 icon: meh_client::icons::UPDATE_AVAILABLE,
@@ -438,16 +432,9 @@ impl AppState {
         })
     }
 
-    pub fn is_gateway_updating(&self) -> bool {
-        let gateway = self.board.link.as_ref().map(|link| link.paired().gateway);
-        gateway.zip(self.gone_since).is_some_and(|(id, since)| {
-            devices::is_restarting(&self.board.index, id, since.elapsed())
-        })
-    }
-
-    fn draws_once_it_should_be_back(cx: &mut Context<Self>) {
+    fn draws_once_it_should_be_back(ends_in: Duration, cx: &mut Context<Self>) {
         cx.spawn(async move |hub, cx| {
-            cx.background_executor().timer(RESTARTS_WITHIN).await;
+            cx.background_executor().timer(ends_in).await;
             let _ = hub.update(cx, |_, cx| cx.notify());
         })
         .detach();
@@ -673,6 +660,9 @@ impl AppState {
     pub(crate) fn told(&mut self, told: Told, cx: &mut Context<Self>) {
         if !matches!(told, Told::Reached | Told::News(_)) {
             self.board.is_cut_off();
+            if let Some(ends_in) = self.board.update_ends_in() {
+                Self::draws_once_it_should_be_back(ends_in, cx);
+            }
         }
         match told {
             Told::Reached => {
@@ -689,7 +679,7 @@ impl AppState {
                         false => Status::Connecting,
                     };
                 }
-                (self.start_failed, self.gone_since) = (None, None);
+                self.start_failed = None;
                 self.tried = true;
             }
             Told::News(News::Alert {
@@ -744,10 +734,6 @@ impl AppState {
             }
             Told::Offline(_) if self.starting => {}
             Told::Offline(why) => {
-                if self.gone_since.is_none() {
-                    self.gone_since = Some(Instant::now());
-                    Self::draws_once_it_should_be_back(cx);
-                }
                 self.status = Status::Offline(why);
                 self.start_here(cx);
             }

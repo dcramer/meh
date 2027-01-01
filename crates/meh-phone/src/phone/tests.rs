@@ -12,6 +12,7 @@ use meh_link::{
     api::{
         Index, LastHere, News, OnScreen, Why,
         profiles::{AgentSignIn as Listed, AgentSignInIs},
+        updates::{UpdateState, Updating},
     },
     habitat::SandboxAvailability,
     tls::GatewayCertificate,
@@ -861,6 +862,41 @@ fn its_back_before_the_list_comes_if_it_has_one() {
     bench.actor.board.starts_over();
     comes_back(&mut bench);
     assert!(bench.actor.standing == Standing::Connecting);
+}
+
+#[test]
+fn a_gateway_that_updates_isnt_told_as_out_of_reach() {
+    let mut bench = bench();
+    let link = bench.actor.board.link.as_ref();
+    let gateway = link.expect("it's paired").paired().gateway;
+    let updates = |bench: &mut Bench, is: Updating| {
+        let update = UpdateState {
+            is,
+            ..UpdateState::default()
+        };
+        let index = &mut bench.actor.board.index;
+        index.beneath(|index| index.updates = Some([(gateway, update)].into()));
+    };
+    let standing = |bench: &Bench| {
+        let mut heard = bench.heard().into_iter();
+        let said = heard.rfind(|said| said["heard"] == "standing");
+        let said = said.expect("how it stands");
+        assert_eq!(said["standing"], "offline");
+        ["trouble", "is_updating", "why"].map(|what| said[what].clone())
+    };
+    let version = "0.4.4".into();
+    updates(&mut bench, Updating::Restarting { version });
+    bench.actor.told(Told::Offline("nothing answered".into()));
+    let updating = [json!("Updating gateway"), json!(true), Value::Null];
+    assert_eq!(standing(&bench), updating);
+
+    updates(&mut bench, Updating::default());
+    bench.actor.settle();
+    let why = json!("Nothing answered.");
+    let out_of_reach = [json!("Can't reach gateway"), json!(false), why];
+    assert_eq!(standing(&bench), out_of_reach);
+    bench.actor.settle();
+    assert!(!bench.heard().iter().any(|said| said["heard"] == "standing"));
 }
 
 #[test]
