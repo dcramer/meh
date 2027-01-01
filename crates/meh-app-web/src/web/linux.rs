@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    clip_rects::{Area, around},
+    *,
+};
 use gtk::{
     gdk::{Atom, Event, EventKey, ModifierType, SELECTION_CLIPBOARD, SELECTION_PRIMARY},
     glib::object::{CastNone as _, IsA, ObjectExt as _},
@@ -7,6 +10,7 @@ use gtk::{
 };
 use raw_window_handle::XlibWindowHandle;
 use std::{
+    cell::Cell,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -20,10 +24,13 @@ use x11rb::{
     rust_connection::RustConnection,
 };
 
+const SHAPE_EXTENT: f64 = 32767.0;
+
 pub struct Cutter {
     x: Rc<RustConnection>,
     parent: u32,
     child: u32,
+    last_size: Cell<Option<(i32, i32)>>,
 }
 
 pub fn build(
@@ -51,7 +58,15 @@ pub fn build(
         takes_keyboard(&its, child, view);
         gtk::glib::Propagation::Proceed
     });
-    Ok((view, Cutter { x, parent, child }))
+    Ok((
+        view,
+        Cutter {
+            x,
+            parent,
+            child,
+            last_size: Cell::new(None),
+        },
+    ))
 }
 
 pub fn take_down(drop: impl FnOnce()) {
@@ -126,6 +141,55 @@ fn keystroke(event: &EventKey) -> Option<Keystroke> {
     })
 }
 
+fn area_to_x11_rect(area: Area) -> Option<Rectangle> {
+    let width = (area.right - area.left) as u16;
+    let height = (area.bottom - area.top) as u16;
+    (width > 0 && height > 0).then_some(Rectangle {
+        x: area.left as i16,
+        y: area.top as i16,
+        width,
+        height,
+    })
+}
+
+fn shape_rects(visible: bool, holes: &[(i32, i32, u32, u32)]) -> Vec<Rectangle> {
+    if !visible {
+        return Vec::new();
+    }
+    let whole = Area {
+        left: 0.0,
+        top: 0.0,
+        right: SHAPE_EXTENT,
+        bottom: SHAPE_EXTENT,
+    };
+    let cutouts: Vec<Area> = holes
+        .iter()
+        .map(|&(x, y, width, height)| {
+            let left = i64::from(x);
+            let top = i64::from(y);
+            Area {
+                left: left as f64,
+                top: top as f64,
+                right: (left + i64::from(width)) as f64,
+                bottom: (top + i64::from(height)) as f64,
+            }
+        })
+        .collect();
+    around(whole, &cutouts)
+        .into_iter()
+        .filter_map(area_to_x11_rect)
+        .collect()
+}
+
+fn should_queue_draw(
+    was_visible: bool,
+    visible: bool,
+    previous_size: Option<(i32, i32)>,
+    current_size: Option<(i32, i32)>,
+) -> bool {
+    visible && (!was_visible || previous_size != current_size)
+}
+
 impl Cutter {
     pub fn focus(&self, view: &WebView) {
         let _ = view.focus();
@@ -144,7 +208,8 @@ impl Cutter {
             }
             self.x
                 .set_input_focus(InputFocus::PARENT, self.parent, x11rb::CURRENT_TIME)?;
-            Ok(self.x.flush()?)
+            let _ = self.x.get_input_focus()?.reply()?;
+            Ok(())
         };
         if let Err(error) = back() {
             meh_telemetry::report!(
@@ -155,52 +220,57 @@ impl Cutter {
     }
 
     pub fn show(&self, view: &WebView, visible: bool, holes: &[(i32, i32, u32, u32)]) {
+        self.show_with(view, visible, holes, |page| page.queue_draw());
+    }
+
+    fn show_with(
+        &self,
+        view: &WebView,
+        visible: bool,
+        holes: &[(i32, i32, u32, u32)],
+        queue_draw: impl FnOnce(&gtk::Widget),
+    ) {
         let page = view.webview();
-        match (page.is_visible(), visible) {
-            (true, false) => {
-                self.let_go(view);
-                page.hide();
-            }
-            (false, true) => {
-                page.show();
-                if let Some(window) = page.toplevel() {
-                    window.size_allocate(&window.allocation());
-                }
-            }
-            _ => {}
+        let was_visible = page.is_visible();
+        if was_visible && !visible {
+            self.let_go(view);
+            page.hide();
         }
-        let all = Rectangle {
-            x: 0,
-            y: 0,
-            width: 32767,
-            height: 32767,
-        };
-        let whole = if visible { vec![all] } else { vec![] };
-        let holes: Vec<_> = holes
-            .iter()
-            .map(|&(x, y, width, height)| Rectangle {
-                x: x.clamp(-32768, 32767) as i16,
-                y: y.clamp(-32768, 32767) as i16,
-                width: width.min(65535) as u16,
-                height: height.min(65535) as u16,
-            })
-            .collect();
+        let rects = shape_rects(visible, holes);
         let cut = || -> anyhow::Result<()> {
             for kind in [SK::BOUNDING, SK::INPUT] {
-                let (order, child) = (ClipOrdering::UNSORTED, self.child);
-                self.x
-                    .shape_rectangles(SO::SET, kind, order, child, 0, 0, &whole)?;
-                if !holes.is_empty() {
-                    self.x
-                        .shape_rectangles(SO::SUBTRACT, kind, order, child, 0, 0, &holes)?;
-                }
+                self.x.shape_rectangles(
+                    SO::SET,
+                    kind,
+                    ClipOrdering::UNSORTED,
+                    self.child,
+                    0,
+                    0,
+                    &rects,
+                )?;
             }
-            self.x.get_input_focus()?.reply()?;
-            page.queue_draw();
+            self.x.flush()?;
             Ok(())
         };
         if let Err(error) = cut() {
             meh_telemetry::report!(error, "couldn't make room over the conversation");
+        }
+        if !was_visible && visible {
+            page.show();
+            if let Some(window) = page.toplevel() {
+                window.size_allocate(&window.allocation());
+            }
+        }
+        let current_size = page.toplevel().map(|window| {
+            let allocation = window.allocation();
+            (allocation.width(), allocation.height())
+        });
+        let previous_size = self.last_size.get();
+        if visible {
+            self.last_size.set(current_size);
+        }
+        if should_queue_draw(was_visible, visible, previous_size, current_size) {
+            queue_draw(page.as_ref());
         }
     }
 }
@@ -384,5 +454,265 @@ pub fn snapshot_png(
             Some(on_snapshot),
             user_data,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    fn rect_contains(rect: Rectangle, x: i32, y: i32) -> bool {
+        let left = i32::from(rect.x);
+        let top = i32::from(rect.y);
+        let right = left + i32::from(rect.width);
+        let bottom = top + i32::from(rect.height);
+        (left..right).contains(&x) && (top..bottom).contains(&y)
+    }
+
+    fn hole_contains(hole: (i32, i32, u32, u32), x: i32, y: i32) -> bool {
+        let left = i64::from(hole.0);
+        let top = i64::from(hole.1);
+        let right = left + i64::from(hole.2);
+        let bottom = top + i64::from(hole.3);
+        (left..right).contains(&i64::from(x)) && (top..bottom).contains(&i64::from(y))
+    }
+
+    fn rect_tuple(rect: Rectangle) -> (i16, i16, u16, u16) {
+        (rect.x, rect.y, rect.width, rect.height)
+    }
+
+    #[test]
+    fn shape_rects_handles_overlapping_negative_and_extreme_holes() {
+        assert!(shape_rects(false, &[(10, 20, 100, 50)]).is_empty());
+        assert_eq!(
+            shape_rects(true, &[])
+                .into_iter()
+                .map(rect_tuple)
+                .collect::<Vec<_>>(),
+            vec![(0, 0, 32767, 32767)]
+        );
+
+        let holes = [
+            (10, 20, 100, 50),
+            (80, 40, 60, 60),
+            (-20, 10, 40, 20),
+            (0, 0, 0, 50),
+            (i32::MAX, i32::MAX, u32::MAX, u32::MAX),
+        ];
+        let rects = shape_rects(true, &holes);
+        for x in [0, 5, 15, 50, 90, 120, 150, 32766] {
+            for y in [0, 15, 25, 50, 80, 110, 32766] {
+                let covered = rects.iter().filter(|r| rect_contains(**r, x, y)).count();
+                let in_hole = holes.iter().any(|h| hole_contains(*h, x, y));
+                assert_eq!(
+                    covered,
+                    usize::from(!in_hole),
+                    "point ({x}, {y}) in {rects:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn should_queue_draw_handles_hidden_and_missing_toplevel_edges() {
+        assert!(!should_queue_draw(false, false, None, Some((800, 600))));
+        assert!(should_queue_draw(false, true, None, None));
+        assert!(!should_queue_draw(true, true, None, None));
+        assert!(should_queue_draw(true, true, None, Some((800, 600))));
+    }
+
+    #[test]
+    fn cutter_show_applies_atomic_shape_and_only_redraws_on_visibility_or_size_change() {
+        use gtk::glib::object::ObjectType as _;
+        use std::{
+            io::{BufRead as _, BufReader},
+            process::{Child, Command, Stdio},
+        };
+        use x11rb::{
+            COPY_FROM_PARENT,
+            protocol::{
+                Event as XEvent,
+                xproto::{CreateWindowAux, WindowClass},
+            },
+        };
+
+        const TEST_NAME: &str = "web::native::tests::cutter_show_applies_atomic_shape_and_only_redraws_on_visibility_or_size_change";
+        const CHILD_ENV: &str = "MEH_TEST_CUTTER_SHOW";
+
+        struct Xvfb(Child);
+
+        impl Drop for Xvfb {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+
+        if std::env::var_os(CHILD_ENV).is_none() {
+            let mut screen = Command::new("Xvfb")
+                .args(["-displayfd", "1", "-noreset", "-nolisten", "tcp"])
+                .args(["-nolisten", "unix"])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("this needs Xvfb, which mise setup installs");
+            let mut number = String::new();
+            BufReader::new(screen.stdout.take().unwrap())
+                .read_line(&mut number)
+                .unwrap();
+            let _screen = Xvfb(screen);
+            let display = format!(":{}", number.trim());
+            let ended = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", TEST_NAME, "--nocapture"])
+                .env("DISPLAY", display)
+                .env("DBUS_SESSION_BUS_ADDRESS", "disabled:")
+                .env_remove("GDK_BACKEND")
+                .env(CHILD_ENV, "1")
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&ended.stdout);
+            let errs = String::from_utf8_lossy(&ended.stderr);
+            assert!(
+                ended.status.success() && said.contains("1 passed"),
+                "stdout:\n{said}\nstderr:\n{errs}"
+            );
+            return;
+        }
+
+        gtk::gdk::set_allowed_backends("x11");
+        gtk::init().unwrap();
+        let (observer, at) = x11rb::connect(None).unwrap();
+        let root = observer.setup().roots[at].root;
+        let parent_window = observer.generate_id().unwrap();
+        observer
+            .create_window(
+                COPY_FROM_PARENT as u8,
+                parent_window,
+                root,
+                0,
+                0,
+                600,
+                400,
+                0,
+                WindowClass::INPUT_OUTPUT,
+                COPY_FROM_PARENT,
+                &CreateWindowAux::new(),
+            )
+            .unwrap();
+        observer.map_window(parent_window).unwrap().check().unwrap();
+
+        let parent = Parent(XlibWindowHandle::new(parent_window.into()).into());
+        let (view, cutter) = build(&parent, WebViewBuilder::new().with_html(""), || {}).unwrap();
+        observer
+            .shape_select_input(cutter.child, true)
+            .unwrap()
+            .check()
+            .unwrap();
+        while observer.poll_for_event().unwrap().is_some() {}
+
+        let draws = Cell::new(0usize);
+        let show = |visible: bool, holes: &[(i32, i32, u32, u32)]| -> usize {
+            draws.set(0);
+            cutter.show_with(&view, visible, holes, |page| {
+                draws.set(draws.get() + 1);
+                page.queue_draw();
+            });
+            draws.get()
+        };
+        let drain_shape_notifies = || -> (usize, usize) {
+            cutter.x.get_input_focus().unwrap().reply().unwrap();
+            observer.get_input_focus().unwrap().reply().unwrap();
+            let (mut bounding, mut input) = (0, 0);
+            while let Some(event) = observer.poll_for_event().unwrap() {
+                if let XEvent::ShapeNotify(notify) = event
+                    && notify.affected_window == cutter.child
+                {
+                    match notify.shape_kind {
+                        SK::BOUNDING => bounding += 1,
+                        SK::INPUT => input += 1,
+                        _ => {}
+                    }
+                }
+            }
+            (bounding, input)
+        };
+        let assert_x11_shape_excludes = |holes: &[(i32, i32, u32, u32)]| {
+            for kind in [SK::BOUNDING, SK::INPUT] {
+                let rects = observer
+                    .shape_get_rectangles(cutter.child, kind)
+                    .unwrap()
+                    .reply()
+                    .unwrap()
+                    .rectangles;
+                for x in [0, 15, 30, 60, 110, 150, 200, 399] {
+                    for y in [0, 25, 40, 70, 100, 140, 299] {
+                        let covered = rects.iter().filter(|r| rect_contains(**r, x, y)).count();
+                        let in_hole = holes.iter().any(|h| hole_contains(*h, x, y));
+                        assert_eq!(
+                            covered,
+                            usize::from(!in_hole),
+                            "kind {kind:?} point ({x}, {y}) in {rects:?}"
+                        );
+                    }
+                }
+            }
+        };
+        let assert_x11_shape_empty = || {
+            for kind in [SK::BOUNDING, SK::INPUT] {
+                let rects = observer
+                    .shape_get_rectangles(cutter.child, kind)
+                    .unwrap()
+                    .reply()
+                    .unwrap()
+                    .rectangles;
+                assert!(rects.is_empty(), "kind {kind:?} had {rects:?}");
+            }
+        };
+
+        assert_eq!(show(false, &[]), 0);
+        let _ = drain_shape_notifies();
+        assert_x11_shape_empty();
+
+        view.set_bounds(Rect {
+            position: PhysicalPosition::new(0, 0).into(),
+            size: PhysicalSize::new(400, 300).into(),
+        })
+        .unwrap();
+        let first_hole = [(20, 30, 100, 60)];
+        assert_eq!(show(true, &first_hole), 1);
+        assert_eq!(drain_shape_notifies(), (1, 1));
+        assert_x11_shape_excludes(&first_hole);
+
+        let second_hole = [(40, 50, 120, 80)];
+        assert_eq!(show(true, &second_hole), 0);
+        assert_eq!(drain_shape_notifies(), (1, 1));
+        assert_x11_shape_excludes(&second_hole);
+
+        view.set_bounds(Rect {
+            position: PhysicalPosition::new(0, 0).into(),
+            size: PhysicalSize::new(500, 300).into(),
+        })
+        .unwrap();
+        assert_eq!(show(true, &second_hole), 1);
+        let _ = drain_shape_notifies();
+        assert_x11_shape_excludes(&second_hole);
+
+        assert_eq!(show(true, &[(-10, -10, 40000, 40000)]), 0);
+        let _ = drain_shape_notifies();
+        assert_x11_shape_empty();
+
+        assert_eq!(show(false, &[]), 0);
+        let _ = drain_shape_notifies();
+        assert_x11_shape_empty();
+
+        assert_eq!(show(true, &[]), 1);
+        let _ = drain_shape_notifies();
+        assert_x11_shape_excludes(&[]);
+
+        unsafe {
+            webkit2gtk_sys::webkit_web_view_terminate_web_process(view.webview().as_ptr().cast())
+        };
+        take_down(|| drop(view));
     }
 }
