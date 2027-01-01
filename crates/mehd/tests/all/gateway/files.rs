@@ -798,6 +798,10 @@ async fn threads_open_referenced_artifact_files_without_exposing_meh_internals()
     let local_codex_dir = user_home.join(".codex");
     fs::create_dir_all(&local_codex_dir).unwrap();
     let local_codex_auth = local_codex_dir.join("auth.json");
+    let local_antigravity_dir = user_home.join(".gemini/antigravity-cli");
+    fs::create_dir_all(&local_antigravity_dir).unwrap();
+    let local_antigravity_unified_token =
+        local_antigravity_dir.join("antigravity-oauth-token-unified");
 
     let home_note = user_home.join("home_report.md");
     let tilde_note = "~/home_report.md";
@@ -821,6 +825,7 @@ async fn threads_open_referenced_artifact_files_without_exposing_meh_internals()
     fs::write(&chat_repo, "ref: refs/heads/main").unwrap();
     fs::write(&local_claude_creds, "{}").unwrap();
     fs::write(&local_codex_auth, "{}").unwrap();
+    fs::write(&local_antigravity_unified_token, "secret-token").unwrap();
     fs::write(&home_note, "in home").unwrap();
     std::os::unix::fs::symlink(remote.local_device.home().0.join("threads.db"), &escape_db)
         .unwrap();
@@ -831,7 +836,7 @@ async fn threads_open_referenced_artifact_files_without_exposing_meh_internals()
     let msg = format!(
         "See [design]({}), [shot]({}), [other]({}), [cloud]({}), [hidden]({}), [tok]({}), \
          [db]({}), [e1]({}), [e2]({}), [e3]({}), [skill]({}), [uskill]({}), [uescape]({}), \
-         [sib]({}), [sgit]({}), [crepo]({}), [lclaude]({}), [lcodex]({}), [home]({}).",
+         [sib]({}), [sgit]({}), [crepo]({}), [lclaude]({}), [lcodex]({}), [lagy]({}), [home]({}).",
         link_for(&design),
         link_for(&shot),
         link_for(&other_file),
@@ -850,6 +855,7 @@ async fn threads_open_referenced_artifact_files_without_exposing_meh_internals()
         link_for(&chat_repo),
         link_for(&local_claude_creds),
         link_for(&local_codex_auth),
+        link_for(&local_antigravity_unified_token),
         tilde_note,
     );
     worker
@@ -1042,6 +1048,7 @@ async fn threads_open_referenced_artifact_files_without_exposing_meh_internals()
         &chat_repo,
         &local_claude_creds,
         &local_codex_auth,
+        &local_antigravity_unified_token,
     ] {
         let found = find(denied).await;
         assert!(

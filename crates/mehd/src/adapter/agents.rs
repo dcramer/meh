@@ -1163,15 +1163,22 @@ mod tests {
             of(Harness::Codex, "/Users/sam o'neil/codex", Some("/tmp/$a")),
             r"CODEX_HOME='/tmp/$a' '/Users/sam o'\''neil/codex' logout"
         );
-        let folder = "/home/sam/.meh/accounts/antigravity/.gemini";
-        let signs_out = of(Harness::Antigravity, "agy", Some(folder));
+        let root = meh_testing::TestDir::new();
+        let home = root.join("antigravity");
+        let kept = home.join(".gemini");
+        let cli = kept.join("antigravity-cli");
+        std::fs::create_dir_all(&cli).unwrap();
+        let kept_str = kept.to_str().unwrap();
+        assert_eq!(
+            of(Harness::Antigravity, "agy", Some(kept_str)),
+            "agy logout"
+        );
+        std::fs::write(cli.join("antigravity-oauth-token"), "token").unwrap();
+        let signs_out = of(Harness::Antigravity, "agy", Some(kept_str));
         if cfg!(target_os = "macos") {
             assert_eq!(signs_out, "agy logout", "its keychain has just the one");
         } else {
-            assert_eq!(
-                signs_out,
-                "HOME=/home/sam/.meh/accounts/antigravity agy logout"
-            );
+            assert_eq!(signs_out, format!("HOME={} agy logout", for_a_shell(&home)));
         }
         let copilot = Harness::added("copilot").unwrap();
         let copilot_agent = meh_proto::extension::InstalledExtension::without_files(
