@@ -1,44 +1,41 @@
 ---
 name: upkeep
-description: Find why the same mistakes and the same work keep coming back in meh, and fix that in the layer that decides it. Use when asked what keeps going wrong, to learn from a thread or a correction (reflect, "don't let that happen again"), to make the codebase easier to maintain, find decisions or clutter repeated across it, stop flaky tests, speed up builds or checks, or tighten AGENTS.md. Not for one area that was just changed (consolidate) or one known bug.
+description: Find macro-level improvements to the meh codebase - its architecture, refactors, linters, and the skills and AGENTS.md that agents work by - that make every later change easier. Use when asked what would make meh easier to maintain, where its biggest debt is, what keeps going wrong, to find decisions or clutter repeated across it, to learn from a thread or a correction (reflect), stop flaky tests, speed up builds or checks, or tighten AGENTS.md. Not for one area that was just changed (consolidate) or one known bug.
 ---
 
 # Upkeep
 
 Agents do most of the work here. Each sees only the files it opened and copies the nearest example, so the code has to lead it
-right: one place decides each thing, and there's one way to do it. Upkeep should leave less to know, not more. Finding little is a
-good result.
+right: one place decides each thing, and there's one way to do it. Upkeep looks at the whole for what would make the next hundred
+changes easier, and leaves less to know, not more.
+
+**A bug is evidence, never a pick.** Ask what let it happen, and in how many other places. Mention the bug itself in one line.
 
 ## Find
 
 Read the earlier reports first: search the threads for `upkeep`. What they turned down, what's on `main` and what's under way in a
-thread or issue isn't a finding. Then count what hurts here before reading what others do, in this order:
+thread or issue isn't a finding. Then go through all of these, from two weeks of history and today's code, before reading what others
+do:
 
-1. **What changes together.** From two weeks of commits, list the files in different parts of the repository that nearly always
-   change together. Leave out generated ones and renames. Read a few of those commits: which decision is written in each place?
-2. **What was fixed twice.** Search the messages of fixes and reverts by cause. Grouped by file, they only show what's busy.
-3. **What the person had to say twice.** Start from what you remember about them, if you have a memory, and from commits that say
-   they asked. Then read their own messages in those threads. Searching threads for words such as "again" finds what agents wrote.
-4. **What reviews keep finding,** and which issues have the same cause. Those from other people show what was noticed.
-5. **What builds and checks cost,** from `scheduler/observations.jsonl` in mbx's cache folder, which has the recent builds of every
-   worktree on this computer. It comes last because it's the easiest to count. Unless you were asked about it, at most two picks are
-   about time.
-
-Something counts once it happened twice, in separate changes.
+| | Look for |
+| --- | --- |
+| **Architecture** | Take the last few features and list every part each had to touch. Which of those only repeat a decision? Which files in different parts always change together, leaving out generated ones and renames? What does `docs/architecture.md` say that the code doesn't do? |
+| **Refactors** | Two ways of doing the same thing. A type or file that every feature has to change, because it has several jobs. What only old callers still need |
+| **Linters** | What reviews and the person keep saying that a check could. Checks that miss the way it's really written, or that nobody needs any more |
+| **Skills and `AGENTS.md`** | What the person had to say twice: start from what you remember about them, if you have a memory, and from commits that say they asked. Skills that weren't loaded when they should have been, or led to the wrong thing. Lines that are wrong, contradict each other or repeat a check |
+| **Builds and tests** | What repeats work, from `scheduler/observations.jsonl` in mbx's cache folder, which has the recent builds of every worktree on this computer. It's the easiest to count, so at most one pick, unless you were asked about it |
 
 ## Is it worth it?
 
-Drop a pick that doesn't pass all of these:
+- **What gets easier?** Name real changes from the history that would have touched fewer places, needed fewer rounds or not been
+  needed. Two or more. Nothing has to have broken.
+- **Is it so?** Read the code on today's `main`. Don't go by an issue's words. Numbers lie too: the cache answered and not the
+  compiler, or the computer was busy.
+- **Is it in proportion?** Less code, fewer ways or fewer rules afterwards. If not, look for the smaller version.
 
-- **Did it matter?** Either people saw it: say what, and for how long, from when it reached `main` until its fix. What the next agent
-  fixed within the hour, or what takes two rare failures at once, usually didn't. Or it costs work: say how many changes had to
-  be made in each place, without any bug.
-- **Is it so?** Read the code or the test that shows it, on today's `main`. Don't go by an issue's words. Numbers lie too: the cache
-  answered and not the compiler, or the computer was busy.
-- **Was the rule there already?** Then words aren't what's missing.
-
-Then have one agent try to refute the rest, on another model if you have one. Give it all of them with their evidence, and ask
-what's untrue, already done, more than the problem needs, or fine to leave alone.
+Then have one agent try to refute them, on another model if you have one. Give it all of them with their evidence, and ask what's
+untrue, already done, or more than the problem needs. That nobody complained refutes nothing. If a pick is too big, cut it down
+before you drop it. If none is left, look a level higher once more, and then say so.
 
 ## Fix it where it's decided
 
@@ -72,10 +69,10 @@ If it happened before, treat it as a pick. If not, it gets a few words at most.
 
 ## Report
 
-The main finding, then at most six picks, best first. For each, in words that need no background: what goes wrong, two times it
-happened and why it mattered, where it's decided now and where it would be, what gets deleted, and what it costs to run. If one
-needs a paragraph, it's probably not worth doing. Ask about each separately. A no stands, also in other words, unless its reason
-no longer holds.
+The main finding, then at most six picks, best first, with what kind each is. For each, in words that need no background: what every
+change has to deal with today, two real ones that did, how it would be, what gets deleted, and what it costs to do and to run. If
+it's large, say what the first slice is. If one needs a paragraph, it's probably not worth doing. Ask about each separately. A no
+stands, also in other words, unless its reason no longer holds.
 
 ## Build what was chosen
 
