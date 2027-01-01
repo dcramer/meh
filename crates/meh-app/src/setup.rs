@@ -26,13 +26,12 @@ use crate::{
     terminal::Terminal,
     theme::look,
     ui::{
-        self, Weight, busy,
+        self, Unavailable as _, Weight, busy,
         dialog::{self, DialogFrame, DialogSize, Header},
         failed, mono,
         rows::{self, Row},
         sentence, trouble_line, working,
     },
-    ui_inspector,
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -1517,15 +1516,15 @@ impl Shell {
         let waiting = setup.is_some_and(|setup| setup.waiting);
         let is_its_own = setup.is_some_and(|setup| setup.picked.is_none());
         let button = ui::button("next", label, Weight::Main, cx)
-            .children(ui_inspector::off(waiting || !ready))
+            .unavailable(waiting || !ready, Weight::Main, cx)
             .when(waiting && is_its_own, |button| {
                 if matches!(
                     setup.map(|it| &it.step),
                     Some(Step::Repository(RepositoryFor::Extensions))
                 ) {
-                    ui::button_progress(button, Weight::Main, cx)
+                    ui::button_progress(button, cx)
                 } else {
-                    button.children(working(true, Weight::Main, cx))
+                    button.children(working(true, cx))
                 }
             })
             .on_click(cx.listener(move |shell, _, window, cx| {
@@ -1533,11 +1532,7 @@ impl Shell {
                     shell.setup_next(window, cx);
                 }
             }));
-        div()
-            .flex_none()
-            .when(waiting || !ready, |its| its.opacity(0.5))
-            .child(button)
-            .into_any_element()
+        div().flex_none().child(button).into_any_element()
     }
 
     pub fn agent_lines(

@@ -1,12 +1,11 @@
 use crate::{
     shell::Shell,
     ui::{
-        self, Weight,
+        self, Unavailable as _, Weight,
         rows::{Row, section},
     },
-    ui_inspector, update_ring,
+    update_ring,
 };
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::agents::{self, Act, Behind, OnDevices};
 use meh_link::api::updates::{CheckAgent, UpdateAgent, UpdateAgents};
@@ -39,9 +38,8 @@ impl Shell {
                 Act::Update => "Update now",
             };
             ui::button("agent", label, Weight::Plain, cx)
-                .when(is_waiting, |button| button.opacity(0.5))
-                .children(ui_inspector::off(is_waiting))
-                .children(ui::working(is_waiting, Weight::Plain, cx))
+                .unavailable(is_waiting, Weight::Plain, cx)
+                .children(ui::working(is_waiting, cx))
                 .on_click(
                     cx.listener(move |shell, _, _, cx| shell.bring_agent_up_to_date(of, act, cx)),
                 )

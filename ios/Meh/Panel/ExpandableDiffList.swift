@@ -187,6 +187,6 @@ struct FilterField: View {
                 .holdsText()
         }
         .padding(.horizontal, 12)
-        .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
+        .typingGround()
     }
 }

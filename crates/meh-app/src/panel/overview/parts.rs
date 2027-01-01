@@ -1,7 +1,7 @@
 use super::super::layout::SECTION_GAP;
 use crate::{
     theme::look,
-    ui::{self, Compact as _, Weight},
+    ui::{self, Compact as _, Weight, rows},
     ui_inspector::room,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
@@ -20,8 +20,8 @@ const LEAST_TOOL: f32 = 110.;
 const AROUND_TOOL_NAME: f32 = 14. + 6. + 2. * 12.;
 const NEWS_BESIDE_NAME: f32 = 6. + DOT;
 
-pub(super) const CARD_SIDES: f32 = 12.;
-pub(super) const CARD_PADDING: Pixels = px(CARD_SIDES - RING);
+pub(super) const CARD_SIDES: Pixels = px(12. - ui::OUTLINE);
+pub(super) const CARD_PADDING: Pixels = px(12. - ui::OUTLINE - RING);
 
 pub(super) fn dot(colour: Rgba) -> Div {
     ui::dot(colour).size(px(DOT)).flex_none()
@@ -122,9 +122,9 @@ impl OverviewSection {
         self
     }
 
-    pub fn card(mut self, rows: Vec<Stateful<Div>>, cx: &App) -> Self {
+    pub fn card(mut self, rows: Vec<Stateful<Div>>) -> Self {
         let has_some = !rows.is_empty();
-        self.content = has_some.then(|| overview_card(rows, cx).into_any_element());
+        self.content = has_some.then(|| rows::group(rows));
         self
     }
 
@@ -149,55 +149,6 @@ fn list(rows: Vec<AnyElement>) -> Div {
 
 pub(super) fn sections(items: impl IntoIterator<Item = AnyElement>) -> Div {
     div().flex().flex_col().gap(px(SECTION_GAP)).children(items)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct CardRowCorners {
-    top: bool,
-    bottom: bool,
-}
-
-impl CardRowCorners {
-    fn for_index(index: usize, count: usize) -> Self {
-        Self {
-            top: index == 0,
-            bottom: index + 1 == count,
-        }
-    }
-
-    fn apply<E: Styled>(self, el: E) -> E {
-        let mut el = el.rounded_none();
-        if self.top {
-            el = el.rounded_t(ui::corner::CARD);
-        }
-        if self.bottom {
-            el = el.rounded_b(ui::corner::CARD);
-        }
-        el
-    }
-}
-
-pub(super) fn overview_card(rows: Vec<Stateful<Div>>, cx: &App) -> Div {
-    let look = look(cx);
-    let count = rows.len();
-    let rows = rows.into_iter().enumerate().flat_map(|(at, row)| {
-        let divider = (at > 0).then(|| {
-            div()
-                .flex_none()
-                .h(px(1.))
-                .mx(px(CARD_SIDES))
-                .bg(look.line)
-                .into_any_element()
-        });
-        let row = CardRowCorners::for_index(at, count).apply(row);
-        divider.into_iter().chain([row.into_any_element()])
-    });
-    div()
-        .flex()
-        .flex_col()
-        .rounded(ui::corner::CARD)
-        .bg(look.ink)
-        .children(rows)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -492,17 +443,6 @@ pub(super) fn tool_grid(tools: Vec<Tool>, width: f32, window: &Window) -> Option
 mod tests {
     use super::*;
     use std::prelude::v1::test;
-
-    #[test]
-    fn card_row_corners_round_outer_edges_only() {
-        let corners = |count: usize| {
-            let all = (0..count).map(|at| CardRowCorners::for_index(at, count));
-            all.map(|it| (it.top, it.bottom)).collect::<Vec<_>>()
-        };
-        assert_eq!(corners(1), [(true, true)]);
-        assert_eq!(corners(2), [(true, false), (false, true)]);
-        assert_eq!(corners(3), [(true, false), (false, false), (false, true)]);
-    }
 
     #[test]
     fn tools_are_in_equal_columns_that_fit_and_none_is_left_alone() {

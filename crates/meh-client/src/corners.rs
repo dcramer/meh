@@ -18,8 +18,8 @@ impl Corners {
         small: 6.,
         control: 10.,
         card: 14.,
-        popup: 20.,
-        frame: 26.,
+        popup: 16.,
+        frame: 20.,
     };
 }
 
@@ -36,7 +36,7 @@ impl Bubble {
         over: 8.,
     };
     pub const PHONE: Self = Self {
-        corner: 20.,
+        corner: 16.,
         side: 14.,
         over: 9.,
     };

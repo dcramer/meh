@@ -38,7 +38,7 @@ struct PagesSheet: View {
                     .autocorrectionDisabled()
                     .padding(.horizontal, 12)
                     .holdsText()
-                    .background(look.raise3, in: RoundedRectangle(cornerRadius: Rounded.control))
+                    .typingGround()
                     .named("Search pages")
                     .padding(.horizontal, 16)
                     .padding(.bottom, 8)

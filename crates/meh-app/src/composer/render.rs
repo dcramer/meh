@@ -6,7 +6,7 @@ use crate::{
     overlays::Kind,
     shell::{At, Shell},
     theme::{SLAB, look},
-    ui::{self, Readiness, Weight},
+    ui::{self, Outlined as _, Readiness, Weight},
     ui_inspector::{self, Named as _},
 };
 use gpui_kit::{component::input::Textarea, prelude::FluentBuilder as _, *};
@@ -250,14 +250,13 @@ impl Shell {
             .max_w(widest)
             .relative()
             .rounded(ui::corner::FRAME)
-            .when(joined, |box_| {
-                box_.rounded_t(px(0.)).border_t_1().border_color(look.line)
-            })
-            .bg(look.raise)
+            .outlined(&look)
+            .when(joined, |box_| box_.rounded_t(px(0.)))
+            .bg(look.composer)
             .when(self.is_composer_drop_lit(window, cx), |box_| {
-                box_.bg(look.raise_3)
+                box_.bg(look.pick)
             })
-            .p(px(11.))
+            .p(px(10.))
             .children(self.render_reply_to(window, cx))
             .children(self.render_artifact_origin(cx))
             .children(self.render_attached(cx))
@@ -282,7 +281,7 @@ impl Shell {
                 .absolute()
                 .inset_0()
             })
-            .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(look.raise_3))
+            .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(look.pick))
             .on_drop(cx.listener(|shell, paths: &ExternalPaths, _, cx| {
                 shell.attach_files(paths.paths().to_vec(), cx);
             }));

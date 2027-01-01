@@ -76,7 +76,7 @@ struct ProfileScreen: View {
                                     }
                                 }
                             }
-                            .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                            .outlinedGroup()
                         } else if profile.lacksAModel == true, profile.key != nil {
                             Panel {
                                 HStack(spacing: 12) {
@@ -92,7 +92,7 @@ struct ProfileScreen: View {
                                     }
                                 }
                             }
-                            .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                            .outlinedGroup()
                         }
                         let used = gateway.usage?.profiles.first { $0.id == id }
                         let pace = used?.windows.isEmpty == false ? used?.note : nil
@@ -868,7 +868,7 @@ struct AddProfileSheet: View {
                             PlainButton(words: "Copy code") { UIPasteboard.general.string = deviceCode }
                         }
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                    .outlinedGroup()
                     MainButton(words: "Open \(site) sign-in page") { openURL(url) }
                     waiting("Waiting for you to finish there…")
                 } else if let urlString = state?.url, let url = URL(string: urlString) {
@@ -916,12 +916,12 @@ struct AddProfileSheet: View {
     }
 
     private var keysView: some View {
-        VStack(spacing: 2) {
+        VStack(spacing: 1) {
             ForEach(gateway.waysToPay?.keys ?? []) { key in
                 wayRow(icon: key.icon, name: key.name, detail: key.says) { pickKey(key) }
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+        .outlinedGroup()
     }
 
     private var keyView: some View {
@@ -993,7 +993,7 @@ struct AddProfileSheet: View {
                                 PlainButton(words: "Copy code") { UIPasteboard.general.string = deviceCode }
                             }
                         }
-                        .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                        .outlinedGroup()
                         MainButton(words: "Open \(site) sign-in page") { openURL(url) }
                         waiting("Waiting for you to finish there…")
                     } else {
@@ -1049,7 +1049,7 @@ struct AddProfileSheet: View {
             .autocorrectionDisabled()
             .padding(.horizontal, 12)
             .holdsText()
-            .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
+            .typingGround()
             .accessibilityLabel("API key")
             .named("API key")
         }

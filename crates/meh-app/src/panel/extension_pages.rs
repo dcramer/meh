@@ -4,12 +4,11 @@ use crate::{
     shell::{At, Shell},
     theme::look,
     ui::{
-        self, Weight,
+        self, Unavailable as _, Weight,
         rows::{Row, group},
         sentence,
     },
 };
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     actions::Ended,
@@ -962,7 +961,7 @@ impl Shell {
             )
         });
         let again = ui::button("draw-again", "Try again", Weight::Plain, cx)
-            .when(is_trying, |button| button.opacity(0.6))
+            .unavailable(is_trying, Weight::Plain, cx)
             .on_click(cx.listener(move |shell, _, window, cx| {
                 if !shell.fields.its_view.is_awaited {
                     shell.look_in_its_view(at.clone(), window, cx);

@@ -4,10 +4,9 @@ use crate::{
     shell::{At, Shell},
     theme::look,
     ui::{
-        self, Hangs as _, Weight,
-        rows::{CORNER, Head, Row, group},
+        self, Hangs as _, Unavailable as _, Weight,
+        rows::{Head, Row, group, listed as listed_row},
     },
-    ui_inspector::off,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
@@ -213,12 +212,10 @@ impl Shell {
                 .render(cx),
             &look(cx),
         )
-        .when(at == 0, |row| row.rounded_t(CORNER))
-        .when(at + 1 == threads.len(), |row| row.rounded_b(CORNER))
         .on_click(cx.listener(move |shell, _, _, cx| {
             shell.manages(cx, |managed| managed.picks(&its));
         }));
-        centred(div().pb(px(2.)).child(row)).into_any_element()
+        centred(listed_row(row, at, threads.len(), cx)).into_any_element()
     }
 
     fn asks_to_expire_picked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -334,9 +331,7 @@ impl Shell {
             || self.is_doing(|its: &DeleteThreadsWithArtifacts| its.device == device, cx);
         let is_off = is_busy || !manages.its.has_picked();
         let button = |label: &'static str, weight| {
-            ui::button(label, label, weight, cx)
-                .children(off(is_off))
-                .when(is_off, |button| button.opacity(0.4).cursor_default())
+            ui::button(label, label, weight, cx).unavailable(is_off, weight, cx)
         };
         let deletes = button("Delete…", Weight::Quiet).when(!is_off, |button| {
             button.on_click(cx.listener(|shell, _, window, cx| {

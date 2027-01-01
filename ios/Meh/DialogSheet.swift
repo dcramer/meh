@@ -5,10 +5,10 @@ enum DialogWeight {
 
     func ground(_ look: Look) -> Color {
         switch self {
-        case .main: look.text
+        case .main: look.main
         case .danger: look.danger
         case .subtleDanger: look.failed.opacity(0.11)
-        case .plain: look.raise2
+        case .plain: look.button
         case .quiet, .quietDanger: .clear
         }
     }
@@ -20,6 +20,13 @@ enum DialogWeight {
         case .subtleDanger, .quietDanger: look.failed
         case .plain: look.text
         case .quiet: look.quiet
+        }
+    }
+
+    func groundWhenOff(_ look: Look) -> Color {
+        switch self {
+        case .main, .danger, .subtleDanger, .plain: look.button
+        case .quiet, .quietDanger: .clear
         }
     }
 
@@ -183,6 +190,24 @@ extension DialogButtons where Apart == EmptyView {
     }
 }
 
+private struct Weighted: ViewModifier {
+    let weight: DialogWeight
+    @Environment(\.look) private var look
+    @Environment(\.isEnabled) private var isEnabled
+
+    func body(content: Content) -> some View {
+        content
+            .foregroundStyle(isEnabled ? weight.ink(look) : look.faint)
+            .background(
+                isEnabled ? weight.ground(look) : weight.groundWhenOff(look),
+                in: RoundedRectangle(cornerRadius: Rounded.control))
+    }
+}
+
+extension View {
+    func weighted(_ weight: DialogWeight) -> some View { modifier(Weighted(weight: weight)) }
+}
+
 struct DialogButton: View {
     let words: String
     let weight: DialogWeight
@@ -191,7 +216,7 @@ struct DialogButton: View {
 
     var body: some View {
         Button(action: action) { DialogButtonLabel(words: words, weight: weight, isWide: isWide) }
-            .buttonStyle(Press(whenOff: 0.5))
+            .buttonStyle(Press())
             .named(words)
     }
 }
@@ -200,7 +225,6 @@ struct DialogButtonLabel: View {
     let words: String
     let weight: DialogWeight
     var isWide = true
-    @Environment(\.look) private var look
 
     var body: some View {
         Text(words)
@@ -208,12 +232,11 @@ struct DialogButtonLabel: View {
             .lineLimitIfUsual(2)
             .fixedSize(horizontal: false, vertical: true)
             .font(.sans(Size.control, weight.font))
-            .foregroundStyle(weight.ink(look))
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
             .frame(maxWidth: isWide ? .infinity : nil)
             .holdsText()
-            .background(weight.ground(look), in: RoundedRectangle(cornerRadius: Rounded.control))
+            .weighted(weight)
             .contentShape(Rectangle())
     }
 }

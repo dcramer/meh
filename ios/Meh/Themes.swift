@@ -65,7 +65,7 @@ private struct Themes: View {
                 .autocorrectionDisabled()
                 .padding(.horizontal, 12)
                 .holdsText()
-                .background(look.raise3, in: RoundedRectangle(cornerRadius: Rounded.control))
+                .typingGround()
                 .named("Search themes")
                 .padding(.horizontal, 16)
                 .padding(.top, 24)
@@ -111,12 +111,12 @@ private struct Themes: View {
                     .multilineTextAlignment(.leading)
                     .lineLimitIfUsual()
                 Spacer(minLength: 0)
-                Dots(theme: theme, ground: isChosen ? look.raise3 : look.pop)
+                Dots(theme: theme, ground: isChosen ? look.buttonPointedAt : .clear)
                 Icon(name: "check", size: 14).foregroundStyle(look.quiet).opacity(isChosen ? 1 : 0)
             }
             .padding(.horizontal, 8)
             .holdsText(52)
-            .background(isChosen ? look.raise3 : .clear, in: RoundedRectangle(cornerRadius: Rounded.control))
+            .background(isChosen ? look.buttonPointedAt : .clear, in: RoundedRectangle(cornerRadius: Rounded.control))
             .contentShape(Rectangle())
         }
         .buttonStyle(Press())
@@ -136,7 +136,7 @@ private struct Dots: View {
         let colours = [its.failed, its.needsYou, its.open, its.news, its.added, its.merged]
         HStack(spacing: -5) {
             ForEach(Array(colours.enumerated()), id: \.offset) { _, colour in
-                Circle().fill(colour).padding(2).background(ground, in: Circle()).frame(width: 15, height: 15)
+                Circle().fill(colour).padding(2).background(ground, in: Circle()).background(look.pop, in: Circle()).frame(width: 15, height: 15)
             }
         }
         .accessibilityHidden(true)

@@ -91,7 +91,7 @@ internal fun ReachabilitySheet(gateway: Gateway, dismiss: () -> Unit) {
                 RetryButton { gateway.lookAgain() }
             } else {
                 Box(
-                    Modifier.fillMaxWidth().height(Size.row).background(look.text, RoundedCornerShape(Rounded.card))
+                    Modifier.fillMaxWidth().height(Size.row).background(look.main, RoundedCornerShape(Rounded.card))
                         .press { openAppUpdate(context) },
                     contentAlignment = Alignment.Center
                 ) {
@@ -120,7 +120,7 @@ private fun RetryButton(retry: () -> Unit) {
     val scope = rememberCoroutineScope()
     var retrying by remember { mutableStateOf(false) }
     Box(
-        Modifier.fillMaxWidth().height(Size.row).background(look.text, RoundedCornerShape(Rounded.card))
+        Modifier.fillMaxWidth().height(Size.row).background(look.main, RoundedCornerShape(Rounded.card))
             .press(!retrying) {
                 retrying = true
                 retry()

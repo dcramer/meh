@@ -183,8 +183,8 @@ internal fun ColumnScope.ModelsPage(gateway: Gateway, key: String, name: String,
             return@Column
         }
         LazyColumn(
-            Modifier.weight(1f, fill = false).padding(bottom = 16.dp).clip(RoundedCornerShape(Rounded.popup)),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            Modifier.weight(1f, fill = false).padding(bottom = 16.dp).outlinedGroup(),
+            verticalArrangement = Arrangement.spacedBy(1.dp)
         ) {
             if (words.isNotEmpty()) {
                 models(found, isWithin = false, ::turn)
@@ -290,7 +290,7 @@ private fun Tick(ticked: String) {
     val look = LocalLook.current
     val isOn = ticked != "none"
     Box(
-        Modifier.size(20.dp).background(if (isOn) look.text else look.raise3, RoundedCornerShape(Rounded.small)),
+        Modifier.size(20.dp).background(if (isOn) look.main else look.raise3, RoundedCornerShape(Rounded.small)),
         Alignment.Center
     ) {
         if (ticked == "all") Icon("check", 14.dp, look.ink)

@@ -55,7 +55,7 @@ fun BlockedScreen(gateway: Gateway) {
             Spacer(Modifier.height(22.dp))
             Column(
                 Modifier.fillMaxWidth()
-                    .background(look.raise, RoundedCornerShape(Rounded.card))
+                    .outlined(RoundedCornerShape(Rounded.popup))
                     .padding(horizontal = 16.dp, vertical = 6.dp)
             ) {
                 BlockedStep("1", AnnotatedString("Open meh on your computer"))

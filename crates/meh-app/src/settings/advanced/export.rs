@@ -2,10 +2,9 @@ use crate::{
     overlays::Line,
     shell::Shell,
     theme::look,
-    ui::{self, Weight, rows::Row, sentence},
-    ui_inspector::{self, Named as _},
+    ui::{self, Unavailable as _, Weight, rows::Row, sentence},
+    ui_inspector::Named as _,
 };
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     connectors::{self, Row as SignIn},
@@ -445,8 +444,7 @@ impl Shell {
             Some(TestReport::Done(words)) => words.clone(),
         };
         let button = ui::button("test-export", "Send a test", Weight::Plain, cx)
-            .when(sending, |button| button.opacity(0.5))
-            .children(ui_inspector::off(sending))
+            .unavailable(sending, Weight::Plain, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.tests_export(window, cx)));
         Row::new("Check that it works")
             .detail(words)

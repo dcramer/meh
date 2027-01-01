@@ -42,7 +42,8 @@ fun TypeBox(
             AttachButton(gateway, draft)
             act()
         },
-        modifier = Modifier.fillMaxWidth().background(look.raise, RoundedCornerShape(talkSize.height / 2))
+        modifier = Modifier.fillMaxWidth().background(look.composer, RoundedCornerShape(talkSize.height / 2))
+            .outlined(RoundedCornerShape(talkSize.height / 2))
             .pointerInput(focus, keyboard) {
                 detectTapGestures {
                     focus.requestFocus()

@@ -152,7 +152,7 @@ struct PanelNodeView: View {
         case .markdown(let text, let blocks):
             PanelMarkdownView(text: text, blocks: blocks)
         case .facts(let rows, let code):
-            VStack(spacing: 2) {
+            VStack(spacing: 1) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, pair in
                     Panel {
                         BesideOrBelow(spacing: 12, least: 8) {
@@ -167,7 +167,7 @@ struct PanelNodeView: View {
                     }
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+            .outlinedGroup()
         case .rows(let rows, let find, let totalMs, let timingTicks):
             RowsView(on: on, rows: rows, find: find, totalMs: totalMs, timingTicks: timingTicks)
         case .diff(let diff):
@@ -200,7 +200,7 @@ struct PanelNodeView: View {
                     }
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+            .outlinedGroup()
         case .meter(let label, let percent):
             Panel {
                 VStack(alignment: .leading, spacing: 6) {
@@ -213,7 +213,7 @@ struct PanelNodeView: View {
                         .frame(height: 6)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+            .outlinedGroup()
         case .nothing(let title, let text, let button):
             VStack(alignment: .leading, spacing: 6) {
                 Text(title).font(.heading).foregroundStyle(look.text).accessibilityAddTraits(.isHeader)
@@ -357,12 +357,11 @@ struct PanelNodeView: View {
                         Text("Copy")
                             .font(.sans(Size.note, primary ? .semibold : .medium))
                     }
-                    .foregroundStyle(primary ? look.ink : look.text)
                     .padding(.horizontal, 12)
                     .frame(minHeight: 34)
-                    .background(primary ? look.text : look.raise, in: RoundedRectangle(cornerRadius: Rounded.control))
+                    .weighted(primary ? .main : .plain)
                 }
-                .buttonStyle(Press(whenOff: 0.5))
+                .buttonStyle(Press())
                 .disabled(value.isEmpty)
                 .named("Copy")
                 if let shownOpen,
@@ -383,7 +382,7 @@ struct PanelNodeView: View {
                 }
             }
             .padding(6)
-            .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.card))
+            .outlined(RoundedRectangle(cornerRadius: Rounded.card))
         }
     }
 }
@@ -450,12 +449,12 @@ private struct RowsView: View {
                 .foregroundStyle(look.quiet)
                 .padding(.horizontal, 16)
             }
-            LazyVStack(spacing: 2) {
+            LazyVStack(spacing: 1) {
                 ForEach(Array(shown.enumerated()), id: \.offset) { _, row in
                     PanelRowView(on: on, row: row)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+            .outlinedGroup()
         }
         .onAppear(perform: tapsForShot)
     }

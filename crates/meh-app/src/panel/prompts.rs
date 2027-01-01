@@ -2,10 +2,9 @@ use super::host::{Clicked, Seen, TypedSubscription, ViewHost};
 use crate::{
     overlays::then,
     shell::Shell,
-    ui::{self, Weight},
+    ui::{self, Unavailable as _, Weight},
     ui_inspector,
 };
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{component::input::InputState, *};
 use meh_client::drafts::Of;
 use meh_proto::{
@@ -169,7 +168,7 @@ pub(crate) fn render_typed<H: ViewHost>(
     let waits = host.waits_in_view(cx);
     let on_send = host.on_send_typed(its, typed, clicked);
     let send = send
-        .when(waits, |button| button.opacity(0.6))
+        .unavailable(waits, weight, cx)
         .on_click(move |_, window, cx| on_send(window, cx));
     if is_inside {
         return ui_inspector::field(label, input.ends_with(send));

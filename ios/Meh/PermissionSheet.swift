@@ -246,7 +246,7 @@ struct PermissionSheet: View {
                     .font(.control)
                     .foregroundStyle(look.text)
                     .padding(12)
-                    .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
+                    .typingGround()
                     .disabled(sheet.busy)
                 }
             }
@@ -264,7 +264,7 @@ struct PermissionSheet: View {
                 .font(.control)
                 .foregroundStyle(look.text)
                 .padding(12)
-                .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
+                .typingGround()
                 .disabled(sheet.busy)
             }
         }
@@ -439,10 +439,10 @@ struct PermissionSheet: View {
                 } label: {
                     ZStack {
                         RoundedRectangle(cornerRadius: Rounded.small)
-                            .fill(skill.checked ? look.text : Color.clear)
+                            .fill(skill.checked ? look.main : Color.clear)
                             .overlay(
                                 RoundedRectangle(cornerRadius: Rounded.small)
-                                    .stroke(skill.checked ? look.text : look.line, lineWidth: 1.5)
+                                    .stroke(skill.checked ? look.main : look.line, lineWidth: 1.5)
                             )
                             .frame(width: 22, height: 22)
                         if skill.checked {

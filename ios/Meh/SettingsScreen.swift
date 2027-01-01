@@ -106,12 +106,12 @@ struct SettingsScreen: View {
                         }
                         if gateway.lock.canChange { LockRow() }
                     }
-                    VStack(spacing: 2) {
+                    VStack(spacing: 1) {
                         HubRow(icon: Icons.meh, title: "About meh") {
                             open(.about)
                         }
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                    .outlinedGroup()
                     if let trouble = trouble ?? gateway.lock.trouble { FailedLine(words: trouble) }
                     Button { unpairing = true } label: {
                         Panel {
@@ -127,7 +127,7 @@ struct SettingsScreen: View {
                         }
                     }
                     .buttonStyle(Press())
-                    .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                    .outlinedGroup()
                     .named("Unpair this \(Platform.device)")
                     .sheet(isPresented: $unpairing) {
                         ConfirmAction(
@@ -211,12 +211,12 @@ struct ProfilesScreen: View {
                             .font(.control)
                             .foregroundStyle(look.quiet)
                     } else {
-                        VStack(spacing: 2) {
+                        VStack(spacing: 1) {
                             ForEach(shown) { profile in
                                 ProfileRow(profile: profile) { openProfile(profile.id) }
                             }
                         }
-                        .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                        .outlinedGroup()
                         if typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let usage = gateway.usage {
                             UsedByDay(period: usage.period, says: usage.says, days: usage.days)
                         }
@@ -270,12 +270,12 @@ struct DevicesScreen: View {
                         FilterField(words: "Search devices", typed: $typed, hasIcon: true)
                     }
                     if !computers.isEmpty {
-                        VStack(spacing: 2) {
+                        VStack(spacing: 1) {
                             ForEach(computers) { device in
                                 DeviceRow(device: device) { openDevice(device.id) }
                             }
                         }
-                        .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                        .outlinedGroup()
                     }
                     if !clients.isEmpty {
                         RowGroup(title: "Clients") {
@@ -363,10 +363,10 @@ struct DeviceScreen: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {
                         if !device.needs.isEmpty {
-                            VStack(spacing: 2) {
+                            VStack(spacing: 1) {
                                 ForEach(device.needs, id: \.self) { NeedRow(need: $0) }
                             }
-                            .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                            .outlinedGroup()
                         }
                         if device.worker, let load {
                             DeviceLoadSection(load: load, openThread: openThread)
@@ -464,10 +464,10 @@ struct SpeechScreen: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     VStack(alignment: .leading, spacing: 12) {
-                        VStack(spacing: 2) {
+                        VStack(spacing: 1) {
                             ForEach(gateway.speech.engines) { EngineRow(engine: $0) }
                         }
-                        .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                        .outlinedGroup()
                         Text("Your voice never leaves this \(Platform.device).")
                             .font(.label)
                             .foregroundStyle(look.quiet)

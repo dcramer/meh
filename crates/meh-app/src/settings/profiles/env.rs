@@ -181,7 +181,7 @@ impl Shell {
             .child(value_input.flex_1().min_w_0())
             .child(add);
         let both = div().w_full().flex().flex_col().gap(px(8.));
-        panel(cx)
+        panel()
             .id("adds-profile-env")
             .child(both.child(line).children(trouble))
     }

@@ -251,7 +251,7 @@ private final class WritingView: UITextView {
     func paint(_ look: Look) {
         let nextText = UIColor(look.text)
         let nextQuiet = UIColor(look.quiet)
-        let nextGround = UIColor(look.raise)
+        let nextGround = UIColor(look.composer)
         if hasPainted, textInk == nextText, quietInk == nextQuiet, groundInk == nextGround { return }
         hasPainted = true
         textInk = nextText

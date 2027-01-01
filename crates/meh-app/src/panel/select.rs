@@ -40,9 +40,7 @@ pub(crate) fn render_pick<H: ViewHost>(
     cx: &App,
 ) -> Stateful<Div> {
     let row = Row::new(its.label.clone()).detail(its.detail.clone().unwrap_or_default());
-    row.control(render_select(host, its, key, cx))
-        .render(cx)
-        .when(host.on_panel_ground(), |row| row.bg(look(cx).ink))
+    row.control(render_select(host, its, key, cx)).render(cx)
 }
 
 pub(crate) fn render_select<H: ViewHost>(

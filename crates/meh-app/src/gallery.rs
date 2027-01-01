@@ -278,7 +278,7 @@ impl Gallery {
     fn changing_places(&self, cx: &mut Context<Self>) -> Div {
         let look = look(cx);
         let row = |at: usize, cx: &mut Context<Self>| {
-            let line = ui::selectable_row(div().id(ROWS[at]), ROWS[at], false, &look)
+            let line = ui::pressable_row(div().id(ROWS[at]), ROWS[at], &look)
                 .flex()
                 .items_center()
                 .h(px(32.))

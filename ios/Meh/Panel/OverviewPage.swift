@@ -180,7 +180,7 @@ private struct ContextCard: View {
             }
         }
         .padding(OverviewLayout.inset)
-        .inOverviewCard(isFirst: true, isLast: true)
+        .listedRow(isFirst: true, isLast: true)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Context, \(context.says)")
     }
@@ -203,7 +203,7 @@ struct AllArtifactsPage: View {
                     .padding(.bottom, OverviewLayout.underHeading)
                 ForEach(listed) { artifact in
                     ArtifactRow(artifact: artifact) { open.path.append(.artifact(id: artifact.id, name: artifact.name)) }
-                        .inOverviewCard(isFirst: artifact.id == listed.first?.id, isLast: artifact.id == listed.last?.id)
+                        .listedRow(isFirst: artifact.id == listed.first?.id, isLast: artifact.id == listed.last?.id)
                 }
             }
         }
@@ -244,7 +244,7 @@ struct AllSubthreadsPage: View {
                             Keyboard.dismiss()
                             openThread(row.thread)
                         }
-                        .inOverviewCard(
+                        .listedRow(
                             isFirst: row.thread == group.rows.first?.thread, isLast: row.thread == group.rows.last?.thread
                         )
                         .onScrollVisibilityChange(threshold: 0.25) { visible in
@@ -284,7 +284,7 @@ struct AllThingsPage: View {
             OverviewScroll(says: shown?.says, isLoading: shown?.isLoading == true) {
                 ForEach(Array(rows.enumerated()), id: \.element.id) { at, thing in
                     ThingRow(thing: thing, open: $open)
-                        .inOverviewCard(isFirst: at == 0, isLast: at == rows.count - 1)
+                        .listedRow(isFirst: at == 0, isLast: at == rows.count - 1)
                         .onAppear { if at >= shown?.asksFrom ?? 0 { reachesOlder() } }
                 }
             }

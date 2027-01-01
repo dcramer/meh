@@ -130,7 +130,6 @@ struct PanelButtonView: View {
     var taken: @MainActor () -> Void = {}
     var failed: (@MainActor (String) -> Void)? = nil
     @Environment(Gateway.self) private var gateway
-    @Environment(\.look) private var look
     @Environment(\.openURL) private var openURL
 
     private var isLocal: Bool { button.link != nil || button.copy != nil || button.prompt != nil || button.destination != nil }
@@ -161,13 +160,12 @@ struct PanelButtonView: View {
                 .multilineTextAlignment(.center)
                 .lineLimitIfUsual()
                 .font(.sans(Size.control, fontWeight(isWide: isWide)))
-                .foregroundStyle(button.weight.ink(look))
                 .padding(.horizontal, 14)
                 .frame(maxWidth: isWide ? .infinity : nil)
                 .holdsText()
-                .background(button.weight.ground(look), in: RoundedRectangle(cornerRadius: Rounded.control))
+                .weighted(button.weight)
         }
-        .buttonStyle(Press(whenOff: 0.5))
+        .buttonStyle(Press())
         .named(button.label)
     }
 

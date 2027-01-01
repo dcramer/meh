@@ -1,5 +1,5 @@
 use crate::{
-    theme::look,
+    theme::{button_ground, look},
     ui::{self, Holes, Ring as _},
     ui_inspector::Named as _,
 };
@@ -96,7 +96,7 @@ pub fn icon_segment(
         .rounded(ui::corner::CONTROL)
         .cursor_pointer()
         .when(on, |it| it.bg(chosen_segment(cx)))
-        .when(!on, |it| it.hover(|style| style.bg(look.hover)))
+        .when(!on, |it| it.hover(|style| style.bg(button_ground(&look))))
         .active(|style| style.opacity(ui::PRESSED))
         .ring(look.focus)
         .tooltip(ui::tip(tip, holes))

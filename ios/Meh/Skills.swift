@@ -250,6 +250,7 @@ private struct SkillList: View {
         .frame(height: height)
         .background(look.pop)
         .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+        .outlined(RoundedRectangle(cornerRadius: Rounded.popup))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Skills")
         .named("Skills")
@@ -316,7 +317,7 @@ private struct SkillRow: View {
             .lineLimit(1)
             .padding(.horizontal, 9)
             .holdsText()
-            .background(isChosen ? look.raise3 : .clear, in: RoundedRectangle(cornerRadius: Rounded.control))
+            .background(isChosen ? look.buttonPointedAt : .clear, in: RoundedRectangle(cornerRadius: Rounded.control))
             .contentShape(Rectangle())
         }
         .buttonStyle(Press())

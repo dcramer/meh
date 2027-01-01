@@ -99,7 +99,7 @@ private fun AllChoices(
         ) {
             LazyColumn(Modifier.fillMaxWidth().weight(1f), scroll) {
                 items(rows, { it.str("pick") }) { choice ->
-                    ChoiceRow(choice, look.raise2, column.bleed) { pick(choice) }
+                    ChoiceRow(choice, look.button, column.bleed) { pick(choice) }
                 }
                 if (rows.isEmpty()) item {
                     Box(Modifier.height(Size.row).padding(horizontal = column.bleed), Alignment.CenterStart) {
@@ -123,7 +123,8 @@ private fun Search(typed: String, prompt: String, modifier: Modifier, type: (Str
     var field by remember { mutableStateOf(TextFieldValue(typed, TextRange(typed.length))) }
     LaunchedEffect(Unit) { if (typed.isNotEmpty()) focus.requestFocus() }
     Row(
-        modifier.height(LocalTalkSize.current.height).background(look.raise, CircleShape).pointerInput(focus, keyboard) {
+        modifier.height(LocalTalkSize.current.height).background(look.composer, CircleShape)
+            .outlined(CircleShape).pointerInput(focus, keyboard) {
             detectTapGestures {
                 focus.requestFocus()
                 keyboard?.show()

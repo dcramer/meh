@@ -23,7 +23,7 @@ const ALSO_READ_BY = [
   { files: /^agents\//, crates: ['mehd', 'meh-claude'] },
   { files: /^brand\/greetings\//, crates: [APP] },
   { files: /^web\/conversation\//, crates: [APP, PAGES], browser: true },
-  { files: /^web\/conversation\/(src\/proto\.ts|src\/frame\/limits\.ts|src\/frame\/tokens\.css|src\/frame\/pr-status\.ts|src\/pr-status\.ts|src\/live-status\.ts|src\/column\.css|src\/corners\.css|dev\/looks\.ts|test\/from-rust\.ts)$/, crates: ['meh-client'] },
+  { files: /^web\/conversation\/(src\/proto\.ts|src\/frame\/limits\.ts|src\/frame\/tokens\.css|src\/frame\/pr-status\.ts|src\/pr-status\.ts|src\/live-status\.ts|src\/column\.css|src\/corners\.css|src\/buttons\.css|dev\/looks\.ts|test\/from-rust\.ts)$/, crates: ['meh-client'] },
   { files: /^scripts\/(pages\.sh|packages\.sh|packages-to-install\.mjs|extension-icons\.mjs)$/, crates: [PAGES] },
   { files: /^crates\/meh-extensions\/(meh\.d\.ts|thread_activity\.d\.ts|plugin\.schema\.json|starter\/|examples\/)/, crates: ['mehd'] },
   { files: /^crates\/meh-extensions\/parts\.json$/, crates: [APP, 'meh-client-mock', 'meh-phone'] },

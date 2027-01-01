@@ -143,7 +143,7 @@ fun PairScreen(gateway: Gateway, onBack: (() -> Unit)? = null) {
                 val enabled = !pairing && link.isNotBlank()
                 Box(
                     Modifier.fillMaxWidth().heightIn(min = Size.row).press(enabled) { pair(link) }
-                        .background(if (enabled || pairing) look.text else look.raise3, RoundedCornerShape(Rounded.control)),
+                        .background(if (enabled || pairing) look.main else look.button, RoundedCornerShape(Rounded.control)),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -186,7 +186,7 @@ private fun LinkField(link: String, change: (String) -> Unit, submit: () -> Unit
         BasicTextField(
             link, change,
             Modifier.fillMaxWidth().height(Size.row).onFocusChanged { focused = it.isFocused }
-                .background(if (focused && look.isDark) look.raise3 else look.raise2, RoundedCornerShape(Rounded.control))
+                .typingGround()
                 .padding(horizontal = 12.dp).semantics { contentDescription = "Link" },
             singleLine = true,
             textStyle = Type.control.copy(color = look.text),

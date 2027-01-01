@@ -574,7 +574,8 @@ struct RoundStyle: ButtonStyle {
         configuration.label
             .foregroundStyle(!isEnabled ? look.faint : isMain ? look.ink : look.text)
             .frame(width: drawn, height: drawn)
-            .background(!isMain ? look.raise : isEnabled ? look.text : look.raise3, in: Circle())
+            .background(!isMain ? look.composer : isEnabled ? look.main : look.button, in: Circle())
+            .overlay { if !isMain { Circle().strokeBorder(look.line, lineWidth: 1) } }
             .frame(width: touched, height: touched)
             .contentShape(Circle())
             .opacity(configuration.isPressed ? 0.7 : 1)
@@ -626,6 +627,71 @@ struct StopButton: View {
     }
 }
 
+private struct Outlined<Outline: InsettableShape>: ViewModifier {
+    let outline: Outline
+    @Environment(\.look) private var look
+
+    func body(content: Content) -> some View {
+        content.overlay { outline.strokeBorder(look.line, lineWidth: 1).allowsHitTesting(false) }
+    }
+}
+
+private struct TypingGround: ViewModifier {
+    @Environment(\.look) private var look
+
+    func body(content: Content) -> some View {
+        let outline = RoundedRectangle(cornerRadius: Rounded.control)
+        content.background(look.composer, in: outline).outlined(outline)
+    }
+}
+
+private struct OutlinedGroup: ViewModifier {
+    @Environment(\.look) private var look
+
+    func body(content: Content) -> some View {
+        let outline = RoundedRectangle(cornerRadius: Rounded.popup)
+        content.background(look.line).clipShape(outline).outlined(outline)
+    }
+}
+
+private struct ListedRow: ViewModifier {
+    let isFirst: Bool
+    let isLast: Bool
+    @Environment(\.look) private var look
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 1)
+            .padding(.top, 1)
+            .padding(.bottom, isLast ? 1 : 0)
+            .background(look.ink)
+            .clipShape(outline)
+            .overlay {
+                outline.strokeBorder(look.line, lineWidth: 1)
+                    .padding(.bottom, isLast ? 0 : -1)
+                    .allowsHitTesting(false)
+            }
+            .clipped()
+    }
+
+    private var outline: UnevenRoundedRectangle {
+        let (top, bottom) = (isFirst ? Rounded.popup : 0, isLast ? Rounded.popup : 0)
+        return UnevenRoundedRectangle(
+            topLeadingRadius: top, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom, topTrailingRadius: top)
+    }
+}
+
+extension View {
+    func typingGround() -> some View { modifier(TypingGround()) }
+
+    func outlined(_ outline: some InsettableShape) -> some View { modifier(Outlined(outline: outline)) }
+
+    func outlinedGroup() -> some View { modifier(OutlinedGroup()) }
+
+    func listedRow(isFirst: Bool, isLast: Bool) -> some View { modifier(ListedRow(isFirst: isFirst, isLast: isLast)) }
+}
+
 struct RowGroup<Rows: View>: View {
     let title: String
     @ViewBuilder var rows: Rows
@@ -637,8 +703,8 @@ struct RowGroup<Rows: View>: View {
                 .font(.heading)
                 .foregroundStyle(look.text)
                 .accessibilityAddTraits(.isHeader)
-            VStack(spacing: 2) { rows }
-                .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+            VStack(spacing: 1) { rows }
+                .outlinedGroup()
         }
     }
 }
@@ -674,7 +740,7 @@ struct Panel<Content: View>: View {
             .padding(.horizontal, 16)
             .padding(.vertical, isSlim ? 0 : 10)
             .frame(maxWidth: .infinity, minHeight: isSlim ? Size.row : 60, alignment: .leading)
-            .background(isChosen ? look.raise2 : look.panel)
+            .background(isChosen ? look.raise2 : look.ink)
     }
 }
 
@@ -751,7 +817,7 @@ struct Switch: View {
             .frame(width: 20, height: 20)
             .padding(3)
             .frame(width: 44, alignment: isOn ? .trailing : .leading)
-            .background(isOn ? look.text : look.raise3, in: Capsule())
+            .background(isOn ? look.main : look.raise3, in: Capsule())
             .animation(Motion.usual, value: isOn)
             .accessibilityHidden(true)
     }

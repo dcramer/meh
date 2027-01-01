@@ -4,12 +4,12 @@ use crate::{
     shell::Shell,
     theme::{button_pointed_at, faint_ground, look},
     ui::{
-        self, Weight,
+        self, Unavailable as _, Weight,
         dialog::{self, DialogFrame, DialogSize, Header, scroll_bar},
     },
     ui_inspector::{self, Named as _},
 };
-use gpui_kit::{component::text::TextViewState, prelude::FluentBuilder as _, *};
+use gpui_kit::{component::text::TextViewState, *};
 use meh_client::actions::InWords as _;
 use meh_client::link::Link;
 use meh_client::skills::details::{
@@ -612,7 +612,7 @@ impl Shell {
                 .children(ui_inspector::off(true))
                 .into_any_element();
         }
-        ui::selectable_row(row, says.join(", "), is_open, &look)
+        ui::highlighted_row(row, says.join(", "), is_open, &look)
             .bg(ground)
             .on_click(cx.listener(move |shell, _, window, cx| {
                 shell.open_skill_file(&file.path, window, cx);
@@ -702,9 +702,8 @@ impl Shell {
         let is_ready = dialog.is_ready(cx);
         let turn = its.agree(does.to_owned()).map(|does| {
             ui::button("turn-skill-on", does, Weight::Main, cx)
-                .when(!is_ready, |button| button.opacity(0.5))
-                .children(ui_inspector::off(!is_ready))
-                .children(ui::working(its.waits, Weight::Main, cx))
+                .unavailable(!is_ready, Weight::Main, cx)
+                .children(ui::working(its.waits, cx))
                 .on_click(cx.listener(|shell, _, window, cx| shell.turn_open_skill_on(window, cx)))
         });
         let buttons = [leave].into_iter().chain(turn);

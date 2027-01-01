@@ -146,7 +146,7 @@ struct PanelShares: View {
             .font(.control)
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
-            .background(look.panel, in: RoundedRectangle(cornerRadius: Rounded.popup))
+            .outlined(RoundedRectangle(cornerRadius: Rounded.popup))
     }
 
     private var beside: some View {
@@ -271,7 +271,7 @@ private struct MeasuredTable: View {
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { room = $0 }
         .frame(height: top + row * CGFloat(rows.count))
         .padding(.vertical, 14)
-        .background(look.panel, in: RoundedRectangle(cornerRadius: Rounded.popup))
+        .outlined(RoundedRectangle(cornerRadius: Rounded.popup))
     }
 
     private func wide(in room: CGFloat) -> some View {
@@ -381,11 +381,10 @@ struct PanelStats: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .background(look.panel)
+                .background(look.ink)
             }
         }
-        .background(look.line)
-        .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+        .outlinedGroup()
     }
 }
 
@@ -550,7 +549,7 @@ struct PanelChartView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
-        .background(look.panel, in: RoundedRectangle(cornerRadius: Rounded.popup))
+        .outlined(RoundedRectangle(cornerRadius: Rounded.popup))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(chart.label.isEmpty ? "Chart" : chart.label)
         .accessibilityValue(readout)

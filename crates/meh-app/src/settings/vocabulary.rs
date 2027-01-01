@@ -90,7 +90,7 @@ impl Shell {
         let line = div().flex().items_center().gap(px(8.));
         let line = line.child(input.flex_1().min_w_0()).child(add);
         let both = div().w_full().flex().flex_col().gap(px(8.));
-        panel(cx)
+        panel()
             .id("adds-word")
             .child(both.child(line).children(trouble))
     }

@@ -304,12 +304,12 @@ private fun SkillList(
         LaunchedEffect(chosen) { if (chosen >= 0) rows.scrollToItem(if (usage != null && chosen > 0) chosen + 1 else chosen) }
         LazyColumn(
             Modifier.width(with(density) { box.width.toDp() }.coerceAtMost(520.dp)).heightIn(max = Size.row * 5.5f + 10.dp)
-                .background(look.pop, RoundedCornerShape(Rounded.popup)).padding(5.dp),
+                .background(look.pop, RoundedCornerShape(Rounded.popup)).outlined(RoundedCornerShape(Rounded.popup)).padding(5.dp),
             state = rows
         ) {
             if (usage != null) item { UsageRow(usage) }
             itemsIndexed(choices) { at, skill ->
-                val ground = if (at == chosen) look.raise3 else Color.Transparent
+                val ground = if (at == chosen) look.buttonPointedAt else Color.Transparent
                 Row(
                     Modifier.fillMaxWidth().height(Size.row)
                         .background(ground, RoundedCornerShape(Rounded.control))

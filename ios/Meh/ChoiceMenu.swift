@@ -173,6 +173,7 @@ struct ChoiceMenu: View {
                 self.card(card, width: width, height: min(card.height, room.height))
                     .overlay { look.ink.opacity(min(behind * 0.3, 0.6)).allowsHitTesting(false) }
                     .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                    .outlined(RoundedRectangle(cornerRadius: Rounded.popup))
                     .scaleEffect(1 - behind * 0.05)
                     .allowsHitTesting(behind == 0)
                     .accessibilityHidden(behind > 0)
@@ -193,7 +194,7 @@ struct ChoiceMenu: View {
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(card.rows) { choice in
-                        ChoiceRow(choice: choice, ground: look.raise3) { choosing.pick(choice, gateway) }
+                        ChoiceRow(choice: choice, ground: look.buttonPointedAt) { choosing.pick(choice, gateway) }
                     }
                     if let all = card.all {
                         line

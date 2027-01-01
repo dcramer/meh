@@ -22,7 +22,8 @@ struct TalkButton: View {
     var body: some View {
         ZStack(alignment: .trailing) {
             Capsule()
-                .fill(talk == nil ? look.raise2 : look.raise)
+                .fill(look.composer)
+                .outlined(Capsule())
                 .overlay { inside.allowsHitTesting(false) }
                 .contentShape(Capsule())
                 .opacity(pressed != nil && talk == nil ? 0.7 : 1)

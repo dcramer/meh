@@ -291,7 +291,7 @@ private fun Address(address: String, modifier: Modifier, send: (JSONObject) -> U
     var typed by remember(address) { mutableStateOf(address) }
     BasicTextField(
         typed, { typed = it },
-        modifier.height(Size.row).background(look.raise2, RoundedCornerShape(Rounded.control))
+        modifier.height(Size.row).typingGround()
             .padding(horizontal = 12.dp).semantics { contentDescription = "Address" },
         singleLine = true,
         textStyle = Type.control.copy(color = look.text),

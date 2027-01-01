@@ -1,6 +1,7 @@
 package tools.meh.phone
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -32,6 +33,7 @@ fun Menu(
         modifier = Modifier.width(width).heightIn(max = 420.dp),
         shape = RoundedCornerShape(Rounded.popup),
         containerColor = LocalLook.current.pop,
+        border = BorderStroke(1.dp, LocalLook.current.line),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
         content = rows
@@ -85,7 +87,7 @@ internal fun SearchField(
     val look = LocalLook.current
     BasicTextField(
         typed, change,
-        modifier.fillMaxWidth().height(Size.row).background(look.raise2, RoundedCornerShape(Rounded.control))
+        modifier.fillMaxWidth().height(Size.row).typingGround()
             .padding(horizontal = 12.dp).semantics { contentDescription = prompt },
         singleLine = true,
         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),

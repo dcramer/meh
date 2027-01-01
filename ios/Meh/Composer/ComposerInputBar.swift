@@ -18,7 +18,8 @@ struct TypeBox<Act: View>: View {
         }
         .background {
             RoundedRectangle(cornerRadius: talkSize.height / 2)
-                .fill(look.raise)
+                .fill(look.composer)
+                .outlined(RoundedRectangle(cornerRadius: talkSize.height / 2))
                 .onTapGesture { skills.focus() }
         }
     }

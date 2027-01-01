@@ -55,7 +55,7 @@ internal fun DeviceLoadSection(load: JSONObject, openThread: (String) -> Unit) {
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .background(look.raise, RoundedCornerShape(Rounded.popup))
+                    .outlined(RoundedCornerShape(Rounded.popup))
                     .padding(6.dp)
             ) {
                 Row(
@@ -135,7 +135,7 @@ private fun MeterSegment(
     onSelect: () -> Unit
 ) {
     val look = LocalLook.current
-    val ground = if (!isSelected) Color.Transparent else if (look.isDark) look.raise3 else look.ink
+    val ground = if (isSelected) look.pick else Color.Transparent
     val fill = if (meter.bool("is_short")) look.text else look.quiet
     val percent = meter.optInt("percent", 0).coerceIn(0, 100) / 100f
     val animated by animateFloatAsState(

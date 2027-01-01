@@ -121,7 +121,7 @@ impl Shell {
         let new_items = self.side_news(cx);
         let up = self.what_is_up(cx);
         let changes = self.that_opens(CHANGE, cx);
-        let space_docs = self.render_space_documents(window, cx);
+        let space_docs = self.render_space_documents(host, window, cx);
         let (with_glance, tools) = self.without_a_place(changes.as_ref(), cx);
         let blocks = OverviewBlocks {
             tools: self.render_tools(tools, &new_items, window, cx),

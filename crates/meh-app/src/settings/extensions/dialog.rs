@@ -4,13 +4,13 @@ use crate::{
     shell::{At, Shell},
     theme::look,
     ui::{
-        self, Weight,
+        self, Unavailable as _, Weight,
         dialog::{self, DialogFrame, DialogSize, Header},
         sentence,
     },
-    ui_inspector::{self, Named as _},
+    ui_inspector::Named as _,
 };
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use gpui_kit::*;
 use meh_client::{connectors, query::Fresh};
 use meh_link::{
     api::{
@@ -445,9 +445,8 @@ impl Shell {
         });
         let begins = |id: &'static str, words: String, is_at_it: bool, cx: &App| {
             ui::button(id, words, Weight::Main, cx)
-                .when(is_at_it, |button| button.opacity(0.5))
-                .children(ui_inspector::off(is_at_it))
-                .children(ui::working(is_at_it, Weight::Main, cx))
+                .unavailable(is_at_it, Weight::Main, cx)
+                .children(ui::working(is_at_it, cx))
         };
         let last = match foot {
             Foot::Add { is_adding } => Some(

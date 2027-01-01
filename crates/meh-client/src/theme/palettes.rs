@@ -37,12 +37,12 @@ const fn palette(grounds: [u32; 2], text: u32, colours: [u32; 6]) -> Palette {
 }
 
 static MEH_DARK: Palette = palette(
-    [0x191a1d, 0x0c0d0e],
+    [0x141517, 0x0c0d0e],
     0xf1efeb,
     [0xef7b62, 0x7fc08a, 0xf0b341, 0x7fb2ee, 0xb69cf2, 0x7cc4dc],
 );
 static MEH_LIGHT: Palette = palette(
-    [0xffffff, 0xebe9e5],
+    [0xf6f4f0, 0xebe9e5],
     0x1b1c1e,
     [0xc4412a, 0x1f7a3f, 0xb87503, 0x1c5fa8, 0x7446c2, 0x1b7a99],
 );

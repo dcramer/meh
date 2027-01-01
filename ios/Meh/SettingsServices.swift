@@ -184,12 +184,12 @@ struct ConnectorsScreen: View {
                             .font(.control)
                             .foregroundStyle(look.quiet)
                     } else {
-                        VStack(spacing: 2) {
+                        VStack(spacing: 1) {
                             ForEach(shown) { connector in
                                 ConnectorRow(connector: connector) { openConnector(connector.id) }
                             }
                         }
-                        .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                        .outlinedGroup()
                     }
                 }
                 .settingsPage(in: column)
@@ -252,15 +252,15 @@ struct ConnectorScreen: View {
                     VStack(alignment: .leading, spacing: 24) {
                         ServiceAccountCard(account: connector.account)
                         if !connector.problems.isEmpty {
-                            VStack(spacing: 2) {
+                            VStack(spacing: 1) {
                                 ForEach(connector.problems, id: \.self) { problem in
                                     ProblemRow(words: problem)
                                 }
                             }
-                            .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                            .outlinedGroup()
                         }
                         if let skills = connector.skills {
-                            VStack(spacing: 2) {
+                            VStack(spacing: 1) {
                                 HubRow(
                                     icon: Icons.skill,
                                     title: "Skills",
@@ -270,7 +270,7 @@ struct ConnectorScreen: View {
                                     openSkills(skills.id)
                                 }
                             }
-                            .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                            .outlinedGroup()
                         }
                         let facts = self.facts(of: connector)
                         if !facts.isEmpty {
@@ -346,12 +346,12 @@ struct SkillsScreen: View {
                             .font(.control)
                             .foregroundStyle(look.quiet)
                     } else {
-                        VStack(spacing: 2) {
+                        VStack(spacing: 1) {
                             ForEach(shown) { source in
                                 SkillSourceRow(source: source) { openSource(source.id) }
                             }
                         }
-                        .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                        .outlinedGroup()
                     }
                 }
                 .settingsPage(in: column)
@@ -439,10 +439,10 @@ struct SkillSourceScreen: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {
                         if let text = source.trouble {
-                            VStack(spacing: 2) {
+                            VStack(spacing: 1) {
                                 ProblemRow(words: text)
                             }
-                            .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                            .outlinedGroup()
                         }
                         if source.isReading {
                             Panel {
@@ -453,7 +453,7 @@ struct SkillSourceScreen: View {
                                         .foregroundStyle(look.quiet)
                                 }
                             }
-                            .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                            .outlinedGroup()
                         }
                         if !source.skills.isEmpty {
                             let skills = filteredSkills(in: source)
@@ -479,7 +479,7 @@ struct SkillSourceScreen: View {
                                         .font(.control)
                                         .foregroundStyle(look.quiet)
                                 } else {
-                                    VStack(spacing: 2) {
+                                    VStack(spacing: 1) {
                                         ForEach(skills) { skill in
                                             SkillItemRow(
                                                 skill: skill,
@@ -497,7 +497,7 @@ struct SkillSourceScreen: View {
                                             )
                                         }
                                     }
-                                    .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                                    .outlinedGroup()
                                 }
                                 if source.hasMore {
                                     Text("And more, which meh left out")
@@ -513,7 +513,7 @@ struct SkillSourceScreen: View {
                         }
                         if let trouble { FailedLine(words: trouble) }
                         if let owner = source.owner {
-                            VStack(spacing: 2) {
+                            VStack(spacing: 1) {
                                 HubRow(
                                     icon: owner.kind == "connector" ? Icons.connector : Icons.extensions,
                                     title: owner.label
@@ -525,7 +525,7 @@ struct SkillSourceScreen: View {
                                     }
                                 }
                             }
-                            .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                            .outlinedGroup()
                         }
                         if let group = source.onlyFor, !group.isEmpty {
                             RowGroup(title: "Details") {
@@ -702,12 +702,12 @@ struct ExtensionsScreen: View {
                             .font(.control)
                             .foregroundStyle(look.quiet)
                     } else {
-                        VStack(spacing: 2) {
+                        VStack(spacing: 1) {
                             ForEach(shown) { ext in
                                 ExtensionRow(item: ext) { openExtension(ext.id) }
                             }
                         }
-                        .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                        .outlinedGroup()
                     }
                 }
                 .settingsPage(in: column)
@@ -783,15 +783,15 @@ struct ExtensionScreen: View {
                                     Spacer(minLength: 0)
                                 }
                             }
-                            .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                            .outlinedGroup()
                         }
                         if !item.problems.isEmpty {
-                            VStack(spacing: 2) {
+                            VStack(spacing: 1) {
                                 ForEach(item.problems, id: \.self) { problem in
                                     ProblemRow(words: problem)
                                 }
                             }
-                            .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                            .outlinedGroup()
                         }
                         if !item.profiles.isEmpty {
                             RowGroup(title: "Profiles") {
@@ -812,7 +812,7 @@ struct ExtensionScreen: View {
                             }
                         }
                         if let skills = item.skills {
-                            VStack(spacing: 2) {
+                            VStack(spacing: 1) {
                                 HubRow(
                                     icon: Icons.skill,
                                     title: "Skills",
@@ -822,7 +822,7 @@ struct ExtensionScreen: View {
                                     openSkills(skills.id)
                                 }
                             }
-                            .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                            .outlinedGroup()
                         }
                         RowGroup(title: "Details") {
                             FactRow(label: "Type", value: item.kind)
@@ -887,7 +887,7 @@ private struct ServiceAccountCard: View {
                     }
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+            .outlinedGroup()
             if let note = account.desktopNote {
                 Text(note)
                     .font(.label)

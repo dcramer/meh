@@ -511,7 +511,7 @@ internal fun ProfileField(
         Text(label, style = Type.sans(Size.note, FontWeight.SemiBold), color = look.quiet)
         BasicTextField(
             text, change,
-            Modifier.fillMaxWidth().height(Size.row).background(look.raise2, RoundedCornerShape(Rounded.control))
+            Modifier.fillMaxWidth().height(Size.row).typingGround()
                 .padding(horizontal = 12.dp).focusRequester(focus).semantics { contentDescription = label },
             textStyle = Type.control.copy(color = look.text),
             cursorBrush = SolidColor(look.text),

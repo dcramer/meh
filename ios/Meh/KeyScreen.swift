@@ -171,7 +171,7 @@ struct KeySections: View {
                 }
                 .buttonStyle(Press())
                 .named("Models")
-                .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                .outlinedGroup()
             }
         }
         .onAppear { gateway.tell(["ask": "look_at_key", "key": key]) }
@@ -322,8 +322,8 @@ struct KeyModelsList: View {
                         .foregroundStyle(look.quiet)
                 } else {
                     ScrollView {
-                        LazyVStack(spacing: 2) { rows(of: models, found: found) }
-                            .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                        LazyVStack(spacing: 1) { rows(of: models, found: found) }
+                            .outlinedGroup()
                             .padding(.bottom, Layout.margin)
                     }
                     .scrollDismissesKeyboard(.immediately)
@@ -485,7 +485,7 @@ private struct Tick: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: Rounded.small)
-            .fill(ticked == .none ? look.raise3 : look.text)
+            .fill(ticked == .none ? look.raise3 : look.main)
             .frame(width: 20, height: 20)
             .overlay {
                 switch ticked {

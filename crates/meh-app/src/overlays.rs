@@ -13,9 +13,9 @@ use crate::{
     setup::Setup,
     shell::{At, Shell},
     skill_dialog::SkillDialog,
-    theme::look,
+    theme::{look, menu_row_ground},
     ui::{
-        self, Weight,
+        self, Unavailable as _, Weight,
         dialog::{self, BadgeTone, DialogFrame, DialogSize, Header, scroll_bar},
         rows::needs_you,
         sentence,
@@ -658,45 +658,17 @@ impl DialogArtifactDisposition {
                 .as_ref()
                 .map(|t| t.icon)
                 .unwrap_or("message-square");
-            let picker_btn = ui::selectable_row(
-                div().id("dialog-artifacts-target"),
-                format!("Move destination: {chosen_label}"),
-                false,
-                &look,
-            )
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(8.))
-            .px(px(10.))
-            .h(px(32.))
-            .rounded(ui::corner::CONTROL)
-            .bg(look.raise_2)
-            .text_size(ui::text::CONTROL)
-            .text_color(look.text)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(7.))
-                    .min_w_0()
-                    .child(
-                        ui::icon(chosen_icon)
-                            .size(px(13.))
-                            .text_color(look.quiet)
-                            .flex_none(),
-                    )
-                    .child(div().min_w_0().truncate().child(chosen_label)),
-            )
-            .child(
-                ui::icon(if state.picker_open {
-                    "chevron-up"
-                } else {
-                    "chevron-down"
-                })
+            let lead = ui::icon(chosen_icon)
                 .size(px(13.))
                 .text_color(look.quiet)
-                .flex_none(),
+                .flex_none()
+                .into_any_element();
+            let picker_btn = ui::select(
+                "dialog-artifacts-target",
+                Some(lead),
+                chosen_label,
+                &ui::Spots::default(),
+                cx,
             )
             .on_click(cx.listener(move |_, _, _, cx| {
                 let mut s = st_toggle.borrow_mut();
@@ -719,7 +691,7 @@ impl DialogArtifactDisposition {
                         let tid = cand.thread;
                         let is_picked = selected_target == Some(tid);
                         let st_pick = self.state.clone();
-                        ui::selectable_row(
+                        ui::highlighted_row(
                             div().id(SharedString::from(format!("dialog-art-dest-{idx}"))),
                             cand.name.clone(),
                             is_picked,
@@ -1919,9 +1891,6 @@ impl Shell {
                 "List Menu"
             })
             .focus_trap("list", &self.list_focus)
-            .when(matches!(list.kind, Kind::Servers), |popup| {
-                popup.bg(look(cx).raise_2)
-            })
             .w(width.min(size.width - px(24.)))
             .children(glance.map(|glance| {
                 div()
@@ -2116,7 +2085,7 @@ impl Shell {
                 let icon = line.space_icon.as_ref()?;
                 let hub = self.hub.read(cx);
                 let tile = icon_tiles::space_tile(icon, px(16.), hub, cx);
-                let ground = if chosen { look.raise_3 } else { look.pop };
+                let ground = menu_row_ground(&look, chosen);
                 Some(
                     ui::tile_with_corner_mark(
                         tile,
@@ -2137,7 +2106,7 @@ impl Shell {
             })
             .or_else(|| {
                 line.icon.map(|name| {
-                    let ground = if chosen { look.raise_3 } else { look.pop };
+                    let ground = menu_row_ground(&look, chosen);
                     ui::icon_with_dot(
                         name,
                         px(15.),
@@ -2305,7 +2274,7 @@ impl Shell {
             })
             .child(words)
             .children(line.theme.map(|theme| {
-                let ground = if chosen { look.raise_3 } else { look.pop };
+                let ground = menu_row_ground(&look, chosen);
                 themes::dots(theme, ground, cx)
             }))
             .children(
@@ -2569,9 +2538,8 @@ impl Shell {
                     };
                     let off = suggest.waits || its.waits;
                     ui::button("suggest", label, Weight::Plain, cx)
-                        .when(off, |button| button.opacity(0.5))
-                        .children(ui_inspector::off(off))
-                        .children(ui::working(suggest.waits, Weight::Plain, cx))
+                        .unavailable(off, Weight::Plain, cx)
+                        .children(ui::working(suggest.waits, cx))
                         .on_click(cx.listener(|shell, _, window, cx| {
                             shell.suggest_thread_title(window, cx);
                         }))
@@ -2643,9 +2611,8 @@ impl Shell {
                         Weight::Main
                     };
                     ui::button("agree", button, weight, cx)
-                        .when(!is_ready, |button| button.opacity(0.5))
-                        .children(ui_inspector::off(!is_ready))
-                        .children(ui::working(its.waits, weight, cx))
+                        .unavailable(!is_ready, weight, cx)
+                        .children(ui::working(its.waits, cx))
                         .on_click(cx.listener(|shell, _, window, cx| shell.agree(window, cx)))
                 });
                 let buttons = cancel.into_iter().chain(extra).chain(confirm);

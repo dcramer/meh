@@ -109,7 +109,7 @@ impl Shell {
             count => section.count(count),
         };
         let section = section.action(archived).action(all).action(fewer);
-        Some(section.card(rows, cx).render(cx))
+        Some(section.card(rows).render(cx))
     }
 
     fn render_artifact(

@@ -9,7 +9,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -133,8 +132,7 @@ fun Asking(gateway: Gateway, acts: Acts) {
             leading = {
                 Row(
                     Modifier.heightIn(min = Size.row)
-                        .alpha(if (suggesting) 0.5f else 1f)
-                        .background(look.raise2, RoundedCornerShape(Rounded.control))
+                        .background(look.button, RoundedCornerShape(Rounded.control))
                         .press(enabled = !suggesting) {
                             if (suggesting) return@press
                             val before = title
@@ -172,7 +170,7 @@ fun Asking(gateway: Gateway, acts: Acts) {
                     Text(
                         if (suggesting) "Suggesting" else "Suggest",
                         style = Type.control,
-                        color = look.text,
+                        color = if (suggesting) look.faint else look.text,
                         maxLines = 1
                     )
                 }
@@ -181,7 +179,7 @@ fun Asking(gateway: Gateway, acts: Acts) {
             val focus = remember { FocusRequester() }
             BasicTextField(
                 title, { title = it },
-                Modifier.fillMaxWidth().background(look.raise2, RoundedCornerShape(Rounded.control))
+                Modifier.fillMaxWidth().typingGround()
                     .padding(12.dp).focusRequester(focus).semantics { contentDescription = "Title" },
                 textStyle = Type.control.copy(color = look.text),
                 singleLine = true, cursorBrush = SolidColor(look.text)

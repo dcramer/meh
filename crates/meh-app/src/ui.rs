@@ -11,6 +11,7 @@ mod list_row;
 mod mark;
 mod markdown;
 mod meter;
+mod outline;
 mod path_step;
 mod popup;
 mod pressable;
@@ -28,7 +29,7 @@ mod tile;
 mod tooltip;
 
 pub use button::{
-    Compact, Hangs, PRESSED, Weight, button, button_named, button_on, button_progress,
+    Compact, Hangs, PRESSED, Unavailable, Weight, button, button_named, button_on, button_progress,
     button_width, button_with_icon, button_with_lead, disabled_button, pressable_chip,
     steady_button, toolbar_button, working,
 };
@@ -52,6 +53,7 @@ pub use mark::{
 pub use markdown::{COMPACT_LINE, compact_markdown, markdown, parsed_markdown};
 pub use meh_client::formatting::sentence;
 pub use meter::{OLD, meter, why_old};
+pub use outline::{OUTLINE, Outlined};
 pub use path_step::path_step;
 pub use popup::{MENU, float, item, popup, shade, shade_colour, still};
 pub use pressable::{

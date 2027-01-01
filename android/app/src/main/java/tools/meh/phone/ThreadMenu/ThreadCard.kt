@@ -160,7 +160,7 @@ fun ThreadCardOver(
                         scaleIn(moves, 0.94f, TransformOrigin(1f, 0f)), scaleOut(moves, 0.94f, TransformOrigin(1f, 0f))
                     )
                     .width(cardWidth).heightIn(max = (maxHeight - top).coerceAtLeast(0.dp))
-                    .clip(RoundedCornerShape(Rounded.popup)).background(look.pop).holdsFocus(focus, card::back)
+                    .clip(RoundedCornerShape(Rounded.popup)).background(look.pop).outlined(RoundedCornerShape(Rounded.popup)).holdsFocus(focus, card::back)
             ) {
                 val info = gateway.info(thread) ?: return@Box
                 AnimatedContent(
@@ -241,7 +241,7 @@ private fun Menu(gateway: Gateway, card: ThreadCard, acts: Acts, thread: String,
 private fun Models(gateway: Gateway, card: ThreadCard, list: JSONObject) {
     val lists = list.rows("lists")
     for (choice in list.rows("rows")) {
-        ChoiceRow(choice, LocalLook.current.raise3, inThread = true) { card.pick(gateway, choice) }
+        ChoiceRow(choice, LocalLook.current.buttonPointedAt, inThread = true) { card.pick(gateway, choice) }
     }
     list.obj("all")?.let { all ->
         Line()

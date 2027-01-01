@@ -1,13 +1,13 @@
 use super::{
     super::{MarkdownPreview, layout::CardHost},
-    parts::{CARD_PADDING, OverviewRow, OverviewSection, dot, overview_card, section_header},
+    parts::{CARD_PADDING, CARD_SIDES, OverviewRow, OverviewSection, dot, section_header},
 };
 use crate::{
     icon_tiles,
     shell::{At, Shell},
     tab_drag::DragFrom,
     theme::look,
-    ui::{self, Compact as _, Weight, sentence},
+    ui::{self, Compact as _, Weight, rows, sentence},
 };
 use gpui_kit::{component::text::TextViewState, prelude::FluentBuilder as _, *};
 use meh_client::{
@@ -148,6 +148,7 @@ impl Shell {
 
     pub(super) fn render_space_documents(
         &mut self,
+        host: CardHost,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -168,6 +169,7 @@ impl Shell {
                 DocumentPreview::of_memory(memory.as_ref()),
             ),
         ];
+        let ground = host.ground(&look(cx));
         let mut rows = vec![];
         for ((panel, preview), has_draft) in documents.into_iter().zip(has_draft) {
             let slot = match panel {
@@ -181,24 +183,26 @@ impl Shell {
                     None
                 }
             };
+            let markdown =
+                markdown.map(|its| render_preview(its, document_group(panel), ground, cx));
             rows.push(self.render_document(panel, preview, markdown, has_draft, window, cx));
         }
         rows.extend(self.render_space_projects(&space, cx));
-        Some(overview_card(rows, cx).into_any_element())
+        Some(rows::group(rows))
     }
 
     fn render_document(
         &self,
         panel: SpacePanel,
         preview: DocumentPreview,
-        markdown: Option<(Entity<TextViewState>, bool)>,
+        markdown: Option<AnyElement>,
         has_draft: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let look = look(cx);
         let name = panel.name();
-        let group = SharedString::from(format!("space-document-{name}"));
+        let group = document_group(panel);
         let edit = preview.can_edit.then(|| {
             document_action(
                 format!("space-panel-edit-{name}"),
@@ -238,9 +242,7 @@ impl Shell {
         });
         let actions = [draft, edit, retry].into_iter().flatten().collect();
         let body = match preview.state {
-            DocumentState::Here { .. } => {
-                markdown.map(|its| render_preview(its, group.clone(), cx))
-            }
+            DocumentState::Here { .. } => markdown,
             DocumentState::Loading { is_slow } => {
                 is_slow.then(|| preview_words("Loading…", cx).into_any_element())
             }
@@ -314,7 +316,7 @@ impl Shell {
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .p(CARD_PADDING + px(1.))
+                .p(CARD_SIDES)
                 .child(section_header("Projects", None, vec![], cx))
                 .child(div().flex().flex_wrap().gap(px(6.)).children(chips)),
         )
@@ -389,9 +391,14 @@ fn preview_words(says: impl Into<SharedString>, cx: &App) -> Div {
         .child(says.into())
 }
 
+fn document_group(panel: SpacePanel) -> SharedString {
+    SharedString::from(format!("space-document-{}", panel.name()))
+}
+
 fn render_preview(
     (view, is_truncated): (Entity<TextViewState>, bool),
     group: SharedString,
+    ground: Rgba,
     cx: &App,
 ) -> AnyElement {
     let look = look(cx);
@@ -406,7 +413,7 @@ fn render_preview(
             linear_color_stop(colour, 1.),
         )
     };
-    let (at_rest, when_hovered) = (fade_to(look.ink), fade_to(look.raise_2));
+    let (at_rest, when_hovered) = (fade_to(ground), fade_to(look.raise_2));
     let fade = did_overflow.then(|| {
         div()
             .absolute()

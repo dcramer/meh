@@ -198,7 +198,7 @@ fun LockRow(gateway: Gateway) {
 private fun LockButton(words: String, lock: PhoneLock, action: () -> Unit) {
     val look = LocalLook.current
     Box(
-        Modifier.fillMaxWidth().heightIn(min = Size.row).background(look.text, RoundedCornerShape(Rounded.control))
+        Modifier.fillMaxWidth().heightIn(min = Size.row).background(look.main, RoundedCornerShape(Rounded.control))
             .press(!lock.checking, action = action),
         contentAlignment = Alignment.Center
     ) {

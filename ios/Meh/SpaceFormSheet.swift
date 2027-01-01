@@ -123,7 +123,7 @@ struct SpaceFormSheet: View {
             .font(.control)
             .foregroundStyle(look.text)
             .padding(12)
-            .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
+            .typingGround()
             .focused($nameFocused)
             .submitLabel(.done)
             .disabled(form.submitting)
@@ -173,18 +173,18 @@ struct SpaceFormSheet: View {
                     }
                     Text(form.deviceName ?? "Pick a device")
                         .font(.control)
-                        .foregroundStyle(look.text)
+                        .foregroundStyle(form.submitting ? look.faint : look.text)
                         .lineLimit(1)
                     Spacer(minLength: 0)
                     Icon(name: "chevron-down", size: 14).foregroundStyle(look.quiet)
                 }
                 .padding(.horizontal, 12)
                 .holdsText()
-                .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
+                .background(look.button, in: RoundedRectangle(cornerRadius: Rounded.control))
                 .contentShape(Rectangle())
             }
             .menuStyle(.button)
-            .buttonStyle(Press(whenOff: 0.5))
+            .buttonStyle(Press())
             .disabled(form.submitting)
             .accessibilityLabel("Device, \(form.deviceName ?? "none")")
             .named("Device")
@@ -230,18 +230,18 @@ struct SpaceFormSheet: View {
                     HStack(spacing: 8) {
                         Text(form.groupLabel)
                             .font(.control)
-                            .foregroundStyle(look.text)
+                            .foregroundStyle(form.submitting ? look.faint : look.text)
                             .lineLimit(1)
                         Spacer(minLength: 0)
                         Icon(name: "chevron-down", size: 14).foregroundStyle(look.quiet)
                     }
                     .padding(.horizontal, 12)
                     .holdsText()
-                    .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
+                    .background(look.button, in: RoundedRectangle(cornerRadius: Rounded.control))
                     .contentShape(Rectangle())
                 }
                 .menuStyle(.button)
-                .buttonStyle(Press(whenOff: 0.5))
+                .buttonStyle(Press())
                 .disabled(form.submitting)
                 .accessibilityLabel("Group, \(form.groupLabel)")
                 .named("Group")
@@ -272,7 +272,7 @@ struct SpaceFormSheet: View {
                         .padding(.horizontal, 12)
                         .holdsText(38)
                         .background(
-                            project.selected ? look.text : look.raise2,
+                            project.selected ? look.main : look.button,
                             in: RoundedRectangle(cornerRadius: Rounded.control)
                         )
                         .contentShape(Rectangle())
@@ -301,7 +301,7 @@ struct SpaceFormSheet: View {
             .frame(maxWidth: .infinity)
             .holdsText()
             .background(
-                form.canSubmit ? look.text : look.raise3,
+                form.canSubmit ? look.main : look.button,
                 in: RoundedRectangle(cornerRadius: Rounded.control)
             )
             .contentShape(Rectangle())

@@ -73,18 +73,18 @@ struct AutomationFindingLine: Codable, Identifiable, Hashable, Sendable {
 struct Bell: View {
     let isOn: Bool
     var size: CGFloat = TalkSize.besideOthers.height
-    var ground: Color? = nil
     let action: () -> Void
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
     var body: some View {
-        let fill = isOn ? look.pick : (ground ?? (look.isDark ? look.raise : look.ink))
+        let fill = isOn ? look.pick : look.composer
         Button(action: action) {
             Icon(name: Icons.notifications, size: Size.iconAlone)
                 .foregroundStyle(isOn ? look.text : look.quiet)
                 .frame(width: size, height: size)
                 .background(fill, in: Circle())
+                .outlined(Circle())
                 .overlay {
                     if let news = gateway.news {
                         StateMark(state: news)

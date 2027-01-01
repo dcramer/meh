@@ -69,7 +69,6 @@ fun Sidebar(
     val threadSections = gateway.state.rows("sections")
     val listState = rememberLazyListState()
     var refreshing by remember { mutableStateOf(false) }
-    val fieldGround = if (look.isDark) look.raise else look.ink
     val barHeight = TalkSize.besideOthers.height
     val requester = remember { FocusRequester() }
 
@@ -460,7 +459,7 @@ fun Sidebar(
             val showClear = looking || query.isNotEmpty()
             Row(
                 Modifier.weight(1f).fillMaxHeight()
-                    .background(fieldGround, CircleShape)
+                    .background(look.composer, CircleShape).outlined(CircleShape)
                     .padding(start = 14.dp, end = if (showClear) 2.dp else 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -488,7 +487,7 @@ fun Sidebar(
                 if (showClear) IconButton("x", "Stop looking", action = ::stop)
             }
             if (!looking) {
-                BellCircle(gateway, trail.place == Place.Notifications, barHeight, fieldGround) {
+                BellCircle(gateway, trail.place == Place.Notifications, barHeight) {
                     go(Place.Notifications)
                 }
                 if (gateway.canOperate) {
@@ -498,7 +497,7 @@ fun Sidebar(
                         Box(
                             Modifier.size(barHeight).clip(CircleShape)
                                 .press(longPress = openMenu.takeIf { gateway.canCreateSpace }) { go(Place.New) }
-                                .background(look.text, CircleShape)
+                                .background(look.main, CircleShape)
                                 .semantics {
                                     contentDescription = "New thread"
                                     if (trail.place == Place.New) selected = true
@@ -607,9 +606,9 @@ private fun PageRow(gateway: Gateway, page: JSONObject, active: Boolean, action:
 }
 
 @Composable
-private fun BellCircle(gateway: Gateway, active: Boolean, size: Dp, ground: Color, action: () -> Unit) {
+private fun BellCircle(gateway: Gateway, active: Boolean, size: Dp, action: () -> Unit) {
     val look = LocalLook.current
-    val fill = if (active) look.pick else ground
+    val fill = if (active) look.pick else look.composer
     val news = gateway.state.str("news")
     val updating = gateway.state.str("updating")
     val label = when (news) {
@@ -619,7 +618,7 @@ private fun BellCircle(gateway: Gateway, active: Boolean, size: Dp, ground: Colo
     }
     Box(
         Modifier.size(size).clip(CircleShape)
-            .background(fill, CircleShape)
+            .background(fill, CircleShape).outlined(CircleShape)
             .press(action = action)
             .semantics {
                 contentDescription = label
@@ -855,11 +854,10 @@ private fun ConnectionBox(gateway: Gateway, device: String, action: () -> Unit) 
     val words = if (isNoInternet) "No internet" else gateway.cutOff(device) ?: "Can't reach ${gateway.name.ifEmpty { "your gateway" }}"
     val unsent = if (!isTooOld && gateway.outboxWaiting > 0) "${gateway.outboxWaiting} unsent" else null
     val description = if (unsent != null) "$words, $unsent" else words
-    val ground = if (look.isDark) look.raise else look.raise2
 
     Row(
         Modifier.fillMaxWidth().heightIn(min = Size.row.grown)
-            .background(ground, RoundedCornerShape(Rounded.card)),
+            .outlined(RoundedCornerShape(Rounded.card)),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
@@ -908,7 +906,7 @@ private fun ConnectionBox(gateway: Gateway, device: String, action: () -> Unit) 
             ) {
                 Box(
                     Modifier.heightIn(min = 32.dp)
-                        .background(look.text, RoundedCornerShape(Rounded.control))
+                        .background(look.main, RoundedCornerShape(Rounded.control))
                         .padding(horizontal = 14.dp),
                     contentAlignment = Alignment.Center
                 ) {

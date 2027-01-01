@@ -193,7 +193,7 @@ fun FilterField(
     val look = LocalLook.current
     BasicTextField(
         typed, type, Modifier.fillMaxWidth().heightIn(min = Size.row.grown)
-            .background(look.raise2, RoundedCornerShape(Rounded.control))
+            .typingGround()
             .padding(horizontal = 12.dp, vertical = 8.dp).semantics { contentDescription = words },
         textStyle = Type.control.copy(color = look.text), cursorBrush = SolidColor(look.text),
         keyboardOptions = KeyboardOptions(

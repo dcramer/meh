@@ -1,6 +1,6 @@
 use crate::{
     shell::Shell,
-    theme::{MONO, look},
+    theme::{MONO, faint_ground, look},
     ui::{self, rows::CORNER},
     ui_inspector::Named as _,
 };
@@ -49,7 +49,7 @@ fn head(proof: &Proof, cx: &App) -> Div {
         .items_center()
         .gap(px(10.))
         .px(px(12.))
-        .bg(look.panel)
+        .bg(faint_ground(&look))
         .child(name.flex_1().min_w_0().truncate())
         .child(
             div()
@@ -86,7 +86,7 @@ pub(super) fn render_proof(all: &[Proof], has_more: bool, cx: &App) -> Div {
             .flex()
             .items_center()
             .rounded_b(CORNER)
-            .bg(look(cx).panel)
+            .bg(faint_ground(&look(cx)))
             .child(ui::quiet("And more files", cx).text_size(SMALL))
     });
     let shown = all.iter().enumerate().map(|(at, its)| {

@@ -28,7 +28,7 @@ impl Shell {
     pub fn render_used(&self, id: ProfileId, cx: &mut Context<Self>) -> AnyElement {
         let title = format!("Last {DAYS_SHOWN} days");
         let Some(used) = self.used(id, cx) else {
-            let row = panel(cx).min_h(px(52.)).id("used");
+            let row = panel().min_h(px(52.)).id("used");
             let row = match self.usage_kept().why_not() {
                 Some(why) => row.child(ui::quiet(why, cx)),
                 None => row.child(busy("Asking your gateway", cx)),
@@ -42,7 +42,7 @@ impl Shell {
                     cx.listener(move |shell, _, window, cx| shell.new_thread_with(id, window, cx)),
                 )
             });
-            let row = panel(cx).min_h(px(52.)).justify_between();
+            let row = panel().min_h(px(52.)).justify_between();
             let row = row.child(ui::quiet("Nothing used", cx)).children(start);
             return section_with(title, div(), [row.id("used")]);
         }
@@ -61,7 +61,7 @@ impl Shell {
             all = format!("{all}, without {without}");
         }
         let look = look(cx);
-        let chart = panel(cx)
+        let chart = panel()
             .p(px(16.))
             .id("used")
             .map(|row| ui::pressable_row(row, "Activity of this profile", &look))

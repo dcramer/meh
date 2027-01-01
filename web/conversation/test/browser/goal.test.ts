@@ -122,7 +122,7 @@ test("the goal bar, sheet and edit field follow the design system tokens", async
     `const card = document.querySelector(".tray-card");
      return { height: Math.round(card.getBoundingClientRect().height), radius: getComputedStyle(card).borderTopLeftRadius, cardRadius: getComputedStyle(document.documentElement).getPropertyValue("--corner-card").trim() };`,
   );
-  assert.equal(bar.height, 44);
+  assert.equal(bar.height, 46);
   assert.equal(bar.radius, bar.cardRadius);
 
   await mobile.tab.run(`document.querySelector("button.goal").click()`);
@@ -139,16 +139,16 @@ test("the goal bar, sheet and edit field follow the design system tokens", async
   assert.equal(sheet.bg, sheet.pop);
 
   await press(mobile.tab, "Edit");
-  const mobileField = await mobile.tab.run<{ bg: string; raise2: string }>(
+  const mobileField = await mobile.tab.run<{ bg: string; composer: string }>(
     `const words = document.querySelector(".goal-words");
      const probe = document.createElement("div");
-     probe.style.background = "var(--raise-2)";
+     probe.style.background = "var(--composer)";
      document.body.append(probe);
-     const raise2 = getComputedStyle(probe).backgroundColor;
+     const composer = getComputedStyle(probe).backgroundColor;
      probe.remove();
-     return { bg: getComputedStyle(words).backgroundColor, raise2 };`,
+     return { bg: getComputedStyle(words).backgroundColor, composer };`,
   );
-  assert.equal(mobileField.bg, mobileField.raise2);
+  assert.equal(mobileField.bg, mobileField.composer);
 
   const desktop = await host.open("goal", { platform: "desktop", width: 1000, height: 700 });
   await press(desktop.tab, "Edit the goal");

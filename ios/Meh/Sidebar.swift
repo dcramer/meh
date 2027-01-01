@@ -103,7 +103,6 @@ struct Sidebar: View {
         guard case .page(let on) = place else { return false }
         return gateway.page(for: on)?.isPinned == false
     }
-    private var fieldGround: Color { look.isDark ? look.raise : look.ink }
     private var barHeight: CGFloat { TalkSize.besideOthers.holding(scale).height }
 
     private func foundKey(_ group: String, _ id: Int) -> String { "\(group):\(id)" }
@@ -644,9 +643,10 @@ struct Sidebar: View {
             .padding(.trailing, isLooking || !looking.isEmpty ? 2 : 14)
             .frame(maxWidth: .infinity)
             .frame(minHeight: barHeight)
-            .background(fieldGround, in: Capsule())
+            .background(look.composer, in: Capsule())
+            .outlined(Capsule())
             if !isLooking && !isPage {
-                Bell(isOn: place == .notifications, size: barHeight, ground: fieldGround) {
+                Bell(isOn: place == .notifications, size: barHeight) {
                     go(.notifications)
                 }
             }
@@ -657,7 +657,7 @@ struct Sidebar: View {
                     Icon(name: "square-pen", size: Size.iconAlone)
                         .foregroundStyle(look.ink)
                         .frame(width: barHeight, height: barHeight)
-                        .background(look.text, in: Circle())
+                        .background(look.main, in: Circle())
                         .contentShape(Circle())
                 }
                 .buttonStyle(Press())
@@ -883,7 +883,7 @@ private struct ConnectionBox: View {
                         .foregroundStyle(look.ink)
                         .padding(.horizontal, 14)
                         .frame(minHeight: 32)
-                        .background(look.text, in: RoundedRectangle(cornerRadius: Rounded.control))
+                        .background(look.main, in: RoundedRectangle(cornerRadius: Rounded.control))
                         .padding(.leading, 8)
                         .padding(.trailing, 6)
                         .frame(minHeight: Size.row)
@@ -894,7 +894,7 @@ private struct ConnectionBox: View {
                 .named("Update")
             }
         }
-        .background(look.isDark ? look.raise : look.raise2, in: RoundedRectangle(cornerRadius: Rounded.card))
+        .outlined(RoundedRectangle(cornerRadius: Rounded.card))
     }
 }
 
@@ -978,7 +978,7 @@ private struct ReachabilitySheet: View {
                     .foregroundStyle(look.ink)
                     .frame(maxWidth: .infinity)
                     .holdsText()
-                    .background(look.text, in: RoundedRectangle(cornerRadius: Rounded.card))
+                    .background(look.main, in: RoundedRectangle(cornerRadius: Rounded.card))
                 }
                 .buttonStyle(Press())
                 .disabled(retrying)
@@ -992,7 +992,7 @@ private struct ReachabilitySheet: View {
                         .foregroundStyle(look.ink)
                         .frame(maxWidth: .infinity)
                         .holdsText()
-                        .background(look.text, in: RoundedRectangle(cornerRadius: Rounded.card))
+                        .background(look.main, in: RoundedRectangle(cornerRadius: Rounded.card))
                 }
                 .buttonStyle(Press())
                 .named("Update")

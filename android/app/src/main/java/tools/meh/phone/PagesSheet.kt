@@ -51,7 +51,7 @@ internal fun PagesSheet(gateway: Gateway, choose: (Place) -> Unit, dismiss: () -
                 typed,
                 { typed = it },
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp)
-                    .height(Size.row).background(look.raise3, RoundedCornerShape(Rounded.control))
+                    .height(Size.row).typingGround()
                     .padding(horizontal = 12.dp).semantics { contentDescription = "Search pages" },
                 textStyle = Type.control.copy(color = look.text),
                 cursorBrush = SolidColor(look.text),

@@ -1,6 +1,6 @@
 use super::{
     has_new_key,
-    parts::{OverviewRow, OverviewSection, dot, overview_card, section_action, section_toggle},
+    parts::{OverviewRow, OverviewSection, dot, section_action, section_toggle},
     tab_id,
 };
 use crate::{
@@ -8,7 +8,7 @@ use crate::{
     shell::Shell,
     tab_drag::{DragFrom, DraggedTab},
     theme::{MONO, look},
-    ui::{self, Weight},
+    ui::{self, Unavailable as _, Weight, rows},
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
@@ -176,7 +176,7 @@ impl Shell {
 
     fn render_stop_running(&self, up: &Up, cx: &mut Context<Self>) -> Stateful<Div> {
         let is_stopping = self.is_stopping(up);
-        let mark = ui::working(is_stopping, Weight::Quiet, cx);
+        let mark = ui::working(is_stopping, cx);
         let mark = mark.unwrap_or_else(|| ui::stop_mark(look(cx).quiet).into_any_element());
         let id = SharedString::from(format!("stop-{}", up.id()));
         let name = match is_stopping {
@@ -346,12 +346,12 @@ impl Shell {
         let changed = changed.filter(|plugin| plugin.glance.is_some());
         let Some(prs) = prs else {
             let row = self.render_changes(changed?, next, window, cx);
-            return Some(overview_card(vec![row], cx).into_any_element());
+            return Some(rows::group([row]));
         };
         let (mut rows, all) = self.render_pull_requests(&prs, next, window, cx);
         rows.extend(changed.map(|plugin| self.render_changes(plugin, None, window, cx)));
         let section = OverviewSection::new("Pull requests").count(prs.each.len());
-        Some(section.action(all).card(rows, cx).render(cx))
+        Some(section.action(all).card(rows).render(cx))
     }
 
     fn render_changes(
@@ -519,7 +519,8 @@ impl Shell {
         ui::button("does-next", button.label.clone(), weight, cx)
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .children(ui::working(is_doing, weight, cx))
+            .unavailable(is_doing, weight, cx)
+            .children(ui::working(is_doing, cx))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 cx.stop_propagation();
                 let Some(question) = button.confirm.clone() else {

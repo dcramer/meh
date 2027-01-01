@@ -414,10 +414,10 @@ impl Shell {
         let limits = limits::limits(index, id, &[], meh_client::now_ms());
         let windows = limits.windows;
         let row = if !windows.is_empty() {
-            let row = panel(cx).p(px(16.));
+            let row = panel().p(px(16.));
             row.child(meters(id, windows, cx)).id("limits")
         } else {
-            let row = panel(cx).min_h(px(52.)).justify_between().id("limits");
+            let row = panel().min_h(px(52.)).justify_between().id("limits");
             if index.state.pays_per_use(profile) {
                 return None;
             }

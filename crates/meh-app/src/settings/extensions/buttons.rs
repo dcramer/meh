@@ -3,8 +3,7 @@ use crate::{
     overlays::then,
     shell::{At, Shell},
     theme::look,
-    ui::{self, Weight},
-    ui_inspector,
+    ui::{self, Unavailable as _, Weight},
 };
 use gpui_kit::*;
 use meh_client::{
@@ -122,11 +121,7 @@ impl Shell {
             _ => false,
         };
         if busy {
-            return Some(
-                ui::button_progress(drawn, weight, cx)
-                    .opacity(0.5)
-                    .children(ui_inspector::off(true)),
-            );
+            return Some(ui::button_progress(drawn.unavailable(true, weight, cx), cx));
         }
         let it = it.clone();
         Some(drawn.on_click(cx.listener(move |shell, _, window, cx| {

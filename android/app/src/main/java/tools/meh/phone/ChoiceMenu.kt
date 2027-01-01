@@ -203,11 +203,12 @@ private fun Card(choosing: Choosing, card: ChoiceCard, height: Dp, behind: Int, 
     val focuses = if (behind > 0) Modifier.leadsTo(focus) else Modifier.holdsFocus(focus, choosing::back)
     Box(
         isBehind.then(focuses).scale(smaller).size(cardWidth, height).clip(RoundedCornerShape(Rounded.popup)).background(look.pop)
+            .outlined(RoundedCornerShape(Rounded.popup))
     ) {
         Column(Modifier.padding(aroundRows)) {
             ChoiceHead(card.name, card.isFirst, if (card.isFirst) choosing::close else choosing::back)
             Column(Modifier.verticalScroll(key(card.name) { rememberScrollState() })) {
-                for (choice in card.rows) ChoiceRow(choice, look.raise3) { choosing.pick(choice) }
+                for (choice in card.rows) ChoiceRow(choice, look.buttonPointedAt) { choosing.pick(choice) }
                 card.all?.let { all ->
                     Line()
                     ChoiceLine(json("icon" to "search"), all.str("name"), all.str("count"), action = choosing::showAll)

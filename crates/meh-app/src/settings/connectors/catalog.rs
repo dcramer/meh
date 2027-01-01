@@ -149,7 +149,7 @@ impl Shell {
         let drawn = Entry { act, ..entry }.draw(room, window, cx);
         let who = drawn.who.id(SharedString::from(format!("about-{key}")));
         let who = who.h_full().tooltip(tip);
-        cell(cx).child(inside().child(who).children(drawn.ends))
+        cell().child(inside().child(who).children(drawn.ends))
     }
 
     fn adds_offer(
@@ -280,8 +280,8 @@ fn what_you_agree_to(
     (says, [runs].into_iter().chain(sets).collect())
 }
 
-fn cell(cx: &App) -> Div {
-    panel(cx).p(px(0.)).gap(px(0.)).items_stretch()
+fn cell() -> Div {
+    panel().p(px(0.)).gap(px(0.)).items_stretch()
 }
 
 fn inside() -> Div {

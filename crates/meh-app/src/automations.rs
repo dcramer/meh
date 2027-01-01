@@ -9,7 +9,7 @@ use crate::{
     settings::page::{centred, page_header},
     theme::look,
     ui::{
-        self, Compact as _, Weight, heading,
+        self, Compact as _, Outlined as _, Weight, heading,
         segments::{segment, segments},
     },
 };
@@ -276,7 +276,7 @@ impl AutomationsView {
             .px(px(14.))
             .py(px(11.))
             .rounded(ui::corner::CARD)
-            .bg(look.panel)
+            .outlined(&look)
             .child(
                 div()
                     .flex()
@@ -492,7 +492,7 @@ impl AutomationsView {
             .px(px(14.))
             .py(px(11.))
             .rounded(ui::corner::CARD)
-            .bg(look.panel)
+            .outlined(&look)
             .child(
                 div()
                     .flex()

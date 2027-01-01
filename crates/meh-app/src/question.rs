@@ -1,7 +1,7 @@
 use crate::{
     theme::look,
     ui::{
-        self,
+        self, Outlined as _,
         dialog::{self, BadgeTone},
         rows::{CORNER, panel},
     },
@@ -241,7 +241,8 @@ fn groups(
 
 pub fn side_by_side(brings: &[Line], may: &[Line], runs: Option<&str>, cx: &App) -> Div {
     let columns = groups(brings, may, runs, cx).map(|all| all.flex_1().min_w(COLUMN));
-    panel(cx)
+    panel()
+        .outlined(&look(cx))
         .items_start()
         .gap(px(24.))
         .py(px(16.))
@@ -288,8 +289,7 @@ pub fn source_link(source: &Source, on_page: bool, cx: &App) -> Stateful<Div> {
         .flex()
         .gap(px(10.))
         .when(on_page, |row| {
-            row.bg(look.panel)
-                .px(px(16.))
+            row.px(px(16.))
                 .py(px(10.))
                 .min_h(px(62.))
                 .gap(px(16.))

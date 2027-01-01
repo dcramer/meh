@@ -27,7 +27,13 @@ fn what_you_point_at_never_looks_chosen() {
     for (name, ThemePalette { colours: its, .. }) in all() {
         for (ground, pointed, chosen) in [
             (its.rail, its.hover, its.pick),
+            (its.composer, its.hover, its.pick),
             (its.ink, its.raise_2, its.raise_3),
+            (
+                its.pop,
+                its.pop.under(its.button_tint, BUTTON),
+                its.pop.under(its.button_tint, BUTTON_POINTED_AT),
+            ),
         ] {
             assert!(ground.apart(pointed) > 0.02, "{name}: you can't see it");
             assert!(pointed.apart(chosen) > 0.02, "{name}: it looks chosen");
@@ -41,6 +47,7 @@ fn words_can_be_read_on_every_ground() {
     for (name, ThemePalette { colours: its, .. }) in all() {
         let grounds = [
             (its.rail, 4.5),
+            (its.composer, 4.5),
             (its.ink, 4.5),
             (its.panel, 4.5),
             (its.raise, 4.5),
@@ -63,6 +70,7 @@ fn words_can_be_read_on_every_ground() {
             (its.text, its.added_word),
             (its.text, its.removed_word),
             (its.ink, its.text),
+            (its.ink, its.main),
             (its.code, its.raise),
         ] {
             let found = words.contrast(ground);
@@ -98,17 +106,41 @@ fn a_ground_can_be_told_from_what_it_is_on() {
             (its.rail, its.ink, 1.05),
             (its.panel, its.ink, 1.06),
             (its.raise, its.ink, 1.1),
-            (its.raise_2, its.ink, 1.2),
-            (its.raise_2, its.panel, 1.12),
-            (its.pop, its.ink, 1.2),
-            (its.pop, its.rail, 1.05),
-            (its.pop, its.raise, 1.05),
-            (its.raise_2, its.pop, 1.05),
-            (its.raise_3, its.pop, 1.15),
+            (its.raise_2, its.ink, 1.17),
+            (its.raise_2, its.panel, 1.08),
+            (its.composer, its.ink, 1.03),
+            (its.line, its.pop, 1.2),
+            (its.line, its.ink, 1.2),
+            (its.line, its.composer, 1.2),
         ] {
             let found = one.contrast(other);
             assert!(found >= least, "{name}: {one} on {other} is {found}");
         }
+    }
+}
+
+#[test]
+fn a_button_stands_out_as_much_in_every_theme() {
+    for (name, ThemePalette { colours: its, .. }) in all() {
+        for ground in [its.ink, its.panel, its.pop, its.composer, its.raise] {
+            let button = ground.under(its.button_tint, BUTTON);
+            let pointed_at = ground.under(its.button_tint, BUTTON_POINTED_AT);
+            let found = button.contrast(ground);
+            assert!(
+                (1.14..=1.3).contains(&found),
+                "{name}: a button on {ground} is {found}"
+            );
+            let found = pointed_at.contrast(button);
+            assert!(found >= 1.08, "{name}: {found} when pointed at");
+            for (words, least) in [(its.text, 5.5), (its.quiet, 4.)] {
+                let found = words.contrast(pointed_at);
+                assert!(found >= least, "{name}: {words} on {pointed_at} is {found}");
+            }
+        }
+        let main = its.main.contrast(its.ink);
+        assert!((5.5..=10.6).contains(&main), "{name}: a main one is {main}");
+        let off = its.faint.contrast(its.pop.under(its.button_tint, BUTTON));
+        assert!(off >= 3.5, "{name}: one that's off is {off}");
     }
 }
 

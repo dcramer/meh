@@ -1,7 +1,7 @@
 use crate::{
     chart_marks,
     theme::{AppTheme, MONO, look},
-    ui::{self, Holes, rows::CORNER},
+    ui::{self, Holes, Outlined as _, rows::CORNER},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -146,18 +146,18 @@ pub fn trend(trend: &[Told], key: &str, holes: &Holes, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn card(ground: Rgba) -> Div {
+fn card(cx: &App) -> Div {
     div()
         .w_full()
         .py(px(9.))
         .flex()
         .flex_col()
-        .bg(ground)
         .rounded(CORNER)
+        .outlined(&look(cx))
         .text_size(ui::text::CONTROL)
 }
 
-pub fn shares(shares: &[Share], ground: Rgba, cx: &App) -> AnyElement {
+pub fn shares(shares: &[Share], cx: &App) -> AnyElement {
     let look = look(cx);
     let long = placed(shares.iter().map(|share| Some(share.value)));
     let bars = shares.iter().zip(long).map(|(it, long)| {
@@ -185,7 +185,7 @@ pub fn shares(shares: &[Share], ground: Rgba, cx: &App) -> AnyElement {
             )
             .child(number(it.says.clone()).flex_none().w(px(SAYS)))
     });
-    card(ground).children(bars).into_any_element()
+    card(cx).children(bars).into_any_element()
 }
 
 fn stat_colours(stat: &Stat, look: &AppTheme) -> (Rgba, Rgba) {
@@ -199,7 +199,7 @@ fn stat_colours(stat: &Stat, look: &AppTheme) -> (Rgba, Rgba) {
     (value, detail)
 }
 
-pub fn stats(stats: &[Stat], ground: Rgba, cx: &App) -> AnyElement {
+pub fn stats(stats: &[Stat], cx: &App) -> AnyElement {
     let look = look(cx);
     let min_width = if stats.len() == 4 {
         140.
@@ -251,7 +251,7 @@ pub fn stats(stats: &[Stat], ground: Rgba, cx: &App) -> AnyElement {
         .w_full()
         .rounded(CORNER)
         .overflow_hidden()
-        .bg(ground)
+        .outlined(&look)
         .child(
             div()
                 .w_full()
@@ -272,7 +272,6 @@ pub fn chart(
     markers: &[ChartMarker],
     unit: Option<ChartUnit>,
     key: &str,
-    ground: Rgba,
     holes: &Holes,
     cx: &App,
 ) -> AnyElement {
@@ -574,7 +573,7 @@ pub fn chart(
             .child(div().relative().w_full().h(px(16.)).children(x_ticks))
     });
 
-    card(ground)
+    card(cx)
         .py(px(14.))
         .gap(px(10.))
         .children(header)
@@ -590,7 +589,7 @@ pub fn number(says: impl Into<SharedString>) -> Div {
         .child(says.into())
 }
 
-pub fn table(head: &[String], rows: &[Vec<String>], ground: Rgba, cx: &App) -> AnyElement {
+pub fn table(head: &[String], rows: &[Vec<String>], cx: &App) -> AnyElement {
     let others = OTHER_COLUMNS / head.len().saturating_sub(1).max(1) as f32;
     let line = |cells: &[String]| {
         let cells = cells.iter().enumerate().map(|(at, says)| match at {
@@ -608,7 +607,7 @@ pub fn table(head: &[String], rows: &[Vec<String>], ground: Rgba, cx: &App) -> A
         .text_size(ui::text::NOTE)
         .text_color(look(cx).quiet);
     let rows = rows.iter().map(|row| line(row));
-    card(ground).child(head).children(rows).into_any_element()
+    card(cx).child(head).children(rows).into_any_element()
 }
 
 pub fn bars(

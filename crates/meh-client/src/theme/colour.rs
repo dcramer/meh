@@ -53,6 +53,15 @@ impl Colour {
         Lab([0, 1, 2].map(between)).colour()
     }
 
+    pub fn under(self, over: Self, opacity: f64) -> Self {
+        let blended = [16, 8, 0].map(|shift| {
+            let part = |colour: Self| f64::from(colour.0 >> shift & 0xff);
+            let mixed = part(over) * opacity + part(self) * (1. - opacity);
+            (mixed.round() as u32) << shift
+        });
+        Self(blended.into_iter().sum())
+    }
+
     pub fn as_light_as(self, lightness: f64) -> Self {
         let Lab([_, a, b]) = self.lab();
         Lab([lightness, a, b]).colour()

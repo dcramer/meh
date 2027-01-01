@@ -81,10 +81,8 @@ impl Table {
 
     pub fn label(self, title: &str, cx: &App) -> Stateful<Div> {
         let title = title.to_owned();
-        let colour = look(cx).panel;
-        panel(cx)
+        panel()
             .id(SharedString::from(format!("label-{title}")))
-            .bg(Rgba { a: 0.6, ..colour })
             .h(px(28.))
             .py(px(0.))
             .child(ui::label(title, cx))
@@ -145,7 +143,7 @@ impl Table {
             .chevron
             .filter(|_| self.is_wide)
             .map(|icon| ui::icon(icon).text_color(look.faint));
-        panel(cx)
+        panel()
             .id(row.id)
             .named(row.name)
             .relative()

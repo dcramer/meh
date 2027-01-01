@@ -52,14 +52,14 @@
   .plan .done { background: var(--meh-quiet); }
   .plan .in-progress { background: var(--meh-text); }
 
-  #tools { position: absolute; right: 10px; bottom: 10px; display: flex; gap: 2px; padding: 3px; border-radius: calc(var(--meh-radius-control) + 3px); background: var(--meh-raised-more); cursor: default; }
+  #tools { position: absolute; right: 10px; bottom: 10px; display: flex; gap: 2px; padding: 2px; border: 1px solid color-mix(in srgb, var(--meh-line) 50%, transparent); border-radius: calc(var(--meh-radius-control) + 3px); background: var(--meh-background); cursor: default; }
   .tool { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--meh-radius-control); color: var(--meh-quiet); }
   .tool meh-icon { width: 16px; height: 16px; }
-  .tool[aria-pressed="true"] { color: var(--meh-text); background: color-mix(in srgb, var(--meh-raised-more), var(--meh-text) 10%); }
-  @media (hover: hover) { .tool:hover { color: var(--meh-text); background: color-mix(in srgb, var(--meh-raised-more), var(--meh-text) 8%); } }
+  .tool[aria-pressed="true"] { color: var(--meh-text); background: var(--meh-raised-more); }
+  @media (hover: hover) { .tool:hover { color: var(--meh-text); background: var(--meh-raised); } }
   @media (pointer: coarse) { .tool { width: 40px; height: 40px; } }
 
-  #details { position: absolute; inset: 8px 8px 8px auto; width: 300px; box-sizing: border-box; display: flex; flex-direction: column; padding: 12px; border-radius: var(--meh-radius-popup); background: var(--meh-raised-more); cursor: auto; }
+  #details { position: absolute; inset: 8px 8px 8px auto; width: 300px; box-sizing: border-box; display: flex; flex-direction: column; padding: 11px; border: 1px solid color-mix(in srgb, var(--meh-line) 50%, transparent); border-radius: var(--meh-radius-popup); background: var(--meh-background); cursor: auto; }
   #details[hidden] { display: none; }
   .is-narrow #details { inset: auto 8px 8px; width: auto; height: min(300px, 55%); }
   #details .head { flex: none; }
@@ -73,7 +73,7 @@
   .about > * { margin: 10px 0 0; overflow-wrap: anywhere; }
   .about .text { white-space: pre-wrap; }
   .about .quiet { color: var(--meh-quiet); }
-  .about .bubble { width: fit-content; max-width: 90%; box-sizing: border-box; margin-left: auto; padding: 7px 12px; border-radius: 14px; background: color-mix(in srgb, var(--meh-raised-more), var(--meh-text) 12%); white-space: pre-wrap; }
+  .about .bubble { width: fit-content; max-width: 90%; box-sizing: border-box; margin-left: auto; padding: 7px 12px; border-radius: 14px; background: var(--meh-raised-more); white-space: pre-wrap; }
   .about .todo { padding: 0; list-style: none; font-size: 12.5px; color: var(--meh-quiet); }
   .todo li { padding: 3px 0; }
   .todo .in-progress { color: var(--meh-text); }

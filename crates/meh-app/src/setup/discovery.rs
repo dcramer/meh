@@ -1,11 +1,11 @@
 use crate::{
     setup::{
         Moved, Pick, Setup, Step, Whose,
-        first_run::{answer, chevron, group, own_name},
+        first_run::{answer, chevron, own_name},
         standing_here,
     },
     shell::Shell,
-    ui::{self, Hangs as _, Weight, busy, heading},
+    ui::{self, Hangs as _, Weight, busy, heading, rows::group},
 };
 use gpui_kit::*;
 use meh_client::link::Following;
@@ -183,7 +183,7 @@ impl Shell {
                     cx.listener(move |shell, _, _, cx| shell.ask_to_be_let_in(gateway.clone(), cx)),
                 )
         });
-        group(rows.collect()).into_any_element()
+        group(rows)
     }
 
     pub fn render_already_uses_meh(&self, setup: &Setup, cx: &mut Context<Self>) -> AnyElement {

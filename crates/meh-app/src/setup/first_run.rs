@@ -11,7 +11,10 @@ use crate::{
     shell::{Shell, logo},
     theme::look,
     titlebar,
-    ui::{self, Hangs as _, Ring as _, Weight, busy, field, heading, sentence, text, trouble_line},
+    ui::{
+        self, Hangs as _, Ring as _, Unavailable as _, Weight, busy, field, heading, rows::group,
+        sentence, text, trouble_line,
+    },
     ui_inspector::{self, Named as _},
     zoom,
 };
@@ -38,7 +41,6 @@ use meh_proto::id::DeviceId;
 const FACE_WIDTH: Pixels = px(440.);
 const ROOM_FOR_A_FACE: Pixels = px(900.);
 const ROOM_TO_SPARE: Pixels = px(700.);
-const CORNER: Pixels = ui::corner::POPUP;
 const MANY_SYSTEMS: usize = 4;
 const MOST_OFFERS: usize = 100;
 const WHERE_LINKS_ARE: &str = "On your other computer: Add device, Computer, Copy a link.";
@@ -51,15 +53,6 @@ pub fn own_name() -> &'static str {
     } else {
         "computer"
     }
-}
-
-pub fn group(rows: Vec<Stateful<Div>>) -> Div {
-    let last = rows.len().saturating_sub(1);
-    let rows = rows.into_iter().enumerate().map(|(at, row)| {
-        row.when(at == 0, |row| row.rounded_t(CORNER))
-            .when(at == last, |row| row.rounded_b(CORNER))
-    });
-    div().flex().flex_col().gap(px(1.)).children(rows)
 }
 
 fn plain_row(
@@ -88,7 +81,6 @@ pub(super) fn led_by(
         .min_h(px(56.))
         .px(px(15.))
         .py(px(10.))
-        .bg(look.raise)
         .ring(look.focus)
         .children(lead)
         .child(
@@ -331,10 +323,7 @@ impl Shell {
         } else {
             "Where should your agents run?"
         };
-        let mut content = vec![
-            heading(title).into_any_element(),
-            group(rows).into_any_element(),
-        ];
+        let mut content = vec![heading(title).into_any_element(), group(rows)];
         if is_removed {
             content.insert(
                 1,
@@ -360,8 +349,7 @@ impl Shell {
             return content;
         }
         let back = ui::button("stay", "Back", Weight::Plain, cx)
-            .when(waiting, |button| button.opacity(0.5))
-            .children(ui_inspector::off(waiting))
+            .unavailable(waiting, Weight::Plain, cx)
             .on_click(cx.listener(move |shell, _, window, cx| match is_leaving {
                 true => shell.stay(window, cx),
                 false if !waiting => shell.back_to_the_start(cx),
@@ -462,8 +450,7 @@ impl Shell {
         let waiting = setup.waiting && !is_reaching;
         let is_let_in = setup.stage.is_let_in();
         let back = ui::button("start-over", "Back", Weight::Plain, cx)
-            .when(is_let_in, |button| button.opacity(0.5))
-            .children(ui_inspector::off(is_let_in))
+            .unavailable(is_let_in, Weight::Plain, cx)
             .on_click(cx.listener(move |shell, _, window, cx| match is_reaching {
                 true => shell.stop_reaching(window, cx),
                 false => shell.back_to_the_start(cx),
@@ -547,8 +534,7 @@ impl Shell {
         let other = ui::button("by-hand", other, Weight::Quiet, cx)
             .hangs_right()
             .text_color(look(cx).quiet)
-            .when(waiting, |button| button.opacity(0.5))
-            .children(ui_inspector::off(waiting))
+            .unavailable(waiting, Weight::Quiet, cx)
             .on_click(cx.listener(move |shell, _, window, cx| {
                 let Some(setup) = shell.setup.as_mut().filter(|setup| !setup.waiting) else {
                     return;
@@ -579,8 +565,7 @@ impl Shell {
         ui::button("later", "I'll do this later", Weight::Quiet, cx)
             .hangs_right()
             .text_color(look(cx).quiet)
-            .when(waiting, |button| button.opacity(0.5))
-            .children(ui_inspector::off(waiting))
+            .unavailable(waiting, Weight::Quiet, cx)
             .on_click(cx.listener(move |shell, _, window, cx| {
                 if !waiting {
                     shell.leave_projects(None, window, cx);
@@ -690,7 +675,7 @@ impl Shell {
         waiting: bool,
         chosen: &Option<Offer>,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> AnyElement {
         let look = look(cx);
         let now = meh_client::now_ms();
         let rows = offers.into_iter().enumerate().map(|(at, offer)| {
@@ -714,7 +699,7 @@ impl Shell {
                     shell.take_offer(offer.clone(), window, cx)
                 }))
         });
-        group(rows.collect())
+        group(rows)
     }
 
     fn offer_to_sign_in(&self, waiting: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -750,7 +735,7 @@ impl Shell {
                     }))
             }
         };
-        Some(group(vec![row]).into_any_element())
+        Some(group(vec![row]))
     }
 
     pub(super) fn which_device(

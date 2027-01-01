@@ -34,7 +34,7 @@ struct PanelRowView: View {
                     .padding(.bottom, 10)
             }
         }
-        .background(look.panel)
+        .background(look.ink)
     }
 
     private func inside(opens: Bool) -> some View {

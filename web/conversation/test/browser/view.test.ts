@@ -224,8 +224,8 @@ test("design tokens follow the platform and reduced motion, not viewport width",
   const mobile = await readTokens(wideMobile);
   assert.equal(mobile["--meh-radius-control"], "10px");
   assert.equal(mobile["--meh-radius-card"], "14px");
-  assert.equal(mobile["--meh-radius-popup"], "20px");
-  assert.equal(mobile["--meh-radius-frame"], "26px");
+  assert.equal(mobile["--meh-radius-popup"], "16px");
+  assert.equal(mobile["--meh-radius-frame"], "20px");
   assert.equal(mobile["--meh-control-height"], "44px");
 });
 
@@ -258,7 +258,7 @@ test("controls look native by default and unlayered page styles win", async () =
       pressed: { width: number; weight: string; background: string };
       primary: { background: string; color: string; weight: string };
       quiet: { background: string };
-      disabled: { opacity: number };
+      disabled: { opacity: number; isFainter: boolean };
       gone: { display: string };
       custom: { height: number; background: string };
       field: { fontSize: number; border: string; background: string };
@@ -278,7 +278,7 @@ test("controls look native by default and unlayered page styles win", async () =
         pressed: { width: rect("pressed").width, weight: style("pressed").fontWeight, background: style("pressed").backgroundColor },
         primary: { background: style("primary").backgroundColor, color: style("primary").color, weight: style("primary").fontWeight },
         quiet: { background: style("quiet").backgroundColor },
-        disabled: { opacity: parseFloat(style("disabled").opacity) },
+        disabled: { opacity: parseFloat(style("disabled").opacity), isFainter: style("disabled").color !== style("plain").color },
         gone: { display: style("gone").display },
         custom: { height: Math.round(rect("custom").height), background: style("custom").backgroundColor },
         field: { fontSize: parseFloat(style("field").fontSize), border: style("field").borderTopStyle, background: style("field").backgroundColor },
@@ -293,29 +293,31 @@ test("controls look native by default and unlayered page styles win", async () =
       };
     `);
 
+  const mixed = (color: string) => color.match(/[\d.]+/g)!.slice(0, 3).map((part) => Math.round(Number(part) * 255));
+
   const desktop = await pages.open({ code: "", html, platform: "desktop" });
   const d = await readControls(desktop);
   assert.equal(d.plain.height, 28);
   assert.equal(d.plain.radius, "6px");
   assert.equal(d.plain.border, "none");
   assert.equal(d.pressed.weight, "400");
-  assert.equal(d.primary.background, "rgb(241, 239, 235)");
-  assert.equal(d.primary.color, "rgb(25, 26, 29)");
+  assert.deepEqual(mixed(d.primary.background), [203, 202, 199]);
+  assert.equal(d.primary.color, "rgb(20, 21, 23)");
   assert.equal(d.primary.weight, "600");
   assert.equal(d.quiet.background, "rgba(0, 0, 0, 0)");
-  assert.equal(d.disabled.opacity, 0.45);
+  assert.deepEqual(d.disabled, { opacity: 1, isFainter: true });
   assert.equal(d.gone.display, "none");
   assert.equal(d.custom.height, 26);
   assert.equal(d.custom.background, "rgb(1, 2, 3)");
   assert.equal(d.field.fontSize, 14);
-  assert.equal(d.field.border, "none");
-  assert.equal(d.field.background, "rgb(54, 55, 58)");
-  assert.equal(d.phone.background, "rgb(54, 55, 58)");
-  assert.equal(d.day.background, "rgb(54, 55, 58)");
-  assert.equal(d.notes.border, "none");
-  assert.equal(d.notes.background, "rgb(54, 55, 58)");
+  assert.equal(d.field.border, "solid");
+  assert.equal(d.field.background, "rgba(0, 0, 0, 0)");
+  assert.equal(d.phone.background, "rgba(0, 0, 0, 0)");
+  assert.equal(d.day.background, "rgba(0, 0, 0, 0)");
+  assert.equal(d.notes.border, "solid");
+  assert.equal(d.notes.background, "rgba(0, 0, 0, 0)");
   assert.equal(d.pick.border, "none");
-  assert.equal(d.pick.background, "rgb(54, 55, 58)");
+  assert.equal(d.pick.background, "rgb(42, 43, 45)");
   assert.equal(d.bar.height, 6);
   assert.equal(d.bar.accent, "rgb(241, 239, 235)");
   assert.equal(d.green.accent, "rgb(1, 128, 1)");
@@ -331,9 +333,9 @@ test("controls look native by default and unlayered page styles win", async () =
 
   const light = await pages.open({ code: "", html, theme: "light", platform: "desktop" });
   const l = await readControls(light);
-  assert.equal(l.primary.background, "rgb(27, 28, 30)");
-  assert.equal(l.primary.color, "rgb(255, 255, 255)");
-  assert.equal(l.field.background, "rgb(216, 214, 210)");
+  assert.deepEqual(mixed(l.primary.background), [64, 65, 66]);
+  assert.equal(l.primary.color, "rgb(246, 244, 240)");
+  assert.equal(l.pick.background, "rgb(220, 218, 214)");
 
   const mobile = await pages.open({ code: "", html, platform: "mobile" });
   const m = await readControls(mobile);

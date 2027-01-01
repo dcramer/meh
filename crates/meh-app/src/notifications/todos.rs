@@ -293,7 +293,11 @@ impl Shell {
         })
     }
 
-    pub(super) fn render_todos(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_todos(
+        &self,
+        is_followed: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let rows = self.todos(cx).into_iter();
         let rows = rows.map(|row| self.render_todo(row, Place::Bell, cx));
         let mut rows: Vec<_> = rows.collect();
@@ -306,10 +310,10 @@ impl Shell {
                 .flex()
                 .flex_none()
                 .flex_col()
-                .mb(px(6.))
-                .p(px(3.))
-                .rounded(ui::corner::CARD)
-                .bg(look(cx).raise_2)
+                .when(is_followed, |todos| {
+                    let todos = todos.mb(px(6.)).pb(px(6.));
+                    todos.border_b_1().border_color(look(cx).line)
+                })
                 .children(rows)
                 .into_any_element()
         })

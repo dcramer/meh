@@ -148,12 +148,9 @@ fun PanelContent(
                     Spacer(Modifier.height(6.dp))
                 }
                 itemsIndexed(rows) { index, row ->
-                    val top = if (index == 0) Rounded.popup else 0.dp
-                    val bottom = if (index == rows.lastIndex) Rounded.popup else 0.dp
-                    Box(Modifier.clip(RoundedCornerShape(top, top, bottom, bottom))) {
+                    Box(Modifier.listedRow(index == 0, index == rows.lastIndex)) {
                         PanelRow(on, row)
                     }
-                    Spacer(Modifier.height(2.dp))
                 }
             }
         }
@@ -427,8 +424,7 @@ private fun PanelCopyField(on: OnPanel, node: JSONObject) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(Rounded.card))
-                .background(look.raise2)
+                .outlined(RoundedCornerShape(Rounded.card))
                 .padding(6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -444,7 +440,7 @@ private fun PanelCopyField(on: OnPanel, node: JSONObject) {
             Row(
                 Modifier
                     .clip(RoundedCornerShape(Rounded.control))
-                    .background(if (primary) look.text else look.raise)
+                    .background(if (primary && value.isNotEmpty()) look.main else look.button)
                     .press(value.isNotEmpty()) {
                         val clipboard = on.gateway.context.getSystemService(android.content.ClipboardManager::class.java)
                         clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Copied", value))
@@ -454,7 +450,7 @@ private fun PanelCopyField(on: OnPanel, node: JSONObject) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                val fg = if (primary) look.ink else look.text
+                val fg = if (value.isEmpty()) look.faint else if (primary) look.ink else look.text
                 Icon("copy", 13.dp, fg)
                 Text(
                     "Copy",

@@ -149,7 +149,7 @@ mod tests {
         let opts = ArtifactDocumentOptions {
             theme: Theme::Dark,
             platform: Platform::Desktop,
-            style: BTreeMap::from([("--meh-background".into(), "#191a1d".into())]),
+            style: BTreeMap::from([("--meh-background".into(), "#141517".into())]),
             initial_state: json!({"layer": "deposits"}),
             state_rev: 3,
             state_schema_version: 1,

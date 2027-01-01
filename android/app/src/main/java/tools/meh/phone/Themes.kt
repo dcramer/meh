@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -37,7 +38,7 @@ internal fun Themes(gateway: Gateway, dismiss: () -> Unit) {
         BasicTextField(
             typed, { typed = it },
             Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp)
-                .height(Size.row).background(look.raise3, RoundedCornerShape(Rounded.control))
+                .height(Size.row).typingGround()
                 .padding(horizontal = 12.dp).semantics { contentDescription = "Search themes" },
             textStyle = Type.control.copy(color = look.text),
             cursorBrush = SolidColor(look.text),
@@ -84,7 +85,7 @@ internal fun ThemeMark(theme: Theme) {
 @Composable
 private fun ThemeChoice(theme: Theme, chosen: Boolean, choose: () -> Unit) {
     val look = LocalLook.current
-    val ground = if (chosen) look.raise3 else look.pop
+    val ground = if (chosen) look.buttonPointedAt.compositeOver(look.pop) else look.pop
     Row(
         Modifier.fillMaxWidth().height(Size.bar.grown).press(action = choose)
             .background(ground, RoundedCornerShape(Rounded.control))

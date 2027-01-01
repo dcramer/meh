@@ -46,26 +46,26 @@ struct AboutScreen: View {
             TopBar(title: "About meh", back: back) { EmptyView() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    VStack(spacing: 2) {
+                    VStack(spacing: 1) {
                         FactRow(label: "Version", value: version)
                         FactRow(label: "Gateway", value: gateway.gatewayName ?? "Not paired")
                         FactRow(label: "License", value: About.its?.license ?? "")
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
-                    VStack(spacing: 2) {
+                    .outlinedGroup()
+                    VStack(spacing: 1) {
                         HubRow(icon: "globe", title: "Changelog", value: "GitHub") {
                             if let changelog = About.its?.changelog { openURL(changelog) }
                         }
                         HubRow(icon: "file", title: "Credits", action: openCredits)
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                    .outlinedGroup()
                     Panel {
                         Text("The app keeps its device key, your gateway address, drafts, unsent messages, and cached copies of recent threads. Full conversations stay on your workers.")
                             .font(.control)
                             .foregroundStyle(look.quiet)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                    .outlinedGroup()
                 }
                 .settingsPage(in: column)
             }

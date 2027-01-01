@@ -4,11 +4,11 @@ use crate::{
     shell::{At, Shell},
     ui::{
         self,
-        rows::{CORNER, Head, Row, group},
+        rows::{Head, Row, group, listed as listed_row},
         segments::{segment, segments},
     },
 };
-use gpui_kit::{component::input::InputState, prelude::FluentBuilder as _, *};
+use gpui_kit::{component::input::InputState, *};
 use meh_client::{
     connectors::{
         self,
@@ -196,9 +196,7 @@ impl Shell {
                 let is_chosen = Some(listed.lines.chosen() == Some(row));
                 let server = server.unwrap_or_default();
                 let tool = self.a_tool_row(*at, &tools.all[*at], &server, is_chosen, cx);
-                tool.when(row == 0, |tool| tool.rounded_t(CORNER))
-                    .when(row + 1 == listed.found.len(), |tool| tool.rounded_b(CORNER))
-                    .into_any_element()
+                listed_row(tool, row, listed.found.len(), cx).into_any_element()
             }
             None => {
                 let left_out = formatting::count(tools.left_out as u64, "more tool");
@@ -206,7 +204,7 @@ impl Shell {
                 left_out.px(px(16.)).pt(px(10.)).into_any_element()
             }
         };
-        let below = if is_last { px(48.) } else { px(2.) };
+        let below = if is_last { px(48.) } else { px(0.) };
         centred(div().pb(below).child(content)).into_any_element()
     }
 }

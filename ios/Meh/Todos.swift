@@ -14,7 +14,7 @@ struct TodoRow: View {
     private var actions: [DeviceAction] { row.actions ?? [] }
 
     private var ground: UnevenRoundedRectangle {
-        let (top, bottom) = (isFirst ? Rounded.card : 0, isLast && proof.isEmpty ? Rounded.card : 0)
+        let (top, bottom) = (isFirst ? Rounded.popup : 0, isLast && proof.isEmpty ? Rounded.popup : 0)
         return UnevenRoundedRectangle(
             topLeadingRadius: top, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom, topTrailingRadius: top)
     }
@@ -27,13 +27,9 @@ struct TodoRow: View {
                 }
             }
         if !proof.isEmpty {
-            let bottom = isLast ? Rounded.card : 0
-            ProofRows(
-                proof: proof, hasMore: false,
-                shape: UnevenRoundedRectangle(bottomLeadingRadius: bottom, bottomTrailingRadius: bottom)
-            )
-            .padding(.top, 2)
-            .modifier(InList())
+            ProofRows(proof: proof, hasMore: false, shape: Rectangle())
+                .listedRow(isFirst: false, isLast: isLast)
+                .modifier(InList())
         }
     }
 
@@ -76,7 +72,7 @@ struct TodoRow: View {
         .padding(.trailing, row.signIn == nil && actions.isEmpty ? 12 : 4)
         .padding(.vertical, 4)
         .holdsText(Self.height)
-        .background(look.raise, in: ground)
+        .listedRow(isFirst: isFirst, isLast: isLast && proof.isEmpty)
         .contentShape(.contextMenuPreview, ground)
         .swipeActions(edge: .trailing) { if row.canWait { notNow.tint(look.underWhite) } }
         .contextMenu { if row.canWait { notNow } }

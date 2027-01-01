@@ -294,7 +294,7 @@ private struct AddressField: View {
             .onSubmit { does(["do": "go", "to": typed]) }
             .padding(.horizontal, 12)
             .holdsText()
-            .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
+            .typingGround()
             .onChange(of: address, initial: true) { typed = address }
             .named("Address")
     }

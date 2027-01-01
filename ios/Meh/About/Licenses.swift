@@ -68,7 +68,7 @@ struct LicensesScreen: View {
     }
 
     private func list(_ groups: [Licenses.Group]) -> some View {
-        LazyVStack(alignment: .leading, spacing: 2) {
+        LazyVStack(alignment: .leading, spacing: 0) {
             if groups.isEmpty { Text("No matches.").font(.control).foregroundStyle(look.quiet) }
             ForEach(groups, id: \.name) { group in
                 Text(group.name)
@@ -76,15 +76,14 @@ struct LicensesScreen: View {
                     .foregroundStyle(look.text)
                     .accessibilityAddTraits(.isHeader)
                     .padding(.top, 8)
-                    .padding(.bottom, 10)
+                    .padding(.bottom, 12)
                 ForEach(group.packages) { package in
                     row(package)
-                        .clipShape(
-                            shape(
-                                isFirst: package.id == group.packages.first?.id,
-                                isLast: package.id == group.packages.last?.id))
+                        .listedRow(
+                            isFirst: package.id == group.packages.first?.id,
+                            isLast: package.id == group.packages.last?.id)
                 }
-                Color.clear.frame(height: 14)
+                Color.clear.frame(height: 16)
             }
         }
         .padding(.horizontal, column.margin)
@@ -101,14 +100,7 @@ struct LicensesScreen: View {
             if let license = open[package.id] { LicenseText(license: license) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(look.panel)
-    }
-
-    private func shape(isFirst: Bool, isLast: Bool) -> UnevenRoundedRectangle {
-        let top = isFirst ? Rounded.popup : 0
-        let bottom = isLast ? Rounded.popup : 0
-        return UnevenRoundedRectangle(
-            topLeadingRadius: top, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom, topTrailingRadius: top)
+        .background(look.ink)
     }
 }
 

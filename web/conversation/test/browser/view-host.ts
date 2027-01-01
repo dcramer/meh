@@ -134,7 +134,7 @@ export function pagesForTests(): { open(options: PageOptions, size?: { width?: n
       await tab.until("return window.posted?.some((it) => it.type === 'ready' && it.key === 'the-key')");
       const page = new Page(tab, server);
       await page.command({ type: "start", token: TOKEN });
-      await page.command({ type: "set_theme", theme: options.theme ?? "dark", background: "#191a1d" });
+      await page.command({ type: "set_theme", theme: options.theme ?? "dark", background: "#141517" });
       await page.load(options);
       return page;
     },

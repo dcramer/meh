@@ -157,7 +157,7 @@ fun PermissionSheet(gateway: Gateway, sheet: JSONObject) {
                                         cursorBrush = SolidColor(look.text),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .background(look.raise2, RoundedCornerShape(Rounded.control))
+                                            .typingGround()
                                             .padding(12.dp)
                                             .semantics { contentDescription = "Header" },
                                         decorationBox = { inner ->
@@ -181,7 +181,7 @@ fun PermissionSheet(gateway: Gateway, sheet: JSONObject) {
                                     cursorBrush = SolidColor(look.text),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(look.raise2, RoundedCornerShape(Rounded.control))
+                                        .typingGround()
                                         .padding(12.dp)
                                         .semantics { contentDescription = keyLabel },
                                     decorationBox = { inner ->
@@ -340,8 +340,8 @@ private fun ReviewContent(
                                 Modifier
                                     .size(22.dp)
                                     .clip(RoundedCornerShape(Rounded.small))
-                                    .background(if (checked) look.text else look.ink.copy(alpha = 0f))
-                                    .border(1.5.dp, if (checked) look.text else look.line, RoundedCornerShape(Rounded.small)),
+                                    .background(if (checked) look.main else look.ink.copy(alpha = 0f))
+                                    .border(1.5.dp, if (checked) look.main else look.line, RoundedCornerShape(Rounded.small)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (checked) Icon("check", 14.dp, look.ink)

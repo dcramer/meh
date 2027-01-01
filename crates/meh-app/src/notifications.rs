@@ -306,8 +306,8 @@ impl Shell {
                 self.render_notification(line, is_chosen, cx)
             })
             .collect();
-        let todos = self.render_todos(cx);
         let underway = self.render_underway(cx);
+        let todos = self.render_todos(underway.is_some() || !rows.is_empty(), cx);
         let is_empty = rows.is_empty() && todos.is_none() && underway.is_none();
         let most = TALLEST.min(window.viewport_size().height * 0.7);
         let rows = div()

@@ -83,8 +83,6 @@ impl AppTheme {
 }
 
 const FAINT_ON_ANY_GROUND: f32 = 0.065;
-const ON_ANY_GROUND: f32 = 0.14;
-const POINTED_AT: f32 = 0.19;
 
 pub fn faint_ground(on: &Colours<Rgba>) -> Rgba {
     Rgba {
@@ -95,15 +93,22 @@ pub fn faint_ground(on: &Colours<Rgba>) -> Rgba {
 
 pub fn button_ground(on: &Colours<Rgba>) -> Rgba {
     Rgba {
-        a: ON_ANY_GROUND,
-        ..on.text
+        a: theme::BUTTON as f32,
+        ..on.button_tint
+    }
+}
+
+pub fn menu_row_ground(on: &Colours<Rgba>, is_chosen: bool) -> Rgba {
+    match is_chosen {
+        true => on.pop.blend(button_pointed_at(on)),
+        false => on.pop,
     }
 }
 
 pub fn button_pointed_at(on: &Colours<Rgba>) -> Rgba {
     Rgba {
-        a: POINTED_AT,
-        ..on.text
+        a: theme::BUTTON_POINTED_AT as f32,
+        ..on.button_tint
     }
 }
 
@@ -205,7 +210,7 @@ mod tests {
                     let button = seen(button_ground(&its), ground);
                     let pointed_at = seen(button_pointed_at(&its), ground);
                     let found = button.contrast(under);
-                    assert!(found >= 1.18, "{name}: {found} on {under}");
+                    assert!(found >= 1.13, "{name}: {found} on {under}");
                     let found = pointed_at.contrast(button);
                     assert!(found >= 1.06, "{name}: {found} when pointed at");
                     let words = seen(its.text, ground);

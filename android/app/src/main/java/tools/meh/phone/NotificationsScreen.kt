@@ -17,6 +17,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
@@ -252,8 +253,6 @@ internal fun SwipeRow(
     height: Dp,
     modifier: Modifier = Modifier,
     open: (() -> Unit)? = null,
-    ground: Color = LocalLook.current.ink,
-    shape: Shape = RectangleShape,
     inside: PaddingValues = PaddingValues(),
     content: @Composable RowScope.() -> Unit
 ) {
@@ -272,7 +271,7 @@ internal fun SwipeRow(
         revealed = false
         action()
     }
-    Box(Modifier.fillMaxWidth().clip(shape)) {
+    Box(Modifier.fillMaxWidth().clipToBounds()) {
         if (offset < 0) Row(Modifier.matchParentSize(), horizontalArrangement = Arrangement.End) {
             for ((label, action) in actions) {
                 Box(
@@ -282,7 +281,7 @@ internal fun SwipeRow(
             }
         }
         Row(
-            Modifier.fillMaxWidth().offset { IntOffset(offset.roundToInt(), 0) }.background(ground)
+            Modifier.fillMaxWidth().offset { IntOffset(offset.roundToInt(), 0) }.background(look.ink)
                 .draggable(
                     rememberDraggableState { dragged = ((dragged ?: offset) + it).coerceIn(-width, 0f) },
                     Orientation.Horizontal, enabled = actions.isNotEmpty(),

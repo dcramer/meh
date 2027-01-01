@@ -504,7 +504,7 @@ test("a page that grows by itself is cut, also once a finger scrolled past it", 
   await tab.until(`return ${stageHeight} !== 240`);
   await tab.run(atRest);
   const from = await tab.run<number>("return document.querySelector('.scroll').scrollTop");
-  await tab.fingers(".stage", [{ x: 0, y: -40 }], [{ x: 0, y: 60 }]);
+  await tab.fingers(".stage", [{ x: 0, y: -20 }], [{ x: 0, y: 80 }]);
   await tab.until(`return document.querySelector('.scroll').scrollTop < ${from} - 20`);
   await tab.inFrame("document.body.insertAdjacentHTML('beforeend', '<p>More</p>'.repeat(20))");
   await tab.until("return !document.querySelector('.cover').hidden");
@@ -555,10 +555,10 @@ test("a page an agent made wears the app's theme, and changes with it", async ()
   const { tab } = await host.open("shownPages", { theme: "meh_light" });
   const wears = "const s = getComputedStyle(document.body); return [s.color, s.fontFamily.split(',')[0], getComputedStyle(document.documentElement).colorScheme]";
   await tab.until(`return ${stageHeight} !== 240`);
-  assert.deepEqual(await tab.inFrame(wears), ["rgb(42, 43, 45)", "Geist", "light"]);
+  assert.deepEqual(await tab.inFrame(wears), ["rgb(41, 42, 44)", "Geist", "light"]);
   await tab.run(`meh.hear({ tell: 'look', look: ${JSON.stringify(looks.meh_dark)} })`);
   await tab.run(atRest);
-  assert.deepEqual(await tab.inFrame(wears), ["rgb(221, 220, 216)", "Geist", "dark"]);
+  assert.deepEqual(await tab.inFrame(wears), ["rgb(221, 219, 216)", "Geist", "dark"]);
 });
 
 test("a heading in a page an agent made has the page's own colour", async () => {

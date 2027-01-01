@@ -1,13 +1,10 @@
-use super::{
-    Setup, Step,
-    first_run::{group, led_by},
-};
+use super::{Setup, Step, first_run::led_by};
 use crate::{
     mascot::Mascot,
     settings::Take,
     shell::{At, Shell},
     theme::look,
-    ui::{self, Weight, heading, sign, text},
+    ui::{self, Weight, heading, rows::group, sign, text},
 };
 use gpui_kit::*;
 use meh_link::api::extensions::view_model::{ExtensionRow, StatusBadge, Tone};
@@ -98,7 +95,7 @@ impl Shell {
         });
         vec![
             title.into_any_element(),
-            group(rows.collect()).into_any_element(),
+            group(rows),
             text(says.to_owned(), cx).into_any_element(),
             div()
                 .flex()

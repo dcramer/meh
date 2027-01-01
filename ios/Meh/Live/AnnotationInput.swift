@@ -47,10 +47,11 @@ struct Note: View {
                 }
             }
             .padding(.leading, 12)
-            .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
+            .typingGround()
         }
         .padding(8)
         .background(look.pop, in: RoundedRectangle(cornerRadius: Rounded.card))
+        .outlined(RoundedRectangle(cornerRadius: Rounded.card))
         .padding(8)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { picture.covered = $0 }
         .accessibilityAction(.escape) { picture.does("closes") }

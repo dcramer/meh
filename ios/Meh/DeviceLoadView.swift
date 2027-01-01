@@ -127,6 +127,7 @@ struct DeviceLoadSection: View {
                                 }
                             }
                         }
+                        .fixedSize(horizontal: false, vertical: true)
                         if load.hasReport {
                             pane
                                 .padding(.horizontal, 10)
@@ -143,7 +144,7 @@ struct DeviceLoadSection: View {
                         }
                     }
                     .padding(6)
-                    .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.popup))
+                    .outlined(RoundedRectangle(cornerRadius: Rounded.popup))
                 }
                 if let threads = selectedThreads {
                     VStack(alignment: .leading, spacing: 12) {
@@ -151,7 +152,7 @@ struct DeviceLoadSection: View {
                             .font(.heading)
                             .foregroundStyle(look.text)
                             .accessibilityAddTraits(.isHeader)
-                        VStack(spacing: 2) {
+                        VStack(spacing: 1) {
                             if threads.lines.isEmpty {
                                 Panel {
                                     Text(threads.none)
@@ -164,7 +165,7 @@ struct DeviceLoadSection: View {
                                 }
                             }
                         }
-                        .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                        .outlinedGroup()
                     }
                 }
             }
@@ -203,12 +204,12 @@ struct DeviceCleanedSection: View {
                     .foregroundStyle(look.quiet)
                     .lineLimit(1)
             }
-            VStack(spacing: 2) {
+            VStack(spacing: 1) {
                 ForEach(cleaned.threads) { line in
                     LoadThreadRow(line: line) { openThread(line.thread) }
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+            .outlinedGroup()
         }
     }
 }
@@ -221,10 +222,7 @@ private struct MeterSegment: View {
     let action: () -> Void
     @Environment(\.look) private var look
 
-    private var segmentGround: Color {
-        guard isSelected else { return .clear }
-        return look.isDark ? look.raise3 : look.ink
-    }
+    private var segmentGround: Color { isSelected ? look.pick : .clear }
 
     private var fillColour: Color {
         meter.isShort ? look.text : look.quiet
@@ -261,7 +259,7 @@ private struct MeterSegment: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(segmentGround, in: RoundedRectangle(cornerRadius: Rounded.control))
             .contentShape(Rectangle())
         }

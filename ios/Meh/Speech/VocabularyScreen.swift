@@ -27,7 +27,7 @@ struct WordsScreen: View {
                         .foregroundStyle(look.quiet)
                         .fixedSize(horizontal: false, vertical: true)
                     if gateway.manages || !gateway.words.isEmpty {
-                        VStack(spacing: 2) {
+                        VStack(spacing: 1) {
                             if gateway.manages {
                                 addRow
                             }
@@ -46,7 +46,7 @@ struct WordsScreen: View {
                                 }
                             }
                         }
-                        .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                        .outlinedGroup()
                     } else {
                         Text("Add words in the desktop app.")
                             .font(.control)
@@ -84,7 +84,7 @@ struct WordsScreen: View {
                     .onChange(of: typed) { trouble = nil }
                     .padding(.horizontal, 12)
                     .frame(minHeight: Size.row)
-                    .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
+                    .typingGround()
                     .named("A name or word you use")
                     PlainButton(words: "Add") { addWord() }
                 }
@@ -189,7 +189,7 @@ private struct WordRow: View {
                                     }
                                     .padding(.horizontal, 9)
                                     .padding(.vertical, 5)
-                                    .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
+                                    .background(look.button, in: RoundedRectangle(cornerRadius: Rounded.control))
                                     .frame(minWidth: Size.row, minHeight: Size.row)
                                     .contentShape(Rectangle())
                                 }
@@ -202,7 +202,7 @@ private struct WordRow: View {
                                     .foregroundStyle(look.text)
                                     .padding(.horizontal, 9)
                                     .padding(.vertical, 5)
-                                    .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
+                                    .background(look.button, in: RoundedRectangle(cornerRadius: Rounded.control))
                                     .frame(minHeight: Size.row)
                             }
                         }
@@ -212,7 +212,7 @@ private struct WordRow: View {
                                     .foregroundStyle(look.quiet)
                                     .padding(.horizontal, 9)
                                     .padding(.vertical, 6)
-                                    .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
+                                    .background(look.button, in: RoundedRectangle(cornerRadius: Rounded.control))
                                     .frame(minWidth: Size.row, minHeight: Size.row)
                                     .contentShape(Rectangle())
                             }

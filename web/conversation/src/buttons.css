@@ -1,0 +1,4 @@
+:root {
+  --button: color-mix(in srgb, var(--button-tint) 16%, transparent);
+  --button-pointed-at: color-mix(in srgb, var(--button-tint) 26%, transparent);
+}

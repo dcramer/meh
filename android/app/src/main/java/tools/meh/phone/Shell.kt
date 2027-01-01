@@ -456,7 +456,7 @@ private fun MainPane(
             Text(words, color = look.text, style = Type.greeting.copy(fontSize = Size.title))
             if (gateway.canOperate) {
                 Spacer(Modifier.height(14.dp))
-                Text("New thread", Modifier.background(look.raise2, RoundedCornerShape(Rounded.control))
+                Text("New thread", Modifier.background(look.button, RoundedCornerShape(Rounded.control))
                     .press { trail.go(Place.New) }.padding(14.dp), color = look.text, style = Type.control)
             }
             Spacer(Modifier.weight(1f))

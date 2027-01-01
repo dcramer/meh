@@ -321,7 +321,7 @@ impl Shell {
                             .tooltip(ui::tip(detail, &self.holes)),
                     ),
             );
-        let row = panel(cx)
+        let row = panel()
             .id("Icon")
             .flex_col()
             .flex_nowrap()

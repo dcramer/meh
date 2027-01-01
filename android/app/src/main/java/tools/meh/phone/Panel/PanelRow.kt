@@ -31,7 +31,7 @@ fun PanelRow(on: OnPanel, row: JSONObject) {
     val press = if (opens == null) Modifier else Modifier.press(!on.waits, action = opens)
     val indent = 14.dp * row.optInt("indent").coerceAtLeast(0)
     val timing = row.obj("timing")
-    Column(Modifier.fillMaxWidth().background(LocalLook.current.panel)) {
+    Column(Modifier.fillMaxWidth().background(LocalLook.current.ink)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(
                 Modifier.weight(1f).then(press).heightIn(min = if (timing == null) 60.dp else 48.dp)

@@ -155,7 +155,7 @@ impl Shell {
 
     fn check_extensions(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let busy = self.is_doing(|_: &LooksForUpdates| true, cx);
-        let icon = ui::working(busy, Weight::Plain, cx).unwrap_or_else(|| {
+        let icon = ui::working(busy, cx).unwrap_or_else(|| {
             ui::icon("refresh-cw")
                 .text_color(look(cx).quiet)
                 .into_any_element()

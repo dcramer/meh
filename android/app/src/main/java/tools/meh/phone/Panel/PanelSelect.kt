@@ -133,7 +133,7 @@ fun PickButton(on: OnPanel, pick: JSONObject, modifier: Modifier = Modifier) {
                 contentDescription = label
                 stateDescription = says
             }
-            .background(look.raise2, RoundedCornerShape(Rounded.control)).padding(start = 14.dp, end = 10.dp),
+            .background(look.button, RoundedCornerShape(Rounded.control)).padding(start = 14.dp, end = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -219,13 +219,14 @@ private fun OpenPick(menu: PickMenu, pick: JSONObject) {
                 scaleX = 0.96f + 0.04f * shown.value
                 scaleY = scaleX
                 transformOrigin = TransformOrigin(0.5f, 0f)
-            }.background(look.pop, RoundedCornerShape(Rounded.popup)).semantics { paneTitle = label }.padding(6.dp)
+            }.background(look.pop, RoundedCornerShape(Rounded.popup)).outlined(RoundedCornerShape(Rounded.popup))
+                .semantics { paneTitle = label }.padding(6.dp)
         ) {
             if (isMany) SearchField(typed, "Search", Modifier.padding(bottom = 6.dp), hasIcon = true) { typed = it }
             if (found.isEmpty()) MenuTitle("No matches")
             LazyColumn(Modifier.weight(1f, fill = false)) {
                 items(found) { line ->
-                    ChoiceRow(line, look.raise3) {
+                    ChoiceRow(line, look.buttonPointedAt) {
                         menu.close()
                         menu.chooses(line)
                     }

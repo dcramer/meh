@@ -1,5 +1,8 @@
-use super::{Holes, corner, text};
-use crate::{motion, theme::look};
+use super::{Holes, Outlined as _, corner, text};
+use crate::{
+    motion,
+    theme::{button_pointed_at, look},
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -27,8 +30,7 @@ pub fn popup(cx: &App) -> Div {
         .flex()
         .flex_col()
         .rounded(corner::FRAME)
-        .border_1()
-        .border_color(look.line)
+        .outlined(&look)
         .bg(look.pop)
         .text_color(look.text)
         .text_size(text::CONTROL)
@@ -47,7 +49,7 @@ pub fn item(id: impl Into<ElementId>, chosen: bool, cx: &App) -> Stateful<Div> {
         .px(px(9.))
         .rounded(corner::CONTROL)
         .cursor_pointer()
-        .when(chosen, |row| row.bg(look.raise_3))
+        .when(chosen, |row| row.bg(button_pointed_at(&look)))
 }
 
 pub fn shade_colour(cx: &App) -> Hsla {

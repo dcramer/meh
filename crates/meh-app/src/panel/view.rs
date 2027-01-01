@@ -10,7 +10,7 @@ use crate::{
     shell::Shell,
     theme::{AppTheme, look},
     ui::{
-        self, Weight, mono,
+        self, Outlined as _, Unavailable as _, Weight, mono,
         rows::{self, group, panel},
     },
     ui_inspector,
@@ -210,8 +210,8 @@ pub(crate) fn render_view<H: ViewHost>(
         View::Meter { label, percent } => {
             charts::meter(format!("{}.{key}", host.meter_scope()), label, *percent, cx)
         }
-        View::Shares { shares } => charts::shares(shares, card_look.panel, cx),
-        View::Stats { stats } => charts::stats(stats, card_look.panel, cx),
+        View::Shares { shares } => charts::shares(shares, cx),
+        View::Stats { stats } => charts::stats(stats, cx),
         View::Chart {
             label,
             labels,
@@ -220,19 +220,9 @@ pub(crate) fn render_view<H: ViewHost>(
             unit,
         } => {
             let holes = host.holes();
-            charts::chart(
-                label,
-                labels,
-                series,
-                markers,
-                *unit,
-                &key,
-                card_look.panel,
-                &holes,
-                cx,
-            )
+            charts::chart(label, labels, series, markers, *unit, &key, &holes, cx)
         }
-        View::Table { head, rows } => charts::table(head, rows, card_look.panel, cx),
+        View::Table { head, rows } => charts::table(head, rows, cx),
         View::Nothing {
             title,
             text,
@@ -323,7 +313,7 @@ pub(crate) fn render_view_button<H: ViewHost>(
     .min_w_0()
     .max_w_full()
     .children(ui_inspector::room(button.label.clone().into()))
-    .when(waits, |button| button.opacity(0.6))
+    .unavailable(waits, weight, cx)
     .on_click(move |event, window, cx| click(event, window, cx))
 }
 
@@ -517,7 +507,7 @@ fn render_copy_field<H: ViewHost>(
         .pr(px(5.))
         .py(px(5.))
         .rounded(ui::corner::CARD)
-        .bg(look.raise_2)
+        .outlined(&look)
         .child(value_el)
         .child(copy_btn)
         .children(open_btn);
@@ -566,12 +556,7 @@ fn render_as_a_row<H: ViewHost>(
     let asks = matches!(&buttons[..], [Button { ask: Some(_), .. }]);
     asks.then(|| {
         let its = render_view(host, view, key.to_owned(), window, cx);
-        let ground = if host.on_panel_ground() {
-            look(cx).ink
-        } else {
-            look(cx).panel
-        };
-        row_of(its, key, ground, cx)
+        row_of(its, key)
     })
 }
 
@@ -1120,7 +1105,6 @@ fn render_told_row<H: ViewHost>(
     }
     .render(cx)
     .relative()
-    .when(host.on_panel_ground(), |row| row.bg(look.ink))
     .when(is_marked, |row| row.bg(look.raise_2))
     .children(into_view)
 }
@@ -1266,12 +1250,7 @@ fn render_view_in_rows<H: ViewHost>(
         return vec![row];
     }
     let its = render_view(host, view, key.clone(), window, cx);
-    let ground = if host.on_panel_ground() {
-        look(cx).ink
-    } else {
-        look(cx).panel
-    };
-    vec![row_of(its, &key, ground, cx)]
+    vec![row_of(its, &key)]
 }
 
 fn icon_of(host: &impl ViewHost, icon: Icon, cx: &App) -> AnyElement {
@@ -1301,10 +1280,10 @@ fn has_words(row: &Row, words: &str) -> bool {
     thread_search::score(words, &text, "").is_some()
 }
 
-fn row_of(its: AnyElement, key: &str, ground: Rgba, cx: &App) -> Stateful<Div> {
+fn row_of(its: AnyElement, key: &str) -> Stateful<Div> {
     let id = SharedString::from(format!("row-{key}"));
     let its = div().flex_1().min_w_0().child(its);
-    panel(cx).bg(ground).min_h(px(52.)).id(id).child(its)
+    panel().min_h(px(52.)).id(id).child(its)
 }
 
 pub(crate) fn nothing(title: &str, text: &str, cx: &App) -> Div {

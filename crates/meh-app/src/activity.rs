@@ -3,7 +3,7 @@ use crate::{
     settings::page::{centred, page_header},
     theme::{look, mix},
     ui::{
-        self, Compact as _, Holes, Ring as _, busy, heading,
+        self, Compact as _, Holes, Outlined as _, Ring as _, busy, heading,
         segments::{segment, segments},
     },
     ui_inspector,
@@ -853,7 +853,7 @@ impl ActivityView {
                 .px(px(12.))
                 .py(px(10.))
                 .rounded(ui::corner::CARD)
-                .bg(look.raise)
+                .outlined(&look)
                 .child(
                     div()
                         .flex()
@@ -929,7 +929,7 @@ impl ActivityView {
         });
         div()
             .rounded(ui::corner::CARD)
-            .bg(look.raise)
+            .outlined(&look)
             .px(px(12.))
             .py(px(10.))
             .child(toggle)

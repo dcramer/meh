@@ -13,14 +13,15 @@ colors:
   secondary: "#f0b341"
   on-secondary: "#1b1c1e"
   dark:
-    ink: "#191a1d"
+    ink: "#141517"
     rail: "#0c0d0e"
-    raise: "#28292c"
-    raise-2: "#36373a"
-    pop: "#2f3033"
-    line: "#3c3d40"
+    raise: "#232426"
+    raise-2: "#2a2b2d"
+    pop: "#1e1f21"
+    main: "#c4c3c0"
+    line: "#37383b"
     text: "#f1efeb"
-    quiet: "#acabaa"
+    quiet: "#aaa9a7"
     needs-you: "#f0b341"
     news: "#7cc4dc"
     failed: "#ef7b62"
@@ -28,20 +29,21 @@ colors:
     removed: "#ef7b62"
     focus: "#bbdbe4"
   light:
-    ink: "#ffffff"
+    ink: "#f6f4f0"
     rail: "#ebe9e5"
-    raise: "#f0eeea"
-    raise-2: "#d8d6d2"
-    pop: "#e2e0dc"
-    line: "#d5d3cf"
+    raise: "#e6e4e0"
+    raise-2: "#dcdad6"
+    pop: "#fefdfd"
+    main: "#3a3b3c"
+    line: "#cccac6"
     text: "#1b1c1e"
-    quiet: "#555658"
+    quiet: "#535454"
     needs-you: "#b87503"
-    news: "#167796"
-    failed: "#c4412a"
-    added: "#1f7a3f"
-    removed: "#c13e27"
-    focus: "#215e75"
+    news: "#097190"
+    failed: "#bd3a23"
+    added: "#167439"
+    removed: "#ba3720"
+    focus: "#1b5a70"
 typography:
   name:
     fontFamily: Besley
@@ -114,7 +116,7 @@ the same screen size.
   on, not for links or lines.
 - **In the app, colour means something happened,** and `needs-you` means that something needs you, or on a pull
   request's icon, that it's in the merge queue. Never decorate with it. Only in the graph does an icon's colour say what
-  kind of card it is. The main button is `text` with `ink` on it.
+  kind of card it is. The main button is `main` with `ink` on it, a little softer than the words.
 - **A filled mark is for you, and an outline is the agent's.** A dot is `needs-you`, `failed` or `news`. A grey ring is work
   that goes on without you, dashed when that's later; on a sidebar project tile's corner, working shows a small rotating arc
   in the text colour. Working rings take turns while agents work; dots and dashed rings stay still. No mark: nothing to do.
@@ -149,9 +151,13 @@ the same screen size.
 
 ## Elevation & Depth
 
-- **No shadows, and no borders to set a box apart.** Give it a ground that differs enough to see. The sidebar is darkest, then
-  the page, then cards and the composer, then popups, then what you said.
-- **A field is `raise-2` and never gets an outline.** `ui::input` draws them all.
+- **A line holds things, and a fill is what you press or have chosen.** The message box, menus, cards and groups of rows have a
+  1 px `line` around them, from `outlined` on each platform. Buttons, the open tab, the chosen row and what you said are filled
+  and have none. A line never sits inside another, except between rows and around what you type in. No shadows.
+- **The message box is `composer`:** the sidebar's colour, seen through to the page. On phones, so is what floats
+  over a screen, such as the search field and the round buttons, and it has the line too.
+- **A field looks like the message box,** `composer` with a line, so you can tell it from a button. Each app has one part for it.
+- **What floats is lighter than the page.** `pop` is for menus, the inbox and dialogs.
 - **What you point at is fainter than what's chosen.** Choosing something never moves what's next to it.
 - **A toast is `text` with `ink` on it:** what happened on top, why below.
 
@@ -159,7 +165,7 @@ the same screen size.
 
 Corners have names, in [`corners.rs`](crates/meh-client/src/corners.rs), from least to most round. `small` is for a tick box or a
 tiny picture, `control` for what you click or type in, `card` for a box in a pane or a conversation, `popup` for a dialog, a toast
-and a group of rows in settings, and `frame` for a menu and a whole pane. Phones are rounder under the same names, and the buttons
+and a group of rows, and `frame` for a menu and a whole pane. Phones are rounder under the same names, and the buttons
 at the bottom of their screen are circles or pills.
 
 **What you said is one bubble,** sent or not. `Bubble` in [`corners.rs`](crates/meh-client/src/corners.rs) has its corner and the
@@ -173,7 +179,9 @@ hand, and says which part to use.
 
 ### Buttons
 
-**One main button in a view,** for what most people came to do. The others are plain, on a grey ground. If they matter less, or
+**One main button in a view,** for what most people came to do. The others are plain, on `button_tint` at the strength that
+`BUTTON` in [`theme.rs`](crates/meh-client/src/theme.rs) gives it, so they stand out as much on any ground and in any theme. One
+that's off is plain too, with faint words. If they matter less, or
 many stand in a row, they're quiet, and only get a ground when you point at them. In the dialog that asks if you want to delete
 something for good, the button is filled red. In the menu that opens that dialog, only the words are red.
 

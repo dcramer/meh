@@ -142,7 +142,7 @@ impl Shell {
         let says = (!device.says.words.is_empty())
             .then(|| said(&device.says, key("says"), &self.holes, cx));
         let action = button.and_then(|its| self.what_it_does(device, its, cx));
-        panel(cx)
+        panel()
             .id(key("row"))
             .flex_nowrap()
             .h(height)

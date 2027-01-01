@@ -1,9 +1,10 @@
 use super::{is_up_to_date, kotlin_is_up_to_date};
-use crate::theme::{Theme, ThemePalette};
+use crate::theme::{BUTTON, BUTTON_POINTED_AT, Theme, ThemePalette};
 use serde_json::json;
 use std::collections::BTreeMap;
 
 const FOR_THE_PAGE: &str = "../../web/conversation/dev/looks.ts";
+const BUTTONS: &str = "../../web/conversation/src/buttons.css";
 const FOR_A_CHECK: &str = "../meh-pages/looks.json";
 const FOR_SWIFT: &str = "../../ios/Meh/Theme.swift";
 
@@ -62,6 +63,18 @@ fn mobile_colours(look: &ThemePalette) -> BTreeMap<String, String> {
     all
 }
 
+fn buttons_for_the_page() -> String {
+    let strength = |opacity: f64| {
+        let percent = opacity * 100.;
+        format!("color-mix(in srgb, var(--button-tint) {percent}%, transparent)")
+    };
+    format!(
+        ":root {{\n  --button: {};\n  --button-pointed-at: {};\n}}\n",
+        strength(BUTTON),
+        strength(BUTTON_POINTED_AT)
+    )
+}
+
 fn looks_for_swift() -> String {
     let lines = |line: &dyn Fn(Theme) -> String| Theme::ALL.map(line).concat();
     let cases = lines(&|theme| {
@@ -116,6 +129,9 @@ enum Theme: String, CaseIterable, Identifiable, Sendable {{
 struct Look: Equatable, Sendable {{
     let isDark: Bool
 {fields}
+    var button: Color {{ buttonTint.opacity({BUTTON}) }}
+    var buttonPointedAt: Color {{ buttonTint.opacity({BUTTON_POINTED_AT}) }}
+
     static func of(_ theme: Theme, _ system: ColorScheme) -> Look {{
         switch theme {{
         case .system: system == .dark ? mehDark : mehLight
@@ -176,6 +192,9 @@ enum class Theme(val slug: String, val label: String) {{
 data class Look(
     val isDark: Boolean,
 {fields}) {{
+    val button get() = buttonTint.copy(alpha = {BUTTON}f)
+    val buttonPointedAt get() = buttonTint.copy(alpha = {BUTTON_POINTED_AT}f)
+
     companion object {{
         fun of(theme: Theme, systemIsDark: Boolean) = when (theme) {{
             Theme.system -> if (systemIsDark) mehDark else mehLight
@@ -190,6 +209,7 @@ data class Look(
 fn every_app_has_the_same_colours() {
     is_up_to_date(FOR_THE_PAGE, &looks_for_the_page());
     is_up_to_date(FOR_A_CHECK, &looks_for_a_check());
+    is_up_to_date(BUTTONS, &buttons_for_the_page());
     is_up_to_date(FOR_SWIFT, &looks_for_swift());
     kotlin_is_up_to_date("Theme.kt", &looks_for_kotlin());
 }

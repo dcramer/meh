@@ -148,7 +148,7 @@ impl Shell {
                     .children(brief),
             )
             .children(tool.tag().map(|tag| ui::tag(tag, true, cx)));
-        let row = panel(cx).id(("whole-tool", at)).p(px(0.)).gap(px(0.));
+        let row = panel().id(("whole-tool", at)).p(px(0.)).gap(px(0.));
         let Some(details) = details else {
             return row.child(head);
         };

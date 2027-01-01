@@ -120,7 +120,7 @@ fun SpaceFormSheet(gateway: Gateway, form: JSONObject) {
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(look.raise2, RoundedCornerShape(Rounded.control))
+                            .typingGround()
                             .padding(12.dp)
                             .focusRequester(nameFocus)
                             .semantics { contentDescription = "Name" },
@@ -154,7 +154,7 @@ fun SpaceFormSheet(gateway: Gateway, form: JSONObject) {
                                     .fillMaxWidth()
                                     .heightIn(min = Size.row)
                                     .press(!submitting) { deviceMenu = true }
-                                    .background(look.raise2, RoundedCornerShape(Rounded.control))
+                                    .background(look.button, RoundedCornerShape(Rounded.control))
                                     .padding(horizontal = 12.dp)
                                     .semantics { contentDescription = "Device, ${deviceName ?: "none"}" },
                                 verticalAlignment = Alignment.CenterVertically,
@@ -167,7 +167,7 @@ fun SpaceFormSheet(gateway: Gateway, form: JSONObject) {
                                     deviceName ?: "Pick a device",
                                     Modifier.weight(1f),
                                     style = Type.control,
-                                    color = look.text,
+                                    color = if (submitting) look.faint else look.text,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -210,7 +210,7 @@ fun SpaceFormSheet(gateway: Gateway, form: JSONObject) {
                                         .fillMaxWidth()
                                         .heightIn(min = Size.row)
                                         .press(!submitting) { groupMenu = true }
-                                        .background(look.raise2, RoundedCornerShape(Rounded.control))
+                                        .background(look.button, RoundedCornerShape(Rounded.control))
                                         .padding(horizontal = 12.dp)
                                         .semantics { contentDescription = "Group, $groupLabel" },
                                     verticalAlignment = Alignment.CenterVertically,
@@ -220,7 +220,7 @@ fun SpaceFormSheet(gateway: Gateway, form: JSONObject) {
                                         groupLabel,
                                         Modifier.weight(1f),
                                         style = Type.control,
-                                        color = look.text,
+                                        color = if (submitting) look.faint else look.text,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -260,7 +260,7 @@ fun SpaceFormSheet(gateway: Gateway, form: JSONObject) {
                                             gateway.updateSpaceForm(toggleProject = id)
                                         }
                                         .background(
-                                            if (isSelected) look.text else look.raise2,
+                                            if (isSelected) look.main else look.button,
                                             RoundedCornerShape(Rounded.control)
                                         )
                                         .padding(horizontal = 12.dp)
@@ -296,7 +296,7 @@ fun SpaceFormSheet(gateway: Gateway, form: JSONObject) {
                         .heightIn(min = Size.row)
                         .press(canSubmit) { gateway.createSpace() }
                         .background(
-                            if (canSubmit) look.text else look.raise3,
+                            if (canSubmit) look.main else look.button,
                             RoundedCornerShape(Rounded.control)
                         ),
                     verticalAlignment = Alignment.CenterVertically,

@@ -3,11 +3,11 @@ use crate::{
     settings::is_slow,
     setup::{
         Setup, Step,
-        first_run::{answer, chevron, group},
+        first_run::{answer, chevron},
     },
     shell::Shell,
     theme::look,
-    ui::{self, Hangs as _, Weight, sentence, text},
+    ui::{self, Hangs as _, Weight, rows::group, sentence, text},
 };
 use gpui_kit::*;
 use meh_client::{devices, formatting, link};
@@ -413,7 +413,7 @@ impl Shell {
             let foot = foot().child(div().flex_1()).child(cancel);
             let content = vec![
                 text(has, cx).into_any_element(),
-                group(vec![join, use_it]).into_any_element(),
+                group(vec![join, use_it]),
                 foot.into_any_element(),
             ];
             return (title, content);
@@ -428,7 +428,7 @@ impl Shell {
             let stay = answer("stay", "No, leave it as it is", stays, false, cx)
                 .child(chevron(cx))
                 .on_click(cx.listener(|shell, _, window, cx| shell.leave_old_alone(window, cx)));
-            let mut content = vec![group(vec![join, stay]).into_any_element()];
+            let mut content = vec![group(vec![join, stay])];
             if !others.is_empty() {
                 let words = format!(
                     "{} {} {old} as the gateway too. If {old} joins {new}, you'll have to add {} there yourself.",
@@ -472,7 +472,7 @@ impl Shell {
             .on_click(cx.listener(|shell, _, _, cx| shell.ask_next(Asks::ToReplace, cx)));
             let content = vec![
                 text(words, cx).into_any_element(),
-                group(vec![use_it, replace]).into_any_element(),
+                group(vec![use_it, replace]),
                 foot()
                     .child(div().flex_1())
                     .child(cancel)

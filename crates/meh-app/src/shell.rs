@@ -35,7 +35,7 @@ use crate::{
     tips::Tips,
     titlebar,
     toasts::Toasts,
-    ui::{self, Holes, Spots, Weight, heading, sentence},
+    ui::{self, Holes, Outlined as _, Spots, Weight, heading, sentence},
     ui_inspector::{self, PageAt},
     zoom,
 };
@@ -2481,8 +2481,8 @@ impl Shell {
                     .mt(px(22.))
                     .w_full()
                     .max_w(px(340.))
-                    .bg(look.raise)
-                    .rounded(ui::corner::FRAME)
+                    .outlined(&look)
+                    .rounded(ui::corner::POPUP)
                     .px(px(16.))
                     .py(px(6.))
                     .flex()

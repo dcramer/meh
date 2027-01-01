@@ -180,9 +180,9 @@ fn a_space_and_its_subthread_have_the_same_sections_but_for_its_documents() {
         assert_eq!(left("Subthreads"), left("Running"));
         assert_eq!(left("Subthreads"), left("Artifacts"));
         assert_eq!(
-            left("Subthreads"),
+            left("Subthreads") + px(crate::ui::OUTLINE),
             left("Details"),
-            "the footer is on the same edge"
+            "the footer's line is on the same edge"
         );
 
         its.does(cx, |shell, _, cx| {

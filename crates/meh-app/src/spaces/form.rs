@@ -4,7 +4,7 @@ use crate::{
     groups::line_of_new,
     icon_tiles,
     theme::look,
-    ui::{self, Holes, Spots, Weight},
+    ui::{self, Holes, Spots, Unavailable as _, Weight},
     ui_inspector,
 };
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -666,7 +666,8 @@ impl SpaceForm {
             .child(ui_inspector::field("Icon letters", letters));
         let words = if has_image { "Replace…" } else { "Image…" };
         let image = ui::button("space-image", words, Weight::Plain, cx)
-            .children(ui::working(self.is_uploading, Weight::Plain, cx))
+            .unavailable(self.is_uploading, Weight::Plain, cx)
+            .children(ui::working(self.is_uploading, cx))
             .on_click(cx.listener(|form, _, window, cx| form.chooses_an_image(window, cx)));
         let is_own = !self.its.icon.is_empty();
         let reset = is_own.then(|| {

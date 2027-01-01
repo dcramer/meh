@@ -991,7 +991,7 @@ internal fun RenameArtifactDialog(
             draft,
             { draft = it },
             Modifier.fillMaxWidth()
-                .background(look.raise2, RoundedCornerShape(Rounded.control))
+                .typingGround()
                 .padding(12.dp)
                 .focusRequester(focus)
                 .semantics { contentDescription = "Name" },

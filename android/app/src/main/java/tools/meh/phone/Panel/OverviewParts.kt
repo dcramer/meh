@@ -84,7 +84,7 @@ class OverviewSections(private val list: LazyListScope) {
         all.forEachIndexed { at, (key, content) ->
             list.item(key) {
                 val above = if (heading == null && at == 0) gap else 0.dp
-                Box(Modifier.padding(top = above).inOverviewCard(at == 0, at == all.lastIndex)) { content() }
+                Box(Modifier.padding(top = above).fillMaxWidth().listedRow(at == 0, at == all.lastIndex)) { content() }
             }
         }
         hasAny = true
@@ -100,21 +100,6 @@ class OverviewRows {
 
     fun rows(kind: String, of: List<JSONObject>, id: String, content: @Composable (JSONObject) -> Unit) =
         of.forEach { row("$kind:" + it.str(id)) { content(it) } }
-}
-
-@Composable
-fun Modifier.inOverviewCard(isFirst: Boolean, isLast: Boolean): Modifier {
-    val look = LocalLook.current
-    val top = if (isFirst) Rounded.card else 0.dp
-    val bottom = if (isLast) Rounded.card else 0.dp
-    return fillMaxWidth()
-        .clip(RoundedCornerShape(top, top, bottom, bottom))
-        .background(look.raise)
-        .drawWithContent {
-            drawContent()
-            val inset = OverviewLayout.inset.toPx()
-            if (!isFirst) drawRect(look.line.copy(alpha = 0.6f), Offset(inset, 0f), ComposeSize(size.width - inset * 2, 1f))
-        }
 }
 
 @Composable

@@ -102,7 +102,7 @@ struct BlockedScreen: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 6)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.card))
+                    .outlined(RoundedRectangle(cornerRadius: Rounded.popup))
                     .padding(.top, 22)
                     Spacer()
                     Button {

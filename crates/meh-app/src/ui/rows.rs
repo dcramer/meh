@@ -1,7 +1,7 @@
 use crate::{
     motion,
-    theme::look,
-    ui::{self, Ring as _, heading},
+    theme::{AppTheme, look},
+    ui::{self, Outlined as _, Ring as _, heading},
     ui_inspector::{self, Named as _},
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -10,7 +10,9 @@ use gpui_kit::*;
 const STAYS_IN_VIEW: Pixels = px(40.);
 pub const CORNER: Pixels = ui::corner::POPUP;
 pub const TWO_LINES: Pixels = px(48.);
-pub const BETWEEN_ROWS: f32 = 2.;
+pub const BETWEEN_ROWS: f32 = 1.;
+const DIVIDER: Pixels = px(BETWEEN_ROWS);
+const INSIDE: Pixels = px(meh_client::corners::Corners::DESKTOP.popup - 1.);
 const IN_BRIEF: Pixels = px(62.);
 const LOW: Pixels = px(40.);
 const SIDES: Pixels = px(16.);
@@ -332,7 +334,7 @@ impl Row {
             Some(id) => motion::arrive(parts.relative(), id, motion::USUAL, cx),
             None => parts.into_any_element(),
         };
-        let row = panel(cx)
+        let row = panel()
             .flex_nowrap()
             .when(self.opens.is_some(), |row| {
                 row.px(SIDES - RING).py(ABOVE - RING)
@@ -377,10 +379,9 @@ pub fn chevron(cx: &App) -> Svg {
     ui::icon("chevron-right").text_color(look(cx).faint)
 }
 
-pub fn panel(cx: &App) -> Div {
+pub fn panel() -> Div {
     div()
         .w_full()
-        .bg(look(cx).panel)
         .px(SIDES)
         .py(ABOVE)
         .flex()
@@ -390,28 +391,79 @@ pub fn panel(cx: &App) -> Div {
         .gap_y(px(8.))
 }
 
+#[derive(IntoElement)]
+struct Group {
+    rows: Vec<AnyElement>,
+}
+
+impl RenderOnce for Group {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let look = look(cx);
+        let rows = self.rows.into_iter().enumerate().flat_map(|(at, row)| {
+            let line = (at > 0).then(|| divider(&look).into_any_element());
+            line.into_iter().chain([row])
+        });
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .rounded(CORNER)
+            .outlined(&look)
+            .children(rows)
+    }
+}
+
+pub fn divider(look: &AppTheme) -> Div {
+    div().flex_none().h(DIVIDER).w_full().bg(look.line)
+}
+
 pub fn group(rows: impl IntoIterator<Item = Stateful<Div>>) -> AnyElement {
-    let mut rows: Vec<_> = rows.into_iter().collect();
-    rows = match rows.pop() {
-        None => return div().into_any_element(),
-        Some(last) => rows.into_iter().chain([last.rounded_b(CORNER)]).collect(),
-    };
-    let first = rows.remove(0).rounded_t(CORNER);
+    let rows: Vec<_> = rows.into_iter().collect();
+    let last = rows.len().saturating_sub(1);
+    let rows: Vec<_> = rows
+        .into_iter()
+        .enumerate()
+        .map(|(at, row)| {
+            row.when(at == 0, |row| row.rounded_t(INSIDE))
+                .when(at == last, |row| row.rounded_b(INSIDE))
+                .into_any_element()
+        })
+        .collect();
+    match rows.is_empty() {
+        true => div().into_any_element(),
+        false => Group { rows }.into_any_element(),
+    }
+}
+
+pub fn listed(row: Stateful<Div>, at: usize, count: usize, cx: &App) -> Div {
+    let look = look(cx);
+    let (is_first, is_last) = (at == 0, at + 1 == count);
+    let row = row
+        .when(is_first, |row| row.rounded_t(INSIDE))
+        .when(is_last, |row| row.rounded_b(INSIDE));
     div()
         .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(BETWEEN_ROWS))
-        .child(first)
-        .children(rows)
-        .into_any_element()
+        .border_x_1()
+        .border_t_1()
+        .border_color(look.line)
+        .when(is_first, |all| all.rounded_t(CORNER))
+        .when(is_last, |all| all.rounded_b(CORNER).border_b_1())
+        .child(row)
 }
 
 pub fn grid(cells: Vec<Div>, columns: usize) -> AnyElement {
-    grid_under(false, cells, columns)
+    grid_under(vec![], cells, columns)
 }
 
-pub fn grid_under(has_rows_above: bool, cells: Vec<Div>, columns: usize) -> AnyElement {
+pub fn grid_under(above: Vec<Div>, cells: Vec<Div>, columns: usize) -> AnyElement {
+    let has_rows_above = !above.is_empty();
+    let has_cells = !cells.is_empty();
+    let last_above = above.len().saturating_sub(1);
+    let above = above.into_iter().enumerate().map(|(at, row)| {
+        row.when(at == 0, |row| row.rounded_t(INSIDE))
+            .when(at == last_above && !has_cells, |row| row.rounded_b(INSIDE))
+            .into_any_element()
+    });
     let all = cells.len();
     let blanks = all.next_multiple_of(columns) - all;
     let blanks = std::iter::repeat_with(div).take(blanks);
@@ -420,29 +472,36 @@ pub fn grid_under(has_rows_above: bool, cells: Vec<Div>, columns: usize) -> AnyE
     while cells.peek().is_some() {
         rows.push(cells.by_ref().take(columns).collect::<Vec<_>>());
     }
+    let lowest = rows.len().saturating_sub(1);
     let rows = rows.into_iter().enumerate().map(|(at, row)| {
-        let row = row.into_iter().enumerate().map(|(side, cell)| {
-            let here = at * columns + side;
-            let is_left = side == 0;
-            let is_right = side + 1 == columns || here + 1 == all;
-            let is_lowest = here + columns >= all;
-            let is_highest = at == 0 && !has_rows_above;
+        let cells = row.into_iter().enumerate().map(|(side, cell)| {
+            let (is_left, is_right) = (side == 0, side + 1 == columns);
+            let (is_highest, is_lowest) = (at == 0 && !has_rows_above, at == lowest);
             cell.flex_1()
                 .min_w_0()
-                .when(is_highest && is_left, |cell| cell.rounded_tl(CORNER))
-                .when(is_highest && is_right, |cell| cell.rounded_tr(CORNER))
-                .when(is_lowest && is_left, |cell| cell.rounded_bl(CORNER))
-                .when(is_lowest && is_right, |cell| cell.rounded_br(CORNER))
+                .when(is_highest && is_left, |cell| cell.rounded_tl(INSIDE))
+                .when(is_highest && is_right, |cell| cell.rounded_tr(INSIDE))
+                .when(is_lowest && is_left, |cell| cell.rounded_bl(INSIDE))
+                .when(is_lowest && is_right, |cell| cell.rounded_br(INSIDE))
         });
-        div().flex().gap(px(2.)).children(row)
+        Cells(cells.collect()).into_any_element()
     });
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(2.))
-        .children(rows)
-        .into_any_element()
+    let rows = above.chain(rows).collect();
+    Group { rows }.into_any_element()
+}
+
+#[derive(IntoElement)]
+struct Cells(Vec<Div>);
+
+impl RenderOnce for Cells {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let look = look(cx);
+        let cells = self.0.into_iter().enumerate().flat_map(|(side, cell)| {
+            let line = (side > 0).then(|| div().flex_none().w(DIVIDER).bg(look.line));
+            line.into_iter().chain([cell])
+        });
+        div().flex().w_full().children(cells)
+    }
 }
 
 pub fn section(

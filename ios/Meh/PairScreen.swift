@@ -204,7 +204,7 @@ struct Field: View {
                 .autocorrectionDisabled()
                 .padding(.horizontal, 12)
                 .holdsText()
-                .background(isTypedIn && look.isDark ? look.raise3 : look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
+                .typingGround()
                 .focused($isTypedIn)
                 .named(words)
                 .onAppear { if startsFocused { isTypedIn = true } }
@@ -226,7 +226,7 @@ struct MainButton: View {
                 .foregroundStyle(isEnabled || busy ? look.ink : look.faint)
                 .frame(maxWidth: .infinity)
                 .holdsText()
-                .background(isEnabled || busy ? look.text : look.raise3, in: RoundedRectangle(cornerRadius: Rounded.control))
+                .background(isEnabled || busy ? look.main : look.button, in: RoundedRectangle(cornerRadius: Rounded.control))
         }
         .buttonStyle(Press())
         .named(words)
@@ -239,7 +239,6 @@ struct PlainButton: View {
     var isMain = false
     var isWide = false
     let action: () -> Void
-    @Environment(\.look) private var look
 
     var body: some View {
         Button(action: action) {
@@ -247,13 +246,12 @@ struct PlainButton: View {
                 .multilineTextAlignment(.center)
                 .lineLimitIfUsual()
                 .font(.sans(Size.control, isWide && isMain ? .semibold : .regular))
-                .foregroundStyle(isMain ? look.ink : look.text)
                 .padding(.horizontal, 14)
                 .frame(maxWidth: isWide ? .infinity : nil)
                 .holdsText()
-                .background(isMain ? look.text : look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
+                .weighted(isMain ? .main : .plain)
         }
-        .buttonStyle(Press(whenOff: 0.5))
+        .buttonStyle(Press())
         .named(name ?? words)
     }
 }

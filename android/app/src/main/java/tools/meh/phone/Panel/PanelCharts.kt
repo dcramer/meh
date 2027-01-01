@@ -126,7 +126,7 @@ fun BigTrend(row: JSONObject) {
 @Composable
 private fun Card(content: @Composable BoxWithConstraintsScope.() -> Unit) {
     BoxWithConstraints(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(Rounded.popup)).background(LocalLook.current.panel)
+        Modifier.fillMaxWidth().outlined(RoundedCornerShape(Rounded.popup))
             .padding(vertical = 14.dp),
         content = content
     )
@@ -317,7 +317,7 @@ fun PanelStats(node: JSONObject) {
         else -> 2
     }
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(Rounded.popup)).background(look.line),
+        Modifier.fillMaxWidth().outlinedGroup(),
         verticalArrangement = Arrangement.spacedBy(1.dp)
     ) {
         for (row in stats.chunked(cols)) {
@@ -329,7 +329,7 @@ fun PanelStats(node: JSONObject) {
                     val valueColor = if (detail.isEmpty() && hasTone) panelToneColor(tone, look) else look.text
                     val detailColor = if (hasTone) panelToneColor(tone, look) else look.quiet
                     Column(
-                        Modifier.weight(1f).fillMaxHeight().background(look.panel).padding(horizontal = 14.dp, vertical = 12.dp),
+                        Modifier.weight(1f).fillMaxHeight().background(look.ink).padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Text(stat.str("label"), style = Type.note, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)

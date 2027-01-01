@@ -263,12 +263,11 @@ private struct RenameThreadSheet: View {
                     Text(suggesting ? "Suggesting" : "Suggest").lineLimit(1)
                 }
                 .font(.control)
-                .foregroundStyle(look.text)
                 .padding(.horizontal, 12)
                 .holdsText()
-                .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
+                .weighted(.plain)
             }
-            .buttonStyle(Press(whenOff: 0.5))
+            .buttonStyle(Press())
             .disabled(suggesting)
             .named("Suggest")
         } content: {
@@ -277,7 +276,7 @@ private struct RenameThreadSheet: View {
                 .font(.control)
                 .foregroundStyle(look.text)
                 .padding(12)
-                .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
+                .typingGround()
                 .focused($focused)
                 .submitLabel(.done)
                 .onSubmit(save)

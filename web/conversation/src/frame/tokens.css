@@ -1,3 +1,3 @@
 :root { --meh-radius-control: 6px; --meh-radius-card: 8px; --meh-radius-popup: 10px; --meh-radius-frame: 12px; --meh-size-title: 22px; --meh-size-heading: 18px; --meh-size-body: 15px; --meh-size-control: 14px; --meh-size-note: 12px; --meh-size-code: 14px; --meh-control-height: 28px; --meh-duration-quick: 120ms; --meh-duration-usual: 200ms; --meh-duration-slow: 480ms; --meh-easing: cubic-bezier(.2, .8, .2, 1); }
-:root[data-platform="mobile"] { --meh-radius-control: 10px; --meh-radius-card: 14px; --meh-radius-popup: 20px; --meh-radius-frame: 26px; --meh-control-height: 44px; }
+:root[data-platform="mobile"] { --meh-radius-control: 10px; --meh-radius-card: 14px; --meh-radius-popup: 16px; --meh-radius-frame: 20px; --meh-control-height: 44px; }
 @media (prefers-reduced-motion: reduce) { :root { --meh-duration-quick: 0ms; --meh-duration-usual: 0ms; --meh-duration-slow: 0ms; } }

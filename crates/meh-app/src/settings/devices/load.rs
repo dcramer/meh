@@ -158,7 +158,7 @@ impl Shell {
             ResourcePressure::Disk,
         ];
         let meters = meters.map(|what| self.meter(id, what, &load, numbers, cx));
-        let card = panel(cx)
+        let card = panel()
             .id("load")
             .flex_col()
             .items_stretch()
@@ -347,14 +347,14 @@ impl Shell {
         let none = load::says_none(report, what);
         let rows = match lines.is_empty() {
             true => vec![
-                panel(cx)
+                panel()
                     .h(px(THREAD_ROW))
                     .id("none")
                     .child(ui::quiet(none, cx)),
             ],
             false => thread_list("threads", lines, cx),
         };
-        let height = most as f32 * (THREAD_ROW + BETWEEN_ROWS) - BETWEEN_ROWS;
+        let height = most as f32 * (THREAD_ROW + BETWEEN_ROWS) + BETWEEN_ROWS;
         let rows = div().h(px(height)).child(group(rows));
         let manage = (what == ResourcePressure::Disk).then(|| {
             ui::button("manage", "Manage", Weight::Quiet, cx)

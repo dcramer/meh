@@ -132,7 +132,7 @@ private fun AddWordRow(typed: String, trouble: String?, onChange: (String) -> Un
                 BasicTextField(
                     typed, onChange,
                     Modifier.weight(1f).heightIn(min = Size.row)
-                        .background(look.raise2, RoundedCornerShape(Rounded.control))
+                        .typingGround()
                         .padding(horizontal = 12.dp, vertical = 10.dp)
                         .semantics { contentDescription = "A name or word you use" },
                     textStyle = Type.control.copy(color = look.text),
@@ -192,7 +192,7 @@ private fun WordRow(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Row(
-                                    Modifier.background(look.raise2, RoundedCornerShape(Rounded.control))
+                                    Modifier.background(look.button, RoundedCornerShape(Rounded.control))
                                         .padding(horizontal = 9.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -205,7 +205,7 @@ private fun WordRow(
                             Box(Modifier.heightIn(min = Size.row), Alignment.Center) {
                                 Text(
                                     wrong,
-                                    Modifier.background(look.raise2, RoundedCornerShape(Rounded.control))
+                                    Modifier.background(look.button, RoundedCornerShape(Rounded.control))
                                         .padding(horizontal = 9.dp, vertical = 5.dp),
                                     style = Type.note, color = look.text
                                 )
@@ -220,7 +220,7 @@ private fun WordRow(
                             contentAlignment = Alignment.Center
                         ) {
                             Box(
-                                Modifier.background(look.raise2, RoundedCornerShape(Rounded.control))
+                                Modifier.background(look.button, RoundedCornerShape(Rounded.control))
                                     .padding(horizontal = 9.dp, vertical = 6.dp),
                                 contentAlignment = Alignment.Center
                             ) {

@@ -1,4 +1,4 @@
-use crate::ui;
+use crate::{theme::AppTheme, ui};
 use gpui_kit::*;
 
 pub(crate) const AROUND: f32 = 16.;
@@ -30,6 +30,13 @@ impl CardHost {
             Self::TitledPane => px(0.),
             Self::SplitPane => px(TOP_IN_SPLIT),
             Self::MainTab => px(AROUND),
+        }
+    }
+
+    pub(crate) fn ground(self, look: &AppTheme) -> Rgba {
+        match self {
+            Self::TitledPane | Self::SplitPane => look.panel,
+            Self::MainTab => look.ink,
         }
     }
 }

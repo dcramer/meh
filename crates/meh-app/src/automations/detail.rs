@@ -4,7 +4,7 @@ use crate::{
     cards::CardEvent,
     panel::layout,
     theme::look,
-    ui::{self, Weight},
+    ui::{self, Unavailable as _, Weight},
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
@@ -425,7 +425,8 @@ impl AutomationDetailView {
                         ui::button_named("auto-run-now", "Run now", "Run now", Weight::Plain, cx)
                             .h(px(28.))
                             .text_size(ui::text::LABEL)
-                            .children(ui::working(self.running, Weight::Plain, cx))
+                            .unavailable(self.running, Weight::Plain, cx)
+                            .children(ui::working(self.running, cx))
                             .on_click(cx.listener(|view, _, _, cx| view.run_now(cx))),
                     )
                     .child(
@@ -445,7 +446,8 @@ impl AutomationDetailView {
                             ui::button_named("auto-save", "Save", "Save", Weight::Main, cx)
                                 .h(px(28.))
                                 .text_size(ui::text::LABEL)
-                                .children(ui::working(self.saving, Weight::Main, cx))
+                                .unavailable(self.saving, Weight::Main, cx)
+                                .children(ui::working(self.saving, cx))
                                 .on_click(cx.listener(|view, _, window, cx| view.save(window, cx))),
                         )
                     })
@@ -574,7 +576,8 @@ impl AutomationDetailView {
                 )
                 .h(px(28.))
                 .text_size(ui::text::NOTE)
-                .children(ui::working(self.loading_more, Weight::Plain, cx))
+                .unavailable(self.loading_more, Weight::Plain, cx)
+                .children(ui::working(self.loading_more, cx))
                 .on_click(cx.listener(move |view, _, _, cx| view.load_more_runs(before, cx)))
                 .into_any_element()
             })

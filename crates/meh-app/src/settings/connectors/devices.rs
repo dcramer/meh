@@ -53,7 +53,7 @@ impl Shell {
             false => {
                 let printed = self.what_it_printed(&it, cx);
                 let row = row.w_full().p(px(0.));
-                panel(cx)
+                panel()
                     .id(key("both", &it))
                     .children([row.into_any_element(), printed.into_any_element()])
             }

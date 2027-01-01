@@ -44,7 +44,7 @@ internal fun LicensesScreen(back: () -> Unit) {
             BasicTextField(
                 typed, { typed = it },
                 Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = margin).padding(top = 8.dp, bottom = 16.dp)
-                    .height(Size.row).background(look.raise2, RoundedCornerShape(Rounded.control))
+                    .height(Size.row).typingGround()
                     .padding(horizontal = 12.dp).semantics { contentDescription = "Search packages" },
                 textStyle = Type.control.copy(color = look.text),
                 cursorBrush = SolidColor(look.text),
@@ -63,27 +63,24 @@ internal fun LicensesScreen(back: () -> Unit) {
             val groups = found?.rows("groups") ?: return@Column
             LazyColumn(
                 Modifier.widthIn(max = 640.dp).fillMaxWidth().weight(1f).imePadding(),
-                contentPadding = PaddingValues(start = margin, end = margin, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                contentPadding = PaddingValues(start = margin, end = margin, bottom = 24.dp)
             ) {
                 if (groups.isEmpty()) item { Text("No matches.", style = Type.control, color = look.quiet) }
                 for (group in groups) {
                     val packages = group.rows("packages")
                     item(group.str("name")) {
-                        Text(group.str("name"), Modifier.padding(top = 8.dp, bottom = 10.dp).semantics { heading() },
+                        Text(group.str("name"), Modifier.padding(top = 8.dp, bottom = 12.dp).semantics { heading() },
                             style = Type.heading, color = look.text)
                     }
                     itemsIndexed(packages, { _, it -> it.getInt("package") }) { at, it ->
                         val id = it.getInt("package")
-                        val top = if (at == 0) Rounded.popup else 0.dp
-                        val bottom = if (at == packages.lastIndex) Rounded.popup else 0.dp
-                        Column(Modifier.clip(RoundedCornerShape(top, top, bottom, bottom)).background(look.panel)) {
+                        Column(Modifier.listedRow(at == 0, at == packages.lastIndex)) {
                             val isOpen = id in open
                             PackageRow(it, isOpen) { open = if (isOpen) open - id else open + id }
                             if (isOpen) License(id)
                         }
                     }
-                    item(group.str("name") + " ends") { Spacer(Modifier.height(14.dp)) }
+                    item(group.str("name") + " ends") { Spacer(Modifier.height(16.dp)) }
                 }
             }
         }

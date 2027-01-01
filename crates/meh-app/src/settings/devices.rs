@@ -15,14 +15,13 @@ use crate::{
     shell::{At, Shell},
     theme::{button_ground, look},
     ui::{
-        self, Weight,
+        self, Unavailable as _, Weight,
         rows::{Head, Row, failed, group, panel, section},
         sentence,
     },
     update_ring,
     updates::Standing,
 };
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::actions::LooksForUpdates;
 use meh_client::{
@@ -431,8 +430,7 @@ impl Shell {
             Some(words) => words.clone(),
         };
         let look = ui::button("check", "Check now", Weight::Plain, cx)
-            .when(is_looking, |button| button.opacity(0.5))
-            .children(crate::ui_inspector::off(is_looking))
+            .unavailable(is_looking, Weight::Plain, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.look_for_updates(window, cx)));
         let switch = ui::switch("updates", "Update automatically", on, cx).on_click(cx.listener(
             move |shell, _, _, cx| shell.change(Change::AutomaticUpdates { on: !on }, cx),
@@ -652,7 +650,7 @@ impl Shell {
             .text_size(ui::text::CONTROL)
             .font_weight(FontWeight::MEDIUM)
             .child("Tags");
-        let tags = panel(cx)
+        let tags = panel()
             .min_h(px(52.))
             .justify_between()
             .id("tags")

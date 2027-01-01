@@ -1,12 +1,13 @@
 use super::{
     super::{charts::bars, layout::AROUND},
+    parts::{CARD_PADDING, CARD_SIDES},
     tasks::Up,
 };
 use crate::{
     chart_marks, icon_tiles,
     shell::{At, Shell},
     theme::look,
-    ui::{self, mono, rows::chevron},
+    ui::{self, Outlined as _, mono, rows::chevron},
     ui_inspector::room,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -95,7 +96,7 @@ impl Shell {
             .flex_none()
             .items_center()
             .gap(px(12.))
-            .px(px(11.))
+            .px(CARD_PADDING)
             .py(px(9.))
             .rounded(ui::corner::CARD)
             .map(|row| ui::pressable_row(row, "Details", &look))
@@ -117,7 +118,7 @@ impl Shell {
             .mx(px(AROUND))
             .mb(px(AROUND))
             .rounded(ui::corner::CARD)
-            .bg(look.ink)
+            .outlined(&look)
             .child(head)
             .children(more);
         Some(card.into_any_element())
@@ -159,7 +160,7 @@ impl Shell {
                 .flex()
                 .flex_col()
                 .gap(px(14.))
-                .px(px(12.))
+                .px(CARD_SIDES)
                 .pt(px(4.))
                 .pb(px(12.))
                 .children(waited)

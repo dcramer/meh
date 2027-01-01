@@ -25,25 +25,25 @@ pub(crate) fn render_head_snippet(
         "<meta name=\"color-scheme\" content=\"dark light\">\
          <style>@layer meh {{\
            :root {{ color-scheme: dark light;\
-             --meh-background: #191a1d; --meh-raised: #28292c; --meh-raised-more: #36373a;\
-             --meh-line: #3c3d40; --meh-text: #f1efeb; --meh-quiet: #acabaa;\
+             --meh-background: #141517; --meh-raised: #232426; --meh-raised-more: #2a2b2d;\
+             --meh-line: #4e4f51; --meh-text: #f1efeb; --meh-quiet: #aaa9a7;\
              --meh-focus: #bbdbe4; --meh-needs-you: #f0b341; --meh-failed: #ef7b62;\
              --meh-news: #7cc4dc; --meh-added: #7fc08a; --meh-removed: #ef7b62;\
            }}\
            @media (prefers-color-scheme: light) {{\
              :root:not([data-theme=\"dark\"]) {{\
-               --meh-background: #ffffff; --meh-raised: #f0eeea; --meh-raised-more: #d8d6d2;\
-               --meh-line: #d5d3cf; --meh-text: #1b1c1e; --meh-quiet: #555658;\
-               --meh-focus: #215e75; --meh-needs-you: #b87503; --meh-failed: #c4412a;\
-               --meh-news: #167796; --meh-added: #1f7a3f; --meh-removed: #c13e27;\
+               --meh-background: #f6f4f0; --meh-raised: #e6e4e0; --meh-raised-more: #dcdad6;\
+               --meh-line: #a19f9b; --meh-text: #1b1c1e; --meh-quiet: #535454;\
+               --meh-focus: #1b5a70; --meh-needs-you: #b87503; --meh-failed: #bd3a23;\
+               --meh-news: #097190; --meh-added: #167439; --meh-removed: #ba3720;\
              }}\
            }}\
            :root[data-theme=\"light\"] {{\
              color-scheme: light;\
-             --meh-background: #ffffff; --meh-raised: #f0eeea; --meh-raised-more: #d8d6d2;\
-             --meh-line: #d5d3cf; --meh-text: #1b1c1e; --meh-quiet: #555658;\
-             --meh-focus: #215e75; --meh-needs-you: #b87503; --meh-failed: #c4412a;\
-             --meh-news: #167796; --meh-added: #1f7a3f; --meh-removed: #c13e27;\
+             --meh-background: #f6f4f0; --meh-raised: #e6e4e0; --meh-raised-more: #dcdad6;\
+             --meh-line: #a19f9b; --meh-text: #1b1c1e; --meh-quiet: #535454;\
+             --meh-focus: #1b5a70; --meh-needs-you: #b87503; --meh-failed: #bd3a23;\
+             --meh-news: #097190; --meh-added: #167439; --meh-removed: #ba3720;\
            }}\
            :root[data-theme=\"dark\"] {{ color-scheme: dark; }}\
            html, body {{ background: var(--meh-background, transparent); color: var(--meh-text, inherit);\

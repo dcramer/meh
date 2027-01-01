@@ -1,13 +1,10 @@
 use crate::{
     logos,
-    setup::{
-        Setup, Step,
-        first_run::{answer, group},
-    },
+    setup::{Setup, Step, first_run::answer},
     shell::Shell,
     ui::{
         self, Weight, busy, field,
-        rows::{Row, section},
+        rows::{Row, group, section},
         text, trouble_line,
     },
     ui_inspector::Named as _,
@@ -161,7 +158,7 @@ impl Shell {
                     .map(|(at, (path, detail))| suggests(at, &path, detail, cx))
                     .collect();
                 if !rows.is_empty() {
-                    content.push(group(rows).into_any_element());
+                    content.push(group(rows));
                 }
             }
         }
@@ -225,7 +222,7 @@ impl Shell {
             },
         ));
         let row = Row::new(label).detail(detail).control(switch).render(cx);
-        group(vec![row]).into_any_element()
+        group(vec![row])
     }
 
     pub fn render_folders_of(

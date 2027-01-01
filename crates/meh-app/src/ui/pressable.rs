@@ -1,6 +1,6 @@
 use super::{Lit as _, Ring as _, corner, text};
 use crate::{
-    theme::{AppTheme, button_ground},
+    theme::{AppTheme, button_ground, button_pointed_at},
     ui_inspector::Named as _,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -20,11 +20,12 @@ pub fn highlighted_row(
     on: bool,
     look: &AppTheme,
 ) -> Stateful<Div> {
-    focusable(row.named(name), look).lit(on.then_some(look.raise_3), look.raise_2)
+    focusable(row.named(name), look).lit(on.then_some(button_pointed_at(look)), button_ground(look))
 }
 
 pub fn pressable_with_its_control(row: Stateful<Div>, look: &AppTheme) -> Stateful<Div> {
-    row.cursor_pointer().hover(|style| style.bg(look.raise_2))
+    row.cursor_pointer()
+        .hover(|style| style.bg(button_ground(look)))
 }
 
 pub fn selectable_row(

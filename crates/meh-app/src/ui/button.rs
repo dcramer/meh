@@ -100,9 +100,7 @@ pub fn steady_button(
     let look = look(cx);
     let is_working = lead.is_some();
     match (is_off, is_working) {
-        (true, true) => disabled_button(id, lead, name, label, cx)
-            .text_color(look.quiet)
-            .opacity(1.),
+        (true, true) => disabled_button(id, lead, name, label, cx).text_color(look.quiet),
         (true, false) => disabled_button(id, lead, name, label, cx),
         (false, _) => button_led_by(lead, &look, id, name, label, Weight::Plain),
     }
@@ -133,8 +131,7 @@ pub fn disabled_button(
         .ring(look.focus)
         .bg(button_ground(&look))
         .cursor_default()
-        .text_color(look.text)
-        .opacity(0.5)
+        .text_color(look.faint)
         .children(off(true))
         .children(lead)
         .child(div().min_w_0().truncate().child(label.into()))
@@ -188,7 +185,7 @@ fn button_led_by(
         Weight::Main => base
             .ring_outside(look)
             .px(px(BUTTON_SIDES + BUTTON_EDGE))
-            .bg(look.text)
+            .bg(look.main)
             .text_color(look.ink)
             .font_weight(FontWeight::SEMIBOLD)
             .hover(|style| style.opacity(0.9)),
@@ -275,26 +272,38 @@ pub trait Compact: Styled + Sized {
 
 impl Compact for Stateful<Div> {}
 
-pub fn working(is: bool, on: Weight, cx: &App) -> Option<AnyElement> {
-    let look = look(cx);
-    let colour = match on {
-        Weight::Main => look.ink,
-        Weight::Danger => look.on_danger,
-        Weight::SubtleDanger => look.failed,
-        Weight::Plain | Weight::Quiet | Weight::Subtle => look.text,
-    };
-    let ring = icon("loader-circle").size(px(13.));
-    is.then(|| turning(ring, colour))
+pub trait Unavailable: Styled + ParentElement + InteractiveElement + Sized {
+    fn unavailable(self, is: bool, weight: Weight, cx: &App) -> Self {
+        if !is {
+            return self;
+        }
+        let look = look(cx);
+        let button = match weight {
+            Weight::Main | Weight::Danger | Weight::Plain => self.bg(button_ground(&look)),
+            Weight::SubtleDanger | Weight::Quiet | Weight::Subtle => self,
+        };
+        button
+            .text_color(look.faint)
+            .cursor_default()
+            .children(off(true))
+    }
 }
 
-pub fn button_progress(button: Stateful<Div>, weight: Weight, cx: &App) -> Stateful<Div> {
+impl Unavailable for Stateful<Div> {}
+
+pub fn working(is: bool, cx: &App) -> Option<AnyElement> {
+    let ring = icon("loader-circle").size(px(13.));
+    is.then(|| turning(ring, look(cx).quiet))
+}
+
+pub fn button_progress(button: Stateful<Div>, cx: &App) -> Stateful<Div> {
     let progress = div()
         .absolute()
         .inset_0()
         .flex()
         .items_center()
         .justify_center()
-        .children(working(true, weight, cx));
+        .children(working(true, cx));
     button
         .relative()
         .text_color(transparent_black())

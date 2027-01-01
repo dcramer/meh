@@ -90,8 +90,8 @@ pub fn filled_icon_button(
 ) -> Stateful<Div> {
     let look = look(cx);
     let (ground, tone) = match readiness {
-        Readiness::Ready => (look.text, look.ink),
-        Readiness::MissesSomething | Readiness::Off => (look.raise_3, look.faint),
+        Readiness::Ready => (look.main, look.ink),
+        Readiness::MissesSomething | Readiness::Off => (button_ground(&look), look.faint),
     };
     let button = div().id(id.into());
     let button = match readiness {

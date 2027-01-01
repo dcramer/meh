@@ -79,10 +79,8 @@ impl RenderOnce for Field {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let look = look(cx);
         let is_typed_in = self.state.focus_handle(cx).is_focused(window);
-        let input = self.input.bg(match is_typed_in && look.dark {
-            true => look.raise_3,
-            false => look.raise_2,
-        });
+        let edge = if is_typed_in { look.bar } else { look.line };
+        let input = self.input.bg(look.composer).border_1().border_color(edge);
         div().w_full().pastes_into(&self.state).child(input)
     }
 }

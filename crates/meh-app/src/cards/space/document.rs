@@ -7,7 +7,7 @@ use crate::{
     },
     theme::look,
     ui::{
-        self, Weight,
+        self, Outlined as _, Unavailable as _, Weight,
         segments::{segment, segments},
     },
     ui_inspector,
@@ -18,7 +18,6 @@ use gpui_kit::{
         input::{InputEvent, Textarea, TextareaState},
         text::TextViewState,
     },
-    prelude::FluentBuilder as _,
     *,
 };
 use meh_client::{
@@ -688,12 +687,11 @@ impl DocumentView {
             let can_save = self.can_save();
             let is_saving = self.is_saving();
             let cancel = ui::button("cancel-document", "Cancel", Weight::Quiet, cx)
-                .when(is_saving, |button| button.opacity(0.5))
+                .unavailable(is_saving, Weight::Quiet, cx)
                 .on_click(cx.listener(|view, _, window, cx| view.cancel_editing(window, cx)));
             let save = ui::button("save-document", "Save", Weight::Main, cx)
-                .children(ui_inspector::off(!can_save))
-                .children(ui::working(is_saving, Weight::Main, cx))
-                .when(!can_save, |button| button.opacity(0.5))
+                .children(ui::working(is_saving, cx))
+                .unavailable(!can_save, Weight::Main, cx)
                 .on_click(cx.listener(|view, _, window, cx| view.saves(window, cx)));
             Some(
                 div()
@@ -785,7 +783,7 @@ impl DocumentView {
             .w_full()
             .p(px(12.))
             .rounded(ui::corner::CARD)
-            .bg(look.raise)
+            .outlined(&look)
             .text_size(ui::text::CONTROL)
             .line_height(relative(1.5))
             .text_color(look.text)

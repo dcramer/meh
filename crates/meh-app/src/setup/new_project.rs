@@ -1,12 +1,8 @@
-use super::{
-    Setup, Step,
-    first_run::{answer, group},
-    online,
-};
+use super::{Setup, Step, first_run::answer, online};
 use crate::{
     shell::Shell,
     theme::look,
-    ui::{self, busy, field, text},
+    ui::{self, busy, field, rows::group, text},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -249,7 +245,7 @@ impl Shell {
                     shell.make_project(commit.clone(), window, cx)
                 }))
         });
-        group(rows.collect()).into_any_element()
+        group(rows)
     }
 
     pub(super) fn offer_new(
@@ -276,7 +272,7 @@ impl Shell {
                     shell.ask_about_new(worker, &name, None, window, cx);
                 }
             }));
-        Some(group(vec![row]).into_any_element())
+        Some(group(vec![row]))
     }
 }
 

@@ -177,6 +177,7 @@ struct OpenThreadCard: View {
         .frame(width: at.width)
         .background(look.pop)
         .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+        .outlined(RoundedRectangle(cornerRadius: Rounded.popup))
         .frame(maxHeight: at.height, alignment: .top)
         .follows(card.path)
         .accessibilityElement(children: .contain)
@@ -267,7 +268,7 @@ struct OpenThreadCard: View {
     @ViewBuilder
     private func models(_ list: ChoiceList) -> some View {
         ForEach(list.rows) { choice in
-            ChoiceRow(choice: choice, ground: look.raise3, keepsMark: true) { card.pick(choice, gateway) }
+            ChoiceRow(choice: choice, ground: look.buttonPointedAt, keepsMark: true) { card.pick(choice, gateway) }
         }
         if let all = list.all {
             line

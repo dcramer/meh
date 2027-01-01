@@ -8,7 +8,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -120,14 +119,16 @@ fun PanelButton(
     val icon = button.str("icon")
     if (icon.isNotEmpty()) return IconButton(icon, button.str("label"), action = press)
     val bg = when {
+        !isOn && !quiet -> look.button
         danger && primary -> look.danger
         danger && quiet -> androidx.compose.ui.graphics.Color.Transparent
         danger -> look.failed.copy(alpha = 0.11f)
-        primary -> look.text
+        primary -> look.main
         quiet -> androidx.compose.ui.graphics.Color.Transparent
-        else -> look.raise2
+        else -> look.button
     }
     val fg = when {
+        !isOn -> look.faint
         danger && primary -> look.onDanger
         danger -> look.failed
         primary -> look.ink
@@ -135,7 +136,7 @@ fun PanelButton(
         else -> look.text
     }
     Box(
-        Modifier.alpha(if (isOn) 1f else 0.5f).then(if (isWide) Modifier.fillMaxWidth() else Modifier).heightIn(min = Size.row.grown)
+        Modifier.then(if (isWide) Modifier.fillMaxWidth() else Modifier).heightIn(min = Size.row.grown)
             .background(bg, RoundedCornerShape(Rounded.control))
             .press(isOn && (isLocal || !on.waits), action = press).padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center

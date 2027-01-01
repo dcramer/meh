@@ -8,11 +8,10 @@ use crate::{
     switch_list::SwitchList,
     theme::{button_ground, look},
     ui::{
-        self, Weight,
+        self, Unavailable as _, Weight,
         rows::{Head, Row, failed, group, needs_you},
         sentence,
     },
-    ui_inspector,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -86,7 +85,7 @@ impl Shell {
         let words = iter::once("Check for updates".to_owned()).chain(checked);
         let words = words.collect::<Vec<_>>().join(". ");
         let is_checking = all.iter().any(|it| it.is_checking) || self.is_checking_skills(&None, cx);
-        let icon = match ui::working(is_checking, Weight::Plain, cx) {
+        let icon = match ui::working(is_checking, cx) {
             Some(turning) => turning,
             None => ui::icon("refresh-cw")
                 .text_color(look(cx).quiet)
@@ -416,9 +415,8 @@ impl Shell {
     ) -> impl IntoElement + use<> {
         let is_checking = is_checking || self.is_checking_skills(&repository, cx);
         ui::button("check-skills", "Check now", Weight::Plain, cx)
-            .when(is_checking, |button| button.opacity(0.5))
-            .children(ui_inspector::off(is_checking))
-            .children(ui::working(is_checking, Weight::Plain, cx))
+            .unavailable(is_checking, Weight::Plain, cx)
+            .children(ui::working(is_checking, cx))
             .on_click(cx.listener(move |shell, _, _, cx| {
                 let repository = repository.clone();
                 shell.does(CheckSkills { repository }, cx);

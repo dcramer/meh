@@ -101,7 +101,7 @@ private struct PickButton: View {
             .padding(.trailing, 10)
             .frame(maxWidth: .infinity)
             .holdsText()
-            .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
+            .background(look.button, in: RoundedRectangle(cornerRadius: Rounded.control))
         }
         .buttonStyle(Press())
         .disabled(isOff)
@@ -232,7 +232,7 @@ private struct PickCard: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(Array(shown.enumerated()), id: \.offset) { _, line in
-                        ChoiceRow(line: line, ground: look.raise3) {
+                        ChoiceRow(line: line, ground: look.buttonPointedAt) {
                             Keyboard.dismiss()
                             menu.takes(line)
                         }
@@ -245,6 +245,7 @@ private struct PickCard: View {
         .frame(width: width, height: height, alignment: .top)
         .background(look.pop, in: RoundedRectangle(cornerRadius: Rounded.popup))
         .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+        .outlined(RoundedRectangle(cornerRadius: Rounded.popup))
         .offset(x: left, y: top)
     }
 }

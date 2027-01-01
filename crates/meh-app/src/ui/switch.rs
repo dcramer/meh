@@ -37,7 +37,7 @@ pub fn switch(
                     .ml(px(14. * on))
                     .rounded_full()
                     .bg(mix(look.quiet, look.ink, on));
-                track.bg(mix(look.raise_3, look.text, on)).child(knob)
+                track.bg(mix(look.raise_3, look.main, on)).child(knob)
             },
             cx,
         ))

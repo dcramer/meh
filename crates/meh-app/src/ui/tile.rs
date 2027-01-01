@@ -2,7 +2,7 @@ use super::{
     Holes,
     dialog::{DialogSize, SIDES},
     pressable_row, quiet,
-    rows::{BETWEEN_ROWS, CORNER, Open, grid_under},
+    rows::{BETWEEN_ROWS, Open, grid_under},
     text, tip, width_of,
 };
 use crate::theme::look;
@@ -93,12 +93,13 @@ impl Tile {
             .child(logo)
             .child(words)
             .on_click(self.open);
-        div().bg(look.panel).overflow_hidden().child(tile)
+        div().overflow_hidden().child(tile)
     }
 }
 
 pub fn tiles(all: Vec<Tile>, holes: &Holes, window: &Window, cx: &App) -> AnyElement {
-    let whole = DialogSize::Steps.width_in(window.viewport_size()) - SIDES * 2.;
+    let whole =
+        DialogSize::Steps.width_in(window.viewport_size()) - SIDES * 2. - px(BETWEEN_ROWS) * 2.;
     let columns = COLUMNS as f32;
     let column = (whole - px(BETWEEN_ROWS) * (columns - 1.)) / columns;
     let around_words = PADDING * 2. + LOGO + BESIDE_LOGO;
@@ -107,22 +108,7 @@ pub fn tiles(all: Vec<Tile>, holes: &Holes, window: &Window, cx: &App) -> AnyEle
         tile.render(room, holes, window, cx)
     };
     let (wide, narrow): (Vec<_>, Vec<_>) = all.into_iter().partition(|tile| tile.is_wide);
-    let (has_wide, has_narrow, last) = (!wide.is_empty(), !narrow.is_empty(), wide.len());
-    let wide = wide.into_iter().enumerate().map(|(at, tile)| {
-        draw(tile, whole)
-            .when(at == 0, |tile| tile.rounded_t(CORNER))
-            .when(at + 1 == last && !has_narrow, |tile| tile.rounded_b(CORNER))
-    });
+    let wide = wide.into_iter().map(|tile| draw(tile, whole)).collect();
     let narrow = narrow.into_iter().map(|tile| draw(tile, column)).collect();
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .flex_none()
-        .gap(px(BETWEEN_ROWS))
-        .children(wide)
-        .when(has_narrow, |all| {
-            all.child(grid_under(has_wide, narrow, COLUMNS))
-        })
-        .into_any_element()
+    grid_under(wide, narrow, COLUMNS)
 }

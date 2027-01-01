@@ -36,7 +36,7 @@ struct AllChoices: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(rows) { choice in
-                            ChoiceRow(choice: choice, ground: look.raise2, inset: column.bleed) { pick(choice) }
+                            ChoiceRow(choice: choice, ground: look.button, inset: column.bleed) { pick(choice) }
                         }
                         if rows.isEmpty {
                             Text("No matches.")
@@ -81,7 +81,8 @@ struct AllChoices: View {
         }
         .padding(.horizontal, 18)
         .frame(height: talkSize.height)
-        .background(look.raise, in: Capsule())
+        .background(look.composer, in: Capsule())
+        .outlined(Capsule())
         .contentShape(Capsule())
         .onTapGesture { isSearching = true }
     }

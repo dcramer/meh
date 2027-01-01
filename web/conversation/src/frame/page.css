@@ -70,7 +70,7 @@
 
   button.meh-primary {
     padding: 4px 12px;
-    background: var(--meh-text);
+    background: color-mix(in srgb, var(--meh-text) 83%, var(--meh-background));
     color: var(--meh-background);
     font-weight: 600;
   }
@@ -81,8 +81,7 @@
 
   @media (hover: hover) {
     button.meh-primary:not(:disabled):hover {
-      background: var(--meh-text);
-      opacity: .9;
+      background: color-mix(in srgb, var(--meh-text) 74%, var(--meh-background));
     }
   }
 
@@ -125,10 +124,10 @@
   textarea {
     box-sizing: border-box;
     min-height: var(--meh-control-height);
-    padding: 0 10px;
-    border: 0;
+    padding: 0 9px;
+    border: 1px solid color-mix(in srgb, var(--meh-line) 50%, transparent);
     border-radius: var(--meh-radius-control);
-    background: var(--meh-raised-more);
+    background: transparent;
     color: var(--meh-text);
     caret-color: var(--meh-text);
   }
@@ -140,7 +139,7 @@
 
   textarea {
     min-height: calc(var(--meh-control-height) * 2.5);
-    padding: 8px 10px;
+    padding: 7px 9px;
     line-height: 1.5;
     resize: vertical;
   }
@@ -194,8 +193,16 @@
   }
 
   :is(button, input, textarea, select):disabled {
-    opacity: .45;
+    color: color-mix(in srgb, var(--meh-quiet) 75%, transparent);
     cursor: default;
+  }
+
+  button.meh-primary:disabled {
+    background: color-mix(in srgb, var(--meh-text) 14%, transparent);
+  }
+
+  :is(input[type="checkbox"], input[type="radio"]):disabled {
+    opacity: .45;
   }
 
   [hidden] {

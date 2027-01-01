@@ -2,13 +2,11 @@ use crate::{
     settings::habitat::HabitatOf,
     shell::{At, Shell},
     ui::{
-        self, Weight,
+        self, Unavailable as _, Weight,
         rows::{Head, Row, section},
         segments::{segment, segments},
     },
-    ui_inspector,
 };
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::credits;
 use meh_link::{
@@ -117,8 +115,7 @@ impl Shell {
         };
         let copy = self
             .copy_button(DEBUG_REPORT, words, cx)
-            .when(asking, |button| button.opacity(0.5))
-            .children(ui_inspector::off(asking))
+            .unavailable(asking, Weight::Plain, cx)
             .on_click(cx.listener(Self::copy_debug_report));
         Row::new("Debug report")
             .detail("A checkup of each device and the end of its log, minus the secrets.")

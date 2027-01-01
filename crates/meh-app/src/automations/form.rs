@@ -1,7 +1,7 @@
 use crate::{
     app_state::AppState,
-    theme::{look, mix},
-    ui::{self, Compact as _},
+    theme::look,
+    ui::{self, Compact as _, Outlined as _},
     ui_inspector,
 };
 use gpui_kit::{
@@ -399,7 +399,7 @@ impl AutomationForm {
     ) -> AnyElement {
         let look = look(cx);
         let is_open = self.open_picker == Some(picker);
-        ui::selectable_row(div().id(id), format!("{label}: {value}"), is_open, &look)
+        ui::highlighted_row(div().id(id), format!("{label}: {value}"), is_open, &look)
             .text_color(look.text)
             .flex()
             .items_center()
@@ -445,14 +445,15 @@ impl AutomationForm {
     }
 
     fn render_picker_list(&self, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
-        let look = look(cx);
         div()
             .flex()
             .flex_col()
             .gap(px(1.))
-            .px(px(6.))
-            .py(px(4.))
-            .bg(mix(look.raise, look.ink, 0.35))
+            .mx(px(6.))
+            .mb(px(6.))
+            .p(px(4.))
+            .rounded(ui::corner::CONTROL)
+            .bg(look(cx).raise)
             .children(rows)
             .into_any_element()
     }
@@ -466,7 +467,8 @@ impl AutomationForm {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let look = look(cx);
-        ui::selectable_row(div().id(id.into()), label.clone(), selected, &look)
+        ui::highlighted_row(div().id(id.into()), label.clone(), selected, &look)
+            .text_color(if selected { look.text } else { look.quiet })
             .role(Role::MenuItem)
             .flex()
             .items_center()
@@ -773,7 +775,7 @@ impl AutomationForm {
             .flex()
             .flex_col()
             .rounded(ui::corner::CARD)
-            .bg(look.raise)
+            .outlined(&look)
             .overflow_hidden()
             .children(children)
             .into_any_element()
@@ -1152,7 +1154,7 @@ impl AutomationForm {
             .flex()
             .flex_col()
             .rounded(ui::corner::CARD)
-            .bg(look.raise)
+            .outlined(&look)
             .overflow_hidden()
             .children(children)
             .into_any_element()

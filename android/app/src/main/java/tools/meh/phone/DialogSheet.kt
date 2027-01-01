@@ -9,7 +9,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -97,16 +96,17 @@ internal fun DialogButton(
     words: String, weight: DialogWeight, modifier: Modifier = Modifier, isOn: Boolean = true, action: () -> Unit
 ) {
     val look = LocalLook.current
-    val (ground, ink) = when (weight) {
-        DialogWeight.Main -> look.text to look.ink
+    val isQuiet = weight == DialogWeight.Quiet
+    val (ground, ink) = if (!isOn) (if (isQuiet) look.pop else look.button) to look.faint else when (weight) {
+        DialogWeight.Main -> look.main to look.ink
         DialogWeight.Danger -> look.danger to look.onDanger
         DialogWeight.SubtleDanger -> look.failed.copy(alpha = 0.11f) to look.failed
-        DialogWeight.Plain -> look.raise2 to look.text
+        DialogWeight.Plain -> look.button to look.text
         DialogWeight.Quiet -> look.pop to look.quiet
     }
     val isMain = weight == DialogWeight.Main || weight == DialogWeight.Danger
     Box(
-        modifier.alpha(if (isOn) 1f else 0.5f).heightIn(min = Size.row)
+        modifier.heightIn(min = Size.row)
             .background(ground, RoundedCornerShape(Rounded.control))
             .press(isOn, action = action).padding(horizontal = 14.dp, vertical = 8.dp),
         Alignment.Center

@@ -6,13 +6,13 @@ use crate::{
     shell::{At, Shell},
     theme::look,
     ui::{
-        self, Hangs as _, Weight, busy, done, field,
+        self, Hangs as _, Unavailable as _, Weight, busy, done, field,
         rows::{self, Row, group},
         sentence, text,
     },
     ui_inspector::{self, Named as _},
 };
-use gpui_kit::{component::scroll::ScrollableElement as _, prelude::FluentBuilder as _, *};
+use gpui_kit::{component::scroll::ScrollableElement as _, *};
 use meh_client::{
     devices, formatting,
     reachability::{self, Reachability},
@@ -770,8 +770,7 @@ impl Shell {
         }
         let button = ui::button(key, label, Weight::Plain, cx)
             .named(format!("{} {name}", label.trim_end_matches('…')))
-            .when(waiting, |button| button.opacity(0.5))
-            .children(ui_inspector::off(waiting))
+            .unavailable(waiting, Weight::Plain, cx)
             .on_click(cx.listener(move |shell, _, window, cx| match gateway {
                 _ if waiting => {}
                 true if !is_back => shell.use_own_gateway(what.clone(), cx),
@@ -1178,7 +1177,6 @@ impl Shell {
                 .gap(px(12.))
                 .min_h(px(36.))
                 .px(px(14.))
-                .bg(look.panel)
         };
         let is_wanted = |name: &str| name.to_lowercase().contains(&typed);
         let mut rows = vec![];
@@ -1246,8 +1244,7 @@ impl Shell {
             n => format!("Add {n}"),
         };
         let add = ui::button("add-systems", label, Weight::Main, cx)
-            .when(ticked.is_empty(), |button| button.opacity(0.5))
-            .children(ui_inspector::off(ticked.is_empty()))
+            .unavailable(ticked.is_empty(), Weight::Main, cx)
             .on_click(cx.listener(move |shell, _, window, cx| {
                 let all = ticked.iter().cloned().map(Pick::Wsl).collect();
                 shell.add_from_here(all, window, cx);

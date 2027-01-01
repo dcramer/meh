@@ -17,6 +17,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -33,7 +34,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
@@ -529,10 +529,11 @@ private fun Round(
     val talkSize = LocalTalkSize.current
     val touched = if (isWithin) Size.row else talkSize.height
     val drawn = if (isWithin) talkSize.within else talkSize.height
-    val ground = if (!isMain) look.raise else if (isOff) look.raise3 else look.text
+    val ground = if (!isMain) look.composer else if (isOff) look.button else look.main
     Box(
         Modifier.size(touched).clip(CircleShape).press(!isOff, action = action).padding((touched - drawn) / 2)
-            .background(ground, CircleShape).semantics { contentDescription = name },
+            .background(ground, CircleShape).then(if (isMain) Modifier else Modifier.outlined(CircleShape))
+            .semantics { contentDescription = name },
         contentAlignment = Alignment.Center
     ) {
         symbol(if (isOff) look.faint else if (isMain) look.ink else look.text)
@@ -557,10 +558,38 @@ fun StopButton(isOff: Boolean, isWithin: Boolean = false, action: () -> Unit) {
 }
 
 @Composable
+fun Modifier.outlined(outline: Shape) = border(1.dp, LocalLook.current.line, outline)
+
+@Composable
+fun Modifier.typingGround(): Modifier {
+    val outline = RoundedCornerShape(Rounded.control)
+    return background(LocalLook.current.composer, outline).outlined(outline)
+}
+
+@Composable
+fun Modifier.outlinedGroup(): Modifier {
+    val outline = RoundedCornerShape(Rounded.popup)
+    return clip(outline).background(LocalLook.current.line).outlined(outline)
+}
+
+@Composable
+fun Modifier.listedRow(isFirst: Boolean, isLast: Boolean): Modifier {
+    fun shape(corner: Dp): Shape {
+        val top = if (isFirst) corner else 0.dp
+        val bottom = if (isLast) corner else 0.dp
+        return RoundedCornerShape(top, top, bottom, bottom)
+    }
+    return background(LocalLook.current.line, shape(Rounded.popup))
+        .padding(start = 1.dp, top = 1.dp, end = 1.dp, bottom = if (isLast) 1.dp else 0.dp)
+        .clip(shape(Rounded.popup - 1.dp))
+        .background(LocalLook.current.ink)
+}
+
+@Composable
 internal fun SettingsGroup(rows: @Composable ColumnScope.() -> Unit) {
     Column(
-        Modifier.clip(RoundedCornerShape(Rounded.popup)),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        Modifier.outlinedGroup(),
+        verticalArrangement = Arrangement.spacedBy(1.dp),
         content = rows
     )
 }
@@ -578,7 +607,7 @@ fun Panel(isChosen: Boolean = false, isSlim: Boolean = false, content: @Composab
     val look = LocalLook.current
     Box(
         Modifier.fillMaxWidth().heightIn(min = if (isSlim) Size.row else 60.dp)
-            .background(if (isChosen) look.raise2 else look.panel)
+            .background(if (isChosen) look.raise2 else look.ink)
             .padding(horizontal = 16.dp, vertical = if (isSlim) 0.dp else 10.dp),
         contentAlignment = Alignment.CenterStart,
         content = content
@@ -653,7 +682,7 @@ fun Switch(isOn: Boolean) {
         if (isOn) 18.dp else 0.dp,
         tween(if (LocalStill.current) 0 else Motion.usual, easing = Motion.curve)
     )
-    Box(Modifier.width(Size.row).background(if (isOn) look.text else look.raise3, CircleShape).padding(3.dp)) {
+    Box(Modifier.width(Size.row).background(if (isOn) look.main else look.raise3, CircleShape).padding(3.dp)) {
         Spacer(Modifier.offset(x = position).size(20.dp).background(if (isOn) look.ink else look.quiet, CircleShape))
     }
 }
@@ -676,13 +705,13 @@ fun PullRequestIcon(pr: JSONObject, size: Dp = 12.dp) {
 fun PlainButton(words: String, says: String? = null, isOn: Boolean = true, action: () -> Unit) {
     val look = LocalLook.current
     Box(
-        Modifier.alpha(if (isOn) 1f else 0.5f).heightIn(min = Size.row)
-            .background(look.raise2, RoundedCornerShape(Rounded.control))
+        Modifier.heightIn(min = Size.row)
+            .background(look.button, RoundedCornerShape(Rounded.control))
             .press(isOn, action = action).semantics { if (says != null) contentDescription = says }
             .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(words, style = Type.control, color = look.text)
+        Text(words, style = Type.control, color = if (isOn) look.text else look.faint)
     }
 }
 
@@ -691,7 +720,7 @@ fun SubmitButton(words: String, enabled: Boolean = true, modifier: Modifier = Mo
     val look = LocalLook.current
     Box(
         modifier.heightIn(min = Size.row).press(enabled, action = action)
-            .background(if (enabled) look.text else look.raise3, RoundedCornerShape(Rounded.control)),
+            .background(if (enabled) look.main else look.button, RoundedCornerShape(Rounded.control)),
         contentAlignment = Alignment.Center
     ) {
         Text(words, style = Type.sans(Size.control, FontWeight.SemiBold), color = if (enabled) look.ink else look.faint)

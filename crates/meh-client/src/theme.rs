@@ -30,6 +30,7 @@ macro_rules! colours {
 colours!(
     ink,
     rail,
+    composer,
     panel,
     hover,
     pick,
@@ -38,6 +39,8 @@ colours!(
     raise_3,
     key,
     pop,
+    button_tint,
+    main,
     bar,
     branch,
     line,
@@ -168,10 +171,10 @@ const DARK: Steps = Steps {
     rail: -0.081,
     deep: -0.049,
     panel: 0.053,
-    pop: 0.125,
+    pop: 0.06,
     raise: 0.087,
-    raise_2: 0.162,
-    raise_3: 0.209,
+    raise_2: 0.125,
+    raise_3: 0.17,
     line: 0.193,
     key: 0.261,
     underline: 0.27,
@@ -182,7 +185,7 @@ const DARK: Steps = Steps {
     quiet: 0.713,
     yours: 0.812,
     hover_on_rail: 0.081,
-    pick_on_rail: 0.2,
+    pick_on_rail: 0.15,
     row: 0.18,
     word: 0.34,
     focus: 0.516,
@@ -192,10 +195,10 @@ const LIGHT: Steps = Steps {
     rail: 0.085,
     deep: 0.034,
     panel: 0.046,
-    pop: 0.12,
+    pop: 0.85,
     raise: 0.065,
-    raise_2: 0.16,
-    raise_3: 0.205,
+    raise_2: 0.105,
+    raise_3: 0.15,
     line: 0.172,
     key: 0.245,
     underline: 0.285,
@@ -206,16 +209,22 @@ const LIGHT: Steps = Steps {
     quiet: 0.706,
     yours: 0.78,
     hover_on_rail: 0.042,
-    pick_on_rail: 0.108,
+    pick_on_rail: 0.085,
     row: 0.15,
     word: 0.30,
     focus: 0.256,
     bright: 0.2,
 };
 
+const COMPOSER: f64 = 0.76;
 const THREAD: f64 = 0.92;
 const CODE: f64 = 0.865;
 const ROW_TEXT: f64 = 0.45;
+
+pub const BUTTON: f64 = 0.16;
+pub const BUTTON_POINTED_AT: f64 = 0.26;
+const BUTTON_STANDS_OUT: f64 = 1.21;
+const MAIN_STANDS_OUT: f64 = 10.5;
 
 const WORDS: f64 = 4.5;
 const MAIN_WORDS: f64 = 7.;
@@ -255,7 +264,7 @@ impl ThemePalette {
         } = grounds;
         let is_dark = ink.is_dark();
         let steps = if is_dark { &DARK } else { &LIGHT };
-        let most_raised = ink.towards(words_on_it, steps.raise_2);
+        let most_raised = ink.towards(words_on_it, steps.raise_3);
         let text = words_on_it.readable(MAIN_WORDS, &[most_raised]);
         let step = |at| ink.towards(text, at);
         let rail = match sidebar.contrast(ink) >= TOLD_APART {
@@ -272,7 +281,13 @@ impl ThemePalette {
             ground(steps.raise_2),
         );
         let raise_3 = ground(steps.raise_3);
-        let (grounds, chosen) = ([ink, rail, panel, raise, raise_2], [pick, raise_3]);
+        let button_tint = (1..=100)
+            .map(|at| ground(f64::from(at) / 100.))
+            .find(|tint| ink.under(*tint, BUTTON).contrast(ink) >= BUTTON_STANDS_OUT)
+            .unwrap_or(text);
+        let pointed_at = raise.under(button_tint, BUTTON_POINTED_AT);
+        let grounds = [ink, rail, panel, raise, raise_2];
+        let chosen = [pick, raise_3, pointed_at];
         let words = |at| {
             let words = step(at).readable(WORDS, &grounds);
             words.readable(WORDS_ON_CHOSEN, &chosen)
@@ -323,6 +338,10 @@ impl ThemePalette {
         };
         let terminal_white = if is_dark { white } else { words(steps.quiet) };
         let (night, day) = if is_dark { (ink, text) } else { (text, ink) };
+        let main = (0..100)
+            .map(|at| text.towards(ink, f64::from(at) / 100.))
+            .find(|main| main.contrast(ink) <= MAIN_STANDS_OUT)
+            .unwrap_or(text);
         let project_hues = [
             palette.blue,
             palette.cyan,
@@ -349,6 +368,7 @@ impl ThemePalette {
             colours: Colours {
                 ink,
                 rail,
+                composer: ink.towards(rail, COMPOSER),
                 panel,
                 hover: on_rail(steps.hover_on_rail),
                 pick,
@@ -356,7 +376,12 @@ impl ThemePalette {
                 raise_2,
                 raise_3,
                 key: ground(steps.key),
-                pop: ground(steps.pop),
+                pop: match is_dark {
+                    true => ground(steps.pop),
+                    false => ink.towards(Colour(0xffffff), steps.pop),
+                },
+                button_tint,
+                main,
                 bar: ground(steps.bar),
                 branch: ground(steps.branch),
                 line: ground(steps.line),

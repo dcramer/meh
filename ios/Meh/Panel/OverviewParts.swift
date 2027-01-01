@@ -78,7 +78,7 @@ struct OverviewCard<Rows: View>: View {
         Group(subviews: rows) { all in
             VStack(spacing: 0) {
                 ForEach(Array(all.enumerated()), id: \.element.id) { at, row in
-                    row.inOverviewCard(isFirst: at == 0, isLast: at == all.count - 1)
+                    row.listedRow(isFirst: at == 0, isLast: at == all.count - 1)
                 }
             }
         }
@@ -91,37 +91,6 @@ extension View {
             .frame(maxWidth: .infinity)
             .padding(.horizontal, Layout.margin)
             .padding(.top, OverviewLayout.top)
-    }
-
-    func inOverviewCard(isFirst: Bool, isLast: Bool) -> some View {
-        modifier(InOverviewCard(isFirst: isFirst, isLast: isLast))
-    }
-}
-
-private struct InOverviewCard: ViewModifier {
-    let isFirst: Bool
-    let isLast: Bool
-    @Environment(\.look) private var look
-    @Environment(\.displayScale) private var displayScale
-
-    func body(content: Content) -> some View {
-        let (top, bottom) = (isFirst ? Rounded.card : 0, isLast ? Rounded.card : 0)
-        content
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                look.raise,
-                in: UnevenRoundedRectangle(
-                    topLeadingRadius: top, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom, topTrailingRadius: top)
-            )
-            .overlay(alignment: .top) {
-                if !isFirst {
-                    Rectangle()
-                        .fill(look.line.opacity(0.6))
-                        .frame(height: 1 / max(displayScale, 1))
-                        .padding(.horizontal, OverviewLayout.inset)
-                        .allowsHitTesting(false)
-                }
-            }
     }
 }
 
