@@ -10,18 +10,22 @@ use crate::{
 };
 use meh_daemon_common::mcp::{
     Refusal,
-    events::{PollError, PollRequest, PollResult, RESOURCE_EXHAUSTED},
+    events::{NOT_FOUND, PollError, PollRequest, PollResult, RESOURCE_EXHAUSTED},
 };
 use meh_link::{
     api::background_jobs::{JobKey, JobKind},
     shared::ToolOwner,
 };
-use meh_proto::id::{EventSubscriptionId, ThreadId};
+use meh_proto::{
+    artifact::truncate_utf8_bytes,
+    id::{EventSubscriptionId, ThreadId},
+};
 use std::{collections::BTreeSet, time::Duration};
 
 const RUN_LIMIT: Duration = Duration::from_secs(10 * 60);
 const POLL_LIMIT_MS: u64 = 5 * 60 * 1000;
 const NO_ROOM_MS: u64 = 2 * 1000;
+const LONGEST_REASON: usize = 500;
 const NO_ACCESS: &str = "this thread can't use that connector any more";
 const SIGNED_OUT: &str = "meh is signed out of that connector";
 const NOT_LET_IN: &str = "the connector doesn't let this account receive that event any more";
@@ -229,6 +233,19 @@ fn end(gateway: &Gateway, id: EventSubscriptionId, why: &str) -> Result<()> {
     gateway.with(|core| settle(core, id, |book| book.end(id, why, |_| true)))
 }
 
+fn end_if_still_not_found(gateway: &Gateway, id: EventSubscriptionId, why: &Refusal) -> Result<()> {
+    warn_of(why);
+    let said = truncate_utf8_bytes(why.message.trim(), LONGEST_REASON);
+    let reason = format!("the connector can't find what it was asked to watch: {said}");
+    gateway.with(|core| {
+        settle(core, id, |book| {
+            if book.fail_as_not_found(id, now_ms()) {
+                book.end(id, &reason, |_| true);
+            }
+        })
+    })
+}
+
 async fn resubscribe(
     gateway: &Gateway,
     id: EventSubscriptionId,
@@ -243,6 +260,9 @@ async fn resubscribe(
     let event = listed.iter().find(|its| its.name == poll.name);
     if !event.is_some_and(|its| its.can_be_polled()) {
         return end(gateway, id, EVENT_IS_GONE);
+    }
+    if why.code == NOT_FOUND {
+        return end_if_still_not_found(gateway, id, &why);
     }
     if !has_changed {
         return back_off(gateway, id, &poll, why);
