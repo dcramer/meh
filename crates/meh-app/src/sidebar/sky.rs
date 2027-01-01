@@ -2,6 +2,7 @@ use crate::{
     mascot::Eyes,
     mascot_renderer::{FINE, MascotRenderer, Sky},
     theme::{AppTheme, look, mix},
+    ui,
 };
 use gpui_kit::*;
 use std::f32::consts::PI;
@@ -388,7 +389,7 @@ pub fn render_horizon(needs_you: bool, cx: &App) -> AnyElement {
     div()
         .id("sidebar-horizon")
         .flex_none()
-        .w_full()
+        .mr(px(ui::OUTLINE))
         .h(px(HORIZON_HEIGHT))
         .overflow_hidden()
         .child(canvas(|_, _, _| (), paint).size_full())
