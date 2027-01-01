@@ -1062,9 +1062,11 @@ impl Store {
         thread: ThreadId,
         step_id: &str,
     ) -> Result<Option<meh_proto::event::StepMcp>> {
+        let since = self.reads().last_turn_ended_at(thread)?.cast_signed();
         let mut query = self.db.prepare_cached(
             "SELECT body ->> '$.mcp' FROM events
              WHERE thread = ?1
+               AND seq > ?3
                AND body ->> '$.kind' = 'step'
                AND body ->> '$.id' = ?2
                AND body ->> '$.mcp' IS NOT NULL
@@ -1072,7 +1074,9 @@ impl Store {
              LIMIT 1",
         )?;
         let raw: Option<String> = query
-            .query_row(params![thread.to_string(), step_id], |row| row.get(0))
+            .query_row(params![thread.to_string(), step_id, since], |row| {
+                row.get(0)
+            })
             .optional()?;
         let Some(raw) = raw else {
             return Ok(None);
@@ -1977,6 +1981,44 @@ pub mod tests {
         let small = seen(b"small");
         let (event, _) = store.append(thread, 3, small.clone()).unwrap();
         assert_eq!(event.kind, small, "small ones travel along");
+    }
+
+    #[test]
+    fn step_mcp_is_only_looked_up_in_the_current_turn() {
+        use meh_proto::event::{StepKind, StepMcp, StepMcpSource};
+
+        let mut store = Store::in_memory().unwrap();
+        let (thread, _) = with_thread(&mut store);
+        let mcp = StepMcp {
+            source: StepMcpSource::Service {
+                extension: "sentry".into(),
+                installation: "inst-1".into(),
+            },
+            tool: "get_issue_details".into(),
+            input: None,
+        };
+        let step = EventKind::Step(event::Step {
+            id: "mcp-1".into(),
+            kind: StepKind::Other,
+            subject: "get_issue_details".into(),
+            status: StepStatus::Running,
+            files: vec![],
+            result: vec![],
+            helper: None,
+            tool: None,
+            brief: None,
+            about: None,
+            mcp: Some(Box::new(mcp.clone())),
+        });
+        store.append(thread, 2, EventKind::TurnStarted).unwrap();
+        store.append(thread, 3, step).unwrap();
+        assert_eq!(store.step_mcp(thread, "mcp-1").unwrap(), Some(mcp));
+        assert_eq!(store.step_mcp(thread, "mcp-2").unwrap(), None);
+
+        let over = EventKind::turn_finished(TurnEnd::Finished, UsageTotals::default());
+        store.append(thread, 4, over).unwrap();
+        store.append(thread, 5, EventKind::TurnStarted).unwrap();
+        assert_eq!(store.step_mcp(thread, "mcp-1").unwrap(), None);
     }
 
     #[test]
