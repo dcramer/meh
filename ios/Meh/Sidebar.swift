@@ -445,8 +445,7 @@ struct Sidebar: View {
     private func rows(of group: FoundGroup, rings: [String]) -> some View {
         let turnCount = max(rings.count, 1)
         return Section {
-            ForEach(Array(group.found.enumerated()), id: \.offset) { at, found in
-                let key = foundKey(group.name, at)
+            ForEach(Array(zip(group.found.indices.map { foundKey(group.name, $0) }, group.found)), id: \.0) { key, found in
                 let turnIndex = rings.firstIndex(of: key) ?? 0
                 FoundRow(found: found, turnIndex: turnIndex, turnCount: turnCount) { open(found) }
                     .onScrollVisibilityChange(threshold: 0.25) { visible in

@@ -144,8 +144,9 @@ final class LayoutTests: PhoneTests {
         let field = phone.app.textFields["Jump to anything"]
         phone.shown(field, "the search pill at the bottom")
         field.tap()
-        field.typeText("Explain")
-        phone.shown(phone.row("Explain what calc does"), "what it found")
+        field.typeText("calc")
+        phone.shown(phone.row("Explain what calc does"), "a thread it found")
+        phone.shown(phone.row("New thread in calc"), "a place to go, below the threads")
         phone.shoot("looking")
         phone.tap("Stop looking")
         phone.shown(phone.named("New thread"), "the whole sidebar, once you stop")
