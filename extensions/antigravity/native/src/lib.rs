@@ -79,6 +79,7 @@ impl OnDeviceTrait for OnDevice {
     fn denied_home_paths(&self) -> &'static [&'static str] {
         &[
             ".gemini/antigravity-cli/antigravity-oauth-token",
+            ".gemini/antigravity-cli/antigravity-oauth-token-unified",
             ".gemini/antigravity-cli/jetski_state.pbtxt",
             ".gemini/antigravity-cli/conversations",
             ".gemini/oauth_creds.json",
@@ -93,6 +94,12 @@ impl OnDeviceTrait for OnDevice {
     }
 }
 
+fn has_token_file(folder: &Path) -> bool {
+    let cli = folder.join("antigravity-cli");
+    cli.join("antigravity-oauth-token").is_file()
+        || cli.join("antigravity-oauth-token-unified").is_file()
+}
+
 pub struct Accounts;
 
 impl AccountsTrait for Accounts {
@@ -105,7 +112,7 @@ impl AccountsTrait for Accounts {
     }
 
     fn home_for_a_command(&self, folder: &Path) -> Option<(String, PathBuf)> {
-        let is_kept_by_the_system = cfg!(target_os = "macos");
+        let is_kept_by_the_system = cfg!(target_os = "macos") || !has_token_file(folder);
         let home = folder.ends_with(FOLDER).then(|| folder.parent())??;
         (!is_kept_by_the_system).then(|| ("HOME".to_owned(), home.to_owned()))
     }
@@ -129,9 +136,8 @@ impl AccountsTrait for Accounts {
 
     fn sign_of_a_sign_in(&self, own: Option<&Path>) -> SignOfASignIn {
         let folder = own.map_or_else(|| self.settings_folder(), Path::to_owned);
-        let cli = folder.join("antigravity-cli");
-        let is_kept = cli.join("antigravity-oauth-token").is_file()
-            || cli.join("jetski_state.pbtxt").is_file();
+        let is_kept =
+            has_token_file(&folder) || folder.join("antigravity-cli/jetski_state.pbtxt").is_file();
         SignOfASignIn {
             is_kept,
             account: None,
@@ -415,12 +421,41 @@ mod tests {
         let cli = folder.join("antigravity-cli");
         std::fs::create_dir_all(&cli).unwrap();
         assert!(!Accounts.sign_of_a_sign_in(Some(folder.as_path())).is_kept);
-        let token = cli.join("antigravity-oauth-token");
-        std::fs::write(&token, "token").unwrap();
-        assert!(Accounts.sign_of_a_sign_in(Some(folder.as_path())).is_kept);
-        std::fs::remove_file(&token).unwrap();
-        assert!(!Accounts.sign_of_a_sign_in(Some(folder.as_path())).is_kept);
+        for name in [
+            "antigravity-oauth-token",
+            "antigravity-oauth-token-unified",
+            "jetski_state.pbtxt",
+        ] {
+            let file = cli.join(name);
+            std::fs::write(&file, "kept").unwrap();
+            assert!(Accounts.sign_of_a_sign_in(Some(folder.as_path())).is_kept);
+            std::fs::remove_file(&file).unwrap();
+            assert!(!Accounts.sign_of_a_sign_in(Some(folder.as_path())).is_kept);
+        }
+    }
+
+    #[test]
+    fn home_for_a_command_only_sets_home_when_folder_has_its_own_token() {
+        let root = meh_testing::TestDir::new();
+        let home = root.join("antigravity");
+        let folder = home.join(FOLDER);
+        let cli = folder.join("antigravity-cli");
+        std::fs::create_dir_all(&cli).unwrap();
+        assert_eq!(Accounts.home_for_a_command(&folder), None);
         std::fs::write(cli.join("jetski_state.pbtxt"), "state").unwrap();
-        assert!(Accounts.sign_of_a_sign_in(Some(folder.as_path())).is_kept);
+        assert_eq!(Accounts.home_for_a_command(&folder), None);
+        for name in ["antigravity-oauth-token", "antigravity-oauth-token-unified"] {
+            let token = cli.join(name);
+            std::fs::write(&token, "token").unwrap();
+            if cfg!(target_os = "macos") {
+                assert_eq!(Accounts.home_for_a_command(&folder), None);
+            } else {
+                assert_eq!(
+                    Accounts.home_for_a_command(&folder),
+                    Some(("HOME".to_owned(), home.clone()))
+                );
+            }
+            std::fs::remove_file(&token).unwrap();
+        }
     }
 }
