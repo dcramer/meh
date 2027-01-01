@@ -271,6 +271,7 @@ document.body.append(box, latest, pullToRefresh.el, tray.el, asking.line, menu.e
 
 const scroll = new Scroll(box, column, conversation.el, {
   first: () => conversation.first(),
+  wayToUndrawn: () => conversation.wayTo(asking.card!.id),
   moved: () => {
     fill();
     showWays();
