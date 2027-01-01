@@ -5,7 +5,7 @@ use crate::{
 };
 use meh_link::{
     api::gateway_rpc,
-    shared::{Profile, State},
+    shared::{Profile, Project, State},
 };
 use meh_proto::{
     content::Block,
@@ -120,6 +120,35 @@ async fn a_space_starts_in_its_folder_with_what_the_person_set() {
     assert_eq!(summary.title, "Launch");
     let folders = bench.device.info().spaces;
     assert!(folders.is_supported && folders.folders == [bench.space].into());
+}
+
+#[tokio::test]
+async fn its_instructions_name_linked_projects_with_their_repositories() {
+    let bench = Bench::new().await;
+    let [web, notes] = [1, 2].map(ProjectId::made_at);
+    let mut state = bench.device.state();
+    for (id, name, remote) in [
+        (web, "web", Some("git@github.com:acme/web.git")),
+        (notes, "notes", None),
+    ] {
+        let project = Project {
+            name: name.into(),
+            remote: remote.map(str::to_owned),
+            ..Project::default()
+        };
+        state.projects.insert(id, project);
+    }
+    bench.device.set_state(state);
+    let linked = SpaceInputs {
+        linked_projects: [web, notes].into(),
+        ..inputs("Ship it", 2)
+    };
+    let all = [(bench.space, linked)].into();
+    bench.device.use_space_inputs(all).await.unwrap();
+    bench.device.prepare_space(bench.space).unwrap();
+    let text = bench.agents_md();
+    let linked = "## Linked projects\n\n- notes\n- web (acme/web)\n";
+    assert!(text.contains(linked), "{text}");
 }
 
 #[tokio::test]

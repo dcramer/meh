@@ -473,6 +473,14 @@ impl Project {
         github_repository(self.remote.as_deref()?)
     }
 
+    pub fn name_with_repository(&self) -> String {
+        let name = crate::text_sanitize::on_one_line(&self.name);
+        match self.on_github() {
+            Some(repository) => format!("{name} ({repository})"),
+            None => name,
+        }
+    }
+
     pub fn repository(&self) -> Option<String> {
         self.on_github()
             .or_else(|| self.remote.as_deref().map(plain_remote))

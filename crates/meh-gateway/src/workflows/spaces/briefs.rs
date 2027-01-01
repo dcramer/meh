@@ -14,7 +14,7 @@ fn brief_of(view: &View, space: SpaceId) -> Result<SpaceBrief> {
     let inputs = spaces::inputs(view, space, &its)?;
     let state = &view.index().state;
     let linked = inputs.linked_projects.iter();
-    let names = linked.map(|id| (*id, state.project_name(*id).to_string()));
+    let names = linked.filter_map(|id| Some((*id, state.projects.get(id)?.name_with_repository())));
     Ok(SpaceBrief {
         content_hash: sum_of(inputs.brief.as_bytes()),
         rendered_preview: render_agents_md(&inputs, &names.collect()),

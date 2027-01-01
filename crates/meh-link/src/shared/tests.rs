@@ -450,3 +450,21 @@ fn a_space_inherits_linked_project_extensions_and_panel_resources() {
     );
     assert_eq!(state.connectors_for(space.into()), [global_c].into());
 }
+
+#[test]
+fn a_project_is_named_with_its_repository_on_github() {
+    let named = |remote: Option<&str>| {
+        let project = Project {
+            name: "web\nsite".into(),
+            remote: remote.map(str::to_owned),
+            ..Project::default()
+        };
+        project.name_with_repository()
+    };
+    assert_eq!(
+        named(Some("git@github.com:acme/web.git")),
+        "web site (acme/web)"
+    );
+    assert_eq!(named(Some("/home/dana/web")), "web site");
+    assert_eq!(named(None), "web site");
+}
