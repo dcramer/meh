@@ -53,6 +53,7 @@ pub struct Progress {
     pub expected_ms: u64,
     pub next_ms: u64,
     pub failures: u32,
+    pub was_not_found: bool,
     pub pages: u32,
     pub recent: VecDeque<String>,
 }
@@ -407,6 +408,7 @@ impl Book {
             expected_ms: now_ms + interval_ms,
             next_ms: now_ms + interval_ms,
             failures: 0,
+            was_not_found: false,
             recent: std::mem::take(&mut progress.recent),
         };
         for (thread, listener) in self.listeners_of_mut(id) {
@@ -439,6 +441,12 @@ impl Book {
         let wait_ms = backoff_ms.max(asked_ms.min(LONGEST_RETRY_AFTER_MS));
         progress.failures = progress.failures.saturating_add(1);
         progress.next_ms = now_ms + wait_ms;
+    }
+
+    pub fn fail_as_not_found(&mut self, id: EventSubscriptionId, now_ms: u64) -> bool {
+        self.fail(id, None, now_ms);
+        let subscription = self.subscriptions.get_mut(&id);
+        subscription.is_some_and(|its| std::mem::replace(&mut its.progress.was_not_found, true))
     }
 
     pub fn end(&mut self, id: EventSubscriptionId, why: &str, is_over: impl Fn(ThreadId) -> bool) {

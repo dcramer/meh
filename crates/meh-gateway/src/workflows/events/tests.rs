@@ -443,6 +443,30 @@ async fn a_wait_ends_when_its_event_cant_come_any_more() {
 }
 
 #[tokio::test]
+async fn a_wait_ends_when_what_it_watches_stays_gone_though_the_event_is_listed() {
+    let office = Office::new().await;
+    let id = office.waits(0).await;
+    let is_gone = |is_gone: bool| {
+        let failure = is_gone.then(|| PollFailure {
+            status: 200,
+            ..PollFailure::rpc(-32023)
+        });
+        office.server.set(|its| its.fails_polls = failure);
+    };
+    is_gone(true);
+    office.polls(id).await;
+    assert_eq!(office.outcome(0), EventOutcome::default());
+    is_gone(false);
+    office.polls(id).await;
+    is_gone(true);
+    office.polls(id).await;
+    assert_eq!(office.outcome(0), EventOutcome::default(), "it was back");
+    office.polls(id).await;
+    let why = office.outcome(0).ended.unwrap();
+    assert!(why.ends_with("watch: refused with -32023"), "{why}");
+}
+
+#[tokio::test]
 async fn a_cursor_the_server_doesnt_know_is_dropped_and_told() {
     let office = Office::new().await;
     let id = office.waits(0).await;
