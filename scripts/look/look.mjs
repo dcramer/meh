@@ -61,6 +61,10 @@ Steps, in order:
   wait:Continue            until it's there. gone:Continue until it isn't
   pause:500                milliseconds
   shot:name                a picture on the way
+  events:fire ticket.created {"project":"web"}
+                           what happens at https://events.acme.example/mcp, a connector you can add by
+                           its address. Needs --connectors. events:help says what else it can do
+                           node scripts/look/events.mjs 8123 is that server alone
   reopen                   close the app and open it again
 Names are what's written there, or what a picture does. The start of one is enough, and
 "Remove#2" is the second of several. "Copy in plan.png" is the one in that tab of the side
@@ -403,6 +407,10 @@ async function inside({ app, mehd, size, wsl, many, reach: whoConnects, github: 
     },
     pause: (ms) => sleep(Number(ms)),
     shot: (name) => picture(name),
+    events(command) {
+      if (!hasConnectors) throw new Error('events needs --connectors');
+      return connectors.events.does(command);
+    },
     async reopen() {
       const closed = new Promise((done) => running.once('exit', done));
       running.kill();
@@ -438,9 +446,9 @@ async function inside({ app, mehd, size, wsl, many, reach: whoConnects, github: 
       for (const step of all) {
         const [, kind, what = ''] = step.match(/^([a-z]+)(?::(.*))?$/s) ?? [];
         if (!Object.hasOwn(steps, kind)) throw new Error(`don't know ${step}. mise look says what there is`);
-        const file = await steps[kind](what);
+        const answer = await steps[kind](what);
         await settle();
-        if (kind === 'shot') said.push(file);
+        if (['shot', 'events'].includes(kind)) said.push(answer);
       }
     } catch (error) {
       said.push(`! ${error.message}`);

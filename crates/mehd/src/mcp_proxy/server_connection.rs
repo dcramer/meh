@@ -133,6 +133,7 @@ impl ServerConnection {
                     tools: listed,
                     fresh_for_ms: None,
                     skills: listing.found(),
+                    events: None,
                 })
             }
             Self::Gateway => Err("gateways are learned on the gateway".into()),
@@ -271,6 +272,7 @@ pub async fn discover_gateway_server(
         tools,
         fresh_for_ms: None,
         skills: listing.found(),
+        events: None,
     };
     Ok((hello, listed))
 }

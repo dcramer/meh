@@ -1,4 +1,5 @@
 mod blocking_pool;
+mod event_server;
 mod fixtures;
 mod generated_file;
 mod git_server;
@@ -11,6 +12,7 @@ mod temp_dir;
 mod timeline;
 
 pub use blocking_pool::{BlockingPool, with_stalled_blocking_pool};
+pub use event_server::{EventServer, EventServerState, PollFailure, ReceivedPoll, polled_event};
 pub use fixtures::{PatchSummary, created_event, thread_summary};
 pub use generated_file::generated_file_is_current;
 pub use git_server::{Committed, GitQuery, GitReply, GitServer};

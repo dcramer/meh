@@ -2,6 +2,7 @@ use super::ServerConfig;
 use crate::{
     mcp::{
         Era, Listed,
+        events::{self, EventDescriptor},
         skills::{Found, Served},
     },
     now_ms,
@@ -24,6 +25,8 @@ pub struct ServerCapabilities {
     pub has_more_skills: bool,
     #[serde(default)]
     pub gone_skills: BTreeSet<String>,
+    #[serde(default)]
+    events: Option<Vec<EventDescriptor>>,
     looked_ms: u64,
     #[serde(default)]
     fresh_for_ms: Option<u64>,
@@ -57,14 +60,16 @@ impl ServerCapabilities {
         listed: Listed,
         before: Option<&Self>,
     ) -> Self {
-        let before = || before.map(Self::found_skills);
-        let found = listed.skills.or_else(before).unwrap_or_default();
+        let found = || before.map(Self::found_skills);
+        let found = listed.skills.or_else(found).unwrap_or_default();
+        let events = || before.and_then(|before| before.events.clone());
         Self {
             hello: hello.clone(),
             tools: listed.tools,
             has_more_skills: found.has_more(),
             skills: found.all,
             gone_skills: found.gone,
+            events: listed.events.or_else(events),
             looked_ms: now_ms(),
             fresh_for_ms: listed.fresh_for_ms.filter(|_| server.is_remote()),
             tokens: OnceLock::new(),
@@ -73,6 +78,14 @@ impl ServerCapabilities {
 
     pub fn found_skills(&self) -> Found {
         Found::before(self.skills.clone(), self.has_more_skills)
+    }
+
+    pub fn events(&self) -> &[EventDescriptor] {
+        self.events.as_deref().unwrap_or_default()
+    }
+
+    pub fn has_unlisted_events(&self) -> bool {
+        self.events.is_none() && events::are_served(&self.hello)
     }
 
     pub fn fill_use(&self, server: &ServerConfig, used: &mut ConnectorUse) {

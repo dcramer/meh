@@ -303,6 +303,7 @@ mod tests {
             tools: vec![tool],
             fresh_for_ms: None,
             skills: None,
+            events: None,
         };
         let connectors = local_device.connectors();
         connectors.learn(&serving, &hello, listed, &Hidden::default());

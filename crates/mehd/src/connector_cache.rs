@@ -258,6 +258,7 @@ mod tests {
             tools: vec![json!({"name": "find"})],
             fresh_for_ms: None,
             skills: None,
+            events: None,
         }
     }
 
@@ -404,6 +405,7 @@ mod tests {
             tools,
             fresh_for_ms,
             skills: None,
+            events: None,
         };
         connectors.learn(&serving, &json!({}), listed, &hidden);
         let described = connectors.described(&serving).unwrap();
