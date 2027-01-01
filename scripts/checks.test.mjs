@@ -29,7 +29,7 @@ test('a crate has its folder\'s name, the shared lints, and is never published',
 });
 
 test('words build nothing', () => {
-  assert.deepEqual(tested('README.md', 'docs/architecture.md', 'release-notes/0.4.0.md', 'web/site/src/content/docs/docs/pairing.mdx', 'meh-public-artifacts/src/core.ts', 'scripts/look/look.mjs', 'ios/Meh/MehApp.swift', 'android/app/src/main/java/tools/meh/phone/Shell.kt'), []);
+  assert.deepEqual(tested('README.md', 'docs/architecture.md', 'release-notes/0.4.0.md', 'web/site/src/content/docs/docs/pairing.mdx', 'meh-public-artifacts/src/service.ts', 'meh-identity/src/service.ts', 'scripts/look/look.mjs', 'ios/Meh/MehApp.swift', 'android/app/src/main/java/tools/meh/phone/Shell.kt'), []);
   assert.deepEqual(tested('ios/Meh/Theme.swift'), ['meh-client']);
   assert.deepEqual(tested('android/app/src/main/java/tools/meh/phone/Theme.kt'), ['meh-client']);
   assert.deepEqual(tested('android/app/src/main/java/tools/meh/phone/Column.kt'), ['meh-client']);
@@ -69,6 +69,7 @@ test('staged quick checks scope rules, types, site, licenses, and script tests t
   assert.deepEqual(scriptTestsFor(['.node-version']), ['scripts/docs.test.mjs', 'scripts/mise.test.mjs', 'scripts/node.test.mjs']);
   assert.deepEqual(scriptTestsFor(['ios/project.yml']), ['scripts/docs.test.mjs', 'scripts/phone-asks.test.mjs', 'scripts/phone-icons.test.mjs', 'scripts/mac-release.test.mjs']);
   assert.deepEqual(names(['meh-public-artifacts/vercel.json']), ['rules for code', 'public artifacts', 'scripts']);
+  assert.deepEqual(names(['meh-identity/vercel.json']), ['rules for code', 'sign-in service', 'scripts']);
   for (const file of ['crates/meh-pages/view.html', 'crates/meh-pages/shown.html', 'crates/meh-extensions/meh.d.ts', 'crates/meh-proto/tests/cards.json']) {
     assert.ok(names([file]).includes('conversation'), file);
   }
@@ -78,7 +79,7 @@ test('staged quick checks scope rules, types, site, licenses, and script tests t
   assert.ok(names(['crates/mehd/src/deleted.rs'], () => false).includes('site'), 'deletions check site code links');
   assert.deepEqual(names(['extensions/sentry/tools.meh/main.ts']), ['rules for code', 'extension types', 'extension sandbox types', 'scripts']);
   assert.deepEqual(names(['ios/project.yml']), ['rules for code', 'site', 'scripts', 'licenses']);
-  assert.equal(names(undefined).length, 11);
+  assert.equal(names(undefined).length, 12);
   assert.deepEqual(scriptTestsFor(['scripts/checks.mjs']), ['scripts/**/*.test.mjs', 'agents/claude.test.mjs']);
 });
 

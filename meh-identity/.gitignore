@@ -1,0 +1,5 @@
+node_modules/
+.env
+.env.local
+.vercel
+signing-key.json
