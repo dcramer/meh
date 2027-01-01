@@ -694,7 +694,7 @@ impl Shell {
                 })
             },
             Line {
-                icon: Some("code"),
+                icon: Some("code-xml"),
                 on: card_state.as_ref().is_some_and(|s| s.source_open),
                 ..Line::new("View source", move |shell, window, cx| {
                     shell.run_artifact_card_action(
@@ -754,7 +754,7 @@ impl Shell {
                 )
             });
         }
-        organize_inspect.push(Line::submenu("Inspect", Some("code"), inspect_lines));
+        organize_inspect.push(Line::submenu("Inspect", Some("code-xml"), inspect_lines));
         push_section(&mut all, organize_inspect);
 
         let archive_name = summary.name.clone();
@@ -902,9 +902,9 @@ mod tests {
             on: true,
             ..Line::new("Version history…", |_, _, _| {})
         };
-        let sub = Line::submenu("Inspect", Some("code"), vec![child_on]);
+        let sub = Line::submenu("Inspect", Some("code-xml"), vec![child_on]);
         assert_eq!(sub.title, "Inspect");
-        assert_eq!(sub.icon, Some("code"));
+        assert_eq!(sub.icon, Some("code-xml"));
         assert!(!sub.on);
         assert!(sub.right.is_empty());
         assert_eq!(sub.inside.len(), 1);

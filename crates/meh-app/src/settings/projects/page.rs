@@ -193,32 +193,44 @@ impl Shell {
                             .eq(default_label.chars());
                     next.label =
                         (!trimmed.is_empty() && !unchanged_default).then(|| trimmed.to_owned());
+                    let only_drops_glyph = current.as_ref().is_some_and(|current| {
+                        current.glyph.is_some() && current.label == next.label
+                    });
                     let icon = (!next.is_empty()).then_some(next);
-                    shell.change(Change::ProjectIcon { project: id, icon }, cx);
+                    let change = match only_drops_glyph {
+                        true => Change::ProjectGlyph {
+                            project: id,
+                            glyph: None,
+                        },
+                        false => Change::ProjectIcon { project: id, icon },
+                    };
+                    shell.change(change, cx);
                 },
                 window,
                 cx,
             );
         }));
-        let current_for_icon = current_override.clone();
         let current_glyph = glyph.filter(|_| !has_image);
         let icon =
             icon_picker::opener(ICON, &self.spots, cx).unavailable(is_busy, Weight::Plain, cx);
         let icon = icon.on_click(cx.listener(move |shell, _, window, cx| {
-            let current = current_for_icon.clone();
+            if shell
+                .fields
+                .project_icons
+                .get(&id)
+                .and_then(|it| it.busy)
+                .is_some()
+            {
+                return;
+            }
             let pick = Rc::new(
                 move |shell: &mut Self,
                       glyph: Option<&'static str>,
                       _: &mut Window,
                       cx: &mut Context<Self>| {
                     shell.fields.project_icons.remove(&id);
-                    let next = IconOverride {
-                        glyph: glyph.map(str::to_owned),
-                        image: None,
-                        ..current.clone().unwrap_or_default()
-                    };
-                    let icon = (!next.is_empty()).then_some(next);
-                    shell.change(Change::ProjectIcon { project: id, icon }, cx);
+                    let glyph = glyph.map(str::to_owned);
+                    shell.change(Change::ProjectGlyph { project: id, glyph }, cx);
                 },
             );
             shell.open_icon_picker(ICON, current_glyph, pick, window, cx);

@@ -670,7 +670,7 @@ button.tile:active { opacity: 0.8; }
 .audio-bar { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .audio-play { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--button); color: var(--text); transition: background-color var(--quick), scale var(--quick) var(--curve); -webkit-tap-highlight-color: transparent; }
 .audio-play .icon { width: 15px; height: 15px; color: inherit; translate: 1px 0; }
-.audio-play.is-playing .icon { fill: none; translate: 0 0; }
+.audio-play.is-playing .icon { translate: 0 0; }
 .audio-play:hover { background: var(--button-pointed-at); }
 .audio-play:active { scale: 0.95; }
 .audio-track { position: relative; flex: 1 1 80px; min-width: 64px; height: 24px; display: flex; align-items: center; }

@@ -1698,7 +1698,7 @@ impl Shell {
             Overlay::Dialog(dialog) => self.render_dialog(dialog, window, cx),
             Overlay::Skill(dialog) => self.render_skill_dialog(dialog, window, cx),
             Overlay::Notifications(popover) => self.render_unread(popover, window, cx),
-            Overlay::Icons(picker) => self.render_icon_picker(picker, cx),
+            Overlay::Icons(picker) => self.render_icon_picker(picker, window, cx),
             Overlay::Overview(_) => return None,
         };
         Some(deferred(element).with_priority(10).into_any_element())

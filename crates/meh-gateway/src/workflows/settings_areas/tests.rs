@@ -26,6 +26,7 @@ fn needs(change: &Change) -> Needs {
         | Change::RemoveSkills { .. }
         | Change::AutomaticUpdates { .. }
         | Change::ProjectIcon { .. }
+        | Change::ProjectGlyph { .. }
         | Change::UseInProject { on: false, .. } => Needs::AYes,
         Change::Group { .. }
         | Change::UseIn { .. }

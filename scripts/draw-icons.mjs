@@ -18,6 +18,9 @@ const CONVERSATION_ICONS = [
   'terminal', 'trash', 'unplug', 'volume-2', 'volume-x', 'x',
 ];
 
+const NUMBER = /-?(?:\d+\.?\d*|\.\d+)/g;
+const MOST_ROUNDING = 0.03;
+
 const root = resolve(import.meta.dirname, '..');
 const glyphs = readFileSync(join(root, 'crates/meh-link/src/icons.rs'), 'utf8').match(/const GLYPHS[^[]*\[&str\] = &\[([^\]]+)\]/)[1];
 const GLYPHS = [...glyphs.matchAll(/"([^"]+)"/g)].map(([, name]) => name);
@@ -30,13 +33,18 @@ function table(names) {
   return `export const ICONS = {\n${paths.join('')}} as const;\n\nexport type IconName = keyof typeof ICONS;\n`;
 }
 
+function isSameDrawing(before, after) {
+  const [a, b] = [before, after].map((text) => ({ shape: text.replaceAll(NUMBER, '').replaceAll(' ', ''), at: text.match(NUMBER) ?? [] }));
+  return a.shape === b.shape && a.at.length === b.at.length && a.at.every((n, i) => Math.abs(n - b.at[i]) < MOST_ROUNDING);
+}
+
 const outputs = new Map([...icons].map(([name, svg]) => [join(engraved, name + '.svg'), svg]));
 outputs.set(join(root, 'web/conversation/src/frame/icons.ts'), table(EXTENSION_ICONS));
 outputs.set(join(root, 'web/conversation/src/icons.ts'), table([...new Set([...CONVERSATION_ICONS, ...GLYPHS])].sort()));
 
 mkdirSync(engraved, { recursive: true });
 const removed = svgs(engraved).map((file) => join(engraved, file)).filter((file) => !outputs.has(file));
-const isCurrent = ([file, text]) => existsSync(file) && readFileSync(file, 'utf8') === text;
+const isCurrent = ([file, text]) => existsSync(file) && isSameDrawing(readFileSync(file, 'utf8'), text);
 const changed = [...outputs].filter((output) => !isCurrent(output));
 if (process.argv.includes('--check')) {
   const stale = [...removed, ...changed.map(([file]) => file)];

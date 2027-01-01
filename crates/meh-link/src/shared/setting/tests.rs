@@ -389,6 +389,13 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
             "changed the icon of site",
         ),
         (
+            Change::ProjectGlyph {
+                project,
+                glyph: Some("cat".into()),
+            },
+            "changed the icon of site",
+        ),
+        (
             Change::ProjectIcon {
                 project,
                 icon: None,
@@ -452,6 +459,68 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
             icon: Some(bad),
         };
         all.refuses(&change);
+    }
+}
+
+#[test]
+fn a_glyph_keeps_the_rest_of_the_icon_and_outlives_a_colour_from_an_older_app() {
+    let mut all = All::new();
+    let project = all.project;
+    let icon = |label: Option<&str>, tint, glyph: Option<&str>| IconOverride {
+        label: label.map(str::to_owned),
+        tint,
+        glyph: glyph.map(str::to_owned),
+        image: None,
+    };
+    let sets = |icon| Change::ProjectIcon { project, icon };
+    let draws = |glyph: Option<&str>| Change::ProjectGlyph {
+        project,
+        glyph: glyph.map(str::to_owned),
+    };
+    all.state.projects.get_mut(&project).unwrap().icon =
+        Some(IconOverride::from_image(crate::icons::Icon {
+            sum: "abc".into(),
+            fades_on_dark: false,
+            fades_on_light: false,
+        }));
+    for (change, expected) in [
+        (draws(Some("cat")), Some(icon(None, None, Some("cat")))),
+        (
+            sets(Some(icon(None, Some(2), None))),
+            Some(icon(None, Some(2), Some("cat"))),
+        ),
+        (
+            sets(Some(icon(Some("AB"), Some(2), None))),
+            Some(icon(Some("AB"), Some(2), None)),
+        ),
+        (
+            draws(Some("dog-house")),
+            Some(icon(Some("AB"), Some(2), None)),
+        ),
+        (
+            draws(Some("bird")),
+            Some(icon(Some("AB"), Some(2), Some("bird"))),
+        ),
+        (
+            sets(Some(icon(Some("AB"), Some(2), None))),
+            Some(icon(Some("AB"), Some(2), Some("bird"))),
+        ),
+        (draws(None), Some(icon(Some("AB"), Some(2), None))),
+        (sets(None), None),
+        (draws(Some("cat")), Some(icon(None, None, Some("cat")))),
+        (draws(None), None),
+    ] {
+        match &change {
+            Change::ProjectGlyph {
+                glyph: Some(glyph), ..
+            } if glyph == "dog-house" => {
+                all.refuses(&change);
+            }
+            _ => {
+                all.does(&change);
+            }
+        }
+        assert_eq!(all.state.projects[&project].icon, expected, "{change:?}");
     }
 }
 

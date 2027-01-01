@@ -117,6 +117,14 @@ impl IconOverride {
         *self == Self::default()
     }
 
+    pub(crate) fn keeping_glyph_of(mut self, before: Option<&Self>) -> Self {
+        if self.glyph.is_none() {
+            let same_letters = before.filter(|before| before.label == self.label);
+            self.glyph = same_letters.and_then(|before| before.glyph.clone());
+        }
+        self
+    }
+
     pub fn normalized(&self) -> Result<Option<Self>, CantSet> {
         if self.image.is_some() {
             return Err(CantSet::because("upload project icons directly"));

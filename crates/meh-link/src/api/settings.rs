@@ -232,6 +232,10 @@ pub enum Change {
         project: ProjectId,
         icon: Option<IconOverride>,
     },
+    ProjectGlyph {
+        project: ProjectId,
+        glyph: Option<String>,
+    },
     DeviceHabitat {
         device: DeviceId,
         habitat: Option<HabitatKind>,
@@ -522,12 +526,21 @@ impl Setting for Change {
             }
             Self::ProjectIcon { project, icon } => {
                 not_for_chats(state, *project)?;
-                let normalized = icon
-                    .as_ref()
-                    .map(IconOverride::normalized)
-                    .transpose()?
-                    .flatten();
-                there(&mut state.projects, project, "project")?.icon = normalized;
+                let normalized = icon.as_ref().map(IconOverride::normalized).transpose()?;
+                let kept = &mut there(&mut state.projects, project, "project")?.icon;
+                *kept = normalized
+                    .flatten()
+                    .map(|icon| icon.keeping_glyph_of(kept.as_ref()));
+            }
+            Self::ProjectGlyph { project, glyph } => {
+                not_for_chats(state, *project)?;
+                let kept = &mut there(&mut state.projects, project, "project")?.icon;
+                let next = IconOverride {
+                    glyph: glyph.clone(),
+                    image: None,
+                    ..kept.clone().unwrap_or_default()
+                };
+                *kept = next.normalized()?;
             }
             Self::DeviceHabitat { device, habitat } => {
                 let habitat = habitat.map(known_one).transpose()?;
@@ -681,6 +694,9 @@ impl Setting for Change {
                     None => format!("reset the icon of {project}"),
                     Some(_) => format!("changed the icon of {project}"),
                 }
+            }
+            Self::ProjectGlyph { project, .. } => {
+                format!("changed the icon of {}", state.project_name(*project))
             }
             Self::DeviceHabitat { device, habitat } => {
                 let device = state.device_name(*device);

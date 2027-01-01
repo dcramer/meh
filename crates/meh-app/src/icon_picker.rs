@@ -13,6 +13,8 @@ const COLUMNS: usize = 12;
 const CELL: Pixels = px(32.);
 const ICON: Pixels = px(18.);
 const PADDING: Pixels = px(6.);
+const MARGIN: Pixels = px(8.);
+const NAME_HEIGHT: Pixels = px(24.);
 
 pub type PickIcon = Rc<dyn Fn(&mut Shell, Option<&'static str>, &mut Window, &mut Context<Shell>)>;
 
@@ -21,6 +23,8 @@ pub struct IconPicker {
     opener: ElementId,
     current: Option<&'static str>,
     at: usize,
+    columns: usize,
+    scroll: ScrollHandle,
     pick: PickIcon,
 }
 
@@ -30,8 +34,14 @@ impl IconPicker {
             && at < GLYPHS.len()
         {
             self.at = at;
+            self.scroll.scroll_to_item(at / self.columns);
         }
     }
+}
+
+fn fitting_columns(window: &Window) -> usize {
+    let room = window.viewport_size().width - (MARGIN + PADDING + px(1.)) * 2.;
+    ((room / CELL) as usize).clamp(1, COLUMNS)
 }
 
 pub fn glyph_name(glyph: &str) -> String {
@@ -64,6 +74,8 @@ impl Shell {
             opener: opener.into(),
             current,
             at: at.unwrap_or(0),
+            columns: fitting_columns(window),
+            scroll: ScrollHandle::new(),
             pick,
         }));
         cx.notify();
@@ -73,7 +85,7 @@ impl Shell {
         let Some(Overlay::Icons(picker)) = &mut self.over else {
             return false;
         };
-        picker.step(rows * COLUMNS as isize + columns);
+        picker.step(rows * picker.columns as isize + columns);
         cx.notify();
         true
     }
@@ -94,7 +106,21 @@ impl Shell {
         pick(self, picked, window, cx);
     }
 
-    pub fn render_icon_picker(&self, picker: &IconPicker, cx: &mut Context<Self>) -> AnyElement {
+    fn point_at_icon(&mut self, at: usize, cx: &mut Context<Self>) {
+        if let Some(Overlay::Icons(picker)) = &mut self.over
+            && picker.at != at
+        {
+            picker.at = at;
+            cx.notify();
+        }
+    }
+
+    pub fn render_icon_picker(
+        &self,
+        picker: &IconPicker,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let icons = GLYPHS.iter().enumerate().map(|(at, glyph)| {
             let id = SharedString::from(format!("icon-{glyph}"));
             let is_current = picker.current == Some(*glyph);
@@ -102,6 +128,7 @@ impl Shell {
             let tone = if is_current { look.text } else { look.quiet };
             let icon = ui::icon(glyph).size(ICON).text_color(tone);
             let cell = ui::icon_button_with(icon, id, glyph_name(glyph), &self.holes, cx)
+                .tab_stop(false)
                 .aria_selected(is_current)
                 .when(is_current, |cell| cell.bg(look.raise_3))
                 .when(picker.at == at, |cell| cell.bg(button_pointed_at(&look)));
@@ -111,10 +138,21 @@ impl Shell {
                 .size(CELL)
                 .items_center()
                 .justify_center()
+                .on_mouse_move(cx.listener(move |shell, _, _, cx| shell.point_at_icon(at, cx)))
                 .child(cell.on_click(cx.listener(move |shell, _, window, cx| {
                     shell.pick_icon(glyph, window, cx);
                 })))
+                .into_any_element()
         });
+        let mut icons: Vec<_> = icons.collect();
+        let mut rows = Vec::new();
+        while !icons.is_empty() {
+            let rest = icons.split_off(picker.columns.min(icons.len()));
+            rows.push(div().flex().flex_none().children(icons));
+            icons = rest;
+        }
+        let frame = (MARGIN + PADDING + px(1.)) * 2. + NAME_HEIGHT;
+        let most = (window.viewport_size().height - frame).max(CELL);
         let opener = picker.opener.clone();
         let popup = ui::popup(cx)
             .id("icon-picker")
@@ -125,10 +163,23 @@ impl Shell {
             .p(PADDING)
             .child(
                 div()
+                    .id("icon-rows")
                     .flex()
-                    .flex_wrap()
-                    .w(CELL * COLUMNS as f32)
-                    .children(icons),
+                    .flex_col()
+                    .max_h(most)
+                    .overflow_y_scroll()
+                    .track_scroll(&picker.scroll)
+                    .children(rows),
+            )
+            .child(
+                div()
+                    .h(NAME_HEIGHT)
+                    .px(PADDING)
+                    .flex()
+                    .items_center()
+                    .text_size(ui::text::NOTE)
+                    .text_color(look(cx).quiet)
+                    .child(glyph_name(GLYPHS[picker.at])),
             )
             .on_mouse_down_out(
                 cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
@@ -140,7 +191,7 @@ impl Shell {
         let popup = ui::float(popup, ("icon-picker", picker.opened), &self.holes, cx);
         anchored()
             .position(self.spots.menu_from_the_left(picker.opener.clone()))
-            .snap_to_window_with_margin(px(8.))
+            .snap_to_window_with_margin(MARGIN)
             .child(popup)
             .into_any_element()
     }
@@ -206,6 +257,26 @@ mod window_tests {
                 assert!(is_closed, "{keys:?}");
             }
             assert_eq!(*picked.borrow(), [Some("brain"), None]);
+        });
+    }
+
+    #[test]
+    fn closing_a_tab_by_key_closes_the_icons_first() {
+        let name = "icon_picker::window_tests::closing_a_tab_by_key_closes_the_icons_first";
+        runs_in_a_window(name, Scenario::Typical, async |shell, window, cx| {
+            let closes = window.update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    let tabs = shell.side.tabs.split_active_key().cloned();
+                    let pick: PickIcon = Rc::new(|_, _, _, _| panic!("nothing was picked"));
+                    shell.open_icon_picker("icon", None, pick, window, cx);
+                    assert!(shell.close_active_tab(window, cx));
+                    (
+                        shell.over.is_none(),
+                        tabs == shell.side.tabs.split_active_key().cloned(),
+                    )
+                })
+            });
+            assert_eq!(closes.unwrap(), (true, true));
         });
     }
 }

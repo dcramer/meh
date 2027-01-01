@@ -1,6 +1,7 @@
 use super::{Side, TERMINAL};
 use crate::{
     app_state::{AppState, Status},
+    overlays::Overlay,
     shell::{At, Shell, TabFocus},
     ui::sentence,
 };
@@ -561,7 +562,10 @@ impl Shell {
     }
 
     pub fn close_active_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let closed = if self.is_overview_popover_open() {
+        let closed = if matches!(self.over, Some(Overlay::Icons(_) | Overlay::List(_))) {
+            self.dismiss(window, cx);
+            true
+        } else if self.is_overview_popover_open() {
             self.hide_overview(window, cx)
         } else if let Some(key) = self.shown_split_key(window).cloned() {
             self.close_split_tab(&key, window, cx);
