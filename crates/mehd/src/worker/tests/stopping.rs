@@ -274,6 +274,7 @@ async fn stop_before_a_turn_begins_ends_a_dev_server_too() {
 #[tokio::test]
 async fn stop_ends_a_turn_its_tasks_and_what_it_left_running() {
     let mut bench = Bench::new();
+    bench.fake.0.lock().unwrap().keeps_the_old_fake = true;
     let thread = bench.thread("one").await;
     bench.started().await;
     let tests = tests_in_the_background();

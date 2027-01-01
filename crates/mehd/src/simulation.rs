@@ -102,6 +102,22 @@ impl FakeAgentRuntime {
         self.durable(thread, DurableOutput::Event(kind));
     }
 
+    fn end(&self, thread: ThreadId) {
+        let mut state = self.0.lock().unwrap();
+        let Some(outputs) = state.outputs.remove(&thread) else {
+            return;
+        };
+        let next = state.next_seq.entry(thread).or_default();
+        *next += 1;
+        let seq = *next;
+        let _ = outputs.send(SessionOutput::Durable(NumberedOutput {
+            form: false,
+            counted: None,
+            seq,
+            output: DurableOutput::Ended { error: None },
+        }));
+    }
+
     fn names(&self, thread: ThreadId, handover: &str) {
         self.durable(
             thread,
@@ -180,11 +196,15 @@ impl Session for FakeSession {
     fn close(&self, when: CloseWhen) -> Reply<'_, CloseOutcome> {
         let outcome = match when {
             CloseWhen::Idle | CloseWhen::MakeWay => CloseOutcome::Busy,
-            CloseWhen::Always => CloseOutcome::Closed,
+            CloseWhen::Always => {
+                self.runtime.end(self.thread);
+                CloseOutcome::Closed
+            }
         };
         Box::pin(async move { Ok(outcome) })
     }
     fn end(&self, _: bool, _: bool, _: bool, _: Option<ProgramMatch>) -> Reply<'_, ()> {
+        self.runtime.end(self.thread);
         Box::pin(async { Ok(()) })
     }
     fn stop_task<'a>(&'a self, _: &'a str) -> Reply<'a, ()> {
