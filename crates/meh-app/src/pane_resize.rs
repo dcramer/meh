@@ -386,3 +386,101 @@ mod tests {
         }
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod window_tests {
+    use super::*;
+    use crate::{
+        linux::mock_shell::{draws, runs_in_a_window},
+        shell::At,
+    };
+    use meh_client::conversation::Wants;
+    use meh_client_mock::Scenario;
+    use std::prelude::v1::test;
+
+    const NAME: &str =
+        "pane_resize::window_tests::a_held_edge_stays_when_the_pointer_enters_the_page";
+
+    #[test]
+    fn a_held_edge_stays_when_the_pointer_enters_the_page() {
+        runs_in_a_window(NAME, Scenario::Typical, async |shell, window, cx| {
+            let does =
+                |cx: &mut AsyncApp, does: &dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)| {
+                    let done = window.update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| does(shell, window, cx));
+                    });
+                    done.unwrap();
+                };
+            let sides = |cx: &mut AsyncApp| {
+                let widths = window.update(cx, |_, window, cx| shell.read(cx).widths(window));
+                let widths = widths.unwrap();
+                (widths.sidebar(), widths.right_pane())
+            };
+            let enters = |shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>| {
+                let At::Thread(thread) = shell.at else {
+                    panic!("a thread is open");
+                };
+                let page = shell.page.clone();
+                shell.page_wants(&page, thread, &Wants::Entered, window, cx);
+            };
+            let gets = |cx: &mut AsyncApp, input: PlatformInput| {
+                let got = window.update(cx, |_, window, cx| window.dispatch_event(input, cx));
+                got.unwrap();
+            };
+            does(cx, &|shell, window, cx| {
+                window.resize(size(px(1400.), px(640.)));
+                if !shell.is_right_pane_visible(window) {
+                    shell.toggle_right_pane(window, cx);
+                }
+            });
+            draws(2, window, cx).await;
+            for edge in [ResizeEdge::Split, ResizeEdge::Sidebar] {
+                let (sidebar, right_pane) = sides(cx);
+                let from = match edge {
+                    ResizeEdge::Split => 1400. - right_pane,
+                    ResizeEdge::Sidebar => sidebar,
+                };
+                let at = |by: f32| point(px(from - HANDLE / 2. + by), px(300.));
+                gets(
+                    cx,
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        button: MouseButton::Left,
+                        position: at(0.),
+                        click_count: 1,
+                        ..MouseDownEvent::default()
+                    }),
+                );
+                for by in [20., 40.] {
+                    gets(
+                        cx,
+                        PlatformInput::MouseMove(MouseMoveEvent {
+                            position: at(by),
+                            pressed_button: Some(MouseButton::Left),
+                            modifiers: Modifiers::default(),
+                        }),
+                    );
+                    draws(1, window, cx).await;
+                }
+                let dragged = sides(cx);
+                assert_ne!(dragged, (sidebar, right_pane), "{edge:?} follows");
+                does(cx, &enters);
+                assert_eq!(sides(cx), dragged, "{edge:?} stays at the pointer");
+                gets(
+                    cx,
+                    PlatformInput::MouseUp(MouseUpEvent {
+                        button: MouseButton::Left,
+                        position: at(40.),
+                        click_count: 1,
+                        ..MouseUpEvent::default()
+                    }),
+                );
+                draws(1, window, cx).await;
+            }
+            does(cx, &enters);
+            does(cx, &|_, window, _| {
+                let gone = point(px(-1.), px(-1.));
+                assert_eq!(window.mouse_position(), gone, "nothing stays lit");
+            });
+        });
+    }
+}

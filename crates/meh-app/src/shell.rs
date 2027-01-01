@@ -1924,6 +1924,9 @@ impl Shell {
                 self.a_page_was_pressed(window, cx);
             }
             Wants::Entered => window.defer(cx, |window, cx| {
+                if cx.has_active_drag() {
+                    return;
+                }
                 let gone = MouseMoveEvent {
                     position: point(px(-1.), px(-1.)),
                     pressed_button: None,
