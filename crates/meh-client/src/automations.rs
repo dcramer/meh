@@ -10,11 +10,12 @@ use meh_link::{
         automations::{
             ActiveHours, AutomationApprovalEdit, AutomationDefinition, AutomationDetail,
             AutomationFinding, AutomationQuestion, AutomationSchedule, AutomationSummary,
-            CreateAutomationInput, PausedReason, ReportMode, RunStatus, UpdateAutomationPatch,
+            CreateAutomationInput, MAX_EVENT_RUNS_PER_DAY, PausedReason, ReportMode, RunStatus,
+            UpdateAutomationPatch,
         },
     },
     pairing::DeviceKind,
-    shared::{ToolOwner, Where},
+    shared::{State, ToolOwner, Where},
 };
 use meh_proto::{
     id::{AutomationId, AutomationRunId, DeviceId, ProfileId, ProjectId, ThreadId},
@@ -49,7 +50,12 @@ pub fn needs_attention(summary: &AutomationSummary) -> bool {
     !summary.enabled
         && matches!(
             summary.paused_reason,
-            Some(PausedReason::AutoFailed | PausedReason::Drift | PausedReason::TargetRemoved)
+            Some(
+                PausedReason::AutoFailed
+                    | PausedReason::Drift
+                    | PausedReason::TargetRemoved
+                    | PausedReason::TooManyRuns
+            )
         )
 }
 
@@ -391,7 +397,7 @@ pub fn describe_active_hours(hours: &ActiveHours, tz: &str) -> String {
     format!("{days} {start}–{end} {tz_short}")
 }
 
-pub fn describe_cadence(schedule: &AutomationSchedule, tz: &str) -> String {
+pub fn describe_cadence(state: &State, schedule: &AutomationSchedule, tz: &str) -> String {
     match schedule {
         AutomationSchedule::Interval { every_ms } => {
             if *every_ms == HOUR_MS {
@@ -406,6 +412,9 @@ pub fn describe_cadence(schedule: &AutomationSchedule, tz: &str) -> String {
         AutomationSchedule::Once { at_ms } => {
             let when = format_timestamp_in_tz(*at_ms, tz).unwrap_or_else(|| "scheduled".to_owned());
             format!("Once · {when}")
+        }
+        AutomationSchedule::Event { whose, name, .. } => {
+            format!("When {name} happens in {}", state.tool_owner_name(*whose))
         }
         AutomationSchedule::Unknown => "Custom schedule".to_owned(),
     }
@@ -442,12 +451,13 @@ pub fn describe_report_mode(mode: ReportMode) -> &'static str {
 }
 
 pub fn describe_schedule_line(
+    state: &State,
     schedule: &AutomationSchedule,
     active_hours: Option<&ActiveHours>,
     tz: &str,
     report_mode: ReportMode,
 ) -> String {
-    let mut parts = vec![describe_cadence(schedule, tz)];
+    let mut parts = vec![describe_cadence(state, schedule, tz)];
     if let Some(hours) = active_hours {
         parts.push(describe_active_hours(hours, tz));
     }
@@ -476,6 +486,9 @@ pub fn describe_paused_reason(reason: PausedReason, error: Option<&str>) -> Stri
         (PausedReason::TargetRemoved, _) => "Paused · project removed".to_owned(),
         (PausedReason::Drift, Some(e)) => format!("Paused · {e}"),
         (PausedReason::Drift, None) => "Paused · needs attention".to_owned(),
+        (PausedReason::TooManyRuns, _) => {
+            format!("Paused · ran {MAX_EVENT_RUNS_PER_DAY} times in a day")
+        }
         (PausedReason::Unknown, Some(e)) => format!("Paused · {e}"),
         (PausedReason::Unknown, None) => "Paused".to_owned(),
     }
@@ -823,8 +836,9 @@ impl AutomationDraft {
         }
     }
 
-    pub fn schedule_summary(&self) -> String {
+    pub fn schedule_summary(&self, state: &State) -> String {
         describe_schedule_line(
+            state,
             &self.schedule,
             self.active_hours.as_ref(),
             &self.timezone,
@@ -1161,6 +1175,7 @@ mod tests {
             days: (1..=5).collect(),
         };
         let line = describe_schedule_line(
+            &State::default(),
             &AutomationSchedule::Interval { every_ms: HOUR_MS },
             Some(&hours),
             "America/Los_Angeles",
@@ -1172,6 +1187,7 @@ mod tests {
         );
 
         let cron_line = describe_schedule_line(
+            &State::default(),
             &AutomationSchedule::Cron {
                 expr: "0 9 * * 1-5".to_owned(),
             },
@@ -1180,6 +1196,20 @@ mod tests {
             ReportMode::AlwaysReport,
         );
         assert_eq!(cron_line, "Weekdays 9am ET · always post");
+    }
+
+    #[test]
+    fn a_schedule_this_app_does_not_know_reads_as_a_custom_one() {
+        let of_a_newer_gateway = serde_json::json!({
+            "kind": "moon_phase",
+            "phase": "full",
+        });
+        let schedule: AutomationSchedule = serde_json::from_value(of_a_newer_gateway).unwrap();
+        assert_eq!(schedule, AutomationSchedule::Unknown);
+        assert_eq!(
+            describe_cadence(&State::default(), &schedule, "UTC"),
+            "Custom schedule"
+        );
     }
 
     #[test]
@@ -1424,6 +1454,7 @@ mod tests {
     #[test]
     fn describe_cron_human_handles_out_of_range_fields_without_overflow() {
         let out_of_range = describe_cadence(
+            &State::default(),
             &AutomationSchedule::Cron {
                 expr: "0 1100 * * *".to_owned(),
             },
@@ -1431,6 +1462,7 @@ mod tests {
         );
         assert!(out_of_range.contains("0 1100 * * *"));
         let bad_min = describe_cadence(
+            &State::default(),
             &AutomationSchedule::Cron {
                 expr: "99 99 * * *".to_owned(),
             },

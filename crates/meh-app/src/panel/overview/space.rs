@@ -17,10 +17,13 @@ use meh_client::{
     spaces::{self, Document, Edited, Memory},
     tabs::{SpacePanel, Tab},
 };
-use meh_link::api::{
-    SpaceSummary,
-    automations::{AutomationSchedule, AutomationSummary},
-    spaces::SpaceBrief,
+use meh_link::{
+    api::{
+        SpaceSummary,
+        automations::{AutomationSchedule, AutomationSummary},
+        spaces::SpaceBrief,
+    },
+    shared::State,
 };
 use meh_proto::{id::SpaceId, thread::ThreadTarget};
 
@@ -111,7 +114,7 @@ impl DocumentPreview {
     }
 }
 
-fn automation_says(its: &AutomationSummary, now: u64) -> String {
+fn automation_says(state: &State, its: &AutomationSummary, now: u64) -> String {
     if !its.enabled {
         return match its.paused_reason {
             Some(reason) => {
@@ -125,7 +128,7 @@ fn automation_says(its: &AutomationSummary, now: u64) -> String {
         (AutomationSchedule::Interval { every_ms }, Some(_)) => {
             automations::format_duration_short(*every_ms)
         }
-        _ => automations::describe_cadence(&its.schedule, &its.timezone),
+        _ => automations::describe_cadence(state, &its.schedule, &its.timezone),
     };
     match next {
         Some(next) => format!("{cadence} · {next}"),
@@ -335,18 +338,18 @@ impl Shell {
         let (space, _) = self.main_space_shown(cx)?;
         let owner = ThreadTarget::Space(space);
         let index = &self.hub.read(cx).index;
+        let now = now_ms();
         let all: Vec<_> = automations::for_owner(index, owner)
             .into_iter()
-            .cloned()
+            .map(|its| (its.clone(), automation_says(&index.state, its, now)))
             .collect();
         if all.is_empty() {
             return None;
         }
-        let now = now_ms();
         let count = all.len();
-        let rows = all.into_iter().map(|its| {
+        let rows = all.into_iter().map(|(its, says)| {
             let id = SharedString::from(format!("space-automation-{}", its.id));
-            let row = OverviewRow::new(id, its.name.clone()).line(automation_says(&its, now), cx);
+            let row = OverviewRow::new(id, its.name.clone()).line(says, cx);
             let row = match needs_attention(&its) {
                 true => row.mark(dot(look(cx).failed)),
                 false => row.icon("clock", cx),

@@ -3,8 +3,11 @@ use jiff::{
     civil::{Date, DateTime},
     tz::TimeZone,
 };
-use meh_link::api::automations::{
-    ActiveHours, ApprovedEnvelope, AutomationSchedule, MAX_NEXT_RUN_IN_MS, MIN_INTERVAL_MS,
+use meh_link::{
+    api::automations::{
+        ActiveHours, ApprovedEnvelope, AutomationSchedule, MAX_NEXT_RUN_IN_MS, MIN_INTERVAL_MS,
+    },
+    shared::ToolOwner,
 };
 
 pub const LATE_THRESHOLD_MS: u64 = 2 * 60 * 1000;
@@ -414,8 +417,27 @@ pub fn compute_next_run_ms(
             )?;
             Ok(Some(snapped))
         }
+        AutomationSchedule::Event { .. } => Ok(None),
         AutomationSchedule::Unknown => Err("unsupported schedule".to_owned()),
     }
+}
+
+pub fn event_run_due_ms(
+    arrived_ms: u64,
+    effective_active_hours: Option<&ActiveHours>,
+    envelope: &ApprovedEnvelope,
+    last_started_at_ms: Option<u64>,
+    now_ms: u64,
+) -> Result<u64, String> {
+    let tz = parse_timezone(&envelope.timezone)?;
+    let floor = envelope.min_interval_ms.max(MIN_INTERVAL_MS);
+    let rested = last_started_at_ms.map_or(0, |last| last.saturating_add(floor));
+    snap_to_all_active_hours(
+        effective_active_hours,
+        envelope.active_hours.as_ref(),
+        &tz,
+        arrived_ms.max(rested).max(now_ms),
+    )
 }
 
 pub fn compute_override_next_run_ms(
@@ -445,6 +467,9 @@ pub fn evaluate_miss_policy(
     scheduled_for_ms: u64,
     now_ms: u64,
 ) -> Result<MissDecision, String> {
+    if schedule.is_event() {
+        return Ok(MissDecision::RunNow);
+    }
     let tz = parse_timezone(&envelope.timezone)?;
     if !within_all_active_hours(
         effective_active_hours,
@@ -480,7 +505,9 @@ pub fn evaluate_miss_policy(
                 DAILY_CATCHUP_WINDOW_MS
             }
         }
-        AutomationSchedule::Unknown => return Ok(MissDecision::Skip),
+        AutomationSchedule::Event { .. } | AutomationSchedule::Unknown => {
+            return Ok(MissDecision::Skip);
+        }
     };
     if lag <= catchup_window {
         Ok(MissDecision::RunNow)
@@ -505,7 +532,7 @@ pub fn default_min_interval_ms(
                 gap
             }
         }
-        AutomationSchedule::Once { .. } => MIN_INTERVAL_MS,
+        AutomationSchedule::Once { .. } | AutomationSchedule::Event { .. } => MIN_INTERVAL_MS,
         AutomationSchedule::Unknown => return Err("unsupported schedule".to_owned()),
     };
     Ok(raw.max(MIN_INTERVAL_MS))
@@ -537,12 +564,15 @@ pub fn schedule_cadence_floor_ms(
             }
             Ok(shortest)
         }
-        AutomationSchedule::Once { .. } => Ok(None),
+        AutomationSchedule::Once { .. } | AutomationSchedule::Event { .. } => Ok(None),
         AutomationSchedule::Unknown => Err("unsupported schedule".to_owned()),
     }
 }
 
-pub fn describe_schedule(schedule: &AutomationSchedule) -> String {
+pub fn describe_schedule(
+    schedule: &AutomationSchedule,
+    owner_name: impl Fn(ToolOwner) -> String,
+) -> String {
     match schedule {
         AutomationSchedule::Interval { every_ms } => {
             if every_ms.is_multiple_of(86_400_000) {
@@ -557,6 +587,14 @@ pub fn describe_schedule(schedule: &AutomationSchedule) -> String {
         }
         AutomationSchedule::Cron { expr } => format!("cron `{expr}`"),
         AutomationSchedule::Once { at_ms } => format!("once at {at_ms}"),
+        AutomationSchedule::Event {
+            whose,
+            name,
+            arguments,
+        } => {
+            let owner = owner_name(*whose);
+            format!("when `{name}` happens in {owner}, with {arguments}")
+        }
         AutomationSchedule::Unknown => "unknown".to_owned(),
     }
 }

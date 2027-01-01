@@ -65,7 +65,9 @@ pub fn propose_update_for_agent(
     let Some(mut existing) = view.read(|db| automations::load_one(db, automation))? else {
         return Err(RpcError::from("automation not found").into());
     };
-    match classify_agent_update(&existing.definition, &patch, now).map_err(RpcError::from)? {
+    let owner_name = |whose| view.index().state.tool_owner_name(whose);
+    let checked = classify_agent_update(&existing.definition, &patch, now, owner_name);
+    match checked.map_err(RpcError::from)? {
         UpdateCheck::Autonomous(updated_def) => {
             validate_definition_against_view(&view, existing.owner, &updated_def)?;
             existing.definition = updated_def;

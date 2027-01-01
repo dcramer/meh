@@ -396,7 +396,7 @@ impl AutomationsView {
                 let device = automations::format_device_label(index, &a.on);
                 let sub = format!(
                     "{} · {profile} · {device}",
-                    automations::describe_cadence(&a.schedule, &a.timezone)
+                    automations::describe_cadence(&index.state, &a.schedule, &a.timezone)
                 );
                 (a.clone(), owner, sub)
             };

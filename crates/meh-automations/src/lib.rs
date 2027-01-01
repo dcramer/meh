@@ -38,8 +38,8 @@ pub fn instructions(role: AutomationRole) -> &'static str {
     match role {
         AutomationRole::Coordinator => {
             "Automation tools for this scope in meh. Use `automation_list` to inspect existing \
-             automations, `automation_create` to propose a new scheduled automation (requires user \
-             approval), and `automation_update` to adjust, pause, or complete an existing \
+             automations, `automation_create` to propose a new automation that runs on a schedule or \
+             when a connector's event happens (requires user approval), and `automation_update` to adjust, pause, or complete an existing \
              automation (changes outside the approved cost envelope require user approval)."
         }
         AutomationRole::Run => {

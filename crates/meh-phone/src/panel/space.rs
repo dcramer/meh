@@ -526,6 +526,7 @@ fn draw_automations(index: &Index, space: SpaceId, as_of: Option<String>) -> Sho
     for summary in items {
         let attention = automations::needs_attention(summary);
         let detail = automations::describe_schedule_line(
+            &index.state,
             &summary.schedule,
             summary.active_hours.as_ref(),
             &summary.timezone,

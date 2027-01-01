@@ -13,17 +13,16 @@ use crate::{
 };
 use gpui_kit::{component::input::InputState, prelude::FluentBuilder as _, *};
 use meh_client::{
-    automations, connectors,
+    connectors,
     permissions::{
-        self, AwaitedSignInKind, HAS_CHANGED, NEEDS_A_NEWER_APP, PermissionRow, awaited_auth_kind,
-        awaited_host, awaited_key_header, awaited_required_key, awaited_rows,
+        self, AwaitedSignInKind, HAS_CHANGED, NEEDS_A_NEWER_APP, PermissionRow, automation_kicker,
+        awaited_auth_kind, awaited_host, awaited_key_header, awaited_required_key, awaited_rows,
     },
     skills::details::Which,
 };
 use meh_link::{
     api::{
         Hidden,
-        automations::AutomationQuestionKind,
         connectors::SetConnectorKey,
         permissions::{
             GetPermission, PermissionQuestion, PermissionRequest, PermissionState, Question,
@@ -464,13 +463,7 @@ impl Shell {
         }
         let (automation_form, automation_kicker, dialog_title) =
             if let Some(auto_q) = question.as_ref().and_then(|q| q.automation.as_ref()) {
-                let owner_name = automations::owner_name(&self.hub.read(cx).index, auto_q.owner);
-                let kicker = match &auto_q.kind {
-                    AutomationQuestionKind::Update { .. } => {
-                        format!("{owner_name} requested an automation update")
-                    }
-                    _ => format!("{owner_name} requested a new automation"),
-                };
+                let kicker = automation_kicker(&self.hub.read(cx).index, auto_q);
                 let hub = self.hub.clone();
                 let auto_box = auto_q.clone();
                 let form = cx.new(|cx| AutomationForm::for_approval(auto_box, hub, window, cx));
