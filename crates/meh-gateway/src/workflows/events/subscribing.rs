@@ -3,7 +3,7 @@ use super::{
     polling::{arrived, has_access, is_busy, request, schedule},
 };
 use crate::{
-    Gateway, Keep, Result, View, While,
+    Gateway, Keep, Result, While,
     components::{
         connectors::{self, ListedEvent},
         events::{self, EventWait, Poll, State, Subscribed},
@@ -17,6 +17,7 @@ use meh_link::{
         worker_rpc::SubscribeToEvent,
     },
     rpc::RpcError,
+    shared::ToolOwner,
 };
 use meh_proto::{
     id::{DeviceId, EventSubscriptionId, ThreadId},
@@ -57,6 +58,7 @@ pub async fn list(
         let all = connectors::events_in(&view, target).into_iter();
         let all = all.filter(|its| its.event.can_be_polled());
         let available = |its: ListedEvent| AvailableEvent {
+            whose: its.whose,
             connector: its.connector,
             name: its.event.name,
             title: its.event.title,
@@ -67,10 +69,37 @@ pub async fn list(
     })
 }
 
-fn find(view: &View, target: ThreadTarget, asked: &SubscribeToEvent) -> Option<ListedEvent> {
-    let all = connectors::events_in(view, target).into_iter();
-    let mut all = all.filter(|its| its.connector.eq_ignore_ascii_case(&asked.connector));
-    all.find(|its| its.event.name == asked.event)
+pub(super) async fn listed_event(
+    gateway: &Gateway,
+    target: ThreadTarget,
+    owner: ToolOwner,
+    connector: &str,
+    name: &str,
+) -> Result<ListedEvent> {
+    let find = || {
+        gateway.with(|core| {
+            let mut all = connectors::events_in(&core.view(), target).into_iter();
+            all.find(|its| its.whose == owner && its.event.name == name)
+        })
+    };
+    let mut found = find();
+    if found.is_none() {
+        let listed = connectors::list_events_again(gateway, owner).await;
+        listed.map_err(|why| RpcError::from(why.message))?;
+        found = find();
+    }
+    let found = found.ok_or_else(|| {
+        RpcError::from(format!(
+            "{connector} has no event called {name}. event_list says what there is"
+        ))
+    })?;
+    match found.event.can_be_polled() {
+        true => Ok(found),
+        false => Err(RpcError::from(format!(
+            "meh can't receive {name}: {connector} only sends it to a web address"
+        ))
+        .into()),
+    }
 }
 
 async fn find_event(
@@ -78,36 +107,21 @@ async fn find_event(
     worker: DeviceId,
     asked: &SubscribeToEvent,
 ) -> Result<ListedEvent> {
-    let (event, connector) = (&asked.event, &asked.connector);
-    let target = gateway.with(|core| connectors::runs_there(&core.view(), worker, asked.thread));
-    let target = target.map_err(RpcError::from)?;
-    let mut found = gateway.with(|core| find(&core.view(), target, asked));
-    if found.is_none() {
-        let owner =
-            gateway.with(|core| connectors::called(&core.view().index().state, target, connector));
+    let connector = &asked.connector;
+    let (target, owner) = gateway.with(|core| {
+        let view = core.view();
+        let target = connectors::runs_there(&view, worker, asked.thread)?;
+        let owner = connectors::called(&view.index().state, target, connector);
         let owner = owner.ok_or_else(|| {
             RpcError::from(format!("this thread has no connector called {connector}"))
         })?;
-        let listed = connectors::list_events_again(gateway, owner).await;
-        listed.map_err(|why| RpcError::from(why.message))?;
-        found = gateway.with(|core| find(&core.view(), target, asked));
-    }
-    let found = found.ok_or_else(|| {
-        RpcError::from(format!(
-            "{connector} has no event called {event}. event_list says what there is"
-        ))
+        Ok::<_, RpcError>((target, owner))
     })?;
-    match found.event.can_be_polled() {
-        true => Ok(found),
-        false => Err(RpcError::from(format!(
-            "meh can't receive {event}: {connector} only sends it to a web address"
-        ))
-        .into()),
-    }
+    listed_event(gateway, target, owner, connector, &asked.event).await
 }
 
-fn arguments(asked: &SubscribeToEvent) -> Result<Value> {
-    let arguments = match &asked.arguments {
+pub(super) fn as_arguments(asked: &Value) -> Result<Value> {
+    let arguments = match asked {
         Value::Null => json!({}),
         its @ Value::Object(_) => canonical_json(its),
         _ => return Err(RpcError::from("arguments must be an object").into()),
@@ -118,7 +132,10 @@ fn arguments(asked: &SubscribeToEvent) -> Result<Value> {
     }
 }
 
-async fn first_poll(gateway: &Gateway, subscribed: &Subscribed) -> Result<(Poll, PollResult)> {
+pub(super) async fn first_poll(
+    gateway: &Gateway,
+    subscribed: &Subscribed,
+) -> Result<(Poll, PollResult)> {
     let owner = subscribed.owner;
     let (account, limited_until) = gateway.with(|core| {
         let view = core.view();
@@ -194,7 +211,7 @@ pub async fn subscribe(
     asked: SubscribeToEvent,
 ) -> Result<JoinedSubscription> {
     connectors::until_its_listed(gateway, asked.thread).await;
-    let arguments = arguments(&asked)?;
+    let arguments = as_arguments(&asked.arguments)?;
     let found = find_event(gateway, worker, &asked).await?;
     let subscribed = Subscribed {
         owner: found.whose,

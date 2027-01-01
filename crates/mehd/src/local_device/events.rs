@@ -121,6 +121,7 @@ mod tests {
 
     fn event(at: usize, schema: Value) -> AvailableEvent {
         AvailableEvent {
+            whose: meh_proto::id::ConnectorId::made_at(1).into(),
             connector: "Tracker".into(),
             name: format!("event-{at}"),
             title: None,

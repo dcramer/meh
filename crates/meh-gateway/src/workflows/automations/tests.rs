@@ -1,3 +1,5 @@
+mod events;
+
 use super::{
     actions::CreateAutomationAction,
     dispatch::{DispatchPlan, determine_completed_status, finish_run_in_core, pick_dispatch_plan},

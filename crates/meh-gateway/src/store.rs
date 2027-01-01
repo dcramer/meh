@@ -49,7 +49,7 @@ use std::{cell::Cell, collections::BTreeMap, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-pub const STEPS: [Step; 74] = [
+pub const STEPS: [Step; 76] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -186,6 +186,8 @@ pub const STEPS: [Step; 74] = [
     code!(thread_owned_artifacts::step),
     code!(device_hosted_artifacts::step),
     Step::Sql(events::TABLES),
+    Step::Sql(automations::EVENT_TABLES),
+    Step::Sql(events::AUTOMATION_TABLES),
 ];
 
 fn name_this_install(tx: &rusqlite::Transaction) -> std::result::Result<(), migrate::Failure> {
@@ -2103,6 +2105,46 @@ mod tests {
             assert_eq!(["threads", "services", "learned"].map(count), [1, 1, 1]);
             let tx = db.transaction().unwrap();
             assert_eq!(*events::load(&tx).unwrap().book(), events::Book::default());
+        }
+    }
+
+    #[test]
+    fn a_gateway_from_before_event_automations_keeps_its_automations() {
+        const BEFORE: usize = 74;
+        let folder = meh_testing::TestDir::new();
+        let path = folder.join("gateway.db");
+        let automation = meh_proto::id::AutomationId::made_at(1);
+        let project = meh_proto::id::ProjectId::made_at(1);
+        let definition = serde_json::json!({
+            "name": "Check", "prompt": "Check it", "enabled": true, "created_by": "user",
+            "schedule": {"kind": "interval", "every_ms": 3_600_000},
+            "envelope": {
+                "min_interval_ms": 3_600_000, "timezone": "UTC", "on": {"on": "anywhere"},
+            },
+        });
+        let mut old = Connection::open(&path).unwrap();
+        migrate(&mut old, None, &STEPS[..BEFORE]).unwrap();
+        old.execute(
+            "INSERT INTO automations VALUES (?1, 'project', ?2, 5, 1, ?3, ?4)",
+            [
+                automation.to_string(),
+                project.to_string(),
+                definition.to_string(),
+                r#"{"consecutive_failures":1,"created_at_ms":1,"updated_at_ms":1}"#.to_owned(),
+            ],
+        )
+        .unwrap();
+        drop(old);
+        for _ in 0..2 {
+            let store = Store::open(&path).unwrap();
+            let its = automations::load_one(&store.durable, automation).unwrap();
+            let its = its.expect("it's still there");
+            assert_eq!(
+                (its.next_run_ms, its.progress.resumed_at_ms),
+                (Some(5), None)
+            );
+            let waiting = automations::waiting_events(&store.durable, automation);
+            assert_eq!(waiting.unwrap(), None);
         }
     }
 

@@ -1,7 +1,11 @@
+use super::waiting_events::{
+    forget_all_events, forget_events_of_run, forget_waiting_events, may_have_lost_events,
+};
 use crate::{
     Result, Step, StoreError,
     base::db::{Stored, json},
 };
+use meh_automations::schedule::compute_next_run_ms;
 use meh_link::{
     api::{
         News,
@@ -456,9 +460,106 @@ pub fn insert_automation(step: &mut Step, detail: &AutomationDetail) -> Result<(
     Ok(())
 }
 
+pub fn plan_next_run(detail: &mut AutomationDetail, now_ms: u64) -> bool {
+    let definition = &mut detail.definition;
+    let is_planned = detail.next_run_ms.is_some_and(|next_ms| next_ms > now_ms);
+    if !definition.enabled || is_planned {
+        return false;
+    }
+    let next_run_ms = compute_next_run_ms(
+        &definition.schedule,
+        definition.active_hours.as_ref(),
+        &definition.envelope,
+        detail.progress.last_started_at_ms,
+        now_ms,
+    );
+    detail.next_run_ms = next_run_ms.ok().flatten();
+    let is_completed = detail.next_run_ms.is_none() && !definition.schedule.is_event();
+    if is_completed {
+        definition.enabled = false;
+        definition.paused_reason = Some(PausedReason::Completed);
+    }
+    is_completed
+}
+
+pub fn pause_with_drift(
+    step: &mut Step,
+    mut detail: AutomationDetail,
+    scheduled_for_ms: u64,
+    why: String,
+) -> Result<()> {
+    let now_ms = step.now_ms();
+    detail.definition.enabled = false;
+    detail.definition.paused_reason = Some(PausedReason::Drift);
+    detail.definition.paused_error = Some(why.clone());
+    detail.next_run_ms = None;
+    detail.definition_rev = detail.definition_rev.saturating_add(1);
+    detail.progress.last_status = Some(RunStatus::SkippedDrift);
+    detail.progress.updated_at_ms = now_ms;
+    let run = AutomationRun {
+        id: AutomationRunId::made_at(now_ms),
+        automation_id: detail.id,
+        thread_id: None,
+        worker_device_id: None,
+        scheduled_for_ms,
+        started_at_ms: None,
+        finished_at_ms: Some(now_ms),
+        lifecycle: RunLifecycle::Finished,
+        status: RunStatus::SkippedDrift,
+        summary: None,
+        error: Some(why),
+        reviewed_at_ms: None,
+        promoted_at_ms: None,
+    };
+    insert_finished_skip_run(step, &run, &detail)
+}
+
+pub fn runs_since(
+    db: &Connection,
+    automation: AutomationId,
+    since_ms: u64,
+    at_most: usize,
+) -> Stored<Vec<(AutomationRunId, Option<ThreadId>)>> {
+    let mut stmt = db.prepare(
+        "SELECT id, thread_id FROM automation_runs
+         WHERE automation_id = ?1 AND status NOT LIKE 'skipped%'
+         ORDER BY id DESC LIMIT ?2",
+    )?;
+    let mut rows = stmt.query(params![automation.to_string(), at_most as i64])?;
+    let mut all = vec![];
+    while let Some(row) = rows.next()? {
+        let Some(run) = text_col(row, 0).and_then(|id| id.parse::<AutomationRunId>().ok()) else {
+            continue;
+        };
+        if run.created_ms() >= since_ms {
+            all.push((run, text_col(row, 1).and_then(|id| id.parse().ok())));
+        }
+    }
+    Ok(all)
+}
+
+fn drops_its_events(before: &AutomationDetail, now: &AutomationDetail) -> bool {
+    before.definition.schedule.is_event()
+        && (!now.definition.enabled || before.definition.schedule != now.definition.schedule)
+}
+
+fn has_resumed(before: &AutomationDetail, now: &AutomationDetail) -> bool {
+    !before.definition.enabled
+        && now.definition.enabled
+        && before.definition.paused_reason != Some(PausedReason::Agent)
+}
+
 pub fn update_automation(step: &mut Step, detail: &AutomationDetail) -> Result<()> {
+    let before = load_one(step.tx(), detail.id)?;
+    let mut progress = detail.progress.clone();
+    if before.as_ref().is_some_and(|its| has_resumed(its, detail)) {
+        progress.resumed_at_ms = Some(step.now_ms());
+    }
+    if before.is_some_and(|its| drops_its_events(&its, detail)) {
+        forget_waiting_events(step, detail.id)?;
+    }
     let def_json = json(&detail.definition);
-    let prog_json = json(&detail.progress);
+    let prog_json = json(&progress);
     let changed = step
         .tx()
         .execute(
@@ -516,6 +617,7 @@ pub fn delete_automation(
             [id.to_string()],
         )
         .map_err(StoreError::from)?;
+    forget_all_events(step, id)?;
     step.tx()
         .execute("DELETE FROM automations WHERE id = ?1", [id.to_string()])
         .map_err(StoreError::from)?;
@@ -692,6 +794,10 @@ pub fn finish_run(
     let Some(mut run) = run_by_id(step.tx(), run_id)? else {
         return Ok(None);
     };
+    if run.lifecycle == RunLifecycle::Reserved {
+        may_have_lost_events(step, &run)?;
+    }
+    forget_events_of_run(step, &run)?;
     run.lifecycle = RunLifecycle::Finished;
     run.status = status;
     run.summary = summary;
@@ -1088,24 +1194,7 @@ pub fn thread_is_gone(step: &mut Step, thread: ThreadId) -> Result<()> {
                     detail.next_run_ms = None;
                 }
             }
-            if detail.definition.enabled {
-                let already_future = detail.next_run_ms.is_some_and(|next| next > finished_at_ms);
-                if !already_future {
-                    detail.next_run_ms = meh_automations::schedule::compute_next_run_ms(
-                        &detail.definition.schedule,
-                        detail.definition.active_hours.as_ref(),
-                        &detail.definition.envelope,
-                        detail.progress.last_started_at_ms,
-                        finished_at_ms,
-                    )
-                    .ok()
-                    .flatten();
-                    if detail.next_run_ms.is_none() {
-                        detail.definition.enabled = false;
-                        detail.definition.paused_reason = Some(PausedReason::Completed);
-                    }
-                }
-            }
+            plan_next_run(&mut detail, finished_at_ms);
             finish_run(
                 step,
                 run.id,

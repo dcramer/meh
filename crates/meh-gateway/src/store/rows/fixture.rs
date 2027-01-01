@@ -549,6 +549,16 @@ fn events(db: &Connection, its: &Those) {
             "listener": {"joined_ms": now_ms, "waits": waits},
         }),
     );
+    let automation = meh_proto::id::AutomationId::made_at(its.number + 42);
+    add(
+        db,
+        "event_automations",
+        json!({
+            "automation": automation,
+            "subscription": id,
+            "membership": {"joined_ms": now_ms, "has_caught_up": true},
+        }),
+    );
 }
 
 fn automations(db: &Connection, its: &Those) {
@@ -616,6 +626,16 @@ fn automations(db: &Connection, its: &Those) {
             "error": null,
             "reviewed_at_ms": null,
             "promoted_at_ms": null,
+        }),
+    );
+    add(
+        db,
+        "automation_events",
+        json!({
+            "automation": automation,
+            "run": "",
+            "outcome": {"events": [{"id": "e1", "data": "{}"}]},
+            "arrived_ms": 1,
         }),
     );
 }

@@ -45,6 +45,7 @@ pub enum JobKind {
     Automations,
     EventPolls,
     EventDeliveries,
+    EventAutomations,
     #[strum(serialize = "")]
     Unknown,
 }

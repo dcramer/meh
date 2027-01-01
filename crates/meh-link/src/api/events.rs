@@ -1,11 +1,13 @@
 pub use meh_proto::event::{EventOutcome, ReceivedEvent, TakenOutcome};
 
+use crate::shared::ToolOwner;
 use meh_proto::id::EventSubscriptionId;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AvailableEvent {
+    pub whose: ToolOwner,
     pub connector: String,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

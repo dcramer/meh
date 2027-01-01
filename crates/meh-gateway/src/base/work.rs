@@ -69,6 +69,7 @@ fn most(of: JobKind) -> Option<usize> {
         | JobKind::TurnedOff
         | JobKind::Permissions
         | JobKind::EventDeliveries
+        | JobKind::EventAutomations
         | JobKind::PermissionOutcomes => None,
     }
 }
