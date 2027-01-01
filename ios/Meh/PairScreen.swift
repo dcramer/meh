@@ -133,8 +133,8 @@ struct PairScreen: View {
 
     private var explanation: String {
         let how = pasting
-            ? "On your computer, open Settings, then Devices, then Add device. Choose iPhone or iPad, copy the link and paste it here."
-            : "On your computer, open Settings, then Devices, then Add device, and choose iPhone or iPad. Point the camera at the code it shows."
+            ? "On your computer, open Settings, then Devices, then Add device. Choose Phone, copy the link and paste it here."
+            : "On your computer, open Settings, then Devices, then Add device, and choose Phone. Point the camera at the code it shows."
         if case .removed(let why) = gateway.standing, !why.isEmpty {
             let lead = why.hasSuffix(".") ? why : "\(why)."
             return "\(lead) \(how)"
