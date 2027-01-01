@@ -33,6 +33,7 @@
 * { box-sizing: border-box; scrollbar-color: var(--bar) transparent; }
 :is(.code, .wide, .preview, .tray ul) { scrollbar-width: thin; }
 ::selection { background: color-mix(in srgb, var(--news) 35%, transparent); }
+:is(main, section, figure, ul, ol, .scroll, .log, .entry, .stage, .preview, .md li)::selection { background: transparent; }
 ::highlight(found) { background: color-mix(in srgb, var(--news) 35%, transparent); }
 
 .arrives { animation: arrive var(--usual) var(--curve) backwards; }
