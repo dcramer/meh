@@ -53,8 +53,8 @@ The reviewer starts without your conversation, on another model than yours if yo
 
 1. **Check each finding in the code.** Reviewers are sure of things that aren't so. Turn one down with the reason, not because it's
    rare.
-2. **Fix the rest,** each with a test where it can have one. If that changed the design, the same reviewer looks at that part once
-   more. Then stop.
+2. **Fix the rest at the source:** ask the six questions above of each fix, and give it a test where it can have one. If that changed
+   the design, the same reviewer looks at that part once more. Then stop.
 3. **Now run `mise test`, once.** `--staged` would leave out what you committed before.
 4. **Report** what it found that mattered, and what you turned down and why.
 
