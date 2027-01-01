@@ -6,6 +6,7 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::html_page::PageAction;
+use meh_client::tabs::Pane;
 use meh_client_mock::Scenario;
 use meh_link::api::members::Waiting;
 use meh_proto::id::{DeviceId, ThreadId};
@@ -405,7 +406,7 @@ fn forwarded_enter_does_not_replace_selected_text_with_newline() {
                     field.set_value("Here's the clay.".to_owned(), window, cx);
                     field.set_selected_range(0.."Here's the clay.".len(), cx);
                 });
-                shell.composer_changed(cx);
+                shell.composer_changed(Pane::Main, cx);
                 shell.composer.focus(window, cx);
                 thread
             });

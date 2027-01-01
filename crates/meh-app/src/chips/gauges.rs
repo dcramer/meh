@@ -7,6 +7,7 @@ use crate::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use meh_client::tabs::Pane;
 use meh_client::{
     compose, devices, formatting,
     limits::{self, LOW},
@@ -102,8 +103,8 @@ impl Gauge {
 }
 
 impl Shell {
-    pub fn render_device_glance(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let id = self.device(cx)?;
+    pub fn render_device_glance(&self, pane: Pane, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let id = self.device(pane, cx)?;
         let hub = self.hub.read(cx);
         let index = &hub.index;
         let name = compose::name(index, id);
@@ -125,15 +126,17 @@ impl Shell {
 
     pub fn render_profile_glance(
         &self,
+        pane: Pane,
         has_choices: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let look = look(cx);
-        let id: ProfileId = self.profile(cx)?;
+        let id: ProfileId = self.profile(pane, cx)?;
         let hub = self.hub.read(cx);
         let index = &hub.index;
         let profile = index.state.profiles.get(&id)?;
-        if let (At::New(Some(project)), Some(on)) = (self.at, &self.composer.start().on)
+        if let (At::New(Some(project)), Some(on)) =
+            (self.at_in(pane), &self.composer_in(pane).start().on)
             && !compose::is_signed_in_at(index, project, id, on)
         {
             return None;
@@ -176,8 +179,8 @@ impl Shell {
         Some(glance(head, rows))
     }
 
-    pub fn device(&self, cx: &App) -> Option<DeviceId> {
-        let At::Thread(thread) = self.at else {
+    pub fn device(&self, pane: Pane, cx: &App) -> Option<DeviceId> {
+        let At::Thread(thread) = self.at_in(pane) else {
             return None;
         };
         let index = &self.hub.read(cx).index;

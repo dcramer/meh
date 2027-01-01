@@ -12,6 +12,7 @@ use crate::{
 };
 use agent::{SetsUp, could_sign_in_on};
 use gpui_kit::{component::input::InputState, *};
+use meh_client::tabs::Pane;
 use meh_client::{
     billing_options::{self, KeyFrom},
     client_state::ClientState,
@@ -716,7 +717,7 @@ impl Shell {
         }
         match self.at {
             At::New(_) => self.starts_with_added(id, window, cx),
-            At::Thread(_) if self.space_to_start(cx).is_some() => {
+            At::Thread(_) if self.space_to_start(Pane::Main, cx).is_some() => {
                 self.pick_profile(id, window, cx);
             }
             at if is_new && at.page().is_some() => {

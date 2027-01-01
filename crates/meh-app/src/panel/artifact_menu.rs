@@ -555,7 +555,7 @@ impl Shell {
         self.run_artifact_card_action(artifact, place, on_card, window, cx);
     }
 
-    fn tab_lines(&self, key: &Key) -> Vec<Line> {
+    pub(crate) fn tab_lines(&self, key: &Key) -> Vec<Line> {
         let pane = self.side.tabs.pane_of(key).unwrap_or_default();
         let has_room = !self.was_narrow_workspace.get();
         let tabs = &self.side.tabs;
@@ -616,6 +616,9 @@ impl Shell {
                 on_tab: true,
             };
             return self.show_artifact_menu(*artifact, place, at, window, cx);
+        }
+        if let Key::Subthread(subthread) = key {
+            return self.show_thread_menu(*subthread, at, window, cx);
         }
         let lines = self.tab_lines(key);
         self.show_menu(at, lines, window, cx);

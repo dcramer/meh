@@ -1,5 +1,6 @@
 use crate::shell::Shell;
 use gpui_kit::*;
+use meh_client::tabs::Pane;
 use meh_proto::id::ThreadId;
 use std::time::{Duration, Instant};
 
@@ -35,10 +36,12 @@ impl EscapeKey {
         self.released = Some(now);
     }
 
+    pub fn asked_for(&self) -> Option<ThreadId> {
+        self.asked.as_ref().map(|asked| asked.thread)
+    }
+
     pub fn asks_to_stop(&self, thread: ThreadId) -> bool {
-        self.asked
-            .as_ref()
-            .is_some_and(|asked| asked.thread == thread)
+        self.asked_for() == Some(thread)
     }
 
     pub fn forget_to_ask(&mut self) {
@@ -108,9 +111,12 @@ impl Shell {
             self.take_back_what_you_said(window, cx);
             return true;
         }
-        let page = self.page.read(cx);
-        if page.has_something_open() && !self.is_conversation_covered(window) {
-            page.dismiss();
+        let pane = self.composing();
+        let is_shown = pane == Pane::Split || !self.is_conversation_covered(window);
+        if let Some(page) = self.page_in(pane).filter(|_| is_shown)
+            && page.read(cx).has_something_open()
+        {
+            page.read(cx).dismiss();
             return true;
         }
         self.clear_reply_to(window, cx)

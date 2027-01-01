@@ -6,8 +6,9 @@ use crate::{
     ui_inspector::CONTROLS,
 };
 use gpui_kit::*;
-use meh_client::tabs::{Key, Pane, SplitOpen, Tab, root_of};
+use meh_client::tabs::{Key, Pane, SplitOpen, Tab, Tabs, root_of};
 use meh_client_mock::Scenario;
+use meh_link::api::threads::ArchiveThread;
 use meh_proto::id::ThreadId;
 use serde_json::Value;
 use std::prelude::v1::test;
@@ -328,7 +329,7 @@ fn a_tab_on_the_left_is_used_like_one_on_the_right() {
         draws(2, window, cx).await;
         row.does(cx, |shell, window, cx| {
             assert_eq!(shell.active_key(window), Some(&changes));
-            let composer = shell.composer_bounds.get().expect("the message box");
+            let composer = shell.composer.bounds.get().expect("the message box");
             shell.note_used_pane(composer.center(), window);
             assert_eq!(shell.active_key(window), Some(&changes), "sending keeps it");
             shell.note_used_pane(point(px(4.), px(400.)), window);
@@ -532,5 +533,274 @@ fn an_expanded_tab_keeps_its_place_when_stepping_and_dropping() {
             assert_eq!(shell.side.tabs.split_active_key(), Some(&files));
             assert!(!shell.is_drop_target_valid(&drag, DropTarget::Side, window, cx));
         });
+    });
+}
+
+#[test]
+fn a_subthread_beside_its_parent_has_its_own_message_box() {
+    let name = format!("{NAME}::a_subthread_beside_its_parent_has_its_own_message_box");
+    runs_in_a_window(&name, Scenario::default(), async |shell, window, cx| {
+        let row = Row { shell, window };
+        let (root, sub) = row.with_a_subthread(cx).await;
+        row.resizes(1400., cx).await;
+        let beside = Key::Subthread(sub);
+        row.does(cx, |shell, window, cx| {
+            let drag = shell.make_dragged_subthread(
+                sub,
+                "Its title".to_owned(),
+                None,
+                DragFrom::Overview,
+                window,
+                cx,
+            );
+            let drag = drag.expect("a subthread can be dragged");
+            assert!(shell.is_drop_target_valid(&drag, DropTarget::Side, window, cx));
+            shell.apply_tab_drop(&drag, DropTarget::Main, window, cx);
+            assert_eq!(shell.at, At::Thread(sub), "from Overview to the left");
+            shell.go_to_conversation(root, window, cx);
+        });
+        draws(2, window, cx).await;
+        row.does(cx, |shell, window, cx| {
+            let from = DragFrom::TopTab;
+            let drag =
+                shell.make_dragged_subthread(sub, "Its title".to_owned(), None, from, window, cx);
+            let drag = drag.expect("a subthread can be dragged");
+            shell.apply_tab_drop(&drag, DropTarget::Side, window, cx);
+            assert_eq!(shell.at, At::Thread(root));
+            assert_eq!(shell.shown_split_key(window), Some(&beside));
+            assert!(!shell.side.tabs.has_subthread(sub), "only in one place");
+        });
+        draws(2, window, cx).await;
+        row.does(cx, |shell, window, cx| {
+            assert_eq!(shell.beside.thread, Some(sub));
+            assert_eq!(shell.composing(), Pane::Split, "what was just dropped");
+            assert_eq!(shell.threads_on_screen(cx), [root, sub]);
+            for (pane, thread, other) in [(Pane::Main, root, sub), (Pane::Split, sub, root)] {
+                let count = |shell: &Shell, thread, cx: &App| {
+                    let hub = shell.hub.read(cx);
+                    hub.board.outbox().on_their_way(thread).len()
+                };
+                let before = (count(shell, thread, cx), count(shell, other, cx));
+                let words = "Only for this one".to_owned();
+                let field = shell.composer_in(pane).field_for_test();
+                field.update(cx, |field, cx| field.set_value(words, window, cx));
+                shell.composer_changed(pane, cx);
+                shell.send(pane, window, cx);
+                let after = (count(shell, thread, cx), count(shell, other, cx));
+                assert_eq!(after, (before.0 + 1, before.1), "{pane:?}");
+            }
+        });
+        let all = checks_every_width(&row, "thread beside a subthread", cx).await;
+        assert!(all.is_empty(), "{}", all.join("\n"));
+        row.resizes(1400., cx).await;
+        row.does(cx, |shell, window, cx| {
+            shell.restore_split(window, cx);
+            let tab = shell.side.tabs.split_active().unwrap().clone();
+            let drag = shell.make_dragged_tab(tab, DragFrom::SplitTab, None, None, window, cx);
+            let drag = drag.expect("a tab can be dragged");
+            assert!(shell.is_drop_target_valid(&drag, DropTarget::Main, window, cx));
+            shell.apply_tab_drop(&drag, DropTarget::Main, window, cx);
+            assert_eq!(shell.at, At::Thread(sub));
+        });
+        draws(2, window, cx).await;
+        row.does(cx, |shell, window, cx| {
+            assert_eq!(shell.beside.thread, None);
+            assert!(shell.beside.page.is_none(), "its page is let go");
+            shell.open_subthread_beside(sub, None, window, cx);
+            assert_eq!(shell.at, At::Thread(root), "the parent takes its place");
+        });
+        draws(2, window, cx).await;
+        row.does(cx, |shell, window, cx| {
+            assert_eq!(shell.beside.thread, Some(sub));
+            shell.go(At::New(None), window, cx);
+        });
+        draws(2, window, cx).await;
+        row.does(cx, |shell, window, cx| {
+            assert_eq!(shell.beside.thread, None);
+            assert_eq!(shell.composing(), Pane::Main);
+            shell.go_to_conversation(root, window, cx);
+        });
+        draws(2, window, cx).await;
+        row.does(cx, |shell, window, cx| {
+            assert_eq!(shell.beside.thread, Some(sub), "kept with its parent");
+            shell.put_away(ArchiveThread { thread: sub }, window, cx);
+            assert_eq!(shell.at, At::Thread(root));
+            assert!(!shell.side.tabs.has_tab(&beside));
+        });
+        draws(2, window, cx).await;
+        row.does(cx, |shell, _, _| assert_eq!(shell.beside.thread, None));
+    });
+}
+
+#[test]
+fn typing_goes_to_the_conversation_last_chosen() {
+    let name = format!("{NAME}::typing_goes_to_the_conversation_last_chosen");
+    runs_in_a_window(&name, Scenario::default(), async |shell, window, cx| {
+        let row = Row { shell, window };
+        let (root, sub) = row.with_a_subthread(cx).await;
+        row.resizes(1400., cx).await;
+        let beside = Key::Subthread(sub);
+        let types_in = |shell: &Shell, pane: Pane, window: &Window, cx: &App| {
+            assert_eq!(shell.composing(), pane);
+            assert!(shell.composer_in(pane).is_focused(window, cx), "{pane:?}");
+        };
+        row.does(cx, |shell, window, cx| {
+            shell.open_subthread_beside(sub, None, window, cx);
+            types_in(shell, Pane::Split, window, cx);
+            shell.open_tool("files", Value::Null, window, cx);
+        });
+        draws(2, window, cx).await;
+        row.does(cx, |shell, window, cx| {
+            types_in(shell, Pane::Main, window, cx);
+            assert!(shell.beside.page.is_some(), "its tab is still there");
+            shell.select_tab(&beside, window, cx);
+            types_in(shell, Pane::Split, window, cx);
+            shell.select_thread_tab(root, window, cx);
+            types_in(shell, Pane::Main, window, cx);
+            shell.select_tab(&beside, window, cx);
+            types_in(shell, Pane::Split, window, cx);
+            shell.expand_split(window, cx);
+        });
+        draws(2, window, cx).await;
+        row.does(cx, |shell, window, cx| {
+            shell.select_thread_tab(root, window, cx);
+            types_in(shell, Pane::Main, window, cx);
+
+            shell.go(At::Thread(sub), window, cx);
+            assert_eq!(shell.at, At::Thread(root), "it's on the right already");
+            types_in(shell, Pane::Split, window, cx);
+            shell.append_to_composer(Pane::Split, "Overview", window, cx);
+            assert!(
+                shell
+                    .composer_in(Pane::Split)
+                    .value(cx)
+                    .contains("Overview")
+            );
+            assert!(shell.composer_in(Pane::Main).value(cx).is_empty());
+
+            assert!(shell.close_active_tab(window, cx));
+        });
+        draws(2, window, cx).await;
+        row.does(cx, |shell, window, cx| {
+            types_in(shell, Pane::Main, window, cx);
+            assert!(!shell.side.tabs.has_tab(&beside));
+            shell.open_subthread_beside(sub, None, window, cx);
+            shell.select_tab(&Key::Tool("files".to_owned()), window, cx);
+        });
+        draws(2, window, cx).await;
+        row.does(cx, |shell, window, cx| {
+            shell.close_tab(&beside, window, cx);
+        });
+        draws(2, window, cx).await;
+        row.does(cx, |shell, _, _| {
+            assert!(shell.beside.page.is_none(), "closed behind another tab");
+        });
+    });
+}
+
+#[test]
+fn stepping_and_expanding_take_typing_along() {
+    let name = format!("{NAME}::stepping_and_expanding_take_typing_along");
+    runs_in_a_window(&name, Scenario::default(), async |shell, window, cx| {
+        let row = Row { shell, window };
+        let (root, sub) = row.with_a_subthread(cx).await;
+        row.resizes(1400., cx).await;
+        let beside = Key::Subthread(sub);
+        let types_in = |shell: &Shell, pane: Pane, window: &Window, cx: &App| {
+            assert_eq!(shell.composing(), pane);
+            assert!(shell.composer_in(pane).is_focused(window, cx), "{pane:?}");
+        };
+        row.does(cx, |shell, window, cx| {
+            shell.open_subthread_beside(sub, None, window, cx);
+            shell.open_tool("files", Value::Null, window, cx);
+        });
+        draws(2, window, cx).await;
+        row.does(cx, |shell, window, cx| {
+            let (_, threads) = shell.thread_row(cx).unwrap();
+            assert_eq!(threads, [root], "only the right pane has more tabs");
+            types_in(shell, Pane::Main, window, cx);
+            while shell.shown_split_key(window) != Some(&beside) {
+                shell.step_tab(true, window, cx);
+            }
+            types_in(shell, Pane::Split, window, cx);
+            window.blur(cx);
+            shell.expand_split(window, cx);
+            types_in(shell, Pane::Split, window, cx);
+            window.blur(cx);
+            shell.restore_split(window, cx);
+            types_in(shell, Pane::Split, window, cx);
+        });
+    });
+}
+
+#[test]
+fn a_subthread_is_in_one_place() {
+    let name = format!("{NAME}::a_subthread_is_in_one_place");
+    runs_in_a_window(&name, Scenario::default(), async |shell, window, cx| {
+        let row = Row { shell, window };
+        let (root, sub) = row.with_a_subthread(cx).await;
+        row.resizes(1400., cx).await;
+        let sibling = row.does(cx, |shell, _, cx| {
+            shell.hub.update(cx, |hub, _| {
+                let index = &hub.index;
+                let mut others = index.threads.keys().copied();
+                let other = others.find(|its| root_of(index, *its) != root).unwrap();
+                hub.board.index.beneath(|index| {
+                    let listed = index.threads.get_mut(&other).unwrap();
+                    listed.summary.parent = Some(root);
+                });
+                other
+            })
+        });
+        let beside = Key::Subthread(sub);
+        row.does(cx, |shell, window, cx| {
+            shell.go(At::Thread(sibling), window, cx);
+        });
+        draws(2, window, cx).await;
+        let puts_it_beside = |shell: &mut Shell, owner, cx: &mut Context<Shell>| {
+            let opens = |tabs: &mut Tabs| {
+                tabs.close_subthread(sub);
+                tabs.open_beside(sub, "Its title", 0);
+            };
+            shell.update_thread_tabs(owner, opens, cx);
+        };
+        row.does(cx, |shell, window, cx| {
+            puts_it_beside(shell, sibling, cx);
+            shell.go_to_conversation(root, window, cx);
+        });
+        draws(2, window, cx).await;
+        row.does(cx, |shell, window, cx| {
+            shell.go(At::Thread(sub), window, cx);
+            assert_eq!(shell.at, At::Thread(sub));
+            shell.go_to_conversation(sibling, window, cx);
+        });
+        draws(2, window, cx).await;
+        row.does(cx, |shell, window, cx| {
+            assert!(!shell.side.tabs.has_tab(&beside), "moved to the left");
+            shell.go_to_conversation(root, window, cx);
+        });
+        draws(2, window, cx).await;
+        row.does(cx, |shell, window, cx| {
+            shell.open_subthread_beside(sub, None, window, cx);
+            assert!(shell.side.tabs.has_split_key(&beside));
+            shell.go(At::New(None), window, cx);
+        });
+        draws(2, window, cx).await;
+        row.does(cx, |shell, window, cx| {
+            shell.go(At::Thread(sub), window, cx);
+            assert_eq!(shell.at, At::Thread(sub), "on its own, as in a new window");
+            let kept = shell.restored_tabs_of(root, cx).unwrap();
+            assert!(kept.has_split_key(&beside), "another window keeps it");
+            shell.hub_changed(window, cx);
+            assert_eq!(shell.at, At::Thread(sub), "stays after the gateway's news");
+        });
+        draws(2, window, cx).await;
+        let title = row.does(cx, |shell, _, cx| {
+            let index = &shell.hub.read(cx).index;
+            index.threads[&sub].summary.title.clone()
+        });
+        let close = format!("Close {title}");
+        let shown = row.controls(cx);
+        assert!(shown.iter().any(|(name, _)| *name == close), "{shown:?}");
     });
 }

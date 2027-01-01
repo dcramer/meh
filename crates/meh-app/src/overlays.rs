@@ -954,7 +954,7 @@ impl Shell {
         let is_picking =
             matches!(&self.over, Some(Overlay::List(list)) if matches!(list.kind, Kind::Models));
         let after = match is_picking {
-            true => self.model_lines(cx),
+            true => self.model_lines(self.composing(), cx),
             false => return,
         };
         let Some(Overlay::List(list)) = &mut self.over else {
@@ -1446,7 +1446,7 @@ impl Shell {
         if self.returns_to_request(window, cx) {
             return;
         }
-        self.leave_skills(cx);
+        self.leave_skills(self.composing(), cx);
         if self.over.is_some() {
             self.focus_opener(window, cx);
             self.leave_over(window, cx);
@@ -1488,15 +1488,15 @@ impl Shell {
             Kind::Computers => self.computer_lines(cx),
             Kind::Device => vec![],
             Kind::Devices => self.device_lines(cx),
-            Kind::Profiles => self.profile_lines(cx),
-            Kind::Models => self.model_lines(cx),
-            Kind::Choices => self.choice_lines(cx),
+            Kind::Profiles => self.profile_lines(self.composing(), cx),
+            Kind::Models => self.model_lines(self.composing(), cx),
+            Kind::Choices => self.choice_lines(self.composing(), cx),
             Kind::Listeners => self.listener_lines(cx),
             Kind::Habitats(of) => self.habitat_lines(*of, cx),
             Kind::Channels => self.channel_lines(cx),
             Kind::Themes => self.theme_lines(cx),
-            Kind::Skills => self.skill_lines(cx),
-            Kind::Mentions => self.mention_lines(cx),
+            Kind::Skills => self.skill_lines(self.composing(), cx),
+            Kind::Mentions => self.mention_lines(self.composing(), cx),
             Kind::Servers => self.server_lines(cx),
             Kind::Pages(_) => self.page_lines(cx),
         }
@@ -1535,12 +1535,12 @@ impl Shell {
     }
 
     pub fn take_choice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_enter_for_sending(cx) {
+        if self.is_enter_for_sending(self.composing(), cx) {
             if self.blocks_prompt_enter() {
                 return;
             }
             self.over = None;
-            return self.send(window, cx);
+            return self.send(self.composing(), window, cx);
         }
         if self.is_confirming() && self.blocks_prompt_enter() {
             return;
@@ -1991,8 +1991,8 @@ impl Shell {
             Kind::Habitats(_) | Kind::Channels => (px(310.), px(420.)),
             Kind::Themes => (themes::WIDTH, px(420.)),
             Kind::Skills | Kind::Mentions => {
-                let room = self.spots.over_first(&["composer"]).y - AROUND_ROWS;
-                let widest = self.spots.width_of("composer");
+                let room = self.composer_spots().over_first(&["composer"]).y - AROUND_ROWS;
+                let widest = self.composer_spots().width_of("composer");
                 (px(520.).min(widest), px(292.).min(room).max(FEWEST_ROWS))
             }
             Kind::Servers => {
@@ -2035,8 +2035,8 @@ impl Shell {
             _ => size.height * 0.65,
         };
         let glance = match list.kind {
-            Kind::Device => self.render_device_glance(cx),
-            Kind::Profiles => self.render_profile_glance(!lines.is_empty(), cx),
+            Kind::Device => self.render_device_glance(self.composing(), cx),
+            Kind::Profiles => self.render_profile_glance(self.composing(), !lines.is_empty(), cx),
             _ => None,
         };
         let only_a_glance = glance.is_some() && lines.is_empty() && list.field.is_none();
@@ -2092,10 +2092,14 @@ impl Shell {
         let says_why_not = list.search.as_ref().is_some_and(Search::says_why_not);
         let nothing_found = rows.is_empty() && list.field.is_some() && !says_why_not;
         let is_skills = matches!(list.kind, Kind::Skills);
-        let usage = is_skills.then(|| self.command_usage(cx)).flatten();
+        let usage = is_skills
+            .then(|| self.command_usage(self.composing(), cx))
+            .flatten();
         let usage = usage.map(|(usage, column)| render_usage(usage, &column, cx));
         let is_empty = rows.is_empty() && usage.is_none() && is_skills;
-        let why_no_skills = is_empty.then(|| self.why_no_skills(cx)).flatten();
+        let why_no_skills = is_empty
+            .then(|| self.why_no_skills(self.composing(), cx))
+            .flatten();
         let why_no_skills = why_no_skills.map(|why| ui::quiet(why, cx).p(px(9.)));
         let most = most.min(room);
         let rows = match list.kind {
@@ -2146,7 +2150,7 @@ impl Shell {
             .children(why_no_skills)
             .children(below)
             .when(matches!(list.kind, Kind::Models), |popup| {
-                popup.children(self.render_model_notes(cx))
+                popup.children(self.render_model_notes(self.composing(), cx))
             })
             .child(self.spots.record_borderless("list".into()))
             .on_mouse_down_out(cx.listener(|shell, event: &MouseDownEvent, window, cx| {
@@ -2215,7 +2219,11 @@ impl Shell {
                     Kind::Skills | Kind::Mentions => "composer",
                     _ => "choices",
                 };
-                let at = self.spots.over_first(&[chip, "choices"]);
+                let spots = match kind {
+                    Kind::Devices => &self.spots,
+                    _ => self.composer_spots(),
+                };
+                let at = spots.over_first(&[chip, "choices"]);
                 anchored()
                     .anchor(Anchor::BottomLeft)
                     .position(at)

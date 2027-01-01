@@ -102,9 +102,9 @@ impl Shell {
         let active_idx = (0..tabs.len())
             .find(|&at| shown_in(places[at].0).is_some_and(|key| is_same_key(&tabs[at].key, key)));
         let current_thread = self.active_thread_for_drop();
-        let active_drag = self.active_tab_drag(cx).filter(|active| {
-            current_thread.is_some() && active.drag.target_owner(current_thread) == current_thread
-        });
+        let active_drag = self
+            .active_tab_drag(cx)
+            .filter(|active| active.drag.goes_in_split_of(current_thread));
         let index_of_dragged = |active: &crate::tab_drag::ActiveTabDrag| {
             let dragged = active.drag.tab()?;
             tabs.iter()
@@ -246,12 +246,16 @@ impl Shell {
             Pane::Split => ("split-tab", "split-close-tab", DragFrom::SplitTab),
         };
         let group = SharedString::from(format!("{id}-group-{idx}"));
-        let icon = match self.pull_request_in(&tab.key, cx) {
-            Some((icon, tone)) => ui::pr(icon, tone, &look).size(px(ICON)).into_any_element(),
-            None => ui::icon(&tab.icon)
-                .size(px(ICON))
-                .text_color(if active { look.text } else { look.quiet })
-                .into_any_element(),
+        let icon = match (tab.key.subthread(), self.pull_request_in(&tab.key, cx)) {
+            (Some(thread), _) => self.render_subthread_mark(thread, cx),
+            (None, Some((icon, tone))) => {
+                Some(ui::pr(icon, tone, &look).size(px(ICON)).into_any_element())
+            }
+            (None, None) => {
+                let icon = ui::icon(&tab.icon).size(px(ICON));
+                let tone = if active { look.text } else { look.quiet };
+                Some(icon.text_color(tone).into_any_element())
+            }
         };
         let (close_key, mid_key) = (tab.key.clone(), tab.key.clone());
         let (select_key, right_key) = (tab.key.clone(), tab.key.clone());
@@ -278,7 +282,7 @@ impl Shell {
                 active,
                 max_width: SPLIT_TAB_MAX,
                 group: Some(group),
-                leading: Some(icon),
+                leading: icon,
                 title: title.to_owned(),
                 title_min: 0.,
                 around_title: AROUND_TITLE + if has_news { 8. } else { 0. },

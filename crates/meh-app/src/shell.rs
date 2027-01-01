@@ -12,6 +12,7 @@ use crate::{
     activity::{ActivityEvent, ActivityView},
     app_state::{AppState, AppStateEvent, Status, hub},
     automations::{AutomationsEvent, AutomationsView},
+    beside::Beside,
     cards::OpenCard,
     composer::{Composer, PromptEnterGuard, is_plain_enter, is_submit_enter},
     escape_key::EscapeKey,
@@ -21,7 +22,7 @@ use crate::{
     mascot::Mascot,
     motion::{News, pace},
     overlays::{Answer, Kind, Overlay, then},
-    page::{self, PageEvent},
+    page,
     page_keys::KeySource,
     pairing_approval::PairingApproval,
     pane_resize::{HANDLE, Held, ResizeEdge},
@@ -59,7 +60,7 @@ use meh_client::{
     link::{Asked, Link},
     sidebar::{self, Direction, Page, Showing},
     skills, stale_prompts,
-    tabs::{Key, local_port, root_of},
+    tabs::{Key, Pane, local_port, root_of},
     thread_commands::ToThread,
     webview_inbound,
 };
@@ -211,10 +212,11 @@ pub(crate) enum TabFocus {
 pub struct Shell {
     pub hub: Entity<AppState>,
     pub page: Entity<page::Page>,
-    page_failed: Option<String>,
+    pub(crate) page_failed: Option<String>,
+    pub beside: Beside,
+    pub(crate) composing: Pane,
     pub holes: Holes,
     pub spots: Spots,
-    pub room: Rc<Cell<Pixels>>,
     away: Rc<Cell<bool>>,
     pub(crate) is_minimized: bool,
     pub grip: titlebar::Grip,
@@ -245,7 +247,6 @@ pub struct Shell {
     pub(crate) tab_drag_row: Region,
     pub(crate) split_drag_row: Region,
     pub(crate) tab_drag_rects: TabRects,
-    pub(crate) composer_bounds: Region,
     pub(crate) sidebar_pin_bounds: Region,
     pub(crate) sidebar_rects: SidebarRects,
     pub(crate) sidebar_thread_rects: ThreadRowRects,
@@ -263,10 +264,7 @@ pub struct Shell {
     pub focus: FocusHandle,
     pub list_focus: FocusHandle,
     pub opener: Option<FocusHandle>,
-    region: Region,
-    under: Rc<Cell<Pixels>>,
-    pub can_join: bool,
-    pub chips: Rc<Cell<Bounds<Pixels>>>,
+    pub(crate) region: Region,
     wanted: Option<(At, By, TabFocus)>,
     returning: Option<SessionRestore>,
     coming: Option<Coming>,
@@ -497,23 +495,7 @@ impl Shell {
             });
         }));
         let page = page::Page::new(hub.clone(), hub.read(cx).copies.clone(), window, cx);
-        watching.push(cx.observe(&page, |_, _, cx| cx.notify()));
-        watching.push(cx.subscribe_in(
-            &page,
-            window,
-            |shell, page, event, window, cx| match event {
-                PageEvent::Wants(thread, wants) => {
-                    shell.page_wants(page, *thread, wants, window, cx);
-                }
-                PageEvent::OpenArtifact(thread, artifact) => {
-                    shell.open_artifact_from_tool(*thread, *artifact, window, cx);
-                }
-                PageEvent::Failed(why) => {
-                    shell.page_failed = Some(why.clone());
-                    cx.notify();
-                }
-            },
-        ));
+        watching.extend(Self::watch_page(&page, Pane::Main, window, cx));
         let paired = hub.read(cx).link.is_some();
         let last = hub.read(cx).prefs.thread.map(At::Thread);
         let returning = match at {
@@ -566,14 +548,15 @@ impl Shell {
                 },
             ),
         );
-        let composer = Composer::new(window, cx);
+        let composer = Composer::new(Pane::Main, window, cx);
         let mut shell = Self {
             hub,
             page,
             page_failed: None,
+            beside: Beside::new(window, cx),
+            composing: Pane::Main,
             holes,
             spots: Spots::default(),
-            room: Rc::default(),
             away: Rc::default(),
             is_minimized: false,
             at: At::Nothing,
@@ -603,7 +586,6 @@ impl Shell {
             tab_drag_row: Rc::default(),
             split_drag_row: Rc::default(),
             tab_drag_rects: Rc::default(),
-            composer_bounds: Rc::default(),
             sidebar_pin_bounds: Rc::default(),
             sidebar_rects: Rc::default(),
             sidebar_thread_rects: Rc::default(),
@@ -630,9 +612,6 @@ impl Shell {
             list_focus: cx.focus_handle(),
             opener: None,
             region: Rc::default(),
-            under: Rc::default(),
-            can_join: false,
-            chips: Rc::default(),
             wanted,
             returning,
             coming: None,
@@ -704,12 +683,15 @@ impl Shell {
     pub fn see_if_its_front(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.toasts.set_front(window.is_window_active());
         let id = window.window_handle().window_id();
-        let on_screen = self.thread_on_screen(cx);
+        let on_screen = self.threads_on_screen(cx);
+        let in_use = self.at_in(self.composing()).thread();
+        let in_use = on_screen.iter().copied().find(|it| Some(*it) == in_use);
+        let in_use = in_use.or(on_screen.first().copied());
         let is_front = self.toasts.is_front();
         self.hub.update(cx, |hub, cx| {
             if is_front {
                 (hub.last_used, hub.on_screen) = (Some(id), on_screen);
-                hub.you.shows(on_screen, Instant::now());
+                hub.you.shows(in_use, Instant::now());
                 hub.says_where_you_are(cx);
             } else if hub.last_used == Some(id) {
                 hub.you.comes_back();
@@ -740,6 +722,26 @@ impl Shell {
         self.hub.update(cx, |hub, cx| hub.tell(told, cx));
     }
 
+    fn owners_beside(&self, root: ThreadId, thread: ThreadId, cx: &App) -> Vec<ThreadId> {
+        let key = Key::Subthread(thread);
+        let mut owners = self.tab_owners(root, cx);
+        owners.retain(|owner| {
+            let tabs = self.restored_tabs_of(*owner, cx);
+            tabs.is_some_and(|tabs| tabs.has_split_key(&key))
+        });
+        owners
+    }
+
+    fn tab_owners(&self, root: ThreadId, cx: &App) -> Vec<ThreadId> {
+        let hub = self.hub.read(cx);
+        let kept = hub.prefs.tabs.iter();
+        let kept = kept.filter(|(_, tabs)| tabs.has_threads_beside());
+        let others = kept.map(|(thread, _)| *thread).chain(self.side.thread);
+        let others = others.filter(|its| *its != root && root_of(&hub.index, *its) == root);
+        let others: BTreeSet<_> = others.collect();
+        std::iter::once(root).chain(others).collect()
+    }
+
     pub fn put_away(
         &mut self,
         told: impl Into<ToThread>,
@@ -762,11 +764,13 @@ impl Shell {
             (left, away_root, family_away)
         };
         if let Some(root) = away_root {
-            self.update_thread_tabs(
-                root,
-                |tabs| tabs.prune_subthreads(|sub| sub != away && !family_away.contains(&sub)),
-                cx,
-            );
+            for owner in self.tab_owners(root, cx) {
+                self.update_thread_tabs(
+                    owner,
+                    |tabs| tabs.prune_subthreads(|sub| sub != away && !family_away.contains(&sub)),
+                    cx,
+                );
+            }
             self.back
                 .retain(|at| !matches!(at, At::Thread(t) if *t == away || family_away.contains(t)));
         }
@@ -974,6 +978,7 @@ impl Shell {
                     && !self
                         .tabs_of_thread(root, self.hub.read(cx))
                         .is_some_and(|tabs| tabs.has_subthread(thread))
+                    && self.owners_beside(root, thread, cx).is_empty()
                 {
                     self.return_to_without_back(
                         At::Thread(root),
@@ -982,28 +987,30 @@ impl Shell {
                         cx,
                     );
                 }
-                let invalid: Vec<ThreadId> = {
-                    let hub = self.hub.read(cx);
-                    self.tabs_of_thread(root, hub)
-                        .map(|tabs| {
-                            tabs.subthreads
-                                .iter()
-                                .map(|sub| sub.thread)
-                                .filter(|&sub| {
-                                    sub == root
-                                        || !hub.index.threads.contains_key(&sub)
-                                        || root_of(&hub.index, sub) != root
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default()
-                };
-                if !invalid.is_empty() {
-                    self.update_thread_tabs(
-                        root,
-                        |tabs| tabs.prune_subthreads(|sub| !invalid.contains(&sub)),
-                        cx,
-                    );
+                for owner in self.tab_owners(root, cx) {
+                    let invalid: Vec<ThreadId> = {
+                        let hub = self.hub.read(cx);
+                        self.tabs_of_thread(owner, hub)
+                            .map(|tabs| {
+                                let subthreads = tabs.subthreads.iter().map(|sub| sub.thread);
+                                subthreads
+                                    .chain(tabs.threads_beside())
+                                    .filter(|&sub| {
+                                        sub == root
+                                            || !hub.index.threads.contains_key(&sub)
+                                            || root_of(&hub.index, sub) != root
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default()
+                    };
+                    if !invalid.is_empty() {
+                        self.update_thread_tabs(
+                            owner,
+                            |tabs| tabs.prune_subthreads(|sub| !invalid.contains(&sub)),
+                            cx,
+                        );
+                    }
                 }
             }
         }
@@ -1017,9 +1024,13 @@ impl Shell {
         self.follow_the_door(window, cx);
         self.see_if_its_front(window, cx);
         self.read_open(window, cx);
-        self.keep_up_with_skills(window, cx);
+        for pane in [Pane::Main, Pane::Split] {
+            self.keep_up_with_skills(pane, window, cx);
+        }
         self.follow_whats_shown(cx);
-        self.follow_draft(window, cx);
+        for pane in [Pane::Main, Pane::Split] {
+            self.follow_draft(pane, window, cx);
+        }
         self.settle(window, cx);
         self.sign_in_if_told(window, cx);
         self.complete_start(window, cx);
@@ -1049,10 +1060,20 @@ impl Shell {
         self.at.thread().filter(|_| !is_hidden)
     }
 
+    pub fn threads_on_screen(&self, cx: &App) -> Vec<ThreadId> {
+        let beside = self.beside.thread;
+        let beside = beside.filter(|_| !self.shows_trouble && !self.is_covered(cx));
+        self.thread_on_screen(cx)
+            .into_iter()
+            .chain(beside)
+            .collect()
+    }
+
     fn read_shown(&mut self, cx: &mut Context<Self>) {
-        let shown = self.thread_on_screen(cx);
-        if let Some(thread) = shown.filter(|thread| self.left_unread != Some(*thread)) {
-            self.read(thread, cx);
+        for thread in self.threads_on_screen(cx) {
+            if self.left_unread != Some(thread) {
+                self.read(thread, cx);
+            }
         }
     }
 
@@ -1086,10 +1107,12 @@ impl Shell {
             workers_here: devices.filter(|device| hub.is_here(*device)).collect(),
         };
         let card_blocks = self.card_blocks(cx);
-        for page in std::iter::once(&self.page).chain(card_blocks.iter()) {
+        for page in self.conversation_pages().chain(card_blocks.iter()) {
             page.update(cx, |page, cx| page.set_up(around.clone(), cx));
         }
-        self.page.update(cx, |page, cx| page.shows(cx));
+        for page in self.conversation_pages() {
+            page.update(cx, |page, cx| page.shows(cx));
+        }
     }
 
     fn resolve_thread_target(&self, at: At, focus: TabFocus, cx: &App) -> (At, TabFocus) {
@@ -1166,6 +1189,14 @@ impl Shell {
     ) {
         if self.hub.read(cx).shut_out().is_some() {
             return;
+        }
+        if let At::Thread(thread) = at
+            && self.at != at
+            && self.side.thread == self.at.thread()
+            && self.side.tabs.has_split_key(&Key::Subthread(thread))
+        {
+            self.leave_over(window, cx);
+            return self.select_tab(&Key::Subthread(thread), window, cx);
         }
         let (at, focus) = self.resolve_thread_target(at, focus, cx);
         self.in_projects.clear_history();
@@ -1366,6 +1397,8 @@ impl Shell {
         self.activity.update(cx, |view, cx| view.reset(cx));
         self.in_projects = InProjects::default();
         self.page.update(cx, |page, _| page.close());
+        self.beside.leave();
+        self.composing = Pane::Main;
         self.tab_row_root = None;
         self.side_left();
         self.sync_html_page(window, cx);
@@ -1396,6 +1429,13 @@ impl Shell {
             page.close();
             page.open(thread, place, cx);
         });
+        if let (Some(thread), Some(page)) = (self.beside.thread, &self.beside.page) {
+            let place = self.hub.read(cx).prefs.places.get(&thread).cloned();
+            page.update(cx, |page, cx| {
+                page.close();
+                page.open(thread, place, cx);
+            });
+        }
         self.side_lost();
     }
 
@@ -1447,10 +1487,18 @@ impl Shell {
         self.setup
             .take_if(|setup| matches!(setup.step, Step::Extensions { .. }));
         self.at = at;
+        self.composing = Pane::Main;
         if let At::Thread(thread) = at {
             let root = root_of(&self.hub.read(cx).index, thread);
-            self.tab_row_root = Some(root);
-            if root != thread {
+            let was_in = self.tab_row_root.replace(root);
+            let owners = self.owners_beside(root, thread, cx);
+            let comes_from_elsewhere = was_in != Some(root);
+            let stays_beside = comes_from_elsewhere && !owners.is_empty();
+            if root != thread && !stays_beside {
+                for owner in owners {
+                    let key = Key::Subthread(thread);
+                    self.update_thread_tabs(owner, |tabs| tabs.close_tab(&key), cx);
+                }
                 self.update_thread_tabs(
                     root,
                     |tabs| {
@@ -1494,7 +1542,7 @@ impl Shell {
             At::Thread(thread) => page.open(thread, place, cx),
             _ => page.close(),
         });
-        self.fill_composer(window, cx);
+        self.fill_composer(Pane::Main, window, cx);
         self.fields = std::mem::take(&mut self.fields).start_over();
         self.activity
             .update(cx, |view, cx| view.set_active(at == At::Activity, cx));
@@ -1580,12 +1628,13 @@ impl Shell {
         if let Some(list) = self.fields.licenses.clone() {
             return list.update(cx, |list, cx| list.focus(window, cx));
         }
+        let pane = self.composing();
         match self.at {
             _ if self.focus_extension_dialog(window, cx) => {}
             _ if self.focus_artifact_extension_dialog(window, cx) => {}
-            At::Thread(_) if self.expired(cx).is_some() => self.focus.focus(window, cx),
+            At::Thread(_) if self.expired(pane, cx).is_some() => self.focus.focus(window, cx),
             At::Thread(_) | At::New(_) if self.setup.is_none() && !self.shows_trouble => {
-                self.composer.focus(window, cx)
+                self.composer_in(pane).focus(window, cx)
             }
             At::ConnectorTools(_) => match self.search_of_tools() {
                 Some(field) => field.update(cx, |field, cx| field.focus(window, cx)),
@@ -1620,7 +1669,9 @@ impl Shell {
     }
 
     pub fn let_go_of_page(&self, cx: &App) {
-        self.page.read(cx).web().let_go();
+        for page in self.conversation_pages() {
+            page.read(cx).web().let_go();
+        }
         self.let_go_of_cards(cx);
         if let Some((web, _)) = self.html.read(cx).webs(cx) {
             web.let_go();
@@ -1709,13 +1760,25 @@ impl Shell {
                 hub.says_where_you_are(cx);
             });
         }
+        let opens_its_tabs = matches!(
+            wants,
+            Wants::Panel(..)
+                | Wants::Gallery { .. }
+                | Wants::Screen(..)
+                | Wants::EditAutomation(_)
+                | Wants::Link(_)
+        );
+        if opens_its_tabs && self.beside.thread == Some(thread) {
+            self.open_beside_as_tab(thread, window, cx);
+        }
+        let pane = self.pane_of_thread(thread).unwrap_or(Pane::Main);
         match wants {
             Wants::Unsent(changed) => self.unsent_changed(thread, changed, window, cx),
             Wants::Answers { question, .. } => {
                 let from = window.window_handle().window_id();
                 self.hub
                     .update(cx, |hub, _| hub.answered_in.insert(*question, from));
-                self.follow_draft(window, cx);
+                self.follow_draft(pane, window, cx);
             }
             Wants::Queues => cx.notify(),
             Wants::ReviewPermission(permission) => {
@@ -1757,9 +1820,9 @@ impl Shell {
                         };
                         hub.types(&of, &next, cx);
                     });
-                    self.follow_draft(window, cx);
+                    self.follow_draft(pane, window, cx);
                     self.let_go_of_page(cx);
-                    self.composer.focus(window, cx);
+                    self.composer_in(pane).focus(window, cx);
                 }
             }
             Wants::DismissAutomationFinding(run) => {
@@ -1923,6 +1986,7 @@ impl Shell {
                 self.hub.update(cx, |hub, cx| hub.set_less_motion(less, cx));
             }
             Wants::Pressed => {
+                self.composes_in(pane);
                 self.a_page_was_pressed(window, cx);
             }
             Wants::Entered => window.defer(cx, |window, cx| {
@@ -1971,7 +2035,7 @@ impl Shell {
             meh_client::artifact_compose::ExplicitReplyCheck::FocusOnly => {
                 self.let_go_of_page(cx);
                 self.prompt_enter_guard.arm(Instant::now());
-                self.composer.focus(window, cx);
+                self.focus_composer_of(thread, window, cx);
                 cx.notify();
                 return;
             }
@@ -1986,7 +2050,7 @@ impl Shell {
         });
         self.let_go_of_page(cx);
         self.prompt_enter_guard.arm(Instant::now());
-        self.composer.focus(window, cx);
+        self.focus_composer_of(thread, window, cx);
         cx.notify();
     }
 
@@ -2187,7 +2251,9 @@ impl Shell {
         self.hub.update(cx, |hub, cx| {
             hub.remember(cx, |prefs| prefs.shows_transcript = shows_transcript);
         });
-        self.page.update(cx, |page, cx| page.shows(cx));
+        for page in self.conversation_pages() {
+            page.update(cx, |page, cx| page.shows(cx));
+        }
         cx.notify();
     }
 
@@ -2195,7 +2261,7 @@ impl Shell {
         matches!(self.at, At::Thread(_))
             && !self.is_covered(cx)
             && !self.shows_trouble
-            && !self.is_conversation_covered(window)
+            && (!self.is_conversation_covered(window) || self.beside.thread.is_some())
     }
 
     pub(crate) fn toggle_conversation_view(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -2233,16 +2299,27 @@ impl Shell {
         Some(row)
     }
 
-    fn is_page_shown(&self, cx: &App) -> bool {
-        matches!(self.at, At::Thread(_)) && self.page.read(cx).is_shown()
+    pub(crate) fn is_page_shown(&self, pane: Pane, cx: &App) -> bool {
+        matches!(self.at_in(pane), At::Thread(_))
+            && self
+                .page_in(pane)
+                .is_some_and(|page| page.read(cx).is_shown())
     }
 
-    fn render_thread(&self, thread: ThreadId, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_thread(
+        &self,
+        pane: Pane,
+        thread: ThreadId,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let look = look(cx);
         let hub = self.hub.read(cx);
-        let page = self.page.read(cx);
+        let Some(page) = self.page_in(pane) else {
+            return div().into_any_element();
+        };
+        let page = page.read(cx);
         if page.is_shown() {
-            let region = self.region.clone();
+            let region = self.region_in(pane);
             return canvas(
                 move |bounds, _, _| region.set(Some(bounds)),
                 |_, (), _, _| {},
@@ -2254,7 +2331,7 @@ impl Shell {
         let name = listed
             .map(|listed| hub.device_name(listed.worker))
             .unwrap_or_default();
-        let words = match (&self.page_failed, page.waiting()) {
+        let words = match (self.page_failed_in(pane), page.waiting()) {
             (Some(why), _) => format!("The conversation can't be shown: {why}."),
             (_, Waiting::Offline) => {
                 format!(
@@ -2572,12 +2649,16 @@ impl Shell {
     }
 
     fn shows_page_strip(&self, window: &Window) -> bool {
-        self.is_split_expanded() || self.is_on_main_tab(window)
+        let is_beside_alone = self.beside.thread.is_some() && self.is_split_alone(window);
+        !is_beside_alone && (self.is_split_expanded() || self.is_on_main_tab(window))
     }
 
     fn room_for_new_thread_face(&self, window: &Window, cx: &App) -> f32 {
         let window = window.viewport_size();
-        let pane = Bounds::new(Point::default(), size(self.room.get(), window.height));
+        let pane = Bounds::new(
+            Point::default(),
+            size(self.composer.room.get(), window.height),
+        );
         NewThreadHorizon::within(pane, window, look(cx).dark)
             .map_or(0., |horizon| f32::from(window.height) - horizon.top())
     }
@@ -2605,10 +2686,11 @@ impl Shell {
         let (content, composer) = match self.at {
             _ if refused || self.shows_trouble => (self.render_nothing(cx), false),
             At::Thread(_) if self.is_split_alone(window) => {
-                (self.render_split_alone(window, cx), true)
+                let has_own_composer = self.beside.thread.is_some();
+                (self.render_split_alone(window, cx), !has_own_composer)
             }
             At::Thread(_) if on_tab => (self.render_main_tab(window, cx), true),
-            At::Thread(thread) => (self.render_thread(thread, cx), true),
+            At::Thread(thread) => (self.render_thread(Pane::Main, thread, cx), true),
             At::New(_) => (div().into_any_element(), true),
             At::Licenses => (self.render_licenses(), false),
             At::Notifications => (self.render_notifications(cx), false),
@@ -2624,18 +2706,22 @@ impl Shell {
             _ if self.at.page().is_some() => (self.render_settings(window, cx), false),
             _ => (self.render_nothing(cx), false),
         };
-        let room = self.room.clone();
+        let room = self.composer.room.clone();
         let is_centred = composer && matches!(self.at, At::New(_));
-        let strip_height = (shows_strip && self.is_page_shown(cx) && self.expired(cx).is_none())
-            .then(|| {
-                let max_strip = (f32::from(window.viewport_size().height) * 0.45).max(160.);
-                self.page.read(cx).strip_height().min(max_strip)
-            })
-            .filter(|height| *height > 1.);
+        let strip_height = (shows_strip
+            && self.is_page_shown(Pane::Main, cx)
+            && self.expired(Pane::Main, cx).is_none())
+        .then(|| {
+            let max_strip = (f32::from(window.viewport_size().height) * 0.45).max(160.);
+            self.page.read(cx).strip_height().min(max_strip)
+        })
+        .filter(|height| *height > 1.);
         let room_for_face = self.room_for_new_thread_face(window, cx);
         let pane_info = self.render_pane_info(window, cx);
         let note = self.render_note(cx);
-        let unavailable = self.why_unavailable(cx).map(|why| render_banner(why, cx));
+        let unavailable = self
+            .why_unavailable(Pane::Main, cx)
+            .map(|why| render_banner(why, cx));
         div()
             .flex_1()
             .min_w_0()
@@ -2678,33 +2764,8 @@ impl Shell {
                         )
                     })
                     .when(composer, |main| {
-                        let floats = !on_tab && self.is_page_shown(cx);
-                        let composer = self.render_composer(window, cx);
-                        let under = self.under.clone();
-                        main.child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .min_h_0()
-                                .when(!is_centred, |bottom| bottom.flex_none())
-                                .w_full()
-                                .when(floats, |over| over.absolute().left_0().bottom_0())
-                                .child(
-                                    canvas(
-                                        move |bounds, _, _| {
-                                            if floats {
-                                                under.set(bounds.size.height);
-                                            } else if !on_tab {
-                                                under.set(px(0.));
-                                            }
-                                        },
-                                        |_, (), _, _| {},
-                                    )
-                                    .absolute()
-                                    .inset_0(),
-                                )
-                                .child(composer),
-                        )
+                        let floats = !on_tab && self.is_page_shown(Pane::Main, cx);
+                        main.child(self.render_floating_composer(Pane::Main, floats, window, cx))
                     })
                     .when(is_centred, |main| {
                         main.child(
@@ -2751,15 +2812,18 @@ impl Render for Shell {
         ui_inspector::forget();
         self.holes.1.set(self.over.is_some() || self.away.get());
         self.region.set(None);
+        self.beside.region.set(None);
         self.sync_tab_drag(window, cx);
         self.tab_drag_row.set(None);
         self.split_drag_row.set(None);
         self.tab_drag_rects.borrow_mut().clear();
-        self.composer_bounds.set(None);
+        self.composer.bounds.set(None);
+        self.beside.composer.bounds.set(None);
         self.sidebar_pin_bounds.set(None);
         self.sidebar_rects.borrow_mut().clear();
         self.sidebar_thread_rects.borrow_mut().clear();
         self.places.next();
+        self.sync_beside(window, cx);
         self.sync_visible_cards(window, cx);
         self.sync_html_page(window, cx);
         self.cover_pages(cx);
@@ -2788,9 +2852,7 @@ impl Render for Shell {
             let show_pairing = self.pairing_from_shut_out || shut_out == AccessRevoked::Removed;
             let bg = if show_pairing { look.rail } else { look.ink };
             let place = {
-                let (region, holes) = (self.region.clone(), self.holes.clone());
-                let (page, under) = (self.page.clone(), self.under.clone());
-                let can_join = self.can_join;
+                let (holes, pages) = (self.holes.clone(), self.placed_pages(false));
                 let webs = self
                     .card_webs(cx)
                     .into_iter()
@@ -2800,11 +2862,9 @@ impl Render for Shell {
                     window.defer(cx, move |window, cx| {
                         let holes = holes.0.borrow();
                         let (scale, zoom) = (window.scale_factor(), zoom::zoom(cx));
-                        page.update(cx, |page, _| {
-                            page.set_inset(under.get().into(), can_join);
-                        });
-                        let web = page.read(cx).web();
-                        web.place(region.get(), &holes, scale, zoom);
+                        for page in pages {
+                            page.place(&holes, scale, zoom, cx);
+                        }
                         for (web, bounds) in webs {
                             web.place(bounds.get(), &holes, scale, zoom);
                         }
@@ -2915,11 +2975,9 @@ impl Render for Shell {
             .is_right_pane_visible(window)
             .then(|| window_width - widths.right_pane());
         let place = {
-            let (region, holes) = (self.region.clone(), self.holes.clone());
-            let (page, under) = (self.page.clone(), self.under.clone());
+            let holes = self.holes.clone();
+            let pages = self.placed_pages(self.shows_page_strip(window));
             let shell_weak = cx.weak_entity();
-            let can_join = self.can_join;
-            let strip_on = self.shows_page_strip(window);
             let webs = self
                 .card_webs(cx)
                 .into_iter()
@@ -2930,18 +2988,8 @@ impl Render for Shell {
                     let _ = shell_weak.update(cx, |shell, cx| shell.keep_dialog_focus(window, cx));
                     let holes = holes.0.borrow();
                     let (scale, zoom) = (window.scale_factor(), zoom::zoom(cx));
-                    page.update(cx, |page, _| {
-                        page.set_inset(under.get().into(), can_join);
-                        if strip_on {
-                            page.set_strip(true);
-                        }
-                    });
-                    let web = page.read(cx).web();
-                    web.place(region.get(), &holes, scale, zoom);
-                    if !strip_on {
-                        page.update(cx, |page, _| {
-                            page.set_strip(false);
-                        });
+                    for page in pages {
+                        page.place(&holes, scale, zoom, cx);
                     }
                     for (web, bounds) in webs {
                         web.place(bounds.get(), &holes, scale, zoom);
@@ -2956,12 +3004,19 @@ impl Render for Shell {
         });
         let webs = self.card_webs(cx).into_iter();
         let webs = webs.chain(self.html.read(cx).webs(cx)).map(|(web, _)| web);
-        for web in webs.chain([self.page.read(cx).web().clone()]) {
+        for web in webs.chain(
+            self.conversation_pages()
+                .map(|page| page.read(cx).web().clone()),
+        ) {
             web.shade(shade.map(|it| [it.r, it.g, it.b, it.a]));
         }
         let watch = {
             let (away, shell, shell_weak) = (self.away.clone(), cx.entity_id(), cx.weak_entity());
             let mut pages = vec![(self.page.read(cx).names(), self.region.clone(), None)];
+            pages.extend(self.beside.page.iter().map(|page| {
+                let label = Some("Beside".to_owned());
+                (page.read(cx).names(), self.beside.region.clone(), label)
+            }));
             pages.extend(self.card_names(cx));
             pages.extend(self.html.read(cx).names(cx));
             move |_: Bounds<Pixels>, (): (), window: &mut Window, cx: &mut App| {

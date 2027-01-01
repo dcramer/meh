@@ -24,6 +24,7 @@ use crate::{
     ui::{self, sentence},
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
+use meh_client::tabs::Pane;
 use meh_client::{
     formatting,
     overview::{self, NOTHING_YET, Row, icon_or_puzzle},
@@ -368,7 +369,9 @@ impl Shell {
 
     pub(super) fn shown_by(&self, cx: &App) -> String {
         let profiles = &self.hub.read(cx).index.state.profiles;
-        let profile = self.profile(cx).and_then(|id| profiles.get(&id));
+        let profile = self
+            .profile(Pane::Main, cx)
+            .and_then(|id| profiles.get(&id));
         overview::shown_by(profile)
     }
 

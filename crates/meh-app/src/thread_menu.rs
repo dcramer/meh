@@ -3,8 +3,10 @@ use crate::{
     shell::{At, Shell},
 };
 use gpui_kit::*;
+use meh_client::tabs::root_of;
 use meh_client::{
     artifact_store, formatting, questions, spaces,
+    tabs::Key,
     thread_menu::{self, Action, MenuContext, MenuItem},
 };
 use meh_link::api::{
@@ -82,10 +84,18 @@ impl Shell {
         if groups.is_empty() {
             return;
         }
-        let line = |item| Self::thread_menu_line(thread, item);
-        let groups = groups
-            .into_iter()
-            .map(|group| group.into_iter().map(line).collect());
+        let mut pane_lines = Some(self.pane_lines(thread, cx));
+        let groups = groups.into_iter().map(|group| {
+            let mut lines = vec![];
+            for item in group {
+                let is_window = item.action == Action::OpenInNewWindow;
+                lines.push(Self::thread_menu_line(thread, item));
+                if is_window {
+                    lines.extend(pane_lines.take().unwrap_or_default());
+                }
+            }
+            lines
+        });
         let pull_requests = self.pull_request_group(thread, cx);
         let mut every: Vec<Line> = vec![];
         for group in [pull_requests].into_iter().chain(groups) {
@@ -95,6 +105,30 @@ impl Shell {
             every.extend(group);
         }
         self.show_menu(at, every, window, cx);
+    }
+
+    fn pane_lines(&self, thread: ThreadId, cx: &App) -> Vec<Line> {
+        let key = Key::Subthread(thread);
+        if self.side.tabs.has_split_key(&key) && self.at != At::Thread(thread) {
+            return self.tab_lines(&key);
+        }
+        let index = &self.hub.read(cx).index;
+        let is_subthread = self
+            .tab_row_root
+            .is_some_and(|root| root != thread && root_of(index, thread) == root);
+        if !is_subthread || self.was_narrow_workspace.get() {
+            return vec![];
+        }
+        let beside = Line {
+            icon: Some("panel-right"),
+            ..Line::new(
+                "Move to the right pane",
+                move |shell: &mut Self, window, cx| {
+                    shell.open_subthread_beside(thread, None, window, cx);
+                },
+            )
+        };
+        vec![beside]
     }
 
     fn pull_request_group(&self, thread: ThreadId, cx: &App) -> Vec<Line> {

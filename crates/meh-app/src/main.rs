@@ -4,6 +4,7 @@ mod activity;
 mod app_state;
 mod artifact_view;
 mod automations;
+mod beside;
 mod block_viewer;
 mod cards;
 mod chart_marks;

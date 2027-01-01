@@ -17,6 +17,11 @@ impl Shell {
                 .artifacts
                 .get(id)
                 .map_or_else(|| tab.name.clone(), |summary| summary.name.clone()),
+            Key::Subthread(thread) => {
+                let threads = &self.hub.read(cx).index.threads;
+                let listed = threads.get(thread);
+                listed.map_or_else(|| tab.name.clone(), |it| it.summary.title.clone())
+            }
             _ => tab.name.clone(),
         }
     }

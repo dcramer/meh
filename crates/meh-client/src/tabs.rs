@@ -29,6 +29,7 @@ pub enum Key {
     Artifact(ArtifactId),
     Automation(AutomationId),
     Overview,
+    Subthread(ThreadId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -69,6 +70,13 @@ impl Key {
         }
     }
 
+    pub fn subthread(&self) -> Option<ThreadId> {
+        match self {
+            Self::Subthread(thread) => Some(*thread),
+            _ => None,
+        }
+    }
+
     pub fn new_in(&self, listed: &Listed, tried: Option<&BeingTried>) -> Option<PanelItem> {
         let new = listed.whats_new.as_ref()?;
         let thing = |is_it: &dyn Fn(&ShownItem) -> bool| {
@@ -105,7 +113,8 @@ impl Key {
             | Self::Space(_)
             | Self::Artifact(_)
             | Self::Automation(_)
-            | Self::Overview => None,
+            | Self::Overview
+            | Self::Subthread(_) => None,
         }
     }
 }
@@ -230,6 +239,10 @@ impl Tab {
 
     pub fn overview() -> Self {
         Self::new(Key::Overview, "Overview", "layout-grid")
+    }
+
+    pub fn subthread(thread: ThreadId, title: &str) -> Self {
+        Self::new(Key::Subthread(thread), title, "messages-square")
     }
 
     pub fn artifact(summary: &ArtifactSummary) -> Self {
@@ -435,6 +448,8 @@ pub struct Tabs {
     automation_tabs: Vec<KeptAutomationTab>,
     #[serde(skip_serializing_if = "Option::is_none")]
     overview_tab: Option<KeptOverview>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    subthread_tabs: Vec<KeptSubthreadTab>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -573,6 +588,14 @@ struct KeptOverview {
     is_here: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     in_main: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct KeptSubthreadTab {
+    thread: ThreadId,
+    name: String,
+    place: usize,
+    is_here: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -965,6 +988,7 @@ impl Tabs {
     }
 
     pub fn open_subthread(&mut self, thread: ThreadId) -> bool {
+        self.close_tab(&Key::Subthread(thread));
         if self.has_subthread(thread) {
             return false;
         }
@@ -1008,7 +1032,28 @@ impl Tabs {
         let before = self.subthreads.len();
         self.subthreads.retain(|sub| keep(sub.thread));
         let cleared = self.clear_missing_active_subthread();
-        self.subthreads.len() != before || cleared
+        let gone: Vec<_> = self.threads_beside().filter(|id| !keep(*id)).collect();
+        for thread in &gone {
+            self.close_tab(&Key::Subthread(*thread));
+        }
+        self.subthreads.len() != before || cleared || !gone.is_empty()
+    }
+
+    pub fn threads_beside(&self) -> impl Iterator<Item = ThreadId> {
+        self.split.iter().filter_map(|tab| tab.key.subthread())
+    }
+
+    pub fn has_threads_beside(&self) -> bool {
+        !self.subthread_tabs.is_empty() || self.threads_beside().next().is_some()
+    }
+
+    pub fn open_beside(&mut self, thread: ThreadId, title: &str, at: usize) -> Key {
+        self.close_subthread(thread);
+        self.open_split_at(Tab::subthread(thread, title), at)
+    }
+
+    pub fn thread_beside(&self) -> Option<ThreadId> {
+        self.split_active_key()?.subthread()
     }
 
     pub fn set_active_subthread(&mut self, thread: Option<ThreadId>) -> bool {
@@ -1243,7 +1288,7 @@ impl Tabs {
                     in_split: false,
                 });
             }
-            Key::Overview => {}
+            Key::Overview | Key::Subthread(_) => {}
             Key::File(_) | Key::Gallery(_) => {
                 kept.kept_tabs.push(KeptTab {
                     tab: current.clone(),
@@ -1277,6 +1322,12 @@ impl Tabs {
                     in_main: !in_split,
                 })
             }
+            Key::Subthread(thread) => kept.subthread_tabs.push(KeptSubthreadTab {
+                thread,
+                name: tab.name.clone(),
+                place: index,
+                is_here,
+            }),
             Key::Space(panel) => kept.space_tabs.push(KeptSpaceTab {
                 panel,
                 place,
@@ -1479,8 +1530,16 @@ impl Tabs {
             is_preview: false,
             in_split: !its.in_main,
         });
+        let subthreads = std::mem::take(&mut self.subthread_tabs);
+        let subthreads = subthreads.into_iter().map(|its| RestoredTab {
+            tab: Tab::subthread(its.thread, &its.name),
+            place: Some(its.place),
+            is_here: its.is_here,
+            is_preview: false,
+            in_split: true,
+        });
         let all = spaces.chain(artifacts).chain(automations).chain(overview);
-        all.collect()
+        all.chain(subthreads).collect()
     }
 
     pub fn tries(&mut self, tab: Tab, since: u64) {
@@ -2618,5 +2677,32 @@ mod tests {
         let mut back = saved_and_restored(&tabs);
         assert!(!back.sync_default_overview(true), "it was hidden");
         assert!(!back.is_split_shown());
+    }
+
+    #[test]
+    fn a_thread_beside_another_is_kept_where_an_older_app_doesnt_look() {
+        let (one, other) = (ThreadId::made_at(1), ThreadId::made_at(2));
+        let mut tabs = Tabs::default();
+        tabs.open_subthread(one);
+        tabs.open_subthread(other);
+        tabs.open_split(tool("git"), SplitOpen::Pinned);
+        tabs.open_beside(one, "Fix the tests", 0);
+        assert!(!tabs.has_subthread(one), "it's in one place only");
+        assert_eq!(tabs.thread_beside(), Some(one));
+        let kept = tabs.kept();
+        assert_eq!(split_keys(&kept), [Key::Tool("git".into())]);
+        let mut back = saved_and_restored(&tabs);
+        assert_eq!(
+            split_keys(&back),
+            [Key::Subthread(one), Key::Tool("git".into())]
+        );
+        assert_eq!(back.thread_beside(), Some(one));
+        assert!(back.prune_subthreads(|thread| thread == other));
+        assert_eq!(split_keys(&back), [Key::Tool("git".into())]);
+        assert!(back.has_subthread(other));
+
+        back.open_beside(one, "Fix the tests", 0);
+        assert!(back.open_subthread(one));
+        assert!(!back.has_threads_beside(), "opened as a tab of its own");
     }
 }

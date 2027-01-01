@@ -1,7 +1,4 @@
-use crate::{
-    CloseTabOrWindow, keys,
-    shell::{At, Shell},
-};
+use crate::{CloseTabOrWindow, keys, shell::Shell};
 use gpui_kit::*;
 use meh_proto::id::ThreadId;
 use std::time::Duration;
@@ -91,7 +88,7 @@ impl Shell {
             return self.escape_from_extension(window, cx);
         }
         let does_nothing = match &key_of_page {
-            PageKey::Edit(thread, _) => self.at != At::Thread(*thread),
+            PageKey::Edit(thread, _) => self.pane_of_thread(*thread).is_none(),
             PageKey::Shortcut(action) => {
                 source == KeySource::ExtensionPage && action.partial_eq(&CloseTabOrWindow)
             }
@@ -99,6 +96,11 @@ impl Shell {
         };
         if does_nothing {
             return;
+        }
+        if let KeySource::Conversation(thread) = source
+            && let Some(pane) = self.pane_of_thread(thread)
+        {
+            self.composes_in(pane);
         }
         self.point_top(window, cx);
         if !matches!(key, "F4" | "F11") {
@@ -117,8 +119,8 @@ impl Shell {
                 let shell = cx.entity();
                 window.defer(cx, move |window, cx| {
                     let its = shell.read(cx);
-                    if its.at == At::Thread(thread)
-                        && its.composer.is_focused(window, cx)
+                    let pane = its.pane_of_thread(thread);
+                    if pane.is_some_and(|pane| its.composer_in(pane).is_focused(window, cx))
                         && !its.covers_pages(source, cx)
                     {
                         if matches!(pressed.key.as_str(), "enter" | "tab") {

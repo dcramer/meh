@@ -9,6 +9,7 @@ use crate::{
     ui_inspector::{self, Named as _},
 };
 use gpui_kit::{component::input::Textarea, prelude::FluentBuilder as _, *};
+use meh_client::tabs::Pane;
 use meh_client::{
     attachments,
     column::Column,
@@ -25,32 +26,35 @@ const FIELD_PADDING_Y: Pixels = px(8.);
 const ABOVE_CAPITALS: Pixels = px(3.);
 
 impl Shell {
-    fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn update_placeholder(&mut self, pane: Pane, window: &mut Window, cx: &mut Context<Self>) {
         let index = &self.hub.read(cx).index;
-        let listed = match self.at {
+        let listed = match self.at_in(pane) {
             At::Thread(thread) => index.threads.get(&thread),
             _ => None,
         };
         let words = match listed {
-            Some(_) if self.space_to_start(cx).is_some() => "What should we work on?".to_owned(),
+            Some(_) if self.space_to_start(pane, cx).is_some() => {
+                "What should we work on?".to_owned()
+            }
             None => "What should we work on?".to_owned(),
             Some(its)
-                if its.status.your_message_goes_out_ms.is_none() && self.has_choice(1, cx) =>
+                if its.status.your_message_goes_out_ms.is_none()
+                    && self.has_choice(pane, 1, cx) =>
             {
                 "Or answer in your own words".to_owned()
             }
             Some(its) => compose::prompt(index, its),
         };
-        let words = self.talks_here().map_or(words, str::to_owned);
-        if self.composer.placeholder != words {
-            self.composer.placeholder.clone_from(&words);
-            self.composer.field().update(cx, |field, cx| {
+        let words = self.talks_here(pane).map_or(words, str::to_owned);
+        if self.composer_in(pane).placeholder != words {
+            self.composer_in_mut(pane).placeholder.clone_from(&words);
+            self.composer_in(pane).field().update(cx, |field, cx| {
                 field.set_placeholder(words, window, cx);
             });
         }
     }
 
-    fn render_stop(&self, thread: ThreadId, cx: &mut Context<Self>) -> AnyElement {
+    fn render_stop(&self, pane: Pane, thread: ThreadId, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         ui::filled_icon_button(
             ui::stop_mark(look.ink),
@@ -61,7 +65,7 @@ impl Shell {
         )
         .tooltip(ui::tip("Stop. Or press Esc twice", &self.holes))
         .on_click(cx.listener(move |shell, click: &ClickEvent, window, cx| {
-            shell.composer.focus(window, cx);
+            shell.composer_in(pane).focus(window, cx);
             let is_the_rest_of_a_double_click_on_send = click.click_count() > 1;
             if !is_the_rest_of_a_double_click_on_send {
                 shell.stop(thread, cx);
@@ -70,7 +74,12 @@ impl Shell {
         .into_any_element()
     }
 
-    pub fn render_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render_composer(
+        &mut self,
+        pane: Pane,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         if !self.hub.read(cx).may(meh_link::api::Scope::Operate) {
             return div()
                 .w_full()
@@ -81,33 +90,37 @@ impl Shell {
                 .child(ui::quiet("This app can only read threads.", cx))
                 .into_any_element();
         }
-        if let Some(thread) = self.expired(cx) {
-            return self.render_goes_on(thread, cx);
+        if let Some(thread) = self.expired(pane, cx) {
+            return self.render_goes_on(pane, thread, cx);
         }
-        if self.why_unavailable(cx).is_some() {
+        if self.why_unavailable(pane, cx).is_some() {
             return Empty.into_any_element();
         }
         let look = look(cx);
-        self.update_placeholder(window, cx);
-        let running = self.running(cx);
-        let empty = self.is_composer_empty(cx);
+        self.update_placeholder(pane, window, cx);
+        let running = self.running(pane, cx);
+        let empty = self.is_composer_empty(pane, cx);
         let asks_to_stop = running.is_some_and(|thread| self.escape.asks_to_stop(thread)) && empty;
-        if !asks_to_stop {
+        let asked_in = self
+            .escape
+            .asked_for()
+            .map(|asked| self.pane_of_thread(asked));
+        if !asks_to_stop && asked_in.is_some_and(|shown| shown.is_none_or(|shown| shown == pane)) {
             self.escape.forget_to_ask();
         }
         let hub = self.hub.read(cx);
-        let is_missing_a_choice = match self.at {
-            At::New(project) => project.is_none() || self.profile(cx).is_none(),
+        let is_missing_a_choice = match self.at_in(pane) {
+            At::New(project) => project.is_none() || self.profile(pane, cx).is_none(),
             At::Thread(thread) => {
                 let start = hub.board.space_start(thread);
                 start.is_some_and(|(_, start)| start.profile.is_none())
             }
             _ => false,
         };
-        let is_arriving = draft_of(self.at).is_some_and(|of| hub.is_arriving(&of));
+        let is_arriving = draft_of(self.at_in(pane)).is_some_and(|of| hub.is_arriving(&of));
         let looks_off = empty || is_missing_a_choice || is_arriving;
         let shell = cx.weak_entity();
-        let field = Textarea::new(self.composer.field())
+        let field = Textarea::new(self.composer_in(pane).field())
             .text_size(ui::text::BODY)
             .appearance(false)
             .bordered(false)
@@ -115,16 +128,16 @@ impl Shell {
             .token(lists::render)
             .on_paste(move |item, _, cx| {
                 shell
-                    .update(cx, |shell, cx| shell.pasted(item, cx))
+                    .update(cx, |shell, cx| shell.pasted(pane, item, cx))
                     .unwrap_or(false)
             });
         let now = meh_client::now_ms();
-        let left = self.room_left(cx);
-        let others = matches!(self.at, At::New(Some(project))
-            if compose::another_has_room(&hub.index, project, &self.composer.start, now));
+        let left = self.room_left(pane, cx);
+        let others = matches!(self.at_in(pane), At::New(Some(project))
+            if compose::another_has_room(&hub.index, project, &self.composer_in(pane).start, now));
         let offers = others && left.as_ref().is_some_and(|(_, room)| room.is_out());
-        let start = &self.composer.start;
-        let notice = match self.at {
+        let start = &self.composer_in(pane).start;
+        let notice = match self.at_in(pane) {
             At::New(project) => project
                 .and_then(|project| compose::notice(&hub.index, project, start, now))
                 .or_else(|| self.why_no_agent_is_ready(cx)),
@@ -137,13 +150,16 @@ impl Shell {
                 .as_ref()
                 .and_then(|(name, room)| limits::thread_notice(name, room, now)),
         };
-        let on_tab = self.is_split_expanded();
-        let column = self.column();
+        let on_tab = pane == Pane::Main && self.is_split_expanded();
+        let column = self.column(pane);
+        let level = self.column_to_level_with(pane);
         let widest = px(Column::READING);
-        self.can_join = notice.is_none();
-        let joined = self.can_join && self.has_a_queue(cx);
-        let number = self.number_typed(cx);
-        self.page.update(cx, |page, _| page.set_number(number));
+        self.composer_in_mut(pane).can_join = notice.is_none();
+        let joined = self.composer_in(pane).can_join && self.has_a_queue(pane, cx);
+        let number = self.number_typed(pane, cx);
+        if let Some(page) = self.page_in(pane) {
+            page.update(cx, |page, _| page.set_number(number));
+        }
         let send_at = match left {
             Some((_, Room::Out { until_ms })) => Some(until_ms),
             _ => None,
@@ -174,9 +190,11 @@ impl Shell {
                     .text_size(ui::text::CONTROL)
                     .font_weight(FontWeight::SEMIBOLD)
             })
-            .on_click(cx.listener(|shell, _, window, cx| shell.send(window, cx)));
+            .on_click(cx.listener(move |shell, _, window, cx| shell.send(pane, window, cx)));
         let attach = ui::icon_button("attach", "paperclip", "Attach files", &self.holes, cx)
-            .on_click(cx.listener(|shell, _, window, cx| shell.choose_files(window, cx)));
+            .on_click(
+                cx.listener(move |shell, _, window, cx| shell.choose_files(pane, window, cx)),
+            );
         let (beside, main) = match running {
             Some(thread) if empty => {
                 let asks = asks_to_stop.then(|| {
@@ -186,7 +204,7 @@ impl Shell {
                         .child("Esc again to stop")
                         .into_any_element()
                 });
-                (asks, self.render_stop(thread, cx))
+                (asks, self.render_stop(pane, thread, cx))
             }
             Some(thread) => {
                 let stop = ui::button("stop-beside", "Stop", Weight::Quiet, cx)
@@ -200,14 +218,14 @@ impl Shell {
         let shell = cx.weak_entity();
         let pastes = move |selected: ClipboardItem, at, window: &mut Window, cx: &mut App| {
             let _ = shell.update(cx, |shell, cx| {
-                let field = shell.composer.field().clone();
+                let field = shell.composer_in(pane).field().clone();
                 field.update(cx, |field, cx| point_at(field, at, window, cx));
-                if !shell.pasted(&selected, cx) {
+                if !shell.pasted(pane, &selected, cx) {
                     field.update(cx, |field, cx| insert(field, &selected, window, cx));
                 }
             });
         };
-        let place = self.chips.clone();
+        let place = self.composer_in(pane).chips.clone();
         let chips = div()
             .flex()
             .items_center()
@@ -233,15 +251,15 @@ impl Shell {
                         .absolute()
                         .inset_0(),
                     )
-                    .children(self.render_chips(window, cx)),
+                    .children(self.render_chips(pane, window, cx)),
             )
             .children(beside)
             .child(attach)
-            .children(self.render_talk(cx))
+            .children(self.render_talk(pane, cx))
             .child(main);
         let box_ = div()
             .id("composer")
-            .when(self.is_offering_skills(), |box_| {
+            .when(self.is_offering_skills_in(pane), |box_| {
                 box_.key_context("List Naming")
             })
             .flex()
@@ -254,13 +272,14 @@ impl Shell {
             .outlined(&look)
             .when(joined, |box_| box_.rounded_t(px(0.)))
             .bg(look.composer)
-            .when(self.is_composer_drop_lit(window, cx), |box_| {
+            .when(self.is_composer_drop_lit(pane, window, cx), |box_| {
                 box_.bg(look.pick)
             })
-            .p(px(column.padding - ui::OUTLINE))
-            .children(self.render_reply_to(window, cx))
-            .children(self.render_artifact_origin(cx))
-            .children(self.render_attached(cx))
+            .px(px(column.padding - ui::OUTLINE))
+            .py(px(level.padding - ui::OUTLINE))
+            .children(self.render_reply_to(pane, window, cx))
+            .children(self.render_artifact_origin(pane, cx))
+            .children(self.render_attached(pane, cx))
             .child(
                 div()
                     .mx(-FIELD_PADDING_X)
@@ -274,9 +293,13 @@ impl Shell {
             )
             .child(chips)
             .child(self.holes.record())
-            .child(self.spots.record_borderless("composer".into()))
+            .child(
+                self.composer_in(pane)
+                    .spots
+                    .record_borderless("composer".into()),
+            )
             .child({
-                let bounds_cell = self.composer_bounds.clone();
+                let bounds_cell = self.composer_in(pane).bounds.clone();
                 canvas(
                     move |bounds, _, _| bounds_cell.set(Some(bounds)),
                     |_, (), _, _| {},
@@ -285,8 +308,8 @@ impl Shell {
                 .inset_0()
             })
             .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(look.pick))
-            .on_drop(cx.listener(|shell, paths: &ExternalPaths, _, cx| {
-                shell.attach_files(paths.paths().to_vec(), cx);
+            .on_drop(cx.listener(move |shell, paths: &ExternalPaths, _, cx| {
+                shell.attach_files(pane, paths.paths().to_vec(), cx);
             }));
         let notice = notice.map(|words| {
             div()
@@ -313,7 +336,7 @@ impl Shell {
                 })
                 .child(self.holes.record())
         });
-        let is_new = matches!(self.at, At::New(_));
+        let is_new = matches!(self.at_in(pane), At::New(_));
         div()
             .flex()
             .flex_col()
@@ -322,10 +345,11 @@ impl Shell {
             .when(!is_new, |area| area.flex_none())
             .w_full()
             .px(px(column.margin))
-            .pb(px(column.bottom_gap()))
-            .when(is_new || !self.can_join || (on_tab && !joined), |area| {
-                area.pt(px(8.))
-            })
+            .pb(px(level.bottom_gap()))
+            .when(
+                is_new || !self.composer_in(pane).can_join || (on_tab && !joined),
+                |area| area.pt(px(8.)),
+            )
             .map(|area| {
                 if is_new {
                     area.child(self.render_greeting(notice).max_w(widest))
@@ -337,8 +361,8 @@ impl Shell {
             .into_any_element()
     }
 
-    fn render_goes_on(&self, thread: ThreadId, cx: &mut Context<Self>) -> AnyElement {
-        let column = self.column();
+    fn render_goes_on(&self, pane: Pane, thread: ThreadId, cx: &mut Context<Self>) -> AnyElement {
+        let column = self.column(pane);
         let goes_on = cx.listener(move |shell, _, window, cx| {
             shell.goes_on_after(thread, window, cx);
         });
@@ -346,7 +370,7 @@ impl Shell {
             .flex()
             .justify_center()
             .px(px(column.margin))
-            .pb(px(column.bottom_gap()))
+            .pb(px(self.column_to_level_with(pane).bottom_gap()))
             .child(
                 div()
                     .flex()
@@ -362,7 +386,7 @@ impl Shell {
     }
 
     pub fn render_tip(&self) -> Div {
-        let column = self.column();
+        let column = self.column(Pane::Main);
         div().flex().justify_center().px(px(column.margin)).child(
             div()
                 .w_full()
@@ -398,8 +422,8 @@ impl Shell {
             }))
     }
 
-    fn render_artifact_origin(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let of = match self.at {
+    fn render_artifact_origin(&self, pane: Pane, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let of = match self.at_in(pane) {
             At::Thread(thread) => Of::Thread(thread),
             At::New(_) => Of::New,
             _ => return None,
@@ -457,11 +481,16 @@ impl Shell {
         )
     }
 
-    fn render_reply_to(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let At::Thread(thread) = self.at else {
+    fn render_reply_to(
+        &self,
+        pane: Pane,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let At::Thread(thread) = self.at_in(pane) else {
             return None;
         };
-        let reply = self.reply_to(window, cx)?;
+        let reply = self.reply_to(pane, window, cx)?;
         if reply.is_open_only
             && self
                 .hub
@@ -513,7 +542,7 @@ impl Shell {
                     cx.notify();
                 } else {
                     if let Some((active_thread, tab_key, ambient)) =
-                        shell.raw_ambient_reply(window, cx)
+                        shell.raw_ambient_reply(pane, window, cx)
                     {
                         shell.suppress_ambient(
                             active_thread,
@@ -613,16 +642,21 @@ impl Shell {
         )
     }
 
-    fn render_attached(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let of = draft_of(self.at)?;
-        let files = self.attached(cx).to_vec();
+    fn render_attached(&self, pane: Pane, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let of = draft_of(self.at_in(pane))?;
+        let files = self.attached(pane, cx).to_vec();
         let pending = self.hub.read(cx).pending_attachments(&of).to_vec();
         if files.is_empty() && pending.is_empty() {
             return None;
         }
         let look = look(cx);
         let attached_cards = files.into_iter().enumerate().map(|(at, file)| {
-            let card = self.composer.cards.get(&file.id).cloned().flatten();
+            let card = self
+                .composer_in(pane)
+                .cards
+                .get(&file.id)
+                .cloned()
+                .flatten();
             let (id, of) = (file.id, of.clone());
             let is_picture = attachments::picture(&file.name).is_some();
             let label = card

@@ -77,7 +77,7 @@ impl Shell {
         hub.prefs.tabs.get(&thread)
     }
 
-    fn restored_tabs_of(&self, thread: ThreadId, cx: &App) -> Option<Tabs> {
+    pub(crate) fn restored_tabs_of(&self, thread: ThreadId, cx: &App) -> Option<Tabs> {
         let tabs = self.tabs_of_thread(thread, self.hub.read(cx))?.clone();
         Some(match self.side.thread == Some(thread) {
             true => tabs,
@@ -144,9 +144,12 @@ impl Shell {
         let root = root_of(index, current);
         let empty = Tabs::default();
         let root_tabs = self.tabs_of_thread(root, hub).unwrap_or(&empty);
-        let entries = thread_row_entries(root, root_tabs, |id| {
+        let mut entries = thread_row_entries(root, root_tabs, |id| {
             index.threads.contains_key(&id) && root_of(index, id) == root
         });
+        if !entries.contains(&current) {
+            entries.push(current);
+        }
         Some((root, entries))
     }
 
@@ -319,6 +322,9 @@ impl Shell {
         let Some(tab) = self.side.tabs.all().find(|tab| tab.key == *key).cloned() else {
             return;
         };
+        if let Some(thread) = key.subthread().filter(|_| to == Pane::Main) {
+            return self.open_beside_as_tab(thread, window, cx);
+        }
         let last = self.side.tabs.of(to).len();
         let key = match to {
             Pane::Main => self.side.tabs.open_main_at(tab, last),
@@ -540,26 +546,38 @@ impl Shell {
             return;
         }
         self.uses_pane_of(key, window);
-        if !changed && self.side.narrow_pane_open == had_open {
-            return;
+        if changed || self.side.narrow_pane_open != had_open {
+            self.show_card(key.clone(), None, window, cx);
+            self.split_changed(window, cx);
         }
-        self.show_card(key.clone(), None, window, cx);
-        self.split_changed(window, cx);
+        self.types_in_tab(key, window, cx);
+    }
+
+    fn types_in_tab(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
+        if key.subthread().is_some() {
+            self.focus_beside(window, cx);
+        }
     }
 
     pub fn show_conversation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let was_covered = self.side.tabs.show_conversation();
         let was_narrow = std::mem::replace(&mut self.side.narrow_pane_open, false);
-        if !was_covered && !was_narrow {
+        let was_beside = self.composing() == Pane::Split;
+        self.composes_in(Pane::Main);
+        if was_covered || was_narrow {
+            self.split_changed(window, cx);
+        } else if !was_beside {
             return;
         }
-        self.split_changed(window, cx);
         self.focus_main(window, cx);
     }
 
     pub fn expand_split(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.side.tabs.zoom_split(true) {
             self.split_changed(window, cx);
+            if let Some(key) = self.side.tabs.split_active_key().cloned() {
+                self.types_in_tab(&key, window, cx);
+            }
         }
     }
 
@@ -567,6 +585,9 @@ impl Shell {
         if self.side.tabs.zoom_split(false) {
             self.side.narrow_pane_open = self.is_narrow_workspace(window);
             self.split_changed(window, cx);
+            if self.composing() == Pane::Split {
+                self.focus_beside(window, cx);
+            }
         }
     }
 
@@ -660,10 +681,14 @@ impl Shell {
         };
         if stops.len() <= 1 {
             if self.is_right_pane_visible(window) && self.side.tabs.step_split(forward) {
-                if let Some(key) = self.side.tabs.split_active_key().cloned() {
+                let stepped_to = self.side.tabs.split_active_key().cloned();
+                if let Some(key) = stepped_to.clone() {
                     self.show_card(key, None, window, cx);
                 }
                 self.split_changed(window, cx);
+                if let Some(key) = stepped_to {
+                    self.types_in_tab(&key, window, cx);
+                }
             }
             return;
         }
@@ -697,8 +722,9 @@ impl Shell {
         self.update_thread_tabs(thread, selects, cx);
         if thread == current_thread {
             self.uses_pane_of(&key, window);
-            self.show_card(key, None, window, cx);
+            self.show_card(key.clone(), None, window, cx);
             self.split_changed(window, cx);
+            self.types_in_tab(&key, window, cx);
         } else {
             self.go_with_focus(At::Thread(thread), TabFocus::Tab(key), window, cx);
         }
@@ -1058,7 +1084,10 @@ impl Shell {
             return;
         }
         let keys: Vec<_> = self.shown_keys(window).into_iter().cloned().collect();
-        for key in keys.iter().filter(|key| **key != Key::Overview) {
+        for key in keys
+            .iter()
+            .filter(|key| **key != Key::Overview && key.subthread().is_none())
+        {
             self.see_tab(key, cx);
         }
     }

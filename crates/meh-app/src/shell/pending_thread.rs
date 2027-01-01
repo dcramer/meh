@@ -4,7 +4,7 @@ use gpui_kit::*;
 use meh_client::{
     client_state::Brought,
     session_restore::{Left, Place, SessionRestore},
-    tabs::Tab,
+    tabs::{Pane, Tab},
 };
 use meh_desktop::prefs::Prefs;
 use meh_proto::id::ThreadId;
@@ -170,6 +170,11 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.go_to_conversation(thread, window, cx);
+        if let Some(Pane::Split) = self.pane_of_thread(thread)
+            && let Some(page) = self.page_in(Pane::Split)
+        {
+            return page.update(cx, |page, _| page.find(thread, seq, words));
+        }
         match &mut self.coming {
             Some(coming) => coming.finds = Some((seq, words)),
             None => self
@@ -181,7 +186,13 @@ impl Shell {
     pub fn tell_whats_open(&self, window: &Window, cx: &mut Context<Self>) {
         let coming = self.coming.as_ref().map(|coming| coming.thread);
         let last = self.back.iter().rev().find_map(|at| at.thread());
-        let open = [self.at.thread(), self.tab_row_root, coming, last];
+        let open = [
+            self.at.thread(),
+            self.beside.thread,
+            self.tab_row_root,
+            coming,
+            last,
+        ];
         let drawn = self.card_threads(cx);
         let open: BTreeSet<_> = open.into_iter().flatten().chain(drawn).collect();
         let window = window.window_handle().window_id();

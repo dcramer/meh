@@ -4,6 +4,7 @@ use crate::{
     ui_inspector::Named as _,
 };
 use gpui_kit::*;
+use meh_client::tabs::Pane;
 use meh_client::{drafts::Of, speech::TranscriptBuffer};
 use meh_proto::speech::Trouble;
 use std::time::{Duration, Instant};
@@ -26,7 +27,7 @@ impl Shell {
         self.hub.read(cx).speech.clone()
     }
 
-    pub fn press_to_talk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn press_to_talk(&mut self, pane: Pane, window: &mut Window, cx: &mut Context<Self>) {
         if self.talk.is_some() {
             return self.stop_talking(cx);
         }
@@ -36,8 +37,8 @@ impl Shell {
             || self.has_extension_dialog()
             || self.has_artifact_extension_dialog()
             || self.shows_trouble;
-        let is_covered = is_covered || self.expired(cx).is_some();
-        let Some(draft) = draft_of(self.at).filter(|_| !is_covered) else {
+        let is_covered = is_covered || self.expired(pane, cx).is_some();
+        let Some(draft) = draft_of(self.at_in(pane)).filter(|_| !is_covered) else {
             return;
         };
         let speech = self.speech(cx);
@@ -62,9 +63,12 @@ impl Shell {
             };
             return self.cant(why, cx);
         }
+        self.composes_in(pane);
         self.focus_main(window, cx);
-        let written =
-            TranscriptBuffer::over(self.composer.selected_range(cx), &self.composer.value(cx));
+        let written = TranscriptBuffer::over(
+            self.composer_in(pane).selected_range(cx),
+            &self.composer_in(pane).value(cx),
+        );
         let hears = cx.subscribe_in(&speech, window, |shell, _, event, window, cx| {
             shell.heard(event, window, cx);
         });
@@ -136,11 +140,15 @@ impl Shell {
             cx.notify();
             return;
         }
-        let Some(talk) = &mut self.talk else { return };
-        if draft_of(self.at).as_ref() == Some(&talk.draft) {
-            self.composer
-                .apply_transcript(&mut talk.written, said, &words, window, cx);
-            return self.composer_changed(cx);
+        let Some(mut talk) = self.talk.take() else {
+            return;
+        };
+        let is_here = |pane: &Pane| draft_of(self.at_in(*pane)).as_ref() == Some(&talk.draft);
+        if let Some(pane) = [Pane::Main, Pane::Split].into_iter().find(is_here) {
+            let composer = self.composer_in(pane);
+            composer.apply_transcript(&mut talk.written, said, &words, window, cx);
+            self.talk = Some(talk);
+            return self.composer_changed(pane, cx);
         }
         self.hub.update(cx, |hub, cx| {
             let typed = hub.drafts().text(&talk.draft);
@@ -151,6 +159,7 @@ impl Shell {
             let text = edit.apply(typed);
             hub.types(&talk.draft, &text, cx);
         });
+        self.talk = Some(talk);
     }
 
     fn say_why_not(&mut self, trouble: &Trouble, cx: &mut Context<Self>) {
@@ -164,31 +173,31 @@ impl Shell {
         }
     }
 
-    pub fn talks_here(&self) -> Option<&'static str> {
+    pub fn talks_here(&self, pane: Pane) -> Option<&'static str> {
         let talk = self.talk.as_ref()?;
-        let is_here = draft_of(self.at).as_ref() == Some(&talk.draft);
+        let is_here = draft_of(self.at_in(pane)).as_ref() == Some(&talk.draft);
         is_here.then_some(match talk.is_over {
             false => "Listening",
             true => "Writing it down",
         })
     }
 
-    pub fn render_talk(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub fn render_talk(&self, pane: Pane, cx: &mut Context<Self>) -> Option<AnyElement> {
         let speech = self.speech(cx);
         speech.read(cx).used(cx)?;
         let look = look(cx);
         let id = "talk";
-        let press = cx.listener(|shell, _: &MouseDownEvent, window, cx| {
+        let press = cx.listener(move |shell, _: &MouseDownEvent, window, cx| {
             window.prevent_default();
-            shell.press_to_talk(window, cx);
+            shell.press_to_talk(pane, window, cx);
         });
-        let press_by_key = cx.listener(|shell, event: &ClickEvent, window, cx| {
+        let press_by_key = cx.listener(move |shell, event: &ClickEvent, window, cx| {
             if matches!(event, ClickEvent::Keyboard(_)) {
-                shell.press_to_talk(window, cx);
+                shell.press_to_talk(pane, window, cx);
                 shell.let_go_of_talking(cx);
             }
         });
-        let talk = self.talks_here().and(self.talk.as_ref());
+        let talk = self.talks_here(pane).and(self.talk.as_ref());
         let button = match talk {
             None => {
                 let label = format!("Hold to talk ({})", keys::that(&TalkAction));

@@ -9,6 +9,7 @@ use crate::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use meh_client::tabs::Pane;
 use meh_client::{
     compose::{self, Fit},
     formatting,
@@ -112,25 +113,26 @@ fn text_width(words: &str, window: &Window) -> f32 {
 }
 
 impl Shell {
-    pub fn room_left(&self, cx: &App) -> Option<(String, Room)> {
+    pub fn room_left(&self, pane: Pane, cx: &App) -> Option<(String, Room)> {
         let index = &self.hub.read(cx).index;
-        let id = self.profile(cx)?;
+        let id = self.profile(pane, cx)?;
         let model = self
-            .choice(cx)
+            .choice(pane, cx)
             .map_or_else(String::new, |choice| choice.model);
         let its = index.profile(id, meh_client::now_ms());
         let name = index.state.profiles.get(&id)?.name.clone();
         Some((name, its.room_with(&model).clone()))
     }
 
-    fn chips_at(&self, fit: Fit, cx: &App) -> Vec<Chip> {
+    fn chips_at(&self, pane: Pane, fit: Fit, cx: &App) -> Vec<Chip> {
         let hub = self.hub.read(cx);
-        let started = matches!(self.at, At::Thread(_)) && self.space_to_start(cx).is_none();
+        let started =
+            matches!(self.at_in(pane), At::Thread(_)) && self.space_to_start(pane, cx).is_none();
         let shorter = |than: Fit| fit as u8 >= than as u8;
         let profile = self
-            .profile(cx)
+            .profile(pane, cx)
             .and_then(|id| hub.index.state.profiles.get(&id));
-        let choice = self.choice(cx).zip(self.profile(cx));
+        let choice = self.choice(pane, cx).zip(self.profile(pane, cx));
         let of = |(choice, profile): &(ModelChoice, ProfileId)| {
             if needs_a_model(&hub.index, *profile).is_some() {
                 let words = "Choose models".to_owned();
@@ -140,7 +142,7 @@ impl Shell {
             (model, formatting::choice(&hub.index, *profile, choice))
         };
         let (short, model) = choice.as_ref().map(of).unzip();
-        let project = match self.at {
+        let project = match self.at_in(pane) {
             At::New(None) => {
                 let ask = Chip::new(
                     "project",
@@ -182,18 +184,18 @@ impl Shell {
         if let Some((lead, name)) = project {
             chips.push(Chip::new("project", lead, name).opens(Kind::Projects));
         }
-        let place = match (self.at, &self.composer.start().on) {
+        let place = match (self.at_in(pane), &self.composer_in(pane).start().on) {
             (At::New(_), Some(on)) => Some(compose::where_name(&hub.index, on)),
             (At::New(_), None) => Some("Choose a device".to_owned()),
             _ => None,
         };
         if let Some(name) = place {
-            let icon = match &self.composer.start().on {
+            let icon = match &self.composer_in(pane).start().on {
                 Some(on) => logos::place(hub, on),
                 None => "monitor",
             };
             let mut chip = Chip::new("where", Lead::Icon(icon), name);
-            if self.composer.start().on.is_some() {
+            if self.composer_in(pane).start().on.is_some() {
                 chip.name = format!("Runs on {}", chip.words);
             }
             if shorter(Fit::IconForPlace) {
@@ -201,7 +203,7 @@ impl Shell {
             }
             chips.push(chip.opens(Kind::Computers));
         }
-        if let Some(device) = self.device(cx) {
+        if let Some(device) = self.device(pane, cx) {
             let lead = Lead::Icon(logos::device(hub, device));
             let name = compose::name(&hub.index, device);
             chips.push(Chip::only_icon("where", lead, name, Kind::Device));
@@ -249,31 +251,36 @@ impl Shell {
         chips
     }
 
-    pub fn render_chips(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub fn render_chips(
+        &self,
+        pane: Pane,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let width = |fit| {
-            let chips = self.chips_at(fit, cx);
+            let chips = self.chips_at(pane, fit, cx);
             let gaps = GAP * chips.len().saturating_sub(1) as f32;
             chips.iter().map(|chip| chip.width(window)).sum::<f32>() + gaps
         };
-        let room = f32::from(self.chips.get().size.width);
+        let room = f32::from(self.composer_in(pane).chips.get().size.width);
         let fit = if room > 0. {
             Fit::into(room, width)
         } else {
             Fit::Full
         };
-        let chips = self.chips_at(fit, cx);
+        let chips = self.chips_at(pane, fit, cx);
         let gone: Vec<_> = ["project", "where", "profile", "model", "choices"]
             .into_iter()
             .filter(|id| chips.iter().all(|chip| chip.id != *id))
             .collect();
-        self.spots.forget(&gone);
+        self.composer_in(pane).spots.forget(&gone);
         chips
             .into_iter()
-            .map(|chip| self.render_chip(chip, cx).into_any_element())
+            .map(|chip| self.render_chip(pane, chip, cx).into_any_element())
             .collect()
     }
 
-    fn render_chip(&self, chip: Chip, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn render_chip(&self, pane: Pane, chip: Chip, cx: &mut Context<Self>) -> Stateful<Div> {
         let look = look(cx);
         let is_only_an_icon = chip.is_only_an_icon();
         let lead = match chip.lead {
@@ -338,7 +345,7 @@ impl Shell {
                         .text_color(look.quiet),
                 )
             })
-            .child(self.spots.record(chip.id.into()))
+            .child(self.composer_in(pane).spots.record(chip.id.into()))
             .when(shortened, |row| row.tooltip(tip));
         match chip.opens {
             None => row,
@@ -347,6 +354,7 @@ impl Shell {
                     if signs_in {
                         shell.add_profile(window, cx)
                     } else {
+                        shell.composing = pane;
                         shell.open_picker(kind.clone(), window, cx)
                     }
                 }),
@@ -370,8 +378,8 @@ impl Shell {
         list.usage.as_ref()?.now().here().cloned()
     }
 
-    pub fn choice_lines(&self, cx: &App) -> Vec<Line> {
-        let chips = self.chips_at(Fit::Full, cx);
+    pub fn choice_lines(&self, pane: Pane, cx: &App) -> Vec<Line> {
+        let chips = self.chips_at(pane, Fit::Full, cx);
         chips
             .into_iter()
             .map(|chip| {

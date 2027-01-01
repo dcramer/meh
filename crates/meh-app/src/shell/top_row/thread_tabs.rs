@@ -104,6 +104,13 @@ impl Shell {
         )
     }
 
+    pub(super) fn render_subthread_mark(&self, thread: ThreadId, cx: &App) -> Option<AnyElement> {
+        let (_, state) = self.title_and_state(thread, cx);
+        let connected = !self.is_disconnected(cx);
+        (state != State::Quiet)
+            .then(|| ui::mark(state, connected, &look(cx), cx).into_any_element())
+    }
+
     fn render_thread_tab_leading(
         &self,
         root: ThreadId,
@@ -211,7 +218,7 @@ impl Shell {
                 }),
             )
         })
-        .when(!active, |tab| {
+        .when(!active || self.beside.thread.is_some(), |tab| {
             tab.named(title)
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     shell.select_thread_tab(thread, window, cx);
@@ -398,14 +405,15 @@ impl Shell {
             let places = tabs.map(|tabs| tabs.subthreads.as_slice()).unwrap_or(&[]);
             let subthreads = threads.iter().filter(|thread| **thread != root);
             subthreads
-                .filter_map(|&thread| {
+                .map(|&thread| {
                     let (title, state) = self.title_and_state(thread, cx);
-                    Some(Subthread {
+                    let place = places.iter().position(|it| it.thread == thread);
+                    Subthread {
                         thread,
-                        place: places.iter().position(|it| it.thread == thread)?,
+                        place: place.unwrap_or(places.len()),
                         title,
                         mark: (state != State::Quiet).then_some(state),
-                    })
+                    }
                 })
                 .collect()
         };

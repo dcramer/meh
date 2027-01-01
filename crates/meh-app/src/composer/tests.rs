@@ -74,7 +74,7 @@ fn modified_enter_is_not_treated_as_plain_enter() {
 #[test]
 fn composer_sync_and_send_guards() {
     use crate::linux::mock_shell::{draws, runs_in_a_window};
-    use meh_client::drafts::Brings;
+    use meh_client::{drafts::Brings, tabs::Pane};
     use meh_client_mock::Scenario;
     use meh_proto::content::texts;
 
@@ -107,7 +107,7 @@ fn composer_sync_and_send_guards() {
                     assert_eq!(shell.composer.value(cx).as_str(), "");
                     assert_eq!(shell.composer.input.shown(), "");
 
-                    shell.send(window, cx);
+                    shell.send(Pane::Main, window, cx);
                     assert!(
                         shell
                             .hub
@@ -120,7 +120,7 @@ fn composer_sync_and_send_guards() {
                     );
                     assert_eq!(shell.composer.value(cx).as_str(), "Here's the clay.");
 
-                    shell.send(window, cx);
+                    shell.send(Pane::Main, window, cx);
                     let ids = shell.hub.read(cx).board.outbox().on_their_way(thread);
                     assert_eq!(ids.len(), 1);
                     let unsent = shell.hub.read(cx).board.outbox().get(ids[0]).unwrap();
@@ -147,7 +147,7 @@ fn composer_sync_and_send_guards() {
                     shell.speech(cx).update(cx, |speech, _| {
                         speech.set_talker_for_test(other, of.clone(), generation);
                     });
-                    shell.send(window, cx);
+                    shell.send(Pane::Main, window, cx);
                     assert_eq!(
                         shell.hub.read(cx).board.outbox().on_their_way(thread).len(),
                         before,
@@ -167,7 +167,7 @@ fn composer_sync_and_send_guards() {
                     shell.hub.update(cx, |hub, cx| {
                         hub.types(&of, "Returned while composing", cx);
                     });
-                    shell.follow_draft(window, cx);
+                    shell.follow_draft(Pane::Main, window, cx);
                     assert_eq!(shell.composer.value(cx).as_str(), "ni");
 
                     shell.composer.field_for_test().update(cx, |field, cx| {
@@ -196,7 +196,7 @@ fn composer_sync_and_send_guards() {
                         speech.set_talker_for_test(other, of.clone(), generation);
                     });
                     let before = shell.hub.read(cx).board.outbox().on_their_way(thread).len();
-                    shell.send(window, cx);
+                    shell.send(Pane::Main, window, cx);
                     assert_eq!(
                         shell.hub.read(cx).board.outbox().on_their_way(thread).len(),
                         before,
@@ -356,7 +356,7 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
     };
     use meh_client::{
         cards::CardId,
-        tabs::{Key, SpacePanel, Tab},
+        tabs::{Key, Pane, SpacePanel, Tab},
     };
     use meh_client_mock::Scenario;
     use meh_proto::{
@@ -438,8 +438,8 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
                             shell.composer.field_for_test().update(cx, |field, cx| {
                                 field.set_value(format!("quick: {text}"), window, cx);
                             });
-                            shell.composer_changed(cx);
-                            shell.send(window, cx);
+                            shell.composer_changed(Pane::Main, cx);
+                            shell.send(Pane::Main, window, cx);
                             let ids = shell.hub.read(cx).board.outbox().on_their_way(home_thread);
                             assert_eq!(ids.len(), before + 1, "expected '{text}' to enqueue");
                             shell
@@ -469,8 +469,8 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
                 let s = shell.read(cx);
                 assert!(s.is_right_pane_visible(window));
                 assert!(!s.is_conversation_covered(window));
-                assert!(s.raw_ambient_reply(window, cx).is_none());
-                assert!(s.reply_to(window, cx).is_none());
+                assert!(s.raw_ambient_reply(Pane::Main, window, cx).is_none());
+                assert!(s.reply_to(Pane::Main, window, cx).is_none());
             })
             .unwrap();
         assert_eq!(
@@ -492,8 +492,8 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
                 let s = shell.read(cx);
                 assert!(s.is_right_pane_visible(window));
                 assert!(!s.is_conversation_covered(window));
-                assert!(s.raw_ambient_reply(window, cx).is_none());
-                assert!(s.reply_to(window, cx).is_none());
+                assert!(s.raw_ambient_reply(Pane::Main, window, cx).is_none());
+                assert!(s.reply_to(Pane::Main, window, cx).is_none());
             })
             .unwrap();
         assert_eq!(
@@ -524,8 +524,8 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
                 let s = shell.read(cx);
                 assert!(s.is_right_pane_visible(window));
                 assert!(!s.is_conversation_covered(window));
-                assert!(s.raw_ambient_reply(window, cx).is_none());
-                assert!(s.reply_to(window, cx).is_none());
+                assert!(s.raw_ambient_reply(Pane::Main, window, cx).is_none());
+                assert!(s.reply_to(Pane::Main, window, cx).is_none());
             })
             .unwrap();
         assert_eq!(
@@ -549,7 +549,7 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
                     assert!(shell.is_narrow_showing_panel(window));
                     assert!(shell.is_conversation_covered(window));
                     let ambient = shell
-                        .active_ambient_reply(window, cx)
+                        .active_ambient_reply(Pane::Main, window, cx)
                         .expect("narrow folded panel must provide ambient_reply");
                     assert!(ambient.is_open_only);
                     assert!(matches!(
@@ -560,13 +560,13 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
                     window.focus(&shell.focus, cx);
                     assert!(!shell.composer.is_focused(window, cx));
                     assert!(!shell.clear_reply_to(window, cx));
-                    assert!(shell.active_ambient_reply(window, cx).is_some());
+                    assert!(shell.active_ambient_reply(Pane::Main, window, cx).is_some());
 
                     shell.composer.focus(window, cx);
                     assert!(shell.composer.is_focused(window, cx));
                     shell.escape("test", window, cx);
-                    assert!(shell.active_ambient_reply(window, cx).is_none());
-                    assert!(shell.reply_to(window, cx).is_none());
+                    assert!(shell.active_ambient_reply(Pane::Main, window, cx).is_none());
+                    assert!(shell.reply_to(Pane::Main, window, cx).is_none());
                 });
             })
             .unwrap();
@@ -590,7 +590,7 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
                 assert!(s.is_split_expanded());
                 assert!(s.is_conversation_covered(window));
                 assert_eq!(
-                    s.active_ambient_reply(window, cx),
+                    s.active_ambient_reply(Pane::Main, window, cx),
                     Some(ReplyTo::open_artifact(art_id, "City Map".into()))
                 );
                 let card = s.cards.get(&art_card_id).expect("expanded artifact card");
@@ -617,8 +617,8 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
                         .escape
                         .release(Instant::now() - Duration::from_millis(50));
                     shell.escape("test", window, cx);
-                    assert!(shell.active_ambient_reply(window, cx).is_none());
-                    assert!(shell.reply_to(window, cx).is_none());
+                    assert!(shell.active_ambient_reply(Pane::Main, window, cx).is_none());
+                    assert!(shell.reply_to(Pane::Main, window, cx).is_none());
                 });
             })
             .unwrap();
@@ -636,7 +636,7 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
         window
             .update(cx, |_, window, cx| {
                 shell.update(cx, |shell, cx| {
-                    assert!(shell.active_ambient_reply(window, cx).is_some());
+                    assert!(shell.active_ambient_reply(Pane::Main, window, cx).is_some());
                     shell.set_explicit_reply(
                         home_thread,
                         ReplyTo::artifact(art_id, "City Map".into()),
@@ -648,9 +648,9 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
                         .escape
                         .release(Instant::now() - Duration::from_millis(50));
                     shell.escape("test", window, cx);
-                    assert!(shell.explicit_reply_to(cx).is_none());
+                    assert!(shell.explicit_reply_to(Pane::Main, cx).is_none());
                     assert!(
-                        shell.active_ambient_reply(window, cx).is_none(),
+                        shell.active_ambient_reply(Pane::Main, window, cx).is_none(),
                         "clearing an explicit reply with Esc on a expanded card must also suppress ambient"
                     );
                 });
@@ -670,14 +670,14 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
             .update(cx, |_, window, cx| {
                 shell.update(cx, |shell, cx| {
                     let ambient = shell
-                        .active_ambient_reply(window, cx)
+                        .active_ambient_reply(Pane::Main, window, cx)
                         .expect("reopening the tab restores ambient_reply");
                     shell.suppress_ambient(
                         home_thread,
                         ambient_suppression_key(&ambient.to),
                         Some(art_key.clone()),
                     );
-                    assert!(shell.active_ambient_reply(window, cx).is_none());
+                    assert!(shell.active_ambient_reply(Pane::Main, window, cx).is_none());
                     let card = shell
                         .cards
                         .get(&art_card_id)
@@ -698,11 +698,11 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
             .update(cx, |_, window, cx| {
                 shell.update(cx, |shell, cx| {
                     assert_eq!(
-                        shell.explicit_reply_to(cx),
+                        shell.explicit_reply_to(Pane::Main, cx),
                         Some(ReplyTo::artifact(art_id, "City Map".into()))
                     );
                     assert!(shell.clear_reply_to(window, cx));
-                    assert!(shell.active_ambient_reply(window, cx).is_none());
+                    assert!(shell.active_ambient_reply(Pane::Main, window, cx).is_none());
                 });
             })
             .unwrap();
@@ -784,7 +784,7 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
                 shell.update(cx, |shell, cx| {
                     assert!(shell.is_right_pane_visible(window));
                     assert!(!shell.is_conversation_covered(window));
-                    assert!(shell.raw_ambient_reply(window, cx).is_none());
+                    assert!(shell.raw_ambient_reply(Pane::Main, window, cx).is_none());
 
                     window.focus(&shell.focus, cx);
                     assert!(!shell.composer.is_focused(window, cx));
@@ -806,8 +806,11 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
                 let shell = shell.read(cx);
                 let expected = ReplyTo::artifact(art_id, "City Map".into());
                 assert!(!expected.is_open_only);
-                assert_eq!(shell.explicit_reply_to(cx), Some(expected.clone()));
-                assert_eq!(shell.reply_to(window, cx), Some(expected));
+                assert_eq!(
+                    shell.explicit_reply_to(Pane::Main, cx),
+                    Some(expected.clone())
+                );
+                assert_eq!(shell.reply_to(Pane::Main, window, cx), Some(expected));
                 assert!(
                     shell.composer.is_focused(window, cx),
                     "explicit artifact reply must focus composer"
@@ -860,7 +863,7 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
                 );
                 assert!(s.over.is_none(), "standalone Ask must not open a modal");
                 assert_eq!(
-                    s.explicit_reply_to(cx),
+                    s.explicit_reply_to(Pane::Main, cx),
                     Some(ReplyTo::artifact(art_id, "City Map".into()))
                 );
                 assert!(s.composer.is_focused(window, cx));
@@ -947,7 +950,7 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
                         hub.board.set_artifact_origin(&of, None);
                         hub.types(&of, "My note", cx);
                     });
-                    shell.follow_draft(window, cx);
+                    shell.follow_draft(Pane::Main, window, cx);
                     shell.handle_artifact_compose(
                         Some(home_thread),
                         art_id,
@@ -1003,7 +1006,7 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
                         hub.board.attaches(&of, brought);
                         cx.notify();
                     });
-                    shell.follow_draft(window, cx);
+                    shell.follow_draft(Pane::Main, window, cx);
                     shell.toasts.clear_for_test();
                     let (tx, mut rx) = tokio::sync::oneshot::channel();
                     shell.handle_artifact_compose(
@@ -1034,7 +1037,7 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
                         }
                         hub.types(&of, "", cx);
                     });
-                    shell.follow_draft(window, cx);
+                    shell.follow_draft(Pane::Main, window, cx);
                 });
             })
             .unwrap();

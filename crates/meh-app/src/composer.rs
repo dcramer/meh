@@ -7,12 +7,15 @@ mod tests;
 
 use crate::{
     draft_field::DraftTextarea,
+    panel::Region,
     shell::{At, Shell},
+    ui::Spots,
 };
 use gpui_kit::{
     component::input::{InputEvent, TextareaState},
     *,
 };
+use meh_client::tabs::Pane;
 use meh_client::{
     attachments,
     column::Column,
@@ -30,8 +33,10 @@ use meh_proto::{
     thread::ThreadTarget,
 };
 use std::{
+    cell::Cell,
     collections::BTreeMap,
     ops::Range,
+    rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -145,17 +150,23 @@ struct Card {
 }
 
 pub struct Composer {
+    pub(crate) spots: Spots,
+    pub(crate) bounds: Region,
+    pub(crate) room: Rc<Cell<Pixels>>,
+    pub(crate) under: Rc<Cell<Pixels>>,
+    pub(crate) chips: Rc<Cell<Bounds<Pixels>>>,
+    pub(crate) can_join: bool,
     input: DraftTextarea,
     placeholder: String,
     cards: BTreeMap<FileId, Option<Card>>,
     start: Start,
     added: Option<ProfileId>,
     pub(crate) untouched: Option<String>,
-    skills: skills::Skills,
+    pub(crate) skills: skills::Skills,
 }
 
 impl Composer {
-    pub fn new(window: &mut Window, cx: &mut Context<Shell>) -> Self {
+    pub fn new(pane: Pane, window: &mut Window, cx: &mut Context<Shell>) -> Self {
         let field = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(1, MOST_ROWS)
@@ -164,11 +175,12 @@ impl Composer {
         cx.subscribe_in(
             &field,
             window,
-            |shell, field, event, window, cx| match event {
+            move |shell, field, event, window, cx| match event {
+                InputEvent::Focus => shell.composes_in(pane),
                 InputEvent::Change => {
                     field.update(cx, lists::sync);
-                    shell.composer_changed(cx);
-                    shell.offer_skills(window, cx);
+                    shell.composer_changed(pane, cx);
+                    shell.offer_skills(pane, window, cx);
                 }
                 InputEvent::PressEnter {
                     secondary: true, ..
@@ -194,21 +206,27 @@ impl Composer {
                 }),
                 InputEvent::PressEnter { shift: false, .. } => {
                     if !shell.blocks_prompt_enter() {
-                        shell.send(window, cx);
+                        shell.send(pane, window, cx);
                     }
                 }
                 _ => {}
             },
         )
         .detach();
-        cx.observe_in(&field, window, |shell, _, window, cx| {
-            if shell.composer.input.note_composition(cx) {
-                shell.follow_draft(window, cx);
+        cx.observe_in(&field, window, move |shell, _, window, cx| {
+            if shell.composer_in_mut(pane).input.note_composition(cx) {
+                shell.follow_draft(pane, window, cx);
             }
-            shell.follow_what_you_type(cx);
+            shell.follow_what_you_type(pane, cx);
         })
         .detach();
         Self {
+            spots: Spots::default(),
+            bounds: Region::default(),
+            room: Rc::default(),
+            under: Rc::default(),
+            chips: Rc::default(),
+            can_join: true,
             input: DraftTextarea::new(field),
             placeholder: String::new(),
             cards: BTreeMap::new(),
@@ -303,11 +321,13 @@ fn card(file: &Attached) -> Card {
 }
 
 impl Shell {
-    pub fn composer_changed(&mut self, cx: &mut Context<Self>) {
-        let Some(of) = draft_of(self.at) else {
+    pub fn composer_changed(&mut self, pane: Pane, cx: &mut Context<Self>) {
+        let Some(of) = draft_of(self.at_in(pane)) else {
             return;
         };
-        let Some(text) = self.composer.input.sync_to_draft(&of, &self.hub, cx) else {
+        let hub = self.hub.clone();
+        let composer = self.composer_in_mut(pane);
+        let Some(text) = composer.input.sync_to_draft(&of, &hub, cx) else {
             return;
         };
         if of == Of::New && !text.is_empty() {
@@ -316,52 +336,57 @@ impl Shell {
         cx.notify();
     }
 
-    pub fn fill_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(of) = draft_of(self.at) else {
+    pub fn fill_composer(&mut self, pane: Pane, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(of) = draft_of(self.at_in(pane)) else {
             return;
         };
         let hub = self.hub.read(cx);
         let draft = hub.drafts().text(&of).to_owned();
-        if let At::New(project) = self.at {
-            self.composer.added = None;
-            self.composer.start = project.map_or_else(Start::default, |target| {
+        if let At::New(project) = self.at_in(pane) {
+            let start = project.map_or_else(Start::default, |target| {
                 Start::usual(&hub.index, target, hub.prefs.last_place_of(target))
             });
+            let composer = self.composer_in_mut(pane);
+            (composer.added, composer.start) = (None, start);
         }
-        let fewest_rows = if matches!(self.at, At::New(_)) { 3 } else { 1 };
-        self.composer.field().update(cx, |field, cx| {
+        let fewest_rows = if matches!(self.at_in(pane), At::New(_)) {
+            3
+        } else {
+            1
+        };
+        self.composer_in(pane).field().update(cx, |field, cx| {
             field.set_auto_grow(fewest_rows, MOST_ROWS, cx);
         });
         let end = draft.len();
-        self.composer
+        self.composer_in_mut(pane)
             .input
             .load(draft, end..end, lists::content, window, cx);
-        self.follow_draft(window, cx);
+        self.follow_draft(pane, window, cx);
     }
 
-    pub fn follow_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(of) = draft_of(self.at) else { return };
-        if self
-            .composer
-            .input
-            .sync_from_draft(&of, &self.hub, lists::content, window, cx)
-        {
+    pub fn follow_draft(&mut self, pane: Pane, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(of) = draft_of(self.at_in(pane)) else {
+            return;
+        };
+        let hub = self.hub.clone();
+        let input = &mut self.composer_in_mut(pane).input;
+        if input.sync_from_draft(&of, &hub, lists::content, window, cx) {
             cx.notify();
         }
         let files = self.hub.read(cx).drafts().attached(&of).to_vec();
-        let cards = &mut self.composer.cards;
+        let cards = &mut self.composer_in_mut(pane).cards;
         cards.retain(|id, _| files.iter().any(|file| file.id == *id));
         for file in files {
-            if self.composer.cards.contains_key(&file.id) {
+            if self.composer_in(pane).cards.contains_key(&file.id) {
                 continue;
             }
             let id = file.id;
-            self.composer.cards.insert(id, None);
+            self.composer_in_mut(pane).cards.insert(id, None);
             let drawn = cx.background_spawn(async move { card(&file) });
             cx.spawn(async move |shell, cx| {
                 let drawn = drawn.await;
                 let _ = shell.update(cx, |shell, cx| {
-                    if let Some(card) = shell.composer.cards.get_mut(&id) {
+                    if let Some(card) = shell.composer_in_mut(pane).cards.get_mut(&id) {
                         *card = Some(drawn);
                         cx.notify();
                     }
@@ -371,8 +396,8 @@ impl Shell {
         }
     }
 
-    fn attached<'a>(&self, cx: &'a App) -> &'a [Attached] {
-        let of = draft_of(self.at);
+    fn attached<'a>(&self, pane: Pane, cx: &'a App) -> &'a [Attached] {
+        let of = draft_of(self.at_in(pane));
         of.map_or(&[], |of| self.hub.read(cx).drafts().attached(&of))
     }
 
@@ -422,7 +447,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         change(&mut self.composer.start);
-        self.offer_skills(window, cx);
+        self.offer_skills(Pane::Main, window, cx);
         cx.notify();
     }
 
@@ -433,7 +458,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.composer.added = None;
-        if let Some(space) = self.space_to_start(cx) {
+        if let Some(space) = self.space_to_start(Pane::Main, cx) {
             return self.change_space_start(space, |start| start.pick_profile(profile), cx);
         }
         self.start_with(|start| start.pick_profile(profile), window, cx);
@@ -448,9 +473,12 @@ impl Shell {
         }
     }
 
-    pub fn space_to_start(&self, cx: &App) -> Option<SpaceId> {
+    pub fn space_to_start(&self, pane: Pane, cx: &App) -> Option<SpaceId> {
         let hub = self.hub.read(cx);
-        let start = self.at.thread().and_then(|it| hub.board.space_start(it));
+        let start = self
+            .at_in(pane)
+            .thread()
+            .and_then(|it| hub.board.space_start(it));
         start.map(|(space, _)| space)
     }
 
@@ -515,8 +543,8 @@ impl Shell {
         }
     }
 
-    pub fn profile(&self, cx: &App) -> Option<ProfileId> {
-        match self.at {
+    pub fn profile(&self, pane: Pane, cx: &App) -> Option<ProfileId> {
+        match self.at_in(pane) {
             At::Thread(thread) => self
                 .hub
                 .read(cx)
@@ -524,38 +552,48 @@ impl Shell {
                 .threads
                 .get(&thread)
                 .map(|listed| listed.summary.profile),
-            At::New(_) => self.composer.start.profile,
+            At::New(_) => self.composer_in(pane).start.profile,
             _ => None,
         }
     }
 
-    pub fn choice(&self, cx: &App) -> Option<ModelChoice> {
+    pub fn choice(&self, pane: Pane, cx: &App) -> Option<ModelChoice> {
         let hub = self.hub.read(cx);
-        match self.at {
+        match self.at_in(pane) {
             At::Thread(thread) => hub
                 .index
                 .threads
                 .get(&thread)
                 .map(|listed| listed.summary.choice.clone()),
-            At::New(Some(project)) => self.composer.start.choice(&hub.index, project),
+            At::New(Some(project)) => self.composer_in(pane).start.choice(&hub.index, project),
             _ => None,
         }
     }
 
-    fn column(&self) -> Column {
-        Column::within(self.room.get().into())
+    fn column(&self, pane: Pane) -> Column {
+        Column::within(self.composer_in(pane).room.get().into())
     }
 
-    fn running(&self, cx: &App) -> Option<ThreadId> {
-        let At::Thread(thread) = self.at else {
+    fn column_to_level_with(&self, pane: Pane) -> Column {
+        match self.beside.thread {
+            Some(_) => {
+                let rooms = [Pane::Main, Pane::Split].map(|pane| self.composer_in(pane).room.get());
+                Column::within(rooms[0].max(rooms[1]).into())
+            }
+            None => self.column(pane),
+        }
+    }
+
+    fn running(&self, pane: Pane, cx: &App) -> Option<ThreadId> {
+        let At::Thread(thread) = self.at_in(pane) else {
             return None;
         };
         let listed = self.hub.read(cx).index.threads.get(&thread)?;
         listed.status.can_stop.then_some(thread)
     }
 
-    pub(crate) fn is_composer_empty(&self, cx: &App) -> bool {
-        self.composer.value(cx).trim().is_empty() && self.attached(cx).is_empty()
+    pub(crate) fn is_composer_empty(&self, pane: Pane, cx: &App) -> bool {
+        self.composer_in(pane).value(cx).trim().is_empty() && self.attached(pane, cx).is_empty()
     }
 
     pub fn stoppable_by_key(&self, window: &Window, cx: &App) -> Option<ThreadId> {
@@ -563,44 +601,48 @@ impl Shell {
             .context_stack()
             .iter()
             .any(|context| context.contains("Input"));
-        let here = self.composer.is_focused(window, cx);
-        let showing_chat = !self.is_conversation_covered(window);
-        self.running(cx)
-            .filter(|_| showing_chat && self.is_composer_empty(cx) && (here || !is_typing))
+        let pane = self.composing();
+        let here = self.composer_in(pane).is_focused(window, cx);
+        let showing_chat = pane == Pane::Split || !self.is_conversation_covered(window);
+        self.running(pane, cx)
+            .filter(|_| showing_chat && self.is_composer_empty(pane, cx) && (here || !is_typing))
     }
 
     pub fn stop(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
         self.tell(StopThread { thread }, cx);
     }
 
-    fn has_a_queue(&self, cx: &App) -> bool {
-        matches!(self.at, At::Thread(_)) && self.page.read(cx).has_a_queue()
+    fn has_a_queue(&self, pane: Pane, cx: &App) -> bool {
+        let page = self.page_in(pane);
+        matches!(self.at_in(pane), At::Thread(_))
+            && page.is_some_and(|page| page.read(cx).has_a_queue())
     }
 
-    pub fn why_unavailable(&self, cx: &App) -> Option<String> {
-        let thread = self.at.thread()?;
+    pub fn why_unavailable(&self, pane: Pane, cx: &App) -> Option<String> {
+        let thread = self.at_in(pane).thread()?;
         spaces::unavailable(&self.hub.read(cx).index, thread)
     }
 
-    pub fn expired(&self, cx: &App) -> Option<ThreadId> {
-        let At::Thread(thread) = self.at else {
+    pub fn expired(&self, pane: Pane, cx: &App) -> Option<ThreadId> {
+        let At::Thread(thread) = self.at_in(pane) else {
             return None;
         };
         let listed = self.hub.read(cx).index.threads.get(&thread)?;
         listed.summary.has_expired().then_some(thread)
     }
 
-    fn explicit_reply_to(&self, cx: &App) -> Option<meh_proto::event::ReplyTo> {
-        let of = draft_of(self.at)?;
+    fn explicit_reply_to(&self, pane: Pane, cx: &App) -> Option<meh_proto::event::ReplyTo> {
+        let of = draft_of(self.at_in(pane))?;
         self.hub.read(cx).drafts().reply_to(&of).cloned()
     }
 
     fn raw_ambient_reply(
         &self,
+        pane: Pane,
         window: &Window,
         cx: &App,
     ) -> Option<(ThreadId, meh_client::tabs::Key, meh_proto::event::ReplyTo)> {
-        let At::Thread(thread) = self.at else {
+        let At::Thread(thread) = self.at_in(pane) else {
             return None;
         };
         if !self.is_conversation_covered(window) {
@@ -632,8 +674,13 @@ impl Shell {
         self.suppressed_ambient.insert((thread, key), tab).is_none()
     }
 
-    fn active_ambient_reply(&self, window: &Window, cx: &App) -> Option<meh_proto::event::ReplyTo> {
-        let (thread, _, reply) = self.raw_ambient_reply(window, cx)?;
+    fn active_ambient_reply(
+        &self,
+        pane: Pane,
+        window: &Window,
+        cx: &App,
+    ) -> Option<meh_proto::event::ReplyTo> {
+        let (thread, _, reply) = self.raw_ambient_reply(pane, window, cx)?;
         if self.is_ambient_suppressed(thread, &reply.to) {
             return None;
         }
@@ -681,18 +728,21 @@ impl Shell {
         });
     }
 
-    fn reply_to(&self, window: &Window, cx: &App) -> Option<meh_proto::event::ReplyTo> {
-        let explicit = self.explicit_reply_to(cx);
-        let ambient = self.active_ambient_reply(window, cx);
+    fn reply_to(&self, pane: Pane, window: &Window, cx: &App) -> Option<meh_proto::event::ReplyTo> {
+        let explicit = self.explicit_reply_to(pane, cx);
+        let ambient = self.active_ambient_reply(pane, window, cx);
         meh_client::replies::effective_reply(explicit.as_ref(), ambient.as_ref())
     }
 
     pub fn clear_reply_to(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
-        let Some(of) = draft_of(self.at) else {
+        let pane = self.composing();
+        let Some(of) = draft_of(self.at_in(pane)) else {
             return false;
         };
         if self.hub.read(cx).drafts().reply_to(&of).is_some() {
-            if let Some((active_thread, tab_key, ambient)) = self.raw_ambient_reply(window, cx) {
+            if let Some((active_thread, tab_key, ambient)) =
+                self.raw_ambient_reply(pane, window, cx)
+            {
                 self.suppress_ambient(
                     active_thread,
                     ambient_suppression_key(&ambient.to),
@@ -703,9 +753,9 @@ impl Shell {
                 .update(cx, |hub, cx| hub.set_reply_to(&of, None, cx));
             return true;
         }
-        if self.composer.is_focused(window, cx)
+        if self.composer_in(pane).is_focused(window, cx)
             && self.hub.read(cx).drafts().artifact_origin(&of).is_none()
-            && let Some((thread, tab_key, reply)) = self.raw_ambient_reply(window, cx)
+            && let Some((thread, tab_key, reply)) = self.raw_ambient_reply(pane, window, cx)
             && self.suppress_ambient(thread, ambient_suppression_key(&reply.to), Some(tab_key))
         {
             cx.notify();

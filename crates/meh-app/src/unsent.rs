@@ -23,7 +23,7 @@ impl Shell {
         Problem { what, why, .. }: &Problem,
         cx: &mut Context<Self>,
     ) {
-        if self.at != At::Thread(thread) {
+        if self.pane_of_thread(thread).is_none() {
             self.failed(what.clone(), why, cx);
         }
     }

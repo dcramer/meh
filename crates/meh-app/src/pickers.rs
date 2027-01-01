@@ -12,6 +12,7 @@ use crate::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use meh_client::tabs::Pane;
 use meh_client::{
     compose::{self, Place, ProjectChoice},
     devices, formatting, harness, limits, load,
@@ -240,10 +241,13 @@ impl Shell {
         below(lines, footer)
     }
 
-    pub fn profile_lines(&self, cx: &App) -> Vec<Line> {
+    pub fn profile_lines(&self, pane: Pane, cx: &App) -> Vec<Line> {
         let hub = self.hub.read(cx);
-        let space = self.at.thread().and_then(|it| hub.board.space_start(it));
-        let target = match self.at {
+        let space = self
+            .at_in(pane)
+            .thread()
+            .and_then(|it| hub.board.space_start(it));
+        let target = match self.at_in(pane) {
             At::New(Some(target)) => Some(target),
             _ if space.is_some() => None,
             _ => return vec![],
@@ -260,7 +264,7 @@ impl Shell {
         let now = meh_client::now_ms();
         let start = match &space {
             Some((_, start)) => start,
-            None => self.composer.start(),
+            None => self.composer_in(pane).start(),
         };
         let on = start.on.as_ref();
         let place = match on {
@@ -338,16 +342,16 @@ impl Shell {
         below(lines, last)
     }
 
-    pub fn model_lines(&self, cx: &App) -> Vec<Line> {
-        let (Some(profile), Some(choice)) = (self.profile(cx), self.choice(cx)) else {
+    pub fn model_lines(&self, pane: Pane, cx: &App) -> Vec<Line> {
+        let (Some(profile), Some(choice)) = (self.profile(pane, cx), self.choice(pane, cx)) else {
             return vec![];
         };
         let index = &self.hub.read(cx).index;
-        let offered = match self.at {
+        let offered = match self.at_in(pane) {
             At::Thread(thread) => index.threads.get(&thread).map_or(vec![], |listed| {
                 agents::offered_on(index, listed.worker, profile)
             }),
-            At::New(Some(project)) => self.composer.start().offered(index, project),
+            At::New(Some(project)) => self.composer_in(pane).start().offered(index, project),
             _ => vec![],
         };
         let now = meh_client::now_ms();
@@ -373,7 +377,7 @@ impl Shell {
             off: offer.room.is_out(),
             on: offer.is_chosen,
             ..Line::new(offer.model.name.clone(), move |shell, window, cx| {
-                shell.switch_model(&offer, window, cx)
+                shell.switch_model(pane, &offer, window, cx)
             })
         };
         let front = menu.front.into_iter().enumerate();
@@ -384,7 +388,7 @@ impl Shell {
         let mut lines: Vec<_> = numbered.collect();
         if !menu.efforts.is_empty() {
             lines.push(Line::default());
-            lines.push(effort_line(menu.efforts));
+            lines.push(effort_line(pane, menu.efforts));
         }
         if !menu.more.is_empty() {
             let more = menu.more.into_iter().map(line).collect();
@@ -394,11 +398,11 @@ impl Shell {
         lines
     }
 
-    pub fn render_model_notes(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub fn render_model_notes(&self, pane: Pane, cx: &mut Context<Self>) -> Option<AnyElement> {
         let hub = self.hub.read(cx);
-        let profile = hub.index.state.profiles.get(&self.profile(cx)?)?;
+        let profile = hub.index.state.profiles.get(&self.profile(pane, cx)?)?;
         let elsewhere = harness::limits_seen_elsewhere(&profile.account);
-        let running = matches!(self.at, At::Thread(thread)
+        let running = matches!(self.at_in(pane), At::Thread(thread)
             if hub.index.threads.get(&thread).is_some_and(|l| l.status.is_in_a_turn()));
         if elsewhere.is_none() && !running {
             return None;
@@ -433,20 +437,32 @@ impl Shell {
         Some(notes.into_any_element())
     }
 
-    fn switch_model(&mut self, to: &Offer, window: &mut Window, cx: &mut Context<Self>) {
+    fn switch_model(
+        &mut self,
+        pane: Pane,
+        to: &Offer,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(words) = to.effort_changed() {
             self.cant(words, cx);
         }
-        self.choose_model(to.choice.clone(), window, cx);
+        self.choose_model(pane, to.choice.clone(), window, cx);
     }
 
-    fn choose_model(&mut self, choice: ModelChoice, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(space) = self.space_to_start(cx) {
+    fn choose_model(
+        &mut self,
+        pane: Pane,
+        choice: ModelChoice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(space) = self.space_to_start(pane, cx) {
             return self.change_space_start(space, |start| start.pick_model(choice), cx);
         }
-        match self.at {
+        match self.at_in(pane) {
             At::Thread(thread) => {
-                if self.choice(cx).as_ref() != Some(&choice) {
+                if self.choice(pane, cx).as_ref() != Some(&choice) {
                     self.tell(
                         ChooseModel {
                             thread,
@@ -464,12 +480,12 @@ impl Shell {
     }
 }
 
-fn effort_line(efforts: Vec<Effort>) -> Line {
+fn effort_line(pane: Pane, efforts: Vec<Effort>) -> Line {
     let level = |effort: Effort| Line {
         on: effort.is_chosen,
         right: if effort.is_usual { "Default" } else { "" }.into(),
         ..Line::new(effort.name, move |shell, window, cx| {
-            shell.choose_model(effort.choice.clone(), window, cx)
+            shell.choose_model(pane, effort.choice.clone(), window, cx)
         })
     };
     let words = "Higher effort is more thorough, but it's slower and uses more.";

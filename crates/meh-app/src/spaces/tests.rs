@@ -5,6 +5,7 @@ use crate::{
     shell::{At, Shell},
 };
 use gpui_kit::*;
+use meh_client::tabs::Pane;
 use meh_client::{
     drafts::Of,
     spaces::{self, promote_draft, promoted_space_name},
@@ -107,7 +108,9 @@ fn a_space_is_made_begun_and_deleted_from_the_window() {
         for name in ["Home", "Pantry", "Old laptop"] {
             its.opens(name, cx).await;
             its.draws_every_panel(cx).await;
-            let is_unavailable = its.does(cx, |shell, _, cx| shell.why_unavailable(cx).is_some());
+            let is_unavailable = its.does(cx, |shell, _, cx| {
+                shell.why_unavailable(Pane::Main, cx).is_some()
+            });
             assert_eq!(is_unavailable, name == "Old laptop");
         }
 
@@ -131,8 +134,14 @@ fn a_space_is_made_begun_and_deleted_from_the_window() {
 
         its.draws_every_panel(cx).await;
         its.does(cx, |shell, window, cx| {
-            assert!(shell.space_to_start(cx).is_some(), "it hasn't begun");
-            assert!(!shell.profile_lines(cx).is_empty(), "you pick who runs it");
+            assert!(
+                shell.space_to_start(Pane::Main, cx).is_some(),
+                "it hasn't begun"
+            );
+            assert!(
+                !shell.profile_lines(Pane::Main, cx).is_empty(),
+                "you pick who runs it"
+            );
             let At::Thread(thread) = shell.at else {
                 panic!("the space is open");
             };
@@ -143,13 +152,15 @@ fn a_space_is_made_begun_and_deleted_from_the_window() {
                 .composer
                 .field_for_test()
                 .update(cx, |field, cx| field.set_value("Plan the beds", window, cx));
-            shell.send(window, cx);
+            shell.send(Pane::Main, window, cx);
         });
         its.waits("its first message", cx, |shell, cx| {
             named(shell, "Garden", cx).is_some_and(|(_, its)| its.has_begun)
         })
         .await;
-        let is_begun = its.does(cx, |shell, _, cx| shell.space_to_start(cx).is_none());
+        let is_begun = its.does(cx, |shell, _, cx| {
+            shell.space_to_start(Pane::Main, cx).is_none()
+        });
         assert!(is_begun);
 
         let (_, pantry) = its.opens("Pantry", cx).await;
@@ -670,7 +681,10 @@ fn promote_to_space_menu_prefill_and_seeded_draft() {
             assert!(shell.setup.is_none());
             let (_, summary) = named(shell, &expected_project_name, cx).unwrap();
             assert!(!summary.has_begun, "must not auto-send a turn");
-            assert!(shell.space_to_start(cx).is_some(), "space is still unbegun");
+            assert!(
+                shell.space_to_start(Pane::Main, cx).is_some(),
+                "space is still unbegun"
+            );
             let of = Of::Thread(summary.thread_id);
             assert_eq!(shell.hub.read(cx).drafts().text(&of), expected_draft);
             assert_eq!(shell.composer.value(cx).as_str(), expected_draft);
@@ -681,9 +695,9 @@ fn promote_to_space_menu_prefill_and_seeded_draft() {
                 .composer
                 .field_for_test()
                 .update(cx, |field, cx| field.set_value(edited.clone(), window, cx));
-            shell.composer_changed(cx);
+            shell.composer_changed(Pane::Main, cx);
             assert_eq!(shell.hub.read(cx).drafts().text(&of), edited);
-            assert!(shell.space_to_start(cx).is_some());
+            assert!(shell.space_to_start(Pane::Main, cx).is_some());
         });
 
         its.does(cx, |shell, window, cx| {

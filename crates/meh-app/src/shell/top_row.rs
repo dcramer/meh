@@ -48,6 +48,7 @@ const DRAG_ROOM: f32 = 48.;
 const TITLE_MIN: f32 = 30.;
 const ROOM_FOR_WAITING_WORDS: f32 = 260.;
 const ROOM_BESIDE_ONE_TAB: f32 = 170.;
+const LONE_TAB_DRAG: f32 = 8.;
 const MIN_ROOM_FOR_TABS: f32 = 170.;
 const WHY_OLD_WIDTH: f32 = 26.;
 const CHAR_WIDTH: f32 = 7.4;
@@ -667,7 +668,7 @@ impl Shell {
                 .on_click(cx.listener(|shell, _, window, cx| shell.leave_settings(window, cx)))
         });
         let is_lone = row.more.is_none() && row.tabs.len() <= 1;
-        let min_drag = if is_lone { 8. } else { 0. };
+        let has_drag_room = is_lone && tabs_available >= MIN_SPLIT_TAB + LONE_TAB_DRAG;
         let row_bounds = match self.is_split_expanded() {
             true => self.split_drag_row.clone(),
             false => self.tab_drag_row.clone(),
@@ -689,7 +690,10 @@ impl Shell {
                 line.child(clipped_tabs(row.tabs))
             })
             .children(row.more.map(centered))
-            .child(div().flex_1().min_w(px(min_drag)))
+            .child(match has_drag_room {
+                true => div().flex_1().min_w(px(LONE_TAB_DRAG)),
+                false => div().flex_1().ml(px(-TAB_GAP)),
+            })
             .children(waits.map(|(button, _)| centered(button.into_any_element())))
             .children(trouble.map(centered))
             .children(artifact_actions.map(|actions| centered(actions).min_w_0()))

@@ -143,7 +143,7 @@ pub struct AppState {
     pub signs_in_to: Option<SignInTo>,
     pub last_used: Option<WindowId>,
     pub answered_in: BTreeMap<QuestionId, WindowId>,
-    pub on_screen: Option<ThreadId>,
+    pub on_screen: Vec<ThreadId>,
     open: BTreeMap<WindowId, BTreeSet<ThreadId>>,
     pub moves_to: Option<DeviceId>,
     pub cancels_move: bool,
@@ -241,7 +241,7 @@ impl AppState {
             signs_in_to: None,
             last_used: None,
             answered_in: BTreeMap::new(),
-            on_screen: None,
+            on_screen: vec![],
             open: BTreeMap::new(),
             moves_to: None,
             cancels_move: false,
@@ -502,7 +502,7 @@ impl AppState {
         self.signs_in_to = None;
         self.approving = None;
         self.open.clear();
-        self.on_screen = None;
+        self.on_screen.clear();
         self.moves_to = None;
         self.cancels_move = false;
         self.prefs.forget_gateway();
@@ -852,7 +852,7 @@ impl AppState {
         if self.shut_out().is_some() {
             return;
         }
-        if cx.active_window().is_some() && self.on_screen == Some(thread) {
+        if cx.active_window().is_some() && self.on_screen.contains(&thread) {
             return;
         }
         let Some(title) = meh_client::title_and_where(&self.board.index, thread) else {

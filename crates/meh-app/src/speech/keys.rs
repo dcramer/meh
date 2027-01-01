@@ -22,7 +22,7 @@ impl Shell {
     pub fn talk_key_pressed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.talk_key.lifts = None;
         if !std::mem::replace(&mut self.talk_key.is_down, true) {
-            self.press_to_talk(window, cx);
+            self.press_to_talk(self.composing(), window, cx);
         }
     }
 

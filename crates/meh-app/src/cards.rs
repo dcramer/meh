@@ -379,7 +379,7 @@ pub fn open(
     cx: &mut Context<Shell>,
 ) -> Option<Box<dyn OpenCard>> {
     match &id.key {
-        Key::Overview => None,
+        Key::Overview | Key::Subthread(_) => None,
         Key::Tool(name) if name == TERMINAL_PANEL => Some(Box::new(terminal::TerminalCard::open(
             id.thread, args, window, cx,
         ))),

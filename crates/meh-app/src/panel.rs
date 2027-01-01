@@ -306,7 +306,9 @@ impl Shell {
     }
 
     fn card_id(&self, key: Option<&Key>) -> Option<CardId> {
-        let key = key.filter(|key| **key != Key::Overview)?.clone();
+        let key = key
+            .filter(|key| **key != Key::Overview && key.subthread().is_none())?
+            .clone();
         Some(CardId::new(self.side.thread?, key))
     }
 
@@ -348,7 +350,7 @@ impl Shell {
     }
 
     pub(crate) fn note_used_pane(&mut self, at: Point<Pixels>, window: &Window) {
-        let composer = self.composer_bounds.get();
+        let composer = self.composer.bounds.get();
         let is_in_composer = composer.is_some_and(|composer| composer.contains(&at));
         let is_in_a_pane = at.y > px(titlebar::HEADER) && !is_in_composer && self.over.is_none();
         if !is_in_a_pane || !self.is_right_pane_visible(window) {
@@ -1349,7 +1351,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let width = f32::from(self.room.get()).max(320.);
+        let width = f32::from(self.composer.room.get()).max(320.);
         self.render_split_body(width, window, cx)
     }
 
@@ -1368,7 +1370,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let width = f32::from(self.room.get()).max(320.);
+        let width = f32::from(self.composer.room.get()).max(320.);
         let tab = self.side.tabs.main_active().cloned();
         self.render_tab(tab, width, window, cx)
     }
@@ -1387,6 +1389,9 @@ impl Shell {
         };
         if tab.key == Key::Overview {
             return self.render_overview(window, cx);
+        }
+        if tab.key.subthread().is_some() {
+            return self.render_beside(window, cx);
         }
         let Some(thread) = self.side.thread else {
             return div().into_any_element();
@@ -1870,7 +1875,7 @@ impl Shell {
                             hub.board.prefill_artifact_message(&of, origin, &text);
                             cx.notify();
                         });
-                        self.follow_draft(window, cx);
+                        self.follow_draft(Pane::Main, window, cx);
                         self.composer.move_cursor_to_end(cx);
                         self.let_go_of_page(cx);
                         self.prompt_enter_guard.arm(std::time::Instant::now());
@@ -1955,7 +1960,7 @@ impl Shell {
         }
         self.cancel_talk_for(&of, cx);
         self.composer.untouched = None;
-        self.follow_draft(window, cx);
+        self.follow_draft(Pane::Main, window, cx);
         self.composer.move_cursor_to_end(cx);
         self.let_go_of_page(cx);
         self.composer.focus(window, cx);
@@ -2084,7 +2089,7 @@ impl Shell {
         let look = look(cx);
         let icon_of_screens = |_: &str, _: &App| "monitor".to_owned();
         let ctx = RenderCardCtx {
-            width: f32::from(self.room.get()),
+            width: f32::from(self.composer.room.get()),
             is_expanded: true,
             ambient_suppressed: false,
             holes: &self.holes,
@@ -2154,7 +2159,7 @@ impl Shell {
             .unwrap_or_else(|| "Artifact".to_owned());
         let icon_of_screens = |_: &str, _: &App| "monitor".to_owned();
         let ctx = RenderCardCtx {
-            width: f32::from(self.room.get()),
+            width: f32::from(self.composer.room.get()),
             is_expanded: true,
             ambient_suppressed: false,
             holes: &self.holes,
