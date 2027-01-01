@@ -299,7 +299,14 @@ async function inside({ app, mehd, size, wsl, many, reach: whoConnects, github: 
     }
     return JSON.parse(read(names) || '[]');
   };
-  const middle = ({ at: [x, y, width, height] }) => [x + width / 2, y + height / 2].map(Math.round);
+  const along = ({ at: [x, y, width, height] }, part) => [x + width * part, y + height / 2].map(Math.round);
+  const middle = (spot) => along(spot, 1 / 2);
+  const holds = ({ at: [x, y, width, height] }, [left, top]) => left >= x && left < x + width && top >= y && top < y + height;
+  const besideWhatIsInIt = (spot, all) => {
+    const [x, y, width, height] = spot.at;
+    const inside = all.filter(({ at }) => at[2] < width && holds(spot, at) && at[0] + at[2] <= x + width && at[1] + at[3] <= y + height);
+    return [1 / 2, 1 / 4, 3 / 4].map((part) => along(spot, part)).find((point) => !inside.some((its) => holds(its, point))) ?? middle(spot);
+  };
 
   async function find(name, scrolls = () => false) {
     if (/^\d+,\d+$/.test(name)) return name.split(',');
@@ -317,11 +324,12 @@ async function inside({ app, mehd, size, wsl, many, reach: whoConnects, github: 
         end = Date.now() + 20_000;
         continue;
       }
-      const found = pick(spots().filter(isSeen), name);
+      const seen = spots().filter(isSeen);
+      const found = pick(seen, name);
       if (found.length > 1) {
         throw new Error(`${found.length} are called ${name}: ${found.map(whole).join(' | ')}. Say more of it, or ${name}#1`);
       }
-      const at = found.length ? middle(found[0]).join() : '';
+      const at = found.length ? besideWhatIsInIt(found[0], seen).join() : '';
       if (at && at === last) return at.split(',');
       last = at;
     }
