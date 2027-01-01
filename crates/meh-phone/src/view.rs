@@ -234,12 +234,24 @@ fn one_found(
             "archived": its.is_archived,
             "state": its.mark,
             "working": its.mark == State::Working && connected,
+            "said": its.said.as_ref().map(said),
         }),
     };
     if let Some(tile) = project_tile {
         row["project_icon"] = tile;
     }
     row
+}
+
+fn said(said: &search::Quoted) -> Value {
+    let parts = said.parts_in_a_row().into_iter();
+    let parts = parts.map(|(text, is_found)| json!({"text": text, "found": is_found}));
+    json!({
+        "seq": said.seq,
+        "words": said.words(),
+        "icon": said.icon,
+        "parts": parts.collect::<Vec<_>>(),
+    })
 }
 
 fn thread_aloud(row: &sidebar::Row) -> String {

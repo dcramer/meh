@@ -20,10 +20,6 @@ pub fn has_room_beside(window: Pixels) -> bool {
 }
 
 pub fn render_said_in_a_row(said: &Quoted, look: &AppTheme) -> Div {
-    let who = match said.by.as_str() {
-        "You" => "You: ",
-        _ => "",
-    };
     div()
         .flex()
         .items_center()
@@ -32,29 +28,32 @@ pub fn render_said_in_a_row(said: &Quoted, look: &AppTheme) -> Div {
         .text_size(ui::text::NOTE)
         .line_height(relative(1.4))
         .children(said.icon.map(|name| did(name, look)))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .child(render_line(said, who, look)),
-        )
+        .child(div().flex_1().min_w_0().truncate().child(render_line(
+            said,
+            said.parts_in_a_row(),
+            look,
+        )))
 }
 
 fn did(icon: &str, look: &AppTheme) -> Svg {
     ui::icon(icon).size(px(12.)).text_color(look.quiet)
 }
 
-fn render_line(said: &Quoted, before: &str, look: &AppTheme) -> Div {
+fn render_line(said: &Quoted, parts: Vec<(&str, bool)>, look: &AppTheme) -> Div {
     let marked = HighlightStyle {
         color: Some(look.text.into()),
         font_weight: Some(FontWeight::MEDIUM),
         ..HighlightStyle::default()
     };
-    let skipped = before.len();
-    let found = said.found.iter();
-    let found = found.map(|at| (at.start + skipped..at.end + skipped, marked));
-    let line = StyledText::new(format!("{before}{}", said.line)).with_highlights(found);
+    let (mut line, mut found) = (String::new(), vec![]);
+    for (text, is_found) in parts {
+        let start = line.len();
+        line.push_str(text);
+        if is_found {
+            found.push((start..line.len(), marked));
+        }
+    }
+    let line = StyledText::new(line).with_highlights(found);
     div()
         .when(said.icon.is_some(), |line| line.font_family(MONO))
         .child(line)
@@ -184,7 +183,7 @@ fn render_said(said: &Quoted, look: &AppTheme) -> Div {
     } else {
         ui::text::CONTROL
     };
-    let line = render_line(said, "", look)
+    let line = render_line(said, said.parts(), look)
         .text_color(look.quiet)
         .text_size(size)
         .line_height(px(20.))

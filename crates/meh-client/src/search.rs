@@ -161,6 +161,26 @@ impl Quoted {
         let words: BTreeSet<_> = words.map(str::to_owned).collect();
         words.into_iter().collect()
     }
+
+    pub fn parts_in_a_row(&self) -> Vec<(&str, bool)> {
+        let yours = (self.by == "You").then_some(("You: ", false));
+        yours.into_iter().chain(self.parts()).collect()
+    }
+
+    pub fn parts(&self) -> Vec<(&str, bool)> {
+        let mut parts = vec![];
+        let mut end = 0;
+        for at in &self.found {
+            let between = self.line.get(end..at.start);
+            if let Some((between, found)) = between.zip(self.line.get(at.clone())) {
+                parts.extend([(between, false), (found, true)]);
+                end = at.end;
+            }
+        }
+        parts.extend(self.line.get(end..).map(|rest| (rest, false)));
+        parts.retain(|(text, _)| !text.is_empty());
+        parts
+    }
 }
 
 fn what_it_did(by: By) -> Option<&'static str> {
@@ -363,6 +383,28 @@ pub(crate) mod tests {
             found: vec![4..11, 12..17, 24..31, 90..99],
         };
         assert_eq!(said.words(), ["refresh", "token"]);
+    }
+
+    #[test]
+    fn a_line_falls_into_what_was_found_and_the_rest() {
+        let said = |by: &str, found: &[Range<usize>]| Quoted {
+            seq: 7,
+            by: by.into(),
+            icon: None,
+            age: String::new(),
+            line: "Größe, then size".into(),
+            found: found.to_vec(),
+        };
+        let parts = [("You: ", false), ("Größe", true), (", then size", false)];
+        assert_eq!(
+            said("You", std::slice::from_ref(&(0..7))).parts_in_a_row(),
+            parts
+        );
+        let whole = [("Größe, then size", false)];
+        assert_eq!(said("Claude", &[]).parts(), whole);
+        assert_eq!(said("Claude", &[0..3, 90..99]).parts(), whole);
+        let overlapping = [("Größe", true), (", then size", false)];
+        assert_eq!(said("Claude", &[0..7, 2..7]).parts(), overlapping);
     }
 
     #[test]

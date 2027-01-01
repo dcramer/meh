@@ -747,6 +747,10 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         ask("clear_artifact_origin", "key" to key)
     }
 
+    fun jumpTo(thread: String, said: JSONObject) {
+        ask("jump_to", "thread" to thread, "seq" to said.getLong("seq"), "words" to said.getJSONArray("words"))
+    }
+
     fun jumpToReply(thread: String) {
         ask("jump_to_reply", "thread" to thread)
     }

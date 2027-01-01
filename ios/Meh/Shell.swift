@@ -474,6 +474,7 @@ struct Shell: View {
 
     private func go(to place: Place) {
         gateway.chose(place.thread)
+        if place.thread != nil { panelWide = false }
         move(to: place)
     }
 

@@ -33,9 +33,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -69,7 +72,8 @@ fun Sidebar(
     var renamingArtifact by remember { mutableStateOf<Pair<String, String>?>(null) }
     var query by remember { mutableStateOf(if (looking) gateway.typed.orEmpty() else "") }
     val typed = query.trim()
-    val groups = gateway.found?.takeIf { it.str("typed") == typed }?.rows("groups").orEmpty()
+    val heard = gateway.found?.takeIf { typed.isNotEmpty() }
+    val groups = heard?.rows("groups").orEmpty()
     val pages = gateway.state.rows("pages")
     val threadSections = gateway.state.rows("sections")
     val listState = rememberLazyListState()
@@ -128,10 +132,13 @@ fun Sidebar(
             gateway.ask("compose", "project" to place.str("project"))
         }
         Place.found(place)?.let(::go)
+        row.obj("said")?.let { gateway.jumpTo(place.str("thread"), it) }
     }
     LaunchedEffect(typed, gateway.standing) {
-        if (typed.isBlank()) gateway.found = null
-        else {
+        if (typed.isBlank()) {
+            gateway.found = null
+            gateway.ask("jump", "typed" to "")
+        } else {
             delay(120)
             gateway.ask("jump", "typed" to typed)
         }
@@ -389,8 +396,15 @@ fun Sidebar(
                             Result(row, turnIndex, turnCount) { found(row) }
                         }
                     }
-                    if (groups.isEmpty()) item(key = "no-matches") {
-                        Text("No matches.", Modifier.padding(Edge.icon), style = Type.threadTitle, color = look.quiet)
+                    heard?.str("empty")?.ifEmpty { null }?.let { empty ->
+                        item(key = "no-matches") {
+                            Text(empty, Modifier.padding(Edge.icon), style = Type.threadTitle, color = look.quiet)
+                        }
+                    }
+                    heard?.str("note")?.ifEmpty { null }?.let { note ->
+                        item(key = "found-note") {
+                            Text(note, Modifier.padding(Edge.icon), style = Type.note, color = look.quiet)
+                        }
                     }
                 }
             }
@@ -787,8 +801,11 @@ private fun Beside(words: String, modifier: Modifier = Modifier.widthIn(max = 96
 @Composable
 private fun Result(row: JSONObject, turnIndex: Int, turnCount: Int, choose: () -> Unit) {
     val look = LocalLook.current
+    val said = row.obj("said")
+    val height = if (said == null) Size.thread else Size.needsYouThread
     Row(
-        Modifier.fillMaxWidth().heightIn(min = Size.thread.grown).press(action = choose).padding(horizontal = Edge.icon),
+        Modifier.fillMaxWidth().heightIn(min = height.grown).press(action = choose)
+            .padding(horizontal = Edge.icon, vertical = if (said == null) 0.dp else 9.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Edge.markGap)
     ) {
         val projectIcon = row.obj("project_icon")
@@ -807,17 +824,48 @@ private fun Result(row: JSONObject, turnIndex: Int, turnCount: Int, choose: () -
             Text(row.str("title"), modifier, color = if (row.bool("archived")) look.quiet else look.text,
                 style = Type.threadTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (LocalDensity.current.isLargeText) Column(Modifier.weight(1f).padding(vertical = 5.dp)) {
-            title(Modifier)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Beside(row.str("detail"), Modifier.weight(1f, fill = false))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (LocalDensity.current.isLargeText) Column(Modifier.padding(vertical = 5.dp)) {
+                title(Modifier)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Beside(row.str("detail"), Modifier.weight(1f, fill = false))
+                    Beside(row.str("age"), Modifier)
+                }
+            } else Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Edge.markGap)
+            ) {
+                title(Modifier.weight(1f))
+                Beside(row.str("detail"))
                 Beside(row.str("age"), Modifier)
             }
-        } else {
-            title(Modifier.weight(1f))
-            Beside(row.str("detail"))
-            Beside(row.str("age"), Modifier)
+            said?.let { FoundLine(it) }
         }
+    }
+}
+
+@Composable
+private fun FoundLine(said: JSONObject) {
+    val look = LocalLook.current
+    val isCode = !said.isNull("icon")
+    val line = buildAnnotatedString {
+        for (part in said.rows("parts")) {
+            if (part.bool("found")) {
+                withStyle(SpanStyle(color = look.text, fontWeight = FontWeight.Medium)) { append(part.str("text")) }
+            } else {
+                append(part.str("text"))
+            }
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (isCode) Icon(said.str("icon"), 12.dp)
+        Text(
+            line,
+            color = look.quiet,
+            style = if (isCode) Type.mono(Size.note) else Type.note,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

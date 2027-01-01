@@ -1098,6 +1098,10 @@ final class Gateway {
         tell(["ask": "clear_artifact_origin", "key": key])
     }
 
+    func jump(to thread: String, at said: FoundMessage) {
+        tell(["ask": "jump_to", "thread": thread, "seq": said.seq, "words": said.words])
+    }
+
     func jumpToReply(thread: String) {
         tell(["ask": "jump_to_reply", "thread": thread])
     }
@@ -1216,7 +1220,10 @@ final class Gateway {
             )
         case "found":
             let groups = said["groups"] as? [[String: Any]] ?? []
-            found = HeardFound(typed: said["typed"] as? String ?? "", groups: Sidebar.read(groups))
+            found = HeardFound(
+                typed: said["typed"] as? String ?? "", groups: Sidebar.read(groups),
+                empty: said["empty"] as? String, note: said["note"] as? String
+            )
         case "start_over": startOver = said["project"] as? String
         case "left": left = said["project"] as? String ?? ""
         case "sign_in":

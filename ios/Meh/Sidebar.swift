@@ -3,6 +3,32 @@ import SwiftUI
 struct HeardFound: Equatable, Sendable {
     let typed: String
     let groups: [FoundGroup]
+    let empty: String?
+    let note: String?
+}
+
+struct FoundMessage: Equatable, Sendable {
+    struct Part: Equatable, Sendable {
+        let text: String
+        let isFound: Bool
+    }
+
+    let seq: UInt64
+    let words: [String]
+    let icon: String?
+    let parts: [Part]
+
+    var line: String { parts.map(\.text).joined() }
+
+    init?(_ said: [String: Any]) {
+        guard let seq = (said["seq"] as? NSNumber)?.uint64Value else { return nil }
+        self.seq = seq
+        words = said["words"] as? [String] ?? []
+        icon = said["icon"] as? String
+        parts = (said["parts"] as? [[String: Any]] ?? []).map {
+            Part(text: $0["text"] as? String ?? "", isFound: $0["found"] as? Bool ?? false)
+        }
+    }
 }
 
 struct FoundGroup: Identifiable, Equatable, Sendable {
@@ -24,9 +50,10 @@ struct Found: Identifiable, Equatable, Sendable {
     let place: Place?
     let project: String?
     let opensNewSpace: Bool
+    let message: FoundMessage?
 
     var said: String {
-        [title, isArchived ? "Archived" : "", detail, age].filter { !$0.isEmpty }.joined(separator: ", ")
+        [title, isArchived ? "Archived" : "", detail, age, message?.line ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }
 
@@ -58,6 +85,8 @@ struct Sidebar: View {
     @State private var looking = ""
     @FocusState private var searching: Bool
     @State private var found: [FoundGroup] = []
+    @State private var nothingFound: String?
+    @State private var foundNote: String?
     @State private var showsReachability = false
     @State private var renamingArtifact: RenamedArtifact?
     @State private var visibleFound: Set<String> = []
@@ -201,9 +230,15 @@ struct Sidebar: View {
                             }
                             rows(of: group, rings: foundRings)
                         }
-                        if found.isEmpty {
-                            Text("No matches.")
+                        if let nothingFound {
+                            Text(nothingFound)
                                 .font(.threadTitle)
+                                .foregroundStyle(look.quiet)
+                                .padding(Self.toIcon)
+                        }
+                        if let foundNote {
+                            Text(foundNote)
+                                .font(.note)
                                 .foregroundStyle(look.quiet)
                                 .padding(Self.toIcon)
                         }
@@ -473,6 +508,7 @@ struct Sidebar: View {
             gateway.tell(["ask": "compose", "project": project])
         }
         go(place)
+        if let message = found.message, let thread = place.thread { gateway.jump(to: thread, at: message) }
     }
 
     private func go(_ chosen: Place) {
@@ -505,7 +541,8 @@ struct Sidebar: View {
         guard !Task.isCancelled else { return }
         let typed = looking.trimmingCharacters(in: .whitespaces)
         guard !typed.isEmpty else {
-            (found, gateway.found) = ([], nil)
+            (found, nothingFound, foundNote, gateway.found) = ([], nil, nil, nil)
+            gateway.tell(["ask": "jump", "typed": ""])
             return
         }
         gateway.tell(["ask": "jump", "typed": typed])
@@ -514,7 +551,7 @@ struct Sidebar: View {
     private func show(_ heard: HeardFound?) {
         let typed = looking.trimmingCharacters(in: .whitespaces)
         guard let heard, heard.typed == typed else { return }
-        found = heard.groups
+        (found, nothingFound, foundNote) = (heard.groups, heard.empty, heard.note)
     }
 
     static func read(_ groups: [[String: Any]]) -> [FoundGroup] {
@@ -573,7 +610,8 @@ struct Sidebar: View {
             working: one["working"] as? Bool ?? false,
             place: goes,
             project: place["page"] == nil ? place["project"] as? String : nil,
-            opensNewSpace: place["new_space"] != nil
+            opensNewSpace: place["new_space"] != nil,
+            message: (one["said"] as? [String: Any]).flatMap(FoundMessage.init)
         )
     }
 
@@ -1209,23 +1247,44 @@ private struct FoundRow: View {
                         boxSize: Size.markColumn
                     )
                 }
-                BesideOrBelow(spacing: 8, isApart: false) {
-                    Text(found.title)
-                        .font(.threadTitle)
-                        .foregroundStyle(found.isArchived ? look.quiet : look.text)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                } second: {
-                    if !found.detail.isEmpty || !found.age.isEmpty { about }
+                VStack(alignment: .leading, spacing: 2) {
+                    BesideOrBelow(spacing: 8, isApart: false) {
+                        Text(found.title)
+                            .font(.threadTitle)
+                            .foregroundStyle(found.isArchived ? look.quiet : look.text)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } second: {
+                        if !found.detail.isEmpty || !found.age.isEmpty { about }
+                    }
+                    if let message = found.message { line(of: message) }
                 }
             }
             .padding(.horizontal, Sidebar.toIcon)
-            .holdsText(Size.thread)
+            .padding(.vertical, found.message == nil ? 0 : 9)
+            .holdsText(found.message == nil ? Size.thread : Size.needsYouThread)
             .contentShape(Rectangle())
         }
         .buttonStyle(Press())
         .accessibilityLabel(found.said)
         .named(found.title)
+    }
+
+    private func line(of message: FoundMessage) -> some View {
+        let words = message.parts.reduce(Text(verbatim: "")) { line, part in
+            let text = Text(verbatim: part.text)
+            return line + (part.isFound ? text.fontWeight(.medium).foregroundStyle(look.text) : text)
+        }
+        return HStack(spacing: 6) {
+            if let icon = message.icon {
+                Icon(name: icon, size: 12).foregroundStyle(look.quiet)
+            }
+            words
+                .font(message.icon == nil ? .note : .mono(Size.note))
+                .foregroundStyle(look.quiet)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
     private var about: some View {
