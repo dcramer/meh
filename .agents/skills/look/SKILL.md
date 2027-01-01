@@ -1,6 +1,6 @@
 ---
 name: look
-description: Open a throwaway copy of the meh desktop app on a hidden display, use it by clicking things by name, and take screenshots. Use when asked to check, screenshot or QA the UI, try something in the app or reproduce a UI bug, and after changing what people see in crates/meh-app or web/conversation, before calling it done. Not for the iPhone app (ios).
+description: Open a throwaway copy of the meh desktop app on a hidden display, use it by clicking things by name, and take screenshots. Use before showing someone a mock or proposal for the UI, when asked to check, screenshot or QA it, try something in the app or reproduce a UI bug, and after changing what people see in crates/meh-app or web/conversation, before calling it done. Not for the iPhone app (ios).
 ---
 
 # Look at the app
@@ -25,6 +25,17 @@ mise look stop
 What you type decides what the pretend agents do. Any message gets a question from Claude and then an edit. `quick`, `long`, `slow`,
 `fail` and `wait` do what they say. For another state, such as pull requests, subthreads, connectors, limits or a service that fails,
 read [pretend.md](pretend.md).
+
+## Show a proposal
+
+For a screen that exists, don't draw a mock. Make the change on your branch, as rough as it can be, and show pictures of the app. Then
+its words, states and everything around it are real. For the phones, `mise ios` and `mise android` take pictures too.
+
+- Show it beside today's, with the states it changes.
+- Each open question is a picture of each option, with the one you'd pick. What isn't worth a picture, decide yourself.
+- A remark gets new pictures. Finish and land it once they pick.
+
+Only something brand new, or several directions at once, is quicker as HTML. Start that from a picture of the app too.
 
 ## The conversation page alone
 
