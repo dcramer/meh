@@ -21,7 +21,10 @@ use crate::{
     worker::WorkerError,
 };
 use meh_daemon_common::{home::Home, mcp::Refusal};
-use meh_harness::Host;
+use meh_harness::{
+    Host,
+    process::{DYING, GRACE},
+};
 use meh_link::{api::Takes, dev_overrides, pairing::Bytes, release::Version};
 use meh_proto::{
     event::EventKind,
@@ -47,6 +50,7 @@ use tokio::{
 
 const GOES_ON_WITHIN: Duration = Duration::from_secs(2);
 const ENDS_WITHIN: Duration = Duration::from_secs(5);
+const CLOSES_WITHIN: Duration = Duration::from_secs(GRACE.as_secs() + DYING.as_secs() + 1);
 const DRAINS_WITHIN: Duration = Duration::from_millis(250);
 const ANSWERS_WITHIN: Duration = Duration::from_secs(10);
 const TAKES_A_MESSAGE_WITHIN: Duration = Duration::from_secs(60);
@@ -2024,7 +2028,7 @@ impl Engine {
 
     async fn close_and_dismiss(&self, entry: &SessionEntry) -> Result<(), String> {
         entry.state.lock().unwrap().closing = true;
-        let closed = timeout(ENDS_WITHIN, entry.agent.close()).await;
+        let closed = timeout(CLOSES_WITHIN, entry.agent.close()).await;
         let closed_cleanly = matches!(closed, Ok(Ok(())));
         let result = match closed {
             Ok(result) => result,
@@ -2183,7 +2187,7 @@ impl Engine {
         self.pending_calls.lock().unwrap().clear();
         for entry in &entries {
             threads.insert(entry.thread);
-            let _ = timeout(ENDS_WITHIN, entry.agent.close()).await;
+            let _ = timeout(CLOSES_WITHIN, entry.agent.close()).await;
         }
         let threads: Vec<_> = threads.into_iter().collect();
         scripts::stop_processes(&threads, None).await;
@@ -2238,12 +2242,16 @@ mod tests {
         event::{ModelChoice, TurnEnd},
     };
     use meh_testing::soon;
-    use std::future::pending;
-    use tokio::net::UnixStream;
+    use std::{
+        future::pending,
+        process::{Command, Stdio},
+    };
+    use tokio::{io::AsyncReadExt, net::UnixStream};
 
     enum Agent {
         NeverAnswers,
         Closes(Arc<Notify>),
+        Stubborn(Arc<meh_harness::process::Process>),
     }
 
     impl LiveAgent for Agent {
@@ -2273,12 +2281,14 @@ mod tests {
                         _ => GivenBack::Read,
                     })
                 }),
+                Self::Stubborn(_) => Box::pin(async { Ok(GivenBack::CantSay) }),
             }
         }
         fn interrupt(&self) -> Reply<'_, ()> {
             match self {
                 Self::NeverAnswers => Box::pin(pending()),
                 Self::Closes(_) => Box::pin(async { Ok(()) }),
+                Self::Stubborn(_) => Box::pin(async { Ok(()) }),
             }
         }
         fn close(&self) -> Reply<'_, ()> {
@@ -2288,6 +2298,13 @@ mod tests {
                     closed.notify_one();
                     Ok(())
                 }),
+                Self::Stubborn(process) => {
+                    let process = process.clone();
+                    Box::pin(async move {
+                        process.end().await;
+                        Ok(())
+                    })
+                }
             }
         }
         fn stop_task<'a>(&'a self, _: &'a str) -> Reply<'a, ()> {
@@ -3012,7 +3029,7 @@ mod tests {
         ));
         let closed = engine.close_session("run", CloseWhen::Always);
         assert!(matches!(
-            timeout(ENDS_WITHIN + Duration::from_secs(1), closed)
+            timeout(CLOSES_WITHIN + Duration::from_secs(1), closed)
                 .await
                 .unwrap(),
             RunnerReply::Close {
@@ -3020,6 +3037,48 @@ mod tests {
             }
         ));
         assert!(engine.is_empty());
+    }
+
+    #[tokio::test]
+    async fn closing_an_agent_that_ignores_term_leaves_no_process() {
+        let bench = Bench::new();
+        let mut child = tokio::process::Command::new("sh")
+            .args([
+                "-c",
+                "trap '' TERM; echo ready; while :; do sleep 0.1; done",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let (mut out, _stdin) = meh_harness::process::pipes(&mut child).unwrap();
+        let mut ready = [0; 6];
+        out.read_exact(&mut ready).await.unwrap();
+        let id = child.id().unwrap();
+        let process = Arc::new(meh_harness::process::Process::new(child));
+        let say = bench.runs("run", Agent::Stubborn(process));
+        drop(say);
+        let reply = bench.engine.close_session("run", CloseWhen::Always).await;
+        assert!(matches!(
+            reply,
+            RunnerReply::Close {
+                outcome: CloseOutcome::Closed
+            }
+        ));
+        let left = Command::new("kill")
+            .args(["-0", "--", &format!("-{id}")])
+            .output()
+            .unwrap();
+        if left.status.success() {
+            let _ = Command::new("kill")
+                .args(["-KILL", "--", &format!("-{id}")])
+                .output();
+        }
+        assert!(
+            !left.status.success(),
+            "the closed agent's process group is still there"
+        );
     }
 
     #[tokio::test]

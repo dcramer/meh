@@ -13,7 +13,7 @@ use tokio::{
 };
 
 pub const GRACE: Duration = Duration::from_secs(5);
-const DYING: Duration = Duration::from_secs(2);
+pub const DYING: Duration = Duration::from_secs(2);
 const BETWEEN_LOOKS: Duration = Duration::from_millis(20);
 
 pub struct Process(Mutex<Option<Group>>);

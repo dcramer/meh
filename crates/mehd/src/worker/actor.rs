@@ -73,7 +73,7 @@ use tokio::{
     time::Instant,
 };
 
-const CLOSES_WITHIN: Duration = Duration::from_secs(10);
+const CLOSES_WITHIN: Duration = Duration::from_secs(15);
 const MINUTE_MS: u64 = 60 * 1000;
 pub(crate) const WRITE_AGAIN: Duration = Duration::from_secs(5);
 const UNATTENDED_DISMISS_REASON: &str =
