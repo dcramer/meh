@@ -38,3 +38,15 @@ export function postgres(url: string): Database & { close(): Promise<void> } {
     close: () => pool.end(),
   };
 }
+
+export async function migrate(database: Database, lock: number, versionTable: string, migrations: readonly string[]): Promise<void> {
+  await database.transaction(async (query) => {
+    await query("SELECT pg_advisory_xact_lock($1)", [lock]);
+    await query(`CREATE TABLE IF NOT EXISTS ${versionTable} (version integer NOT NULL)`);
+    const [applied] = await query<{ version: number }>(`SELECT version FROM ${versionTable}`);
+    const pending = migrations.slice(applied?.version ?? 0);
+    for (const statement of pending.flatMap((migration) => migration.split(";"))) if (statement.trim()) await query(statement);
+    if (!applied) await query(`INSERT INTO ${versionTable} (version) VALUES ($1)`, [migrations.length]);
+    else if (pending.length) await query(`UPDATE ${versionTable} SET version = $1`, [migrations.length]);
+  });
+}

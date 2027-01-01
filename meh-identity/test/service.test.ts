@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { calculateJwkThumbprint, decodeProtectedHeader, exportJWK, generateKeyPair, importJWK, jwtVerify } from "jose";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { MIGRATIONS } from "../src/accounts.ts";
 import type { Config } from "../src/config.ts";
-import type { Database } from "../src/database.ts";
+import { type Database, migrate } from "../src/database.ts";
 import { IdentityService } from "../src/service.ts";
 import { isRealPostgres, testDatabase } from "./database.ts";
 
@@ -26,7 +27,7 @@ const config: Config = {
   cronSecret: "c".repeat(40),
 };
 
-let database: Database & { close(): Promise<unknown> };
+const database = await testDatabase();
 let service: IdentityService;
 let nowMs: number;
 let dana: { id: number; login: string; created_at: string };
@@ -39,9 +40,6 @@ const fetcher = (async (url: string, init?: RequestInit) => {
   return Response.json(url.endsWith("/access_token") ? { access_token: "gho_dana" } : dana);
 }) as unknown as typeof fetch;
 
-beforeAll(async () => {
-  database = await testDatabase();
-});
 afterAll(() => database.close());
 beforeEach(async () => {
   nowMs = Date.UTC(2027, 0, 1);
@@ -393,5 +391,25 @@ describe("requests", () => {
     const back = await its.handle(new Request(`${ID}/callback?${answer}`, { headers: { Cookie: cookie } }));
     expect(back.status).toBe(503);
     expect(await back.text()).toContain("Start again in meh");
+  });
+});
+
+describe("the database", () => {
+  it("keeps the rows from before versions, and gets each later migration once", async () => {
+    const [first] = MIGRATIONS;
+    const next = [first!, "ALTER TABLE accounts ADD COLUMN note text NOT NULL DEFAULT 'none'"];
+    const dropAll = () => database.query("DROP TABLE accounts, grants, codes, identity_schema_version CASCADE");
+    await dropAll();
+    await migrate(database, 1, "identity_schema_version", [first!]);
+    await database.query("DROP TABLE identity_schema_version");
+    await database.query("INSERT INTO accounts (id, github_id, login, created_at, last_used_at) VALUES ('old', 1, 'octocat', now(), now())");
+
+    await migrate(database, 1, "identity_schema_version", next);
+    await migrate(database, 1, "identity_schema_version", next);
+    await migrate(database, 1, "identity_schema_version", [first!]);
+
+    expect(await database.query("SELECT login, note FROM accounts")).toEqual([{ login: "octocat", note: "none" }]);
+    expect(await database.query("SELECT version FROM identity_schema_version")).toEqual([{ version: 2 }]);
+    await dropAll();
   });
 });

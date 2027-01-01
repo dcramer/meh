@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { randomSecret, sha256 } from "./crypto.ts";
-import type { Database, Query } from "./database.ts";
+import { type Database, migrate, type Query } from "./database.ts";
 import type { GitHubUser } from "./github.ts";
 
-const SCHEMA = `
+export const MIGRATIONS = [
+  `
 CREATE TABLE IF NOT EXISTS accounts (
   id text PRIMARY KEY,
   github_id bigint NOT NULL UNIQUE,
@@ -33,7 +34,8 @@ CREATE TABLE IF NOT EXISTS codes (
   grant_id text
 );
 CREATE INDEX IF NOT EXISTS codes_of_account ON codes (account);
-`;
+`,
+];
 const SCHEMA_LOCK = 4_061_101;
 
 export const CODE_MS = 60_000;
@@ -81,12 +83,7 @@ async function lockAccount(query: Query, where: string, value: unknown): Promise
   return row && read(row);
 }
 
-export async function createSchema(database: Database): Promise<void> {
-  await database.transaction(async (query) => {
-    await query("SELECT pg_advisory_xact_lock($1)", [SCHEMA_LOCK]);
-    for (const statement of SCHEMA.split(";").filter((its) => its.trim())) await query(statement);
-  });
-}
+export const createSchema = (database: Database): Promise<void> => migrate(database, SCHEMA_LOCK, "identity_schema_version", MIGRATIONS);
 
 export class Accounts {
   readonly #database: Database;
