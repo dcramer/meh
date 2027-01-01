@@ -353,7 +353,7 @@ async function compileAndroid() {
     console.log('skipped compiling Android Kotlin, which needs the Android SDK and java');
     return;
   }
-  await run('Android Kotlin', ['android/gradlew', '-p', 'android', ':app:compileDebugKotlin', '--console=plain'], { ANDROID_HOME: sdk, JAVA_HOME: undefined });
+  await run('Android Kotlin', ['android/gradlew', '-p', 'android', ':app:testDebugUnitTest', '--console=plain'], { ANDROID_HOME: sdk, JAVA_HOME: undefined });
 }
 
 async function linkForAMac(changes) {

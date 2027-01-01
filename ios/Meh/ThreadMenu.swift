@@ -1,47 +1,21 @@
 import SwiftUI
+import UIKit
 
-struct ThreadMenu: View {
-    let thread: String
+struct ThreadActions: View {
+    let row: SidebarRow
     @Environment(Gateway.self) private var gateway
-
-    var body: some View {
-        if let info = gateway.threads[thread] {
-            ThreadChoices(thread: thread, pulls: info.pr.flatMap { $0.each.count > 1 ? $0 : nil }, menu: info.menu ?? [])
-                .equatable()
-        }
-    }
-}
-
-private struct ThreadChoices: View, Equatable {
-    let thread: String
-    let pulls: PullRequests?
-    let menu: [[ThreadMenuItem]]
     @Environment(Acts.self) private var acts
 
-    nonisolated static func == (one: Self, other: Self) -> Bool {
-        one.thread == other.thread && one.pulls == other.pulls && one.menu == other.menu
-    }
-
     var body: some View {
-        if let pulls {
-            Menu {
-                PullRequestChoices(pr: pulls)
-            } label: {
-                Text(pulls.says)
-                Drawings.shared.inMenu(pulls.icon)
+        if let info = gateway.threads[row.thread] {
+            if let all = info.pr?.each, all.count > 1 {
+                ForEach(all, id: \.url) { one in Button("\(one.title), \(one.says)") { gateway.open(one) } }
             }
-            .named("Pull requests")
-            Divider()
+            ForEach(acts.on(row.thread, info.menu ?? []).flatMap { $0 }) { Button($0.name, action: $0.act) }
         }
-        let groups = acts.on(thread, menu)
-        ForEach(Array(groups.enumerated()), id: \.offset) { at, group in
-            if at > 0 { Divider() }
-            ForEach(group) { one in
-                Button(action: one.act) {
-                    Text(one.name)
-                    Drawings.shared.inMenu(one.icon)
-                }
-                .named(one.name)
+        ForEach(row.moves ?? [], id: \.direction) { move in
+            Button(move.words) {
+                gateway.tell(["ask": "move_in_sidebar", "item": row.item ?? [:], "direction": move.direction])
             }
         }
     }
@@ -118,6 +92,28 @@ final class Acts {
         menu.map { group in
             group.map { item in Act(name: item.name, icon: item.icon) { self.run(item, on: thread) } }
         }
+    }
+
+    func menu(for thread: String) -> UIMenu? {
+        guard let info = gateway.threads[thread] else { return nil }
+        var groups = on(thread, info.menu ?? []).map { UIMenu(options: .displayInline, children: $0.map(Self.line)) }
+        if let all = info.pr, all.each.count > 1 {
+            let lines = all.each.map { one in
+                let line = Self.line(Act(name: "\(one.title), \(one.says)", icon: one.icon) { self.gateway.open(one) })
+                (line.title, line.subtitle) = (one.title, one.about)
+                return line
+            }
+            let submenu = UIMenu(title: all.says, image: Drawings.shared.menuImage(all.icon), children: lines)
+            submenu.accessibilityIdentifier = "Pull requests"
+            groups.insert(UIMenu(options: .displayInline, children: [submenu]), at: 0)
+        }
+        return groups.isEmpty ? nil : UIMenu(children: groups)
+    }
+
+    private static func line(_ act: Act) -> UIAction {
+        let line = UIAction(title: act.name, image: Drawings.shared.menuImage(act.icon)) { _ in act.act() }
+        line.accessibilityIdentifier = act.name
+        return line
     }
 
     private func run(_ item: ThreadMenuItem, on thread: String) {

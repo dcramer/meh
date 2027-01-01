@@ -14,11 +14,11 @@ use crate::{
     usage::ShownBy,
 };
 use meh_client::{
-    html_page, theme::Theme, toasts::Kind as ToastKind, webview_inbound,
+    html_page, sidebar::Direction, theme::Theme, toasts::Kind as ToastKind, webview_inbound,
     webview_outbound::ConversationView,
 };
 use meh_link::{
-    api::{Input, Scope, ScreenRef, notifications::PushRegistration},
+    api::{Input, Scope, ScreenRef, SidebarItem, notifications::PushRegistration},
     shared::{SkillOrigin, ToolOwner},
     trust_alert::TrustAlert,
 };
@@ -275,6 +275,15 @@ pub enum Ask {
         #[serde(default)]
         thread: Option<ThreadId>,
         artifact: ArtifactId,
+    },
+    MoveInSidebar {
+        item: SidebarItem,
+        direction: Direction,
+    },
+    DropInSidebar {
+        item: SidebarItem,
+        section: String,
+        before: Option<SidebarItem>,
     },
     ChangeArtifact {
         artifact: ArtifactId,
@@ -775,6 +784,8 @@ impl Ask {
             | Self::Click(_)
             | Self::OpenPrompt { .. }
             | Self::PinPage { .. }
+            | Self::MoveInSidebar { .. }
+            | Self::DropInSidebar { .. }
             | Self::ChangeArtifact { .. }
             | Self::ArtifactRestoreVersion { .. }
             | Self::AnswerHtmlConfirmation { .. }

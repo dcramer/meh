@@ -87,6 +87,15 @@ struct SidebarRow: Codable, Identifiable, Hashable, Sendable {
     let artifacts: [SidebarArtifact]?
     let totalArtifacts: Int?
     let artifactsExpanded: Bool?
+    let item: [String: String]?
+    let moves: [SidebarMove]?
+
+    var canMove: Bool { !(moves ?? []).isEmpty }
+}
+
+struct SidebarMove: Codable, Hashable, Sendable {
+    let direction: String
+    let words: String
 }
 
 struct SidebarPage: Codable, Identifiable, Equatable, Sendable {
@@ -119,7 +128,7 @@ struct SidebarSection: Codable, Identifiable, Equatable, Sendable {
     let group: String
     let folded: Bool?
     let hides: HiddenRows?
-    let rows: [SidebarRow]
+    var rows: [SidebarRow]
 }
 
 struct HiddenRows: Codable, Equatable, Sendable {

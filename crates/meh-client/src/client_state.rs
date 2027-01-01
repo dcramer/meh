@@ -687,6 +687,10 @@ impl ClientState {
         sidebar::move_by_one(&self.index, showing, item, direction)
     }
 
+    pub fn can_reorder(&self, section: &sidebar::Section) -> bool {
+        self.can_operate() && section.rows.len() > 1 && section.has_order(&self.index)
+    }
+
     pub fn can_drag(&self, row: &sidebar::Row) -> bool {
         let can_go_somewhere = match row.item {
             SidebarItem::Thread(_) => row.space.is_none(),

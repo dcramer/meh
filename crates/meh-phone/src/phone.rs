@@ -1967,6 +1967,27 @@ impl Actor {
                 page,
                 pinned,
             }),
+            Ask::MoveInSidebar { item, direction } => {
+                let moved = self.board.move_by_one(&self.showing(), item, direction);
+                if let Some(moved) = moved {
+                    self.board.move_in_sidebar(moved);
+                }
+            }
+            Ask::DropInSidebar {
+                item,
+                section,
+                before,
+            } => {
+                let over = sidebar::Group::from_id(&section);
+                let drop = over.and_then(|over| {
+                    let showing = self.showing();
+                    self.board.drop_on(&showing, item, over, before)
+                });
+                if let Some(sidebar::SidebarDrop::Move(moved)) = drop {
+                    self.board.move_in_sidebar(moved);
+                }
+                self.dirty = true;
+            }
             Ask::ChangeArtifact { artifact, command } => {
                 self.run_artifact_command(artifact, command);
             }

@@ -289,6 +289,16 @@ fn prompt(board: &ClientState, thread: ThreadId, listed: &Listed) -> String {
     }
 }
 
+fn moves(at: usize, count: usize) -> Value {
+    let directions = [
+        (sidebar::Direction::Up, "Move up", at > 0),
+        (sidebar::Direction::Down, "Move down", at + 1 < count),
+    ];
+    let moves = directions.into_iter().filter(|(_, _, can_go)| *can_go);
+    let moves = moves.map(|(direction, words, _)| json!({"direction": direction, "words": words}));
+    moves.collect()
+}
+
 fn lines(index: &Index, all: Vec<Line>) -> Vec<Value> {
     let said = all.into_iter().map(|line| {
         let mut said = json!(line);
@@ -418,10 +428,12 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
         .into_iter()
         .map(|section| {
             let group = section.group.id();
+            let (can_reorder, count) = (board.can_reorder(&section), section.rows.len());
             let rows: Vec<Value> = section
                 .rows
                 .into_iter()
-                .map(|row| {
+                .enumerate()
+                .map(|(at, row)| {
                     let of_space = row.space.as_ref().map(|its| space_icon_json(&its.icon));
                     let project_icon =
                         of_space.unwrap_or_else(|| project_icon_json(&row.project_icon));
@@ -463,6 +475,11 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
                         "asks": row.asks,
                         "detail": row.detail,
                         "pr": row.pr,
+                        "item": row.item,
+                        "moves": match can_reorder {
+                            true => moves(at, count),
+                            false => json!([]),
+                        },
                         "space_id": space_id,
                         "artifacts": artifacts,
                         "total_artifacts": total_artifacts,

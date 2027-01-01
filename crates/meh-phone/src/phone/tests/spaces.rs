@@ -1,8 +1,8 @@
 use super::*;
-use meh_client::{files::LARGEST_WORDS, link::stub_gateway::Says};
+use meh_client::{files::LARGEST_WORDS, link::stub_gateway::Says, sidebar::Direction};
 use meh_link::{
     api::{
-        ErrorCode, Index,
+        ErrorCode, Index, SidebarItem,
         spaces::{SpaceEntry, SpaceFiles},
     },
     client::ClientError,
@@ -106,6 +106,41 @@ impl Visit {
         let views = self.heard.iter().rev();
         let mut views = views.filter(|said| said["heard"] == "view");
         views.next().expect("a view").clone()
+    }
+
+    fn rows(&mut self, group: &str) -> Vec<Value> {
+        let view = self.view();
+        let mut sections = view["sections"].as_array().expect("sections").iter();
+        let section = sections.find(|section| section["group"] == group);
+        let rows = section.and_then(|section| section["rows"].as_array().cloned());
+        rows.unwrap_or_default()
+    }
+
+    fn threads(&mut self, group: &str) -> Vec<Value> {
+        let rows = self.rows(group).into_iter();
+        rows.map(|row| row["thread"].clone()).collect()
+    }
+
+    fn pins(&mut self, thread: &Value, pinned: bool) {
+        let command = json!({"do": "pin", "pinned": pinned});
+        self.ask(json!({"ask": "tell", "thread": thread, "command": command}));
+    }
+
+    fn moves(&mut self, item: &Value, direction: &str) {
+        self.ask(json!({"ask": "move_in_sidebar", "item": item, "direction": direction}));
+    }
+
+    fn drops(&mut self, item: &Value, section: &str, before: &Value) {
+        let drop =
+            json!({"ask": "drop_in_sidebar", "item": item, "section": section, "before": before});
+        self.ask(drop);
+    }
+
+    fn offers_no_moves(&mut self) -> bool {
+        let groups = ["spaces", "pinned", "recent", "other"];
+        let rows: Vec<_> = groups.iter().flat_map(|group| self.rows(group)).collect();
+        assert!(rows.len() > 3, "too few rows: {rows:?}");
+        rows.iter().all(|row| row["moves"] == json!([]))
     }
 
     fn space(&self, name: &str) -> ThreadId {
@@ -1020,6 +1055,184 @@ fn a_space_is_archived_and_restored_like_a_thread() {
     assert_eq!(info["space"]["has_begun"], true);
     its.ask(does("restore"));
     assert_eq!(titles(&mut its)[0], "Home");
+}
+
+fn can_go(row: &Value) -> [bool; 2] {
+    let moves = row["moves"].as_array().expect("moves");
+    let offers = [("up", "Move up"), ("down", "Move down")]
+        .map(|(direction, words)| json!({"direction": direction, "words": words}));
+    assert!(moves.iter().all(|one| offers.contains(one)), "{moves:?}");
+    offers.map(|offer| moves.contains(&offer))
+}
+
+#[test]
+fn pinned_threads_and_spaces_move_by_one_until_the_end_of_their_section() {
+    let mut its = visit();
+    for thread in &its.threads("recent")[..3] {
+        its.pins(thread, true);
+    }
+    for (group, kind) in [("pinned", "thread"), ("spaces", "space")] {
+        let rows = its.rows(group);
+        let [first, second, .., last] = &rows[..] else {
+            panic!("too few in {group}: {rows:?}");
+        };
+        assert_eq!(can_go(first), [false, true]);
+        assert_eq!(can_go(second), [true, true]);
+        assert_eq!(can_go(last), [true, false]);
+
+        let before = its.threads(group);
+        let item = first["item"].clone();
+        assert!(item[kind].is_string(), "{item}");
+        its.moves(&item, "down");
+        let after = its.threads(group);
+        assert_eq!(after[..2], [before[1].clone(), before[0].clone()]);
+        assert_eq!(after[2..], before[2..]);
+        its.moves(&item, "up");
+        assert_eq!(its.threads(group), before);
+        its.moves(&item, "up");
+        assert_eq!(its.threads(group), before, "it's first already");
+    }
+    assert!(
+        its.rows("recent")
+            .iter()
+            .all(|row| row["moves"] == json!([]))
+    );
+}
+
+#[test]
+fn a_row_offers_the_moves_that_the_command_makes() {
+    let mut its = visit();
+    for thread in &its.threads("recent")[..2] {
+        its.pins(thread, true);
+    }
+    for group in ["spaces", "pinned", "recent"] {
+        for row in its.rows(group) {
+            let item: SidebarItem = serde_json::from_value(row["item"].clone()).expect("an item");
+            let actor = &its.bench.actor;
+            let made = [Direction::Up, Direction::Down].map(|direction| {
+                let moved = actor.board.move_by_one(&actor.showing(), item, direction);
+                moved.is_some()
+            });
+            assert_eq!(can_go(&row), made);
+        }
+    }
+}
+
+#[test]
+fn a_dropped_row_lands_above_the_one_below_it() {
+    let mut its = visit();
+    for thread in &its.threads("recent")[..3] {
+        its.pins(thread, true);
+    }
+    for group in ["pinned", "spaces"] {
+        let before = its.threads(group);
+        let items: Vec<_> = its
+            .rows(group)
+            .iter()
+            .map(|row| row["item"].clone())
+            .collect();
+        let [first, second, third, ..] = &items[..] else {
+            panic!("too few in {group}: {items:?}");
+        };
+        its.drops(first, group, third);
+        let after = its.threads(group);
+        assert_eq!(after[..2], [before[1].clone(), before[0].clone()]);
+        its.drops(first, group, &Value::Null);
+        assert_eq!(its.threads(group).last(), before.first());
+        its.drops(first, group, second);
+        assert_eq!(its.threads(group), before);
+    }
+}
+
+#[test]
+fn a_drop_never_pins_or_unpins() {
+    let mut its = visit();
+    let recent = its.rows("recent");
+    for row in &recent[..2] {
+        its.pins(&row["thread"], true);
+    }
+    let all = ["spaces", "pinned", "recent", "other"];
+    let shown = |its: &mut Visit| all.map(|group| its.threads(group));
+    let before = shown(&mut its);
+    let pinned = its.rows("pinned");
+    let space = its.rows("spaces").remove(0);
+    let from_recent = its.rows("recent").remove(0);
+    for section in all.into_iter().chain(["from_a_newer_app"]) {
+        its.drops(&from_recent["item"], section, &Value::Null);
+        its.drops(&from_recent["item"], section, &pinned[0]["item"]);
+        if section != "pinned" {
+            its.drops(&pinned[0]["item"], section, &Value::Null);
+        }
+        if section != "spaces" {
+            its.drops(&space["item"], section, &Value::Null);
+        }
+        assert_eq!(shown(&mut its), before, "dropped on {section}");
+    }
+
+    its.pins(&pinned[0]["thread"], false);
+    let left = shown(&mut its);
+    let (item, before) = (&pinned[0]["item"], &pinned[1]["item"]);
+    let drop =
+        json!({"ask": "drop_in_sidebar", "item": item, "section": "pinned", "before": before});
+    its.bench.ask(drop);
+    assert!(
+        its.bench.actor.dirty,
+        "the app waits for a view, also if nothing moved"
+    );
+    its.draws();
+    assert_eq!(
+        shown(&mut its),
+        left,
+        "it was unpinned while it was dragged"
+    );
+}
+
+#[test]
+fn moving_what_was_unpinned_meanwhile_never_pins_it_again() {
+    let mut its = visit();
+    let recent = its.threads("recent");
+    for thread in &recent[..2] {
+        its.pins(thread, true);
+    }
+    let gone = its.rows("pinned").remove(0);
+    its.pins(&gone["thread"], false);
+    let left = its.threads("pinned");
+    assert!(!left.contains(&gone["thread"]));
+    for direction in ["up", "down"] {
+        its.moves(&json!({"thread": gone["thread"]}), direction);
+        assert_eq!(its.threads("pinned"), left);
+    }
+}
+
+#[test]
+fn nothing_offers_to_move_a_row_that_cant() {
+    let mut its = visit();
+    let thread = its.threads("recent").remove(0);
+    its.pins(&thread, true);
+    assert!(!its.offers_no_moves());
+
+    its.index = (*its.bench.actor.board.index).clone();
+    let mut older = its.index.clone();
+    older.sidebar_order = None;
+    its.told(older);
+    assert!(its.offers_no_moves(), "an older gateway can't reorder");
+    its.told(its.index.clone());
+    assert!(!its.offers_no_moves());
+
+    let own = its.bench.actor.own().expect("own device");
+    let mut index = its.index.clone();
+    let phone = index.state.devices.get_mut(&own).expect("the phone");
+    phone.kind = meh_link::pairing::DeviceKind::Phone;
+    phone.may = Some(["read".to_owned()].into());
+    its.told(index);
+    assert!(its.offers_no_moves(), "this phone may only read");
+
+    its.told(its.index.clone());
+    its.opens("Home");
+    its.ask(json!({"ask": "folded_sections", "sections": ["spaces"]}));
+    let open = its.rows("spaces");
+    assert_eq!(open.len(), 1, "a folded section keeps the open row");
+    assert_eq!(open[0]["moves"], json!([]));
 }
 
 impl Visit {

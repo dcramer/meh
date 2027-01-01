@@ -19,6 +19,7 @@ use meh_proto::{
     id::{ArtifactId, ConnectorId, DeviceId, ProfileId, ProjectId, SpaceId, ThreadId},
     thread::{Does, State, Status, ThreadTarget, Went},
 };
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     iter::once,
@@ -90,6 +91,12 @@ impl Section {
             hides: None,
             hidden_count: 0,
         }
+    }
+
+    pub(crate) fn has_order(&self, index: &Index) -> bool {
+        let order = index.sidebar_order.as_ref();
+        let section = self.group.ordered();
+        order.is_some_and(|order| section.is_some_and(|its| order.0.contains_key(&its)))
     }
 
     fn folded(mut self, open: Option<ThreadId>) -> Self {
@@ -420,7 +427,8 @@ fn is_family_older(
     since > 0 && now.saturating_sub(since) >= after
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Direction {
     Up,
     Down,

@@ -1,6 +1,7 @@
 package tools.meh.phone
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -23,17 +24,23 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -67,6 +74,8 @@ fun Sidebar(
     val pages = gateway.state.rows("pages")
     val threadSections = gateway.state.rows("sections")
     val listState = rememberLazyListState()
+    val drag = rememberRowDrag(gateway, listState, LocalHapticFeedback.current)
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { drag.cancel() }
     var refreshing by remember { mutableStateOf(false) }
     val barHeight = TalkSize.besideOthers.height
     val requester = remember { FocusRequester() }
@@ -185,7 +194,7 @@ fun Sidebar(
             modifier = Modifier.fillMaxWidth().weight(1f)
         ) {
             LazyColumn(
-                Modifier.fillMaxSize(),
+                Modifier.fillMaxSize().onPlaced { drag.listCoordinates = it },
                 state = listState,
                 contentPadding = PaddingValues(bottom = Edge.icon)
             ) {
@@ -251,7 +260,14 @@ fun Sidebar(
                                 else gateway.foldSection(group, !folded)
                             }
                         }
-                        items(section.rows("rows"), key = { it.str("id") }) { row ->
+                        items(drag.rowsOf(section), key = { it.str("id") }) { row ->
+                            val isDragged = drag.row == row.str("id")
+                            val inList = when {
+                                isDragged -> Modifier.zIndex(1f).followsFinger(drag)
+                                    .background(look.raise3, RoundedCornerShape(Rounded.control))
+                                drag.row == null || LocalStill.current -> Modifier
+                                else -> Modifier.animateItem(null, tween(Motion.usual, easing = Motion.curve), null)
+                            }
                             val thread = row.str("thread")
                             val place = Place.Thread(thread)
                             val isRowOpen = selectedThread == thread
@@ -259,14 +275,14 @@ fun Sidebar(
                             val totalArtifacts = row.optInt("total_artifacts", rowArtifacts.size)
                             val hasArtifacts = totalArtifacts > 0
                             val isExpanded = hasArtifacts && row.bool("artifacts_expanded")
-                            Column(Modifier.fillMaxWidth()) {
+                            Column(inList.fillMaxWidth()) {
                                 Row(
                                     Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Box(Modifier.weight(1f)) {
                                         ThreadRow(
-                                            gateway, acts, row, isRowOpen
+                                            gateway, acts, row, sid, drag, isRowOpen
                                         ) { go(place) }
                                     }
                                     if (hasArtifacts) {
@@ -604,10 +620,9 @@ private fun ProjectTile(
     icon: JSONObject?,
     state: String,
     working: Boolean,
-    active: Boolean
+    cutout: Color
 ) {
     val look = LocalLook.current
-    val cutout = if (active) look.pick else look.rail
     Box(Modifier.size(Size.projectTile)) {
         ProjectIconView(icon, Size.projectTile)
         if (state != "quiet") {
@@ -656,10 +671,14 @@ private fun ThreadRow(
     gateway: Gateway,
     acts: Acts,
     row: JSONObject,
-    active: Boolean,
+    section: String,
+    drag: RowDrag,
+    isOpen: Boolean,
     choose: () -> Unit
 ) {
     val look = LocalLook.current
+    val isDragged = drag.row == row.str("id")
+    val active = isOpen && !isDragged
     val bold = row.bool("for_you")
     val state = row.str("state")
     val asks = if (state == "needs_you") row.str("asks") else ""
@@ -669,20 +688,51 @@ private fun ThreadRow(
     val pr = row.obj("pr")
     var menu by remember { mutableStateOf(false) }
     val openMenu = { menu = true }
+    val moves = row.rows("moves")
+    val holdDrag = object : HoldDrag {
+        override fun onStart(at: Offset) {
+            menu = false
+            drag.begin(row.str("id"), section, at)
+        }
+
+        override fun onMove(to: Offset) {
+            if (drag.row == row.str("id")) drag.move(to)
+        }
+
+        override fun onEnd(isDropped: Boolean) {
+            menu = false
+            if (drag.row != row.str("id")) return
+            if (isDropped) drag.drop() else drag.cancel()
+        }
+    }
 
     Box(Modifier.padding(top = Size.betweenThreads)) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = height.grown)
                 .pick(active, look, Rounded.control)
-                .press(longPress = openMenu.takeIf { hasThreadMenu(gateway, acts, row.str("thread")) }, action = choose)
-                .clearAndSetSemantics { contentDescription = row.str("aloud") }
+                .press(
+                    longPress = openMenu.takeIf { hasThreadMenu(gateway, acts, row.str("thread")) },
+                    drag = holdDrag.takeIf { moves.isNotEmpty() },
+                    fades = !isDragged,
+                    action = choose
+                )
+                .clearAndSetSemantics {
+                    contentDescription = row.str("aloud")
+                    customActions = moves.map { move ->
+                        CustomAccessibilityAction(move.str("words")) {
+                            gateway.ask("move_in_sidebar", "item" to row.obj("item"), "direction" to move.str("direction"))
+                            true
+                        }
+                    }
+                }
                 .padding(horizontal = Edge.icon)
                 .padding(vertical = if (isTwoLine) 9.dp else 0.dp),
             verticalAlignment = if (isTwoLine) Alignment.Top else Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Box(Modifier.padding(top = if (isTwoLine) 2.dp else 0.dp)) {
-                ProjectTile(row.obj("project_icon"), state, row.bool("working"), active)
+                val cutout = if (isDragged) look.raise3 else if (active) look.pick else look.rail
+                ProjectTile(row.obj("project_icon"), state, row.bool("working"), cutout)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(

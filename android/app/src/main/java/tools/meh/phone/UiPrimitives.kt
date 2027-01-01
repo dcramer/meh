@@ -41,8 +41,10 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
@@ -105,6 +107,7 @@ fun Modifier.press(
     enabled: Boolean = true,
     role: Role? = Role.Button,
     longPress: (() -> Unit)? = null,
+    drag: HoldDrag? = null,
     fades: Boolean = true,
     action: () -> Unit
 ): Modifier = composed {
@@ -118,7 +121,16 @@ fun Modifier.press(
     if (longPress == null) {
         drawn.clickable(source, null, enabled, role = role, onClick = action)
     } else {
-        drawn.combinedClickable(source, null, enabled, role = role, onLongClick = longPress, onClick = action)
+        val state = remember { LongPressState() }
+        val current by rememberUpdatedState(drag)
+        val dragging = if (drag == null) Modifier else {
+            Modifier.onPlaced { state.coordinates = it }.pointerInput(state) { detectDragAfterHold(state) { current } }
+        }
+        val onLongPress = {
+            state.isActive = true
+            longPress()
+        }
+        drawn.then(dragging).combinedClickable(source, null, enabled, role = role, onLongClick = onLongPress, onClick = action)
     }
 }
 
