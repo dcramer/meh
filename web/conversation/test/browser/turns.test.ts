@@ -2828,6 +2828,12 @@ test("Latest counts messages, a question has a line of its own, and both stay ab
   assert.ok(card!.bottom <= over!.top && over!.bottom <= height - 120, JSON.stringify([card, over]));
 });
 
+const pxFromEnd = "const b = document.querySelector('.scroll'); return Math.round(b.scrollHeight - b.scrollTop - b.clientHeight)";
+async function wheelUp(tab: Tab, by: number) {
+  await tab.run("window.scrolls = new Promise((heard) => document.querySelector('.scroll').addEventListener('scroll', heard, { once: true }))");
+  await tab.wheel(".scroll", -by);
+  await tab.run(`await window.scrolls; ${frame}`);
+}
 const back = (by: number) => `document.querySelector(".scroll").scrollTop -= ${by}; ${atRest}`;
 const lineShows = "return !document.querySelector('.asking-line').hidden";
 const box = (selector: string) => `document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect()`;
@@ -2885,6 +2891,34 @@ test("a question that came before what you see has its line point up, over nothi
   assert.ok(end! <= line!, `${end} ${line}`);
   await tab.run(`document.querySelector(".asking-line").click(); ${atRest}`);
   assert.equal(await tab.run(lineShows), false);
+});
+
+test("a slow scroll leaves the end while a question is too far away to be drawn, and its line points to it", async () => {
+  const { tab } = await host.open("long", { height: 500, edit: (scene) => {
+    const { events, ...rest } = many(16, NOW);
+    const at = events.findIndex(({ kind }, i) => i > events.length / 2 && kind === "turn_finished");
+    const asked: Event = { seq: 0, at_ms: events[at]!.at_ms, kind: "asked", id: "q", question: "Which one?", choices: ["A", "B"], pick: 0 };
+    const unanswered = events.slice(at).filter(({ kind }) => kind !== "user_message");
+    Object.assign(scene, rest, { events: [...events.slice(0, at), asked, ...unanswered].map((event, i) => ({ ...event, seq: i + 1 })) });
+    scene.summary.seq = scene.events.length;
+  } });
+  await tab.run(`meh.hear({ tell: "inset", bottom: 120, joined: true }); ${atRest}`);
+  const line = () => tab.run<string>("return document.querySelector('.question') ? 'drawn' : document.querySelector('.asking-line:not([hidden])').className");
+  const fromEnd = () => tab.run<number>(pxFromEnd);
+  assert.equal(await line(), "asking-line up");
+  let went = 0;
+  for (const by of [2, 4, 8, 12, 12, 12, 12, 8, 6, 4, 4, 2, 2, 2]) {
+    await wheelUp(tab, by);
+    assert.equal(await fromEnd(), (went += by));
+    assert.equal(await line(), "asking-line up");
+  }
+  await tab.run(atRest);
+  assert.equal(await fromEnd(), went);
+  assert.equal(await tab.run("return document.querySelector('.latest').hidden"), false);
+  await tab.run(`document.querySelector(".latest").click(); ${atRest}`);
+  assert.equal(await fromEnd(), 0);
+  await tab.run(`document.querySelector(".scroll").scrollTop = 0; ${atRest}`);
+  assert.equal(await line(), "asking-line");
 });
 
 test("a question taller than what's seen starts at its top, also once a keyboard takes the room", async () => {

@@ -1,7 +1,7 @@
 import { el, inUse } from "./dom.ts";
 import type { ViewContext } from "./item-view.ts";
 import { arrive } from "./motion.ts";
-import { type Anchor, SMALLEST_WINDOW } from "./scroll.ts";
+import { type Anchor, SMALLEST_WINDOW, type Way } from "./scroll.ts";
 import { TurnView, guess } from "./turn-view.ts";
 import type { Spot, Turns } from "./turns.ts";
 
@@ -90,8 +90,18 @@ export class Conversation {
     for (const { view } of this.#shown) view.fit();
   }
 
+  #indexOf(key: string): number {
+    return this.#turns?.all.findLastIndex((turn) => turn.key === key || turn.items.some((item) => item.key === key)) ?? -1;
+  }
+
+  wayTo(key: string): Way {
+    const { top } = this.#box();
+    const seen = this.#shown.find(({ view }) => view.el.getBoundingClientRect().bottom > top);
+    return seen && this.#indexOf(key) > seen.at ? "down" : "up";
+  }
+
   find(key: string): HTMLElement | null {
-    const at = this.#turns?.all.findLastIndex((turn) => turn.key === key || turn.items.some((item) => item.key === key)) ?? -1;
+    const at = this.#indexOf(key);
     if (at < 0) return null;
     const view = this.#bring(at);
     return view.view(key) ?? view.el;

@@ -15,6 +15,7 @@ export interface Anchor {
 
 export interface Reader {
   first(): Anchor | null;
+  wayToUndrawn(): Way;
   moved(): void;
   followed(): void;
 }
@@ -75,7 +76,7 @@ export class Scroll {
   }
 
   wayTo(node: Element): Way | null {
-    if (!node.isConnected) return this.#following ? "up" : "down";
+    if (!node.isConnected) return this.#reader.wayToUndrawn();
     const { top, bottom, height } = node.getBoundingClientRect();
     const box = this.#box.getBoundingClientRect();
     const enough = Math.min(IN_SIGHT_PX, height);
