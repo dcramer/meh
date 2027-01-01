@@ -320,7 +320,7 @@ impl LocalDevice {
         let projects = &held.settings.state().projects;
         let names = linked
             .iter()
-            .filter_map(|id| Some((*id, projects.get(id)?.name.clone())));
+            .filter_map(|id| Some((*id, projects.get(id)?.name_with_repository())));
         names.collect()
     }
 
