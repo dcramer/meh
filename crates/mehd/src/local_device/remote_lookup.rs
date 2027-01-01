@@ -189,6 +189,7 @@ impl LocalDevice {
 
     fn register_query(&self, reply: oneshot::Sender<RpcResult>) -> u64 {
         let mut pending = self.0.pending_queries.0.lock().unwrap();
+        pending.waiting.retain(|_, reply| !reply.is_closed());
         pending.last += 1;
         let ask = pending.last;
         pending.waiting.insert(ask, reply);
@@ -381,5 +382,19 @@ mod tests {
         assert!(answer.try_recv().is_err());
         local_device.resolve_query(new, Some(Ok(Value::from("for the new one"))));
         assert_eq!(answer.try_recv().unwrap(), Ok("for the new one".into()));
+    }
+
+    #[test]
+    fn a_query_nobody_waits_for_is_forgotten() {
+        let folder = meh_testing::TestDir::new();
+        let local_device = test_worker::local_device(&folder);
+        let (reply, answer) = oneshot::channel();
+        let given_up = local_device.register_query(reply);
+        drop(answer);
+        let (reply, _answer) = oneshot::channel();
+        let next = local_device.register_query(reply);
+        let pending = local_device.0.pending_queries.0.lock().unwrap();
+        assert!(!pending.waiting.contains_key(&given_up));
+        assert!(pending.waiting.contains_key(&next));
     }
 }

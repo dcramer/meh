@@ -1,7 +1,7 @@
 use super::*;
 use crate::{local_device::tests::with_a_thread, test_worker};
 use meh_link::{
-    api::{GatewayEnvelope, ThreadCommand, gateway_rpc},
+    api::{GatewayEnvelope, ThreadCommand, gateway_rpc, worker_rpc},
     pairing::Bytes,
 };
 use meh_proto::{
@@ -72,11 +72,11 @@ async fn a_device_that_falls_behind_pauses_before_it_says_all_it_has_again() {
     }
 }
 
-#[tokio::test(start_paused = true)]
-async fn what_a_thread_was_in_a_pause_never_comes_after_what_it_is() {
-    let folder = meh_testing::TestDir::new();
-    let local_device = test_worker::local_device(&folder);
-    let thread = with_a_thread(&local_device, &folder).await;
+async fn rename_while_behind(
+    local_device: &LocalDevice,
+    folder: &meh_testing::TestDir,
+) -> (Session, mpsc::Receiver<Report>, ThreadId) {
+    let thread = with_a_thread(local_device, folder).await;
     let (target, was) = local_device.0.worker.all().unwrap()[&thread].clone();
     let (session, mut reports) = local_device.open(None).await;
     let is_hello = |report: &Report| matches!(report, Report::Hello { .. });
@@ -90,17 +90,108 @@ async fn what_a_thread_was_in_a_pause_never_comes_after_what_it_is() {
     }
     let renamed = local_device.worker().rename(thread, "New title".into());
     renamed.await.unwrap();
-    session.answer(1, Ok(Value::Null)).await;
+    (session, reports, thread)
+}
+
+async fn title_before(
+    reports: &mut mpsc::Receiver<Report>,
+    thread: ThreadId,
+    is_last: impl Fn(&Report) -> bool,
+) -> String {
     let mut title = String::new();
     loop {
         match reports.recv().await.unwrap() {
+            report if is_last(&report) => return title,
             Report::Hello { threads, .. } => title = threads[&thread].1.title.clone(),
             Report::Thread { summary, .. } => title = summary.title,
-            Report::Answer { .. } => break,
             _ => {}
         }
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_a_thread_was_in_a_pause_never_comes_after_what_it_is() {
+    let folder = meh_testing::TestDir::new();
+    let local_device = test_worker::local_device(&folder);
+    let (session, mut reports, thread) = rename_while_behind(&local_device, &folder).await;
+    session.answer(1, Ok(Value::Null)).await;
+    let is_answer = |report: &Report| matches!(report, Report::Answer { .. });
+    let title = title_before(&mut reports, thread, is_answer).await;
     assert_eq!(title, "New title");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_devices_question_comes_after_what_it_changed() {
+    let folder = meh_testing::TestDir::new();
+    let local_device = test_worker::local_device(&folder);
+    let (_session, mut reports, thread) = rename_while_behind(&local_device, &folder).await;
+    let what = worker_rpc::Threads {
+        target: local_device.worker().target(thread).unwrap(),
+        only: None,
+        in_its_group: false,
+        with_families: false,
+    };
+    assert!(local_device.line().unwrap().asks(1, what.into()).await);
+    let is_question = |report: &Report| {
+        matches!(
+            report,
+            Report::Ask {
+                what: WorkerRequest::Threads(_),
+                ..
+            }
+        )
+    };
+    let title = title_before(&mut reports, thread, is_question).await;
+    assert_eq!(title, "New title");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_can_be_read_of_a_thread_was_already_reported() {
+    let folder = meh_testing::TestDir::new();
+    let local_device = test_worker::local_device(&folder);
+    let thread = with_a_thread(&local_device, &folder).await;
+    let worker = local_device.worker().clone();
+    let mut updates = worker.updates();
+    let (renames, is_read) = (10, std::sync::mpsc::channel());
+    let mut title = worker.summary(thread).unwrap().title;
+    let reader = std::thread::spawn(move || {
+        let is_last = format!("Title {renames}");
+        while title != is_last {
+            let now = worker.summary(thread).unwrap().title;
+            if now == title {
+                continue;
+            }
+            let mut reported = vec![];
+            while let Ok(update) = updates.try_recv() {
+                if let Update::Event { summary, .. } = update {
+                    reported.push(summary.title);
+                }
+            }
+            assert!(reported.contains(&now), "{now} isn't in {reported:?}");
+            title = now;
+            is_read.0.send(()).unwrap();
+        }
+    });
+    for id in 1..=renames {
+        let renamed = local_device.worker().rename(thread, format!("Title {id}"));
+        renamed.await.unwrap();
+        if is_read.1.recv().is_err() {
+            break;
+        }
+    }
+    reader.join().unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_device_that_cant_say_all_it_has_ends_its_session() {
+    let folder = meh_testing::TestDir::new();
+    let local_device = test_worker::local_device(&folder);
+    let (_session, mut reports, _) = rename_while_behind(&local_device, &folder).await;
+    let artifacts = local_device.home().worker_artifacts_db();
+    let artifacts = rusqlite::Connection::open(artifacts).unwrap();
+    artifacts.execute("DROP TABLE artifacts", []).unwrap();
+    while meh_testing::soon(reports.recv()).await.is_some() {}
+    assert!(!local_device.reaches_gateway());
 }
 
 #[tokio::test(start_paused = true)]
@@ -194,8 +285,8 @@ async fn watching_a_thread_replays_live_status_under_backpressure() {
     };
     local_device.worker().set_live_status(thread, &live);
     let (session, mut reports) = local_device.open(None).await;
-    while session
-        .out
+    let out = session.out.upgrade().unwrap();
+    while out
         .try_send(Report::Load {
             load: Default::default(),
         })

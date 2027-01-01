@@ -128,9 +128,9 @@ impl Actor {
     pub(super) fn commit(&mut self, change: Change) -> Result<()> {
         self.write_unsaved()?;
         let change = self.ready(change);
-        let (thread, at_ms) = (self.thread, now_ms());
+        let at_ms = now_ms();
         let store = &self.shared.store;
-        let written = store.with(|store| store.commit(thread, at_ms, &change))?;
+        let written = store.with(|store| self.write(store, at_ms, &change))?;
         self.is_written(written);
         Ok(())
     }
@@ -181,8 +181,7 @@ impl Actor {
         let Some(Unsaved { at_ms, mut change }) = self.unsaved.take() else {
             return Ok(());
         };
-        let thread = self.thread;
-        let mut written = self.at_all_costs(|store| store.commit(thread, at_ms, &change));
+        let mut written = self.write_at_all_costs(at_ms, &change);
         if let Err(error) = &written
             && !error.may_pass()
         {
@@ -195,7 +194,7 @@ impl Actor {
                 local.counted = self.local.counted.clone();
                 local.accounting = self.local.accounting.clone();
             }
-            written = self.at_all_costs(|store| store.commit(thread, at_ms, &change));
+            written = self.write_at_all_costs(at_ms, &change);
         }
         match written {
             Ok(written) => self.is_written(written),
@@ -208,14 +207,47 @@ impl Actor {
         Ok(())
     }
 
-    fn at_all_costs<T>(&mut self, write: impl Fn(&mut Store) -> Stored<T>) -> Stored<T> {
+    fn write_at_all_costs(&mut self, at_ms: u64, change: &Change) -> Stored<Written> {
         let store = &self.shared.store;
-        match store.with(|store| write(store)) {
+        match store.with(|store| self.write(store, at_ms, change)) {
             Err(StoreError::Full) => {
+                let write = |store: &mut Store| self.write(store, at_ms, change);
+                let written = store.with(|store| store.at_all_costs(write));
                 self.out_of_room = true;
-                store.with(|store| store.at_all_costs(write))
+                written
             }
             written => written,
+        }
+    }
+
+    fn write(&self, store: &mut Store, at_ms: u64, change: &Change) -> Stored<Written> {
+        let written = store.commit(self.thread, at_ms, change)?;
+        self.publish(store, &written);
+        Ok(written)
+    }
+
+    fn publish(&self, store: &Store, written: &Written) {
+        let thread = self.thread;
+        let target = match store.target(thread) {
+            Ok(target) => target,
+            Err(error) => return self.report(&error),
+        };
+        let summary = || Box::new(written.summary.clone());
+        if written.events.is_empty() && self.summary != written.summary {
+            let _ = self.shared.updates.send(Update::Summary {
+                thread,
+                target,
+                summary: summary(),
+            });
+        }
+        for event in &written.events {
+            self.shared.clear_live_on_event(thread, &event.kind);
+            let _ = self.shared.updates.send(Update::Event {
+                thread,
+                target,
+                event: event.clone(),
+                summary: summary(),
+            });
         }
     }
 
@@ -276,33 +308,15 @@ impl Actor {
             self.shared.runtime.ack_script(&script_id);
         }
         self.handed = written.handed;
-        let is_all = written.events.is_empty() && self.summary != written.summary;
-        self.summary.clone_from(&written.summary);
-        if is_all {
-            self.show_summary();
-        }
-        for event in written.events {
+        self.summary = written.summary;
+        for event in &written.events {
             self.has_logged(event);
         }
         self.wake_waiting_saved();
         self.shared.tell(written.told);
     }
 
-    fn show_summary(&self) {
-        let (thread, summary) = (self.thread, Box::new(self.summary.clone()));
-        match self.shared.store.with(|store| store.target(thread)) {
-            Ok(target) => {
-                let _ = self.shared.updates.send(Update::Summary {
-                    thread,
-                    target,
-                    summary,
-                });
-            }
-            Err(error) => self.report(&error),
-        }
-    }
-
-    fn has_logged(&mut self, event: Event) {
+    fn has_logged(&mut self, event: &Event) {
         if ends_a_turn(&event.kind)
             || matches!(
                 event.kind,
@@ -311,7 +325,6 @@ impl Actor {
         {
             self.cancel_calls();
         }
-        self.shared.clear_live_on_event(self.thread, &event.kind);
         self.shared.media.were_saved(self.thread, &event.kind);
         match &event.kind {
             EventKind::TurnStarted => {
@@ -354,18 +367,6 @@ impl Actor {
         }
         self.traced.saw(&event.kind);
         self.shared.trace(self.thread, self.traced.here());
-        let (thread, summary) = (self.thread, Box::new(self.summary.clone()));
-        match self.shared.store.with(|store| store.target(thread)) {
-            Ok(target) => {
-                let _ = self.shared.updates.send(Update::Event {
-                    thread,
-                    target,
-                    event,
-                    summary,
-                });
-            }
-            Err(error) => self.report(&error),
-        }
     }
 
     fn gives_way(&self) -> bool {

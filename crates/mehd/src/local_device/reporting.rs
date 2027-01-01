@@ -23,7 +23,7 @@ use tokio::sync::{Notify, broadcast, mpsc};
 
 const BETWEEN_HELLOS: Duration = Duration::from_secs(2);
 const LINKS_WITHIN: Duration = Duration::from_secs(5);
-const MOST_ANSWERS: usize = 1024;
+const MOST_RPCS: usize = 1024;
 const MOST_REPORTS: usize = 1024;
 
 type Watched = Mutex<HashSet<ThreadId>>;
@@ -197,6 +197,7 @@ impl LocalDevice {
             .settings
             .may_come_from_another_gateway();
         let (out, received) = mpsc::channel(256);
+        let (rpcs, given) = mpsc::channel(MOST_RPCS);
         let watched = Arc::<Watched>::default();
         {
             let mut all = self.0.reporting.watched.lock().unwrap();
@@ -204,44 +205,41 @@ impl LocalDevice {
             all.push(Arc::downgrade(&watched));
             let mut gateways = self.0.reporting.gateways.lock().unwrap();
             gateways.retain(|gateway| gateway.upgrade().is_some());
-            gateways.push(out.downgrade());
+            gateways.push(rpcs.downgrade());
         }
         self.0.reporting.linked.notify_waiters();
         log_error(
             "couldn't tell other devices what they missed",
             self.0.worker.try_letters_now(),
         );
-        let (answers, given) = mpsc::channel(MOST_ANSWERS);
         let session = Session {
             local_device: self.clone(),
-            out: out.clone(),
-            answers,
+            out: out.downgrade(),
+            rpcs,
             watched: watched.clone(),
         };
         let local_device = self.clone();
         let from = Sources {
             updates: self.0.worker.updates(),
             extra: self.0.reporting.reports.subscribe(),
-            answers: given,
+            rpcs: given,
             threads_at_once,
         };
-        let (handing_over, gateway) = (self.clone(), out.clone());
         tokio::spawn(async move {
-            let all = async {
+            let hand_over = async {
                 tokio::join!(
-                    handing_over.hand_over_usage(),
-                    handing_over.hand_over_mismatches(),
-                    handing_over.hand_over_load(),
-                    handing_over.hand_over_space_memories(),
-                )
+                    local_device.hand_over_usage(),
+                    local_device.hand_over_mismatches(),
+                    local_device.hand_over_load(),
+                    local_device.hand_over_space_memories(),
+                );
+                std::future::pending().await
             };
-            tokio::select! {
-                _ = all => {}
-                () = gateway.closed() => {}
-            }
-        });
-        tokio::spawn(async move {
-            if let Err(error) = local_device.forward(&out, &watched, from).await {
+            let forwarded = tokio::select! {
+                forwarded = local_device.forward(&out, &watched, from) => forwarded,
+                () = hand_over => Ok(()),
+            };
+            if let Err(error) = forwarded {
                 meh_telemetry::report!(error, "stopped reporting to a gateway");
             }
         });
@@ -255,7 +253,7 @@ impl LocalDevice {
         Sources {
             mut updates,
             mut extra,
-            mut answers,
+            mut rpcs,
             threads_at_once,
         }: Sources,
     ) -> Result<(), String> {
@@ -264,7 +262,7 @@ impl LocalDevice {
         loop {
             if std::mem::take(&mut say_hello) {
                 if let Some(last) = said_last {
-                    let sources = (&mut extra, &mut answers);
+                    let sources = (&mut extra, &mut rpcs);
                     if !pauses(last + BETWEEN_HELLOS, out, sources, &mut after_it).await {
                         return Ok(());
                     }
@@ -295,7 +293,7 @@ impl LocalDevice {
             let reports = tokio::select! {
                 biased;
                 () = out.closed() => return Ok(()),
-                Some(answer) = answers.recv() => {
+                Some(rpc) = rpcs.recv() => {
                     let (mut reports, mut fell_behind) = self.what_happened(&mut updates, watched);
                     for _ in 0..extra.len() {
                         match extra.try_recv() {
@@ -306,8 +304,8 @@ impl LocalDevice {
                     }
                     say_hello = fell_behind;
                     match fell_behind {
-                        true => after_it.answers.push(answer),
-                        false => reports.push(answer),
+                        true => after_it.rpcs.push(rpc),
+                        false => reports.push(rpc),
                     }
                     reports
                 }
@@ -410,26 +408,26 @@ impl LocalDevice {
 struct Sources {
     updates: broadcast::Receiver<Update>,
     extra: broadcast::Receiver<Report>,
-    answers: mpsc::Receiver<Report>,
+    rpcs: mpsc::Receiver<Report>,
     threads_at_once: Option<usize>,
 }
 
 async fn pauses(
     until: tokio::time::Instant,
     out: &mpsc::Sender<Report>,
-    (extra, answers): (
+    (extra, rpcs): (
         &mut broadcast::Receiver<Report>,
         &mut mpsc::Receiver<Report>,
     ),
     after_it: &mut AfterIt,
 ) -> bool {
     loop {
-        let has_room = after_it.answers.len() < MOST_ANSWERS;
+        let has_room = after_it.rpcs.len() < MOST_RPCS;
         tokio::select! {
             biased;
             () = out.closed() => return false,
             () = tokio::time::sleep_until(until) => return true,
-            Some(answer) = answers.recv(), if has_room => after_it.answers.push(answer),
+            Some(rpc) = rpcs.recv(), if has_room => after_it.rpcs.push(rpc),
             report = extra.recv() => match report {
                 Ok(output @ Report::Terminal { .. }) => {
                     if out.send(output).await.is_err() {
@@ -459,7 +457,7 @@ fn is_in_a_hello(report: &Report) -> bool {
 #[derive(Default)]
 struct AfterIt {
     reports: VecDeque<Report>,
-    answers: Vec<Report>,
+    rpcs: Vec<Report>,
 }
 
 impl AfterIt {
@@ -482,16 +480,16 @@ impl AfterIt {
     }
 
     fn take(&mut self) -> impl Iterator<Item = Report> + use<> {
-        let Self { reports, answers } = std::mem::take(self);
-        reports.into_iter().chain(answers)
+        let Self { reports, rpcs } = std::mem::take(self);
+        reports.into_iter().chain(rpcs)
     }
 }
 
 #[derive(Clone)]
 pub struct Session {
     local_device: LocalDevice,
-    out: mpsc::Sender<Report>,
-    answers: mpsc::Sender<Report>,
+    out: mpsc::WeakSender<Report>,
+    rpcs: mpsc::Sender<Report>,
     watched: Arc<Watched>,
 }
 
@@ -512,17 +510,16 @@ impl Session {
                 false => watched.remove(&thread),
             };
         }
-        if is_open && let Some(live) = self.local_device.0.worker.live_status(thread) {
-            let _ = self.out.send(Report::Live { thread, live }).await;
+        if is_open
+            && let Some(live) = self.local_device.0.worker.live_status(thread)
+            && let Some(out) = self.out.upgrade()
+        {
+            let _ = out.send(Report::Live { thread, live }).await;
         }
     }
 
     pub(super) async fn answer(&self, order: u64, result: RpcResult) {
-        let after_what_it_changed = Report::Answer { order, result };
-        if let Err(mpsc::error::SendError(answer)) = self.answers.send(after_what_it_changed).await
-        {
-            let _ = self.out.send(answer).await;
-        }
+        let _ = self.rpcs.send(Report::Answer { order, result }).await;
     }
 }
 
