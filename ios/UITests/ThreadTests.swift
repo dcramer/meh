@@ -265,8 +265,8 @@ final class ThreadTests: PhoneTests {
         phone.gone(cancel, "the save sheet")
         phone.closePanel()
         phone.shown(file("banner.jpg"), "the thread, once the panel is closed").tap()
-        phone.shown(phone.named("Save banner.jpg"), "the picture in the panel")
-        phone.shown(phone.app.scrollViews.images.firstMatch, "the picture")
+        phone.shown(phone.app.webViews.images["banner.jpg"].firstMatch, "the picture, over the conversation")
+        phone.shown(phone.app.webViews.buttons["Save"].firstMatch, "Save, above the picture")
         phone.shoot("picture")
     }
 
