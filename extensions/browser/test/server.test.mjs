@@ -77,11 +77,15 @@ const from = (endpoint) => {
     const socket = new WebSocket(`${endpoint.replace("http", "ws")}/devtools/page/${id}`);
     const closed = new Promise((_, failed) => (socket.onclose = () => failed(new Error(`${method}: the page closed`))));
     await Promise.race([new Promise((done) => (socket.onopen = done)), closed]);
-    const answered = new Promise((done) => (socket.onmessage = done));
+    const answered = new Promise((done, failed) => {
+      socket.onmessage = ({ data }) => {
+        const said = JSON.parse(data);
+        if (said.id) done(said);
+        else if (said.method === "Inspector.targetCrashed") failed(new Error(`${method}: the page crashed`));
+      };
+    });
     socket.send(JSON.stringify({ id: 1, method, params }));
-    const { data } = await Promise.race([answered, closed]);
-    socket.close();
-    const { result, error } = JSON.parse(data);
+    const { result, error } = await Promise.race([answered, closed]).finally(() => socket.close());
     if (error) throw new Error(`${method}: ${error.message}`);
     return result;
   };

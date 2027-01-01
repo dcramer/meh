@@ -541,10 +541,7 @@ const isOurs = async (link, session) => {
 const opened = async (link, page) => {
   const { sessionId } = await link.ask("Target.attachToTarget", { targetId: page.id, flatten: true });
   page.session = sessionId;
-  await Promise.all([
-    isOurs(link, sessionId),
-    link.ask("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId),
-  ]);
+  await isOurs(link, sessionId);
   page.isReady = true;
   await watches(link, page);
 };
