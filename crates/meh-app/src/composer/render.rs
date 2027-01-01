@@ -195,7 +195,7 @@ impl Shell {
             .on_click(
                 cx.listener(move |shell, _, window, cx| shell.choose_files(pane, window, cx)),
             );
-        let (beside, main) = match running {
+        let (asks, stop, main) = match running {
             Some(thread) if empty => {
                 let asks = asks_to_stop.then(|| {
                     div()
@@ -204,16 +204,16 @@ impl Shell {
                         .child("Esc again to stop")
                         .into_any_element()
                 });
-                (asks, self.render_stop(pane, thread, cx))
+                (asks, None, self.render_stop(pane, thread, cx))
             }
             Some(thread) => {
-                let stop = ui::button("stop-beside", "Stop", Weight::Quiet, cx)
-                    .text_color(look.quiet)
+                let mark = ui::stop_mark(look.quiet);
+                let stop = ui::icon_button_with(mark, "stop-beside", "Stop", &self.holes, cx)
                     .on_click(cx.listener(move |shell, _, _, cx| shell.stop(thread, cx)))
                     .into_any_element();
-                (Some(stop), send.into_any_element())
+                (None, Some(stop), send.into_any_element())
             }
-            None => (None, send.into_any_element()),
+            None => (None, None, send.into_any_element()),
         };
         let shell = cx.weak_entity();
         let pastes = move |selected: ClipboardItem, at, window: &mut Window, cx: &mut App| {
@@ -253,9 +253,10 @@ impl Shell {
                     )
                     .children(self.render_chips(pane, window, cx)),
             )
-            .children(beside)
+            .children(asks)
             .child(attach)
             .children(self.render_talk(pane, cx))
+            .children(stop)
             .child(main);
         let box_ = div()
             .id("composer")
