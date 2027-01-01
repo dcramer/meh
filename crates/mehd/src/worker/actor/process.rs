@@ -361,22 +361,41 @@ impl Process {
         }
     }
 
+    fn leave_in_background(&mut self, ending: impl Future<Output = ()> + Send + 'static) {
+        let (is_left, leaving) = watch::channel(());
+        self.leaving = Some(leaving);
+        tokio::spawn(async move {
+            ending.await;
+            drop(is_left);
+        });
+    }
+
     pub(super) fn leave(&mut self) -> Option<UsageTotals> {
         match std::mem::take(&mut self.state) {
             State::Runs(mut runs) => {
                 let counted = runs.accounting.disconnected();
                 if !runs.has_ended {
-                    let (is_left, leaving) = watch::channel(());
-                    self.leaving = Some(leaving);
-                    tokio::spawn(async move {
+                    self.leave_in_background(async move {
                         runs.end(false, false, false).await;
-                        drop(is_left);
                     });
                 }
                 counted
             }
             State::Gone | State::Starting(_) => None,
         }
+    }
+
+    pub(super) fn leave_rejected(&mut self, attached: AttachedSession) {
+        let AttachedSession {
+            session,
+            program_match,
+            outputs,
+            ..
+        } = attached;
+        self.leave_in_background(async move {
+            let _ = session.end(false, false, false, program_match).await;
+            drop(outputs);
+        });
     }
 
     pub(super) fn has_ended(&mut self) {
