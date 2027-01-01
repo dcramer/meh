@@ -26,13 +26,6 @@ use std::{
 
 pub type McpToolParser = Arc<dyn Fn(&str) -> Option<(String, String)> + Send + Sync>;
 
-pub fn static_mcp_tool_parser(parser: fn(&str) -> Option<(&'static str, &str)>) -> McpToolParser {
-    Arc::new(move |name| {
-        let (server, tool) = parser(name)?;
-        Some((server.to_owned(), tool.to_owned()))
-    })
-}
-
 pub fn default_mcp_tool_parser(mut servers: Vec<String>) -> McpToolParser {
     servers.sort_by_key(|a| std::cmp::Reverse(a.len()));
     Arc::new(move |name| {

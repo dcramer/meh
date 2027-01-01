@@ -10,6 +10,4 @@ pub use protocol::{
     AgentCapabilities, AuthMethod, ClientCapabilities, PromptCapabilities, SIGN_IN_NEEDED,
     UnsupportedBlock,
 };
-pub use translator::{
-    McpToolParser, Translator, TranslatorConfig, default_mcp_tool_parser, static_mcp_tool_parser,
-};
+pub use translator::{McpToolParser, Translator, TranslatorConfig, default_mcp_tool_parser};

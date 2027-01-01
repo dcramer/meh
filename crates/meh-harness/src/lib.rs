@@ -262,6 +262,10 @@ pub trait OnDevice: Send + Sync {
         true
     }
 
+    fn reserved_server_names(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     fn waits_for_its_first_use(&self) -> bool {
         false
     }

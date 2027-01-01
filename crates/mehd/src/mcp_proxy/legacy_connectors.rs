@@ -1,19 +1,18 @@
 use super::{
-    McpProxy, ServerTarget, ToolCall, agents_side,
-    instructions::{self, Said},
-    is_visible_to, legacy_skills, names, structured_output,
+    McpProxy, ServerTarget, ToolCall,
+    agent_server::ToolResourceServer,
+    agents_side, is_visible_to,
+    names::{assign_tool_names, longest_in},
+    structured_output,
 };
 use crate::{local_device::LocalDevice, log_error, rpc, store::connector_names::Names};
+use instructions::Said;
 use meh_daemon_common::{
     mcp::{Answer, Refusal},
     mcp_servers::{ServerCapabilities, ServerSource},
 };
 use meh_harness::{OnDevice, ToolLoading};
-use meh_link::servers::{CONNECTORS, CONNECTORS_BEFORE};
-use meh_proto::{
-    event::{StepMcp, StepMcpSource},
-    id::ThreadId,
-};
+use meh_proto::id::ThreadId;
 use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -23,6 +22,10 @@ use std::{
 use tokio::{task::JoinSet, time::timeout};
 use tracing::Instrument;
 
+mod instructions;
+pub mod names;
+
+pub use meh_link::servers::CONNECTORS as NAME;
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 const LIST_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_PAGES: usize = 100;
@@ -86,8 +89,8 @@ struct ResolvedTool<'a> {
 }
 
 impl MergedServer {
-    fn build(server: &str, collected: CollectedServers, assigned_names: &mut Names) -> Self {
-        let max_name_len = names::longest_in(server);
+    fn build(collected: CollectedServers, assigned_names: &mut Names) -> Self {
+        let max_name_len = longest_in(NAME);
         let CollectedServers {
             servers,
             locked_out,
@@ -110,7 +113,7 @@ impl MergedServer {
         let instructions = instructions::together(&sections.collect::<Vec<_>>(), &locked_out);
         let mut capabilities = Map::from_iter([("tools".to_owned(), json!({}))]);
         let (mut backends, mut tools) = (vec![], vec![]);
-        let mut taken = legacy_skills::reserved_tool_names(server);
+        let mut taken = BTreeSet::new();
         let mut former_taken = taken.clone();
         let mut schemes = BTreeSet::new();
         for (backend, (prefix, target, caps)) in servers.into_iter().enumerate() {
@@ -121,7 +124,7 @@ impl MergedServer {
                     merged.extend(spec.clone());
                 }
             }
-            let assigned = names::assign_tool_names(&caps.tools);
+            let assigned = assign_tool_names(&caps.tools);
             let prefixed = caps.tools.into_iter().zip(assigned);
             let prefixed = prefixed.map(|(definition, name)| {
                 let in_one_server = |name: &str, taken: &mut BTreeSet<String>| {
@@ -252,14 +255,7 @@ impl MergedServer {
         backends.filter(move |backend| backend.capabilities[capability].is_object())
     }
 
-    pub(super) fn backend_supports_resources(&self, target: &ServerTarget) -> Option<bool> {
-        self.backends
-            .iter()
-            .find(|backend| backend.target == *target)
-            .map(|backend| backend.capabilities["resources"].is_object())
-    }
-
-    pub(super) fn resolve_tool_backend(&self, tool: &str) -> Option<(&ServerTarget, &str, bool)> {
+    fn resolve_tool_backend(&self, tool: &str) -> Option<(&ServerTarget, &str, bool)> {
         let resolved = self.resolve_tool(&json!(tool)).ok()?;
         Some((
             &resolved.backend.target,
@@ -309,156 +305,78 @@ impl Backend {
 }
 
 impl McpProxy {
-    pub fn resolve_step_mcp(
-        &self,
-        local_device: &LocalDevice,
-        thread: ThreadId,
-        mcp: StepMcp,
-    ) -> Option<StepMcp> {
-        let StepMcpSource::Server { name: server } = mcp.source else {
-            return None;
-        };
-        let (source, tool) = self.resolve_tool_source(local_device, thread, &server, &mcp.tool)?;
-        let source = match source {
-            ServerSource::Service {
-                id, installation, ..
-            } => StepMcpSource::Service {
-                extension: id.to_string(),
-                installation: installation.to_string(),
-            },
-            ServerSource::Extension { id, mark } => StepMcpSource::Extension {
-                extension: id.to_string(),
-                mark: mark.to_string(),
-            },
-            ServerSource::ExtensionTools { id, mark } => StepMcpSource::Extension {
-                extension: id.to_string(),
-                mark: mark.to_string(),
-            },
-            ServerSource::Connector(_) => return None,
-        };
-        Some(StepMcp {
-            source,
-            tool,
-            input: StepMcp::bounded_input(mcp.input),
-        })
+    fn ready_merged_server(&self, thread: ThreadId) -> Option<Arc<MergedServer>> {
+        self.merged.lock().unwrap().get(&thread)?.get().cloned()
     }
 
-    pub fn resolve_tool_source(
+    pub(super) fn resolve_merged_tool_source(
         &self,
         local_device: &LocalDevice,
         thread: ThreadId,
-        server: &str,
         tool: &str,
     ) -> Option<(ServerSource, String)> {
-        let servers = local_device.servers(thread);
-        if server == CONNECTORS || server == CONNECTORS_BEFORE {
-            let cell = self
-                .merged
-                .lock()
-                .unwrap()
-                .get(&(thread, server.to_owned()))
-                .cloned()?;
-            let merged = cell.get()?;
-            let resolved = merged.resolve_tool(&json!(tool)).ok()?;
-            resolved.definition?;
-            let original = resolved.original_name.as_str()?.to_owned();
-            let config = servers
-                .into_iter()
-                .find(|config| resolved.backend.target.matches_config(config))?;
-            return Some((config.source, original));
-        }
-        let config = local_device.extension_server(thread, server)?;
-        let advertised = self
-            .advertised
-            .lock()
-            .unwrap()
-            .get(&(thread, config.name.clone()))
-            .cloned()?;
-        let longest = names::longest_in(&config.name);
-        let tool = names::find_tool(longest, &advertised.tools, tool);
-        let tool = tool.filter(|definition| is_visible_to(definition, "model"))?;
-        Some((config.source, tool["name"].as_str()?.to_owned()))
+        let merged = self.ready_merged_server(thread)?;
+        let resolved = merged.resolve_tool(&json!(tool)).ok()?;
+        resolved.definition?;
+        let original = resolved.original_name.as_str()?.to_owned();
+        let config = local_device.serves_as(thread, &resolved.backend.target)?;
+        Some((config.source, original))
     }
 
-    pub(super) fn resolve_tool_resource_server(
+    pub(super) fn resolve_merged_resource_server(
         &self,
         local_device: &LocalDevice,
         thread: ThreadId,
-        server: &str,
         tool: &str,
-    ) -> Option<(
-        meh_daemon_common::mcp_servers::ServerConfig,
-        Option<String>,
-        bool,
-    )> {
-        let servers = local_device.servers(thread);
-        if server == CONNECTORS || server == CONNECTORS_BEFORE {
-            if let Some(cell) = self
-                .merged
-                .lock()
-                .unwrap()
-                .get(&(thread, server.to_owned()))
-                .cloned()
-                && let Some(merged) = cell.get()
-                && let Some((target, scheme, supports_resources)) =
-                    merged.resolve_tool_backend(tool)
-            {
-                let config = servers
-                    .into_iter()
-                    .find(|config| target.matches_config(config))?;
-                return Some((config, Some(scheme.to_owned()), supports_resources));
-            }
-            let saved = local_device.worker().connector_names(thread).ok()?;
-            let (prefix, leads) = saved
-                .iter()
-                .filter(|(prefix, _)| {
-                    tool.strip_prefix(prefix.as_str())
-                        .is_some_and(|rest| rest.starts_with('_'))
-                })
-                .max_by_key(|(prefix, _)| prefix.len())?;
-            let config = servers
-                .into_iter()
-                .find(|config| config.leads() == *leads)?;
-            let supports_resources = local_device
-                .connectors()
-                .learned(&config)
-                .is_some_and(|caps| caps.hello["capabilities"]["resources"].is_object());
-            return Some((config, Some(names::scheme(prefix)), supports_resources));
+    ) -> Option<ToolResourceServer> {
+        if let Some(merged) = self.ready_merged_server(thread)
+            && let Some((target, scheme, supports_resources)) = merged.resolve_tool_backend(tool)
+        {
+            return Some(ToolResourceServer {
+                config: local_device.serves_as(thread, target)?,
+                scheme: Some(scheme.to_owned()),
+                supports_resources,
+            });
         }
-        let config = local_device.extension_server(thread, server)?;
-        let supports_resources = self
-            .advertised
-            .lock()
-            .unwrap()
-            .get(&(thread, config.name.clone()))
-            .map(|advertised| advertised.hello["capabilities"]["resources"].is_object())
-            .or_else(|| {
-                local_device
-                    .connectors()
-                    .learned(&config)
-                    .map(|caps| caps.hello["capabilities"]["resources"].is_object())
+        let saved = local_device.worker().connector_names(thread).ok()?;
+        let (prefix, leads) = saved
+            .iter()
+            .filter(|(prefix, _)| {
+                tool.strip_prefix(prefix.as_str())
+                    .is_some_and(|rest| rest.starts_with('_'))
             })
-            .unwrap_or(false);
-        Some((config, None, supports_resources))
+            .max_by_key(|(prefix, _)| prefix.len())?;
+        let mut servers = local_device.servers(thread).into_iter();
+        let config = servers.find(|config| config.leads() == *leads)?;
+        let supports_resources = local_device
+            .connectors()
+            .learned(&config)
+            .is_some_and(|caps| caps.hello["capabilities"]["resources"].is_object());
+        Some(ToolResourceServer {
+            config,
+            scheme: Some(names::scheme(prefix)),
+            supports_resources,
+        })
     }
 
     async fn merged_server(
         &self,
         local_device: &LocalDevice,
         thread: ThreadId,
-        server: &str,
     ) -> Arc<MergedServer> {
-        let cell = {
-            let mut merged = self.merged.lock().unwrap();
-            let key = (thread, server.to_owned());
-            merged.entry(key).or_default().clone()
-        };
+        let cell = self
+            .merged
+            .lock()
+            .unwrap()
+            .entry(thread)
+            .or_default()
+            .clone();
         let initialized = cell.get_or_init(|| async {
             let collected = self.collect_servers(local_device, thread).await;
             let saved = local_device.worker().connector_names(thread);
             let saved = log_error("couldn't read a thread's connectors", saved).unwrap_or_default();
             let mut assigned = saved.clone();
-            let new = MergedServer::build(server, collected, &mut assigned);
+            let new = MergedServer::build(collected, &mut assigned);
             if assigned != saved {
                 let updated = local_device.worker().add_connector_names(thread, &assigned);
                 log_error("couldn't save a thread's connectors", updated);
@@ -521,22 +439,14 @@ impl McpProxy {
         &self,
         local_device: &LocalDevice,
         thread: ThreadId,
-        (call_id, server): (Option<&str>, &str),
+        call_id: Option<&str>,
         method: &str,
         mut params: Value,
     ) -> Answer {
         if method == "ping" {
             return Ok(json!({}));
         }
-        if server == CONNECTORS_BEFORE
-            && method == "tools/call"
-            && let Some(answer) = self
-                .handle_legacy_skill_call(local_device, thread, &params)
-                .await
-        {
-            return answer;
-        }
-        let merged = || self.merged_server(local_device, thread, server);
+        let merged = || self.merged_server(local_device, thread);
         if let Some((method, key, uri_field)) = RESOURCE_LIST_METHODS
             .into_iter()
             .find(|(name, ..)| *name == method)
@@ -557,11 +467,7 @@ impl McpProxy {
             return Ok(json!({key: items.collect::<Vec<_>>()}));
         }
         match method {
-            "initialize" => Ok(agents_side::greeting(
-                &params,
-                &merged().await.hello,
-                server,
-            )),
+            "initialize" => Ok(agents_side::greeting(&params, &merged().await.hello, NAME)),
             "tools/list" => {
                 let agent = crate::tools::on_device_of(local_device, thread);
                 Ok(merged().await.list_tools_response(agent.as_deref()))
@@ -588,6 +494,7 @@ impl McpProxy {
                         id: call_id,
                         target: &backend.target,
                         tool: definition,
+                        longest_name: usize::MAX,
                         rewrite_result: Some(&rewrite),
                     },
                     params,
@@ -770,10 +677,7 @@ impl McpProxy {
 mod tests {
     use super::*;
     use meh_daemon_common::{mcp::Listed, mcp_servers::ServerConfig};
-    use meh_link::{
-        servers::CONNECTORS,
-        shared::{Connector, McpServer, ProjectScope},
-    };
+    use meh_link::shared::{Connector, McpServer, ProjectScope};
     use meh_proto::id::ConnectorId;
 
     fn test_server(id: u64, name: &str, tools: Vec<Value>) -> (ServerTarget, ServerCapabilities) {
@@ -806,7 +710,7 @@ mod tests {
             servers: servers.collect(),
             ..CollectedServers::default()
         };
-        MergedServer::build(CONNECTORS, collected, &mut Names::new())
+        MergedServer::build(collected, &mut Names::new())
     }
 
     #[test]
@@ -814,32 +718,12 @@ mod tests {
         let long = "finds_everything_there_is_to_find_out";
         let tools = vec![json!({"name": "load"}), json!({"name": long})];
         let skill = test_server(1, "Skill", tools);
-        let tool_names = |server: &str, mut assigned_names: Names| {
-            let collected = CollectedServers {
-                servers: vec![skill.clone()],
-                ..CollectedServers::default()
-            };
-            let merged = MergedServer::build(server, collected, &mut assigned_names);
-            merged
-                .tools
-                .into_iter()
-                .map(|tool| tool.name)
-                .collect::<Vec<_>>()
+        let collected = CollectedServers {
+            servers: vec![skill],
+            ..CollectedServers::default()
         };
-        let full = format!("skill_{long}");
-        assert_eq!(full.len(), 43);
-        let current = tool_names(CONNECTORS, Names::new());
-        assert_eq!((&*current[0], current[1].len()), ("skill_load", 39));
-        let saved = || Names::from([("skill".to_owned(), skill.0.route_key.clone().unwrap())]);
-        let legacy = tool_names(CONNECTORS_BEFORE, saved());
-        assert!(
-            legacy[0].starts_with("skill_load_"),
-            "ours had it: {legacy:?}"
-        );
-        assert_eq!(legacy[1], full);
-        let ours = Names::from([("skill".to_owned(), "meh".to_owned())]);
-        let legacy = tool_names(CONNECTORS_BEFORE, ours);
-        assert_eq!(legacy[0], "skill2_load");
+        let tools = MergedServer::build(collected, &mut Names::new()).tools;
+        assert_eq!((&*tools[0].name, tools[1].name.len()), ("skill_load", 39));
     }
 
     #[test]
@@ -857,7 +741,7 @@ mod tests {
                 servers: servers.to_vec(),
                 ..CollectedServers::default()
             };
-            MergedServer::build(CONNECTORS, collected, &mut assigned)
+            MergedServer::build(collected, &mut assigned)
         };
         let all = merged(&servers);
         let given: Vec<_> = all.tools.iter().map(|tool| &*tool.name).collect();
@@ -890,7 +774,7 @@ mod tests {
             servers: vec![(target, caps)],
             ..CollectedServers::default()
         };
-        let merged = MergedServer::build(CONNECTORS, collected, &mut Names::new());
+        let merged = MergedServer::build(collected, &mut Names::new());
         let seen_by = |harness| {
             let agent = crate::harness::on_device(harness);
             merged.list_tools_response(Some(&*agent))["tools"].take()
@@ -951,7 +835,7 @@ mod tests {
             servers: vec![(ServerTarget::for_config(&config), caps)],
             ..CollectedServers::default()
         };
-        let merged = MergedServer::build(CONNECTORS, collected, &mut Names::new());
+        let merged = MergedServer::build(collected, &mut Names::new());
         let advertised: Vec<_> = merged.tools.iter().map(|tool| tool.name.clone()).collect();
         assert_eq!(advertised[0], "sentry_get_issue_details");
         assert_ne!(advertised[1], format!("sentry_{long_name}"));
@@ -978,7 +862,7 @@ mod tests {
         for method in ["server/discover", "subscriptions/listen"] {
             let refused = local_device
                 .mcp_proxy()
-                .handle_agent_request(&local_device, thread, CONNECTORS, method, json!({}))
+                .handle_agent_request(&local_device, thread, NAME, method, json!({}))
                 .await
                 .unwrap_err();
             assert_eq!(refused.code, rpc::NO_METHOD, "{method}");

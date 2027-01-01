@@ -654,7 +654,7 @@ async function turn(run, words, handover) {
       return end();
     }
     if (what === 'phone') {
-      await server(run, 'ios-simulator', 'open', {});
+      await server(run, 'ios_simulator', 'open', {});
       await say('The phone is on. Try it.');
       return end();
     }
@@ -667,7 +667,7 @@ async function turn(run, words, handover) {
     }
     if (what === 'connector') {
       const of = words.match(/\bof (\w+)/)?.[1] ?? 'tickets';
-      const calls = (name, args) => server(run, 'meh_connectors', `${of}_${name}`, args);
+      const calls = (name, args) => server(run, of, name, args);
       if (of === 'sentry') await calls('search_issues', { query: 'is:unresolved' });
       else await calls('show_ticket', { number: '12' });
       return end();

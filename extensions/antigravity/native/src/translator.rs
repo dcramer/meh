@@ -1,8 +1,8 @@
 use meh_acp::translator::UsageLayout;
-use meh_acp::{Translator, TranslatorConfig, static_mcp_tool_parser};
+use meh_acp::{McpToolParser, Translator, TranslatorConfig};
 use meh_harness::Capabilities;
 use meh_link::servers::parse_prefixed_tool;
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 pub use meh_acp::SIGN_IN_NEEDED;
 
@@ -13,12 +13,12 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     says_when_blocked: true,
 };
 
-pub fn translator(folder: impl Into<PathBuf>) -> Translator {
+pub fn translator(folder: impl Into<PathBuf>, servers: Vec<String>) -> Translator {
     Translator::new(
         folder,
         TranslatorConfig {
             agent_name: "Antigravity".to_owned(),
-            mcp_tool_parser: static_mcp_tool_parser(parse_prefixed_tool),
+            mcp_tool_parser: mcp_tool_parser(servers),
             parse_pause_ms: Some(resets_in),
             parse_error_chunk: Some(error_in_chunk),
             hide_elicited_tool: Some("ask_question"),
@@ -32,6 +32,19 @@ pub fn translator(folder: impl Into<PathBuf>) -> Translator {
             usage_update_splits_message: true,
         },
     )
+}
+
+fn mcp_tool_parser(servers: Vec<String>) -> McpToolParser {
+    Arc::new(move |name| {
+        if let Some((server, tool)) = parse_prefixed_tool(name) {
+            return Some((server.to_owned(), tool.to_owned()));
+        }
+        let name = name.strip_prefix("mcp_")?;
+        servers.iter().find_map(|server| {
+            let tool = name.strip_prefix(server.as_str())?.strip_prefix('_')?;
+            (!tool.is_empty()).then(|| (server.clone(), tool.to_owned()))
+        })
+    })
 }
 
 fn error_in_chunk(text: &str) -> Option<&str> {
@@ -94,7 +107,8 @@ mod tests {
 
     #[test]
     fn mehs_own_tools_arent_steps_and_other_servers_are() {
-        let mut agent = translator("/work/api");
+        let servers = ["linear", "my_notes"].map(str::to_owned);
+        let mut agent = translator("/work/api", servers.into());
         let mut call = |input: Value, name: &str| {
             let call = json!({"sessionUpdate": "tool_call", "toolCallId": name, "title": name,
                 "name": name, "kind": "other", "status": "pending", "rawInput": input});
@@ -124,6 +138,13 @@ mod tests {
             parse_prefixed_tool("mcp_meh_artifacts_artifact_create"),
             Some((meh_link::servers::ARTIFACTS, "artifact_create"))
         );
+        for (name, subject) in [
+            ("mcp_linear_find_issue", "linear.find_issue"),
+            ("mcp_my_notes_find", "my_notes.find"),
+            ("mcp_other_find", "mcp_other_find"),
+        ] {
+            assert_eq!(step(call(json!({}), name)).subject, subject);
+        }
         let external = step(call(of("linear"), "call_mcp"));
         assert_eq!(external.subject, "linear.find");
         assert_eq!(external.tool.as_deref(), Some("call_mcp"));
@@ -138,7 +159,7 @@ mod tests {
 
     #[test]
     fn ask_question_hides_running_and_elicited_done_but_keeps_failed_and_legacy() {
-        let mut agent = translator("/work/api");
+        let mut agent = translator("/work/api", vec![]);
         agent.mark_elicited("q_elicit");
         let elicited_done = json!({
             "sessionUpdate": "tool_call_update",
@@ -208,7 +229,7 @@ mod tests {
     fn a_limit_with_a_reset_time_pauses_and_one_without_fails() {
         let end = |said: &str| {
             let error = RpcError::Refused(-32603, said.to_owned(), Value::Null);
-            let mut agent = translator("/work/api");
+            let mut agent = translator("/work/api", vec![]);
             agent.reply(Err(error));
             events(agent.finish(false, NOW))
         };
@@ -244,7 +265,7 @@ mod tests {
                 "content": {"type": "text", "text": text}})
         };
         let end = |texts: &[&str]| {
-            let mut agent = translator("/work/api");
+            let mut agent = translator("/work/api", vec![]);
             let mut outputs = vec![];
             for text in texts {
                 outputs.extend(agent.update(&chunk(text), NOW));
@@ -292,7 +313,7 @@ mod tests {
     #[test]
     fn first_cached_reply_keeps_cache_read_out_of_input() {
         let used = |usage: Value| {
-            let mut agent = translator("/work/api");
+            let mut agent = translator("/work/api", vec![]);
             agent.reply(Ok(json!({"stopReason": "end_turn", "usage": usage})));
             match events(agent.finish(false, NOW)).pop() {
                 Some(EventKind::TurnFinished { end, usage, .. }) => {

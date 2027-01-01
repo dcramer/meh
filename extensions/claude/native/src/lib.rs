@@ -129,6 +129,20 @@ impl meh_harness::OnDevice for OnDevice {
         Some(AMONG_PACKAGES)
     }
 
+    fn reserved_server_names(&self) -> &'static [&'static str] {
+        &[
+            "anthropic_skills",
+            "claude_ai",
+            "claude_artifacts",
+            "claude_browser",
+            "claude_in_chrome",
+            "claude_preview",
+            "computer_use",
+            "widgets",
+            "workspace",
+        ]
+    }
+
     fn needs_sidecar(&self) -> bool {
         true
     }

@@ -13,6 +13,7 @@ pub mod retention_queries;
 #[cfg(test)]
 mod schema_compat_tests;
 mod search;
+pub mod server_names;
 pub mod sessions;
 pub mod subthread_summary;
 mod turns;
@@ -113,7 +114,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 const WAITS: Duration = Duration::from_secs(5);
 const QUERIES_KEPT_READY: usize = 128;
 
-pub const STEPS: [Step; 59] = [
+pub const STEPS: [Step; 60] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -247,6 +248,7 @@ pub const STEPS: [Step; 59] = [
         "ThreadTarget: project",
         "ThreadTarget: space",
     ]),
+    Step::Sql(server_names::STEP),
 ];
 
 const LISTS_ALL_IT_JUST_HEARD: &str = "

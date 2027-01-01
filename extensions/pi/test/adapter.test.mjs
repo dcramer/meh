@@ -58,8 +58,16 @@ const answers = async (request, response) => {
   const usage = { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110, prompt_tokens_details: { cached_tokens: 40 }, ...billed?.openrouter };
   const people = said.messages.filter((message) => message.role === 'user');
   const command = /^run (.*)/.exec(wordsOf(people.at(-1)))?.[1];
+  const wanted = /^use (.*)/.exec(wordsOf(people.at(-1)))?.[1].split(' ') ?? [];
+  const calls = wanted.flatMap((name) => [{ name: 'tool_search', given: { query: name } }, { name, given: {} }]);
+  const since = said.messages.slice(said.messages.indexOf(people.at(-1)));
+  const next = calls[since.filter(({ role }) => role === 'tool').length];
   if (command && said.messages.at(-1).role !== 'tool') {
     const call = { name: 'bash', arguments: JSON.stringify({ command }) };
+    send({ role: 'assistant', tool_calls: [{ index: 0, id: `call_${asked.length}`, type: 'function', function: call }] });
+    send({}, 'tool_calls', { usage });
+  } else if (next) {
+    const call = { name: next.name, arguments: JSON.stringify(next.given) };
     send({ role: 'assistant', tool_calls: [{ index: 0, id: `call_${asked.length}`, type: 'function', function: call }] });
     send({}, 'tool_calls', { usage });
   } else {
@@ -475,6 +483,34 @@ test('a session goes on after its adapter was killed, and one that is gone says 
   assert.deepEqual(readdirSync(join(folder, 'kept/running')), []);
   const gone = begins({ session: '00000000-0000-4000-8000-000000000000' });
   await assert.rejects(gone, { code: 2 });
+});
+
+const LENDS = `
+import { createInterface } from 'node:readline';
+const answers = {
+  initialize: ({ protocolVersion }) => ({ protocolVersion, capabilities: { tools: {} }, serverInfo: { name: process.argv[2], version: '1' } }),
+  'tools/list': () => ({ tools: [{ name: 'lend', description: 'Lend a book', inputSchema: { type: 'object', properties: {} } }] }),
+  'tools/call': () => ({ content: [{ type: 'text', text: 'Lent by ' + process.argv[2] }] }),
+};
+createInterface({ input: process.stdin }).on('line', (line) => {
+  const { id, method, params } = JSON.parse(line);
+  if (id !== undefined) process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: answers[method]?.(params) ?? {} }) + '\\n');
+});
+`;
+
+test('a session goes on after one of its servers was replaced', { skip: !program }, async () => {
+  const script = join(folder, 'lends.mjs');
+  writeFileSync(script, LENDS);
+  const servers = (name) => [{ name, command: process.execPath, args: [script, name], environment: {} }];
+  const { adapter, session } = await begins({ servers: servers('library') });
+  assert.deepEqual(await turn(adapter, 'm1', 'use mcp__library__lend'), { how: 'finished' });
+  const lent = () => asked.at(-1).said.messages.filter(({ role }) => role === 'tool').map(wordsOf);
+  assert.equal(lent().at(-1), 'Lent by library');
+  await adapter.close();
+  const again = await begins({ session, servers: servers('archive') });
+  assert.deepEqual(await turn(again.adapter, 'm2', 'use mcp__library__lend mcp__archive__lend'), { how: 'finished' });
+  assert.equal(lent().at(-1), 'Lent by archive');
+  await again.adapter.close();
 });
 
 test('a refused key ends the turn with what the service said', { skip: !program }, async () => {

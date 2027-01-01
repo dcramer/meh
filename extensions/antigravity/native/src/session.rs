@@ -723,7 +723,12 @@ impl Session {
         let mut config = opened["configOptions"].take();
         config_options::apply_choice(&peer, &id, &mut config, &options.choice).await?;
         let model = effective_model(&config, &options.choice);
-        let mut translator = translator(options.folder.clone());
+        let names = options
+            .servers
+            .iter()
+            .filter_map(|its| its["name"].as_str());
+        let names = names.map(str::to_owned).collect();
+        let mut translator = translator(options.folder.clone(), names);
         translator.set_model(model.clone());
         if is_resume {
             translator.set_cost_baseline(options.cost_baseline);

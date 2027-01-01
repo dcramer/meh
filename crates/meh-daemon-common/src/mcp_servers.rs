@@ -97,9 +97,13 @@ pub fn servers_for(
         .filter(|its| !is_tried(its))
         .collect();
     let mut taken = BTreeSet::new();
-    let own_names = connectors.chain(tried).chain(kept);
-    let own_names = own_names.filter(|serving| taken.insert(serving.name.clone()));
-    own_names.chain(services).chain(hosted_tools).collect()
+    let programs = tried.into_iter().chain(kept);
+    let programs = programs.filter(|serving| taken.insert(serving.name.clone()));
+    connectors
+        .chain(programs)
+        .chain(services)
+        .chain(hosted_tools)
+        .collect()
 }
 
 pub fn enabled_services(state: &State) -> impl Iterator<Item = ServerConfig> {
@@ -325,6 +329,14 @@ impl ServerConfig {
 
     pub fn leads(&self) -> String {
         format!("{}/{}", self.source_key(), self.server.mark())
+    }
+
+    pub fn identity(&self) -> String {
+        match &self.source {
+            ServerSource::Connector(_) | ServerSource::Service { .. } => self.leads(),
+            ServerSource::Extension { id, .. } => format!("extension/{id}"),
+            ServerSource::ExtensionTools { id, .. } => format!("extension-tools/{id}"),
+        }
     }
 
     pub fn is_at_the_address_of(&self, other: &Self) -> bool {

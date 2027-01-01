@@ -45,9 +45,14 @@ pub struct Meh(
     pub Vec<PathBuf>,
     pub Mutex<Option<PathBuf>>,
     pub Mutex<Option<(PathBuf, PathBuf)>>,
+    pub Mutex<Vec<String>>,
 );
 
 impl Meh {
+    pub fn has_servers(&self, names: &[&str]) {
+        *self.4.lock().unwrap() = names.iter().map(|name| (*name).to_owned()).collect();
+    }
+
     pub fn with_a_skill(folder: &Path) -> Self {
         let plugin = json!({"name": "acme-skills", "version": "1"}).to_string();
         let skill = format!("---\nname: ship\ndescription: {WHAT_THE_SKILL_IS_FOR}\n---\nShip.");
@@ -63,6 +68,7 @@ impl Meh {
         Self(
             Mutex::default(),
             vec![folder.to_owned()],
+            Mutex::default(),
             Mutex::default(),
             Mutex::default(),
         )
@@ -86,7 +92,11 @@ impl SessionSetup for Meh {
         }}}])
     }
     fn servers(&self, _: ThreadId) -> Vec<String> {
-        vec![meh_link::servers::CONNECTORS.to_owned()]
+        let servers = self.4.lock().unwrap().clone();
+        match servers.is_empty() {
+            true => vec![meh_link::servers::CONNECTORS.to_owned()],
+            false => servers,
+        }
     }
     fn skills(&self, _: ThreadId) -> Work<Vec<PathBuf>> {
         let skills = self.1.clone();
@@ -108,7 +118,7 @@ impl HostCall for Meh {
         &self,
         _: ThreadId,
         _: CallContext,
-        _: String,
+        server: String,
         method: String,
         params: Value,
     ) -> Work<Result<Value, Refusal>> {
@@ -123,6 +133,9 @@ impl HostCall for Meh {
                         "inputSchema": {"type": "object", "properties": {}}})
                 };
                 json!({"tools": (0..80).map(tool).collect::<Vec<_>>()})
+            }
+            "tools/call" if self.4.lock().unwrap().contains(&server) => {
+                json!({"content": [{"type": "text", "text": format!("Lent by {server}.")}]})
             }
             _ => return Box::pin(async { Err("no".into()) }),
         };

@@ -1,21 +1,29 @@
 use super::{LocalDevice, leased_secrets::server_secrets_from};
 use crate::{
     connector_cache::ConnectorCache,
-    mcp_proxy::{self, ServerTarget, names::extension_server_name},
+    log_error,
+    mcp_proxy::{
+        self, ServerTarget, legacy_connectors::names::is_program_called, names::assign_server_names,
+    },
+    store::server_names::ServerNames,
 };
 use meh_daemon_common::{
     formatting::error_string,
     mcp::{Hidden, Refusal},
-    mcp_servers::{self, ServerConfig, ServerSource},
+    mcp_servers::{self, ServerConfig},
     secrets::Hears,
 };
 use meh_link::{
     api::{ConnectorUse, ConnectorsThere, Lent, gateway_rpc::CopyOfSkill, tools::ConnectorTools},
     rpc::RpcError,
-    servers::{CONNECTORS, InProcessServer, in_process_servers},
+    servers::{InProcessServer, in_process_servers},
 };
 use meh_proto::id::{ConnectorId, ThreadId};
-use std::{collections::BTreeSet, sync::Arc};
+use std::sync::Arc;
+
+const REMOVED: &str = "it was removed or changed since this agent started";
+const PROGRAM_CHANGED: &str =
+    "its program changed, so somebody has to agree to it again beside this thread";
 
 impl LocalDevice {
     pub fn connectors(&self) -> &ConnectorCache {
@@ -40,10 +48,53 @@ impl LocalDevice {
         servers.find(|serving| target.matches_config(serving))
     }
 
-    pub fn extension_server(&self, thread: ThreadId, name: &str) -> Option<ServerConfig> {
-        self.servers(thread).into_iter().find(|serving| {
-            matches!(serving.source, ServerSource::Extension { .. })
-                && (serving.name == name || extension_server_name(&serving.name) == name)
+    fn server_names(&self, thread: ThreadId) -> Result<ServerNames, String> {
+        let names = self.0.worker.server_names(thread).map_err(error_string);
+        log_error("couldn't read a thread's server names", names.clone());
+        names
+    }
+
+    fn assign_server_names(&self, thread: ThreadId) -> Vec<String> {
+        let mut servers = self.servers(thread);
+        servers.retain(|serving| !self.lacks_something(serving));
+        let prefixes = self.0.worker.connector_names(thread);
+        let prefixes = log_error("couldn't read a thread's connectors", prefixes);
+        let Ok(mut saved) = self.server_names(thread) else {
+            return vec![];
+        };
+        let mut names = saved.clone();
+        let assigned = assign_server_names(&servers, &prefixes.unwrap_or_default(), &mut names);
+        if names != saved {
+            let added = self.0.worker.add_server_names(thread, &names);
+            saved = log_error("couldn't save a thread's server names", added).unwrap_or(saved);
+        }
+        let saved_name = |name: String| {
+            let mut saved = saved.iter();
+            saved.find_map(|(its, identity)| (names[&name] == *identity).then(|| its.clone()))
+        };
+        assigned.into_iter().filter_map(saved_name).collect()
+    }
+
+    pub fn agent_server_names(&self, thread: ThreadId) -> Vec<String> {
+        let servers = self.servers(thread);
+        let servers: Vec<_> = servers.iter().map(ServerConfig::identity).collect();
+        let names = self.server_names(thread).unwrap_or_default().into_iter();
+        let names = names.filter(|(_, identity)| servers.contains(identity));
+        names.map(|(name, _)| name).collect()
+    }
+
+    pub fn agent_server(&self, thread: ThreadId, name: &str) -> Result<ServerConfig, String> {
+        let names = self.server_names(thread)?;
+        let identity = names.get(name);
+        let is_it = |config: &ServerConfig| match identity {
+            Some(identity) => config.identity() == *identity,
+            None => is_program_called(config, name),
+        };
+        let found = self.servers(thread).into_iter().find(is_it);
+        found.ok_or_else(|| match identity {
+            _ if self.0.trials.serves(thread, is_it) => PROGRAM_CHANGED.to_owned(),
+            Some(_) => REMOVED.to_owned(),
+            None => format!("this project has no server called {name}"),
         })
     }
 
@@ -75,21 +126,7 @@ impl LocalDevice {
                 }
             })
             .map(|server| server.name().to_owned());
-        let all = self
-            .servers(thread)
-            .into_iter()
-            .filter(|serving| !self.lacks_something(serving))
-            .map(|its| match its.source {
-                ServerSource::Extension { .. } => extension_server_name(&its.name),
-                ServerSource::Connector(_)
-                | ServerSource::Service { .. }
-                | ServerSource::ExtensionTools { .. } => CONNECTORS.to_owned(),
-            });
-        let mut seen = BTreeSet::new();
-        in_process
-            .chain(all)
-            .filter(|name| seen.insert(name.clone()))
-            .collect()
+        in_process.chain(self.assign_server_names(thread)).collect()
     }
 
     pub fn mcp_server(
@@ -97,18 +134,14 @@ impl LocalDevice {
         thread: ThreadId,
         target: &ServerTarget,
     ) -> Result<mcp_proxy::ServerSetup, Refusal> {
-        let name = &target.name;
-        let config = self
-            .serves_as(thread, target)
-            .ok_or_else(|| match &target.route_key {
-                Some(_) => "it was removed or changed since this agent started".to_owned(),
-                None if self.0.trials.serves_as(thread, name) => {
-                    "its program changed, so somebody has to agree to it again beside this \
-                     thread"
-                        .to_owned()
-                }
-                None => format!("this project has no server called {name}"),
-            })?;
+        let config = self.serves_as(thread, target).ok_or_else(|| {
+            let is_it = |its: &ServerConfig| target.matches_config(its);
+            match target.route_key {
+                _ if self.0.trials.serves(thread, is_it) => PROGRAM_CHANGED.to_owned(),
+                Some(_) => REMOVED.to_owned(),
+                None => format!("this project has no server called {}", target.name),
+            }
+        })?;
         let (secrets, token, signed_in_ms) = self.credentials_for_server(&config)?;
         let local = self.0.worker.local(thread).map_err(error_string)?;
         Ok(mcp_proxy::ServerSetup {

@@ -1481,7 +1481,7 @@ async fn folder_project_at_home_still_denies_meh_internals_and_ssh_keys_on_tilde
 #[tokio::test(flavor = "multi_thread")]
 async fn mcp_resource_snapshots_open_safely_and_reuse_across_disconnects() {
     use axum::{Json, Router, routing::post};
-    use meh_link::{servers::CONNECTORS, shared::McpServer};
+    use meh_link::shared::McpServer;
     use meh_proto::{
         event::{Step, StepKind, StepStatus},
         id::ConnectorId,
@@ -1645,13 +1645,14 @@ async fn mcp_resource_snapshots_open_safely_and_reuse_across_disconnects() {
     .await;
 
     let thread = remote.start("Fetch resources").await;
+    remote.local_device.mcp_servers(thread);
     let proxy = remote.local_device.mcp_proxy();
     let _ = proxy
         .handle_agent_call(
             &remote.local_device,
             thread,
             None,
-            CONNECTORS,
+            "notes",
             "tools/list",
             json!({}),
         )
@@ -1662,9 +1663,9 @@ async fn mcp_resource_snapshots_open_safely_and_reuse_across_disconnects() {
             &remote.local_device,
             thread,
             None,
-            CONNECTORS,
+            "notes",
             "tools/call",
-            json!({"name": "notes_lookup", "arguments": {}}),
+            json!({"name": "lookup", "arguments": {}}),
         )
         .await
         .unwrap();
@@ -1673,9 +1674,9 @@ async fn mcp_resource_snapshots_open_safely_and_reuse_across_disconnects() {
             &remote.local_device,
             thread,
             None,
-            CONNECTORS,
+            "nores",
             "tools/call",
-            json!({"name": "nores_ping", "arguments": {}}),
+            json!({"name": "ping", "arguments": {}}),
         )
         .await
         .unwrap();
@@ -1687,13 +1688,8 @@ async fn mcp_resource_snapshots_open_safely_and_reuse_across_disconnects() {
         .collect();
     for block in &mut blocks {
         if let Block::ResourceLink { uri, resource, .. } = block {
-            *resource = proxy.resolve_resource_origin(
-                &remote.local_device,
-                thread,
-                CONNECTORS,
-                "notes_lookup",
-                uri,
-            );
+            *resource =
+                proxy.resolve_resource_origin(&remote.local_device, thread, "notes", "lookup", uri);
         }
     }
     let mut no_res_blocks: Vec<Block> = no_res_reply["content"]
@@ -1704,13 +1700,8 @@ async fn mcp_resource_snapshots_open_safely_and_reuse_across_disconnects() {
         .collect();
     for block in &mut no_res_blocks {
         if let Block::ResourceLink { uri, resource, .. } = block {
-            *resource = proxy.resolve_resource_origin(
-                &remote.local_device,
-                thread,
-                CONNECTORS,
-                "nores_ping",
-                uri,
-            );
+            *resource =
+                proxy.resolve_resource_origin(&remote.local_device, thread, "nores", "ping", uri);
         }
     }
     blocks.extend(no_res_blocks);
@@ -1718,12 +1709,12 @@ async fn mcp_resource_snapshots_open_safely_and_reuse_across_disconnects() {
         proxy.resolve_resource_origin(
             &remote.local_device,
             thread,
-            CONNECTORS,
-            "notes_lookup",
+            "notes",
+            "lookup",
             "file:///home/you/.meh/accounts/antigravity/.system_generated/steps/1/output.txt",
         ),
         None,
-        "harness spill links without connector prefix must not resolve"
+        "a file an agent wrote isn't a service's"
     );
     proxy.on_agent_start(thread);
     assert_eq!(
@@ -1731,13 +1722,13 @@ async fn mcp_resource_snapshots_open_safely_and_reuse_across_disconnects() {
             .resolve_resource_origin(
                 &remote.local_device,
                 thread,
-                CONNECTORS,
-                "notes_lookup",
-                "notes+doc://report",
+                "notes",
+                "lookup",
+                "doc://report",
             )
             .map(|origin| origin.uri),
         Some("doc://report".into()),
-        "cold restart path must still resolve via persisted connector names"
+        "it's still found after mehd started again"
     );
     blocks.push(Block::ResourceLink {
         uri: "forged://secret".into(),
@@ -2014,7 +2005,7 @@ async fn mcp_resource_snapshots_open_safely_and_reuse_across_disconnects() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn local_command_mcp_resource_blocks_sensitive_file_uris_and_snapshot_symlinks() {
-    use meh_link::{servers::CONNECTORS, shared::McpServer};
+    use meh_link::shared::McpServer;
     use meh_proto::{
         event::{Step, StepKind, StepStatus},
         id::ConnectorId,
@@ -2143,13 +2134,14 @@ async fn local_command_mcp_resource_blocks_sensitive_file_uris_and_snapshot_syml
         .found;
     assert!(matches!(read_evil, Found::Failed(_)), "{read_evil:?}");
 
+    remote.local_device.mcp_servers(thread);
     let proxy = remote.local_device.mcp_proxy();
     let listed = proxy
         .handle_agent_call(
             &remote.local_device,
             thread,
             None,
-            CONNECTORS,
+            "local",
             "tools/list",
             json!({}),
         )
@@ -2160,17 +2152,17 @@ async fn local_command_mcp_resource_blocks_sensitive_file_uris_and_snapshot_syml
             .as_array()
             .unwrap()
             .iter()
-            .any(|tool| tool["name"] == "local_find"),
-        "expected local_find in {listed}"
+            .any(|tool| tool["name"] == "find"),
+        "expected find in {listed}"
     );
     let call = proxy
         .handle_agent_call(
             &remote.local_device,
             thread,
             None,
-            CONNECTORS,
+            "local",
             "tools/call",
-            json!({"name": "local_find", "arguments": {}}),
+            json!({"name": "find", "arguments": {}}),
         )
         .await
         .unwrap();
@@ -2182,13 +2174,8 @@ async fn local_command_mcp_resource_blocks_sensitive_file_uris_and_snapshot_syml
         .collect();
     for block in &mut blocks {
         if let Block::ResourceLink { uri, resource, .. } = block {
-            *resource = proxy.resolve_resource_origin(
-                &remote.local_device,
-                thread,
-                CONNECTORS,
-                "local_find",
-                uri,
-            );
+            *resource =
+                proxy.resolve_resource_origin(&remote.local_device, thread, "local", "find", uri);
         }
     }
     remote

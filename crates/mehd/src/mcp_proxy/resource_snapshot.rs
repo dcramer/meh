@@ -1,4 +1,4 @@
-use super::{McpProxy, Server, ServerTarget, server_connection};
+use super::{McpProxy, Server, ServerTarget, agent_server::ToolResourceServer, server_connection};
 use crate::{
     habitat::{sniff_mime, unpreviewable_file_size},
     local_device::LocalDevice,
@@ -6,11 +6,7 @@ use crate::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_cards::{detect_image_mime, is_one};
 use meh_daemon_common::formatting::error_string;
-use meh_link::{
-    rpc::RpcError,
-    servers::{CONNECTORS, CONNECTORS_BEFORE},
-    shared::McpServer,
-};
+use meh_link::{rpc::RpcError, shared::McpServer};
 use meh_proto::{
     cards::{Kind, ending_of, mime_of, plain},
     content::{Block, MODEL, ResourceOrigin},
@@ -58,8 +54,11 @@ impl McpProxy {
         mcp_tool: &str,
         uri: &str,
     ) -> Option<ResourceOrigin> {
-        let (config, scheme, supports_resources) =
-            self.resolve_tool_resource_server(local_device, thread, mcp_server, mcp_tool)?;
+        let ToolResourceServer {
+            config,
+            scheme,
+            supports_resources,
+        } = self.resolve_tool_resource_server(local_device, thread, mcp_server, mcp_tool)?;
         if !supports_resources {
             return None;
         }
@@ -75,7 +74,10 @@ impl McpProxy {
                 if is_web_or_mail_uri(uri) || url::Url::parse(uri).is_err() {
                     return None;
                 }
-                if is_file_uri(uri) && local_device.check_local_resource_uri(thread, uri).is_err() {
+                let is_local = matches!(config.server, McpServer::Command { .. });
+                let may_be_its =
+                    || is_local && local_device.check_local_resource_uri(thread, uri).is_ok();
+                if is_file_uri(uri) && !may_be_its() {
                     return None;
                 }
                 uri.to_owned()
@@ -94,7 +96,6 @@ impl McpProxy {
         local_device: &LocalDevice,
         thread: ThreadId,
         server: &Server,
-        target: &ServerTarget,
     ) -> Option<bool> {
         if let Some(hello) = server.connection.hello() {
             return Some(hello_supports_resources(hello));
@@ -102,26 +103,7 @@ impl McpProxy {
         if let Some(caps) = local_device.connectors().learned(&server.config) {
             return Some(hello_supports_resources(&caps.hello));
         }
-        {
-            let merged = self.merged.lock().unwrap();
-            for name in [CONNECTORS, CONNECTORS_BEFORE] {
-                if let Some(cell) = merged.get(&(thread, name.to_owned()))
-                    && let Some(merged_server) = cell.get()
-                    && let Some(supported) = merged_server.backend_supports_resources(target)
-                {
-                    return Some(supported);
-                }
-            }
-        }
-        if let Some(advertised) = self
-            .advertised
-            .lock()
-            .unwrap()
-            .get(&(thread, target.name.clone()))
-        {
-            return Some(hello_supports_resources(&advertised.hello));
-        }
-        None
+        self.agent_server_supports_resources(thread, &server.config)
     }
 
     async fn ensure_supports_resources(
@@ -131,7 +113,7 @@ impl McpProxy {
         server: &Server,
         target: &ServerTarget,
     ) -> Result<(), RpcError> {
-        let supported = match self.cached_supports_resources(local_device, thread, server, target) {
+        let supported = match self.cached_supports_resources(local_device, thread, server) {
             Some(supported) => supported,
             None => {
                 let (hello, _) =

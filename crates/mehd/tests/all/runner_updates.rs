@@ -2190,12 +2190,13 @@ createInterface({{ input: process.stdin }}).on('line', (line) => {{
     })
     .await;
 
+    assert!(local_device.mcp_servers(t).contains(&"counter".to_owned()));
     let host: Arc<dyn HostCall> = Arc::new(tools.clone());
     let listed = host
         .ask_server(
             t,
             CallContext::default(),
-            meh_link::servers::CONNECTORS.to_owned(),
+            "counter".to_owned(),
             "tools/list".to_owned(),
             json!({}),
         )
@@ -2206,7 +2207,7 @@ createInterface({{ input: process.stdin }}).on('line', (line) => {{
         "listed={listed}, events={:?}",
         worker.after(t, 0, 100).unwrap()
     );
-    let params = json!({"name": "counter_bump", "arguments": {}});
+    let params = json!({"name": "bump", "arguments": {}});
 
     let ok1 = host
         .ask_server(
@@ -2215,7 +2216,7 @@ createInterface({{ input: process.stdin }}).on('line', (line) => {{
                 call_id: Some("call-saved".to_owned()),
                 ..CallContext::default()
             },
-            meh_link::servers::CONNECTORS.to_owned(),
+            "counter".to_owned(),
             "tools/call".to_owned(),
             params.clone(),
         )
@@ -2235,7 +2236,7 @@ createInterface({{ input: process.stdin }}).on('line', (line) => {{
                 replayed: true,
                 ..CallContext::default()
             },
-            meh_link::servers::CONNECTORS.to_owned(),
+            "counter".to_owned(),
             "tools/call".to_owned(),
             params.clone(),
         )
@@ -2254,9 +2255,9 @@ createInterface({{ input: process.stdin }}).on('line', (line) => {{
             call_id: Some("call-drawn".to_owned()),
             ..CallContext::default()
         },
-        meh_link::servers::CONNECTORS.to_owned(),
+        "counter".to_owned(),
         "tools/call".to_owned(),
-        json!({"name": "counter_draw", "arguments": {}}),
+        json!({"name": "draw", "arguments": {}}),
     ));
     let saved = meh_testing::until(
         async || worker.tool_call_answer(t, "call-drawn").unwrap(),
@@ -2279,7 +2280,7 @@ createInterface({{ input: process.stdin }}).on('line', (line) => {{
                 replayed: true,
                 ..CallContext::default()
             },
-            meh_link::servers::CONNECTORS.to_owned(),
+            "counter".to_owned(),
             "tools/call".to_owned(),
             params,
         )

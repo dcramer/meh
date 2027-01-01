@@ -1,7 +1,7 @@
 use super::{
     Asks, Net, Remote, change, files_with, remote_in,
     serving::{asks, call},
-    sets_key, sign_in_to,
+    sets_key, setup_of, sign_in_to,
     tracker::Tracker,
     until,
 };
@@ -19,7 +19,6 @@ use meh_proto::{
     event::EventKind,
     id::{ConnectorId, DeviceId},
 };
-use mehd::local_device::ServerTarget;
 
 const PRETEND: &str = meh_daemon_common::mcp::TEST_MCP_SERVER_SCRIPT;
 const KEY: &str = "ntn-secret-4f2a";
@@ -165,13 +164,9 @@ async fn a_threads_calls_say_whether_a_connector_works() {
     let worker = bench.remote.worker;
     let local_device = bench.remote.local_device.clone();
     let thread = bench.remote.start("One").await;
-    let is_lent = async || {
-        local_device
-            .mcp_server(thread, &ServerTarget::by_name("Notes"))
-            .is_ok()
-    };
+    let is_lent = async || setup_of(&local_device, thread, "Notes").is_ok();
     meh_testing::until(is_lent, |is_lent| *is_lent).await;
-    let finds = async || asks(&local_device, thread, "tools/call", call("notes_find")).await;
+    let finds = async || asks(&local_device, thread, "notes", "tools/call", call("find")).await;
     finds().await.unwrap();
     bench.until_it(worker, works).await;
 
@@ -200,19 +195,11 @@ async fn a_token_that_was_renewed_meanwhile_is_still_kept_from_an_agent() {
     sign_in_to(&bench.remote.app, bench.id).await;
     let local_device = bench.remote.local_device.clone();
     let thread = bench.remote.start("One").await;
-    let token = async || {
-        Some(
-            local_device
-                .mcp_server(thread, &ServerTarget::by_name("Notes"))
-                .ok()?
-                .token?
-                .value,
-        )
-    };
+    let token = async || Some(setup_of(&local_device, thread, "Notes").ok()?.token?.value);
     meh_testing::until(token, |it| it.as_deref() == Some("access-1")).await;
     let finds = || {
         let local_device = local_device.clone();
-        async move { asks(&local_device, thread, "tools/call", call("notes_find")).await }
+        async move { asks(&local_device, thread, "notes", "tools/call", call("find")).await }
     };
     finds().await.unwrap();
     tracker.seen.lock().unwrap().repeats_the_token = true;
@@ -240,18 +227,15 @@ async fn what_a_server_refuses_keeps_its_lines_for_the_agent_and_never_holds_a_k
     sets_key(&bench.remote.app, bench.id, "NOTES_KEY", KEY).await;
     let local_device = bench.remote.local_device.clone();
     let thread = bench.remote.start("One").await;
-    let is_lent = async || {
-        local_device
-            .mcp_server(thread, &ServerTarget::by_name("Notes"))
-            .is_ok()
-    };
+    let is_lent = async || setup_of(&local_device, thread, "Notes").is_ok();
     meh_testing::until(is_lent, |is_lent| *is_lent).await;
-    let calls = async |name: &str| asks(&local_device, thread, "tools/call", call(name)).await;
-    let refused = calls("notes_find").await.unwrap_err();
+    let calls =
+        async |name: &str| asks(&local_device, thread, "notes", "tools/call", call(name)).await;
+    let refused = calls("find").await.unwrap_err();
     let lines = ["Invalid arguments:", "  expected a string", "  bad key •••"];
     assert_eq!(refused, lines.join("\n"));
 
-    calls("notes_chart").await.unwrap();
+    calls("chart").await.unwrap();
     let events = local_device.worker().after(thread, 0, 100).unwrap();
     let notes = events.into_iter().filter_map(|event| match event.kind {
         EventKind::Note { text, .. } => Some(text),

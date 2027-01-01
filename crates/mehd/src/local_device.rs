@@ -48,7 +48,7 @@ mod tags;
 mod usage;
 pub mod waits;
 
-pub use crate::mcp_proxy::ServerTarget;
+pub use crate::mcp_proxy::{ServerSetup, ServerTarget};
 
 use crate::{
     adapter::Catalog,

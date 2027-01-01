@@ -17,7 +17,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-const NAMED: [&str; 4] = ["notes_find", "notes_ask", "notes_slow", "notes_grow"];
+const NAMED: [&str; 4] = ["find", "ask", "slow", "grow"];
 const PRETEND: &str = meh_daemon_common::mcp::TEST_MCP_SERVER_SCRIPT;
 const NEW: &str = "2026-07-28";
 const NO_SUCH_METHOD: i64 = -32601;
@@ -34,7 +34,7 @@ impl Agent {
         let own = place.key_of_the_last_thread();
         let own: Vec<_> = own.iter().map(|(name, its)| (*name, &**its)).collect();
         let mut bridge = place
-            .command("mehd mcp meh_connectors", &own)
+            .command("mehd mcp notes", &own)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -201,20 +201,18 @@ async fn what_an_agent_speaks_is_between_it_and_meh() {
             hello["capabilities"],
             json!({"tools": {}, "resources": {}, "completions": {}, "experimental": {"a/b": {}}})
         );
-        let instructions = "notes_: each tool's name starts with its connector's. Notes: Look first.\n\n\
-                            # Notes\nLook first.";
-        assert_eq!(hello["instructions"], instructions);
-        assert_eq!(hello["serverInfo"]["name"], meh_link::servers::CONNECTORS);
+        assert_eq!(hello["instructions"], "Look first.");
+        assert_eq!(hello["serverInfo"]["name"], "pretend");
 
-        let call = json!({"name": "notes_find", "arguments": {}, "_meta": {
+        let call = json!({"name": "find", "arguments": {}, "_meta": {
             "io.modelcontextprotocol/clientInfo": {"name": "agent"}, "progressToken": 7,
         }});
         let found = agent.ask("tools/call", call);
         let text = &found["result"]["content"][0]["text"];
         assert_eq!(text, way, "{found}");
-        let read = agent.ask("resources/read", json!({"uri": "notes+a://b"}));
+        let read = agent.ask("resources/read", json!({"uri": "a://b"}));
         let read = &read["result"]["contents"][0];
-        assert_eq!(*read, json!({"uri": "notes+a://b", "text": "read"}));
+        assert_eq!(*read, json!({"uri": "a://b", "text": "read"}));
         for own in ["subscriptions/listen", "logging/setLevel", "tasks/list"] {
             let refused = agent.ask(own, json!({}));
             assert_eq!(refused["error"]["code"], NO_SUCH_METHOD, "{refused}");
@@ -247,7 +245,7 @@ async fn a_threads_tools_stay_the_same_until_its_agent_starts_again() {
         let mut agent = Agent::start(&place);
         let before = agent.tools();
         assert_eq!(before, NAMED, "{speaks}");
-        let call = |name: &str| json!({"name": format!("notes_{name}"), "arguments": {}});
+        let call = |name: &str| json!({"name": name, "arguments": {}});
         let grown = agent.ask("tools/call", call("grow"));
         assert_eq!(grown["result"]["content"][0]["text"], "grown", "{grown}");
         assert_eq!(agent.tools(), before, "{speaks}");
@@ -262,7 +260,7 @@ async fn a_threads_tools_stay_the_same_until_its_agent_starts_again() {
         place.start_and_be_heard("Other").await;
         let mut other = Agent::start(&place);
         let after = other.tools();
-        assert_eq!(after.last().unwrap(), "notes_grown", "{speaks}: {after:?}");
+        assert_eq!(after.last().unwrap(), "grown", "{speaks}: {after:?}");
     }
 }
 
@@ -272,7 +270,7 @@ async fn an_agent_gets_what_only_newer_versions_allow_in_a_form_it_knows() {
     let mut agent = Agent::start(&place);
     let greeted = agent.probe_then_greet();
     let who = &greeted["result"]["serverInfo"];
-    assert_eq!(who["name"], meh_link::servers::CONNECTORS, "{greeted}");
+    assert_eq!(who["name"], "notes", "{greeted}");
     assert!(who["version"].is_string(), "{greeted}");
     let listed = agent.ask("tools/list", json!({}));
     let schema = json!({
@@ -286,7 +284,7 @@ async fn an_agent_gets_what_only_newer_versions_allow_in_a_form_it_knows() {
     });
     assert_eq!(listed["result"]["tools"][0]["outputSchema"], schema);
     let call = json!({"name": "list", "arguments": {}});
-    let its = json!({"name": "notes_list", "arguments": {}});
+    let its = json!({"name": "list", "arguments": {}});
     let found = agent.ask("tools/call", its);
     let wrapped = json!({"result": [1, 2]});
     assert_eq!(found["result"]["structuredContent"], wrapped, "{found}");
@@ -304,10 +302,7 @@ async fn an_agent_gets_what_only_newer_versions_allow_in_a_form_it_knows() {
     let pong = agent.ask("ping", json!({}));
     assert!(pong["result"].is_object(), "{pong}");
 
-    let shown = agent.ask(
-        "tools/call",
-        json!({"name": "notes_chart", "arguments": {}}),
-    );
+    let shown = agent.ask("tools/call", json!({"name": "chart", "arguments": {}}));
     assert_eq!(shown["result"]["content"][0]["text"], "[1,2]", "{shown}");
     let page = place.a_page_that_was_shown().await;
     assert_eq!(page.shows["result"]["structuredContent"], wrapped);
@@ -353,7 +348,7 @@ async fn a_command_that_the_question_breaks_is_only_asked_once() {
     place.start_and_be_heard("Other").await;
     let mut other = Agent::start(&place);
     other.probe_then_greet();
-    let found = other.ask("tools/call", json!({"name": "notes_find", "arguments": {}}));
+    let found = other.ask("tools/call", json!({"name": "find", "arguments": {}}));
     let text = &found["result"]["content"][0]["text"];
     assert_eq!(text, "found, the old way", "{found}");
     assert_eq!(times("server/discover"), 1, "and its new process isn't");
@@ -364,10 +359,10 @@ async fn a_command_that_sends_too_many_values_starts_again_when_its_needed() {
     let place = Place::with_a_thread_and("crowds").await;
     let mut agent = Agent::start(&place);
     agent.probe_then_greet();
-    let many = agent.ask("tools/call", json!({"name": "notes_find", "arguments": {}}));
+    let many = agent.ask("tools/call", json!({"name": "find", "arguments": {}}));
     let why = many["error"]["message"].as_str().unwrap();
     assert!(why.contains("more than 250,000 values"), "{why}");
-    let grown = agent.ask("tools/call", json!({"name": "notes_grow", "arguments": {}}));
+    let grown = agent.ask("tools/call", json!({"name": "grow", "arguments": {}}));
     assert!(grown["result"].is_object(), "{grown}");
 }
 
@@ -381,7 +376,7 @@ async fn what_a_command_started_ends_with_its_thread_and_with_mehd() {
     };
     assert_eq!(Agent::start(&place).tools().len(), 4);
     let mut agent = Agent::start(&place);
-    let call = json!({"name": "notes_find", "arguments": {}});
+    let call = json!({"name": "find", "arguments": {}});
     agent.probe_then_greet();
     assert!(agent.ask("tools/call", call.clone())["result"].is_object());
     assert!(is_there());
@@ -447,10 +442,10 @@ async fn an_address_is_asked_for_its_tools_again_once_they_may_have_changed() {
     site.lock().unwrap().tools = vec!["one"];
     site.lock().unwrap().lasts_ms = 600_000;
     let place = Place::with_a_thread_and_server(|_| server).await;
-    assert_eq!(Agent::start(&place).tools(), ["notes_one"]);
+    assert_eq!(Agent::start(&place).tools(), ["one"]);
     let lists = site.lock().unwrap().lists;
     place.start_and_be_heard("Second").await;
-    assert_eq!(Agent::start(&place).tools(), ["notes_one"]);
+    assert_eq!(Agent::start(&place).tools(), ["one"]);
     let again = site.lock().unwrap().lists;
     assert_eq!(again, lists, "they last ten minutes");
 
@@ -458,27 +453,23 @@ async fn an_address_is_asked_for_its_tools_again_once_they_may_have_changed() {
     site.lock().unwrap().tools = vec!["one"];
     let place = Place::with_a_thread_and_server(|_| server).await;
     let mut agent = Agent::start(&place);
-    assert_eq!(agent.tools(), ["notes_one"]);
+    assert_eq!(agent.tools(), ["one"]);
     let lists = site.lock().unwrap().lists;
     site.lock().unwrap().tools = vec!["one", "two"];
-    assert_eq!(agent.tools(), ["notes_one"], "this thread's stay the same");
+    assert_eq!(agent.tools(), ["one"], "this thread's stay the same");
     assert_eq!(site.lock().unwrap().lists, lists);
 
     place.start_and_be_heard("Second").await;
     let mut agent = Agent::start(&place);
-    assert_eq!(agent.tools(), ["notes_one", "notes_two"]);
-    let two = agent.ask("tools/call", json!({"name": "notes_two", "arguments": {}}));
+    assert_eq!(agent.tools(), ["one", "two"]);
+    let two = agent.ask("tools/call", json!({"name": "two", "arguments": {}}));
     assert!(two["result"].is_object(), "{two}");
     assert_eq!(site.lock().unwrap().lists, lists + 1);
 
     site.lock().unwrap().hangs = true;
     place.start_and_be_heard("Third").await;
     let known = Agent::start(&place).tools();
-    assert_eq!(
-        known,
-        ["notes_one", "notes_two"],
-        "a server that hangs holds nobody up"
-    );
+    assert_eq!(known, ["one", "two"], "a server that hangs holds nobody up");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -487,11 +478,7 @@ async fn a_tool_an_agent_gives_up_on_is_stopped() {
         let place = Place::with_a_thread_and(speaks).await;
         let mut agent = Agent::start(&place);
         agent.probe_then_greet();
-        agent.send(
-            "7",
-            "tools/call",
-            json!({"name": "notes_slow", "arguments": {}}),
-        );
+        agent.send("7", "tools/call", json!({"name": "slow", "arguments": {}}));
         let heard = async |is_it: &dyn Fn(&Value) -> bool| {
             let all = async || place.heard_by_the_server();
             let all = meh_testing::until(all, |all| all.iter().any(is_it)).await;
@@ -504,7 +491,7 @@ async fn a_tool_an_agent_gives_up_on_is_stopped() {
         agent.say(&gives_up);
         let stopped = heard(&|it| it["method"] == "notifications/cancelled").await;
         assert_eq!(stopped["params"]["requestId"], call["id"], "{speaks}");
-        let found = agent.ask("tools/call", json!({"name": "notes_find", "arguments": {}}));
+        let found = agent.ask("tools/call", json!({"name": "find", "arguments": {}}));
         assert_eq!(found["id"], "tools/call", "nothing answers the one it left");
     }
 }
@@ -520,7 +507,7 @@ async fn a_command_without_its_key_isnt_started_and_the_thread_says_why() {
         }
     })
     .await;
-    let find = json!({"name": "notes_find", "arguments": {}});
+    let find = json!({"name": "find", "arguments": {}});
     let keyless = Agent::start(&place).ask("tools/call", find.clone());
     assert!(keyless["error"].is_object(), "{keyless}");
     let (&race, _) = place.index().await.threads.iter().next().unwrap();
@@ -542,7 +529,7 @@ async fn a_tools_card_is_kept_with_all_its_files_and_the_agent_only_gets_the_wor
     let mut agent = Agent::start(&place);
     agent.probe_then_greet();
     let mut draws = |tool: &str, card: Value| {
-        let call = json!({"name": format!("notes_{tool}"), "arguments": {"card": card}});
+        let call = json!({"name": tool, "arguments": {"card": card}});
         let drew = agent.ask("tools/call", call)["result"].take();
         let is_plain = drew.get("_meta").is_none() && drew.get("structuredContent").is_none();
         assert!(is_plain, "{drew}");
@@ -661,7 +648,7 @@ async fn the_guides_program_shows_its_card() {
     .await;
     let mut agent = Agent::start(&place);
     agent.probe_then_greet();
-    let call = json!({"name": "notes_show_board", "arguments": {}});
+    let call = json!({"name": "show_board", "arguments": {}});
     let drew = agent.ask("tools/call", call);
     let said = json!([{"type": "text", "text": "Shown."}]);
     assert_eq!(drew["result"]["content"], said, "{drew}");

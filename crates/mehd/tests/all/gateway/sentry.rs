@@ -288,7 +288,7 @@ impl Remote {
     }
 
     async fn tools(&self, thread: ThreadId) -> Vec<String> {
-        let listed = asks(&self.local_device, thread, "tools/list", json!({})).await;
+        let listed = asks(&self.local_device, thread, SENTRY, "tools/list", json!({})).await;
         let listed = listed.unwrap_or_default();
         let tools = listed["tools"].as_array().into_iter().flatten();
         let names = tools.map(|tool| tool["name"].as_str().unwrap().to_owned());
@@ -310,9 +310,16 @@ async fn a_worker_elsewhere_has_sentrys_tools_from_when_you_sign_in_until_you_si
     meh_testing::until(is_served, |count| *count == 1).await;
     let tools = async || remote.tools(thread).await;
     let tools = meh_testing::until(tools, |tools| !tools.is_empty()).await;
-    assert_eq!(tools, ["sentry_whoami"]);
+    assert_eq!(tools, ["whoami"]);
     let call = json!({"name": tools[0], "arguments": {}});
-    let asked = asks(&remote.local_device, thread, "tools/call", call.clone()).await;
+    let asked = asks(
+        &remote.local_device,
+        thread,
+        SENTRY,
+        "tools/call",
+        call.clone(),
+    )
+    .await;
     assert_eq!(asked.unwrap()["content"][0]["text"], "dana");
     assert_eq!(sentry.seen.lock().unwrap().called, ["whoami"]);
     let its = state().await.unwrap();
@@ -326,7 +333,7 @@ async fn a_worker_elsewhere_has_sentrys_tools_from_when_you_sign_in_until_you_si
     let connector = whose();
     remote.app.ask(SignOut { connector }).await.unwrap();
     meh_testing::until(is_served, |count| *count == 0).await;
-    let asked = asks(&remote.local_device, thread, "tools/call", call).await;
+    let asked = asks(&remote.local_device, thread, SENTRY, "tools/call", call).await;
     assert!(asked.is_err(), "{asked:?}");
     assert_eq!(sentry.seen.lock().unwrap().called.len(), 1);
 }

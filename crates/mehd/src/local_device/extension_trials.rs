@@ -3,15 +3,11 @@ use crate::{
     cli_error::{self, CliError},
     habitat::resolve_within_root,
     log_error,
-    mcp_proxy::names::extension_server_name,
     panels::extension::not_from_the_gateway,
     tools::html::{self, PageShots},
     worker::WorkerError,
 };
-use meh_daemon_common::{
-    formatting::error_string,
-    mcp_servers::{self, ServerConfig},
-};
+use meh_daemon_common::{formatting::error_string, mcp_servers::ServerConfig};
 use meh_link::api::worker_rpc;
 use meh_proto::{
     event::EventKind,
@@ -138,11 +134,9 @@ impl ExtensionTrials {
         agreed.values().map(|it| it.serving.clone()).collect()
     }
 
-    pub fn serves_as(&self, thread: ThreadId, name: &str) -> bool {
+    pub fn serves(&self, thread: ThreadId, is_it: impl Fn(&ServerConfig) -> bool) -> bool {
         let agreed = self.agreed.lock().unwrap();
-        agreed.get(&thread).is_some_and(|it| {
-            it.serving.name == name || extension_server_name(&it.serving.name) == name
-        })
+        agreed.get(&thread).is_some_and(|it| is_it(&it.serving))
     }
 }
 
@@ -372,19 +366,6 @@ impl LocalDevice {
         }
         package.can_be_yours()?;
         let agreed = Agreed::to(package)?;
-        let target = self.worker().target(thread).map_err(error_string)?;
-        let serving = agreed.serving.clone();
-        if !mcp_servers::servers_for(
-            &state,
-            target,
-            self.extensions(&state),
-            Some(serving.clone()),
-        )
-        .contains(&serving)
-        {
-            let name = serving.name;
-            return Err(format!("this project has another server called {name}"));
-        }
         self.change_agreed(|all| drop(all.insert(thread, agreed)))
             .map_err(error_string)?;
         let runs = EventKind::Trying {

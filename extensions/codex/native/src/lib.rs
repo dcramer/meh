@@ -92,6 +92,10 @@ impl meh_harness::OnDevice for OnDevice {
         Some(AMONG_PACKAGES)
     }
 
+    fn reserved_server_names(&self) -> &'static [&'static str] {
+        &["codex_apps", "cua_repl", "node_repl"]
+    }
+
     fn gets_to_its_models(
         &self,
         account: &Account,

@@ -33,7 +33,6 @@ use meh_link::{
     pairing::{Bytes, DeviceKind, Introduction},
     release::{VERSION, name_and_commit},
     rpc::RpcErrorKind,
-    servers::CONNECTORS,
     shared::{Archiving, LegacyScope, McpServer, ProjectScope, State, Where},
     system_load::{Capacity, SystemLoad},
 };
@@ -59,7 +58,7 @@ use mehd::{
     adapter::{Catalog, Inspected, Launch, NotStarted, Prepared, Reply, Work},
     cli_error::{CliError, ExitCode},
     gateway_server, install, link,
-    local_device::{LocalDevice, ServerTarget},
+    local_device::{LocalDevice, ServerSetup, ServerTarget},
     runner::{
         Cloud, LocalServerSpec, ProgramMatch, Refusal, RunningScript, Runtime, SignInSpec,
         StartResult, StartScript, StartSession, StartedLocalServer, TerminalSpec, Used, Uses,
@@ -2491,9 +2490,7 @@ async fn a_key_typed_once_works_on_every_computer() {
     assert!(kept("hush"));
     let thread = remote.start("Hello").await;
     let token = async || {
-        let setup = remote
-            .local_device
-            .mcp_server(thread, &ServerTarget::by_name("docs"));
+        let setup = setup_of(&remote.local_device, thread, "docs");
         setup.map(|setup| setup.secrets["TOKEN"].clone())
     };
     let token = meh_testing::until(token, Result::is_ok).await.unwrap();
@@ -3406,35 +3403,29 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
 
     let threads = [remote.start("One").await, remote.start("Two").await];
     meh_testing::until(
-        async || {
-            local_device
-                .mcp_server(threads[0], &ServerTarget::by_name("Tracker"))
-                .map(drop)
-        },
+        async || setup_of(local_device, threads[0], "Tracker").map(drop),
         Result::is_ok,
     )
     .await
     .unwrap();
     let ask = async |thread, method: &str| {
-        let params = json!({"name": "tracker_find", "arguments": {}});
+        let params = json!({"name": "find", "arguments": {}});
         let asked = local_device.mcp_proxy().handle_agent_request(
             local_device,
             thread,
-            CONNECTORS,
+            "tracker",
             method,
             params,
         );
         asked.await.unwrap()
     };
     for thread in threads {
+        local_device.mcp_servers(thread);
         assert_eq!(
             ask(thread, "initialize").await["serverInfo"]["name"],
-            CONNECTORS
+            "tracker"
         );
-        assert_eq!(
-            ask(thread, "tools/list").await["tools"][0]["name"],
-            "tracker_find"
-        );
+        assert_eq!(ask(thread, "tools/list").await["tools"][0]["name"], "find");
     }
     assert_eq!(greeted(), by_looking, "what it has is known already");
     for thread in threads {
@@ -3444,8 +3435,7 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
 
     gateway.renew_sign_ins().await;
     let token = async || {
-        local_device
-            .mcp_server(threads[0], &ServerTarget::by_name("Tracker"))
+        setup_of(local_device, threads[0], "Tracker")
             .unwrap()
             .token
             .map(|token| token.value)
@@ -3476,12 +3466,12 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     let refused =
         "it says you aren't allowed in. Try again, or sign in again in Settings, under Connectors";
     let calls = async || {
-        let params = json!({"name": "tracker_find", "arguments": {}});
+        let params = json!({"name": "find", "arguments": {}});
         let mcp_proxy = local_device.mcp_proxy();
         let asked = mcp_proxy.handle_agent_request(
             local_device,
             threads[0],
-            CONNECTORS,
+            "tracker",
             "tools/call",
             params,
         );
@@ -3552,11 +3542,7 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     )
     .await;
     meh_testing::until(
-        async || {
-            local_device
-                .mcp_server(threads[0], &ServerTarget::by_name("Tracker"))
-                .map(drop)
-        },
+        async || setup_of(local_device, threads[0], "Tracker").map(drop),
         Result::is_err,
     )
     .await
@@ -3627,9 +3613,7 @@ async fn a_server_set_up_for_the_agents_is_imported_with_its_secrets() {
     assert!(key.since_ms.is_some());
     let thread = remote.start("Hello").await;
     let token = async || {
-        let setup = remote
-            .local_device
-            .mcp_server(thread, &ServerTarget::by_name("notes-in-a-test"));
+        let setup = setup_of(&remote.local_device, thread, "notes-in-a-test");
         setup.map(|setup| setup.secrets["TOKEN"].clone())
     };
     let token = meh_testing::until(token, Result::is_ok).await.unwrap();
@@ -3637,6 +3621,17 @@ async fn a_server_set_up_for_the_agents_is_imported_with_its_secrets() {
 
     change(app, [Asks::RemoveConnector(id)]).await;
     assert!(!kept());
+}
+
+fn setup_of(
+    local_device: &LocalDevice,
+    thread: ThreadId,
+    name: &str,
+) -> Result<ServerSetup, Refusal> {
+    let servers = local_device.servers(thread);
+    let named = servers.iter().find(|its| its.name == name);
+    let named = named.ok_or_else(|| Refusal::from(format!("there's no {name}")))?;
+    local_device.mcp_server(thread, &ServerTarget::for_config(named))
 }
 
 async fn moved_to_a_new_gateway(remote: &Remote) -> (Net, Client, Client) {

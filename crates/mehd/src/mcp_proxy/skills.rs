@@ -14,7 +14,6 @@ use std::{io, time::Duration};
 use tokio::time::timeout;
 
 pub const TOOL: &str = "skill_load";
-pub const NAMES_BEFORE: [&str; 2] = [TOOL, "skill_read"];
 const ANSWERS_WITHIN: Duration = Duration::from_secs(60);
 const LOOKS_WITHIN: Duration = Duration::from_secs(10);
 const TOOK_TOO_LONG: &str = "it took too long to get it. Try again";

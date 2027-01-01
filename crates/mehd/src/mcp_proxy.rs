@@ -23,7 +23,6 @@ use meh_daemon_common::{
 };
 use meh_link::{
     api::{ConnectorUse, mcp::ConnectorReply},
-    servers::{CONNECTORS, CONNECTORS_BEFORE},
     shared::McpServer,
     text_sanitize,
 };
@@ -50,11 +49,11 @@ use tokio::{
 };
 use tracing::Instrument;
 
+mod agent_server;
 mod agents_side;
 mod checks;
 mod instructions;
-mod legacy_skills;
-mod merged_server;
+pub mod legacy_connectors;
 pub mod names;
 mod resource_snapshot;
 mod result_card;
@@ -74,25 +73,24 @@ pub struct ServerTarget {
 }
 
 impl ServerTarget {
-    pub fn by_name(name: &str) -> Self {
-        Self {
-            name: name.to_owned(),
-            route_key: None,
-        }
-    }
-
     pub fn for_config(config: &ServerConfig) -> Self {
-        let is_merged = !matches!(config.source, ServerSource::Extension { .. });
+        let route_key = match config.source {
+            ServerSource::Extension { .. } => config.identity(),
+            _ => config.leads(),
+        };
         Self {
             name: config.name.clone(),
-            route_key: is_merged.then(|| config.leads()),
+            route_key: Some(route_key),
         }
     }
 
     pub fn matches_config(&self, config: &ServerConfig) -> bool {
         match &self.route_key {
-            Some(route_key) => config.leads() == *route_key,
-            None => config.name == self.name,
+            Some(_) => self.route_key == Self::for_config(config).route_key,
+            None => {
+                let is_program = matches!(config.source, ServerSource::Extension { .. });
+                is_program && config.name == self.name
+            }
         }
     }
 
@@ -313,17 +311,11 @@ pub struct McpProxy {
     attached: Mutex<HashMap<String, ServerInventory>>,
     reported_errors: Mutex<HashMap<(ThreadId, String), String>>,
     reported_auth_errors: Mutex<HashSet<(ThreadId, String)>>,
-    advertised: Mutex<HashMap<(ThreadId, String), Arc<AdvertisedServer>>>,
-    merged: Mutex<HashMap<(ThreadId, String), merged_server::SharedMergedServer>>,
+    agent_servers: Mutex<HashMap<(ThreadId, String), agent_server::SharedAgentServer>>,
+    merged: Mutex<HashMap<ThreadId, legacy_connectors::SharedMergedServer>>,
     resource_locks: Mutex<KeyedLock<(ThreadId, u64, usize)>>,
     background_tasks: Mutex<Vec<(ThreadId, AbortHandle)>>,
     checks: Checks,
-}
-
-#[derive(PartialEq)]
-struct AdvertisedServer {
-    hello: Value,
-    tools: Vec<Value>,
 }
 
 struct Server {
@@ -362,7 +354,7 @@ impl McpProxy {
         };
         match started {
             Ok(server) => {
-                let key = (thread, target.name.clone());
+                let key = (thread, target.route_key().to_owned());
                 self.reported_errors.lock().unwrap().remove(&key);
                 Ok(server)
             }
@@ -381,7 +373,7 @@ impl McpProxy {
     ) -> Refusal {
         if why.cause != Cause::NotLetIn {
             return self
-                .report_start_failure(local_device, thread, &target.name, &why)
+                .report_start_failure(local_device, thread, target, &why)
                 .await;
         }
         self.report_auth_error(local_device, thread, target, Some(&why))
@@ -393,13 +385,13 @@ impl McpProxy {
         &self,
         local_device: &LocalDevice,
         thread: ThreadId,
-        name: &str,
+        target: &ServerTarget,
         why: &Refusal,
     ) -> Refusal {
-        let prefix = format!("{name} didn't start: ");
+        let prefix = format!("{} didn't start: ", target.name);
         let why = why.message.strip_prefix(&prefix).unwrap_or(&why.message);
         let error = format!("{prefix}{why}");
-        let key = (thread, name.to_owned());
+        let key = (thread, target.route_key().to_owned());
         let previous = self
             .reported_errors
             .lock()
@@ -575,35 +567,9 @@ impl McpProxy {
         Ok(refreshed.unwrap_or(capabilities))
     }
 
-    async fn get_advertised(
-        &self,
-        local_device: &LocalDevice,
-        thread: ThreadId,
-        target: &ServerTarget,
-    ) -> Result<Arc<AdvertisedServer>, Refusal> {
-        let key = (thread, target.name.clone());
-        if let Some(advertised) = self.advertised.lock().unwrap().get(&key) {
-            return Ok(advertised.clone());
-        }
-        let ServerCapabilities { hello, tools, .. } =
-            self.get_capabilities(local_device, thread, target).await?;
-        let tools = tools
-            .iter()
-            .map(structured_output::normalize_tool)
-            .collect();
-        let new = AdvertisedServer { hello, tools };
-        let mut advertised = self.advertised.lock().unwrap();
-        let existing = advertised.values().find(|other| ***other == new).cloned();
-        let new = existing.unwrap_or_else(|| Arc::new(new));
-        Ok(advertised.entry(key).or_insert(new).clone())
-    }
-
     pub fn on_agent_start(&self, thread: ThreadId) {
-        self.merged
-            .lock()
-            .unwrap()
-            .retain(|(entry_thread, _), _| *entry_thread != thread);
-        self.advertised
+        self.merged.lock().unwrap().remove(&thread);
+        self.agent_servers
             .lock()
             .unwrap()
             .retain(|(entry_thread, _), _| *entry_thread != thread);
@@ -853,53 +819,14 @@ impl McpProxy {
         params: Value,
     ) -> Answer {
         mcp::check(&params)?;
-        if [CONNECTORS, CONNECTORS_BEFORE].contains(&name) {
-            let called = (call_id, name);
+        if name == legacy_connectors::NAME {
             return self
-                .handle_merged_request(local_device, thread, called, method, params)
+                .handle_merged_request(local_device, thread, call_id, method, params)
                 .await;
         }
-        let target = &match local_device.extension_server(thread, name) {
-            Some(config) => ServerTarget::for_config(&config),
-            None => ServerTarget::by_name(name),
-        };
-        let config = local_device.serves_as(thread, target);
-        if config.is_some_and(|config| ServerTarget::for_config(&config).route_key.is_some()) {
-            return Err(format!("{name} is one of the {CONNECTORS}").into());
-        }
-        match method {
-            "initialize" => {
-                let advertised = self.get_advertised(local_device, thread, target).await?;
-                Ok(agents_side::greeting(&params, &advertised.hello, name))
-            }
-            "ping" => Ok(json!({})),
-            "tools/list" => {
-                let advertised = self.get_advertised(local_device, thread, target).await?;
-                let longest = names::longest_in(&target.name);
-                let mut tools = names::rename_tools(longest, &advertised.tools);
-                tools.retain(|tool| is_visible_to(tool, "model"));
-                Ok(json!({"tools": tools}))
-            }
-            "tools/call" => {
-                self.call_tool(
-                    local_device,
-                    thread,
-                    ToolCall {
-                        id: call_id,
-                        target,
-                        tool: None,
-                        rewrite_result: None,
-                    },
-                    params,
-                )
-                .await
-            }
-            method if mcp::is_passed_on(method) => {
-                self.request(local_device, thread, target, method, params)
-                    .await
-            }
-            _ => Err(unsupported_method(method)),
-        }
+        let called = (call_id, name);
+        self.handle_agent_server_request(local_device, thread, called, method, params)
+            .await
     }
 
     async fn report_auth_error(
@@ -910,7 +837,7 @@ impl McpProxy {
         refused: Option<&Refusal>,
     ) {
         let name = &target.name;
-        let key = (thread, name.clone());
+        let key = (thread, target.route_key().to_owned());
         let is_sign_in_prompt = |why: &Refusal| {
             let config = local_device.serves_as(thread, target);
             config.is_some_and(|config| config.is_sign_in_error(why))
@@ -987,7 +914,7 @@ impl McpProxy {
             Some(tool) => tool.clone(),
             None => {
                 server
-                    .find_tool(local_device, thread, &params, "model")
+                    .find_tool(local_device, thread, &params, "model", call.longest_name)
                     .await?
             }
         };
@@ -1133,7 +1060,7 @@ impl McpProxy {
             "tools/call" => {
                 let server = self.connect_server(local_device, thread, target).await?;
                 let tool = server
-                    .find_tool(local_device, thread, &params, "app")
+                    .find_tool(local_device, thread, &params, "app", usize::MAX)
                     .await?;
                 let result = self
                     .dispatch_tool_call(&server, local_device, thread, target, &tool, params.into())
@@ -1192,6 +1119,7 @@ struct ToolCall<'a> {
     id: Option<&'a str>,
     target: &'a ServerTarget,
     tool: Option<&'a Value>,
+    longest_name: usize,
     rewrite_result: Option<&'a (dyn Fn(&mut Value) + Sync)>,
 }
 
@@ -1464,11 +1392,8 @@ impl Server {
         thread: ThreadId,
         params: &Value,
         audience: &str,
+        longest: usize,
     ) -> Result<Value, Refusal> {
-        let longest = match self.config.source {
-            ServerSource::Extension { .. } => names::longest_in(&self.config.name),
-            _ => usize::MAX,
-        };
         let by_name = |tools: Vec<Value>| match (audience, params["name"].as_str()) {
             ("model", Some(name)) => names::find_tool(longest, &tools, name).cloned(),
             _ => tools

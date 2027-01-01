@@ -86,9 +86,9 @@ impl Bench {
     ) -> tokio::task::JoinHandle<Result<Value, String>> {
         let local = self.remote.local_device.clone();
         tokio::spawn(async move {
-            let mut asked = call("tracker_find");
+            let mut asked = call("find");
             asked["arguments"]["form"] = json!(form);
-            asks(&local, thread, "tools/call", asked).await
+            asks(&local, thread, "tracker", "tools/call", asked).await
         })
     }
 
@@ -123,12 +123,9 @@ async fn shared_connector_elicitation_routes_sse_answers_dismissals_and_stops() 
             |running| *running,
         )
         .await;
-        bench.tools(thread).await;
+        bench.tools(thread, "tracker").await;
     }
-    bench
-        .ask(one, "tools/call", call("tracker_chart"))
-        .await
-        .unwrap();
+    bench.calls(one, "tracker", "chart").await.unwrap();
     let local = &remote.local_device;
     let shown = local
         .worker()

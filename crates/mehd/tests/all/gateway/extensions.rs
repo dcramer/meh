@@ -272,7 +272,7 @@ async fn an_extension_brings_tools_and_a_screen_for_as_long_as_it_is_on() {
     change(&remote.app, [turned(false)]).await;
     remote.serves(thread, false).await;
     let why = remote.calls(thread, "show", show("three")).await;
-    assert!(why.unwrap_err().contains("no server called toy"));
+    assert!(why.unwrap_err().contains("it was removed or changed"));
     assert!(screen.next().await.is_err());
     assert!(remote.follows(thread, false).await.is_none());
 
@@ -1597,7 +1597,7 @@ export default {
             remote
                 .local_device
                 .mcp_servers(thread)
-                .contains(&CONNECTORS.to_owned())
+                .contains(&"pubtest".to_owned())
         },
         |served| *served,
     )
@@ -1607,7 +1607,7 @@ export default {
         .handle_agent_request(
             &remote.local_device,
             thread,
-            CONNECTORS,
+            "pubtest",
             "tools/list",
             json!({}),
         )
@@ -1621,22 +1621,19 @@ export default {
         .collect();
     let events = remote.local_device.worker().after(thread, 0, 100).unwrap();
     assert!(
-        names.contains(&"pubtest_ping"),
+        names.contains(&"ping"),
         "missing ping: {names:?} (listed={listed}, servers={:?}, events={events:?})",
         remote.local_device.servers(thread)
     );
-    assert!(
-        names.contains(&"pubtest_publish"),
-        "missing publish: {names:?}"
-    );
+    assert!(names.contains(&"publish"), "missing publish: {names:?}");
 
     let pong = mcp_proxy
         .handle_agent_request(
             &remote.local_device,
             thread,
-            CONNECTORS,
+            "pubtest",
             "tools/call",
-            json!({"name": "pubtest_ping", "arguments": {}}),
+            json!({"name": "ping", "arguments": {}}),
         )
         .await
         .unwrap();
@@ -1646,9 +1643,9 @@ export default {
         .handle_agent_request(
             &remote.local_device,
             thread,
-            CONNECTORS,
+            "pubtest",
             "tools/call",
-            json!({"name": "pubtest_publish", "arguments": {}}),
+            json!({"name": "publish", "arguments": {}}),
         )
         .await
         .unwrap();

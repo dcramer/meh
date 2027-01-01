@@ -13,6 +13,7 @@ pub mod network;
 mod openai;
 mod personal;
 mod real;
+mod replaced;
 mod sandboxed;
 mod served;
 mod shared_key;

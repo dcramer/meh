@@ -43,11 +43,11 @@ send OpenAI a `tool_search`, which fails there.
 What meh says of itself is in its MCP server's `instructions`. Codex counts on the first 512 characters, and Antigravity puts
 them in a file, so what matters most is in the tools' descriptions too.
 
-What connectors say of themselves goes together in the `instructions` of `meh_connectors`, with their names first. Codex lists only
-its first line, up to 250 characters, so the first sentence of each is there too if it fits. It gives the rest with each tool it
-looks up. Claude Code cuts it at 4,096. Antigravity shows none of it, so there `meh_connectors` has a tool `instructions` that's
-always in view if one has something to say. Its description has the first sentence of each, 1,024 bytes in all, and a call gives the
-rest. meh never marks a connector's own tools.
+Each connector is an MCP server of its own, and its `instructions` reach the agent as it wrote them, up to 16 KB. Codex and Pi list
+only the first line of each, in about 4 KB for all, so a long first sentence gets a shortened one before it. Claude Code cuts each
+at 4,096 characters. Antigravity shows none, so there a server with something to say gets a tool `instructions` that's always in
+view. In every agent, a server that needs a sign-in or didn't start has that tool too, and it says why. meh never marks a
+connector's own tools.
 
 ## Skills
 

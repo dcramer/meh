@@ -4,7 +4,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-pub const LIST: &str = "skill_list";
 const ON_A_PAGE: usize = 30;
 
 #[derive(Deserialize)]

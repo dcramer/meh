@@ -24,6 +24,7 @@ use crate::{
         Local, Reader, Reads, SavedOutcome, SavedToolCall, Store, StoreError,
         connector_names::Names,
         inbox::{Body, Id, Item, Letter, Letters, NewItem, Told},
+        server_names::ServerNames,
         sessions::Left,
     },
 };
@@ -1382,6 +1383,16 @@ impl Worker {
     pub fn connector_names(&self, thread: ThreadId) -> Result<Names> {
         let names = |store: &mut Store| store.connector_names(thread);
         Ok(self.shared.store.with(names)?)
+    }
+
+    pub fn server_names(&self, thread: ThreadId) -> Result<ServerNames> {
+        let names = |store: &mut Store| store.server_names(thread);
+        Ok(self.shared.store.with(names)?)
+    }
+
+    pub fn add_server_names(&self, thread: ThreadId, names: &ServerNames) -> Result<ServerNames> {
+        let add = |store: &mut Store| store.add_server_names(thread, names);
+        Ok(self.shared.store.with(add)?)
     }
 
     pub fn add_connector_names(&self, thread: ThreadId, names: &Names) -> Result<()> {

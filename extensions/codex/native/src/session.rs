@@ -550,12 +550,10 @@ fn instead_of(theirs: &[String], mut config: Value) -> Value {
     let ours = config["mcp_servers"].as_object_mut().map(std::mem::take);
     let mut servers = Map::new();
     for (name, server) in ours.unwrap_or_default() {
-        let is_taken = theirs.contains(&name);
-        let name = if is_taken {
-            name + ALSO_CALLED_THAT
-        } else {
-            name
-        };
+        let mut name = name;
+        while theirs.contains(&name) {
+            name += ALSO_CALLED_THAT;
+        }
         servers.insert(name, server);
     }
     let off = theirs
@@ -567,8 +565,7 @@ fn instead_of(theirs: &[String], mut config: Value) -> Value {
 }
 
 pub fn server_name(as_codex_knows_it: &str) -> &str {
-    let name = as_codex_knows_it.strip_suffix(ALSO_CALLED_THAT);
-    name.unwrap_or(as_codex_knows_it)
+    as_codex_knows_it.trim_end_matches(ALSO_CALLED_THAT)
 }
 
 pub async fn account(peer: &Peer, sign_in: &SignInSpec) -> Result<Option<Account>> {
@@ -1984,17 +1981,24 @@ mod tests {
 
     #[test]
     fn a_thread_has_mehs_servers_and_none_of_codexs_own() {
-        let theirs = ["docs".to_owned(), "github".to_owned()];
-        let ours = json!({"mcp_servers": {"meh": {"command": "meh"}, "docs": {"command": "meh"}}});
+        let theirs = ["docs", "github", "github_meh"].map(str::to_owned);
+        let ours = json!({"mcp_servers": {
+            "meh": {"command": "meh"},
+            "docs": {"command": "meh"},
+            "github": {"command": "meh"},
+        }});
         let expected = json!({"mcp_servers": {
             "meh": {"command": "meh"},
             "docs_meh": {"command": "meh"},
+            "github_meh_meh": {"command": "meh"},
             "docs": {"enabled": false},
             "github": {"enabled": false},
+            "github_meh": {"enabled": false},
         }});
         assert_eq!(instead_of(&theirs, ours), expected);
         assert_eq!(instead_of(&[], json!({})), json!({"mcp_servers": {}}));
         assert_eq!(server_name("docs_meh"), "docs");
+        assert_eq!(server_name("github_meh_meh"), "github");
         assert_eq!(server_name("meh"), "meh");
     }
 

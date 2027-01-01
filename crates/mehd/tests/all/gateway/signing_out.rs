@@ -1,6 +1,6 @@
 use super::{
-    Asks, Net, Remote, change, finish_signing_in_to, keeps, remote_in, sets_key, sign_in_to,
-    start_signing_in_to, tracker::Tracker, until,
+    Asks, Net, Remote, change, finish_signing_in_to, keeps, remote_in, sets_key, setup_of,
+    sign_in_to, start_signing_in_to, tracker::Tracker, until,
 };
 use meh_link::{
     api::{
@@ -11,7 +11,6 @@ use meh_link::{
     shared::McpServer,
 };
 use meh_proto::id::{ConnectorId, ThreadId};
-use mehd::local_device::ServerTarget;
 
 struct Bench {
     remote: Remote,
@@ -118,11 +117,7 @@ impl Bench {
 
     async fn until_a_thread_has_it(&self, thread: ThreadId, has_it: bool) {
         let local_device = &self.remote.local_device;
-        let asks = async || {
-            local_device
-                .mcp_server(thread, &ServerTarget::by_name("Tracker"))
-                .is_ok()
-        };
+        let asks = async || setup_of(local_device, thread, "Tracker").is_ok();
         meh_testing::until(asks, |has| *has == has_it).await;
     }
 
