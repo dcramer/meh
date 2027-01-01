@@ -65,7 +65,7 @@ impl Trial {
         self.phone.ask(&asked.to_string());
         loop {
             let said = self.hear("reply");
-            if said["id"] == asked["id"] {
+            if said["id"] == asked["request_id"] {
                 return said;
             }
         }
@@ -102,14 +102,15 @@ fn what_an_older_app_kept_of_folded_projects_goes() {
 #[test]
 fn asking_before_pairing_says_why() {
     let trial = trial();
-    let said = trial.answer_to(json!({"id": 1, "ask": "close"}));
+    let said = trial.answer_to(json!({"request_id": 1, "ask": "close"}));
     assert_eq!(said["error"], "This phone isn't paired with a gateway yet");
 }
 
 #[test]
 fn the_theme_can_change_before_pairing() {
     let trial = trial();
-    let said = trial.answer_to(json!({"id": 2, "ask": "theme", "theme": "nord", "dark": false}));
+    let said =
+        trial.answer_to(json!({"request_id": 2, "ask": "theme", "theme": "nord", "dark": false}));
     assert_eq!(said["ok"], Value::Null);
     assert_eq!(said["error"], Value::Null);
 }
@@ -117,7 +118,7 @@ fn the_theme_can_change_before_pairing() {
 #[test]
 fn an_odd_ask_is_answered() {
     let trial = trial();
-    let said = trial.answer_to(json!({"id": 3, "ask": "fly"}));
+    let said = trial.answer_to(json!({"request_id": 3, "ask": "fly"}));
     let error = said["error"].as_str().expect("an error");
     assert!(error.starts_with("the app asked something odd"), "{error}");
 }
@@ -125,14 +126,15 @@ fn an_odd_ask_is_answered() {
 #[test]
 fn pairing_says_what_to_paste() {
     let trial = trial();
-    let said = trial
-        .answer_to(json!({"id": 4, "ask": "pair", "link": "K7Q4M2", "name": "phone", "model": ""}));
+    let said = trial.answer_to(
+        json!({"request_id": 4, "ask": "pair", "link": "K7Q4M2", "name": "phone", "model": ""}),
+    );
     assert_eq!(
         said["error"],
         "Paste the link from Add device on your computer"
     );
     let said = trial.answer_to(json!({
-        "id": 5, "ask": "pair", "link": "https://127.0.0.1:7480/", "code": "abc", "name": "phone", "model": ""
+        "request_id": 5, "ask": "pair", "link": "https://127.0.0.1:7480/", "code": "abc", "name": "phone", "model": ""
     }));
     assert_eq!(
         said["error"],
@@ -144,7 +146,7 @@ fn pairing_says_what_to_paste() {
 fn pairing_with_nothing_there_says_where_it_looked() {
     let trial = trial();
     let said = trial.answer_to(json!({
-        "id": 6, "ask": "pair", "link": "https://127.0.0.1:9/#K7Q4M2", "name": "phone", "model": ""
+        "request_id": 6, "ask": "pair", "link": "https://127.0.0.1:9/#K7Q4M2", "name": "phone", "model": ""
     }));
     let error = said["error"].as_str().expect("an error");
     assert!(error.starts_with("Can't reach "), "{error}");
@@ -269,7 +271,7 @@ impl Bench {
 
     fn ask(&mut self, ask: Value) {
         let mut ask = ask;
-        ask["id"] = json!(1);
+        ask["request_id"] = json!(1);
         if ask["ask"] == "draft" && ask["set"].is_null() {
             ask["set"] = json!(self.actor.writing.set());
         }
@@ -1147,7 +1149,7 @@ fn the_devices_say_how_old_they_are_while_the_gateway_is_away() {
 #[test]
 fn leaving_answers_once_its_reports_are_gone() {
     let trial = trial();
-    let said = trial.answer_to(json!({"id": 7, "ask": "leaving"}));
+    let said = trial.answer_to(json!({"request_id": 7, "ask": "leaving"}));
     assert_eq!(said["error"], Value::Null);
 }
 
@@ -1308,7 +1310,7 @@ fn a_block_you_copy_reaches_the_phone() {
 fn a_file_shows_or_comes_to_the_phone_to_be_saved() {
     const FILES: &str = "/home/dana/.meh/files/";
     let trial = trial();
-    let mock = json!({"id": 1, "ask": "mock", "scenario": "typical", "instant": true});
+    let mock = json!({"request_id": 1, "ask": "mock", "scenario": "typical", "instant": true});
     assert_eq!(trial.answer_to(mock)["error"], Value::Null);
     let view = trial.hear("view");
     let mut threads = view["threads"].as_object().expect("threads").iter();
@@ -1317,7 +1319,7 @@ fn a_file_shows_or_comes_to_the_phone_to_be_saved() {
         .expect("a thread on a device that's there");
     let asks = |id: u64, ask: &str, name: &str| {
         let path = format!("{FILES}{name}");
-        trial.answer_to(json!({"id": id, "ask": ask, "thread": thread, "path": path}))
+        trial.answer_to(json!({"request_id": id, "ask": ask, "thread": thread, "path": path}))
     };
     trial.phone.ask(&json!({"ask": "in_front"}).to_string());
     let list = json!({"ask": "list", "thread": thread});
@@ -1364,7 +1366,7 @@ fn a_file_shows_or_comes_to_the_phone_to_be_saved() {
     assert_eq!(coming["name"], "mehd-linux-x64");
     let words = coming["words"].as_str().expect("words");
     assert!(words.ends_with(" of 93 MB"), "{words}");
-    let stop = json!({"id": 8, "ask": "stop_saving", "saving": coming["id"]});
+    let stop = json!({"request_id": 8, "ask": "stop_saving", "saving": coming["id"]});
     trial.phone.ask(&stop.to_string());
     while trial.hear("savings")["savings"] != json!([]) {}
 }
@@ -1739,7 +1741,7 @@ fn what_an_agent_has_open_is_followed_while_you_see_its_card() {
     assert_eq!(bench.heard(), [opens]);
 
     bench.ask(json!({
-        "ask": "use_screen", "id": 5, "thread": thread, "screen": screen, "inputs": [{"do": "text", "text": "hi"}],
+        "ask": "use_screen", "request_id": 5, "thread": thread, "screen": screen, "inputs": [{"do": "text", "text": "hi"}],
     }));
     bench.ask(json!({"ask": "in_back"}));
     assert_eq!(bench.actor.screens.of(), None);
@@ -1826,7 +1828,8 @@ fn what_only_a_computer_can_do_says_so() {
 #[test]
 fn toasts_support_close_envelope_session_guards_and_covered_outbox_failures() {
     let parsed: Asked =
-        serde_json::from_value(json!({"id": 42, "ask": "close_toast", "toast": 7})).unwrap();
+        serde_json::from_value(json!({"request_id": 42, "ask": "close_toast", "toast": 7}))
+            .unwrap();
     assert_eq!(parsed.id, Some(42));
     assert!(matches!(parsed.ask, Ask::CloseToast { toast: 7 }));
 

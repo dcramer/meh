@@ -524,7 +524,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         val reply = CompletableDeferred<Any?>()
         replies[id] = reply
         try {
-            request.put("id", id)
+            request.put("request_id", id)
             ask(request)
             reply.await()
         } finally {

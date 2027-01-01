@@ -44,7 +44,7 @@ pub enum PageOf {
 
 #[derive(Debug, Deserialize)]
 pub struct Asked {
-    #[serde(default)]
+    #[serde(default, rename = "request_id")]
     pub id: Option<u64>,
     #[serde(flatten)]
     pub ask: Ask,
@@ -906,5 +906,26 @@ mod tests {
                 assert!(is_known, "{folder} asks for {name}, which nothing answers");
             }
         }
+    }
+
+    #[test]
+    fn what_an_ask_names_by_id_isnt_taken_for_the_requests_number() {
+        let asked = |ask: serde_json::Value| serde_json::from_value::<Asked>(ask).unwrap();
+        let toast = asked(json!({"ask": "toast_action", "id": 7}));
+        assert!(matches!(
+            toast,
+            Asked {
+                id: None,
+                ask: Ask::ToastAction { id: 7 }
+            }
+        ));
+        let skill = asked(json!({"ask": "toggle_permission_skill", "id": "docs"}));
+        assert!(matches!(skill.ask, Ask::TogglePermissionSkill { id } if id == "docs"));
+        let reads = asked(json!({
+            "request_id": 3, "ask": "read_requested_skill", "id": "docs",
+            "permission": meh_proto::id::PermissionId::made_at(1), "name": "Docs", "sum": "a",
+        }));
+        assert_eq!(reads.id, Some(3));
+        assert!(matches!(reads.ask, Ask::ReadRequestedSkill { id, .. } if id == "docs"));
     }
 }

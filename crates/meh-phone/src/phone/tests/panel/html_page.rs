@@ -626,7 +626,7 @@ fn an_account_prompt_keeps_needs_project_across_recompose_and_carries_captured_s
 
     page.its.heard.clear();
     page.its
-        .ask(json!({"id": 9, "ask": "start", "project": project, "text": "Fix crash"}));
+        .ask(json!({"request_id": 9, "ask": "start", "project": project, "text": "Fix crash"}));
     assert_eq!(page.its.hears("reply")["error"], "Choose a project first.");
     assert!(page.its.asked("StartThread").is_empty());
 
@@ -667,7 +667,7 @@ fn an_account_prompt_keeps_needs_project_across_recompose_and_carries_captured_s
         .says
         .will_say_to("StartThread", Ok(json!({"thread": ThreadId::made_at(10)})));
     page.its
-        .ask(json!({"id": 10, "ask": "start", "project": project, "text": "Fix crash"}));
+        .ask(json!({"request_id": 10, "ask": "start", "project": project, "text": "Fix crash"}));
     assert_eq!(page.its.hears("reply")["error"], Value::Null);
     drain_outbox(&mut page);
     let sent = page.its.asks("StartThread", 1);
@@ -688,7 +688,7 @@ fn an_account_prompt_keeps_needs_project_across_recompose_and_carries_captured_s
     page.its.hears("open_prompt_from_html");
     page.its.heard.clear();
     page.its
-        .ask(json!({"id": 110, "ask": "start", "project": chats, "text": "Chat crash"}));
+        .ask(json!({"request_id": 110, "ask": "start", "project": chats, "text": "Chat crash"}));
     assert_eq!(page.its.hears("reply")["error"], "Choose a project first.");
     assert!(page.its.asked("StartThread").is_empty());
 
@@ -700,7 +700,7 @@ fn an_account_prompt_keeps_needs_project_across_recompose_and_carries_captured_s
         .says
         .will_say_to("StartThread", Ok(json!({"thread": ThreadId::made_at(11)})));
     page.its
-        .ask(json!({"id": 11, "ask": "start", "project": chats, "text": "Chat crash"}));
+        .ask(json!({"request_id": 11, "ask": "start", "project": chats, "text": "Chat crash"}));
     assert_eq!(page.its.hears("reply")["error"], Value::Null);
     drain_outbox(&mut page);
     let chat_sent = page.its.asks("StartThread", 1);

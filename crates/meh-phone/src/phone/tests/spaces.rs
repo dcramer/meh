@@ -1620,9 +1620,9 @@ fn space_form_commands_are_refused_while_locked_except_close() {
     its.ask(json!({"ask": "choose_lock", "on": true}));
     its.ask(json!({"ask": "lock"}));
     for ask in [
-        json!({"id": 1, "ask": "open_space_form"}),
-        json!({"id": 2, "ask": "update_space_form", "name": "Home"}),
-        json!({"id": 4, "ask": "create_space"}),
+        json!({"request_id": 1, "ask": "open_space_form"}),
+        json!({"request_id": 2, "ask": "update_space_form", "name": "Home"}),
+        json!({"request_id": 4, "ask": "create_space"}),
     ] {
         its.heard.clear();
         its.ask(ask);
@@ -1635,7 +1635,7 @@ fn space_form_commands_are_refused_while_locked_except_close() {
     }
 
     its.heard.clear();
-    its.ask(json!({"id": 3, "ask": "close_space_form"}));
+    its.ask(json!({"request_id": 3, "ask": "close_space_form"}));
     assert!(
         its.heard
             .iter()

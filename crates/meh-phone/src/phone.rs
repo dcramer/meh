@@ -339,7 +339,7 @@ impl Phone {
             Err(error) => {
                 let id = serde_json::from_str::<Value>(asked)
                     .ok()
-                    .and_then(|it| it["id"].as_u64());
+                    .and_then(|it| it["request_id"].as_u64());
                 let said = json!({"heard": "reply", "id": id, "error": format!("the app asked something odd: {error}")});
                 (self.ear)(said.to_string());
             }
