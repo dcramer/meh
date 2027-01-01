@@ -27,6 +27,7 @@ export class Scroll {
   #anchor: Anchor | null = null;
   #lastTop = 0;
   #settledSize = "";
+  #fittedIn: string | null = null;
   #isTouched = false;
   #isGliding = false;
   #slack = 0;
@@ -86,6 +87,7 @@ export class Scroll {
   settle() {
     if (this.#paused) return;
     if (this.#box.scrollTop !== this.#lastTop && this.#viewSize() === this.#settledSize) this.#trackMovement();
+    if (this.#fittedIn === this.#outerSize() && !this.fitsWhole) this.#follow(true);
     if (this.#following) {
       if (!this.#isGliding) this.#box.scrollTop = this.#box.scrollHeight;
     } else if (this.#anchor?.node.isConnected) {
@@ -97,6 +99,7 @@ export class Scroll {
     } else this.#anchor = this.#reader.first();
     this.#lastTop = this.#box.scrollTop;
     this.#settledSize = this.#viewSize();
+    this.#fittedIn = this.fitsWhole ? this.#outerSize() : null;
   }
 
   resize(change: () => void) {
@@ -138,6 +141,10 @@ export class Scroll {
     this.#lastTop = this.#box.scrollTop;
   }
 
+  get fitsWhole(): boolean {
+    return this.#box.scrollHeight <= this.#box.clientHeight;
+  }
+
   #atBottom(): boolean {
     const { scrollTop, scrollHeight, clientHeight } = this.#box;
     return scrollHeight - scrollTop - clientHeight < 1;
@@ -160,10 +167,15 @@ export class Scroll {
     this.#lastTop = this.#box.scrollTop;
     this.#anchor = { node, top };
     this.#following = false;
+    this.#fittedIn = null;
     this.settle();
     this.#following = this.#atBottom();
     this.#reader.followed();
     this.#reader.moved();
+  }
+
+  #outerSize(): string {
+    return `${this.#box.offsetWidth} ${this.#box.offsetHeight}`;
   }
 
   #viewSize(): string {

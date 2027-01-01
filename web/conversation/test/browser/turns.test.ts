@@ -2841,6 +2841,37 @@ const lineShows = "return !document.querySelector('.asking-line').hidden";
 const box = (selector: string) => `document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect()`;
 const inSight = (selector: string, covered = 120) => `const { top, bottom } = ${box(selector)}; return top >= 0 && bottom <= innerHeight - ${covered}`;
 
+test("a window that grows until all of it shows, and shrinks again, keeps your place", async () => {
+  const { tab, scene } = await host.open("answered", { height: 300 });
+  await tab.run(`document.querySelector(".scroll").scrollTop = 0; ${atRest}`);
+  const top = () => tab.run<number>("return document.querySelector('.scroll').scrollTop");
+  const isLatestHidden = () => tab.run<boolean>("return document.querySelector('.latest').hidden");
+  for (const height of [1400, 300]) {
+    await tab.size(1000, height);
+    await tab.run(atRest);
+    assert.equal(await isLatestHidden(), height === 1400);
+  }
+  assert.equal(await top(), 0);
+  await tab.size(1000, 1400);
+  await tab.run(atRest);
+  const paragraphs = Array.from({ length: 60 }, (_, i) => `Paragraph ${i}.`).join("\n\n");
+  await teller(tab, scene)({ kind: "agent_message", id: "z1", content: [{ type: "text", text: paragraphs }] });
+  await tab.run(atRest);
+  assert.ok((await top()) > 0, "all of it showed, so it follows what comes next");
+});
+
+test("a page that grows until all of it shows has nothing later to go to", async () => {
+  const keepsScrollsQuiet = `addEventListener("scroll", (event) => window.isQuiet && event.stopImmediatePropagation(), true)`;
+  const { tab } = await host.open("answered", { before: keepsScrollsQuiet, height: 200 });
+  await tab.run(`document.querySelector(".scroll").scrollTop = 0; ${atRest}`);
+  const isHidden = "return document.querySelector('.latest').hidden";
+  assert.equal(await tab.run(isHidden), false);
+  await tab.run("window.isQuiet = true");
+  await tab.size(1000, 900);
+  await tab.run(atRest);
+  assert.equal(await tab.run(isHidden), true);
+});
+
 test("a question is the last thing in the thread, above the composer", async () => {
   const { tab } = await host.open("asksInLong");
   await tab.run(`meh.hear({ tell: "inset", bottom: 120, joined: true }); ${atRest}`);

@@ -450,7 +450,7 @@ function showWays() {
   }
   if (scroll.following) seen = turns.news;
   const more = turns.news - seen;
-  latest.hidden = scroll.following || way === "down";
+  latest.hidden = scroll.following || scroll.fitsWhole || way === "down";
   latest.lastElementChild!.textContent = more > 0 ? `Latest, ${more} new` : "Latest";
   maybeNeedOlder();
 }
