@@ -107,8 +107,6 @@ final class Acts {
         let isBelow: Bool
         let isSpace: Bool
         let hasBegun: Bool
-        let project: String?
-        let projectName: String?
 
         init(_ info: ThreadInfo) {
             (canStop, canSetGoal, canPromote, pinned, marks) = (
@@ -117,9 +115,6 @@ final class Acts {
             (archived, expired, asksToArchive) = (info.archived, info.expired, info.asksToArchive != nil)
             isBelow = info.parentTitle != nil
             (isSpace, hasBegun) = (info.space != nil, info.space?.hasBegun ?? true)
-            let hasProject = info.projectIcon != Icons.chat && !info.project.isEmpty
-            project = hasProject ? info.project : nil
-            projectName = hasProject ? info.projectName : nil
         }
     }
 
@@ -159,14 +154,6 @@ final class Acts {
         } else {
             if its.isBelow { often.append(Act(name: "Make top-level", icon: "corner-left-up") { self.detach(thread) }) }
             groups.append(often)
-        }
-        if let project = its.project, let name = its.projectName, !name.isEmpty {
-            groups.append([
-                Act(name: "New thread in \(name)", icon: "square-pen") {
-                    self.gateway.tell(["ask": "compose", "project": project])
-                    self.gateway.startOver = project
-                }
-            ])
         }
         if !its.expired, its.hasBegun {
             if its.archived {

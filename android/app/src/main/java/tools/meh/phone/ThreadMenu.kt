@@ -49,23 +49,13 @@ class Acts(private val gateway: Gateway) {
             if (info.bool("can_promote")) Act("Promote to Space…", Icons.space) { gateway.openSpaceForm(thread) } else null,
             if (isBelow) Act("Make top-level", "corner-left-up") { gateway.act(thread, "detach") } else null
         )
-        val isChat = info.str("project_icon") == Icons.chat
-        val projectId = info.str("project")
-        val projectName = info.str("project_name")
-        val projectAct = if (!isChat && projectId.isNotEmpty() && projectName.isNotEmpty()) {
-            listOf(Act("New thread in $projectName", "square-pen") {
-                gateway.lastProject = projectId
-                gateway.ask("compose", "project" to projectId)
-                gateway.startOver = projectId
-            })
-        } else null
         val away = when {
             info.bool("expired") || space?.bool("has_begun") == false -> null
             info.bool("archived") -> Act("Restore", "archive-restore") { gateway.act(thread, "restore") }
             asks == null -> Act("Archive", "archive") { gateway.act(thread, "archive") }
             else -> Act("Archive…", "archive") { archiving = thread to asks }
         }
-        return listOfNotNull(often.ifEmpty { null }, projectAct, away?.let(::listOf))
+        return listOfNotNull(often.ifEmpty { null }, away?.let(::listOf))
     }
 }
 
