@@ -5,7 +5,7 @@ use super::{
 use crate::{
     Gateway, Keep, Result,
     components::{automations, threads},
-    now_ms,
+    log_error, now_ms,
     shared::{access::Caller, api::Routes},
     workflows::threads::delete_with,
 };
@@ -195,11 +195,22 @@ async fn delete_automation(
 
 async fn run_automation(
     gateway: Gateway,
-    _: Caller,
+    caller: Caller,
     asked: RunAutomation,
 ) -> Result<AutomationRun> {
+    let did = gateway.with(|core| {
+        let view = core.view();
+        let its = view.index().automations.get(&asked.automation);
+        its.map(|its| format!("ran automation {}", its.name))
+    });
     let run = run_now(&gateway, asked.automation).await?;
-    gateway.with(|core| wake(&mut core.view(), asked.automation));
+    gateway.with(|core| {
+        if let Some(did) = did {
+            let noted = core.note(caller.device(), &[did]);
+            log_error("couldn't write the log", noted);
+        }
+        wake(&mut core.view(), asked.automation);
+    });
     Ok(run)
 }
 

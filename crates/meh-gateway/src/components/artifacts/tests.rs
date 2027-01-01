@@ -2244,6 +2244,10 @@ async fn phase2_offline_delete_queues_artifact_deletions_and_drains_on_reconnect
     .await
     .unwrap();
     assert!(!bench.gateway.index().artifacts.contains_key(&id));
+    assert_eq!(
+        bench.audited().last().unwrap(),
+        "deleted artifact Offline Delete Me"
+    );
     let queued = bench
         .gateway
         .with(|core| {

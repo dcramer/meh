@@ -42,7 +42,11 @@ pub fn routes() -> Routes {
         .on(send_message_http)
 }
 
-pub(crate) async fn delete_http(gateway: Gateway, _: Caller, asked: DeleteArtifact) -> Result<()> {
+pub(crate) async fn delete_http(
+    gateway: Gateway,
+    caller: Caller,
+    asked: DeleteArtifact,
+) -> Result<()> {
     let lock = gateway.with(|core| {
         core.view()
             .mine_mut::<artifacts::State>()
@@ -50,8 +54,11 @@ pub(crate) async fn delete_http(gateway: Gateway, _: Caller, asked: DeleteArtifa
     });
     let _alone = lock.lock().await;
     let owner_device = gateway.with(|core| {
-        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            artifacts::delete(step, asked.artifact)
+        core.act(&caller, Keep::ForSure, |step| {
+            let name = artifacts::load_summary(step.tx(), asked.artifact)?.name;
+            let owner = artifacts::delete(step, asked.artifact)?;
+            step.log(format!("deleted artifact {name}"));
+            Ok(owner)
         })
     })?;
     if let Some(owner) = owner_device {
