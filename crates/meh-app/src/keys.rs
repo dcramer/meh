@@ -24,8 +24,6 @@ const IS_MAC: bool = cfg!(target_os = "macos");
 const FULL_SCREEN: &str = if IS_MAC { "ctrl-cmd-f" } else { "f11" };
 pub const NEW_LINE: &str = if IS_MAC { "cmd-enter" } else { "ctrl-enter" };
 const PICKS: &str = "123456789abcdefghijklmnopqrstuvwxyz";
-const MOVE_ROW_KEYS: [(&str, Direction); 2] =
-    [("alt-up", Direction::Up), ("alt-down", Direction::Down)];
 
 macro_rules! pressed {
     (main $key:literal) => {
@@ -181,9 +179,6 @@ macro_rules! shortcuts {
             for (at, key) in PICKS.char_indices() {
                 all.push(KeyBinding::new(&PICKS[at..=at], Pick(key), Some("Menu")));
             }
-            for (keys, direction) in MOVE_ROW_KEYS {
-                all.push(KeyBinding::new(keys, Pick(menu_key_to_move(direction)), Some("Menu")));
-            }
             all
         }
     };
@@ -279,19 +274,6 @@ pub fn move_direction(pressed: &Keystroke) -> Option<Direction> {
         "down" => Some(Direction::Down),
         _ => None,
     }
-}
-
-pub fn menu_key_to_move(direction: Direction) -> char {
-    match direction {
-        Direction::Up => '↑',
-        Direction::Down => '↓',
-    }
-}
-
-pub fn menu_key_label(key: char) -> String {
-    let mut moves = MOVE_ROW_KEYS.into_iter();
-    let moves = moves.find(|(_, direction)| menu_key_to_move(*direction) == key);
-    moves.map_or_else(|| key.to_uppercase().to_string(), |(keys, _)| shown(keys))
 }
 
 pub fn shown(keys: &str) -> String {
@@ -668,32 +650,15 @@ mod tests {
         assert_eq!(shown("escape"), "Esc");
         assert_eq!(shown("ctrl--"), if IS_MAC { "⌃-" } else { "Ctrl+-" });
         assert_eq!(shown("ctrl-+"), if IS_MAC { "⌃+" } else { "Ctrl++" });
-        assert_eq!(menu_key_label('r'), "R");
-        for (direction, arrow) in [(Direction::Up, "↑"), (Direction::Down, "↓")] {
-            let held = if IS_MAC { "⌥" } else { "Alt+" };
-            let written = format!("{held}{arrow}");
-            assert_eq!(menu_key_label(menu_key_to_move(direction)), written);
-        }
     }
 
     #[test]
-    fn a_row_and_its_menu_move_it_by_the_same_keys() {
-        let mut keymap = Keymap::default();
-        keymap.add_bindings(bindings());
-        let menu = ["Shell", "List Menu"].map(|name| KeyContext::parse(name).unwrap());
-        for (keys, direction) in MOVE_ROW_KEYS {
-            let pressed = Keystroke::parse(keys).unwrap();
-            assert_eq!(move_direction(&pressed), Some(direction));
-            let (found, _) = keymap.bindings_for_input(&[pressed], &menu);
-            let picks = Pick(menu_key_to_move(direction));
-            assert!(found[0].action().partial_eq(&picks), "{keys}");
-        }
+    fn only_alt_with_up_or_down_moves_a_row() {
+        let moves = |keys| move_direction(&Keystroke::parse(keys).unwrap());
+        assert_eq!(moves("alt-up"), Some(Direction::Up));
+        assert_eq!(moves("alt-down"), Some(Direction::Down));
         for other in ["up", "down", "ctrl-up", "alt-shift-down", "alt-left"] {
-            assert_eq!(
-                move_direction(&Keystroke::parse(other).unwrap()),
-                None,
-                "{other}"
-            );
+            assert_eq!(moves(other), None, "{other}");
         }
     }
 }

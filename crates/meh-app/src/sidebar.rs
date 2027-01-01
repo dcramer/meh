@@ -1206,29 +1206,6 @@ impl Shell {
         self.tell(PinThread { thread, pinned }, cx);
     }
 
-    pub(crate) fn move_lines(&self, item: SidebarItem, cx: &App) -> Vec<Line> {
-        let hub = self.hub.read(cx);
-        let lines = [
-            ("Move up", "arrow-up", Direction::Up),
-            ("Move down", "arrow-down", Direction::Down),
-        ];
-        let lines = lines.map(|(name, icon, direction)| {
-            let line = Line {
-                icon: Some(icon),
-                ..Line::new(name, move |shell, _, cx| {
-                    shell.move_row(item, direction, cx)
-                })
-            };
-            let line = line.by_key(keys::menu_key_to_move(direction));
-            match hub.move_by_one(&self.showing, item, direction) {
-                Some(_) => line,
-                None => line.disabled(),
-            }
-        });
-        let can_move = lines.iter().any(|line| !line.off);
-        lines.into_iter().filter(|_| can_move).collect()
-    }
-
     fn move_row(&mut self, item: SidebarItem, direction: Direction, cx: &mut Context<Self>) {
         let hub = self.hub.read(cx);
         let Some(moved) = hub.move_by_one(&self.showing, item, direction) else {
@@ -1364,7 +1341,6 @@ impl Shell {
             })
             .by_key('p')
         }];
-        primary.extend(self.move_lines(SidebarItem::Thread(thread), cx));
         if let Some(marks) = marks {
             primary.push(marks);
         }

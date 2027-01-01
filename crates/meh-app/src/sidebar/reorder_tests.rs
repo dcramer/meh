@@ -1,7 +1,6 @@
 use super::row_id;
 use crate::{
     linux::mock_shell::{draws, runs_in_a_window, until},
-    overlays::Overlay,
     shell::Shell,
     tab_drag::DropTarget,
 };
@@ -233,26 +232,6 @@ impl Its<'_> {
         })
         .await;
         draws(2, self.window, self.cx).await;
-    }
-
-    async fn menu(&mut self, thread: ThreadId) -> Vec<(String, bool)> {
-        self.does(|shell, window, cx| {
-            shell.show_thread_menu(thread, point(px(20.), px(20.)), window, cx)
-        });
-        draws(2, self.window, self.cx).await;
-        let lines = self.does(|shell, _, cx| {
-            let Some(Overlay::List(list)) = &shell.over else {
-                panic!("its menu is open");
-            };
-            assert_eq!(list.scroll.max_offset().y, px(0.), "all of it is shown");
-            let moves = |title: &str| title.starts_with("Move ");
-            let lines = shell.lines(cx).into_iter();
-            let lines = lines.filter(|line| moves(&line.title));
-            lines.map(|line| (line.title, line.off)).collect()
-        });
-        self.does(|shell, window, cx| shell.dismiss(window, cx));
-        draws(2, self.window, self.cx).await;
-        lines
     }
 }
 
@@ -532,28 +511,17 @@ fn an_artifact_is_dropped_on_a_thread_in_a_scrolled_list() {
     });
 }
 
-const KEYS: &str = "sidebar::reorder_tests::a_row_moves_by_its_keys_and_its_menu";
+const KEYS: &str = "sidebar::reorder_tests::a_row_moves_by_its_keys";
 
 #[test]
-fn a_row_moves_by_its_keys_and_its_menu() {
+fn a_row_moves_by_its_keys() {
     runs(KEYS, async |its| {
         its.folds(Group::Spaces).await;
         let recent = its.rows(Group::Recent);
         let [first, middle, last] = recent[..3] else {
             panic!("it has more threads");
         };
-        its.pins(&[first]).await;
-        assert_eq!(its.menu(first).await, [], "it has nowhere to go");
-        its.does(|shell, _, cx| shell.pin(first, false, cx));
-        its.is_settled().await;
         its.pins(&[last, middle, first]).await;
-        let lines = |up, down| [("Move up".into(), up), ("Move down".into(), down)];
-        assert_eq!(its.menu(first).await, lines(true, false));
-        assert_eq!(its.menu(middle).await, lines(false, false));
-        assert_eq!(its.menu(last).await, lines(false, true));
-        for unpinned in its.rows(Group::Recent) {
-            assert_eq!(its.menu(unpinned).await, []);
-        }
 
         its.focuses(first).await;
         for order in [[middle, first, last], [middle, last, first]] {
@@ -565,38 +533,6 @@ fn a_row_moves_by_its_keys_and_its_menu() {
         its.presses("alt-up").await;
         its.is_settled().await;
         assert_eq!(its.rows(Group::Pinned), [middle, first, last]);
-
-        its.presses("shift-f10").await;
-        its.presses("alt-up").await;
-        assert_eq!(its.rows(Group::Pinned), [first, middle, last]);
-        assert!(its.does(|shell, _, _| shell.over.is_none()));
-        its.presses("alt-down").await;
-        assert_eq!(its.rows(Group::Pinned), [middle, first, last]);
-    });
-}
-
-const DISABLED: &str = "sidebar::reorder_tests::a_move_that_cant_be_made_leaves_the_menu_open";
-
-#[test]
-fn a_move_that_cant_be_made_leaves_the_menu_open() {
-    runs(DISABLED, async |its| {
-        its.folds(Group::Spaces).await;
-        let recent = its.rows(Group::Recent);
-        let [first, last] = recent[..2] else {
-            panic!("it has more threads");
-        };
-        its.pins(&[last, first]).await;
-        its.focuses(first).await;
-        its.presses("shift-f10").await;
-        for key in ["alt-up", "down", "enter"] {
-            its.presses(key).await;
-            assert!(its.does(|shell, _, _| shell.over.is_some()), "{key}");
-            assert_eq!(its.rows(Group::Pinned), [first, last]);
-        }
-        its.presses("down").await;
-        its.presses("enter").await;
-        assert!(its.does(|shell, _, _| shell.over.is_none()));
-        assert_eq!(its.rows(Group::Pinned), [last, first]);
     });
 }
 

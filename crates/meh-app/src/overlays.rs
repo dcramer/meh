@@ -23,7 +23,7 @@ use crate::{
     ui_inspector::{self, Named as _},
 };
 use confirmation::Confirmation;
-use gpui_kit::base::{A11yDisabledExt as _, ElementExt as _};
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::FocusTrapElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{component::input::InputState, *};
@@ -207,7 +207,6 @@ pub struct Line {
     pub place: Option<Place>,
     pub button: Option<&'static str>,
     pub off: bool,
-    pub is_disabled: bool,
     pub danger: bool,
     pub on: bool,
     pub ticks: Option<bool>,
@@ -238,15 +237,6 @@ impl Line {
     pub fn by_key(self, key: char) -> Self {
         Self {
             key: Some(key),
-            ..self
-        }
-    }
-
-    pub fn disabled(self) -> Self {
-        Self {
-            off: true,
-            is_disabled: true,
-            then: None,
             ..self
         }
     }
@@ -326,7 +316,7 @@ impl Line {
     }
 
     fn can_be_chosen(&self) -> bool {
-        self.then.is_some() || !self.inside.is_empty() || self.is_disabled
+        self.then.is_some() || !self.inside.is_empty()
     }
 }
 
@@ -2232,12 +2222,13 @@ impl Shell {
                 let hint = div()
                     .text_size(ui::text::NOTE)
                     .text_color(look.beside(chosen));
-                hint.child(keys::menu_key_label(key)).into_any_element()
+                let shown = key.to_ascii_uppercase().to_string();
+                hint.child(shown).into_any_element()
             })
         };
         let has_room = shape != Shape::BesidePreview || line.age.is_empty();
         let has_right = has_room && !line.right.is_empty();
-        let (run, opens) = (line.then.clone(), !line.inside.is_empty());
+        let run = line.then.clone();
         let id = match level {
             Level::List => ("line", at),
             Level::Inside => ("line-inside", at),
@@ -2348,10 +2339,8 @@ impl Shell {
             )
             .on_click(cx.listener(move |shell, _, window, cx| match &run {
                 Some(run) => shell.take(run, window, cx),
-                None if opens => shell.open_inside(at, None, cx),
-                None => {}
+                None => shell.open_inside(at, None, cx),
             }))
-            .a11y_disabled(line.is_disabled)
             .into_any_element()
     }
 
