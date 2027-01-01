@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
 import esbuild from "esbuild";
 import { bundleShown } from "../build.mjs";
 import { isPage } from "../src/items.ts";
@@ -55,7 +56,26 @@ const DEMO_WAV = makeDemoWav(3);
 
 export async function serve({ port = 0 } = {}) {
   const page = await readFile(here("../dist/conversation.html"), "utf8");
-  const [beforeShown, viewer] = await Promise.all([bundleShown(), readFile(here("../dist/model.html"), "utf8")]);
+  const [beforeShown, viewer, mermaidGz, mermaidHash] = await Promise.all([
+    bundleShown(),
+    readFile(here("../dist/model.html"), "utf8"),
+    readFile(here("../dist/mermaid.html.gz")),
+    readFile(here("../dist/mermaid.hash"), "utf8"),
+  ]);
+  const mermaidViewer = gunzipSync(mermaidGz).toString("utf8");
+  const mermaidPolicy = [
+    "default-src 'none'",
+    `script-src ${mermaidHash.trim()}`,
+    "style-src 'unsafe-inline'",
+    "img-src data: blob:",
+    "media-src 'none'",
+    "font-src data:",
+    "connect-src 'none'",
+    "frame-src 'none'",
+    "form-action 'none'",
+    "base-uri 'none'",
+    "sandbox allow-scripts",
+  ].join("; ");
   const guide = await readFile(here("../../site/src/content/docs/docs/extensions/building.mdx"), "utf8");
   const fromTheGuide = guide.split("```html\n").find((it) => it.startsWith("<!doctype html>"))!.split("```")[0]!;
   const host = await esbuild.build({ entryPoints: [here("host.ts")], bundle: true, write: false, format: "esm" });
@@ -116,6 +136,12 @@ export async function serve({ port = 0 } = {}) {
       if (!url.search || spent.has(url.href)) return framed(left);
       spent.add(url.href);
       if (url.pathname === "/model") return framed(viewer);
+      if (url.pathname === "/mermaid") {
+        return reply(200, "text/html; charset=utf-8", mermaidViewer, {
+          "content-security-policy": mermaidPolicy,
+          "x-content-type-options": "nosniff",
+        });
+      }
       const [, thread, seq, index] = url.pathname.split("/");
       const event = threads.get(thread!)?.events[Number(seq) - 1];
       const blocks = event && "content" in event ? event.content : event?.kind === "step" ? event.result : [];

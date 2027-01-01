@@ -65,6 +65,7 @@ impl BlockRef {
 pub enum FrameOf {
     Card { at: BlockRef },
     Model,
+    Mermaid,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

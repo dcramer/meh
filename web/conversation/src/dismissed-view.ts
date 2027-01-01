@@ -16,7 +16,7 @@ export class DismissedView implements ItemView {
   constructor(item: ItemOf<"question">, context: ViewContext) {
     this.#context = context;
     this.#item = item;
-    this.#whole = new MarkdownView(context.send);
+    this.#whole = new MarkdownView(context.send, {}, undefined, undefined, context.mermaid);
     this.#whole.el.classList.add("whole-question");
     this.#button = el("button", { class: "act", onclick: () => this.#toggle() }, this.#said, icon("opens"));
     this.el = el("div", { class: "entry line", key: item.key }, el("span", { class: "mark" }, icon("note")), el("div", {}, this.#button, this.#whole.el));

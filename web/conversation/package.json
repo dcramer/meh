@@ -17,9 +17,11 @@
     "@ast-grep/cli": "^0.51.4",
     "@fontsource/geist-mono": "^5.3.1",
     "@fontsource/geist-sans": "^5.3.1",
+    "@fontsource/shantell-sans": "^6.0.1",
     "@types/node": "^24.19.5",
     "@types/three": "^0.187.0",
     "esbuild": "^0.28.2",
+    "mermaid": "^13.0.0",
     "three": "^0.187.0",
     "thumbhash": "^0.1.1",
     "typescript": "^7.1.2"

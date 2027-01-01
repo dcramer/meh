@@ -71,6 +71,14 @@ val conversation by tasks.registering(Exec::class) {
     commandLine(repo.resolve("scripts/pages.sh"), page.get().asFile)
 }
 
+val pageAssets = layout.buildDirectory.dir("generated/page-assets")
+val conversationAssets by tasks.registering(Sync::class) {
+    from(conversation) {
+        include("conversation.html", "frame.html")
+    }
+    into(pageAssets)
+}
+
 android {
     namespace = "tools.meh.phone"
     compileSdk = 36
@@ -103,7 +111,7 @@ android {
     }
     sourceSets["main"].apply {
         res.srcDir(mobileFiles.map { it.dir("res") })
-        assets.srcDirs(mobileFiles.map { it.dir("assets") }, layout.buildDirectory.dir("generated/page"))
+        assets.srcDirs(mobileFiles.map { it.dir("assets") }, pageAssets)
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -147,7 +155,7 @@ configurations.matching { it.name in listOf("debugRuntimeClasspath", "releaseRun
     resolutionStrategy.activateDependencyLocking()
 }
 
-tasks.named("preBuild") { dependsOn(phoneResources, conversation) }
+tasks.named("preBuild") { dependsOn(phoneResources, conversationAssets) }
 
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.08.01"))

@@ -187,6 +187,7 @@ export class Conversation {
     if (!far.length) return;
     for (const { view } of far) {
       this.#context.frames.release(view.el);
+      this.#context.mermaid?.renderer.release(view.el);
       view.el.remove();
     }
     this.#shown = this.#shown.filter((shown) => !far.includes(shown));

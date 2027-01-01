@@ -262,6 +262,7 @@ export class TurnView {
     for (const [key, { view }] of this.#items) {
       if (keep.has(view.el)) continue;
       this.#context.frames.release(view.el);
+      this.#context.mermaid?.renderer.release(view.el);
       view.el.remove();
       this.#items.delete(key);
     }

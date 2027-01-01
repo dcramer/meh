@@ -18,7 +18,7 @@ test("the page is the same wherever it's built from and to", async (context) => 
   const [one, two] = [join(folder, "one"), join(folder, "two/deeper")];
   execFileSync(process.execPath, [BUILD, one], { cwd: folder });
   execFileSync(process.execPath, [BUILD, two], { cwd: import.meta.dirname });
-  for (const file of ["conversation.html", "conversation.map", "frame.html"]) assert.ok((await readFile(join(one, file), "utf8")) === (await readFile(join(two, file), "utf8")), file);
+  for (const file of ["conversation.html", "conversation.map", "frame.html", "mermaid.html.gz", "mermaid.hash"]) assert.ok((await readFile(join(one, file))).equals(await readFile(join(two, file))), file);
 });
 
 test("it can be served to work on it", async (context) => {

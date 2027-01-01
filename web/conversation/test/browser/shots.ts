@@ -57,9 +57,10 @@ const oneSent = (more: object) => `meh.hear({ tell: "sending", messages: ${JSON.
 const waitsForIt = oneSent({});
 const isSentThere = oneSent({ busy: true, waits_for: null, handed_to: "atlas" });
 
+const DRAWN = `return [...document.querySelectorAll(".is-mermaid")].every((box) => box.querySelector(".mermaid-img").src || !box.querySelector(".mermaid-err").hidden)`;
 const OPEN_QUEUE = `document.querySelector(".tray-line").click();`;
 
-const SHOTS: { name: string; scene: string; height: number; do?: string; inset?: number; joined?: boolean; platform?: "mobile" }[] = [
+const SHOTS: { name: string; scene: string; height: number; do?: string; inset?: number; joined?: boolean; platform?: "mobile"; until?: string }[] = [
   { name: "running", scene: "running", height: 760, do: `meh.hear({ tell: "live", live: { live: "thinking", summary: "Checking the existing rate-limit middleware so /login follows the same IP extraction behind the proxy. Running the login tests now to verify the 429 response and Retry-After header." } })` },
   { name: "watching", scene: "running", height: 860, do: `meh.hear({ tell: "live", live: ${JSON.stringify({ live: "text", message: "live1", append: half })} })` },
   { name: "delegated", scene: "delegated", height: 760 },
@@ -238,6 +239,11 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "widgets-rows", scene: "widgets", height: 680, do: `document.querySelector(".widget-nav[aria-label='Previous widget']").click()` },
   { name: "widgets-picker", scene: "widgets", height: 680, do: `document.querySelector(".widget-picker-trigger").click()` },
   { name: "long", scene: "long", height: 900, inset: 96, do: `document.querySelector(".scroll").scrollTop -= 1200` },
+  { name: "mermaid", scene: "mermaid", height: 2600, until: DRAWN },
+  { name: "mermaid-kinds", scene: "mermaidKinds", height: 3000, until: DRAWN },
+  { name: "mermaid-phone", scene: "mermaid", height: 2600, platform: "mobile", until: DRAWN },
+  { name: "mermaid-open", scene: "mermaid", height: 760, until: DRAWN, do: `document.querySelectorAll(".mermaid-canvas")[0].click()` },
+  { name: "mermaid-pointed-at", scene: "mermaid", height: 2600, until: DRAWN, do: `document.querySelectorAll(".is-mermaid .code-acts button")[3].focus()` },
   { name: "everything", scene: "everything", height: 4600 },
 ];
 
@@ -248,13 +254,14 @@ async function shoot(tab: Tab, name: string) {
 
 const host = await start();
 try {
-  for (const { name, scene, height, do: act, inset, joined = false, platform } of SHOTS) {
+  for (const { name, scene, height, do: act, inset, joined = false, platform, until } of SHOTS) {
     if (wanted && wanted !== name) continue;
     for (const [theme, width] of [["meh_dark", 1000], ["meh_light", 1000], ["meh_dark", 360], ["meh_light", 360]] as const) {
       if (platform === "mobile" && width > 360) continue;
       const { tab, scene: open } = await host.open(scene, { theme, height: width === 360 ? Math.round(height * 1.15) : height, width, ...(platform && { platform }) });
       if (inset) await tab.run(`meh.hear({ tell: "inset", bottom: ${inset}, joined: ${joined} })`);
       await tab.run(atRest);
+      if (until) await tab.until(until);
       if (act) await tab.run(act in HAPPENS ? happens(open, act) : act.replace("THREAD", JSON.stringify(open.thread)).replace("TAKEN", happens(open, "TAKEN")));
       await tab.run(atRest);
       await shoot(tab, `${name}-${theme}-${width}`);

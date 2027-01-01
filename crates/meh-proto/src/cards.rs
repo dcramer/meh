@@ -16,6 +16,7 @@ pub enum Kind {
     Sound,
     Video,
     Prose,
+    Mermaid,
     Table,
     Chart,
     Diff,
@@ -102,7 +103,13 @@ impl Kind {
     pub fn is_text(self) -> bool {
         matches!(
             self,
-            Self::Prose | Self::Table | Self::Chart | Self::Diff | Self::Data | Self::Code
+            Self::Prose
+                | Self::Mermaid
+                | Self::Table
+                | Self::Chart
+                | Self::Diff
+                | Self::Data
+                | Self::Code
         )
     }
 
@@ -168,6 +175,7 @@ mod tests {
             ("demo.webm", Some("video/webm")),
             ("report.html?v=1", Some("text/html")),
             ("notes.md#top", Some("text/markdown")),
+            ("flow.mmd", Some("text/vnd.mermaid")),
             ("data.csv", Some("text/csv")),
             ("table.tsv", Some("text/tab-separated-values")),
             ("config.json", Some("application/json")),

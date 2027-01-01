@@ -19,6 +19,7 @@ test("known file endings map to their mime types", () => {
     ["screen.webm", "video/webm"],
     ["report.html?v=1", "text/html"],
     ["notes.md#top", "text/markdown"],
+    ["flow.mmd", "text/vnd.mermaid"],
     ["data.csv", "text/csv"],
     ["archive.zip", null],
     ["dir.png/noext", null],

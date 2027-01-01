@@ -413,7 +413,23 @@ tbody tr:last-child td { border-bottom: 0; }
 .code-acts { flex: none; display: flex; align-items: center; gap: 4px; font-family: var(--sans); }
 .code-wrap { height: 24px; padding: 0 7px; border-radius: 4px; font-size: 12px; line-height: 20px; color: var(--quiet); }
 .code-wrap:hover, .code-wrap[aria-pressed="true"] { background: var(--chip); color: var(--text); }
-.code-head .copy { width: 24px; height: 24px; }
+.code-head .icon-button { width: 24px; height: 24px; }
+.is-mermaid:has(> .code-scroll[hidden]) > .code-head { border-bottom: 0; }
+.is-mermaid:has(> .code-scroll[hidden]) :is(.code-fold, .code-wrap) { display: none; }
+.is-mermaid:has(> .code-scroll[hidden]):not(:has(.code-file)) .code-lang { visibility: hidden; }
+@media (hover: hover) {
+  .is-mermaid:has(> .code-scroll[hidden]):not(:has(.code-file)) > .code-head { position: absolute; z-index: 1; top: 0; right: 0; padding: 4px; }
+  .is-mermaid:has(> .code-scroll[hidden]) .code-acts { opacity: 0; border-radius: 6px; background: var(--chip); box-shadow: 0 0 4px 4px var(--ground); }
+  .is-mermaid:has(> .code-scroll[hidden]):hover .code-acts, .is-mermaid:has(> .code-scroll[hidden]) .code-acts:focus-within { opacity: 1; }
+}
+@media (hover: none) { .is-mermaid:has(> .code-scroll[hidden]):not(:has(.code-file)) { display: flex; flex-direction: column-reverse; } }
+.is-mermaid.in-card { border-radius: 0; }
+.mermaid-err { flex: none; margin-inline-end: auto; white-space: nowrap; color: var(--failed); font-family: var(--sans); font-weight: 500; }
+.mermaid-stage { overflow-x: auto; overflow-y: hidden; padding: 14px var(--padding); display: flex; justify-content: safe center; background: var(--ground); }
+.mermaid-canvas { display: block; flex: none; --fits-from: calc(var(--mermaid-w, 0px) * 0.65); --scrolls-at: calc(var(--mermaid-w, 0px) * 0.8); width: min(var(--mermaid-w, 100%), max(100%, min(var(--scrolls-at), (var(--fits-from) - 100%) * 1000))); cursor: zoom-in; border-radius: 4px; }
+.mermaid-img { display: block; width: 100%; height: auto; object-fit: contain; }
+.mermaid-file { padding: 12px var(--padding); }
+.mermaid-worker { position: fixed; left: 0; top: 0; width: 1px; height: 1px; border: 0; opacity: 0; pointer-events: none; z-index: -1; }
 .code-scroll { position: relative; min-width: 0; }
 .code-scroll.is-folded { max-height: 296px; overflow-y: hidden; }
 .code-scroll.is-folded::before { content: ""; position: absolute; inset-inline: 0; bottom: 0; height: 56px; z-index: 1; pointer-events: none; background: linear-gradient(transparent, var(--ground)); }
@@ -622,7 +638,7 @@ button.tile:active { opacity: 0.8; }
 .viewer-stage { flex: 1; min-height: 0; position: relative; overflow: hidden; touch-action: none; }
 .viewer-track { position: absolute; inset: 0; }
 .viewer-cell { position: absolute; inset: 0; width: 100%; container-type: size; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; padding: 8px var(--beside); }
-.viewer-cell .pic { width: min(100cqw, 100cqh * var(--ratio), var(--wide)); aspect-ratio: var(--ratio); border-radius: calc(var(--corner-card) / var(--by, 1)); outline: calc(1px / var(--by, 1)) solid var(--line); cursor: zoom-in; }
+.viewer-cell .pic { background: var(--picture-ground); width: min(100cqw, 100cqh * var(--ratio), var(--wide)); aspect-ratio: var(--ratio); border-radius: calc(var(--corner-card) / var(--by, 1)); outline: calc(1px / var(--by, 1)) solid var(--line); cursor: zoom-in; }
 .viewer-track.eases { transition: translate var(--usual) var(--curve); }
 .viewer-cell .pic.eases { transition: transform var(--usual) var(--curve); }
 .viewer-cell .pic.unsized { width: 100cqw; height: 100cqh; }
@@ -1052,7 +1068,7 @@ body:has(.tray-sheet:not([hidden])) :is(.scroll, .latest, .asking-line, .tray-re
   .kept .code { padding-right: 44px; }
   .code-head { padding: 0 2px 0 var(--padding); min-height: 44px; }
   .code-wrap { min-width: 44px; height: 44px; padding: 0 10px; text-align: center; }
-  .code-head .copy { width: 44px; height: 44px; }
+  .code-head .icon-button { width: 44px; height: 44px; }
   .code-fold { min-height: 44px; }
   .tablebox > .copy { width: 44px; height: 44px; }
   .permission-acts .button { height: 44px; padding-inline: 18px; border-radius: 14px; }

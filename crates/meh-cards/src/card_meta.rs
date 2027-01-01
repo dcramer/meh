@@ -154,6 +154,7 @@ pub fn file(uri: &str, answer: &Value) -> Result<File, String> {
         Kind::App
         | Kind::Link
         | Kind::Prose
+        | Kind::Mermaid
         | Kind::Table
         | Kind::Chart
         | Kind::Diff

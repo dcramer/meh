@@ -114,6 +114,23 @@ export class Stage {
     this.#show(false);
   }
 
+  replaceCurrent(picture: Picture) {
+    if (!this.#pictures[this.#at]) return;
+    const saved = this.#zoom;
+    this.#pictures[this.#at] = picture;
+    const existing = this.#cells.get(this.#at);
+    if (!existing) {
+      this.#draw(this.#at);
+      this.#see(saved, false);
+      return;
+    }
+    const resized = () => existing === this.#cells.get(this.#at) && this.#see(this.#zoom, false);
+    const view = new PictureView(picture.block, { alt: nameOf(picture), path: picture.path, resized });
+    existing.view = view;
+    existing.el.replaceChildren(view.el);
+    this.#see(saved, false);
+  }
+
   clear() {
     this.#cells.clear();
     this.#track.replaceChildren();
@@ -274,9 +291,11 @@ export class Stage {
   }
 }
 
-export function copyAndSave(send: Send, stage: Stage): HTMLElement[] {
+export function copyAndSave(send: Send, stage: Stage, sourceOf: () => string | undefined = () => undefined): [HTMLButtonElement, HTMLButtonElement] {
   return [
     copyButton(() => {
+      const source = sourceOf();
+      if (source !== undefined) return send({ call: "copy", text: source });
       const { path, ref } = stage.picture;
       send(path ? { call: "copyFile", path } : { call: "copyBlock", block: ref });
     }),

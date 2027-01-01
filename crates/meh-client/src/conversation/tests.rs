@@ -333,6 +333,24 @@ async fn whats_drawn_in_3d_is_drawn_by_a_page_of_our_own() {
 }
 
 #[tokio::test]
+async fn whats_drawn_in_mermaid_is_drawn_by_a_page_of_our_own() {
+    let mut threads = Threads::new();
+    let thread = threads.thread("Diagrams", |_| {});
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.shows(thread, vec![shows_a_page(1)]);
+    bench.page.cannot_run_pages();
+    let address = bench.address(json!({"is": "mermaid"})).unwrap();
+    let page = bench.serves(&address).unwrap();
+    assert_eq!(page.html, meh_pages::mermaid_viewer());
+    assert!(page.policy.contains("script-src 'sha256-"));
+    assert!(page.policy.contains("connect-src 'none'"));
+    assert!(page.policy.contains("media-src 'none'"));
+    assert!(!page.policy.contains("allow-forms"));
+    assert_eq!(bench.address(card(1)), None);
+}
+
+#[tokio::test]
 async fn a_frame_gets_its_page_once_and_no_other_page_after_it() {
     let mut threads = Threads::new();
     let [first, second] = ["a", "b"].map(|title| threads.thread(title, |_| {}));

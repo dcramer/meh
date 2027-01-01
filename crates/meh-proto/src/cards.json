@@ -76,6 +76,15 @@
     "is_copied": true
   },
   {
+    "kind": "mermaid",
+    "thing": "drawing",
+    "types": ["text/vnd.mermaid", "application/vnd.mermaid", "text/x-mermaid"],
+    "endings": ["mmd", "mermaid"],
+    "files": { "mmd": "text/vnd.mermaid", "mermaid": "text/vnd.mermaid" },
+    "has_preview": false,
+    "is_copied": true
+  },
+  {
     "kind": "table",
     "thing": "table",
     "types": ["text/csv", "application/csv", "text/tab-separated-values"],

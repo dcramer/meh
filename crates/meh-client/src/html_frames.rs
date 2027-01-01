@@ -76,6 +76,7 @@ fn usual_ending(mime: &str) -> Option<&'static str> {
         "image/svg+xml" => "svg",
         "text/html" => "html",
         "text/markdown" => "md",
+        "text/vnd.mermaid" | "application/vnd.mermaid" | "text/x-mermaid" => "mmd",
         "text/csv" => "csv",
         "application/json" => "json",
         "application/pdf" => "pdf",

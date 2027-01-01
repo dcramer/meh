@@ -9,6 +9,7 @@ import { open as opens } from "./motion.ts";
 import { offsetOf, settledIn } from "./stable-blocks.ts";
 import { whose } from "./remote-host.ts";
 import { openLink } from "./links.ts";
+import { type MermaidContext, mermaidBlock } from "./mermaid/view.ts";
 
 export type Send = (call: Call) => void;
 export type ResolveFile = (path: string) => (() => void) | null;
@@ -34,17 +35,20 @@ export class MarkdownView {
   #options: Options;
   #folds: Folds;
   #resolveFile?: ResolveFile;
+  #mermaid?: MermaidContext;
 
   constructor(
     send: Send,
     options: Options = {},
     folds: Folds = { key: "", opened: new Set(), keep: (_, change) => change() },
     resolveFile?: ResolveFile,
+    mermaid?: MermaidContext,
   ) {
     this.#send = send;
     this.#options = { ...options, linkCodePaths: options.linkCodePaths ?? (!options.plain && options.linkFiles !== false) };
     this.#folds = folds;
     this.#resolveFile = resolveFile;
+    this.#mermaid = mermaid;
   }
 
   update(text: string, live = false) {
@@ -59,7 +63,7 @@ export class MarkdownView {
     blocks.forEach((block, i) => {
       if (this.#raw[first + i] === block.raw) return;
       this.#raw[first + i] = block.raw;
-      const node = drawBlock(block, this.#send, within(this.#folds, first + i), "ltr", this.#resolveFile);
+      const node = drawBlock(block, this.#send, within(this.#folds, first + i), "ltr", this.#resolveFile, this.#mermaid, this.#options.plain);
       if (this.#options.sourceLines) node.dataset.line = String(lineOffset + block.line + 1);
       const old = this.el.children[first + i];
       if (!old) this.el.append(node);
@@ -74,12 +78,12 @@ export class MarkdownView {
 
 const within = (folds: Folds, at: number | string): Folds => ({ ...folds, key: `${folds.key} ${at}` });
 
-const drawBlocks = (blocks: Md[], send: Send, folds: Folds, around: Way, resolveFile?: ResolveFile) =>
-  blocks.map((block, i) => drawBlock(block, send, within(folds, i), around, resolveFile));
+const drawBlocks = (blocks: Md[], send: Send, folds: Folds, around: Way, resolveFile?: ResolveFile, mermaid?: MermaidContext, plain?: boolean) =>
+  blocks.map((block, i) => drawBlock(block, send, within(folds, i), around, resolveFile, mermaid, plain));
 
-function drawBlock(block: Md, send: Send, folds: Folds, around: Way = "ltr", resolveFile?: ResolveFile): HTMLElement {
+function drawBlock(block: Md, send: Send, folds: Folds, around: Way = "ltr", resolveFile?: ResolveFile, mermaid?: MermaidContext, plain?: boolean): HTMLElement {
   const way = wayOf(block) ?? around;
-  return turned(drawTurned(block, send, folds, way, resolveFile), way, around);
+  return turned(drawTurned(block, send, folds, way, resolveFile, mermaid, plain), way, around);
 }
 
 function turned<E extends HTMLElement>(node: E, way: Way, around: Way): E {
@@ -87,18 +91,21 @@ function turned<E extends HTMLElement>(node: E, way: Way, around: Way): E {
   return node;
 }
 
-function drawTurned(block: Md, send: Send, folds: Folds, way: Way, resolveFile?: ResolveFile): HTMLElement {
+function drawTurned(block: Md, send: Send, folds: Folds, way: Way, resolveFile?: ResolveFile, mermaid?: MermaidContext, plain?: boolean): HTMLElement {
   switch (block.is) {
     case "p":
       return el("p", {}, ...drawInline(block.of, send, resolveFile));
     case "heading":
       return el(`h${Math.min(block.level + 1, 6)}` as "h2", {}, ...drawInline(block.of, send, resolveFile));
     case "code":
+      if (mermaid && block.closed && block.lang.toLowerCase() === "mermaid" && block.text.trim()) {
+        return mermaidBlock(block.text, send, { title: block.title, folds, context: mermaid, surface: plain ? "raise_3" : "deep" });
+      }
       return codeBlock(block.text, block.lang, send, block.title, folds);
     case "quote":
-      return el("blockquote", {}, ...drawBlocks(block.of, send, folds, way, resolveFile));
+      return el("blockquote", {}, ...drawBlocks(block.of, send, folds, way, resolveFile, mermaid, plain));
     case "fold":
-      return fold(turned(el("span", {}, ...drawInline(block.head, send, resolveFile)), wayOf(block.head) ?? way, way), drawBlocks(block.of, send, folds, way, resolveFile), block.open, folds);
+      return fold(turned(el("span", {}, ...drawInline(block.head, send, resolveFile)), wayOf(block.head) ?? way, way), drawBlocks(block.of, send, folds, way, resolveFile, mermaid, plain), block.open, folds);
     case "rule":
       return el("hr");
     case "list": {
@@ -109,7 +116,7 @@ function drawTurned(block: Md, send: Send, folds: Folds, way: Way, resolveFile?:
         if (digits > DIGITS_IN_INDENT) list.style.paddingInlineStart = `calc(var(--indent) + ${(digits - DIGITS_IN_INDENT) * 0.7}ch)`;
       }
       for (const [i, item] of block.items.entries()) {
-        const li = el("li", {}, ...drawBlocks(item.of, send, within(folds, i), way, resolveFile));
+        const li = el("li", {}, ...drawBlocks(item.of, send, within(folds, i), way, resolveFile, mermaid, plain));
         if (item.done !== null) {
           const mark = el("span", { class: "mark", label: item.done ? "Done" : "Not done" }, icon(item.done ? "done" : "pending"));
           mark.setAttribute("role", "img");
@@ -176,18 +183,15 @@ function fold(head: HTMLElement, inside: Node[], isOpenAtFirst: boolean, { key, 
     toggle();
     if (!body.hidden) opens(body);
   }) }, head, icon("opens"));
-  openers.set(body, toggle);
+  openers.set(body, () => {
+    if (body.hidden) toggle();
+  });
   show();
   return el("div", { class: "details" }, button, body);
 }
 
 export function openAround(node: Element) {
-  for (;;) {
-    const at = node.closest(".details > [hidden], .code-scroll.is-folded");
-    if (!at) return;
-    openers.get(at)?.();
-    if (at.matches(".details > [hidden], .code-scroll.is-folded")) return;
-  }
+  for (let at: Element | null = node; at; at = at.parentElement) openers.get(at)?.();
 }
 
 export function drawInline(nodes: Inline[], send: Send, resolveFile?: ResolveFile): Node[] {
@@ -295,9 +299,15 @@ const lineCountOf = (text: string) => {
   return count;
 };
 
-export function codeBlock(text: string, lang: string, send: Send, title?: string, folds?: Folds): HTMLElement {
+export interface Preview {
+  acts: HTMLElement[];
+  changed(text: string, title?: string): void;
+  showCode(): void;
+}
+
+export function codeBlock(text: string, lang: string, send: Send, title?: string, folds?: Folds, preview?: Preview): HTMLElement {
   const isDiff = /^(?:diff|patch|udiff)$/.test(lang);
-  const hasHead = (!!lang || !!title) && (text.includes("\n") || !!title);
+  const hasHead = !!preview || ((!!lang || !!title) && (text.includes("\n") || !!title));
   const pre = isDiff ? diff(text) : el("pre", { class: "code" }, drawCodeContent(text, lang));
   pre.tabIndex = 0;
   pre.addEventListener("scroll", () => syncOverflow(pre), { passive: true });
@@ -315,7 +325,7 @@ export function codeBlock(text: string, lang: string, send: Send, title?: string
       },
     }, "Wrap");
     wrap.setAttribute("aria-pressed", "false");
-    head = el("div", { class: "code-head" }, drawCodeTitle(lang, title), el("span", { class: "code-acts" }, wrap, copy));
+    head = el("div", { class: "code-head" }, drawCodeTitle(lang, title), el("span", { class: "code-acts" }, ...(preview?.acts ?? []), wrap, copy));
   }
   const foldKey = folds ? `code ${folds.key}` : "";
   const foldButton = el("button", { class: "code-fold", hidden: true });
@@ -334,7 +344,10 @@ export function codeBlock(text: string, lang: string, send: Send, title?: string
     if (!folds.opened.delete(foldKey)) folds.opened.add(foldKey);
     syncFold(lineCountOf(codes.get(box)!));
   };
-  openers.set(scroll, toggleFold);
+  openers.set(scroll, () => {
+    preview?.showCode();
+    if (scroll.classList.contains("is-folded")) toggleFold();
+  });
   foldButton.onclick = () => {
     if (!folds) return;
     folds.keep(foldButton, toggleFold);
@@ -361,6 +374,7 @@ export function codeBlock(text: string, lang: string, send: Send, title?: string
     }
     syncFold(lineCountOf(nextText));
     syncOverflow(pre);
+    preview?.changed(nextText, next.querySelector(".code-file")?.textContent ?? undefined);
   });
 }
 

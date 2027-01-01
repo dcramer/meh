@@ -97,6 +97,8 @@ const DRAWINGS = {
   hidden: "eye-off",
   grip: "grip-vertical",
   expand: "maximize-2",
+  diagram: "network",
+  source: "code-xml",
   panel: "panel-right",
   tab: "panel-top",
   outside: "external-link",

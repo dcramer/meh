@@ -10,7 +10,7 @@ export type Target = { url: string } | { path: string };
 export type Md = { raw: string; line: number } & (
   | { is: "p"; of: Inline[] }
   | { is: "heading"; level: number; of: Inline[] }
-  | { is: "code"; lang: string; title?: string; text: string }
+  | { is: "code"; lang: string; title?: string; text: string; closed: boolean }
   | { is: "quote"; of: Md[] }
   | { is: "fold"; head: Inline[]; open: boolean; of: Md[] }
   | { is: "list"; start: number | null; items: { done: boolean | null; of: Md[] }[] }
@@ -63,11 +63,12 @@ function blocks(lines: string[], options: Options, depth: number): Md[] {
     const fence = FENCE.exec(line);
     if (fence) {
       const end = fenceEnd(lines, i, fence[1]!);
+      const closed = end < lines.length;
       const margin = new RegExp(`^ {0,${indentOf(line)}}`);
       const text = lines.slice(i + 1, end).map((l) => l.replace(margin, ""));
       i = end + 1;
       const { lang, title } = fenceInfo(fence[2]!);
-      out.push({ raw: raw(from), line: from, is: "code", lang, ...(title ? { title } : {}), text: text.join("\n") });
+      out.push({ raw: raw(from), line: from, is: "code", lang, ...(title ? { title } : {}), text: text.join("\n"), closed });
       continue;
     }
 
@@ -633,7 +634,7 @@ function fenceInfo(info: string): { lang: string; title?: string } {
 }
 
 const CODE_PATH_EXT =
-  /\.(?:rs|ts|tsx|mts|cts|js|jsx|mjs|cjs|py|pyi|swift|kt|kts|java|go|c|h|cc|cpp|cxx|hpp|m|mm|rb|php|cs|zig|lua|sh|bash|zsh|fish|sql|css|scss|less|html|htm|xml|svg|json|jsonc|ya?ml|toml|md|mdx|txt|env|lock|gradle|plist|proto|graphql|gql|tf|dockerfile|mk)$/i;
+  /\.(?:rs|ts|tsx|mts|cts|js|jsx|mjs|cjs|py|pyi|swift|kt|kts|java|go|c|h|cc|cpp|cxx|hpp|m|mm|rb|php|cs|zig|lua|sh|bash|zsh|fish|sql|css|scss|less|html|htm|xml|svg|json|jsonc|ya?ml|toml|md|mdx|mmd|mermaid|txt|env|lock|gradle|plist|proto|graphql|gql|tf|dockerfile|mk)$/i;
 const CODE_PATH_LINE = /(?::\d+(?:[:-]\d+)*|#L\d+(?:-L?\d+)?)$/;
 
 function bareFilePath(text: string): string | null {

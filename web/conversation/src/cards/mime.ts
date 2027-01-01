@@ -1,7 +1,7 @@
 import list from "../../../../crates/meh-proto/src/cards.json" with { type: "json" };
 import type { Block, Data } from "../proto.ts";
 
-export type Kind = "picture" | "model" | "html" | "app" | "sound" | "video" | "prose" | "table" | "chart" | "diff" | "data" | "code" | "link" | "file";
+export type Kind = "picture" | "model" | "html" | "app" | "sound" | "video" | "prose" | "mermaid" | "table" | "chart" | "diff" | "data" | "code" | "link" | "file";
 
 const OF_A_BLOCK: Record<Exclude<Block["type"], "resource">, Kind> = {
   image: "picture",

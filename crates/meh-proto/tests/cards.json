@@ -10,6 +10,8 @@
   { "type": "text/markdown", "uri": "a", "is_words": true, "kind": "prose" },
   { "type": "text/plain", "uri": "file:///work/README.md?v=2#top", "is_words": true, "kind": "prose" },
   { "type": "application/octet-stream", "uri": "a.md", "is_words": false, "kind": "file" },
+  { "type": "text/vnd.mermaid", "uri": "a", "is_words": true, "kind": "mermaid" },
+  { "type": "text/plain", "uri": "flow.mmd", "is_words": true, "kind": "mermaid" },
   { "type": "Text/CSV; charset=utf-8", "uri": "a", "is_words": false, "kind": "table" },
   { "type": "text/tab-separated-values", "uri": "a", "is_words": true, "kind": "table" },
   { "type": "application/vnd.meh.chart+json", "uri": "chart:///Loaves", "is_words": true, "kind": "chart" },

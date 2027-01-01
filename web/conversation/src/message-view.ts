@@ -202,7 +202,7 @@ export class MessageView implements ItemView {
     texts.forEach((text, i) => {
       let view = this.#texts[i];
       if (!view) {
-        view = this.#texts[i] = new MarkdownView(this.#context.send, { plain, linkFiles }, { key: `${this.#key} ${i}`, opened, keep });
+        view = this.#texts[i] = new MarkdownView(this.#context.send, { plain, linkFiles }, { key: `${this.#key} ${i}`, opened, keep }, undefined, this.#context.mermaid);
         this.#words.append(view.el);
       }
       if (!this.el.hidden) view.update(text, what.is === "said" && what.live);
@@ -276,7 +276,7 @@ export class MessageView implements ItemView {
     const short = asks(question);
     const node = el("blockquote", { class: "asked" });
     const showAll = () => {
-      const whole = new MarkdownView(send);
+      const whole = new MarkdownView(send, {}, undefined, undefined, this.#context.mermaid);
       whole.update(question);
       node.replaceChildren(whole.el);
     };

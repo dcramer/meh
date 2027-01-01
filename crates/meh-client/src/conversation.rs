@@ -621,6 +621,13 @@ impl Serves {
         let mut open = self.lock();
         let at = match open.addresses.take(path) {
             Some(FrameOf::Card { at }) => at,
+            Some(FrameOf::Mermaid) => {
+                drop(open);
+                return then(Ok(Framed {
+                    policy: meh_pages::mermaid_policy(),
+                    html: meh_pages::mermaid_viewer().to_vec(),
+                }));
+            }
             other => {
                 drop(open);
                 let html = other.map_or(addresses::LEFT, |_| meh_pages::MODEL_VIEWER);
@@ -2665,7 +2672,7 @@ impl<V: View> Conversation<V> {
     }
 
     fn gives_an_address(&self, id: u64, of: FrameOf) {
-        let runs = self.own.host.runs_pages || of == FrameOf::Model;
+        let runs = self.own.host.runs_pages || matches!(of, FrameOf::Model | FrameOf::Mermaid);
         let path = runs.then(|| self.lock().addresses.make(id, of));
         let address = path.map(|path| format!("{}{path}", self.own.frames));
         self.tell(&WebviewMessage::Frame {

@@ -1,8 +1,9 @@
 import type { Panel } from "./cards/card.ts";
-import { el, iconButton, isNewTab } from "./dom.ts";
+import { el, iconButton, isNewTab, name } from "./dom.ts";
 import { galleryItems, nameOf } from "./gallery.ts";
 import type { Picture, Placed } from "./items.ts";
 import type { Send } from "./markdown-view.ts";
+import type { DiagramPreview } from "./mermaid/view.ts";
 import { ImageAnnotator } from "./replies/image.ts";
 import { Stage, copyAndSave } from "./viewer/stage.ts";
 
@@ -13,6 +14,9 @@ export class Viewer {
   #name = el("p", { class: "viewer-name" });
   #toPanel: HTMLButtonElement;
   #toTab: HTMLButtonElement | null = null;
+  #copy: HTMLButtonElement;
+  #save: HTMLButtonElement;
+  #diagram: DiagramPreview | null = null;
   #panel: Panel;
   #from: HTMLElement | null = null;
   #changed: () => void;
@@ -30,17 +34,19 @@ export class Viewer {
       panel.openGallery(items, at, inTab);
     };
     this.#toPanel = iconButton("panel", "Open in split", (event) => openIn(isNewTab(event)));
+    [this.#copy, this.#save] = copyAndSave(send, this.#stage, () => this.#diagram?.source);
     const bar = el(
       "div",
       { class: "viewer-bar" },
       this.#name,
       this.#stage.zoom,
-      el("div", { class: "viewer-acts" }, this.#annotator.button, this.#toPanel, ...copyAndSave(send, this.#stage)),
+      el("div", { class: "viewer-acts" }, this.#annotator.button, this.#toPanel, this.#copy, this.#save),
       iconButton("close", "Close", () => this.close()),
     );
     this.el.append(bar, this.#stage.el, this.#stage.line, this.#stage.strip.el);
     this.el.addEventListener("close", () => {
       if (this.open) return;
+      this.#diagram = null;
       this.#annotator.cancel();
       this.#stage.clear();
       if (this.#from?.isConnected) this.#from.focus({ preventScroll: true });
@@ -52,8 +58,18 @@ export class Viewer {
     return this.el.open;
   }
 
+  get activeDiagram(): DiagramPreview | null {
+    return this.open ? this.#diagram : null;
+  }
+
   look(pictures: Picture[], at: number, from: HTMLElement) {
+    this.#diagram = null;
+    this.el.style.removeProperty("--picture-ground");
     this.#from = from;
+    this.el.setAttribute("aria-label", "Image");
+    name(this.#copy, "Copy");
+    this.#annotator.button.hidden = false;
+    this.#save.hidden = false;
     this.#toPanel.hidden = !this.#panel.hasPanel;
     if (this.#panel.hasPanel) {
       if (!this.#toTab) {
@@ -65,6 +81,7 @@ export class Viewer {
         });
       }
       if (!this.#toTab.isConnected) this.#toPanel.after(this.#toTab);
+      this.#toTab.hidden = false;
     } else if (this.#toTab?.isConnected) {
       this.#toTab.remove();
     }
@@ -73,6 +90,53 @@ export class Viewer {
     this.#stage.show(pictures, at);
     this.el.focus();
     this.#changed();
+  }
+
+  lookDiagram(diagram: DiagramPreview, from: HTMLElement) {
+    this.#diagram = diagram;
+    this.#from = from;
+    this.el.style.setProperty("--picture-ground", `var(--${diagram.surface.replace("_", "-")})`);
+    this.el.setAttribute("aria-label", diagram.title || "Diagram");
+    name(this.#copy, "Copy source");
+    this.#annotator.button.hidden = true;
+    this.#save.hidden = true;
+    this.#toPanel.hidden = true;
+    if (this.#toTab) this.#toTab.hidden = true;
+    const picture: Picture = {
+      block: {
+        type: "image",
+        mime: "image/svg+xml",
+        data: { text: diagram.svg },
+        size: { width: diagram.width, height: diagram.height },
+        name: diagram.title || "Diagram",
+      },
+      ref: { seq: 0, index: 0 },
+      key: "mermaid",
+      by: "",
+    };
+    if (!this.el.isConnected) document.body.append(this.el);
+    if (!this.open) this.el.showModal();
+    this.#stage.show([picture], 0);
+    this.el.focus();
+    this.#changed();
+  }
+
+  updateDiagram(svg: string, width: number, height: number) {
+    if (!this.open || !this.#diagram) return;
+    this.#diagram = { ...this.#diagram, svg, width, height };
+    const picture: Picture = {
+      block: {
+        type: "image",
+        mime: "image/svg+xml",
+        data: { text: svg },
+        size: { width, height },
+        name: this.#diagram.title || "Diagram",
+      },
+      ref: { seq: 0, index: 0 },
+      key: "mermaid",
+      by: "",
+    };
+    this.#stage.replaceCurrent(picture);
   }
 
   close() {

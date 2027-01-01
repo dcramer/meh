@@ -15,8 +15,8 @@ const FONTS = [
   ["Geist Mono", "geist-mono", 600],
 ];
 
-async function fonts() {
-  const faces = FONTS.map(async ([family, name, weight]) => {
+async function fonts(wanted = FONTS) {
+  const faces = wanted.map(async ([family, name, weight]) => {
     const file = await readFile(here(`node_modules/@fontsource/${name}/files/${name}-latin-${weight}-normal.woff2`));
     return `@font-face{font-family:"${family}";font-weight:${weight};font-display:block;src:url(data:font/woff2;base64,${file.toString("base64")}) format("woff2")}`;
   });
@@ -54,6 +54,16 @@ async function bundleModel() {
     esbuild.build({ ...OPTIONS, entryPoints: [here("src/model/page.css")] }),
   ]);
   return `<!doctype html><title>Model</title><style>${style.outputFiles[0].text.trim()}</style><script>${inScript(script.outputFiles[0].text)}</script>`;
+}
+
+async function bundleMermaid() {
+  const [script, face] = await Promise.all([
+    esbuild.build({ ...OPTIONS, minify: true, entryPoints: [here("src/mermaid/page.ts")], format: "iife" }),
+    fonts([["Shantell Sans", "shantell-sans", 500]]),
+  ]);
+  const js = inScript(script.outputFiles[0].text);
+  const html = `<!doctype html><title>Mermaid</title><style>${face}</style><script>${js}</script>`;
+  return { html, gz: gzipSync(html, { level: 9 }), scriptHash: hash(js) };
 }
 
 const hash = (text) => `'sha256-${createHash("sha256").update(text).digest("base64")}'`;
@@ -109,13 +119,15 @@ async function bundle() {
 }
 
 async function build(folder) {
-  const [page, model, frame] = await Promise.all([bundle(), bundleModel(), bundleFrame()]);
+  const [page, model, mermaid, frame] = await Promise.all([bundle(), bundleModel(), bundleMermaid(), bundleFrame()]);
   await mkdir(folder, { recursive: true });
   await writeFile(join(folder, "model.html"), model);
+  await writeFile(join(folder, "mermaid.html.gz"), mermaid.gz);
+  await writeFile(join(folder, "mermaid.hash"), mermaid.scriptHash);
   await writeFile(join(folder, "frame.html"), frame);
   await writeFile(join(folder, "conversation.html"), page.html);
   await writeFile(join(folder, "conversation.map"), page.sources);
-  return { ...page, model: model.length };
+  return { ...page, model: model.length, mermaid: mermaid.html.length, mermaidGz: mermaid.gz.length };
 }
 
 const isRun = process.argv[1] === fileURLToPath(import.meta.url);
@@ -126,9 +138,9 @@ const { values, positionals } = isRun
 if (values.shown) {
   await Promise.all([writeFile(SHOWN, await bundleShown()), writeFile(VIEW, await bundleView())]);
 } else if (isRun) {
-  const { html, js, css, fonts, model } = await build(positionals[0] ?? here("dist"));
+  const { html, js, css, fonts, model, mermaid, mermaidGz } = await build(positionals[0] ?? here("dist"));
   const kb = (bytes) => `${(bytes / 1024).toFixed(1)} KB`;
-  console.log(`conversation.html ${kb(html.length)}, ${kb(gzipSync(html).length)} gzipped: script ${kb(js)}, style ${kb(css)}, fonts ${kb(fonts)}. model.html ${kb(model)}`);
+  console.log(`conversation.html ${kb(html.length)}, ${kb(gzipSync(html).length)} gzipped: script ${kb(js)}, style ${kb(css)}, fonts ${kb(fonts)}. model.html ${kb(model)}. mermaid.html ${kb(mermaid)}, ${kb(mermaidGz)} gzipped`);
   if (values.serve) {
     import("./dev/server.ts")
       .then(({ serve }) => serve({ port: 4173 }))

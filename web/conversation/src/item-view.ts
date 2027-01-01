@@ -1,4 +1,5 @@
 import type { Frames } from "./cards/iframe-registry.ts";
+import type { MermaidContext } from "./mermaid/view.ts";
 import type { Asking } from "./prompt.ts";
 import type { Asks, WholeSteps } from "./request-cache.ts";
 import type { ArtifactMessageOrigin, Block, BlockRef, ConversationView, GalleryItem, Names, PullRequest, Sender } from "./proto.ts";
@@ -18,6 +19,7 @@ import * as words from "./formatters.ts";
 export interface ViewContext {
   send: Send;
   frames: Frames;
+  mermaid?: MermaidContext;
   readonly hasPanel: boolean;
   readonly names: Names;
   readonly profile: string;

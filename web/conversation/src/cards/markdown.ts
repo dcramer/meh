@@ -1,6 +1,7 @@
 import { el } from "../dom.ts";
 import { shownPathOf } from "../items.ts";
 import { MarkdownView, type ResolveFile, type Send } from "../markdown-view.ts";
+import type { MermaidContext } from "../mermaid/view.ts";
 import type { BesideBlock, Block } from "../proto.ts";
 import { sourceFromIts } from "../replies/targets.ts";
 import { registerProseTarget } from "../replies/text.ts";
@@ -39,8 +40,8 @@ function resolverOf(block: Block, its: Pick<Its, "path" | "name" | "beside" | "s
   };
 }
 
-function drawn(text: string, send: Send, resolveFile?: ResolveFile): HTMLElement {
-  const view = new MarkdownView(send, { linkFiles: !!resolveFile, sourceLines: true }, undefined, resolveFile);
+function drawn(text: string, send: Send, resolveFile?: ResolveFile, mermaid?: MermaidContext): HTMLElement {
+  const view = new MarkdownView(send, { linkFiles: !!resolveFile, sourceLines: true }, undefined, resolveFile, mermaid);
   view.update(text);
   return view.el;
 }
@@ -50,7 +51,7 @@ export const prose: Component<Files | Extract<Block, { type: "text" }>> = {
     const resolveFile = resolverOf(block, its);
     const source = sourceFromIts(its);
     const wrap = (className: string, text: string) => {
-      const node = el("div", { class: className }, drawn(text, its.send, resolveFile));
+      const node = el("div", { class: className }, drawn(text, its.send, resolveFile, its.mermaid));
       if (source) registerProseTarget(node, source);
       return node;
     };

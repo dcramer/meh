@@ -96,6 +96,7 @@ pub fn size_limit(kind: Kind) -> u64 {
 fn default_mime(kind: Kind) -> &'static str {
     match kind {
         Kind::Prose => "text/markdown",
+        Kind::Mermaid => "text/vnd.mermaid",
         Kind::Table => "text/csv",
         Kind::Chart => "application/vnd.meh.chart+json",
         Kind::Diff => "text/x-diff",

@@ -253,7 +253,7 @@ export type FrameEvent =
   | { "type": "navigated_away", document: number }
   | { "type": "cover_pressed" };
 
-export type FrameOf = { "is": "card", at: BlockRef } | { "is": "model" };
+export type FrameOf = { "is": "card", at: BlockRef } | { "is": "model" } | { "is": "mermaid" };
 
 export type GalleryEntry = { at: BlockRef, block: Block, path?: string };
 

@@ -206,7 +206,7 @@ export function judge({ name, license, installed_by_meh, kind }) {
 }
 
 const isLicense = (file) =>
-  /^(un|third-party-)?licen[cs]e|^(copying|copyright|notices?)\b/i.test(file) && !/\.(rs|m?[jt]s|json|html|toml|spdx)$/i.test(file);
+  /^(un|third-party-)?licen[cs]e|^(copying|copyright|(third[-_]party[-_])?notices?)\b/i.test(file) && !/\.(rs|m?[jt]s|json|html|toml|spdx)$/i.test(file);
 
 const withoutLayoutDifferences = (text) =>
   text
