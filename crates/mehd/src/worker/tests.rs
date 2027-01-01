@@ -80,11 +80,13 @@ fn waits_for_you() -> String {
 #[derive(Default)]
 struct Script {
     heard: Vec<String>,
-    end_answers: Vec<std::result::Result<(), String>>,
-    end_requests: Vec<(bool, Option<ProgramMatch>)>,
+    close_answers: Vec<std::result::Result<CloseOutcome, String>>,
+    interrupts: usize,
     launches: Vec<Option<String>>,
+    stopped: Vec<(Vec<ThreadId>, Option<ProgramMatch>)>,
     counted: Vec<u64>,
     say: Option<mpsc::UnboundedSender<SessionOutput>>,
+    says: BTreeMap<String, (mpsc::UnboundedSender<SessionOutput>, u64)>,
     steerable: bool,
     steers_at_once: bool,
     signed_out: bool,
@@ -94,6 +96,7 @@ struct Script {
     panics: usize,
     wont_stop: bool,
     fails_to_stop: bool,
+    must_end: bool,
     has_no_accounts: bool,
     names_threads: bool,
     says_when_blocked: bool,
@@ -108,7 +111,6 @@ struct Script {
     starting: usize,
     dies_at_once: bool,
     ended: Vec<String>,
-    ends_after: Option<Arc<tokio::sync::Notify>>,
     had_two_agents: bool,
     is_slow: bool,
     has_no_plans: Vec<bool>,
@@ -259,12 +261,18 @@ impl Fake {
 
     fn end_session(&self, run_id: &str) {
         let mut script = self.0.lock().unwrap();
-        if !script.keeps_the_old_fake
-            && script.run_id == run_id
-            && let Some(say) = script.say.take()
-        {
-            script.next_seq += 1;
-            let seq = script.next_seq;
+        let mut output = None;
+        if !script.keeps_the_old_fake {
+            if script.run_id == run_id {
+                if let Some(say) = script.say.take() {
+                    script.next_seq += 1;
+                    output = Some((say, script.next_seq));
+                }
+            } else if let Some((say, seq)) = script.says.remove(run_id) {
+                output = Some((say, seq + 1));
+            }
+        }
+        if let Some((say, seq)) = output {
             let _ = say.send(SessionOutput::Durable(NumberedOutput {
                 form: false,
                 counted: None,
@@ -528,6 +536,13 @@ impl RunnerSession for FakeSession {
         Box::pin(async move { Ok(given) })
     }
     fn interrupt(&self, has_unread: bool) -> Reply<'_, InterruptOutcome> {
+        {
+            let mut script = self.0.lock().unwrap();
+            script.interrupts += 1;
+            if script.must_end {
+                return Box::pin(async { Ok(InterruptOutcome::MustEnd) });
+            }
+        }
         if has_unread && self.may_begin_what_it_hasnt_read() {
             return Box::pin(async { Ok(InterruptOutcome::MustEnd) });
         }
@@ -544,10 +559,23 @@ impl RunnerSession for FakeSession {
         Box::pin(async { Ok(InterruptOutcome::Interrupted) })
     }
     fn close(&self, when: CloseWhen) -> Reply<'_, CloseOutcome> {
-        if matches!(when, CloseWhen::Idle | CloseWhen::MakeWay) && self.0.lock().unwrap().is_busy {
-            return Box::pin(async { Ok(CloseOutcome::Busy) });
+        {
+            let script = self.0.lock().unwrap();
+            if script.ended.contains(&self.run_id) {
+                return Box::pin(async { Ok(CloseOutcome::NotFound) });
+            }
+            if when == CloseWhen::Idle && script.is_busy {
+                return Box::pin(async { Ok(CloseOutcome::Busy) });
+            }
         }
         self.hear("close", &[]);
+        let configured = {
+            let mut script = self.0.lock().unwrap();
+            (!script.close_answers.is_empty()).then(|| script.close_answers.remove(0))
+        };
+        if let Some(answer) = configured {
+            return Box::pin(async move { answer });
+        }
         let closes_after = self.0.lock().unwrap().closes_after.clone();
         Box::pin(async move {
             if let Some(closes_after) = closes_after {
@@ -555,37 +583,6 @@ impl RunnerSession for FakeSession {
             }
             self.fake.end_session(&self.run_id);
             Ok(CloseOutcome::Closed)
-        })
-    }
-    fn end(
-        &self,
-        interrupt_if_read: bool,
-        has_unread: bool,
-        stop_all: bool,
-        program_match: Option<ProgramMatch>,
-    ) -> Reply<'_, ()> {
-        let configured = {
-            let mut script = self.0.lock().unwrap();
-            script.end_requests.push((stop_all, program_match));
-            (!script.end_answers.is_empty()).then(|| script.end_answers.remove(0))
-        };
-        if let Some(answer) = configured {
-            return Box::pin(async move { answer });
-        }
-        let thread = self.0.lock().unwrap().thread;
-        Box::pin(async move {
-            if interrupt_if_read && !(has_unread && self.may_begin_what_it_hasnt_read()) {
-                let _ = self.interrupt(false).await;
-            }
-            if stop_all && let Some(thread) = thread {
-                scripts::stop_processes(&[thread], None).await;
-            }
-            let ends_after = self.0.lock().unwrap().ends_after.clone();
-            if let Some(ends_after) = ends_after {
-                ends_after.notified().await;
-            }
-            self.fake.end_session(&self.run_id);
-            Ok(())
         })
     }
     fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()> {
@@ -692,7 +689,7 @@ impl Catalog for Fake {
 }
 
 impl Runtime for Fake {
-    fn start_session(&self, spec: StartSession, _: Option<ProgramMatch>) -> Reply<'_, StartResult> {
+    fn start_session(&self, spec: StartSession) -> Reply<'_, StartResult> {
         let mut script = self.0.lock().unwrap();
         script.had_two_agents |= script.has_an_agent_for(spec.thread);
         script.launches.push(spec.resume.clone());
@@ -724,6 +721,11 @@ impl Runtime for Fake {
             let (say, outputs) = mpsc::unbounded_channel();
             let (run_id, session, capabilities) = {
                 let mut script = self.0.lock().unwrap();
+                if let Some(previous) = script.say.take() {
+                    let previous_id = std::mem::take(&mut script.run_id);
+                    let previous_seq = script.next_seq;
+                    script.says.insert(previous_id, (previous, previous_seq));
+                }
                 script.sessions_made += usize::from(spec.resume.is_none());
                 script.next_seq = 0;
                 let run_id = format!("{:032x}", rand::random::<u128>());
@@ -778,6 +780,11 @@ impl Runtime for Fake {
         program_match: Option<ProgramMatch>,
     ) -> Reply<'a, ()> {
         Box::pin(async move {
+            self.0
+                .lock()
+                .unwrap()
+                .stopped
+                .push((threads.to_vec(), program_match.clone()));
             if program_match.is_none() {
                 scripts::stop_processes(threads, None).await;
                 let mut script = self.0.lock().unwrap();
@@ -2563,7 +2570,11 @@ async fn a_dead_sign_in_holds_the_thread_until_it_works_again() {
     assert_eq!(held.mark(), Mark::NeedsYou);
     bench.until(is_over).await;
     bench.worker.wake(thread, "news".into()).await.unwrap();
-    assert_eq!(bench.fake.heard(), ["send one"], "news doesn't wake it");
+    assert_eq!(
+        bench.fake.heard(),
+        ["send one", "close "],
+        "news doesn't wake it"
+    );
 
     let profile = held.profile;
     bench
@@ -2571,7 +2582,7 @@ async fn a_dead_sign_in_holds_the_thread_until_it_works_again() {
         .signed_in(BTreeSet::from([ProfileId::made_at(9)]));
     bench.worker.signed_in(BTreeSet::from([profile]));
     bench.started().await;
-    assert!(bench.fake.heard()[1].starts_with("send news"));
+    assert!(bench.fake.heard()[2].starts_with("send news"));
     assert_eq!(bench.worker.summary(thread).unwrap().sign_in, None);
     assert_eq!(bench.fake.0.lock().unwrap().launches.len(), 2);
 }
@@ -2761,15 +2772,20 @@ async fn a_turn_a_restart_cut_off_carries_on_by_itself() {
         bench.tell(thread, "two").await;
         if is_planned {
             bench.worker.stop().await;
-            assert_eq!(bench.fake.heard(), ["send one"], "'two' waits");
+            assert_eq!(bench.fake.heard(), ["send one", "close "], "'two' waits");
         }
         bench.restart();
         bench.started().await;
         let heard = bench.fake.heard();
-        assert_eq!(heard.len(), 2, "{heard:?}");
+        assert_eq!(
+            heard.iter().filter(|h| h.starts_with("send")).count(),
+            2,
+            "{heard:?}"
+        );
         let expected = "send two+<meh-note>\nmeh restarted while you were working";
-        assert!(heard[1].starts_with(expected), "{heard:?}");
-        assert!(heard[1].contains("in the middle of: cargo test."));
+        let last = heard.last().unwrap();
+        assert!(last.starts_with(expected), "{heard:?}");
+        assert!(last.contains("in the middle of: cargo test."));
         assert_eq!(bench.launches(), [None, Some("session-1".into())]);
         assert_eq!(bench.times(thread, is_over), 0, "it's the same turn");
         assert_eq!(bench.times(thread, is_cut_off), 1);
@@ -3262,7 +3278,7 @@ async fn what_an_agent_said_just_before_it_exited_is_kept() {
                 if *content == [Block::text("The tests passed.")])
         };
         assert_eq!(bench.times(thread, said), 1);
-        assert_eq!(bench.fake.heard(), ["send one", "send two"]);
+        assert_eq!(bench.fake.heard(), ["send one", "close ", "send two"]);
     }
 }
 
@@ -3512,11 +3528,12 @@ async fn a_message_for_an_agent_that_just_stopped_goes_to_the_next_one() {
         }
         bench.started().await;
         let heard = bench.fake.heard();
-        assert_eq!(heard.len(), 2, "{heard:?}");
+        assert_eq!(heard.len(), 3, "{heard:?}");
+        assert_eq!(heard[1], "close ");
         for once in ["two", "stopped unexpectedly: Run the tests."] {
-            assert_eq!(heard[1].matches(once).count(), 1, "{once}: {heard:?}");
+            assert_eq!(heard[2].matches(once).count(), 1, "{once}: {heard:?}");
         }
-        assert!(!heard[1].contains("may already have had"), "{heard:?}");
+        assert!(!heard[2].contains("may already have had"), "{heard:?}");
         assert_eq!(bench.launches(), [None, Some("session-1".into())]);
         assert_eq!(bench.times(thread, is_over), 1, "nothing failed");
         assert_eq!(bench.times(thread, is_cut_off), 0);
@@ -4575,7 +4592,7 @@ async fn a_folder_that_comes_back_is_set_up_again() {
     bench.started().await;
     bench.started().await;
     assert!(made.exists());
-    assert_eq!(bench.fake.heard(), ["send one", "send two"]);
+    assert_eq!(bench.fake.heard(), ["send one", "close ", "send two"]);
 }
 
 #[tokio::test]
@@ -4756,7 +4773,7 @@ async fn a_message_doesnt_wait_for_a_cleanup_script() {
     bench.tell(thread, "two").await;
     bench.started().await;
     assert_eq!(cleaning.await.unwrap().unwrap(), Cleanup::Kept);
-    assert_eq!(bench.fake.heard(), ["send one", "send two"]);
+    assert_eq!(bench.fake.heard(), ["send one", "close ", "send two"]);
     assert!(folder.exists());
 }
 
@@ -4861,11 +4878,15 @@ async fn a_full_disk_stops_the_turn_and_nothing_said_is_lost() {
     bench.until(|kind| *kind == words).await;
     let summary = bench.until(says_the_disk_is_full).await;
     assert_eq!(summary.mark(), Mark::Failed);
-    assert_eq!(bench.fake.heard(), ["send one"], "it waits for you");
+    assert_eq!(
+        bench.fake.heard(),
+        ["send one", "close "],
+        "it waits for you"
+    );
 
     bench.tell(thread, "three").await;
     bench.started().await;
-    assert_eq!(bench.fake.heard()[1], "send two+three");
+    assert_eq!(bench.fake.heard()[2], "send two+three");
 }
 
 #[tokio::test]
@@ -5669,11 +5690,11 @@ async fn an_archived_thread_doesnt_start_on_what_was_queued() {
         (summary.archived, summary.as_stored().running),
         (Some(Archived::ByHand), false)
     );
-    assert_eq!(bench.fake.heard(), ["send one"]);
+    assert_eq!(bench.fake.heard(), ["send one", "close "]);
 
     bench.say_as_a_person(thread, "three").await;
     bench.started().await;
-    assert_eq!(bench.fake.heard(), ["send one", "send two+three"]);
+    assert_eq!(bench.fake.heard(), ["send one", "close ", "send two+three"]);
 }
 
 #[tokio::test]
@@ -5714,7 +5735,7 @@ async fn a_thread_that_cant_be_deleted_yet_stands_still_and_can_be_deleted_later
     assert_eq!(summary.archived, Some(Archived::ByHand));
     assert!(!summary.as_stored().running && tree.folder().exists());
     bench.is_settled().await;
-    assert_eq!(bench.fake.heard(), ["send one"]);
+    assert_eq!(bench.fake.heard(), ["send one", "close "]);
     bench.worker.delete(thread).await.unwrap();
     assert!(bench.worker.summary(thread).is_err() && !tree.folder().exists());
 }

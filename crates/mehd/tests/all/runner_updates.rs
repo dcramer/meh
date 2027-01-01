@@ -1527,10 +1527,6 @@ async fn a_new_mehd_works_with_an_older_release_runner_and_drains_it() {
                         })
                         .unwrap()
                     }
-                    "end" => {
-                        finished.store(true, Ordering::SeqCst);
-                        serde_json::to_value(RunnerReply::Ok).unwrap()
-                    }
                     "shutdown_if_empty" => {
                         let empty = finished.load(Ordering::SeqCst);
                         if empty {
@@ -2375,11 +2371,14 @@ async fn attach_ends_orphaned_session_for_deleted_thread_and_drains_old_runner()
                             "acked": 1
                         }]
                     }),
-                    "end" => {
+                    "close" => {
                         if body.get("run_id").and_then(Value::as_str) == Some("orphan-run-1") {
                             ended_flag.store(true, Ordering::SeqCst);
                         }
-                        serde_json::to_value(RunnerReply::Ok).unwrap()
+                        serde_json::to_value(RunnerReply::Close {
+                            outcome: CloseOutcome::NotFound,
+                        })
+                        .unwrap()
                     }
                     "shutdown_if_empty" => {
                         let empty = ended_flag.load(Ordering::SeqCst);

@@ -3,8 +3,8 @@ use crate::{
     adapter::{Catalog, Launch, NotStarted, Prepared},
     install::Program,
     runner::{
-        AttachedSession, Capabilities, CloseOutcome, CloseWhen, InterruptOutcome, ProgramMatch,
-        RunId, Runtime, Session, SessionOutput, StartResult,
+        AttachedSession, Capabilities, CloseOutcome, CloseWhen, InterruptOutcome, RunId, Runtime,
+        Session, SessionOutput, StartResult,
     },
 };
 use meh_link::release::Version;
@@ -57,7 +57,6 @@ struct Runs {
     harness: Harness,
     profile: Option<ProfileId>,
     program_version: Option<Version>,
-    program_match: Option<ProgramMatch>,
     paid_with: Option<String>,
     env_hash: Option<String>,
     _hold: Option<Program>,
@@ -86,15 +85,6 @@ impl SessionAccounting {
     }
 }
 
-impl Runs {
-    async fn end(self, interrupt_if_read: bool, has_unread: bool, all: bool) {
-        let ending = self
-            .session
-            .end(interrupt_if_read, has_unread, all, self.program_match);
-        let _ = ending.await;
-    }
-}
-
 #[derive(Clone, Copy)]
 pub(super) struct Fresh {
     pub(super) starts_over: bool,
@@ -111,18 +101,13 @@ async fn start_one(
     launch: Launch,
 ) -> Result<PreparedStart, NotStarted> {
     let (profile, resume) = (launch.profile, launch.resume.clone());
-    let Prepared::Ready {
-        spec,
-        program_match,
-        hold,
-    } = catalog.prepare(launch).await?
-    else {
+    let Prepared::Ready { spec, hold } = catalog.prepare(launch).await? else {
         return Ok(PreparedStart::NotSignedIn);
     };
     let (thread, harness, program_version) = (spec.thread, spec.harness, spec.program.version);
     let paid_with = spec.paid_with.clone();
     let env_hash = Some(spec.sign_in.env_hash());
-    match runtime.start_session(*spec, program_match.clone()).await {
+    match runtime.start_session(*spec).await {
         Ok(StartResult::Started(started)) => Ok(PreparedStart::Started(Box::new(Runs {
             run_id: started.run_id,
             runner_id: started.runner_id,
@@ -132,7 +117,6 @@ async fn start_one(
             harness,
             profile: Some(profile),
             program_version,
-            program_match,
             paid_with,
             env_hash,
             _hold: hold,
@@ -187,7 +171,6 @@ impl Process {
             harness: attached.harness,
             profile: attached.profile,
             program_version: attached.program_version,
-            program_match: attached.program_match,
             paid_with: attached.paid_with,
             env_hash: attached.env_hash,
             _hold: None,
@@ -376,7 +359,7 @@ impl Process {
                 let counted = runs.accounting.disconnected();
                 if !runs.has_ended {
                     self.leave_in_background(async move {
-                        runs.end(false, false, false).await;
+                        let _ = runs.session.close(CloseWhen::Always).await;
                     });
                 }
                 counted
@@ -387,13 +370,10 @@ impl Process {
 
     pub(super) fn leave_rejected(&mut self, attached: AttachedSession) {
         let AttachedSession {
-            session,
-            program_match,
-            outputs,
-            ..
+            session, outputs, ..
         } = attached;
         self.leave_in_background(async move {
-            let _ = session.end(false, false, false, program_match).await;
+            let _ = session.close(CloseWhen::Always).await;
             drop(outputs);
         });
     }
@@ -453,9 +433,13 @@ impl Process {
     ) {
         let interrupt_if_read = interrupt_if_read && self.is_in_use();
         if let State::Runs(runs) = std::mem::take(&mut self.state) {
-            return runs.end(interrupt_if_read, has_unread, all).await;
+            if interrupt_if_read {
+                let _ = runs.session.interrupt(has_unread).await;
+            }
+            let _ = runs.session.close(CloseWhen::Always).await;
+        } else {
+            self.is_left().await;
         }
-        self.is_left().await;
         if all {
             let _ = runtime.stop_processes(&[thread], None).await;
         }

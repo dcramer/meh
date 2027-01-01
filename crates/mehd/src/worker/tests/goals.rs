@@ -624,7 +624,6 @@ async fn stuck_after_a_restart(did_something: bool) -> Option<StuckBy> {
             session_ids: vec![session_id.clone()],
             session_id,
             program_version: None,
-            program_match: None,
             paid_with: None,
             env_hash: None,
             capabilities: Capabilities::default(),

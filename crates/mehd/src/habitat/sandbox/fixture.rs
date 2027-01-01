@@ -30,7 +30,7 @@ pub struct MockSandboxRuntime {
 }
 
 impl Runtime for MockSandboxRuntime {
-    fn start_session(&self, _: StartSession, _: Option<ProgramMatch>) -> Reply<'_, StartResult> {
+    fn start_session(&self, _: StartSession) -> Reply<'_, StartResult> {
         unreachable!()
     }
     fn start_script(&self, _: StartScript) -> Reply<'_, RunningScript> {

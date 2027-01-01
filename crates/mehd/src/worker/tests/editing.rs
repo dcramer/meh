@@ -305,7 +305,7 @@ async fn editing_then_sending_again_restores_its_archived_thread() {
     bench.is_settled().await;
     let summary = bench.worker.summary(thread).unwrap();
     assert_eq!(summary.archived, Some(Archived::ByHand));
-    assert_eq!(bench.fake.heard(), ["send one"]);
+    assert_eq!(bench.fake.heard(), ["send one", "close "]);
 
     bench.worker.send_paused(thread, id()).await.unwrap();
     bench.started().await;

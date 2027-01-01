@@ -511,7 +511,6 @@ impl Runners {
                     session_id: session.session_id,
                     session_ids: session.session_ids,
                     program_version: session.program_version,
-                    program_match: session.program_match,
                     paid_with: session.paid_with,
                     env_hash: session.env_hash,
                     capabilities: session.capabilities,
@@ -603,7 +602,7 @@ impl Runners {
         });
         for stale in stale_runs {
             tokio::spawn(async move {
-                let _ = stale.end(false, false, false, None).await;
+                let _ = stale.close(CloseWhen::Always).await;
             });
         }
     }
@@ -1369,17 +1368,6 @@ impl Runners {
         (!runner.conn.is_closed() && !makes_way).then(|| runner.clone())
     }
 
-    fn session_is_on_older_runner(&self, run_id: &RunId) -> bool {
-        let state = self.state.lock().unwrap();
-        let Some(handle) = state.sessions.get(run_id) else {
-            return false;
-        };
-        state
-            .runners
-            .get(&handle.runner_id)
-            .is_some_and(|runner| runner.version < self.own_version)
-    }
-
     fn may_drain(&self, runner_id: &str) -> bool {
         !self.starts.is_for_one() && self.is_old(runner_id)
     }
@@ -1641,40 +1629,6 @@ impl Session for RemoteSession {
             outcome
         })
     }
-
-    fn end(
-        &self,
-        interrupt_if_read: bool,
-        has_unread: bool,
-        stop_all: bool,
-        program_match: Option<ProgramMatch>,
-    ) -> Reply<'_, ()> {
-        let is_older = self
-            .runners
-            .upgrade()
-            .is_some_and(|runners| runners.session_is_on_older_runner(&self.run_id));
-        let program_match = match is_older {
-            true => program_match.map(ProgramMatch::for_older_runner),
-            false => program_match,
-        };
-        let req = RunnerRequest::End {
-            run_id: self.run_id.clone(),
-            interrupt_if_read,
-            has_unread,
-            stop_all,
-            program_match,
-        };
-        Box::pin(async move {
-            let result = self.conn.request::<RunnerRequest, RunnerReply>(&req).await;
-            if let Some(runners) = self.runners.upgrade() {
-                runners.remove_session_and_maybe_drain(&self.run_id);
-            }
-            match result? {
-                RunnerReply::Ok => Ok(()),
-                _ => Err("unexpected runner reply".to_owned()),
-            }
-        })
-    }
 }
 
 struct StartSessionGuard<'a>(&'a Runners);
@@ -1702,23 +1656,14 @@ impl Drop for StartScriptGuard<'_> {
 }
 
 impl Runtime for Arc<Runners> {
-    fn start_session(
-        &self,
-        spec: StartSession,
-        program_match: Option<ProgramMatch>,
-    ) -> Reply<'_, StartResult> {
+    fn start_session(&self, spec: StartSession) -> Reply<'_, StartResult> {
         Box::pin(async move {
             let harness = spec.harness;
             let runner = self.ensure_own_runner().await?;
             self.state.lock().unwrap().starting_sessions += 1;
             let _guard = StartSessionGuard(self);
-            let program_match = match runner.version < self.own_version {
-                true => program_match.map(ProgramMatch::for_older_runner),
-                false => program_match,
-            };
             let req = RunnerRequest::StartSession {
                 spec: Box::new(spec),
-                program_match,
             };
             let reply = runner
                 .conn
@@ -2914,7 +2859,7 @@ mod tests {
         let spec = read(json!({"thread": thread, "harness": "claude_code",
             "program": {"path": "/agent", "version": null}, "folder": "/",
             "choice": {"model": "default", "effort": null}, "instructions": ""}));
-        let started = runners.start_session(spec, None).await.unwrap();
+        let started = runners.start_session(spec).await.unwrap();
         let StartResult::Started(mut session) = started else {
             panic!("it had started");
         };
@@ -3100,12 +3045,14 @@ mod tests {
                                     succeeded_terminals: vec![],
                                     pending_calls: vec![],
                                 })),
-                                "end" => {
+                                "close" => {
                                     if let Some(run_id) = body.get("run_id").and_then(Value::as_str)
                                     {
                                         ended_runs.lock().unwrap().push(run_id.to_owned());
                                     }
-                                    RunnerReply::Ok
+                                    RunnerReply::Close {
+                                        outcome: CloseOutcome::NotFound,
+                                    }
                                 }
                                 _ => RunnerReply::Ok,
                             };
@@ -3127,7 +3074,6 @@ mod tests {
                 profile: None,
                 session_ids: vec![],
                 program_version: None,
-                program_match: None,
                 paid_with: None,
                 env_hash: None,
                 capabilities: super::super::Capabilities::default(),
@@ -3182,6 +3128,19 @@ mod tests {
         let mut ended = ended_runs.lock().unwrap().clone();
         ended.sort();
         assert_eq!(ended, ["run-a-ended", "run-a-older-idle", "run-b-idle"]);
+        let mut sessions: Vec<_> = runners
+            .state
+            .lock()
+            .unwrap()
+            .sessions
+            .keys()
+            .cloned()
+            .collect();
+        sessions.sort();
+        assert_eq!(
+            sessions,
+            ["run-a-running", "run-b-idle-alive", "run-b-newer-idle"]
+        );
 
         runners.close_connections();
         a.abort();

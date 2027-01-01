@@ -81,7 +81,7 @@ impl Actor {
             self.catch_up().await;
         }
         let is_about_to = is_starting || self.summary.as_stored().due || self.is_running();
-        self.end(!is_in_use || runs_beside).await;
+        self.end(!is_in_use || runs_beside, false).await;
         let mut local = self.next_local();
         let mut change = self.clear_background_work(Some("Stopped this in the background"));
         if !is_running {
@@ -146,7 +146,7 @@ impl Actor {
         if !self.summary.background.is_empty() {
             self.close_agent(CloseWhen::Always).await;
             self.catch_up().await;
-            self.end(false).await;
+            self.end(false, false).await;
             self.happened(self.clear_background_work(Some("Stopped this in the background")));
         }
         let _ = self.stop_what_it_left(None).await;
@@ -278,13 +278,13 @@ impl Actor {
     }
 
     pub(super) async fn halt(&mut self) {
-        self.end(true).await;
+        self.end(true, true).await;
     }
 
-    pub(super) async fn end(&mut self, all: bool) {
+    pub(super) async fn end(&mut self, all: bool, interrupt: bool) {
         self.cancel_calls();
         let has_unread = self.first_unread_handover().is_some();
-        let interrupt_if_read = self.summary.as_stored().running;
+        let interrupt_if_read = interrupt && self.summary.as_stored().running;
         self.setup = None;
         self.native = None;
         self.waiting = None;
@@ -351,7 +351,7 @@ impl Actor {
         if self.is_running() {
             return;
         }
-        self.end(false).await;
+        self.end(false, false).await;
         self.happened(self.clear_background_work(Some("Stopped this in the background")));
     }
 

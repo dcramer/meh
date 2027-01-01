@@ -43,7 +43,7 @@ impl Catalog for Office {
 }
 
 impl Runtime for Office {
-    fn start_session(&self, spec: StartSession, _: Option<ProgramMatch>) -> Reply<'_, StartResult> {
+    fn start_session(&self, spec: StartSession) -> Reply<'_, StartResult> {
         let (says, outputs) = Says::new();
         says.event(EventKind::TurnStarted);
         self.says.lock().unwrap().insert(spec.thread, says.clone());

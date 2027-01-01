@@ -84,11 +84,11 @@ async fn a_message_read_as_its_agent_ends_is_told_again() {
     let mut bench = Bench::new();
     let thread = bench.works_on_one_with_two_unread(ItsAgent::MustEnd).await;
     let ends = Arc::new(tokio::sync::Notify::new());
-    bench.fake.0.lock().unwrap().ends_after = Some(ends.clone());
+    bench.fake.0.lock().unwrap().closes_after = Some(ends.clone());
     bench.worker.interrupt(thread, vec![], false).await.unwrap();
     let unread = std::mem::take(&mut bench.fake.0.lock().unwrap().unread);
     unread.into_iter().for_each(|read| bench.fake.reads(read));
-    bench.fake.0.lock().unwrap().ends_after = None;
+    bench.fake.0.lock().unwrap().closes_after = None;
     ends.notify_one();
     bench.is_settled().await;
     assert_eq!(bench.how_turns_ended(thread), [true]);
@@ -361,7 +361,6 @@ impl Bench {
             session_ids: vec![session_id.clone()],
             session_id,
             program_version: None,
-            program_match: None,
             paid_with: None,
             env_hash: None,
             capabilities: Capabilities {

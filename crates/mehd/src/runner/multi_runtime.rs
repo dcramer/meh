@@ -427,11 +427,7 @@ impl MultiRuntime {
 }
 
 impl Runtime for Arc<MultiRuntime> {
-    fn start_session(
-        &self,
-        spec: StartSession,
-        program_match: Option<ProgramMatch>,
-    ) -> Reply<'_, StartResult> {
+    fn start_session(&self, spec: StartSession) -> Reply<'_, StartResult> {
         Box::pin(async move {
             let spec = match self.sandboxes.sandbox_for(spec.thread)? {
                 Some(sandbox) if !sandbox.passes_sign_in_precheck() => {
@@ -441,7 +437,7 @@ impl Runtime for Arc<MultiRuntime> {
                 None => spec,
             };
             let runners = self.runners_for_thread(spec.thread)?;
-            runners.start_session(spec, program_match).await
+            runners.start_session(spec).await
         })
     }
 

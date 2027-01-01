@@ -201,7 +201,7 @@ impl Actor {
             return self.look_soon(false);
         }
         let place = self.slot.take();
-        self.end(false).await;
+        self.end(false, false).await;
         self.slot = place;
         let mut change = self.clear_background_work(Some("Stopped this in the background"));
         let mut local = self.next_local();

@@ -1,7 +1,6 @@
 use super::{
     Capabilities, CloseOutcome, CloseWhen, DurableOutput, InterruptOutcome, NotSent,
-    NumberedOutput, ProgramMatch, Session, SessionOutput, StartResult, StartSession,
-    StartedSession,
+    NumberedOutput, Session, SessionOutput, StartResult, StartSession, StartedSession,
 };
 use crate::adapter::{Launch, NotStarted, Prepared, Reply};
 use meh_proto::{
@@ -33,13 +32,7 @@ impl Launch {
 
 pub fn ready(spec: StartSession) -> Reply<'static, Prepared, NotStarted> {
     let spec = Box::new(spec);
-    Box::pin(async {
-        Ok(Prepared::Ready {
-            spec,
-            program_match: None,
-            hold: None,
-        })
-    })
+    Box::pin(async { Ok(Prepared::Ready { spec, hold: None }) })
 }
 
 #[derive(Clone)]
@@ -117,9 +110,6 @@ impl<F: Fn(&Says, &str, &[Block]) + Send + Sync> Session for Hears<F> {
     }
     fn close(&self, _: CloseWhen) -> Reply<'_, CloseOutcome> {
         Box::pin(async { Ok(CloseOutcome::Closed) })
-    }
-    fn end(&self, _: bool, _: bool, _: bool, _: Option<ProgramMatch>) -> Reply<'_, ()> {
-        Box::pin(async { Ok(()) })
     }
     fn stop_task<'a>(&'a self, _: &'a str) -> Reply<'a, ()> {
         Box::pin(async { Ok(()) })

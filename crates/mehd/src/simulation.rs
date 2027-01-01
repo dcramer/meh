@@ -195,17 +195,13 @@ impl Session for FakeSession {
     }
     fn close(&self, when: CloseWhen) -> Reply<'_, CloseOutcome> {
         let outcome = match when {
-            CloseWhen::Idle | CloseWhen::MakeWay => CloseOutcome::Busy,
+            CloseWhen::Idle => CloseOutcome::Busy,
             CloseWhen::Always => {
                 self.runtime.end(self.thread);
                 CloseOutcome::Closed
             }
         };
         Box::pin(async move { Ok(outcome) })
-    }
-    fn end(&self, _: bool, _: bool, _: bool, _: Option<ProgramMatch>) -> Reply<'_, ()> {
-        self.runtime.end(self.thread);
-        Box::pin(async { Ok(()) })
     }
     fn stop_task<'a>(&'a self, _: &'a str) -> Reply<'a, ()> {
         let tasks = vec![];
@@ -247,7 +243,7 @@ impl Catalog for FakeAgentRuntime {
 }
 
 impl Runtime for FakeAgentRuntime {
-    fn start_session(&self, spec: StartSession, _: Option<ProgramMatch>) -> Reply<'_, StartResult> {
+    fn start_session(&self, spec: StartSession) -> Reply<'_, StartResult> {
         if self.0.lock().unwrap().cant_start {
             return Box::pin(async { Ok(StartResult::Failed("It can't start".to_owned())) });
         }

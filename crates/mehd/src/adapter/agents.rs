@@ -420,7 +420,6 @@ impl Agents {
         };
         Ok(Prepared::Ready {
             spec: Box::new(spec),
-            program_match,
             hold: Some(program),
         })
     }
@@ -834,11 +833,7 @@ mod tests {
         fn has_sandbox(&self, _: ThreadId) -> Result<bool, String> {
             Ok(self.sandboxed)
         }
-        fn start_session(
-            &self,
-            _: StartSession,
-            _: Option<ProgramMatch>,
-        ) -> Reply<'_, StartResult> {
+        fn start_session(&self, _: StartSession) -> Reply<'_, StartResult> {
             Box::pin(async { Err("unused".to_owned()) })
         }
 

@@ -183,12 +183,12 @@ async fn an_agent_that_has_a_message_but_no_turn_yet_isnt_waited_for_forever() {
     let heard = bench.fake.heard();
     assert_eq!(
         heard,
-        ["send one", "send two", "send two"],
+        ["send one", "send two", "close ", "send two"],
         "it never read it"
     );
     assert_eq!(bench.launches().len(), 2);
     bench.finish().await;
-    bench.closes(1).await;
+    bench.closes(2).await;
 }
 
 #[tokio::test]

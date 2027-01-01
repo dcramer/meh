@@ -145,13 +145,6 @@ pub trait Session: Send + Sync {
     fn interrupt(&self, has_unread: bool) -> Reply<'_, InterruptOutcome>;
     fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()>;
     fn close(&self, when: CloseWhen) -> Reply<'_, CloseOutcome>;
-    fn end(
-        &self,
-        interrupt_if_read: bool,
-        has_unread: bool,
-        stop_all: bool,
-        program_match: Option<ProgramMatch>,
-    ) -> Reply<'_, ()>;
 }
 
 pub struct StartedSession {
@@ -172,7 +165,6 @@ pub struct AttachedSession {
     pub session_id: String,
     pub session_ids: Vec<String>,
     pub program_version: Option<Version>,
-    pub program_match: Option<ProgramMatch>,
     pub paid_with: Option<String>,
     pub env_hash: Option<String>,
     pub capabilities: Capabilities,
@@ -296,11 +288,7 @@ impl TokenBundle {
 }
 
 pub trait Runtime: Send + Sync {
-    fn start_session(
-        &self,
-        spec: StartSession,
-        program_match: Option<ProgramMatch>,
-    ) -> Reply<'_, StartResult>;
+    fn start_session(&self, spec: StartSession) -> Reply<'_, StartResult>;
     fn start_script(&self, spec: StartScript) -> Reply<'_, RunningScript>;
     fn stop_processes<'a>(
         &'a self,
