@@ -197,8 +197,8 @@ export class Tab {
     return this.run(`return document.querySelector(${JSON.stringify(button)}).matches(":hover")`, this.#onlyFrame);
   }
 
-  async #mouse(type: "mouseMoved" | "mousePressed" | "mouseReleased", { x, y }: Point) {
-    const pressed = type === "mouseMoved" ? {} : { button: "left", clickCount: 1 };
+  async #mouse(type: "mouseMoved" | "mousePressed" | "mouseReleased", { x, y }: Point, clickCount = 1) {
+    const pressed = type === "mouseMoved" ? {} : { button: "left", clickCount };
     await this.send("Input.dispatchMouseEvent", { type, x, y, ...pressed });
   }
 
@@ -260,6 +260,11 @@ export class Tab {
   async rightClick(on: string) {
     const at = await this.#inside(on);
     for (const type of ["mousePressed", "mouseReleased"]) await this.send("Input.dispatchMouseEvent", { type, ...at, button: "right", clickCount: 1 });
+  }
+
+  async tripleClick(on: string) {
+    const at = await this.#inside(on);
+    for (const clickCount of [1, 2, 3]) for (const type of ["mousePressed", "mouseReleased"] as const) await this.#mouse(type, at, clickCount);
   }
 
   async key(key: string) {
