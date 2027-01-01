@@ -4,6 +4,12 @@ use meh_thread::look_again_at;
 use std::time::Duration;
 use tokio::time::Instant;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum AgentGone {
+    Gone,
+    NotCertain(String),
+}
+
 impl Actor {
     fn can_close_idle_agent(&self) -> bool {
         let summary = &self.summary;
@@ -79,7 +85,7 @@ impl Actor {
         if !self.process.is_running() {
             return true;
         }
-        if self.close_agent(CloseWhen::Idle).await == CloseOutcome::Busy {
+        if self.close_agent(CloseWhen::Idle).await.0 == CloseOutcome::Busy {
             return false;
         }
         tracing::info!("gen_ai.conversation.id" = %self.thread, "stopped an idle agent");
@@ -101,7 +107,7 @@ impl Actor {
         is_outdated.then_some(CloseWhen::Idle)
     }
 
-    pub(super) async fn close_agent(&mut self, when: CloseWhen) -> CloseOutcome {
+    pub(super) async fn close_agent(&mut self, when: CloseWhen) -> (CloseOutcome, bool) {
         let (outcome, ok) = self.process.close(when).await;
         if !ok {
             tracing::warn!("gen_ai.conversation.id" = %self.thread, "an agent didn't close");
@@ -112,6 +118,47 @@ impl Actor {
             self.wake_waiting_saved();
             self.look_soon(false);
         }
-        outcome
+        (outcome, ok)
+    }
+
+    #[cfg_attr(not(test), expect(dead_code, reason = "the handoff will call it"))]
+    pub(super) async fn close_agent_for_handoff(&mut self) -> AgentGone {
+        self.lost_output = false;
+        if self.process.is_starting() {
+            return AgentGone::NotCertain("the agent is still starting".to_owned());
+        }
+        let run_id = self.process.run_id().map(str::to_owned);
+        if run_id.is_some() {
+            let (outcome, ok) = self.close_agent(CloseWhen::Always).await;
+            if !ok || outcome == CloseOutcome::Busy {
+                return AgentGone::NotCertain("the agent didn't close".to_owned());
+            }
+        }
+        if self.unsaved.is_some() || self.lost_output {
+            return AgentGone::NotCertain("the agent's last output wasn't saved".to_owned());
+        }
+        if let Some(run_id) = run_id {
+            let Some((ended_run, ended_seq)) = self.process.ended().cloned() else {
+                return AgentGone::NotCertain("the agent didn't report its end".to_owned());
+            };
+            let saved = self
+                .local
+                .run
+                .as_ref()
+                .filter(|run| run.id == run_id)
+                .map_or(0, |run| run.acked);
+            if ended_run != run_id || saved < ended_seq.saturating_sub(1) {
+                return AgentGone::NotCertain("the agent's last output wasn't saved".to_owned());
+            }
+        }
+        match self
+            .shared
+            .runtime
+            .stop_processes(&[self.thread], None)
+            .await
+        {
+            Ok(()) => AgentGone::Gone,
+            Err(why) => AgentGone::NotCertain(format!("the thread's processes didn't stop: {why}")),
+        }
     }
 }

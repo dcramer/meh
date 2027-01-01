@@ -13,21 +13,25 @@ use tokio::{
 const LAST_WORDS: Duration = Duration::from_secs(1);
 const MOST_SAID: usize = 64 * 1024;
 
-pub async fn stop_processes(threads: &[ThreadId], program_match: Option<ProgramMatch>) {
+pub async fn stop_processes(threads: &[ThreadId], program_match: Option<ProgramMatch>) -> bool {
     if threads.is_empty() {
-        return;
+        return true;
     }
     processes::remember_whose_is_what().await;
     let threads = threads.to_vec();
-    let _ = meh_telemetry::blocking(move || match program_match {
+    meh_telemetry::blocking(move || match program_match {
         Some(program_match) => {
+            let mut stopped = true;
             for thread in threads {
-                processes::stop_program(thread, |program| program_match.matches(program));
+                stopped &=
+                    processes::stop_program(thread, |program| program_match.matches(program));
             }
+            stopped
         }
         None => processes::stop_all(&threads),
     })
-    .await;
+    .await
+    .unwrap_or(false)
 }
 
 pub async fn stop_server(thread: ThreadId, port: u16) {

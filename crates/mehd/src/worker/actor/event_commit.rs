@@ -186,6 +186,7 @@ impl Actor {
             && !error.may_pass()
         {
             self.report(error);
+            self.lost_output = true;
             change.events.clear();
             change.turn_choice = None;
             if let Some(local) = &mut change.local {

@@ -711,8 +711,14 @@ impl Engine {
                 threads,
                 program_match,
             } => {
-                scripts::stop_processes(&threads, program_match).await;
-                RunnerReply::Ok
+                let reports = program_match.is_none();
+                if scripts::stop_processes(&threads, program_match).await || !reports {
+                    RunnerReply::Ok
+                } else {
+                    RunnerReply::Error {
+                        message: "some of this thread's processes are still running".to_owned(),
+                    }
+                }
             }
             RunnerRequest::Sandbox { request: asked } => {
                 let said = meh_telemetry::blocking(move || asked.execute()).await;
@@ -2005,7 +2011,7 @@ impl Engine {
         let closed_cleanly = matches!(closed, Ok(Ok(())));
         let result = match closed {
             Ok(result) => result,
-            Err(_) => Ok(()),
+            Err(_) => Err("the agent didn't close in time".to_owned()),
         };
         let already_drained = entry.state.lock().unwrap().drained;
         if !already_drained {
@@ -2022,6 +2028,7 @@ impl Engine {
                 let _ = timeout(wait, drained).await;
             }
         }
+        let drained = entry.state.lock().unwrap().drained;
         let removed = {
             let mut sessions = self.sessions.lock().unwrap();
             entry.state.lock().unwrap().dismissed = true;
@@ -2030,7 +2037,10 @@ impl Engine {
         if removed {
             self.push_using_paths();
         }
-        result
+        match result {
+            Ok(()) if !drained => Err("the agent's last output didn't finish".to_owned()),
+            result => result,
+        }
     }
 
     async fn close_session(&self, run_id: &str, when: CloseWhen) -> RunnerReply {
@@ -2926,7 +2936,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn an_agent_that_never_answers_can_still_be_stopped_and_closed() {
+    async fn an_agent_that_never_answers_is_forgotten_when_its_close_times_out() {
         let bench = Bench::new();
         let _say = bench.runs("run", Agent::NeverAnswers);
         let engine = &bench.engine;
@@ -2968,9 +2978,7 @@ mod tests {
             timeout(CLOSES_WITHIN + Duration::from_secs(1), closed)
                 .await
                 .unwrap(),
-            RunnerReply::Close {
-                outcome: CloseOutcome::Closed
-            }
+            RunnerReply::Error { .. }
         ));
         assert!(engine.is_empty());
     }

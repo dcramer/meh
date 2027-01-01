@@ -38,6 +38,7 @@ pub(super) struct Process {
     state: State,
     says_when_blocked: bool,
     leaving: Option<watch::Receiver<()>>,
+    ended: Option<(RunId, u64)>,
 }
 
 #[derive(Default)]
@@ -159,6 +160,7 @@ impl Process {
     }
 
     pub(super) fn attach(&mut self, attached: AttachedSession, counted: UsageTotals) {
+        self.ended = None;
         self.says_when_blocked = attached.capabilities.says_when_blocked;
         let mut accounting = SessionAccounting::default();
         accounting.set_crash_checkpoint(counted);
@@ -274,6 +276,7 @@ impl Process {
             ))
         };
         self.says_when_blocked = false;
+        self.ended = None;
         self.state = State::Starting(Box::pin(starting.in_current_span()));
     }
 
@@ -381,6 +384,14 @@ impl Process {
     pub(super) fn has_ended(&mut self) -> bool {
         self.runs_mut()
             .is_some_and(|runs| std::mem::replace(&mut runs.has_ended, true))
+    }
+
+    pub(super) fn note_ended(&mut self, run_id: RunId, seq: u64) {
+        self.ended = Some((run_id, seq));
+    }
+
+    pub(super) fn ended(&self) -> Option<&(RunId, u64)> {
+        self.ended.as_ref()
     }
 
     pub(super) fn is_leaving(&self) -> bool {

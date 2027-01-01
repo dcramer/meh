@@ -51,11 +51,11 @@ pub async fn remember_whose_is_what() {
     let _ = meh_telemetry::blocking(mac::remember_whose_is_what).await;
 }
 
-pub fn stop_all(threads: &[ThreadId]) {
-    stop_within(GRACE, || find(of(threads)));
+pub fn stop_all(threads: &[ThreadId]) -> bool {
+    stop_within(GRACE, || find(of(threads)))
 }
 
-pub fn stop_program(thread: ThreadId, is_it: impl Fn(&str) -> bool) {
+pub fn stop_program(thread: ThreadId, is_it: impl Fn(&str) -> bool) -> bool {
     let what_it_runs = RefCell::new(BTreeSet::new());
     stop_within(GRACE, || {
         let of_the_thread = all(|variable| of(&[thread])(variable).then_some(()));
@@ -74,10 +74,10 @@ pub fn stop_program(thread: ThreadId, is_it: impl Fn(&str) -> bool) {
         }
         let pids = of_the_thread.iter().map(|(pid, ())| pid.to_string());
         pids.filter(|pid| its.contains(pid)).collect()
-    });
+    })
 }
 
-pub fn stop_server(thread: ThreadId, port: u16) {
+pub fn stop_server(thread: ThreadId, port: u16) -> bool {
     let what_serves = RefCell::new(BTreeSet::new());
     stop_within(GRACE, || {
         let of_the_thread = find(of(&[thread]));
@@ -87,7 +87,7 @@ pub fn stop_server(thread: ThreadId, port: u16) {
         }
         let is_one = |pid: &String| its.contains(pid);
         of_the_thread.into_iter().filter(is_one).collect()
-    });
+    })
 }
 
 fn what_runs_with(pid: &str, of_the_thread: &[String]) -> Vec<String> {
@@ -280,23 +280,26 @@ fn still_there(asked: &Asked) -> Vec<String> {
     still.map(|(id, _)| id.to_string()).collect()
 }
 
-fn stop_within(grace: Duration, find: impl Fn() -> Vec<String>) {
+fn stop_within(grace: Duration, find: impl Fn() -> Vec<String>) -> bool {
     let started = Instant::now();
-    stop_as_time_passes(|| started.elapsed(), grace, find);
+    stop_as_time_passes(|| started.elapsed(), grace, find)
 }
 
 fn stop_as_time_passes(
     waited: impl Fn() -> Duration,
     grace: Duration,
     find: impl Fn() -> Vec<String>,
-) {
+) -> bool {
     let (mut asked, mut has_insisted) = (Asked::new(), false);
     loop {
         let mut found = BTreeSet::from_iter(also_what_started_while_it_looked(&find));
         found.extend(still_there(&asked));
         let waited = waited();
-        if found.is_empty() || (has_insisted && waited >= grace + DYING) {
-            return;
+        if found.is_empty() {
+            return true;
+        }
+        if has_insisted && waited >= grace + DYING {
+            return false;
         }
         let insists = waited >= grace;
         has_insisted |= insists;
@@ -962,5 +965,13 @@ mod tests {
         let too_late = after_asking_once(GRACE + DYING);
         stop_as_time_passes(too_late, GRACE, || find(of(&[thread])));
         stubborn.wait().unwrap();
+    }
+
+    #[test]
+    fn a_sweep_that_leaves_something_says_so() {
+        let at_deadline = || GRACE + DYING;
+        let survives = || vec!["99999999".to_owned()];
+        assert!(!stop_as_time_passes(at_deadline, GRACE, survives));
+        assert!(stop_as_time_passes(at_deadline, GRACE, Vec::new));
     }
 }

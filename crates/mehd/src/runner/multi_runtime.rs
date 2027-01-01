@@ -457,16 +457,28 @@ impl Runtime for Arc<MultiRuntime> {
     ) -> Reply<'a, ()> {
         Box::pin(async move {
             let mut host_threads = vec![];
+            let mut failure: Option<String> = None;
             for thread in threads {
                 match self.sandboxes.sandbox_for(*thread) {
                     Ok(None) => host_threads.push(*thread),
                     Ok(Some(_)) => {
-                        let runners = self.runners_for_thread(*thread)?;
-                        runners
-                            .stop_processes(&[*thread], program_match.clone())
-                            .await?;
-                        if program_match.is_none() {
-                            self.host_runners.stop_thread_servers(*thread).await?;
+                        match self.runners_for_thread(*thread) {
+                            Ok(runners) => {
+                                if let Err(error) = runners
+                                    .stop_processes(&[*thread], program_match.clone())
+                                    .await
+                                {
+                                    failure.get_or_insert(error);
+                                }
+                            }
+                            Err(error) => {
+                                failure.get_or_insert(error);
+                            }
+                        }
+                        if program_match.is_none()
+                            && let Err(error) = self.host_runners.stop_thread_servers(*thread).await
+                        {
+                            failure.get_or_insert(error);
                         }
                     }
                     Err(error) => {
@@ -474,9 +486,17 @@ impl Runtime for Arc<MultiRuntime> {
                     }
                 }
             }
-            self.host_runners
+            if let Err(error) = self
+                .host_runners
                 .stop_processes(&host_threads, program_match)
                 .await
+            {
+                failure.get_or_insert(error);
+            }
+            match failure {
+                Some(error) => Err(error),
+                None => Ok(()),
+            }
         })
     }
 

@@ -1779,6 +1779,7 @@ impl Runtime for Arc<Runners> {
         Box::pin(async move {
             let runners = self.state.lock().unwrap().runners.clone();
             let had_runners = !runners.is_empty();
+            let reports = program_match.is_none();
             let mut asked = JoinSet::new();
             for runner in runners.values() {
                 let matchers = match (runner.version < self.own_version, &program_match) {
@@ -1796,14 +1797,39 @@ impl Runtime for Arc<Runners> {
                     asked.spawn(async move { conn.request::<_, RunnerReply>(&order).await });
                 }
             }
-            asked.join_all().await;
+            let replies = asked.join_all().await;
             for id in runners.keys() {
                 self.spawn_drain_check(id.clone());
             }
-            if !had_runners && !self.starts.is_for_one() {
-                scripts::stop_processes(threads, program_match).await;
+            let mut failure = None;
+            if reports {
+                for reply in replies {
+                    match reply {
+                        Ok(RunnerReply::Ok) => {}
+                        Ok(RunnerReply::Error { message }) => {
+                            failure.get_or_insert(message);
+                        }
+                        Ok(other) => {
+                            failure.get_or_insert(format!("unexpected runner reply: {other:?}"));
+                        }
+                        Err(error) => {
+                            failure.get_or_insert(error);
+                        }
+                    }
+                }
             }
-            Ok(())
+            if !had_runners && !self.starts.is_for_one() {
+                let stopped = scripts::stop_processes(threads, program_match).await;
+                if reports && !stopped {
+                    failure.get_or_insert(
+                        "some of this thread's processes are still running".to_owned(),
+                    );
+                }
+            }
+            match failure {
+                Some(message) => Err(message),
+                None => Ok(()),
+            }
         })
     }
 

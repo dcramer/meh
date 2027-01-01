@@ -239,7 +239,16 @@ impl Agents {
         }
         let (harness, sign_in) = self.profile(asks.profile)?;
         let matcher = self.shop.programs.installer.program_match(harness);
-        self.runtime.stop_processes(&[asks.thread], matcher).await?;
+        match matcher {
+            Some(matcher) => {
+                self.runtime
+                    .stop_processes(&[asks.thread], Some(matcher))
+                    .await?;
+            }
+            None => {
+                let _ = self.runtime.stop_processes(&[asks.thread], None).await;
+            }
+        }
         self.shop.programs.need(harness).await?;
         self.bring(harness, &sign_in, &asks.session).await?;
         let probe = self.probes.of(harness);

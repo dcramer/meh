@@ -7,6 +7,8 @@ mod expiring;
 pub(super) mod folder;
 mod goal;
 mod idle;
+#[cfg(test)]
+pub(super) use idle::AgentGone;
 pub(super) mod inbox;
 pub(super) mod interrupting;
 mod item_text;
@@ -128,6 +130,7 @@ impl Shared {
             session_probe: None,
             read_ack_deadline_at: None,
             has_missed_news: false,
+            lost_output: false,
             has_to_save_first: false,
             facts: VecDeque::new(),
             out_of_room: false,
@@ -246,6 +249,7 @@ pub(super) struct Actor {
     session_probe: Option<SessionProbe>,
     read_ack_deadline_at: Option<Instant>,
     has_missed_news: bool,
+    lost_output: bool,
     has_to_save_first: bool,
     facts: VecDeque<ExternalUpdate>,
     out_of_room: bool,
@@ -453,6 +457,12 @@ impl Actor {
                         } else {
                             self.waiting_saved.push(WaitingSaved { run_id, seq, reply });
                         }
+                        continue;
+                    }
+                    #[cfg(test)]
+                    if let Command::CloseAgentForHandoff { done } = command {
+                        let _ = done.send(self.close_agent_for_handoff().await);
+                        let _ = reply.send(Ok(()));
                         continue;
                     }
                     if matches!(command, Command::Detach) {
@@ -923,6 +933,10 @@ impl Actor {
             | Command::Detach
             | Command::Settle
             | Command::WaitSaved { .. } => {
+                unreachable!("handled by the loop")
+            }
+            #[cfg(test)]
+            Command::CloseAgentForHandoff { .. } => {
                 unreachable!("handled by the loop")
             }
         }
@@ -1507,6 +1521,9 @@ impl Actor {
                             return self.agent_died(error);
                         }
                         self.pending_ack = None;
+                        if let Some(run_id) = run_id {
+                            self.process.note_ended(run_id, seq);
+                        }
                     }
                     DurableOutput::SendFailed {
                         handover,
