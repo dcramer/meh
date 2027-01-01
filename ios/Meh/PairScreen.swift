@@ -42,7 +42,7 @@ struct PairScreen: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if !pasting { viewfinder }
-                if let trouble {
+                if let trouble = trouble ?? gateway.startError {
                     FailedLine(words: trouble).named("Trouble")
                 }
                 if pasting {

@@ -550,6 +550,7 @@ final class Gateway {
     static let scenario = UserDefaults.standard.string(forKey: "MehMock").flatMap { $0.isEmpty ? nil : $0 }
 
     private(set) var standing: Standing?
+    private(set) var startError: String?
     private(set) var shutOut: AccessRevoked?
     var gatewayEpoch = 0
     var pairingFromBlocked = false
@@ -703,8 +704,8 @@ final class Gateway {
         watchNetwork()
         raiseFenceInFront()
         if phone == nil {
-            let why = "This \(Platform.device) couldn't start its connection."
-            standing = .offline(isUpdating: false, trouble: "Can't reach your gateway", why: why)
+            standing = .unpaired
+            startError = "This \(Platform.device) couldn't start its connection."
         }
     }
 
@@ -927,6 +928,7 @@ final class Gateway {
 
     @discardableResult
     func ask(_ what: [String: Any], within limit: Duration? = nil) async throws -> Data {
+        if let startError { throw Trouble(text: startError) }
         asked += 1
         let id = asked
         var what = what
