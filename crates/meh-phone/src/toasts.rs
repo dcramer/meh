@@ -1,23 +1,20 @@
-use meh_client::toasts::{Kind, Toasts, Words};
-use meh_proto::id::{ArtifactId, ThreadId};
+use meh_client::{
+    artifact_commands::Undo,
+    toasts::{Kind, Toasts, Words},
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ToastAction {
-    UndoMoveArtifact {
-        artifact: ArtifactId,
-        previous_owner: ThreadId,
-        expected_generation: u64,
-        back_label: String,
-    },
+    UndoArtifact(Undo),
 }
 
 impl ToastAction {
     pub fn label(&self) -> &'static str {
         match self {
-            Self::UndoMoveArtifact { .. } => "Undo",
+            Self::UndoArtifact(_) => "Undo",
         }
     }
 }

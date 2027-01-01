@@ -154,6 +154,7 @@ async fn an_older_gateway_sees_project_filters_and_returns_chats_everywhere() {
     }
 }
 
+#[expect(clippy::disallowed_methods, reason = "it checks the request itself")]
 #[tokio::test]
 async fn starts_choices_and_skills_follow_the_live_gateways_capability() {
     let mut bench = Bench::new();

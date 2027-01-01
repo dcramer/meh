@@ -1,44 +1,35 @@
 use super::{Actor, Done};
-use crate::drafts;
+use crate::{commands::ArtifactDoes, drafts, toasts::ToastAction};
 use meh_client::{
+    actions::Ended,
+    artifact_commands::{
+        ArtifactChange, ArtifactCommand, CANT_UNDO, Receipt, RestoreArtifact, Undo,
+    },
     artifact_host::ArtifactAction,
     artifact_store::{ApplyEventResult, NEEDS_A_NEWER_APP},
     drafts::Of,
+    toasts::{Kind, Words},
 };
 use meh_link::{
     api::{
         ErrorCode,
         artifacts::{
             ArtifactEvent, ArtifactInspectEvent, ClaimArtifactEval, ClaimArtifactEvalReply,
-            ClientEvalReply, DeleteArtifact, ListArtifactVersions, ListArtifactVersionsReply,
-            MAX_EVAL_TIMEOUT_MS, ManageArtifact, ManageArtifactAction, MutateArtifactState,
-            ReadArtifact, ReadArtifactReply, ReplyArtifactEval, ReportArtifactDiagnostic,
-            UpdateArtifactFrame,
+            ClientEvalReply, ListArtifactVersions, ListArtifactVersionsReply, MAX_EVAL_TIMEOUT_MS,
+            MutateArtifactState, PinArtifact, ReadArtifact, ReadArtifactReply, ReplyArtifactEval,
+            ReportArtifactDiagnostic, UpdateArtifactFrame,
         },
     },
     client::ClientError,
 };
 use meh_proto::{
-    artifact::{ArtifactKind, ArtifactMessageOrigin, ArtifactSummary, StateMutationOutcome},
+    artifact::{
+        ArtifactKind, ArtifactMessageOrigin, ArtifactSummary, StateMutationOutcome, normalize_name,
+    },
     id::{ArtifactId, DeviceId, ThreadId},
 };
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum ArtifactManageAfter {
-    None,
-    ToastArchived,
-    Toast(String),
-    Moved {
-        toast: String,
-        previous_owner: ThreadId,
-        back_label: String,
-        was_sandboxed: bool,
-        can_undo_owner: bool,
-    },
-    Reload,
-}
 
 impl Actor {
     pub(super) fn tell_artifact(&self) {
@@ -156,6 +147,10 @@ impl Actor {
         self.artifact.set_inspect_abort(Some(handle.abort_handle()));
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the agent hears it, nobody here waits"
+    )]
     pub(super) fn push_artifact_inspect_state(&mut self) {
         let state = self.artifact.bump_and_sync_inspect_watch();
         let Some((_, artifact)) = self.artifact.active() else {
@@ -192,6 +187,10 @@ impl Actor {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the agent hears it, nobody here waits"
+    )]
     fn send_artifact_eval_reply(
         &self,
         artifact: ArtifactId,
@@ -212,6 +211,10 @@ impl Actor {
         });
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the agent hears it, nobody here waits"
+    )]
     pub(super) fn finish_artifact_inspect_event(
         &mut self,
         generation: u64,
@@ -551,7 +554,7 @@ impl Actor {
         let done = self.done.clone();
         let handle = self.runtime.spawn(async move {
             let reply = link
-                .tell(ReadArtifact {
+                .ask(ReadArtifact {
                     artifact,
                     version: None,
                     known_state_rev: None,
@@ -596,6 +599,10 @@ impl Actor {
         self.artifact.set_follow_abort(Some(handle.abort_handle()));
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "its page shows each change at once"
+    )]
     pub(super) fn drain_artifact_mutations(&mut self) {
         if self.artifact.is_draining() {
             return;
@@ -813,79 +820,44 @@ impl Actor {
         }
     }
 
-    pub(super) fn finish_artifact_managed(
+    pub(super) fn restore_artifact_version(
+        &mut self,
+        version: u64,
+        expected_version: u64,
+        with_state_rev: Option<u64>,
+    ) {
+        let Some((_, artifact)) = self.artifact.active() else {
+            return;
+        };
+        let restores = RestoreArtifact {
+            artifact,
+            version,
+            expected_version,
+            with_state_rev,
+        };
+        let generation = self.artifact.generation();
+        self.does_then(restores, move |ended| {
+            Done::ArtifactRestored(generation, artifact, ended)
+        });
+    }
+
+    pub(super) fn finish_artifact_restored(
         &mut self,
         generation: u64,
         artifact: ArtifactId,
-        after: ArtifactManageAfter,
-        res: Result<ArtifactSummary, ClientError>,
+        ended: Option<Ended<ArtifactSummary>>,
     ) {
-        match res {
-            Ok(summary) => {
-                let reload = after == ArtifactManageAfter::Reload;
-                match after {
-                    ArtifactManageAfter::ToastArchived => {
-                        self.toast_words(
-                            meh_client::toasts::Kind::Done,
-                            meh_client::toasts::Words {
-                                what: format!("Archived {}", summary.name),
-                                more: None,
-                            },
-                        );
-                    }
-                    ArtifactManageAfter::Toast(what) => {
-                        self.toast_words(
-                            meh_client::toasts::Kind::Done,
-                            meh_client::toasts::Words { what, more: None },
-                        );
-                    }
-                    ArtifactManageAfter::Moved {
-                        toast,
-                        previous_owner,
-                        back_label,
-                        was_sandboxed,
-                        can_undo_owner,
-                    } => {
-                        let active = self.toasts_active();
-                        let newly_tainted = !was_sandboxed && summary.is_sandboxed;
-                        let what = if newly_tainted {
-                            format!("{toast} (sandboxed)")
-                        } else {
-                            toast
-                        };
-                        let action = (can_undo_owner && !newly_tainted).then_some(
-                            crate::toasts::ToastAction::UndoMoveArtifact {
-                                artifact,
-                                previous_owner,
-                                expected_generation: summary.ownership_generation,
-                                back_label,
-                            },
-                        );
-                        if let Some(said) = self.toasts.add_with_action(
-                            meh_client::toasts::Kind::Done,
-                            meh_client::toasts::Words { what, more: None },
-                            action,
-                            Instant::now(),
-                            active,
-                        ) {
-                            self.tell(said);
-                        }
-                    }
-                    ArtifactManageAfter::None | ArtifactManageAfter::Reload => {}
-                }
-                if reload
-                    && self.artifact.generation() == generation
-                    && self.artifact.active().map(|(_, id)| id) == Some(artifact)
-                {
+        match ended {
+            Some(Ok(_)) => {
+                let is_open = self.artifact.generation() == generation
+                    && self.artifact.active().map(|(_, id)| id) == Some(artifact);
+                if is_open {
                     self.artifact.set_preview(None);
                     self.fetch_artifact();
-                } else {
-                    self.tell_artifact();
                 }
             }
-            Err(err) => {
-                self.toast_cant(&err.to_string());
-            }
+            Some(Err(why)) => self.toast_failed(&why.problem.what, &why.words()),
+            None => {}
         }
     }
 
@@ -906,7 +878,7 @@ impl Actor {
         let handle = self
             .runtime
             .spawn(async move {
-                let res = link.tell(ListArtifactVersions { artifact }).await;
+                let res = link.ask(ListArtifactVersions { artifact }).await;
                 let _ = done.send(Done::ArtifactVersionsLoaded(generation, artifact, res));
             })
             .abort_handle();
@@ -961,7 +933,7 @@ impl Actor {
             .runtime
             .spawn(async move {
                 let res = link
-                    .tell(ReadArtifact {
+                    .ask(ReadArtifact {
                         artifact,
                         version: Some(version),
                         known_state_rev: None,
@@ -1124,43 +1096,6 @@ impl Actor {
         }
     }
 
-    pub(super) fn delete_active_artifact(&mut self) {
-        let Some((_, artifact)) = self.artifact.active() else {
-            return;
-        };
-        let Some(link) = self.board.link.clone() else {
-            self.toast_cant("Not connected to gateway");
-            return;
-        };
-        let generation = self.artifact.generation();
-        let done = self.done.clone();
-        self.runtime.spawn(async move {
-            let res = link.tell(DeleteArtifact { artifact }).await;
-            let _ = done.send(Done::ArtifactDeleted(generation, artifact, res));
-        });
-    }
-
-    pub(super) fn finish_artifact_deleted(
-        &mut self,
-        generation: u64,
-        artifact: ArtifactId,
-        res: Result<(), ClientError>,
-    ) {
-        match res {
-            Ok(()) => {
-                if self.artifact.generation() == generation
-                    && self.artifact.active().map(|(_, id)| id) == Some(artifact)
-                {
-                    self.artifact.set_deleted(true);
-                    self.tell_artifact();
-                }
-            }
-            Err(err) => {
-                self.toast_cant(&err.to_string());
-            }
-        }
-    }
-
     pub(super) fn resolve_artifact_conflict(&mut self, retry_mine: bool) {
         let Some((_, artifact)) = self.artifact.active() else {
             return;
@@ -1197,201 +1132,80 @@ impl Actor {
         self.follow_artifact();
     }
 
-    pub(super) fn archive_artifact_by_id(&mut self, artifact: ArtifactId) {
-        let Some(link) = self.board.link.clone() else {
-            self.toast_cant("Not connected to gateway");
-            return;
-        };
-        let generation = self.artifact.generation();
-        let done = self.done.clone();
-        self.runtime.spawn(async move {
-            let res = link
-                .tell(ManageArtifact {
-                    artifact,
-                    action: ManageArtifactAction::Archive,
-                })
-                .await;
-            let _ = done.send(Done::ArtifactManaged(
-                generation,
-                artifact,
-                ArtifactManageAfter::ToastArchived,
-                res,
-            ));
-        });
-    }
-
-    pub(super) fn rename_artifact(&mut self, artifact: ArtifactId, name: String) {
+    pub(super) fn run_artifact_command(&mut self, artifact: ArtifactId, command: ArtifactDoes) {
         if !self.can_operate() {
-            self.toast_cant("You don't have permission to rename artifacts.");
+            self.toast_cant("You don't have permission to change artifacts.");
             return;
         }
-        let clean = match meh_proto::artifact::normalize_name(&name) {
-            Ok(clean) => clean,
-            Err(why) => {
-                self.toast_cant(&why);
+        let does = match command {
+            ArtifactDoes::Pin { pinned } => return self.pin_artifact(artifact, pinned),
+            ArtifactDoes::Rename { name } => match normalize_name(&name) {
+                Ok(name) => return self.change_artifact(ArtifactCommand::renames(artifact, name)),
+                Err(why) => return self.toast_cant(&why),
+            },
+            ArtifactDoes::Move { thread } => {
+                let asked = ArtifactCommand::moves(&self.board.index, artifact, thread);
+                if let Some(asked) = asked {
+                    self.change_artifact(asked);
+                }
                 return;
             }
+            ArtifactDoes::Archive => ArtifactChange::Archive,
+            ArtifactDoes::Restore => ArtifactChange::Restore,
+            ArtifactDoes::Delete => ArtifactChange::Delete,
         };
-        if self
-            .board
-            .index
-            .artifacts
-            .get(&artifact)
-            .is_some_and(|summary| summary.name == clean)
-        {
-            return;
-        }
-        let Some(link) = self.board.link.clone() else {
-            self.toast_cant("Not connected to gateway");
-            return;
-        };
-        let generation = self.artifact.generation();
-        let done = self.done.clone();
-        self.runtime.spawn(async move {
-            let res = link
-                .tell(ManageArtifact {
-                    artifact,
-                    action: ManageArtifactAction::Rename {
-                        name: clean,
-                        icon: None,
-                    },
-                })
-                .await;
-            let _ = done.send(Done::ArtifactManaged(
-                generation,
-                artifact,
-                ArtifactManageAfter::None,
-                res,
-            ));
-        });
+        self.change_artifact(ArtifactCommand::new(artifact, does));
     }
 
-    pub(super) fn run_toast_action(&mut self, action: crate::toasts::ToastAction) {
-        let Some(link) = self.board.link.clone() else {
+    fn pin_artifact(&mut self, artifact: ArtifactId, pinned: bool) {
+        let summary = self.board.index.artifacts.get(&artifact);
+        if pinned && summary.is_some_and(|its| its.archived_at_ms.is_some()) {
+            self.toast_cant("Restore an archived artifact before pinning it.");
             return;
-        };
-        match action {
-            crate::toasts::ToastAction::UndoMoveArtifact {
-                artifact,
-                previous_owner,
-                expected_generation,
-                back_label,
-            } => {
-                let generation = self.artifact.generation();
-                let done = self.done.clone();
-                self.runtime.spawn(async move {
-                    let res = link
-                        .tell(ManageArtifact {
-                            artifact,
-                            action: ManageArtifactAction::Move {
-                                thread: previous_owner,
-                                expected_generation,
-                            },
-                        })
-                        .await;
-                    let _ = done.send(Done::ArtifactManaged(
-                        generation,
-                        artifact,
-                        ArtifactManageAfter::Toast(back_label),
-                        res,
-                    ));
-                });
+        }
+        self.board.change(PinArtifact { artifact, pinned });
+        self.tell_artifact();
+    }
+
+    fn change_artifact(&mut self, asked: ArtifactCommand) {
+        let receipt = self.board.change_artifact(asked);
+        self.artifact.sync_glances(&self.board);
+        self.tell_artifact();
+        if let Some(Receipt { says, undo }) = receipt {
+            match undo {
+                Some(undo) => self.toast_undoable(says, undo),
+                None => self.toast_done(&says),
             }
         }
     }
 
-    pub(super) fn manage_artifact(
-        &mut self,
-        action: &str,
-        version: Option<u64>,
-        expected_version: Option<u64>,
-        expected_state_rev: Option<u64>,
-        target_thread: Option<ThreadId>,
-        expected_generation: Option<u64>,
-    ) {
-        let Some((_, artifact)) = self.artifact.active() else {
-            return;
-        };
-        let Some(link) = self.board.link.clone() else {
-            return;
-        };
-        let parsed = match action {
-            "archive" => Some((
-                ManageArtifactAction::Archive,
-                ArtifactManageAfter::ToastArchived,
-            )),
-            "restore_archived" => Some((
-                ManageArtifactAction::RestoreArchived,
-                ArtifactManageAfter::Reload,
-            )),
-            "restore_version" => version.zip(expected_version).map(|(version, expected)| {
-                (
-                    ManageArtifactAction::RestoreVersion {
-                        version,
-                        expected_version: expected,
-                    },
-                    ArtifactManageAfter::Reload,
-                )
-            }),
-            "restore_checkpoint" => {
-                let guards = version.zip(expected_version).zip(expected_state_rev);
-                guards.map(|((version, expected_version), expected_state_rev)| {
-                    (
-                        ManageArtifactAction::RestoreCheckpoint {
-                            version,
-                            expected_version,
-                            expected_state_rev,
-                        },
-                        ArtifactManageAfter::Reload,
-                    )
-                })
-            }
-            "move" => target_thread.and_then(|target| {
-                let summary = self.board.index.artifacts.get(&artifact)?;
-                let expected = expected_generation.unwrap_or(summary.ownership_generation);
-                let previous_owner = summary.owner;
-                let was_sandboxed = summary.is_sandboxed;
-                let can_undo_owner = meh_link::api::artifacts::is_eligible_move_root(
-                    &self.board.index,
-                    previous_owner,
-                );
-                let toast = meh_client::artifact_store::moved_toast(&self.board.index, target);
-                let prev_name = meh_client::artifact_store::owner_display_name(
-                    &self.board.index,
-                    previous_owner,
-                );
-                Some((
-                    ManageArtifactAction::Move {
-                        thread: target,
-                        expected_generation: expected,
-                    },
-                    ArtifactManageAfter::Moved {
-                        toast,
-                        previous_owner,
-                        back_label: format!("Moved back to {prev_name}"),
-                        was_sandboxed,
-                        can_undo_owner,
-                    },
-                ))
-            }),
-            _ => None,
-        };
-        let Some((manage_action, after)) = parsed else {
-            return;
-        };
-        let generation = self.artifact.generation();
-        let done = self.done.clone();
-        self.runtime.spawn(async move {
-            let res = link
-                .tell(ManageArtifact {
-                    artifact,
-                    action: manage_action,
-                })
-                .await;
-            let _ = done.send(Done::ArtifactManaged(generation, artifact, after, res));
-        });
+    fn toast_undoable(&mut self, what: String, undo: Undo) {
+        let active = self.toasts_active();
+        let words = Words { what, more: None };
+        let (action, now) = (Some(ToastAction::UndoArtifact(undo)), Instant::now());
+        let said = self
+            .toasts
+            .add_with_action(Kind::Done, words, action, now, active);
+        if let Some(said) = said {
+            self.tell(said);
+        }
     }
 
+    pub(super) fn run_toast_action(&mut self, action: ToastAction) {
+        let ToastAction::UndoArtifact(Undo { command, says }) = action;
+        let undone = self.board.change_artifact(command);
+        self.artifact.sync_glances(&self.board);
+        self.tell_artifact();
+        match undone {
+            Some(_) => self.toast_done(&says),
+            None => self.toast_cant(CANT_UNDO),
+        }
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the agent hears it, nobody here waits"
+    )]
     pub(super) fn handle_artifact_message(
         &mut self,
         said: &Value,

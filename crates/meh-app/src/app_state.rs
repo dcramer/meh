@@ -7,6 +7,7 @@ use meh_client::actions::{Act, Doing};
 use meh_client::{
     access_revoked::{AccessRevoked, AccessRevokedStore},
     answers::Answer,
+    artifact_commands::{ArtifactCommand, Receipt},
     attachments,
     client_state::{ClientState, Ended, FilledIn, Happened, Notice, Problem, Stores},
     conversation_status::OutOfReach,
@@ -1171,6 +1172,16 @@ impl AppState {
     pub fn tell(&mut self, told: impl Into<ToThread>, cx: &mut Context<Self>) {
         self.board.tell(told);
         cx.notify();
+    }
+
+    pub fn change_artifact(
+        &mut self,
+        asked: ArtifactCommand,
+        cx: &mut Context<Self>,
+    ) -> Option<Receipt> {
+        let receipt = self.board.change_artifact(asked);
+        cx.notify();
+        receipt
     }
 
     pub fn tell_and_hear(

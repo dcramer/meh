@@ -482,6 +482,7 @@ async fn manage_move_rename_archive_restore_and_lifecycle_cleanup_work() {
             action: ManageArtifactAction::Rename {
                 name: "Keeper Renamed".into(),
                 icon: None,
+                was: None,
             },
         },
         allow,
@@ -921,6 +922,7 @@ async fn sandbox_taint_persists_across_edits_and_diagnostic_forwarding_dedups_an
                 action: ManageArtifactAction::Rename {
                     name: "Renamed By Sandbox".into(),
                     icon: None,
+                    was: None,
                 },
             },
             allow,
@@ -1808,6 +1810,19 @@ async fn slice2a_safe_restore_versions_global_pin_and_cleanup() {
     .unwrap();
     assert_eq!(moved.owner, other_thread);
     assert_eq!(moved.ownership_generation, 1);
+    let same_again = ManageArtifact {
+        artifact: id,
+        action: ManageArtifactAction::Move {
+            thread: other_thread,
+            expected_generation: 0,
+        },
+    };
+    let again = manage_http(bench.gateway.clone(), caller(), same_again).await;
+    assert_eq!(
+        again.unwrap(),
+        moved,
+        "the app never heard that it was done"
+    );
 
     assert!(
         manage_http(
@@ -1953,7 +1968,10 @@ async fn client_rename_validates_authorizes_broadcasts_and_allows_archived() {
     assert!(
         bench
             .gateway
-            .lets_in(reader, &[ManageArtifact::SCOPE])
+            .lets_in(
+                reader,
+                &[<ManageArtifact as meh_link::api::Endpoint>::SCOPE]
+            )
             .is_err()
     );
 
@@ -1986,6 +2004,7 @@ async fn client_rename_validates_authorizes_broadcasts_and_allows_archived() {
                     action: ManageArtifactAction::Rename {
                         name: bad_name,
                         icon: None,
+                        was: None,
                     },
                 },
             )
@@ -2002,12 +2021,29 @@ async fn client_rename_validates_authorizes_broadcasts_and_allows_archived() {
             action: ManageArtifactAction::Rename {
                 name: "  Renamed Board  ".into(),
                 icon: None,
+                was: None,
             },
         },
     )
     .await
     .unwrap();
     assert_eq!(renamed.name, "Renamed Board");
+    for (name, was, works) in [
+        ("Late", Some("Status Board"), false),
+        ("Renamed Board", Some("Status Board"), true),
+    ] {
+        let action = ManageArtifactAction::Rename {
+            name: name.into(),
+            icon: None,
+            was: was.map(Into::into),
+        };
+        let asked = ManageArtifact {
+            artifact: id,
+            action,
+        };
+        let again = manage_http(bench.gateway.clone(), caller(), asked).await;
+        assert_eq!(again.is_ok(), works, "{name}: {again:?}");
+    }
     assert_eq!(renamed.icon.as_deref(), Some("chart-bar"));
     assert!(!renamed.is_sandboxed);
     assert!(renamed.updated_at_ms >= created.summary.updated_at_ms);
@@ -2047,6 +2083,7 @@ async fn client_rename_validates_authorizes_broadcasts_and_allows_archived() {
             action: ManageArtifactAction::Rename {
                 name: "Archived Name".into(),
                 icon: None,
+                was: None,
             },
         },
     )
@@ -2771,6 +2808,42 @@ async fn an_agent_may_manage_an_artifact_only_if_it_still_may_once_its_turn_come
         bench.gateway.index().artifacts[&artifact].archived_at_ms,
         None
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_change_waits_for_devices_to_return_only_right_after_the_gateway_started() {
+    let bench = Bench::new();
+    let request = create_req(ThreadId::made_at(1), "Board", None);
+    let (mut worker, _) = with_an_unanswered_create(&bench, &request).await;
+    worker.reconnect_and_report(&bench.gateway);
+    let created = artifacts::create(&bench.gateway, worker.id, &request, allow).await;
+    let id = created.unwrap().summary.id;
+    let dev = crate::test_harness::Laptop::joins(&bench.gateway).id;
+    let manages = |action| {
+        let caller = bench
+            .gateway
+            .lets_in(dev, &[<ManageArtifact as meh_link::api::Endpoint>::SCOPE])
+            .unwrap();
+        let asked = ManageArtifact {
+            artifact: id,
+            action,
+        };
+        manage_http(bench.gateway.clone(), caller, asked)
+    };
+
+    worker.disconnect(&bench.gateway);
+    let (archived, ()) = tokio::join!(manages(ManageArtifactAction::Archive), async {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        worker.reconnect_and_report(&bench.gateway);
+    });
+    assert!(archived.unwrap().archived_at_ms.is_some());
+
+    worker.disconnect(&bench.gateway);
+    tokio::time::sleep(RETURN_WITHIN).await;
+    let asked_at = Instant::now();
+    let refused = manages(ManageArtifactAction::RestoreArchived).await;
+    assert!(matches!(refused, Err(GatewayError::Offline(_))));
+    assert_eq!(asked_at.elapsed(), Duration::ZERO, "it's really off");
 }
 
 #[tokio::test]

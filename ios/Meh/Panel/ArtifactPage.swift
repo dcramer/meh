@@ -86,7 +86,6 @@ struct ArtifactState: Decodable, Equatable, Sendable {
     let stateRev: Int?
     let scopeLabel: String?
     let parentThread: ArtifactParentThread?
-    let ownershipGeneration: Int?
     let pinned: Bool?
     let archived: Bool?
     let deleted: Bool?
@@ -168,11 +167,11 @@ final class ArtifactPageController {
     }
 
     func pin(artifact: String, pinned: Bool) {
-        gateway?.tell(["ask": "pin_artifact", "artifact": artifact, "pinned": pinned])
+        change(artifact, ["do": "pin", "pinned": pinned])
     }
 
     func rename(artifact: String, name: String) {
-        gateway?.tell(["ask": "rename_artifact", "artifact": artifact, "name": name])
+        change(artifact, ["do": "rename", "name": name])
     }
 
     func closePanel() {
@@ -280,20 +279,31 @@ final class ArtifactPageController {
         }
     }
 
-    func manage(
-        action: String,
-        version: Int? = nil,
-        expectedVersion: Int? = nil,
-        expectedStateRev: Int? = nil,
-        targetThread: String? = nil,
-        expectedGeneration: Int? = nil
-    ) {
-        var payload: [String: Any] = ["ask": "artifact_manage", "action": action]
-        if let version { payload["version"] = version }
-        if let expectedVersion { payload["expected_version"] = expectedVersion }
-        if let expectedStateRev { payload["expected_state_rev"] = expectedStateRev }
-        if let targetThread { payload["target_thread"] = targetThread }
-        if let expectedGeneration { payload["expected_generation"] = expectedGeneration }
+    func move(artifact: String, to thread: String) {
+        change(artifact, ["do": "move", "thread": thread])
+    }
+
+    func archive(_ artifact: String) {
+        change(artifact, ["do": "archive"])
+    }
+
+    func restore(_ artifact: String) {
+        change(artifact, ["do": "restore"])
+    }
+
+    func delete(_ artifact: String) {
+        change(artifact, ["do": "delete"])
+    }
+
+    private func change(_ artifact: String, _ command: [String: Any]) {
+        gateway?.tell(["ask": "change_artifact", "artifact": artifact, "command": command])
+    }
+
+    func restoreVersion(_ version: Int, expectedVersion: Int, withStateRev: Int? = nil) {
+        var payload: [String: Any] = [
+            "ask": "artifact_restore_version", "version": version, "expected_version": expectedVersion,
+        ]
+        if let withStateRev { payload["with_state_rev"] = withStateRev }
         gateway?.tell(payload)
     }
 
@@ -313,10 +323,6 @@ final class ArtifactPageController {
 
     func exportHtml(includeState: Bool) {
         gateway?.tell(["ask": "artifact_export_html", "include_state": includeState])
-    }
-
-    func deleteActive() {
-        gateway?.tell(["ask": "artifact_delete"])
     }
 
     func compose(thread: String?, artifact: String, name: String, text: String? = nil) {
@@ -535,21 +541,13 @@ struct ArtifactPage: View {
                             Menu("Move to") {
                                 ForEach(targets) { dest in
                                     Button(dest.name) {
-                                        gateway.artifact.manage(
-                                            action: "move",
-                                            targetThread: dest.thread,
-                                            expectedGeneration: current.ownershipGeneration
-                                        )
+                                        gateway.artifact.move(artifact: artifactId, to: dest.thread)
                                     }
                                 }
                             }
                         } else if let only = targets.first {
                             Button(only.label) {
-                                gateway.artifact.manage(
-                                    action: "move",
-                                    targetThread: only.thread,
-                                    expectedGeneration: current.ownershipGeneration
-                                )
+                                gateway.artifact.move(artifact: artifactId, to: only.thread)
                             }
                         }
                         Button("Version history…") {
@@ -571,9 +569,9 @@ struct ArtifactPage: View {
                             Button("Pause inspection") { gateway.artifact.stopEval() }
                         }
                         if current.archived == true {
-                            Button("Restore artifact") { gateway.artifact.manage(action: "restore_archived") }
+                            Button("Restore artifact") { gateway.artifact.restore(artifactId) }
                         } else {
-                            Button("Archive") { gateway.artifact.manage(action: "archive") }
+                            Button("Archive") { gateway.artifact.archive(artifactId) }
                         }
                         if gateway.canAdmin {
                             Button("Delete…", role: .destructive) {
@@ -682,7 +680,7 @@ struct ArtifactPage: View {
             }
             if state?.archived == true {
                 banner("Archived artifact") {
-                    PlainButton(words: "Restore") { gateway.artifact.manage(action: "restore_archived") }
+                    PlainButton(words: "Restore") { gateway.artifact.restore(artifactId) }
                 }
             } else if let conflict = state?.conflict {
                 banner(conflict.schemaMismatch ? "Updated to a newer structure" : "Updated elsewhere") {
@@ -705,7 +703,7 @@ struct ArtifactPage: View {
             ConfirmAction(
                 title: "Delete “\(title)”?", button: "Delete artifact",
                 says: "This artifact, its version history, and saved data are gone for good.", removes: true,
-                confirm: gateway.artifact.deleteActive)
+                confirm: { gateway.artifact.delete(artifactId) })
         }
         .sheet(isPresented: $showRename) {
             NameDialog(title: "Rename this artifact", action: "Rename", label: "Name", initial: title) { name in
@@ -876,18 +874,16 @@ struct ArtifactPage: View {
     }
 
     private func waysToRestore(_ version: ArtifactVersionItem) -> [DialogChoice] {
-        let (latest, revision) = (state?.version, state?.stateRev)
+        guard let latest = state?.version else { return [] }
         var ways: [DialogChoice] = []
         if version.stateSchemaVersion == state?.stateSchemaVersion ?? 1 {
             ways.append(DialogChoice(words: "Restore code only") {
-                gateway.artifact.manage(action: "restore_version", version: version.version, expectedVersion: latest)
+                gateway.artifact.restoreVersion(version.version, expectedVersion: latest)
             })
         }
-        if version.hasCheckpoint {
+        if version.hasCheckpoint, let revision = state?.stateRev {
             ways.append(DialogChoice(words: "Restore code & data") {
-                gateway.artifact.manage(
-                    action: "restore_checkpoint", version: version.version, expectedVersion: latest,
-                    expectedStateRev: revision)
+                gateway.artifact.restoreVersion(version.version, expectedVersion: latest, withStateRev: revision)
             })
         }
         return ways

@@ -1319,6 +1319,7 @@ impl Shell {
         suggest.generation += 1;
         let generation = suggest.generation;
         cx.notify();
+        #[expect(clippy::disallowed_methods, reason = "the field shows that it waits")]
         let asked = link.tell(SuggestTitle { thread, current });
         self.ask_either(asked, window, cx, move |shell, answer, window, cx| {
             let Some(Overlay::Dialog(dialog)) = &mut shell.over else {

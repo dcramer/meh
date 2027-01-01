@@ -6,6 +6,7 @@ mod view_watch;
 use crate::{
     actions::{Acts, may_have_arrived},
     answers::{self, Answer, Answers, Writing},
+    artifact_commands::{ArtifactCommand, Receipt},
     artifact_store::ArtifactStore,
     compose::{self, Start},
     devices,
@@ -50,9 +51,9 @@ use meh_link::{
     shared::{PromptSource, State},
 };
 use meh_proto::{
-    artifact::ArtifactMessageOrigin,
+    artifact::{ArtifactMessageOrigin, ArtifactSummary},
     content::words,
-    id::{DeviceId, EditId, FileId, MessageId, PermissionId, SpaceId, ThreadId},
+    id::{ArtifactId, DeviceId, EditId, FileId, MessageId, PermissionId, SpaceId, ThreadId},
     thread::ThreadTarget,
 };
 use serde::Serialize;
@@ -448,15 +449,29 @@ impl ClientState {
             return vec![];
         }
         let was_there = shown.is_some_and(|it| self.index.forget(it));
+        let has_moved_on = matches!(
+            error,
+            ClientError::Refused {
+                code: ErrorCode::MovedOn,
+                ..
+            }
+        );
+        if let (true, Change::Artifact(asked)) = (has_moved_on, &change) {
+            let built_on_it = self.queue.forget_built_on(asked);
+            for shown in built_on_it.iter().filter_map(|its| its.shown) {
+                self.index.forget(shown);
+            }
+        }
         let is_a_setting = matches!(change, Change::Settings(_));
         let is_told = match &change {
             Change::Settings(_) => by == By::Someone || !is_an_older_gateways(error),
             Change::Thread(ToThread::BeginEdit(_)) => ended != Ended::Taken,
-            Change::MoveSidebarItem(_) => true,
+            Change::MoveSidebarItem(_) | Change::Artifact(_) => true,
             _ => was_there || shown.is_none(),
         };
         let can_work_again = match &change {
             Change::MoveSidebarItem(asked) => self.can_move_again(asked, error),
+            Change::Artifact(asked) => asked.can_work_again(&self.index, error),
             _ => true,
         };
         let problem = is_told.then(|| {
@@ -508,6 +523,36 @@ impl ClientState {
             None => told,
         };
         self.waits(Change::Thread(told), By::Someone, hears);
+    }
+
+    pub fn change_artifact(&mut self, asked: ArtifactCommand) -> Option<Receipt> {
+        self.link.as_ref()?;
+        if !asked.changes(&self.index) {
+            return None;
+        }
+        let receipt = asked.receipt(&self.index);
+        let asked = asked.seen_in(&self.index);
+        self.waits(Change::Artifact(asked), By::Someone, None);
+        receipt
+    }
+
+    pub fn artifact(&self, artifact: ArtifactId) -> Option<ArtifactSummary> {
+        let gateway = self.link.as_ref().map(|link| link.paired().gateway);
+        let loaded = gateway.and_then(|gateway| self.artifacts.entry(gateway, artifact));
+        let loaded = loaded.and_then(|entry| entry.summary.as_ref());
+        let Some(shown) = self.index.artifacts.get(&artifact) else {
+            return loaded.cloned();
+        };
+        let Some(loaded) = loaded else {
+            return Some(shown.clone());
+        };
+        Some(ArtifactSummary {
+            latest_version: loaded.latest_version,
+            state_schema_version: loaded.state_schema_version,
+            state_rev: loaded.state_rev,
+            has_errors: loaded.has_errors,
+            ..shown.clone()
+        })
     }
 
     pub fn answer(&mut self, asked: AnswerQuestion, typed: Option<Wrote>) -> bool {
@@ -1815,6 +1860,7 @@ impl Drop for Unsure {
 pub(crate) mod tests {
     use super::*;
     use crate::{
+        artifact_commands::ArtifactChange,
         link::stub_gateway::Says,
         local::{collections::ThreadAnswers, pack_json},
         sidebar::tests::Bench,
@@ -1969,6 +2015,90 @@ pub(crate) mod tests {
         assert_eq!(problem.what, "Couldn't move “One”");
         assert_eq!(problem.again, None, "it'd be refused again");
         assert_eq!(board.index.sidebar_order, Some(SidebarOrder::default()));
+    }
+
+    fn artifact_of(owner: ThreadId) -> ArtifactSummary {
+        let artifact = ArtifactId::made_at(1);
+        serde_json::from_value(json!({
+            "id": artifact, "kind": "widget", "owner": owner, "ownership_generation": 3,
+            "name": "Board", "latest_version": 1, "state_schema_version": 1, "state_rev": 0,
+            "created_at_ms": 1, "updated_at_ms": 1,
+        }))
+        .unwrap()
+    }
+
+    fn moved_on() -> Result<(), ClientError> {
+        let (code, message) = (ErrorCode::MovedOn, "it changed since".into());
+        Err(ClientError::Refused { code, message })
+    }
+
+    #[tokio::test]
+    async fn what_was_built_on_a_refused_move_of_an_artifact_goes_with_it() {
+        let mut bench = Bench::new();
+        let [from, to, elsewhere] = ["From", "To", "Else"].map(|name| bench.thread(name, |_| {}));
+        let its = artifact_of(from);
+        bench.index.artifacts.insert(its.id, its.clone());
+        let (mut board, _happened) = board(bench);
+        let moves = ArtifactCommand::moves(&board.index, its.id, to).unwrap();
+        let moved = board.change_artifact(moves).unwrap();
+        let undo = moved.undo.unwrap().command;
+        assert!(board.change_artifact(undo.clone()).is_some());
+
+        let moved_elsewhere = ArtifactSummary {
+            owner: elsewhere,
+            ownership_generation: 4,
+            ..its.clone()
+        };
+        board.hears(News::Artifact {
+            artifact: its.id,
+            summary: Some(Box::new(moved_elsewhere)),
+        });
+        let notices = board.change_went(1, moved_on());
+        let [Notice::Problem(problem)] = &notices[..] else {
+            panic!("it said that it moved, so it has to say that it didn't: {notices:?}");
+        };
+        assert_eq!(problem.what, "Couldn't move “Board”");
+        assert!(!board.queue.is_waiting(), "the undo would move it again");
+        assert_eq!(board.index.artifacts[&its.id].owner, elsewhere);
+        assert_eq!(board.change_artifact(undo), None, "it isn't theirs to undo");
+    }
+
+    #[tokio::test]
+    async fn a_second_rename_goes_with_a_first_one_that_came_too_late() {
+        let mut bench = Bench::new();
+        let owner = bench.thread("Here", |_| {});
+        let its = artifact_of(owner);
+        bench.index.artifacts.insert(its.id, its.clone());
+        let (mut board, _happened) = board(bench);
+        for name in ["Plan", "Final"] {
+            board.change_artifact(ArtifactCommand::renames(its.id, name.into()));
+        }
+        assert_eq!(board.index.artifacts[&its.id].name, "Final");
+        assert_eq!(board.change_went(1, moved_on()).len(), 1);
+        assert!(
+            !board.queue.is_waiting(),
+            "it'd replace someone else's name"
+        );
+        assert_eq!(board.index.artifacts[&its.id].name, "Board");
+    }
+
+    #[tokio::test]
+    async fn an_artifact_that_was_deleted_already_is_no_problem() {
+        let mut bench = Bench::new();
+        let owner = bench.thread("Here", |_| {});
+        let its = artifact_of(owner);
+        bench.index.artifacts.insert(its.id, its.clone());
+        let (mut board, _happened) = board(bench);
+        let gone = || {
+            let (code, message) = (ErrorCode::Gone, "artifact was deleted".into());
+            Err(ClientError::Refused { code, message })
+        };
+        board.change_artifact(ArtifactCommand::new(its.id, ArtifactChange::Delete));
+        assert_eq!(board.change_went(1, gone()), []);
+        assert!(
+            board.index.is_deleting_artifact(its.id),
+            "it never comes back"
+        );
     }
 
     #[tokio::test]

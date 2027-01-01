@@ -1,21 +1,22 @@
 use crate::{
     cards::{ArtifactCardMenuAction, ArtifactCardMenuState, OpenCard},
-    overlays::{Answer, Line},
+    overlays::{Line, then},
     shell::{At, Shell},
     ui,
 };
 use gpui_kit::*;
 use meh_client::{
-    artifact_store::{move_targets, moved_toast, owner_display_name},
+    artifact_commands::{ArtifactChange, ArtifactCommand, CANT_UNDO, Receipt, Undo},
+    artifact_store::move_targets,
     cards::CardId,
     tabs::{Key, Tab},
     views::{needs_a_newer_gateway, places},
 };
-use meh_link::api::{
-    artifacts::{ManageArtifact, ManageArtifactAction, ReadArtifact},
-    views::Inside,
+use meh_link::api::{artifacts::ReadArtifact, views::Inside};
+use meh_proto::{
+    artifact::normalize_name,
+    id::{ArtifactId, ThreadId},
 };
-use meh_proto::id::{ArtifactId, ThreadId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ArtifactMenuPlace {
@@ -250,7 +251,7 @@ impl Shell {
             .known_hashes_for(gateway, artifact);
         cx.spawn_in(window, async move |this, cx| {
             let res = link
-                .tell(ReadArtifact {
+                .ask(ReadArtifact {
                     artifact,
                     version: None,
                     known_state_rev: None,
@@ -285,86 +286,38 @@ impl Shell {
         &mut self,
         artifact: ArtifactId,
         target: ThreadId,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(link) = self.link(cx) else {
-            self.cant("Not connected to gateway.", cx);
+        let asked = ArtifactCommand::moves(&self.hub.read(cx).index, artifact, target);
+        if let Some(asked) = asked {
+            self.change_artifact(asked, cx);
+        }
+    }
+
+    pub(crate) fn change_artifact(&mut self, asked: ArtifactCommand, cx: &mut Context<Self>) {
+        let receipt = self
+            .hub
+            .update(cx, |hub, cx| hub.change_artifact(asked, cx));
+        let Some(Receipt { says, undo }) = receipt else {
             return;
         };
-        let (
-            expected_generation,
-            previous_owner,
-            was_sandboxed,
-            can_undo_owner,
-            dest_label,
-            prev_label,
-        ) = {
-            let index = &self.hub.read(cx).index;
-            let Some(summary) = index.artifacts.get(&artifact) else {
-                return;
-            };
-            (
-                summary.ownership_generation,
-                summary.owner,
-                summary.is_sandboxed,
-                meh_link::api::artifacts::is_eligible_move_root(index, summary.owner),
-                moved_toast(index, target),
-                owner_display_name(index, summary.owner),
-            )
+        let Some(Undo {
+            command,
+            says: undid,
+        }) = undo
+        else {
+            return self.done_unseen(says, cx);
         };
-        let undo_link = link.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            let res = link
-                .tell(ManageArtifact {
-                    artifact,
-                    action: ManageArtifactAction::Move {
-                        thread: target,
-                        expected_generation,
-                    },
-                })
-                .await;
-            let _ = this.update(cx, |shell, cx| match res {
-                Ok(updated) => {
-                    let newly_tainted = !was_sandboxed && updated.is_sandboxed;
-                    if !can_undo_owner || newly_tainted {
-                        let msg = if newly_tainted {
-                            format!("{dest_label} (sandboxed)")
-                        } else {
-                            dest_label
-                        };
-                        shell.done_unseen(msg, cx);
-                        return;
-                    }
-                    let undo_generation = updated.ownership_generation;
-                    let undo = std::rc::Rc::new(
-                        move |_shell: &mut Shell, _window: &mut Window, cx: &mut Context<Shell>| {
-                            let link = undo_link.clone();
-                            let back_label = format!("Moved back to {prev_label}");
-                            cx.spawn(async move |this, cx| {
-                                let res = link
-                                    .tell(ManageArtifact {
-                                        artifact,
-                                        action: ManageArtifactAction::Move {
-                                            thread: previous_owner,
-                                            expected_generation: undo_generation,
-                                        },
-                                    })
-                                    .await;
-                                let _ = this.update(cx, |shell, cx| match res {
-                                    Ok(_) => shell.done_unseen(back_label, cx),
-                                    Err(err) => shell.cant(err.to_string(), cx),
-                                });
-                            })
-                            .detach();
-                        },
-                    );
-                    shell.done_with_action(dest_label, None, "Undo", undo, cx);
-                }
-                Err(err) => shell.cant(err.to_string(), cx),
-            });
-        })
-        .detach();
+        let undo = then(move |shell, _, cx| {
+            let undone = shell
+                .hub
+                .update(cx, |hub, cx| hub.change_artifact(command.clone(), cx));
+            match undone {
+                Some(_) => shell.done_unseen(undid.clone(), cx),
+                None => shell.cant(CANT_UNDO, cx),
+            }
+        });
+        self.done_with_action(says, None, "Undo", undo, cx);
     }
 
     pub(crate) fn rename_artifact(
@@ -374,73 +327,34 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.ask_for_rename(
-            "Rename this artifact",
-            current_name,
-            move |_shell, typed, _, _| {
-                let clean = match meh_proto::artifact::normalize_name(&typed) {
-                    Ok(name) => name,
-                    Err(why) => return Answer::Not(ui::sentence(&why)),
-                };
-                Answer::Does(Box::new(move |shell, opened, window, cx| {
-                    let Some(link) = shell.link(cx) else {
-                        shell.closes(opened, Some("Not connected to gateway."), window, cx);
-                        return;
-                    };
-                    shell.ask_either(
-                        async move {
-                            link.tell(ManageArtifact {
-                                artifact,
-                                action: ManageArtifactAction::Rename {
-                                    name: clean,
-                                    icon: None,
-                                },
-                            })
-                            .await
-                        },
-                        window,
-                        cx,
-                        move |shell, res, window, cx| match res {
-                            Ok(_) => {
-                                shell.closes(opened, None, window, cx);
-                            }
-                            Err(why) => {
-                                if !shell.closes(opened, Some(&why), window, cx) {
-                                    shell.cant(why, cx);
-                                }
-                            }
-                        },
-                    );
-                }))
-            },
-            window,
-            cx,
-        );
+        let rename =
+            move |shell: &mut Self, typed: String, _: &mut Window, cx: &mut Context<Self>| {
+                let name = normalize_name(&typed).map_err(|why| ui::sentence(&why))?;
+                shell.change_artifact(ArtifactCommand::renames(artifact, name), cx);
+                Ok::<_, String>(())
+            };
+        self.ask_for_rename("Rename this artifact", current_name, rename, window, cx);
     }
 
-    pub(crate) fn restore_archived_artifact(
+    fn confirm_delete_artifact(
         &mut self,
         artifact: ArtifactId,
+        name: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(link) = self.link(cx) else {
-            self.cant("Not connected to gateway.", cx);
-            return;
-        };
-        cx.spawn_in(window, async move |this, cx| {
-            let res = link
-                .tell(ManageArtifact {
-                    artifact,
-                    action: ManageArtifactAction::RestoreArchived,
-                })
-                .await;
-            let _ = this.update(cx, |shell, cx| match res {
-                Ok(_) => shell.done_unseen("Restored artifact", cx),
-                Err(err) => shell.cant(err.to_string(), cx),
-            });
-        })
-        .detach();
+        self.confirm_removal(
+            format!("Delete “{name}”?"),
+            "This artifact, its version history, and saved data are gone for good.",
+            vec![],
+            "Delete artifact",
+            then(move |shell, _, cx| {
+                let delete = ArtifactCommand::new(artifact, ArtifactChange::Delete);
+                shell.change_artifact(delete, cx);
+            }),
+            window,
+            cx,
+        );
     }
 
     pub(crate) fn show_artifact_menu(
@@ -661,8 +575,8 @@ impl Shell {
                     let target = dest.thread;
                     Line {
                         icon: Some(dest.icon),
-                        ..Line::new(dest.name, move |shell, window, cx| {
-                            shell.move_artifact(artifact, target, window, cx);
+                        ..Line::new(dest.name, move |shell, _, cx| {
+                            shell.move_artifact(artifact, target, cx);
                         })
                     }
                 })
@@ -673,8 +587,8 @@ impl Shell {
             let label = dest.move_label();
             organize_inspect.push(Line {
                 icon: Some(dest.icon),
-                ..Line::new(label, move |shell, window, cx| {
-                    shell.move_artifact(artifact, target, window, cx);
+                ..Line::new(label, move |shell, _, cx| {
+                    shell.move_artifact(artifact, target, cx);
                 })
             });
         }
@@ -757,7 +671,6 @@ impl Shell {
         organize_inspect.push(Line::submenu("Inspect", Some("code-xml"), inspect_lines));
         push_section(&mut all, organize_inspect);
 
-        let archive_name = summary.name.clone();
         let delete_name = summary.name.clone();
         let lifecycle = vec![
             Line {
@@ -772,12 +685,12 @@ impl Shell {
                     } else {
                         "Archive"
                     },
-                    move |shell, window, cx| {
-                        if is_archived {
-                            shell.restore_archived_artifact(artifact, window, cx);
-                        } else {
-                            shell.archive_artifact(artifact, archive_name.clone(), window, cx);
-                        }
+                    move |shell, _, cx| {
+                        let does = match is_archived {
+                            true => ArtifactChange::Restore,
+                            false => ArtifactChange::Archive,
+                        };
+                        shell.change_artifact(ArtifactCommand::new(artifact, does), cx);
                     },
                 )
             },
@@ -785,7 +698,7 @@ impl Shell {
                 icon: Some("trash"),
                 danger: true,
                 ..Line::new("Delete…", move |shell, window, cx| {
-                    shell.confirm_delete_artifact(artifact, delete_name.clone(), window, cx);
+                    shell.confirm_delete_artifact(artifact, &delete_name, window, cx);
                 })
             },
         ];
@@ -1274,7 +1187,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn rename_artifact_dialog_guards_and_updates_tabs_and_index() {
-        use crate::linux::mock_shell::{draws, runs_in_a_window};
+        use crate::linux::mock_shell::{draws, runs_in_a_window, until};
         use crate::overlays::Overlay;
         use meh_client_mock::Scenario;
         use meh_proto::{
@@ -1398,33 +1311,21 @@ mod tests {
                                 f.set_value("Missing On Gateway".to_owned(), window, cx);
                             });
                             shell.agree(window, cx);
+                            assert!(shell.over.is_none(), "it shows at once");
+                            let index = &shell.hub.read(cx).index;
+                            assert_eq!(index.artifacts[&artifact_id].name, "Missing On Gateway");
                         });
                     })
                     .unwrap();
-                draws(4, window, cx).await;
+                until(cx, "the refused name to go back", |cx| {
+                    let index = &shell.read(cx).hub.read(cx).index;
+                    (index.artifacts[&artifact_id].name == "Status Board").then_some(())
+                })
+                .await;
 
                 window
-                    .update(cx, |_, window, cx| {
+                    .update(cx, |_, _, cx| {
                         shell.update(cx, |shell, cx| {
-                            let Some(Overlay::Dialog(dialog)) = &shell.over else {
-                                panic!("async gateway failure must keep dialog open with error");
-                            };
-                            assert!(
-                                !dialog.confirmation.waits,
-                                "dialog must stop spinning after async gateway failure"
-                            );
-                            assert!(
-                                dialog.confirmation.trouble.is_some(),
-                                "async gateway failure must surface inline error"
-                            );
-
-                            shell.dismiss(window, cx);
-                            assert!(shell.over.is_none());
-                            assert_eq!(
-                                shell.hub.read(cx).index.artifacts[&artifact_id].name,
-                                "Status Board"
-                            );
-
                             let stale_tab =
                                 Tab::new(Key::Artifact(artifact_id), "Status Board", "layout-grid");
                             assert_eq!(shell.tab_title(&stale_tab, cx), "Status Board");

@@ -145,7 +145,11 @@ pub(crate) async fn execute(
                     }
                 }
             };
-            ManageArtifactAction::Rename { name, icon }
+            ManageArtifactAction::Rename {
+                name,
+                icon,
+                was: None,
+            }
         }
         other => return Err(format!("unknown manage action: {other}")),
     };

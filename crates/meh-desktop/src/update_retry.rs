@@ -167,6 +167,7 @@ fn why_not_now(index: &Index, own: DeviceId) -> Option<String> {
         .then(|| "it just updated and is still checking that it works. Give it a minute".into())
 }
 
+#[expect(clippy::disallowed_methods, reason = "it tries again by itself")]
 async fn start_what_is_out(link: &Link, own: DeviceId) -> Result<bool, ClientError> {
     if link.tell(LookForRelease {}).await?.is_none() {
         return Ok(false);

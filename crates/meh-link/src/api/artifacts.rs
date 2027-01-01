@@ -172,6 +172,8 @@ pub enum ManageArtifactAction {
             deserialize_with = "meh_proto::compat_serde::double_option"
         )]
         icon: Option<Option<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        was: Option<String>,
     },
 }
 
@@ -811,6 +813,7 @@ mod tests {
             ManageArtifactAction::Rename {
                 name: "A".into(),
                 icon: None,
+                was: None,
             }
         );
 
@@ -821,6 +824,7 @@ mod tests {
             ManageArtifactAction::Rename {
                 name: "A".into(),
                 icon: Some(None),
+                was: None,
             }
         );
         let round_tripped: ManageArtifactAction =
@@ -834,6 +838,7 @@ mod tests {
             ManageArtifactAction::Rename {
                 name: "A".into(),
                 icon: Some(Some("chart".into())),
+                was: None,
             }
         );
     }

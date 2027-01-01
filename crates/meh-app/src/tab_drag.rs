@@ -1001,7 +1001,7 @@ impl Shell {
             }
             DropTarget::SidebarThread(thread) => {
                 if let Some(id) = drag.artifact_id() {
-                    self.move_artifact(id, thread, window, cx);
+                    self.move_artifact(id, thread, cx);
                 }
             }
             DropTarget::SidebarRow(drop) => {

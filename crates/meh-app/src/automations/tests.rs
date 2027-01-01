@@ -393,6 +393,7 @@ fn global_automations_inbox_dismiss_and_schedules_view() {
     );
 }
 
+#[expect(clippy::disallowed_methods, reason = "it checks the request itself")]
 #[test]
 fn space_overview_side_panel_card_and_unpromoted_run_reply_to_promote() {
     runs_in_a_window(

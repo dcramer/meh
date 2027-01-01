@@ -12,6 +12,7 @@ use crate::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
+    artifact_commands::{ArtifactChange, ArtifactCommand},
     artifact_host::{ArtifactAction, ArtifactRequestRef, ArtifactViewInput},
     artifact_queries::{context_from_index, query_topic_default, run_query},
     artifact_store::{
@@ -28,9 +29,8 @@ use meh_client::{
 use meh_link::api::{
     artifacts::{
         ArtifactEvent, ArtifactInspectEvent, ClaimArtifactEval, ClientEvalReply,
-        ListArtifactVersions, MAX_EVAL_TIMEOUT_MS, ManageArtifact, ManageArtifactAction,
-        MutateArtifactState, ReadArtifact, ReplyArtifactEval, ReportArtifactDiagnostic,
-        UpdateArtifactFrame,
+        ListArtifactVersions, MAX_EVAL_TIMEOUT_MS, MutateArtifactState, ReadArtifact,
+        ReplyArtifactEval, ReportArtifactDiagnostic, UpdateArtifactFrame,
     },
     views::{GetArtifactGlances, Inside},
 };
@@ -365,7 +365,7 @@ impl ArtifactCardView {
         self.versions_error = None;
         cx.notify();
         self._versions_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let res = link.tell(ListArtifactVersions { artifact }).await;
+            let res = link.ask(ListArtifactVersions { artifact }).await;
             let _ = this.update(cx, |this, cx| {
                 this.versions_loading = false;
                 match res {
@@ -400,7 +400,7 @@ impl ArtifactCardView {
         cx.notify();
         self._preview_task = Some(cx.spawn_in(window, async move |this, cx| {
             let res = link
-                .tell(ReadArtifact {
+                .ask(ReadArtifact {
                     artifact,
                     version: Some(version),
                     known_state_rev: None,
@@ -585,23 +585,11 @@ impl ArtifactCardView {
     }
 
     fn summary(&self, cx: &App) -> Option<ArtifactSummary> {
-        if let Some(gateway) = self.gateway_id(cx)
-            && let Some(entry) = self
-                .hub
-                .read(cx)
-                .board
-                .artifacts()
-                .entry(gateway, self.artifact)
-            && let Some(summary) = &entry.summary
-        {
-            return Some(summary.clone());
-        }
-        self.hub
-            .read(cx)
-            .index
-            .artifacts
-            .get(&self.artifact)
-            .cloned()
+        self.hub.read(cx).board.artifact(self.artifact)
+    }
+
+    fn is_deleted(&self, cx: &App) -> bool {
+        self.deleted || self.hub.read(cx).index.is_deleting_artifact(self.artifact)
     }
 
     fn palette(&self, cx: &App) -> meh_client::theme::ThemePalette {
@@ -737,6 +725,10 @@ impl ArtifactCardView {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the agent hears it, nobody here waits"
+    )]
     fn push_inspect_state(&mut self, cx: &mut Context<Self>) {
         self.inspect_seq = self.inspect_seq.saturating_add(1);
         let state = self.current_inspect_state(cx);
@@ -761,6 +753,10 @@ impl ArtifactCardView {
         .detach();
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the agent hears it, nobody here waits"
+    )]
     fn send_eval_reply(&self, eval_id: String, reply: ClientEvalReply, cx: &mut Context<Self>) {
         let Some(link) = self.hub.read(cx).board.link.clone() else {
             return;
@@ -799,6 +795,10 @@ impl ArtifactCardView {
         }));
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the agent hears it, nobody here waits"
+    )]
     fn handle_inspect_event(
         &mut self,
         event: ArtifactInspectEvent,
@@ -1094,7 +1094,7 @@ impl ArtifactCardView {
         cx.notify();
         self._fetch_task = Some(cx.spawn_in(window, async move |this, cx| {
             let reply = link
-                .tell(ReadArtifact {
+                .ask(ReadArtifact {
                     artifact,
                     version: None,
                     known_state_rev: None,
@@ -1379,6 +1379,10 @@ impl ArtifactCardView {
         });
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "its page shows each change at once"
+    )]
     fn drain_mutations(&mut self, cx: &mut Context<Self>) {
         if self.draining {
             return;
@@ -1507,50 +1511,6 @@ impl ArtifactCardView {
         cx.notify();
     }
 
-    fn run_manage(
-        &mut self,
-        action: ManageArtifactAction,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(link) = self.hub.read(cx).board.link.clone() else {
-            return;
-        };
-        let artifact = self.artifact;
-        let is_archive = matches!(action, ManageArtifactAction::Archive);
-        let archived_name = self
-            .summary(cx)
-            .map(|s| s.name)
-            .unwrap_or_else(|| "Artifact".to_owned());
-        let reload_after = matches!(
-            action,
-            ManageArtifactAction::RestoreVersion { .. }
-                | ManageArtifactAction::RestoreCheckpoint { .. }
-                | ManageArtifactAction::RestoreArchived
-        );
-        cx.spawn_in(window, async move |this, cx| {
-            let res = link.tell(ManageArtifact { artifact, action }).await;
-            let _ = this.update_in(cx, |this, window, cx| match res {
-                Ok(_) => {
-                    if is_archive {
-                        cx.emit(CardEvent::ArtifactArchived {
-                            artifact,
-                            name: archived_name,
-                        });
-                    }
-                    if reload_after {
-                        this.fetch(window, cx);
-                    }
-                    cx.notify();
-                }
-                Err(err) => {
-                    cx.emit(CardEvent::Cant(err.to_string()));
-                }
-            });
-        })
-        .detach();
-    }
-
     fn reply_ok(frame: &WeakEntity<ArtifactFrame>, req: ArtifactRequestRef, cx: &mut App) {
         let _ = frame.update(cx, |frame, _| frame.resolve(req, None));
     }
@@ -1564,6 +1524,10 @@ impl ArtifactCardView {
         let _ = frame.update(cx, |frame, _| frame.reject(req, why));
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the agent hears it, nobody here waits"
+    )]
     fn handle_action(
         &mut self,
         frame: WeakEntity<ArtifactFrame>,
@@ -1916,7 +1880,7 @@ impl ArtifactCardView {
     }
 
     fn shows_header_ask(&self, is_expanded: bool, ambient_suppressed: bool, cx: &App) -> bool {
-        if self.deleted || !self.hub.read(cx).may(meh_link::api::Scope::Operate) {
+        if self.is_deleted(cx) || !self.hub.read(cx).may(meh_link::api::Scope::Operate) {
             return false;
         }
         match self.thread {
@@ -1933,7 +1897,7 @@ impl ArtifactCardView {
     }
 
     fn menu_button(&self, ctx: &RenderCardCtx<'_>, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.deleted {
+        if self.is_deleted(cx) {
             return None;
         }
         self.summary(cx)?;
@@ -2087,7 +2051,7 @@ impl ArtifactCardView {
     }
 
     fn header_action_width(&self, is_expanded: bool, cx: &App) -> f32 {
-        if self.deleted || self.summary(cx).is_none() {
+        if self.is_deleted(cx) || self.summary(cx).is_none() {
             return 0.;
         }
         let updating = self.loading && self.loaded_version.is_some() && self.preview.is_none();
@@ -2206,7 +2170,7 @@ impl ArtifactCardView {
     }
 
     fn render_error_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.preview.is_some() || self.deleted {
+        if self.preview.is_some() || self.is_deleted(cx) {
             return None;
         }
         let diagnostics = self.diagnostics_for_latest(cx);
@@ -2855,8 +2819,10 @@ impl ArtifactCardView {
                             cx,
                         )
                         .compact()
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.run_manage(ManageArtifactAction::RestoreArchived, window, cx);
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let restore = ArtifactChange::Restore;
+                            let restore = ArtifactCommand::new(this.artifact, restore);
+                            cx.emit(CardEvent::ChangeArtifact(restore));
                         })),
                     )
                     .into_any_element(),
@@ -2951,7 +2917,7 @@ impl ArtifactCardView {
         }
         let look = look(cx);
         let colours = look.its.colours;
-        if self.deleted {
+        if self.is_deleted(cx) {
             return div()
                 .size_full()
                 .flex()
@@ -3154,7 +3120,7 @@ impl OpenCard for ArtifactCard {
 
     fn ambient_reply(&self, cx: &App) -> Option<meh_proto::event::ReplyTo> {
         let view = self.entity.read(cx);
-        if view.deleted {
+        if view.is_deleted(cx) {
             return None;
         }
         let name = view

@@ -1160,7 +1160,7 @@ impl WorkerArtifactStore {
                     Some(report),
                 ))
             }
-            ManageArtifactAction::Rename { name, icon } => {
+            ManageArtifactAction::Rename { name, icon, .. } => {
                 let clean = normalize_name(name).map_err(bad)?;
                 let next_icon = match icon {
                     Some(raw) => normalize_icon(raw.as_deref()).map_err(bad)?,

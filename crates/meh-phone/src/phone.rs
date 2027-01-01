@@ -84,7 +84,6 @@ use meh_link::{
     api::{
         InTurn, Said, Scope, ScreenRef, Whose,
         agents::InstallAgent,
-        artifacts::PinArtifact,
         automations::DismissAutomationFindings,
         connectors::{SignOut, TryConnector},
         extensions::PinPage,
@@ -195,11 +194,10 @@ enum Done {
         String,
         Result<meh_proto::artifact::StateMutationOutcome, ClientError>,
     ),
-    ArtifactManaged(
+    ArtifactRestored(
         u64,
         meh_proto::id::ArtifactId,
-        artifact::ArtifactManageAfter,
-        Result<meh_proto::artifact::ArtifactSummary, ClientError>,
+        Option<Ended<meh_proto::artifact::ArtifactSummary>>,
     ),
     ArtifactVersionsLoaded(
         u64,
@@ -213,7 +211,6 @@ enum Done {
         u64,
         Result<meh_link::api::artifacts::ReadArtifactReply, ClientError>,
     ),
-    ArtifactDeleted(u64, meh_proto::id::ArtifactId, Result<(), ClientError>),
     PermissionRead(
         u64,
         u64,
@@ -1105,17 +1102,14 @@ impl Actor {
             Done::ArtifactMutation(gateway, artifact, op_id, outcome) => {
                 self.finish_artifact_mutation(gateway, artifact, op_id, outcome);
             }
-            Done::ArtifactManaged(generation, artifact, after, res) => {
-                self.finish_artifact_managed(generation, artifact, after, res);
+            Done::ArtifactRestored(generation, artifact, ended) => {
+                self.finish_artifact_restored(generation, artifact, ended);
             }
             Done::ArtifactVersionsLoaded(generation, artifact, res) => {
                 self.finish_artifact_versions(generation, artifact, res);
             }
             Done::ArtifactPreviewLoaded(generation, gateway, artifact, version, res) => {
                 self.finish_artifact_preview(generation, gateway, artifact, version, res);
-            }
-            Done::ArtifactDeleted(generation, artifact, res) => {
-                self.finish_artifact_deleted(generation, artifact, res);
             }
             Done::ArtifactInspectEvent(generation, artifact, event) => {
                 self.finish_artifact_inspect_event(generation, artifact, event);
@@ -1188,6 +1182,7 @@ impl Actor {
         }
     }
 
+    #[expect(clippy::disallowed_methods, reason = "it tries again by itself")]
     pub(super) fn sync_rings(&mut self) {
         let Some(link) = self.board.link.clone() else {
             return;
@@ -1730,26 +1725,15 @@ impl Actor {
                 png_base64,
                 error,
             } => self.finish_artifact_snapshot(eval_id, png_base64, error),
-            Ask::ArtifactManage {
-                action,
+            Ask::ArtifactRestoreVersion {
                 version,
                 expected_version,
-                expected_state_rev,
-                target_thread,
-                expected_generation,
-            } => self.manage_artifact(
-                &action,
-                version,
-                expected_version,
-                expected_state_rev,
-                target_thread,
-                expected_generation,
-            ),
+                with_state_rev,
+            } => self.restore_artifact_version(version, expected_version, with_state_rev),
             Ask::ArtifactListVersions => self.list_artifact_versions(),
             Ask::ArtifactPreviewVersion { version } => self.preview_artifact_version(version),
             Ask::ArtifactReadSource => self.read_artifact_source(),
             Ask::ArtifactExportHtml { include_state } => self.export_artifact_html(include_state),
-            Ask::ArtifactDelete => self.delete_active_artifact(),
             Ask::ArtifactCompose {
                 thread,
                 artifact,
@@ -1954,6 +1938,7 @@ impl Actor {
                 self.board.change(RenameProfile { profile, name })
             }
             Ask::SuggestTitle { thread, current } => {
+                #[expect(clippy::disallowed_methods, reason = "the field shows that it waits")]
                 return self.asking(id, |link| link.tell(SuggestTitle { thread, current }));
             }
             Ask::GroupProfile { profile, group } => {
@@ -1983,26 +1968,8 @@ impl Actor {
                 page,
                 pinned,
             }),
-            Ask::PinArtifact { artifact, pinned } => {
-                if pinned
-                    && self
-                        .board
-                        .index
-                        .artifacts
-                        .get(&artifact)
-                        .is_some_and(|s| s.archived_at_ms.is_some())
-                {
-                    self.toast_cant("Restore an archived artifact before pinning it.");
-                    return;
-                }
-                self.board.change(PinArtifact { artifact, pinned });
-                self.tell_artifact();
-            }
-            Ask::ArchiveArtifact { artifact } => {
-                self.archive_artifact_by_id(artifact);
-            }
-            Ask::RenameArtifact { artifact, name } => {
-                self.rename_artifact(artifact, name);
+            Ask::ChangeArtifact { artifact, command } => {
+                self.run_artifact_command(artifact, command);
             }
             Ask::GetAccounts { device } => {
                 let device_name = compose::name(&self.board.index, device);
@@ -2251,6 +2218,7 @@ impl Actor {
                         return;
                     };
                     let done = self.done.clone();
+                    #[expect(clippy::disallowed_methods, reason = "the sheet shows that it waits")]
                     self.runtime.spawn(async move {
                         let result = link
                             .tell(approve)
@@ -2292,6 +2260,10 @@ impl Actor {
                             return;
                         };
                         let (done, generation) = (self.done.clone(), self.gateway_generation);
+                        #[expect(
+                            clippy::disallowed_methods,
+                            reason = "the sheet shows that it waits"
+                        )]
                         self.runtime.spawn(async move {
                             let result = link
                                 .tell(asked)

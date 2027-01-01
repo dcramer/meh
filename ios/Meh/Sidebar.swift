@@ -169,7 +169,7 @@ struct Sidebar: View {
                                                 gateway.artifact.pin(artifact: item.id, pinned: false)
                                             }
                                             Button("Archive") {
-                                                gateway.tell(["ask": "archive_artifact", "artifact": item.id])
+                                                gateway.artifact.archive(item.id)
                                             }
                                         } label: {
                                             Icon(name: "ellipsis", size: 14)
@@ -196,7 +196,7 @@ struct Sidebar: View {
                                             gateway.artifact.pin(artifact: item.id, pinned: false)
                                         }
                                         Button("Archive") {
-                                            gateway.tell(["ask": "archive_artifact", "artifact": item.id])
+                                            gateway.artifact.archive(item.id)
                                         }
                                     }
                                 }
@@ -381,7 +381,7 @@ struct Sidebar: View {
                                     }
                                 }
                                 Button("Archive") {
-                                    gateway.tell(["ask": "archive_artifact", "artifact": art.id])
+                                    gateway.artifact.archive(art.id)
                                 }
                             } label: {
                                 Icon(name: "ellipsis", size: 14)

@@ -144,11 +144,11 @@ class ArtifactPageController(private val gateway: Gateway) {
     }
 
     fun pin(artifactId: String, pinned: Boolean) {
-        gateway.ask("pin_artifact", "artifact" to artifactId, "pinned" to pinned)
+        change(artifactId, "do" to "pin", "pinned" to pinned)
     }
 
     fun rename(artifactId: String, name: String) {
-        gateway.ask("rename_artifact", "artifact" to artifactId, "name" to name)
+        change(artifactId, "do" to "rename", "name" to name)
     }
 
     fun closePanel() {
@@ -176,21 +176,30 @@ class ArtifactPageController(private val gateway: Gateway) {
         gateway.ask("artifact_resume_eval")
     }
 
-    fun manage(
-        action: String,
-        version: Int? = null,
-        expectedVersion: Int? = null,
-        expectedStateRev: Int? = null,
-        targetThread: String? = null,
-        expectedGeneration: Int? = null
-    ) {
-        val pairs = mutableListOf<Pair<String, Any?>>("action" to action)
-        if (version != null) pairs.add("version" to version)
-        if (expectedVersion != null) pairs.add("expected_version" to expectedVersion)
-        if (expectedStateRev != null) pairs.add("expected_state_rev" to expectedStateRev)
-        if (targetThread != null) pairs.add("target_thread" to targetThread)
-        if (expectedGeneration != null) pairs.add("expected_generation" to expectedGeneration)
-        gateway.ask("artifact_manage", *pairs.toTypedArray())
+    fun move(artifactId: String, thread: String) {
+        change(artifactId, "do" to "move", "thread" to thread)
+    }
+
+    fun archive(artifactId: String) {
+        change(artifactId, "do" to "archive")
+    }
+
+    fun restore(artifactId: String) {
+        change(artifactId, "do" to "restore")
+    }
+
+    fun delete(artifactId: String) {
+        change(artifactId, "do" to "delete")
+    }
+
+    private fun change(artifactId: String, vararg command: Pair<String, Any?>) {
+        gateway.ask("change_artifact", "artifact" to artifactId, "command" to json(*command))
+    }
+
+    fun restoreVersion(version: Int, expectedVersion: Int, withStateRev: Int? = null) {
+        val pairs = mutableListOf<Pair<String, Any?>>("version" to version, "expected_version" to expectedVersion)
+        if (withStateRev != null) pairs.add("with_state_rev" to withStateRev)
+        gateway.ask("artifact_restore_version", *pairs.toTypedArray())
     }
 
     fun listVersions() {
@@ -211,10 +220,6 @@ class ArtifactPageController(private val gateway: Gateway) {
 
     fun exportHtml(includeState: Boolean) {
         gateway.ask("artifact_export_html", "include_state" to includeState)
-    }
-
-    fun deleteActive() {
-        gateway.ask("artifact_delete")
     }
 
     fun compose(thread: String?, artifactId: String, name: String, text: String? = null) {
@@ -344,7 +349,6 @@ fun ArtifactPage(
     val currentSchemaVersion = current?.optInt("state_schema_version", 1) ?: 1
     val currentStateRev = current?.optInt("state_rev", 0) ?: 0
     val parentThread = current?.obj("parent_thread")
-    val ownershipGeneration = current?.optInt("ownership_generation", 0) ?: 0
     val moveTargets = current?.rows("move_targets").orEmpty()
     val versions = current?.rows("versions").orEmpty()
     val versionsLoading = current?.bool("versions_loading") == true
@@ -414,11 +418,7 @@ fun ArtifactPage(
                                     onClick = {
                                         menuOpen = false
                                         moveSubmenu = false
-                                        gateway.artifact.manage(
-                                            "move",
-                                            targetThread = dest.str("thread"),
-                                            expectedGeneration = ownershipGeneration
-                                        )
+                                        gateway.artifact.move(artifactId, dest.str("thread"))
                                     }
                                 )
                             }
@@ -497,11 +497,7 @@ fun ArtifactPage(
                                     text = { Text(dest.str("label"), style = Type.control, color = look.text) },
                                     onClick = {
                                         menuOpen = false
-                                        gateway.artifact.manage(
-                                            "move",
-                                            targetThread = dest.str("thread"),
-                                            expectedGeneration = ownershipGeneration
-                                        )
+                                        gateway.artifact.move(artifactId, dest.str("thread"))
                                     }
                                 )
                             }
@@ -559,7 +555,7 @@ fun ArtifactPage(
                                 },
                                 onClick = {
                                     menuOpen = false
-                                    gateway.artifact.manage(if (archived) "restore_archived" else "archive")
+                                    if (archived) gateway.artifact.restore(artifactId) else gateway.artifact.archive(artifactId)
                                 }
                             )
                             if (gateway.canAdmin) DropdownMenuItem(
@@ -671,7 +667,7 @@ fun ArtifactPage(
 
         if (archived) {
             ArtifactBanner("Archived artifact") {
-                PlainButton("Restore") { gateway.artifact.manage("restore_archived") }
+                PlainButton("Restore") { gateway.artifact.restore(artifactId) }
             }
         } else if (conflict != null) {
             val schemaMismatch = conflict.bool("schema_mismatch")
@@ -713,7 +709,7 @@ fun ArtifactPage(
     if (showDeleteConfirm) {
         ConfirmAction("Delete “$title”?", "Delete artifact", { showDeleteConfirm = false }, {
             showDeleteConfirm = false
-            gateway.artifact.deleteActive()
+            gateway.artifact.delete(artifactId)
         }, removes = true) {
             Text(
                 "This artifact, its version history, and saved data are gone for good.",
@@ -761,18 +757,13 @@ fun ArtifactPage(
             if (!schemaDiffers) {
                 DialogButton("Restore code only", DialogWeight.Plain, Modifier.fillMaxWidth()) {
                     restoreCandidate = null
-                    gateway.artifact.manage("restore_version", version = verNum, expectedVersion = version)
+                    gateway.artifact.restoreVersion(verNum, version)
                 }
             }
             if (hasCheckpoint) {
                 DialogButton("Restore code & data", DialogWeight.Plain, Modifier.fillMaxWidth()) {
                     restoreCandidate = null
-                    gateway.artifact.manage(
-                        "restore_checkpoint",
-                        version = verNum,
-                        expectedVersion = version,
-                        expectedStateRev = currentStateRev
-                    )
+                    gateway.artifact.restoreVersion(verNum, version, currentStateRev)
                 }
             }
         }

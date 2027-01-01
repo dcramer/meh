@@ -505,6 +505,7 @@ async fn create_edit_read_state_list_manage_and_check_round_trip() {
         ManageArtifactAction::Rename {
             name: "New Name".to_owned(),
             icon: None,
+            was: None,
         }
     );
 
@@ -529,6 +530,7 @@ async fn create_edit_read_state_list_manage_and_check_round_trip() {
         ManageArtifactAction::Rename {
             name: "No Icon".to_owned(),
             icon: Some(None),
+            was: None,
         }
     );
 

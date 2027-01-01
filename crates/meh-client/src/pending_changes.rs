@@ -1,8 +1,15 @@
-use crate::{queue::Lane, settings::Wanted, thread_commands::ToThread};
+use crate::{
+    artifact_commands::{ArtifactChange, ArtifactCommand},
+    queue::Lane,
+    settings::Wanted,
+    thread_commands::ToThread,
+};
 use meh_link::{
     api::{
         DerivedStates, Index, Listed, News, SidebarItem, SidebarOrder, SuggestionAct,
-        archived_along, family,
+        archived_along,
+        artifacts::PinArtifact,
+        family,
         members::Question,
         notifications::{ClearNotifications, Notifications, ReadNotifications, SeeNotifications},
         permissions::{DeclinePermission, PermissionRequest, PermissionState},
@@ -12,11 +19,13 @@ use meh_link::{
         todos::{PutOff, Todo},
         views::{NoteOpened, Place},
     },
+    client::ClientError,
     shared::State,
 };
 use meh_proto::{
+    artifact::ArtifactSummary,
     event::{Archived, EventKind},
-    id::{DeviceId, PermissionId, ThreadId},
+    id::{ArtifactId, DeviceId, PermissionId, ThreadId},
     thread::Summary,
 };
 use serde::{Deserialize, Serialize};
@@ -30,6 +39,7 @@ use std::{
 #[serde(rename_all = "snake_case")]
 pub enum Change {
     Thread(ToThread),
+    Artifact(ArtifactCommand),
     Settings(Wanted),
     SeeNotifications(SeeNotifications),
     ReadNotifications(ReadNotifications),
@@ -47,6 +57,14 @@ impl Change {
     pub fn lanes(&self) -> BTreeSet<Lane> {
         let lane = match self {
             Self::Thread(told) => Lane::Thread(told.thread()),
+            Self::Artifact(ArtifactCommand {
+                artifact,
+                does: ArtifactChange::Move { from, .. },
+            }) => return [Lane::Artifact(*artifact), Lane::Thread(*from)].into(),
+            Self::Artifact(asked) => Lane::Artifact(asked.artifact),
+            Self::Settings(Wanted::PinArtifact(PinArtifact { artifact, .. })) => {
+                return [Lane::Artifact(*artifact), Lane::Settings].into();
+            }
             Self::Settings(_) => Lane::Settings,
             Self::SeeNotifications(_)
             | Self::ReadNotifications(_)
@@ -68,7 +86,8 @@ impl Change {
     pub fn waits(&self) -> bool {
         match self {
             Self::Thread(told) => told.waits(),
-            Self::Settings(_)
+            Self::Artifact(_)
+            | Self::Settings(_)
             | Self::ReadNotifications(_)
             | Self::ClearNotifications(_)
             | Self::PutOff(_)
@@ -84,7 +103,14 @@ impl Change {
         match self {
             Self::Thread(told) => !matches!(told, StopThread(_) | AnswerQuestion(_) | BeginEdit(_)),
             Self::SeeNotifications(_) => false,
-            _ => true,
+            Self::Artifact(_)
+            | Self::Settings(_)
+            | Self::ReadNotifications(_)
+            | Self::ClearNotifications(_)
+            | Self::PutOff(_)
+            | Self::NoteOpened(_)
+            | Self::MoveSidebarItem(_)
+            | Self::DeclinePermission { .. } => true,
         }
     }
 
@@ -117,6 +143,7 @@ impl Change {
     pub fn is_like(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Thread(one), Self::Thread(other)) => discriminant(one) == discriminant(other),
+            (Self::Artifact(one), Self::Artifact(other)) => one.is_same_kind_as(other),
             _ => false,
         }
     }
@@ -124,8 +151,13 @@ impl Change {
     pub fn whatever_it_was(self) -> Self {
         match self {
             Self::Thread(told) => Self::Thread(told.whatever_it_was()),
+            Self::Artifact(asked) => Self::Artifact(asked.whatever_it_was()),
             other => other,
         }
+    }
+
+    pub fn has_happened(&self, error: &ClientError) -> bool {
+        matches!(self, Self::Artifact(asked) if asked.has_happened(error))
     }
 
     pub fn needs_extension_api(&self) -> Option<u32> {
@@ -165,6 +197,7 @@ pub struct Shown {
 #[derive(Default)]
 struct Real {
     threads: BTreeMap<ThreadId, Listed>,
+    artifacts: BTreeMap<ArtifactId, ArtifactSummary>,
     settings: Option<Settings>,
     notifications: Option<Notifications>,
     todos: Option<Vec<Todo>>,
@@ -235,6 +268,10 @@ impl Shown {
         beneath.map_or(&self.index.state, |its| &its.state)
     }
 
+    pub fn is_deleting_artifact(&self, artifact: ArtifactId) -> bool {
+        self.real.artifacts.contains_key(&artifact) && !self.index.artifacts.contains_key(&artifact)
+    }
+
     pub fn beneath<T>(&mut self, learn: impl FnOnce(&mut Index) -> T) -> T {
         let (index, real) = (&mut self.index, &mut self.real);
         real.lift(index);
@@ -263,6 +300,7 @@ impl Shown {
 impl Real {
     fn lift(&mut self, index: &mut Index) {
         index.threads.append(&mut self.threads);
+        index.artifacts.append(&mut self.artifacts);
         if let Some(settings) = self.settings.take() {
             index.state = settings.state;
             index.questions = settings.questions;
@@ -289,6 +327,7 @@ impl Real {
 
     fn lay(&mut self, index: &mut Index, change: &Change, at_ms: u64) -> bool {
         match change {
+            Change::Artifact(asked) => self.change_artifact(index, asked, at_ms),
             Change::Settings(wanted) => self.set(index, wanted, at_ms),
             Change::SeeNotifications(_) => self.see(index, at_ms),
             Change::ReadNotifications(ReadNotifications { ids, upto_ms }) => {
@@ -308,6 +347,22 @@ impl Real {
             Change::DeclinePermission { asked, .. } => self.decline(index, asked.permission),
             Change::Thread(told) => self.tell(index, told, at_ms),
         }
+    }
+
+    fn change_artifact(&mut self, index: &mut Index, asked: &ArtifactCommand, at_ms: u64) -> bool {
+        let Some(before) = index.artifacts.get(&asked.artifact).cloned() else {
+            return false;
+        };
+        let after = asked.applied(index, &before, at_ms);
+        let has_changed = after.as_ref() != Some(&before);
+        if has_changed {
+            match after {
+                Some(after) => drop(index.artifacts.insert(asked.artifact, after)),
+                None => drop(index.artifacts.remove(&asked.artifact)),
+            }
+            self.artifacts.entry(asked.artifact).or_insert(before);
+        }
+        has_changed
     }
 
     fn set(&mut self, index: &mut Index, wanted: &Wanted, at_ms: u64) -> bool {
@@ -656,6 +711,7 @@ impl Change {
     pub fn didnt_happen(&self, index: &Index) -> String {
         let told = match self {
             Self::Thread(told) => told,
+            Self::Artifact(asked) => return asked.didnt_happen(index),
             Self::Settings(Wanted::RemoveExport(_)) => {
                 return "Couldn't stop sending threads".into();
             }

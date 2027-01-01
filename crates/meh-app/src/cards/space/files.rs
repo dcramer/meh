@@ -558,6 +558,7 @@ mod tests {
         );
     }
 
+    #[expect(clippy::disallowed_methods, reason = "it checks the request itself")]
     #[cfg(target_os = "linux")]
     #[test]
     fn open_space_files_view_refreshes_text_and_invalidates_overwritten_image() {

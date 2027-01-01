@@ -1213,5 +1213,23 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
                 assert!(s.hub.read(cx).drafts().artifact_origin(&Of::New).is_none());
             })
             .unwrap();
+        window
+            .update(cx, |_, _, cx| {
+                shell.update(cx, |shell, cx| {
+                    let deletes = meh_client::artifact_commands::ArtifactCommand::new(
+                        summary.id,
+                        meh_client::artifact_commands::ArtifactChange::Delete,
+                    );
+                    shell
+                        .hub
+                        .update(cx, |hub, cx| hub.change_artifact(deletes, cx));
+                    let card = shell.cards.get(&art_card_id).unwrap();
+                    assert!(
+                        !card.shows_header_ask_for_test(false, false, cx),
+                        "its tab is gone as soon as it's deleted, not once the gateway answers"
+                    );
+                });
+            })
+            .unwrap();
     });
 }

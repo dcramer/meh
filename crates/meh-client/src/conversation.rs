@@ -2884,6 +2884,10 @@ impl<V: View> Conversation<V> {
                 method,
                 params,
             } => {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "the program in the message waits for its answer"
+                )]
                 let asked = link.tell(CallInlineApp {
                     thread,
                     seq: block.seq,
@@ -2899,6 +2903,10 @@ impl<V: View> Conversation<V> {
                 return None;
             }
             WebviewCall::GiveSecret { request, value } => {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "a secret is never kept in a queue"
+                )]
                 let asked = link.tell(GiveSecret {
                     thread,
                     request,

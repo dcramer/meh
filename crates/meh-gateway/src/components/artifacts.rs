@@ -18,7 +18,7 @@ use crate::{
     Gateway, GatewayError, Keep, Result, View, While, now_ms,
     shared::{
         access::{Caller, RequestedBy},
-        api::{Goes, Listener, Routes, asks},
+        api::{Goes, Listener, Routes, asks, comes_back},
         devices,
         settings::set,
     },
@@ -59,13 +59,17 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use tokio::sync::{Mutex, broadcast, watch};
+use tokio::{
+    sync::{Mutex, broadcast, watch},
+    time::Instant,
+};
 
 const EVENT_CHANNEL_CAPACITY: usize = 64;
 const DEFAULT_LIST_LIMIT: usize = 100;
 const DIAGNOSTIC_DEDUP_WINDOW_MS: u64 = 60_000;
 const MAX_DIAGNOSTIC_FORWARDS_PER_MIN: usize = 5;
 pub const ANSWERS_WITHIN: Duration = Duration::from_secs(2 * 60);
+const RETURN_WITHIN: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug)]
 enum ArtifactSignal {
@@ -87,6 +91,7 @@ pub struct State {
     notes_rev: watch::Sender<u64>,
     locks: KeyedLock<ArtifactId>,
     creates: KeyedLock<(ThreadId, String)>,
+    devices_return_until: Instant,
 }
 
 impl State {
@@ -101,6 +106,7 @@ impl State {
             notes_rev: watch::channel(0).0,
             locks: KeyedLock::default(),
             creates: KeyedLock::default(),
+            devices_return_until: Instant::now() + RETURN_WITHIN,
         }
     }
 
@@ -426,7 +432,25 @@ pub(crate) async fn manage_http(
     asked: ManageArtifact,
 ) -> Result<ArtifactSummary> {
     let ManageArtifact { artifact, action } = asked;
+    waits_for_its_device(&gateway, artifact).await?;
     manage_inner(&gateway, &caller, artifact, action, None, false, |_| Ok(())).await
+}
+
+async fn waits_for_its_device(gateway: &Gateway, artifact: ArtifactId) -> Result<()> {
+    let (owner, until) = gateway.with(|core| {
+        let mut view = core.view();
+        let owner = view
+            .read(|db| Ok(store::load_summary_with_device(db, artifact)))??
+            .1;
+        Result::Ok((owner, view.mine_mut::<State>().devices_return_until))
+    })?;
+    let left = until.saturating_duration_since(Instant::now());
+    let is_away = |view: &View| {
+        let is_known = view.index().state.devices.contains_key(&owner);
+        is_known && !view.has_said_hello(owner)
+    };
+    comes_back(gateway, left, is_away).await;
+    Ok(())
 }
 
 pub async fn move_with_archived(
@@ -463,6 +487,19 @@ async fn manage_inner(
     let lock = gateway.with(|core| core.view().mine_mut::<State>().locks.get(artifact));
     let _alone = lock.lock().await;
 
+    if let ManageArtifactAction::Move {
+        thread,
+        expected_generation,
+    } = &action
+        && actor_thread.is_none()
+    {
+        let now = gateway.with(|core| core.view().read(|db| Ok(load_summary(db, artifact))))??;
+        let has_moved = now.ownership_generation.checked_sub(1) == Some(*expected_generation);
+        if has_moved && now.owner == *thread {
+            return Ok(now);
+        }
+    }
+
     let (owner_device, actor_sandboxed, move_target) = gateway.with(|core| -> Result<_> {
         let view = core.view();
         authorize(view.index())?;
@@ -482,6 +519,12 @@ async fn manage_inner(
             return Err(store::bad(
                 "sandboxed thread cannot modify an untainted artifact",
             ));
+        }
+        if let ManageArtifactAction::Rename { name, was: Some(was), .. } = &action
+            && *was != summary.name
+            && *name != summary.name
+        {
+            return Err(RpcError::new(RpcErrorKind::MovedOn, "it was renamed since").into());
         }
         let mut move_target = None;
         if let ManageArtifactAction::Move { thread, expected_generation } = &action {

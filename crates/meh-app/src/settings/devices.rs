@@ -338,6 +338,7 @@ impl Shell {
         ui::button("cancel-move", "Cancel", Weight::Plain, cx).on_click(does)
     }
 
+    #[expect(clippy::disallowed_methods, reason = "the page shows that it goes")]
     fn cancel_move(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(link) = self.link(cx) else { return };
         self.hub.update(cx, |hub, _| hub.cancels_move = true);
@@ -1004,6 +1005,7 @@ impl Shell {
         self.show_menu(at, lines, window, cx);
     }
 
+    #[expect(clippy::disallowed_methods, reason = "this app is gone once it worked")]
     fn ask_to_remove(&mut self, id: DeviceId, window: &mut Window, cx: &mut Context<Self>) {
         let hub = self.hub.read(cx);
         let Some(device) = hub.index.state.devices.get(&id) else {

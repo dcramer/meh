@@ -15,6 +15,7 @@ use crate::{
 use gpui_kit::*;
 use meh_app_web::web::Web;
 use meh_client::{
+    artifact_commands::ArtifactCommand,
     cards::{Card, CardId},
     conversation::Wants,
     drafts::Posted,
@@ -165,10 +166,7 @@ pub enum CardEvent {
         text: String,
         screen: Entity<Screen>,
     },
-    ArtifactArchived {
-        artifact: meh_proto::id::ArtifactId,
-        name: String,
-    },
+    ChangeArtifact(ArtifactCommand),
     ShowArtifactMenu {
         artifact: meh_proto::id::ArtifactId,
         thread: Option<ThreadId>,

@@ -276,16 +276,9 @@ pub enum Ask {
         thread: Option<ThreadId>,
         artifact: ArtifactId,
     },
-    PinArtifact {
+    ChangeArtifact {
         artifact: ArtifactId,
-        pinned: bool,
-    },
-    ArchiveArtifact {
-        artifact: ArtifactId,
-    },
-    RenameArtifact {
-        artifact: ArtifactId,
-        name: String,
+        command: ArtifactDoes,
     },
     CloseArtifact,
     ArtifactVisible {
@@ -304,18 +297,11 @@ pub enum Ask {
         #[serde(default)]
         error: Option<String>,
     },
-    ArtifactManage {
-        action: String,
+    ArtifactRestoreVersion {
+        version: u64,
+        expected_version: u64,
         #[serde(default)]
-        version: Option<u64>,
-        #[serde(default)]
-        expected_version: Option<u64>,
-        #[serde(default)]
-        expected_state_rev: Option<u64>,
-        #[serde(default)]
-        target_thread: Option<ThreadId>,
-        #[serde(default)]
-        expected_generation: Option<u64>,
+        with_state_rev: Option<u64>,
     },
     ArtifactListVersions,
     ArtifactPreviewVersion {
@@ -327,7 +313,6 @@ pub enum Ask {
         #[serde(default)]
         include_state: bool,
     },
-    ArtifactDelete,
     ArtifactCompose {
         #[serde(default)]
         thread: Option<ThreadId>,
@@ -735,12 +720,10 @@ impl Ask {
             | Self::ArtifactStopEval
             | Self::ArtifactResumeEval
             | Self::ArtifactSnapshot { .. }
-            | Self::ArtifactManage { .. }
             | Self::ArtifactListVersions
             | Self::ArtifactPreviewVersion { .. }
             | Self::ArtifactReadSource
             | Self::ArtifactExportHtml { .. }
-            | Self::ArtifactDelete
             | Self::ArtifactCompose { .. }
             | Self::SendArtifactMessage { .. }
             | Self::Open { .. }
@@ -792,9 +775,8 @@ impl Ask {
             | Self::Click(_)
             | Self::OpenPrompt { .. }
             | Self::PinPage { .. }
-            | Self::PinArtifact { .. }
-            | Self::ArchiveArtifact { .. }
-            | Self::RenameArtifact { .. }
+            | Self::ChangeArtifact { .. }
+            | Self::ArtifactRestoreVersion { .. }
             | Self::AnswerHtmlConfirmation { .. }
             | Self::AnswerArtifactConfirmation { .. }
             | Self::ClearNotifications { .. }
@@ -862,6 +844,17 @@ pub enum Does {
     Archive,
     Restore,
     Detach,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum ArtifactDoes {
+    Pin { pinned: bool },
+    Rename { name: String },
+    Move { thread: ThreadId },
+    Archive,
+    Restore,
+    Delete,
 }
 
 #[cfg(test)]

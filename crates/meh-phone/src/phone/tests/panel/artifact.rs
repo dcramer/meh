@@ -197,9 +197,9 @@ fn rename_artifact_validates_checks_permission_and_refreshes_open_panel() {
     };
 
     its.ask(json!({
-        "ask": "rename_artifact",
+        "ask": "change_artifact",
         "artifact": art,
-        "name": "   ",
+        "command": {"do": "rename", "name": "   "},
     }));
     let heard = std::mem::take(&mut its.heard);
     assert!(
@@ -212,9 +212,9 @@ fn rename_artifact_validates_checks_permission_and_refreshes_open_panel() {
     );
 
     its.ask(json!({
-        "ask": "rename_artifact",
+        "ask": "change_artifact",
         "artifact": art,
-        "name": "  City Map  ",
+        "command": {"do": "rename", "name": "  City Map  "},
     }));
     assert!(sent_manage(&its.says).is_empty());
 
@@ -238,9 +238,9 @@ fn rename_artifact_validates_checks_permission_and_refreshes_open_panel() {
     its.says
         .will_say_to(ManageArtifact::NAME, Ok(json!(updated_summary)));
     its.ask(json!({
-        "ask": "rename_artifact",
+        "ask": "change_artifact",
         "artifact": art,
-        "name": "  Metro Map  ",
+        "command": {"do": "rename", "name": "  Metro Map  "},
     }));
 
     let _ = its.until(|ev| ev["heard"] == "artifact");
@@ -253,6 +253,7 @@ fn rename_artifact_validates_checks_permission_and_refreshes_open_panel() {
         ManageArtifactAction::Rename {
             name: "Metro Map".to_owned(),
             icon: None,
+            was: None,
         }
     );
     assert!(
@@ -291,14 +292,84 @@ fn rename_artifact_validates_checks_permission_and_refreshes_open_panel() {
     its.heard.clear();
     let _ = sent_manage(&its.says);
     its.ask(json!({
-        "ask": "rename_artifact",
+        "ask": "change_artifact",
         "artifact": art,
-        "name": "Blocked Name",
+        "command": {"do": "rename", "name": "Blocked Name"},
     }));
     assert!(sent_manage(&its.says).is_empty());
     assert!(
         its.heard.iter().any(|ev| ev["heard"] == "toasts"),
         "read-only rename must toast an error"
+    );
+}
+
+#[test]
+fn an_artifact_goes_at_once_can_be_undone_and_comes_back_if_refused() {
+    use meh_link::api::{
+        Endpoint as _, ErrorCode,
+        artifacts::{DeleteArtifact, ManageArtifact},
+    };
+    let mut its = shown();
+    let thread = its.thread;
+    let art = ArtifactId::made_at(80);
+    add_artifact(&mut its.bench, art, "City Map", thread);
+    its.ask(json!({"ask": "open_artifact", "thread": thread, "artifact": art}));
+    let does = |what: &str| {
+        let command = json!({"do": what});
+        json!({"ask": "change_artifact", "artifact": art, "command": command})
+    };
+    let page = |its: &Shown| {
+        its.bench
+            .actor
+            .artifact
+            .snapshot_json(&its.bench.actor.board)
+    };
+    let toast = |heard: &[Value]| {
+        let all = heard.iter().rev().find(|ev| ev["heard"] == "toasts");
+        all.unwrap()["toasts"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()
+            .clone()
+    };
+
+    let summary = json!(its.bench.actor.board.index.artifacts[&art]);
+    for _ in ["archive", "restore"] {
+        its.says
+            .will_say_to(ManageArtifact::NAME, Ok(summary.clone()));
+    }
+    its.ask(does("archive"));
+    assert_eq!(page(&its)["archived"], true);
+    let archived = toast(&its.heard);
+    assert_eq!(
+        (&archived["what"], &archived["action"]),
+        (&json!("Archived City Map"), &json!("Undo"))
+    );
+    its.ask(json!({"ask": "toast_action", "id": archived["id"]}));
+    assert_eq!(page(&its)["archived"], false);
+    assert_eq!(toast(&its.heard)["what"], "Restored artifact");
+
+    its.says.will_say_to(
+        DeleteArtifact::NAME,
+        Err(ClientError::Refused {
+            code: ErrorCode::Refused,
+            message: "You need admin access".into(),
+        }),
+    );
+    its.ask(does("delete"));
+    assert_eq!(page(&its)["deleted"], true);
+    let failed =
+        its.until(|ev| ev["heard"] == "toasts" && ev.to_string().contains("Couldn't delete"));
+    assert!(failed.to_string().contains("City Map"), "{failed}");
+    assert_eq!(page(&its)["deleted"], false);
+
+    its.says.will_say_to(ManageArtifact::NAME, Ok(summary));
+    let actor = &mut its.bench.actor;
+    actor.run_artifact_command(art, crate::commands::ArtifactDoes::Archive);
+    assert!(
+        !actor.artifact.sync_glances(&actor.board),
+        "what the page was told is known, so that it's told again if this is refused"
     );
 }
 

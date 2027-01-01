@@ -1,13 +1,15 @@
 use crate::{
+    artifact_commands::ArtifactCommand,
     client_state::Ended,
     link::{Asked, Link},
     pending_changes::{Change, Shown},
 };
 use meh_link::{api::ErrorCode, client::ClientError};
-use meh_proto::id::ThreadId;
+use meh_proto::id::{ArtifactId, ThreadId};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
+    mem,
     path::{Path, PathBuf},
 };
 use storage::Kept;
@@ -31,6 +33,7 @@ pub enum By {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Lane {
     Thread(ThreadId),
+    Artifact(ArtifactId),
     Settings,
     Notifications,
     Panels,
@@ -41,7 +44,11 @@ impl Lane {
     fn thread(self) -> Option<ThreadId> {
         match self {
             Self::Thread(thread) => Some(thread),
-            Self::Settings | Self::Notifications | Self::Panels | Self::SidebarOrder => None,
+            Self::Artifact(_)
+            | Self::Settings
+            | Self::Notifications
+            | Self::Panels
+            | Self::SidebarOrder => None,
         }
     }
 }
@@ -240,6 +247,7 @@ impl Queue {
         waiting.is_going = false;
         let went = match answer {
             Ok(()) => Went::Done(self.all.remove(at)),
+            Err(error) if waiting.change.has_happened(&error) => Went::Done(self.all.remove(at)),
             Err(error) => {
                 if waiting.change.lanes().contains(&Lane::Settings) {
                     self.is_older |= is_an_older_gateways(&error);
@@ -255,6 +263,19 @@ impl Queue {
         };
         self.keep();
         went
+    }
+
+    pub fn forget_built_on(&mut self, refused: &ArtifactCommand) -> Vec<Waiting> {
+        let (built_on_it, others) =
+            mem::take(&mut self.all)
+                .into_iter()
+                .partition(|waiting| match &waiting.change {
+                    Change::Artifact(its) => its.is_same_kind_as(refused),
+                    _ => false,
+                });
+        self.all = others;
+        self.keep();
+        built_on_it
     }
 
     pub fn goes_on(&mut self) {
@@ -299,6 +320,7 @@ impl Queue {
 pub fn send(change: Change, link: &Link) -> Asked<()> {
     match change {
         Change::Thread(told) => told.send(link),
+        Change::Artifact(asked) => asked.send(link),
         Change::Settings(wanted) => wanted.send(link),
         Change::SeeNotifications(asked) => link.set(asked),
         Change::ReadNotifications(asked) => link.set(asked),

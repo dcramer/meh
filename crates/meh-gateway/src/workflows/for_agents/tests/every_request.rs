@@ -552,6 +552,7 @@ fn next(
                 action: ManageArtifactAction::Rename {
                     name: "Renamed".into(),
                     icon: None,
+                    was: None,
                 },
             },
         }

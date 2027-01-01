@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "its page shows each step")]
+
 use crate::update_retry::{Stuck, UpdateRetry};
 use meh_client::link::{Asked, Link};
 use meh_link::{

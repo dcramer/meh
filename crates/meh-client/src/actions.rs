@@ -178,6 +178,10 @@ impl Goes {
         let (began, was_unsure) = (Instant::now(), self.is_unsure());
         let mut patience = ReconnectBackoff::of_an_app();
         loop {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "this is the path for what needs an answer"
+            )]
             let answer = self.link.tell(asked.clone()).while_its_wanted().await;
             let is_unsure = match &answer {
                 Ok(_) => was_unsure,

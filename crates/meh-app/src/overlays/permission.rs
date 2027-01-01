@@ -903,6 +903,7 @@ impl Shell {
         its.waits = true;
         its.trouble = None;
         cx.notify();
+        #[expect(clippy::disallowed_methods, reason = "the sheet shows that it waits")]
         let asked = link.tell(approval);
         self.ask_either(asked, window, cx, move |shell, answer, window, cx| {
             let Some(over) = shell.over_of_review(opened) else {

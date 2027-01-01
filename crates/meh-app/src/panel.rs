@@ -43,6 +43,7 @@ use crate::{
 use gpui_kit::{component::text::TextViewState, prelude::FluentBuilder as _, *};
 use meh_app_web::web::Web;
 use meh_client::{
+    artifact_commands::RestoreArtifact,
     cards::{CardId, MOST_LOADED, MOST_OPEN},
     link::needs_a_newer_mehd,
     outbox::is_starting,
@@ -504,9 +505,7 @@ impl Shell {
                     }
                 }
             }
-            CardEvent::ArtifactArchived { artifact, name } => {
-                self.notify_artifact_archived(*artifact, name.clone(), cx);
-            }
+            CardEvent::ChangeArtifact(asked) => self.change_artifact(asked.clone(), cx),
             CardEvent::ShowArtifactMenu {
                 artifact,
                 thread,
@@ -1598,40 +1597,24 @@ impl Shell {
             );
             return;
         }
-        let run_restore = |action: meh_link::api::artifacts::ManageArtifactAction,
-                           on_restored: crate::cards::MenuRun| {
+        let run_restore = |with_state_rev: Option<u64>, on_restored: crate::cards::MenuRun| {
             then(move |shell, window, cx| {
-                let Some(link) = shell.link(cx) else {
-                    shell.cant("Not connected to gateway.", cx);
-                    return;
+                let restores = RestoreArtifact {
+                    artifact,
+                    version: target_ver,
+                    expected_version: latest_version,
+                    with_state_rev,
                 };
-                let action = action.clone();
                 let on_restored = on_restored.clone();
-                cx.spawn_in(window, async move |this, cx| {
-                    let res = link
-                        .tell(meh_link::api::artifacts::ManageArtifact { artifact, action })
-                        .await;
-                    let _ = this.update_in(cx, |shell, window, cx| match res {
-                        Ok(_) => {
-                            on_restored(window, cx);
-                            shell.done_unseen(format!("Restored version {target_ver}"), cx);
-                        }
-                        Err(err) => shell.cant(err.to_string(), cx),
-                    });
-                })
-                .detach();
+                shell.does_then(restores, window, cx, move |shell, ended, window, cx| {
+                    if ended.transpose()?.is_some() {
+                        on_restored(window, cx);
+                        shell.done_unseen(format!("Restored version {target_ver}"), cx);
+                    }
+                    Ok(())
+                });
             })
         };
-        let restore_code = meh_link::api::artifacts::ManageArtifactAction::RestoreVersion {
-            version: target_ver,
-            expected_version: latest_version,
-        };
-        let restore_checkpoint =
-            meh_link::api::artifacts::ManageArtifactAction::RestoreCheckpoint {
-                version: target_ver,
-                expected_version: latest_version,
-                expected_state_rev: current_state_rev,
-            };
         if schema_differs {
             self.confirm(
                 format!("Restore version {target_ver}?"),
@@ -1640,7 +1623,7 @@ impl Shell {
                     version.state_schema_version
                 ),
                 "Restore code & saved data",
-                run_restore(restore_checkpoint, on_restored),
+                run_restore(Some(current_state_rev), on_restored),
                 window,
                 cx,
             );
@@ -1656,14 +1639,14 @@ impl Shell {
                 format!("Restore version {target_ver}?"),
                 body,
                 "Restore code only",
-                run_restore(restore_code, on_restored.clone()),
+                run_restore(None, on_restored.clone()),
                 window,
                 cx,
             );
             if has_checkpoint {
                 self.offer_extra_action(
                     "Restore code & data",
-                    run_restore(restore_checkpoint, on_restored),
+                    run_restore(Some(current_state_rev), on_restored),
                 );
             }
         }
@@ -1836,93 +1819,6 @@ impl Shell {
         self.composer.focus(window, cx);
         cx.notify();
         true
-    }
-
-    pub(crate) fn notify_artifact_archived(
-        &mut self,
-        artifact: ArtifactId,
-        name: String,
-        cx: &mut Context<Self>,
-    ) {
-        let restore = then(move |shell, window, cx| {
-            let Some(link) = shell.link(cx) else {
-                shell.cant("Not connected to gateway.", cx);
-                return;
-            };
-            cx.spawn_in(window, async move |this, cx| {
-                let res = link
-                    .tell(meh_link::api::artifacts::ManageArtifact {
-                        artifact,
-                        action: meh_link::api::artifacts::ManageArtifactAction::RestoreArchived,
-                    })
-                    .await;
-                let _ = this.update(cx, |shell, cx| match res {
-                    Ok(_) => shell.done_unseen("Restored artifact", cx),
-                    Err(err) => shell.cant(err.to_string(), cx),
-                });
-            })
-            .detach();
-        });
-        self.done_with_action(format!("Archived {name}"), None, "Undo", restore, cx);
-    }
-
-    pub(crate) fn archive_artifact(
-        &mut self,
-        artifact: ArtifactId,
-        name: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(link) = self.link(cx) else {
-            self.cant("Not connected to gateway.", cx);
-            return;
-        };
-        cx.spawn_in(window, async move |this, cx| {
-            let res = link
-                .tell(meh_link::api::artifacts::ManageArtifact {
-                    artifact,
-                    action: meh_link::api::artifacts::ManageArtifactAction::Archive,
-                })
-                .await;
-            let _ = this.update(cx, |shell, cx| match res {
-                Ok(_) => shell.notify_artifact_archived(artifact, name, cx),
-                Err(err) => shell.cant(err.to_string(), cx),
-            });
-        })
-        .detach();
-    }
-
-    pub(crate) fn confirm_delete_artifact(
-        &mut self,
-        artifact: ArtifactId,
-        name: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.confirm_removal(
-            format!("Delete “{name}”?"),
-            "This artifact, its version history, and saved data are gone for good.",
-            vec![],
-            "Delete artifact",
-            then(move |shell, window, cx| {
-                let Some(link) = shell.link(cx) else {
-                    shell.cant("Not connected to gateway.", cx);
-                    return;
-                };
-                cx.spawn_in(window, async move |this, cx| {
-                    let res = link
-                        .tell(meh_link::api::artifacts::DeleteArtifact { artifact })
-                        .await;
-                    let _ = this.update(cx, |shell, cx| match res {
-                        Ok(()) => shell.done_unseen("Deleted artifact", cx),
-                        Err(err) => shell.cant(err.to_string(), cx),
-                    });
-                })
-                .detach();
-            }),
-            window,
-            cx,
-        );
     }
 
     pub fn open_artifact_from_tool(

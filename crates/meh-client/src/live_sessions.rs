@@ -115,6 +115,10 @@ impl LiveSessions {
         Self { link, writers }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the terminal that opens is its answer"
+    )]
     pub fn opens_terminal(&self, thread: ThreadId) -> Asked<Shown> {
         self.link.tell(UsePanel {
             thread,
@@ -146,6 +150,7 @@ impl LiveSessions {
         self.link.follow_screen(asked)
     }
 
+    #[expect(clippy::disallowed_methods, reason = "the screen shows what it does")]
     pub fn uses(&self, asked: UseScreen) -> Asked<Option<Said>> {
         self.link.tell(asked)
     }
@@ -154,6 +159,7 @@ impl LiveSessions {
         self.link.spawn(work);
     }
 
+    #[expect(clippy::disallowed_methods, reason = "it reads from a port")]
     pub fn fetches(&self, asked: FetchFromPort) -> Asked<Fetched> {
         self.link.tell(asked)
     }
@@ -209,6 +215,7 @@ async fn in_order(
     }
 }
 
+#[expect(clippy::disallowed_methods, reason = "the terminal shows what it does")]
 async fn until_it_leaves(
     link: &Link,
     device: DeviceId,

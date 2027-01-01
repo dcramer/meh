@@ -1,3 +1,8 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "it checks the requests themselves"
+)]
+
 use axum::{
     Json, Router,
     extract::{Query, State},

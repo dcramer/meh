@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "it has no screen")]
+
 use meh_client::{compose, link::Link, now_ms};
 use meh_link::{
     api::{

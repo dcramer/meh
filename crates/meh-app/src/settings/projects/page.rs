@@ -373,6 +373,7 @@ impl Shell {
         section("Appearance", [row])
     }
 
+    #[expect(clippy::disallowed_methods, reason = "the icon shows that it goes")]
     fn choose_project_icon_image(
         &mut self,
         project: ProjectId,
@@ -449,6 +450,7 @@ impl Shell {
         .detach();
     }
 
+    #[expect(clippy::disallowed_methods, reason = "the icon shows that it goes")]
     fn discover_project_icon(
         &mut self,
         project: ProjectId,

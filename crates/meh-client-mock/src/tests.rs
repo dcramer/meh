@@ -1,3 +1,8 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "it checks the requests themselves"
+)]
+
 use super::*;
 use meh_client::{
     actions::{SignedIn, SignsIn},

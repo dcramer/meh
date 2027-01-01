@@ -162,6 +162,7 @@ pub async fn open_resource(
     seq: u64,
     index: usize,
 ) -> Result<Opened, ClientError> {
+    #[expect(clippy::disallowed_methods, reason = "it only opens it")]
     let place = link.tell(OpenResource { thread, seq, index }).await?;
     Ok(opened(place))
 }

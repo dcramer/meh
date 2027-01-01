@@ -1,8 +1,13 @@
 use super::*;
+use crate::artifact_commands::{ArtifactChange, ArtifactCommand};
 use meh_link::api::{
-    SidebarItem, settings,
+    SidebarItem,
+    artifacts::PinArtifact,
+    settings,
     sidebar_order::MoveSidebarItem,
-    threads::{ArchiveThread, ChooseModel, PinThread, ReadThread, RenameThread, StopThread},
+    threads::{
+        ArchiveThread, ChooseModel, DeleteThread, PinThread, ReadThread, RenameThread, StopThread,
+    },
     views::NoteOpened,
 };
 use meh_proto::event::ModelChoice;
@@ -40,6 +45,71 @@ fn stop(number: u64) -> Change {
 fn archive(number: u64) -> Change {
     let thread = thread(number);
     Change::Thread(ArchiveThread { thread }.into())
+}
+
+fn artifact_id(number: u64) -> ArtifactId {
+    format!("{number:026}").parse().unwrap()
+}
+
+fn artifact(does: ArtifactChange) -> Change {
+    Change::Artifact(ArtifactCommand::new(artifact_id(1), does))
+}
+
+fn pin_artifact(number: u64) -> Change {
+    let artifact = artifact_id(number);
+    Change::Settings(
+        PinArtifact {
+            artifact,
+            pinned: true,
+        }
+        .into(),
+    )
+}
+
+#[test]
+fn a_pin_waits_for_what_its_artifact_still_has_to_do() {
+    let restore = artifact(ArtifactChange::Restore);
+    let mut queue = Queue::holding([restore.clone(), pin_artifact(1)]);
+    let (number, first) = queue.sends_one();
+    assert_eq!(first, restore);
+    assert!(matches!(queue.went(number, Ok(())), Went::Done(_)));
+    assert_eq!(queue.sends_one().1, pin_artifact(1));
+
+    let mut queue = Queue::holding([restore, pin_artifact(2)]);
+    assert_eq!(queue.sends().len(), 2, "another one's pin goes along");
+}
+
+fn renames_artifact(name: &str, was: Option<&str>) -> Change {
+    artifact(ArtifactChange::Rename {
+        name: name.into(),
+        was: was.map(Into::into),
+    })
+}
+
+#[test]
+fn a_thread_is_only_deleted_once_its_artifacts_left() {
+    let leaves = artifact(ArtifactChange::Move {
+        from: thread(1),
+        thread: thread(2),
+        expected_generation: 0,
+    });
+    let delete = Change::Thread(DeleteThread { thread: thread(1) }.into());
+    let mut queue = Queue::holding([leaves.clone(), delete.clone()]);
+    let (number, first) = queue.sends_one();
+    assert_eq!(first, leaves);
+    queue.went(number, Ok(()));
+    assert_eq!(queue.sends_one().1, delete);
+}
+
+#[test]
+fn a_rename_of_an_artifact_that_waited_says_what_it_was_based_on() {
+    let rename = renames_artifact("Plan", Some("Board"));
+    let mut queue = Queue::holding([rename.clone()]);
+    let (number, sent) = queue.sends_one();
+    assert_eq!(sent, renames_artifact("Plan", None));
+    queue.went(number, Err(ClientError::Lost));
+    queue.goes_on();
+    assert_eq!(queue.sends_one().1, rename);
 }
 
 fn opens(panel: &str) -> Change {

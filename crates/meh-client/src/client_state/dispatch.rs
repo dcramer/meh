@@ -79,6 +79,7 @@ impl ClientState {
         })
     }
 
+    #[expect(clippy::disallowed_methods, reason = "nobody waits for it")]
     pub fn says<E: Endpoint>(&self, asked: E) {
         if let Some(link) = &self.link {
             drop(link.tell(asked));

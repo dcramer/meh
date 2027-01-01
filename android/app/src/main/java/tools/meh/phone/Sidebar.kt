@@ -254,7 +254,7 @@ fun Sidebar(
                                             text = { Text("Archive", style = Type.control, color = look.text) },
                                             onClick = {
                                                 menuOpen = false
-                                                gateway.ask("archive_artifact", "artifact" to id)
+                                                gateway.artifact.archive(id)
                                             }
                                         )
                                     }
@@ -393,7 +393,7 @@ fun Sidebar(
                                                             text = { Text("Archive", style = Type.control, color = look.text) },
                                                             onClick = {
                                                                 artMenuOpen = false
-                                                                gateway.ask("archive_artifact", "artifact" to artId)
+                                                                gateway.artifact.archive(artId)
                                                             }
                                                         )
                                                     }

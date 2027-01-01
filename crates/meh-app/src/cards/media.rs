@@ -529,6 +529,7 @@ mod tests {
         }])));
     }
 
+    #[expect(clippy::disallowed_methods, reason = "it checks the request itself")]
     #[cfg(target_os = "linux")]
     #[test]
     fn open_file_tab_throttles_refreshes_on_thread_seq_and_ignores_block_snapshots() {

@@ -621,6 +621,7 @@ fn each_change_has_a_later_time_also_if_the_clock_goes_back() {
         let action = ManageArtifactAction::Rename {
             name: name.into(),
             icon: None,
+            was: None,
         };
         let done = kept
             .store

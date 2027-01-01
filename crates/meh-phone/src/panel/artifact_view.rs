@@ -668,9 +668,8 @@ impl ArtifactView {
         };
         let gateway = board.link.as_ref().map(|l| l.paired().gateway);
         let entry = gateway.and_then(|gw| board.artifacts().entry(gw, artifact));
-        let summary: Option<&ArtifactSummary> = entry
-            .and_then(|e| e.summary.as_ref())
-            .or_else(|| board.index.artifacts.get(&artifact));
+        let summary = board.artifact(artifact);
+        let summary = summary.as_ref();
         let conflict = entry.and_then(|e| e.conflict()).map(|c| {
             json!({
                 "reason": c.reason,
@@ -721,7 +720,6 @@ impl ArtifactView {
             meh_link::api::artifacts::owner_target(&board.index, owner)?.project()
         });
         let pinned = board.index.state.artifacts_pinned.get(&artifact) == Some(&true);
-        let ownership_generation = summary.map(|s| s.ownership_generation).unwrap_or(0);
         let latest_ver = summary
             .map(|s| s.latest_version)
             .or(self.loaded_version)
@@ -801,7 +799,7 @@ impl ArtifactView {
             })),
             "pinned": pinned,
             "archived": summary.is_some_and(|s| s.archived_at_ms.is_some()),
-            "deleted": self.deleted,
+            "deleted": self.deleted || board.index.is_deleting_artifact(artifact),
             "offline_notice": self
                 .loaded_version
                 .and(self.offline_device.as_deref())
@@ -816,7 +814,6 @@ impl ArtifactView {
             "inspecting_agent": self.active_eval.as_ref().and_then(|a| a.agent_name.as_deref()),
             "eval_paused": !self.eval_allowed,
             "conflict": conflict,
-            "ownership_generation": ownership_generation,
             "move_targets": move_targets,
             "versions": versions_json,
             "versions_loading": self.versions_loading,

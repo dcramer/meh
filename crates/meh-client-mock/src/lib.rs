@@ -843,7 +843,7 @@ impl Mock {
                 };
                 let at_ms = self.advance_clock(&mut world);
                 match asked.action {
-                    ManageArtifactAction::Rename { name, icon } => {
+                    ManageArtifactAction::Rename { name, icon, .. } => {
                         let clean =
                             meh_proto::artifact::normalize_name(&name).map_err(|message| {
                                 ClientError::Refused {
