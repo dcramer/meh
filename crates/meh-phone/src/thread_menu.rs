@@ -53,8 +53,14 @@ fn step_of(action: Action, is_space: bool) -> Option<Step> {
     Some(step)
 }
 
-pub fn groups(index: &Index, thread: ThreadId, asks_to_archive: bool) -> Vec<Vec<Item>> {
+pub fn groups(
+    index: &Index,
+    thread: ThreadId,
+    asks_to_archive: bool,
+    can_operate: bool,
+) -> Vec<Vec<Item>> {
     let context = MenuContext {
+        can_operate,
         asks_to_archive,
         ..MenuContext::default()
     };

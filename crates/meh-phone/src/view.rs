@@ -508,7 +508,7 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
             let of_profile = profile.map(|it| usage::beside_its_name(&it.name, room, now));
             let low = opens.and_then(|it| limits::thread_notice(&it.name, room, now));
             let asks = asks_to_archive.contains_key(id);
-            let menu = can_operate.then(|| thread_menu::groups(index, *id, asks));
+            let menu = thread_menu::groups(index, *id, asks, can_operate);
             (
                 id.to_string(),
                 json!({

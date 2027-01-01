@@ -37,6 +37,8 @@ pub struct MenuItem {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MenuContext {
+    pub can_operate: bool,
+    pub can_admin: bool,
     pub asks_to_archive: bool,
     pub is_in_tab: bool,
     pub shows_transcript: bool,
@@ -130,14 +132,27 @@ pub fn groups(index: &Index, thread: ThreadId, context: MenuContext) -> Vec<Vec<
         None => Action::Archive,
     };
     let when = |is_there: bool, action: Action| is_there.then_some(action);
+    let MenuContext {
+        can_operate,
+        can_admin,
+        ..
+    } = context;
+    let can_rename = match is_space {
+        true => can_admin,
+        false => can_operate,
+    };
+    let can_pin = !is_space && (summary.pinned || can_pin(index, thread));
     let groups = [
         vec![
-            when(listed.status.can_stop, Action::Stop),
-            when(!is_space && (summary.pinned || can_pin(index, thread)), pin),
-            marks,
+            when(can_operate && listed.status.can_stop, Action::Stop),
+            when(can_operate && can_pin, pin),
+            marks.filter(|_| can_operate),
             when(is_space, view),
-            Some(Action::Rename),
-            when(compose::can_set_a_goal(index, listed), Action::SetGoal),
+            when(can_rename, Action::Rename),
+            when(
+                can_operate && compose::can_set_a_goal(index, listed),
+                Action::SetGoal,
+            ),
             when(is_space, Action::SpaceSettings),
         ],
         vec![
@@ -147,12 +162,18 @@ pub fn groups(index: &Index, thread: ThreadId, context: MenuContext) -> Vec<Vec<
         ],
         vec![
             when(
-                spaces::can_promote_to_space(index, thread),
+                can_operate && spaces::can_promote_to_space(index, thread),
                 Action::PromoteToSpace,
             ),
-            when(is_subthread && !summary.has_expired(), Action::Detach),
+            when(
+                can_operate && is_subthread && !summary.has_expired(),
+                Action::Detach,
+            ),
         ],
-        vec![when(can_archive, away), Some(Action::Delete)],
+        vec![
+            when(can_operate && can_archive, away),
+            when(can_admin, Action::Delete),
+        ],
     ];
     let items = |group: Vec<Option<Action>>| {
         let actions = group.into_iter().flatten();
@@ -168,7 +189,15 @@ mod tests {
     use meh_proto::event::Archived;
 
     fn names(bench: &Bench, thread: ThreadId) -> Vec<Vec<&'static str>> {
-        let context = MenuContext::of(&bench.index, thread);
+        let context = MenuContext {
+            can_operate: true,
+            can_admin: true,
+            ..MenuContext::of(&bench.index, thread)
+        };
+        names_for(bench, thread, context)
+    }
+
+    fn names_for(bench: &Bench, thread: ThreadId, context: MenuContext) -> Vec<Vec<&'static str>> {
         let groups = groups(&bench.index, thread, context).into_iter();
         let groups = groups.map(|group| group.into_iter().map(|item| item.name).collect());
         groups.filter(|group: &Vec<_>| !group.is_empty()).collect()
@@ -208,6 +237,28 @@ mod tests {
         assert_eq!(names(&bench, below)[0], ["Unpin", "Rename"]);
         let gone = ThreadId::made_at(9_999);
         assert!(names(&bench, gone).is_empty());
+    }
+
+    #[test]
+    fn it_only_offers_what_the_device_may_do() {
+        let mut bench = Bench::new();
+        let (_, space) = bench.space("Home");
+        let thread = bench.thread("Fix the race", |_| {});
+        let listed = bench.index.threads.get_mut(&thread).unwrap();
+        listed.status.can_stop = true;
+        let reads = MenuContext::default();
+        assert_eq!(names_for(&bench, thread, reads), [LINKS.to_vec()]);
+        let operates = MenuContext {
+            can_operate: true,
+            ..reads
+        };
+        let its = names_for(&bench, thread, operates).concat();
+        for name in ["Stop", "Pin", "Rename", "Archive"] {
+            assert!(its.contains(&name), "{name} in {its:?}");
+        }
+        assert!(!its.contains(&"Delete…"));
+        let its = names_for(&bench, space, operates).concat();
+        assert!(!its.contains(&"Rename"), "a space's name needs an admin");
     }
 
     #[test]

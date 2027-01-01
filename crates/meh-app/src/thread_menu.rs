@@ -7,8 +7,9 @@ use meh_client::{
     artifact_store, formatting, questions, spaces,
     thread_menu::{self, Action, MenuContext, MenuItem},
 };
-use meh_link::api::threads::{
-    DeleteThread, DeleteThreadWithArtifacts, DetachThread, RenameThread, RestoreThread,
+use meh_link::api::{
+    Scope,
+    threads::{DeleteThread, DeleteThreadWithArtifacts, DetachThread, RenameThread, RestoreThread},
 };
 use meh_proto::id::ThreadId;
 
@@ -71,6 +72,8 @@ impl Shell {
     ) {
         let hub = self.hub.read(cx);
         let context = MenuContext {
+            can_operate: hub.may(Scope::Operate),
+            can_admin: hub.may(Scope::Admin),
             is_in_tab,
             shows_transcript: hub.prefs.shows_transcript,
             ..MenuContext::of(&hub.index, thread)
