@@ -23,9 +23,9 @@ use meh_link::{
 use meh_proto::{event::ModelChoice, id::ProfileId, profile::Harness};
 use std::sync::Arc;
 
-const GAP: f32 = 4.;
 const SQUARE: f32 = 28.;
-const PADDING: f32 = 8.;
+pub const PADDING: f32 = 8.;
+const ICON: f32 = 15.;
 pub const NO_AGENTS: &str = "No agents";
 const GETTING_READY: &str = "Getting your agents ready";
 
@@ -44,7 +44,7 @@ struct Chip {
     aside: Option<String>,
     name: String,
     opens: Option<Kind>,
-    open_ended: bool,
+    is_missing: bool,
     signs_in: bool,
 }
 
@@ -57,7 +57,7 @@ impl Chip {
             words,
             aside: None,
             opens: None,
-            open_ended: false,
+            is_missing: false,
             signs_in: false,
         }
     }
@@ -65,21 +65,19 @@ impl Chip {
     fn opens(self, kind: Kind) -> Self {
         Self {
             opens: Some(kind),
-            open_ended: true,
             ..self
         }
     }
 
-    fn only_icon(id: &'static str, lead: Lead, name: String, kind: Kind) -> Self {
+    fn missing(self) -> Self {
         Self {
-            name,
-            opens: Some(kind),
-            ..Self::new(id, lead, String::new())
+            is_missing: true,
+            ..self
         }
     }
 
     fn is_only_an_icon(&self) -> bool {
-        self.words.is_empty() && !self.open_ended
+        self.words.is_empty()
     }
 
     fn width(&self, window: &Window) -> f32 {
@@ -90,18 +88,12 @@ impl Chip {
         let mut parts = vec![];
         match &self.lead {
             Lead::None => {}
-            Lead::Icon(_) => parts.push(13.),
-            Lead::Project(_) => parts.push(15.),
+            Lead::Icon(_) | Lead::Project(_) => parts.push(ICON),
             Lead::Agent(_) => parts.push(f32::from(ui::AGENT)),
         }
-        if !self.words.is_empty() {
-            parts.push(text_width(&self.words, window));
-        }
+        parts.push(text_width(&self.words, window));
         if let Some(aside) = &self.aside {
             parts.push(text_width(aside, window));
-        }
-        if self.open_ended {
-            parts.push(12.);
         }
         let edges = 2. * PADDING + 2.;
         parts.iter().sum::<f32>() + gap * parts.len().saturating_sub(1) as f32 + edges
@@ -149,7 +141,7 @@ impl Shell {
                     Lead::Icon(meh_client::icons::PROJECT),
                     "Choose a project".into(),
                 );
-                return vec![ask.opens(Kind::Projects)];
+                return vec![ask.opens(Kind::Projects).missing()];
             }
             At::New(Some(target)) => {
                 let icon = project_icon::of_target(&hub.index.state.projects, target);
@@ -195,8 +187,9 @@ impl Shell {
                 None => "monitor",
             };
             let mut chip = Chip::new("where", Lead::Icon(icon), name);
-            if self.composer_in(pane).start().on.is_some() {
-                chip.name = format!("Runs on {}", chip.words);
+            match self.composer_in(pane).start().on {
+                Some(_) => chip.name = format!("Runs on {}", chip.words),
+                None => chip.is_missing = true,
             }
             if shorter(Fit::IconForPlace) {
                 chip.words.clear();
@@ -205,15 +198,13 @@ impl Shell {
         }
         if let Some(device) = self.device(pane, cx) {
             let lead = Lead::Icon(logos::device(hub, device));
-            let name = compose::name(&hub.index, device);
-            chips.push(Chip::only_icon("where", lead, name, Kind::Device));
+            let mut chip = Chip::new("where", lead, compose::name(&hub.index, device));
+            if shorter(Fit::IconForPlace) {
+                chip.words.clear();
+            }
+            chips.push(chip.opens(Kind::Device));
         }
         match profile {
-            Some(profile) if started => {
-                let lead = Lead::Agent(profile.harness);
-                let name = profile.name.clone();
-                chips.push(Chip::only_icon("profile", lead, name, Kind::Profiles));
-            }
             Some(profile) => {
                 let lead = Lead::Agent(profile.harness);
                 let mut chip = Chip::new("profile", lead, profile.name.clone());
@@ -228,13 +219,14 @@ impl Shell {
             }
             None if hub.index.state.agents_on().next().is_none() => {
                 let words = NO_AGENTS.to_owned();
-                chips.push(Chip::new("profile", Lead::None, words).opens(Kind::Profiles));
+                let chip = Chip::new("profile", Lead::None, words).opens(Kind::Profiles);
+                chips.push(chip.missing());
             }
             None => {
                 let words = "Sign in to an agent".to_owned();
-                let mut chip = Chip::new("profile", Lead::None, words).opens(Kind::Profiles);
+                let chip = Chip::new("profile", Lead::None, words).opens(Kind::Profiles);
+                let mut chip = chip.missing();
                 chip.signs_in = hub.index.state.profiles_on().next().is_none();
-                chip.open_ended &= !chip.signs_in;
                 chips.push(chip);
             }
         }
@@ -259,8 +251,7 @@ impl Shell {
     ) -> Vec<AnyElement> {
         let width = |fit| {
             let chips = self.chips_at(pane, fit, cx);
-            let gaps = GAP * chips.len().saturating_sub(1) as f32;
-            chips.iter().map(|chip| chip.width(window)).sum::<f32>() + gaps
+            chips.iter().map(|chip| chip.width(window)).sum()
         };
         let room = f32::from(self.composer_in(pane).chips.get().size.width);
         let fit = if room > 0. {
@@ -285,18 +276,14 @@ impl Shell {
         let is_only_an_icon = chip.is_only_an_icon();
         let lead = match chip.lead {
             Lead::None => None,
-            Lead::Icon(name) if is_only_an_icon => {
-                let icon = ui::icon(name).size(ui::AGENT).text_color(look.code);
-                Some(icon.into_any_element())
-            }
             Lead::Icon(name) => Some(
                 ui::icon(name)
-                    .size(px(13.))
+                    .size(px(ICON))
                     .text_color(look.quiet)
                     .into_any_element(),
             ),
             Lead::Project(icon) => {
-                let size = if is_only_an_icon { ui::AGENT } else { px(15.) };
+                let size = if is_only_an_icon { ui::AGENT } else { px(ICON) };
                 Some(
                     icon_tiles::project_tile_sized(&icon, size, self.hub.read(cx), cx)
                         .into_any_element(),
@@ -306,8 +293,7 @@ impl Shell {
         };
         let shortened = chip.name != chip.words;
         let tip = ui::tip(chip.name.clone(), &self.holes);
-        let (open_ended, signs_in) = (chip.open_ended, chip.signs_in);
-        let has_ground = chip.opens.is_some() && !signs_in;
+        let (is_missing, signs_in) = (chip.is_missing, chip.signs_in);
         let row = div()
             .id(chip.id)
             .relative()
@@ -323,10 +309,9 @@ impl Shell {
             .rounded(ui::corner::CONTROL)
             .text_size(ui::text::CONTROL)
             .ring(look.focus)
-            .when(has_ground, |row| row.bg(look.raise_2))
-            .when(!has_ground && !signs_in, |row| row.text_color(look.quiet))
+            .text_color(if is_missing { look.text } else { look.quiet })
             .when(signs_in, |row| {
-                row.bg(look.text)
+                row.bg(look.main)
                     .text_color(look.ink)
                     .font_weight(FontWeight::SEMIBOLD)
             })
@@ -336,15 +321,8 @@ impl Shell {
             })
             .children(
                 chip.aside
-                    .map(|aside| div().flex_none().text_color(look.quiet).child(aside)),
+                    .map(|aside| div().flex_none().text_color(look.faint).child(aside)),
             )
-            .when(open_ended, |row| {
-                row.child(
-                    ui::icon("chevron-down")
-                        .size(px(12.))
-                        .text_color(look.quiet),
-                )
-            })
             .child(self.composer_in(pane).spots.record(chip.id.into()))
             .when(shortened, |row| row.tooltip(tip));
         match chip.opens {

@@ -60,7 +60,7 @@ fun TalkButton(
     Box(Modifier.fillMaxWidth().height(talkSize.height), contentAlignment = Alignment.CenterEnd) {
         Box(
             Modifier.fillMaxSize().graphicsLayer { alpha = if (isTouched && talk == null) 0.7f else 1f }
-                .background(look.composer, CircleShape).outlined(CircleShape)
+                .background(look.pop, CircleShape).outlined(CircleShape)
                 .semantics {
                     role = Role.Button
                     contentDescription = name

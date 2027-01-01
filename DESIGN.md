@@ -157,10 +157,9 @@ the same screen size.
 - **A line holds things, and a fill is what you press or have chosen.** The message box, menus, cards and groups of rows have a
   1 px `line` around them, from `outlined` on each platform. Buttons, the open tab, the chosen row and what you said are filled
   and have none. A line never sits inside another, except between rows and around what you type in. No shadows.
-- **The message box is `composer`:** the sidebar's colour, seen through to the page. On phones, so is what floats
-  over a screen, such as the search field and the round buttons, and it has the line too.
-- **A field looks like the message box,** `composer` with a line, so you can tell it from a button. Each app has one part for it.
-- **What floats is lighter than the page.** `pop` is for menus, the inbox and dialogs.
+- **What floats is lighter than the page.** `pop` is for menus, the inbox, dialogs and the message box. On phones, it's also for what
+  floats over a screen, such as the search field and the round buttons, and it has the line too.
+- **A field looks like the message box,** `pop` with a line, so you can tell it from a button. Each app has one part for it.
 - **What you point at is fainter than what's chosen.** Choosing something never moves what's next to it.
 - **A toast is `text` with `ink` on it:** what happened on top, why below.
 

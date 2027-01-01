@@ -29,6 +29,7 @@ pub struct Window {
     pub sidebar_hidden: bool,
     pub sidebar_width: Option<f32>,
     pub overview_hidden: bool,
+    pub composer_folded: bool,
     #[serde(rename = "panel_open")]
     pub was_panel_open: bool,
     pub panel_width: Option<f32>,

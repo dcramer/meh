@@ -578,7 +578,7 @@ struct RoundStyle: ButtonStyle {
         configuration.label
             .foregroundStyle(!isEnabled ? look.faint : isMain ? look.ink : look.text)
             .frame(width: drawn, height: drawn)
-            .background(!isMain ? look.composer : isEnabled ? look.main : look.button, in: Circle())
+            .background(!isMain ? look.pop : isEnabled ? look.main : look.button, in: Circle())
             .overlay { if !isMain { Circle().strokeBorder(look.line, lineWidth: 1) } }
             .frame(width: touched, height: touched)
             .contentShape(Circle())
@@ -645,7 +645,7 @@ private struct TypingGround: ViewModifier {
 
     func body(content: Content) -> some View {
         let outline = RoundedRectangle(cornerRadius: Rounded.control)
-        content.background(look.composer, in: outline).outlined(outline)
+        content.background(look.pop, in: outline).outlined(outline)
     }
 }
 

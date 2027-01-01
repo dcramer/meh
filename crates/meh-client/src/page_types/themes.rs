@@ -65,14 +65,16 @@ fn mobile_colours(look: &ThemePalette) -> BTreeMap<String, String> {
 }
 
 fn buttons_for_the_page() -> String {
-    let strength = |opacity: f64| {
+    let tint = |opacity: f64, on: &str| {
         let percent = opacity * 100.;
-        format!("color-mix(in srgb, var(--button-tint) {percent}%, transparent)")
+        format!("color-mix(in srgb, var(--button-tint) {percent}%, {on})")
     };
     format!(
-        ":root {{\n  --button: {};\n  --button-pointed-at: {};\n}}\n",
-        strength(BUTTON),
-        strength(BUTTON_POINTED_AT)
+        ":root {{\n  --button: {};\n  --button-pointed-at: {};\n  --pop-pointed-at: {};\n  --pop-chosen: {};\n}}\n",
+        tint(BUTTON, "transparent"),
+        tint(BUTTON_POINTED_AT, "transparent"),
+        tint(BUTTON, "var(--pop)"),
+        tint(BUTTON_POINTED_AT, "var(--pop)")
     )
 }
 
@@ -132,6 +134,7 @@ struct Look: Equatable, Sendable {{
 {fields}
     var button: Color {{ buttonTint.opacity({BUTTON}) }}
     var buttonPointedAt: Color {{ buttonTint.opacity({BUTTON_POINTED_AT}) }}
+    var popChosen: Color {{ pop.mix(with: buttonTint, by: {BUTTON_POINTED_AT}, in: .device) }}
 
     static func of(_ theme: Theme, _ system: ColorScheme) -> Look {{
         switch theme {{
@@ -177,6 +180,7 @@ fn looks_for_kotlin() -> String {
         .collect();
     format!(
         "import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 
 enum class Theme(val slug: String, val label: String) {{
 {cases};
@@ -195,6 +199,7 @@ data class Look(
 {fields}) {{
     val button get() = buttonTint.copy(alpha = {BUTTON}f)
     val buttonPointedAt get() = buttonTint.copy(alpha = {BUTTON_POINTED_AT}f)
+    val popChosen get() = buttonPointedAt.compositeOver(pop)
 
     companion object {{
         fun of(theme: Theme, systemIsDark: Boolean) = when (theme) {{

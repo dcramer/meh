@@ -298,7 +298,7 @@ private final class WritingView: UITextView {
     func paint(_ look: Look) {
         let nextText = UIColor(look.text)
         let nextQuiet = UIColor(look.quiet)
-        let nextGround = UIColor(look.composer)
+        let nextGround = UIColor(look.pop)
         let nextPill = UIColor(look.pick)
         if hasPainted, textInk == nextText, quietInk == nextQuiet, groundInk == nextGround, pillInk == nextPill {
             return

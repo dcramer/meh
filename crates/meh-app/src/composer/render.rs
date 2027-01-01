@@ -1,10 +1,10 @@
 use super::{draft_of, lists};
 use crate::{
-    keys,
+    chips, keys,
     middle_click::{MiddleClick as _, insert, point_at},
     overlays::Kind,
     shell::{At, Shell},
-    theme::{SLAB, look},
+    theme::{SLAB, button_ground, button_pointed_at, look},
     ui::{self, Outlined as _, Readiness, Weight},
     ui_inspector::{self, Named as _},
 };
@@ -26,26 +26,30 @@ const FIELD_PADDING_Y: Pixels = px(8.);
 const ABOVE_CAPITALS: Pixels = px(3.);
 
 impl Shell {
-    fn update_placeholder(&mut self, pane: Pane, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn placeholder(&self, pane: Pane, cx: &App) -> String {
+        if let Some(talks) = self.talks_here(pane) {
+            return talks.to_owned();
+        }
         let index = &self.hub.read(cx).index;
         let listed = match self.at_in(pane) {
             At::Thread(thread) => index.threads.get(&thread),
             _ => None,
         };
-        let words = match listed {
-            Some(_) if self.space_to_start(pane, cx).is_some() => {
-                "What should we work on?".to_owned()
+        match listed {
+            Some(its) if self.space_to_start(pane, cx).is_none() => {
+                let is_settled = its.status.your_message_goes_out_ms.is_none();
+                if is_settled && self.has_choice(pane, 1, cx) {
+                    "Or answer in your own words".to_owned()
+                } else {
+                    compose::prompt(index, its)
+                }
             }
-            None => "What should we work on?".to_owned(),
-            Some(its)
-                if its.status.your_message_goes_out_ms.is_none()
-                    && self.has_choice(pane, 1, cx) =>
-            {
-                "Or answer in your own words".to_owned()
-            }
-            Some(its) => compose::prompt(index, its),
-        };
-        let words = self.talks_here(pane).map_or(words, str::to_owned);
+            _ => "What should we work on?".to_owned(),
+        }
+    }
+
+    fn update_placeholder(&mut self, pane: Pane, window: &mut Window, cx: &mut Context<Self>) {
+        let words = self.placeholder(pane, cx);
         if self.composer_in(pane).placeholder != words {
             self.composer_in_mut(pane).placeholder.clone_from(&words);
             self.composer_in(pane).field().update(cx, |field, cx| {
@@ -65,7 +69,7 @@ impl Shell {
         )
         .tooltip(ui::tip("Stop. Or press Esc twice", &self.holes))
         .on_click(cx.listener(move |shell, click: &ClickEvent, window, cx| {
-            shell.composer_in(pane).focus(window, cx);
+            shell.focus_composer(pane, window, cx);
             let is_the_rest_of_a_double_click_on_send = click.click_count() > 1;
             if !is_the_rest_of_a_double_click_on_send {
                 shell.stop(thread, cx);
@@ -95,6 +99,11 @@ impl Shell {
         }
         if self.why_unavailable(pane, cx).is_some() {
             return Empty.into_any_element();
+        }
+        if self.is_composer_folded(pane, window)
+            && let Some(folded) = self.render_folded_composer(window, cx)
+        {
+            return folded;
         }
         let look = look(cx);
         self.update_placeholder(pane, window, cx);
@@ -195,6 +204,11 @@ impl Shell {
             .on_click(
                 cx.listener(move |shell, _, window, cx| shell.choose_files(pane, window, cx)),
             );
+        let fold = self.can_fold_composer(pane, window).then(|| {
+            let says = "Hide the message box";
+            ui::icon_button("fold", "chevron-down", says, &self.holes, cx)
+                .on_click(cx.listener(|shell, _, window, cx| shell.fold_composer(window, cx)))
+        });
         let (asks, stop, main) = match running {
             Some(thread) if empty => {
                 let asks = asks_to_stop.then(|| {
@@ -226,10 +240,11 @@ impl Shell {
             });
         };
         let place = self.composer_in(pane).chips.clone();
-        let chips = div()
+        let choices = div()
             .flex()
             .items_center()
             .gap(px(6.))
+            .mr(px(Column::BOX_BUTTON_INSET - Column::BOX_INSET))
             .child(
                 div()
                     .relative()
@@ -238,7 +253,7 @@ impl Shell {
                     .min_w_0()
                     .overflow_hidden()
                     .items_center()
-                    .gap(px(4.))
+                    .ml(px(-chips::PADDING))
                     .child(
                         canvas(
                             move |bounds, window, _| {
@@ -254,10 +269,12 @@ impl Shell {
                     .children(self.render_chips(pane, window, cx)),
             )
             .children(asks)
+            .children(fold)
             .child(attach)
             .children(self.render_talk(pane, cx))
             .children(stop)
             .child(main);
+        let lit = look.pop.blend(button_pointed_at(&look));
         let box_ = div()
             .id("composer")
             .when(self.is_offering_skills_in(pane), |box_| {
@@ -272,12 +289,13 @@ impl Shell {
             .rounded(ui::corner::FRAME)
             .outlined(&look)
             .when(joined, |box_| box_.rounded_t(px(0.)))
-            .bg(look.composer)
+            .bg(look.pop)
             .when(self.is_composer_drop_lit(pane, window, cx), |box_| {
-                box_.bg(look.pick)
+                box_.bg(lit)
             })
-            .px(px(column.padding - ui::OUTLINE))
-            .py(px(level.padding - ui::OUTLINE))
+            .px(px(Column::BOX_INSET - ui::OUTLINE))
+            .pt(px(Column::BOX_INSET - ui::OUTLINE))
+            .pb(px(Column::BOX_BUTTON_INSET - ui::OUTLINE))
             .children(self.render_reply_to(pane, window, cx))
             .children(self.render_artifact_origin(pane, cx))
             .children(self.render_attached(pane, cx))
@@ -292,7 +310,7 @@ impl Shell {
                     .child(field)
                     .children(ui_inspector::spot("Message")),
             )
-            .child(chips)
+            .child(choices)
             .child(self.holes.record())
             .child(
                 self.composer_in(pane)
@@ -308,7 +326,7 @@ impl Shell {
                 .absolute()
                 .inset_0()
             })
-            .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(look.pick))
+            .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(lit))
             .on_drop(cx.listener(move |shell, paths: &ExternalPaths, _, cx| {
                 shell.attach_files(pane, paths.paths().to_vec(), cx);
             }));
@@ -320,7 +338,7 @@ impl Shell {
                 .gap(px(8.))
                 .w_full()
                 .max_w(widest)
-                .px(px(12.))
+                .px(px(Column::BOX_INSET))
                 .py(px(6.))
                 .bg(look.ink)
                 .text_size(ui::text::CONTROL)
@@ -458,7 +476,7 @@ impl Shell {
                 .px(px(10.))
                 .py(px(6.))
                 .rounded(ui::corner::CARD)
-                .bg(look.raise_2)
+                .bg(button_ground(&look))
                 .child(
                     div()
                         .flex()
@@ -636,7 +654,7 @@ impl Shell {
                 .px(px(6.))
                 .py(px(4.))
                 .rounded(ui::corner::CARD)
-                .bg(look.raise_2)
+                .bg(button_ground(&look))
                 .child(jump)
                 .child(clear)
                 .into_any_element(),
@@ -684,7 +702,7 @@ impl Shell {
                     None => div()
                         .size(px(34.))
                         .rounded(ui::corner::CONTROL)
-                        .bg(look.raise)
+                        .bg(button_ground(&look))
                         .into_any_element(),
                 };
                 div()
@@ -696,7 +714,7 @@ impl Shell {
                     .pl(px(4.))
                     .pr(px(5.))
                     .rounded(ui::corner::CARD)
-                    .bg(look.raise_2)
+                    .bg(button_ground(&look))
                     .tooltip(ui::tip(label, &self.holes))
                     .child(thumb)
                     .child(remove)
@@ -710,7 +728,7 @@ impl Shell {
                     .pl(px(10.))
                     .pr(px(6.))
                     .rounded(ui::corner::CARD)
-                    .bg(look.raise_2)
+                    .bg(button_ground(&look))
                     .text_size(ui::text::NOTE)
                     .child(ui::icon("file").text_color(look.quiet))
                     .child(div().max_w(px(180.)).truncate().child(label))
@@ -740,7 +758,7 @@ impl Shell {
                     .justify_center()
                     .size(px(34.))
                     .rounded(ui::corner::CONTROL)
-                    .bg(look.raise)
+                    .bg(button_ground(&look))
                     .child(ui::spinner(&look));
                 div()
                     .id(("pending-picture", id))
@@ -751,7 +769,7 @@ impl Shell {
                     .pl(px(4.))
                     .pr(px(5.))
                     .rounded(ui::corner::CARD)
-                    .bg(look.raise_2)
+                    .bg(button_ground(&look))
                     .tooltip(ui::tip(item.name, &self.holes))
                     .child(frame)
                     .child(cancel)
@@ -765,7 +783,7 @@ impl Shell {
                     .pl(px(10.))
                     .pr(px(6.))
                     .rounded(ui::corner::CARD)
-                    .bg(look.raise_2)
+                    .bg(button_ground(&look))
                     .text_size(ui::text::NOTE)
                     .child(ui::spinner(&look))
                     .child(

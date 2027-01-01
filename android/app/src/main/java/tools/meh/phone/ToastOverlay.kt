@@ -62,7 +62,7 @@ fun ThreadBar(column: ReadingColumn, action: (() -> Unit)? = null, content: @Com
     val button = if (action != null) Modifier.press(action = action) else Modifier
     Row(
         Modifier.fillMaxWidth().padding(horizontal = column.margin).padding(top = 6.dp)
-            .background(look.composer, RoundedCornerShape(Rounded.card)).outlined(RoundedCornerShape(Rounded.card))
+            .background(look.pop, RoundedCornerShape(Rounded.card)).outlined(RoundedCornerShape(Rounded.card))
             .then(button).heightIn(min = Size.row)
             .padding(horizontal = column.padding, vertical = if (action == null) column.padding else 0.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),

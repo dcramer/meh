@@ -153,7 +153,7 @@ struct SideButtons: View {
 
     private func group<Slots: View>(@ViewBuilder _ slots: () -> Slots) -> some View {
         VStack(spacing: 0) { slots() }
-            .background(look.composer, in: Self.shape)
+            .background(look.pop, in: Self.shape)
             .outlined(Self.shape)
             .accessibilityElement(children: .contain)
     }
@@ -165,11 +165,11 @@ struct SideButtons: View {
     ) -> some View {
         Button(action: action) {
             Slot(icon: icon, colour: isOn ? look.text : look.quiet)
-                .background(isOn ? look.pick : .clear, in: Self.shape)
+                .background(isOn ? look.popChosen : .clear, in: Self.shape)
                 .overlay(alignment: .topTrailing) {
                     if let dot {
                         StateMark(state: dot)
-                            .background { Circle().fill(isOn ? look.pick : look.composer).frame(width: 12, height: 12) }
+                            .background { Circle().fill(isOn ? look.popChosen : look.pop).frame(width: 12, height: 12) }
                             .padding(.top, 6)
                             .padding(.trailing, 5)
                     } else if let pageDot, !pageDot.isEmpty {
@@ -177,12 +177,12 @@ struct SideButtons: View {
                             .fill(look.pageUnread(pageDot))
                             .frame(width: 8, height: 8)
                             .frame(width: Size.icon, height: Size.icon)
-                            .background { Circle().fill(isOn ? look.pick : look.composer).frame(width: 12, height: 12) }
+                            .background { Circle().fill(isOn ? look.popChosen : look.pop).frame(width: 12, height: 12) }
                             .padding(.top, 6)
                             .padding(.trailing, 5)
                     } else if let updating {
                         BellUpdate(mark: updating)
-                            .background { Circle().fill(isOn ? look.pick : look.composer).frame(width: 12, height: 12) }
+                            .background { Circle().fill(isOn ? look.popChosen : look.pop).frame(width: 12, height: 12) }
                             .padding(.top, 6)
                             .padding(.trailing, 5)
                     }

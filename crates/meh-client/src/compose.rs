@@ -1,4 +1,5 @@
 mod bullets;
+pub mod folded;
 pub mod space;
 
 pub use bullets::{Edit, ListMarker, MarkerKind, after_newline, list_markers, newline};

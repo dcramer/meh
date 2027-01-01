@@ -27,7 +27,6 @@ fn what_you_point_at_never_looks_chosen() {
     for (name, ThemePalette { colours: its, .. }) in all() {
         for (ground, pointed, chosen) in [
             (its.rail, its.hover, its.pick),
-            (its.composer, its.hover, its.pick),
             (its.ink, its.raise_2, its.raise_3),
             (
                 its.pop,
@@ -47,7 +46,6 @@ fn words_can_be_read_on_every_ground() {
     for (name, ThemePalette { colours: its, .. }) in all() {
         let grounds = [
             (its.rail, 4.5),
-            (its.composer, 4.5),
             (its.ink, 4.5),
             (its.panel, 4.5),
             (its.raise, 4.5),
@@ -108,10 +106,8 @@ fn a_ground_can_be_told_from_what_it_is_on() {
             (its.raise, its.ink, 1.1),
             (its.raise_2, its.ink, 1.17),
             (its.raise_2, its.panel, 1.08),
-            (its.composer, its.ink, 1.03),
             (its.line, its.pop, 1.2),
             (its.line, its.ink, 1.2),
-            (its.line, its.composer, 1.2),
         ] {
             let found = one.contrast(other);
             assert!(found >= least, "{name}: {one} on {other} is {found}");
@@ -122,7 +118,7 @@ fn a_ground_can_be_told_from_what_it_is_on() {
 #[test]
 fn a_button_stands_out_as_much_in_every_theme() {
     for (name, ThemePalette { colours: its, .. }) in all() {
-        for ground in [its.ink, its.panel, its.pop, its.composer, its.raise] {
+        for ground in [its.ink, its.panel, its.pop, its.raise] {
             let button = ground.under(its.button_tint, BUTTON);
             let pointed_at = ground.under(its.button_tint, BUTTON_POINTED_AT);
             let found = button.contrast(ground);

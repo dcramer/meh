@@ -82,7 +82,7 @@ struct AllChoices: View {
         }
         .padding(.horizontal, 18)
         .frame(height: talkSize.height)
-        .background(look.composer, in: Capsule())
+        .background(look.pop, in: Capsule())
         .outlined(Capsule())
         .contentShape(Capsule())
         .onTapGesture { isSearching = true }

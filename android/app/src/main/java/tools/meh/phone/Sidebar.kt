@@ -419,7 +419,7 @@ fun Sidebar(
             val showClear = looking || query.isNotEmpty()
             Row(
                 Modifier.weight(1f).fillMaxHeight()
-                    .background(look.composer, CircleShape).outlined(CircleShape)
+                    .background(look.pop, CircleShape).outlined(CircleShape)
                     .padding(start = 14.dp, end = if (showClear) 2.dp else 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -568,7 +568,7 @@ private fun PageRow(gateway: Gateway, page: JSONObject, active: Boolean, action:
 @Composable
 private fun BellCircle(gateway: Gateway, active: Boolean, size: Dp, action: () -> Unit) {
     val look = LocalLook.current
-    val fill = if (active) look.pick else look.composer
+    val fill = if (active) look.popChosen else look.pop
     val news = gateway.state.str("news")
     val updating = gateway.state.str("updating")
     val label = when (news) {

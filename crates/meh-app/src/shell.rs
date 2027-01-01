@@ -1632,7 +1632,11 @@ impl Shell {
         match self.at {
             _ if self.focus_extension_dialog(window, cx) => {}
             _ if self.focus_artifact_extension_dialog(window, cx) => {}
-            At::Thread(_) if self.expired(pane, cx).is_some() => self.focus.focus(window, cx),
+            At::Thread(_)
+                if self.expired(pane, cx).is_some() || self.is_composer_folded(pane, window) =>
+            {
+                self.focus.focus(window, cx)
+            }
             At::Thread(_) | At::New(_) if self.setup.is_none() && !self.shows_trouble => {
                 self.composer_in(pane).focus(window, cx)
             }
@@ -1822,7 +1826,7 @@ impl Shell {
                     });
                     self.follow_draft(pane, window, cx);
                     self.let_go_of_page(cx);
-                    self.composer_in(pane).focus(window, cx);
+                    self.focus_composer(pane, window, cx);
                 }
             }
             Wants::DismissAutomationFinding(run) => {
@@ -2682,7 +2686,8 @@ impl Shell {
             Status::Refused(_) | Status::Suspended | Status::TooOld
         );
         let on_tab = self.is_conversation_covered(window);
-        let shows_strip = self.shows_page_strip(window);
+        let shows_strip =
+            self.shows_page_strip(window) && !self.is_composer_folded(Pane::Main, window);
         let (content, composer) = match self.at {
             _ if refused || self.shows_trouble => (self.render_nothing(cx), false),
             At::Thread(_) if self.is_split_alone(window) => {

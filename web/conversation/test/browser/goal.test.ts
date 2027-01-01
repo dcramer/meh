@@ -139,29 +139,29 @@ test("the goal bar, sheet and edit field follow the design system tokens", async
   assert.equal(sheet.bg, sheet.pop);
 
   await press(mobile.tab, "Edit");
-  const mobileField = await mobile.tab.run<{ bg: string; composer: string }>(
+  const mobileField = await mobile.tab.run<{ bg: string; pop: string }>(
     `const words = document.querySelector(".goal-words");
      const probe = document.createElement("div");
-     probe.style.background = "var(--composer)";
+     probe.style.background = "var(--pop)";
      document.body.append(probe);
-     const composer = getComputedStyle(probe).backgroundColor;
+     const pop = getComputedStyle(probe).backgroundColor;
      probe.remove();
-     return { bg: getComputedStyle(words).backgroundColor, composer };`,
+     return { bg: getComputedStyle(words).backgroundColor, pop };`,
   );
-  assert.equal(mobileField.bg, mobileField.composer);
+  assert.equal(mobileField.bg, mobileField.pop);
 
   const desktop = await host.open("goal", { platform: "desktop", width: 1000, height: 700 });
   await press(desktop.tab, "Edit the goal");
-  const desktopField = await desktop.tab.run<{ bg: string; raise2: string }>(
+  const desktopField = await desktop.tab.run<{ bg: string; pointedAt: string }>(
     `const goal = document.querySelector(".goal.open");
      const probe = document.createElement("div");
-     probe.style.background = "var(--raise-2)";
+     probe.style.background = "var(--pop-pointed-at)";
      document.body.append(probe);
-     const raise2 = getComputedStyle(probe).backgroundColor;
+     const pointedAt = getComputedStyle(probe).backgroundColor;
      probe.remove();
-     return { bg: getComputedStyle(goal).backgroundColor, raise2 };`,
+     return { bg: getComputedStyle(goal).backgroundColor, pointedAt };`,
   );
-  assert.equal(desktopField.bg, desktopField.raise2);
+  assert.equal(desktopField.bg, desktopField.pointedAt);
 });
 
 test("a goal and queued messages are separated by a hairline on desktop and mobile", async () => {

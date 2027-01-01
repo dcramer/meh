@@ -22,7 +22,7 @@ struct TalkButton: View {
     var body: some View {
         ZStack(alignment: .trailing) {
             Capsule()
-                .fill(look.composer)
+                .fill(look.pop)
                 .outlined(Capsule())
                 .overlay { inside.allowsHitTesting(false) }
                 .contentShape(Capsule())

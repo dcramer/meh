@@ -1866,7 +1866,7 @@ impl Shell {
                     ThreadEffect::FocusOnly => {
                         self.let_go_of_page(cx);
                         self.prompt_enter_guard.arm(std::time::Instant::now());
-                        self.composer.focus(window, cx);
+                        self.focus_composer(Pane::Main, window, cx);
                         cx.notify();
                     }
                     ThreadEffect::Prefill { origin, text } => {
@@ -1879,7 +1879,7 @@ impl Shell {
                         self.composer.move_cursor_to_end(cx);
                         self.let_go_of_page(cx);
                         self.prompt_enter_guard.arm(std::time::Instant::now());
-                        self.composer.focus(window, cx);
+                        self.focus_composer(Pane::Main, window, cx);
                         cx.notify();
                     }
                 }
@@ -1963,7 +1963,7 @@ impl Shell {
         self.follow_draft(Pane::Main, window, cx);
         self.composer.move_cursor_to_end(cx);
         self.let_go_of_page(cx);
-        self.composer.focus(window, cx);
+        self.focus_composer(Pane::Main, window, cx);
         cx.notify();
         true
     }

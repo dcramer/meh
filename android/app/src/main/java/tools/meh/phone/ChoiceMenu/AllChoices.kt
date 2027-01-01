@@ -127,7 +127,7 @@ private fun Search(typed: String, prompt: String, modifier: Modifier, type: (Str
     var field by remember { mutableStateOf(TextFieldValue(typed, TextRange(typed.length))) }
     LaunchedEffect(Unit) { if (typed.isNotEmpty()) focus.requestFocus() }
     Row(
-        modifier.height(LocalTalkSize.current.height).background(look.composer, CircleShape)
+        modifier.height(LocalTalkSize.current.height).background(look.pop, CircleShape)
             .outlined(CircleShape).pointerInput(focus, keyboard) {
             detectTapGestures {
                 focus.requestFocus()

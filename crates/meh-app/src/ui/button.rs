@@ -150,7 +150,7 @@ pub fn pressable_chip(
         .ring(look.focus)
         .hover(|style| match is_main {
             true => style.opacity(0.9),
-            false => style.bg(look.raise_3),
+            false => style.bg(button_ground(look)).text_color(look.text),
         })
 }
 

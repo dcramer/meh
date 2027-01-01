@@ -119,7 +119,7 @@ impl Shell {
             page.read(cx).dismiss();
             return true;
         }
-        self.clear_reply_to(window, cx)
+        !self.is_composer_folded(pane, window) && self.clear_reply_to(window, cx)
     }
 }
 

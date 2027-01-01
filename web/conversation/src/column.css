@@ -1,2 +1,2 @@
-:root { --reading: 700px; --margin: 24px; --padding: 12px; }
+:root { --reading: 700px; --box-inset: 14px; --margin: 24px; --padding: 12px; }
 @media (max-width: 520px) { :root { --margin: 16px; --padding: 10px; } }

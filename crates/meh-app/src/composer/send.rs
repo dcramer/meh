@@ -126,7 +126,7 @@ impl Shell {
             });
             if sent.is_some() {
                 self.remember_project(target, cx);
-                self.composer_in(pane).focus(window, cx);
+                self.focus_composer(pane, window, cx);
                 self.follow_draft(pane, window, cx);
             }
             return;
@@ -157,7 +157,7 @@ impl Shell {
         };
         self.say_to(thread, written, cx);
         self.remember_project(target, cx);
-        self.composer_in(pane).focus(window, cx);
+        self.focus_composer(pane, window, cx);
         self.follow_draft(pane, window, cx);
     }
 
@@ -432,7 +432,7 @@ impl Shell {
         self.composer
             .input
             .load(text, 0..0, lists::content, window, cx);
-        self.composer.focus(window, cx);
+        self.focus_composer(Pane::Main, window, cx);
         self.follow_draft(Pane::Main, window, cx);
     }
 
@@ -494,7 +494,7 @@ impl Shell {
             window,
             cx,
         );
-        self.composer_in(pane).focus(window, cx);
+        self.focus_composer(pane, window, cx);
         self.composer_changed(pane, cx);
     }
 
@@ -580,7 +580,7 @@ impl Shell {
         let bytes = picture.bytes.clone();
         let label = name.clone();
         self.attach(Pane::Main, vec![(label, move || Ok((name, bytes)))], cx);
-        self.composer.focus(window, cx);
+        self.focus_composer(Pane::Main, window, cx);
         cx.notify();
     }
 

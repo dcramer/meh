@@ -153,7 +153,7 @@ impl Shell {
     ) {
         let pane = self.pane_of_thread(thread).unwrap_or(Pane::Main);
         self.composes_in(pane);
-        self.composer_in(pane).focus(window, cx);
+        self.focus_composer(pane, window, cx);
     }
 
     pub fn composes_in(&mut self, pane: Pane) {

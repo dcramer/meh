@@ -6,6 +6,8 @@ pub struct Column {
 
 impl Column {
     pub const READING: f32 = 700.;
+    pub const BOX_INSET: f32 = 14.;
+    pub const BOX_BUTTON_INSET: f32 = 8.;
     pub(crate) const NARROW_UP_TO: f32 = 520.;
     pub(crate) const NARROW: Self = Self {
         margin: 16.,

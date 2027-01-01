@@ -542,7 +542,7 @@ private fun Round(
     val talkSize = LocalTalkSize.current
     val touched = if (isWithin) Size.row else talkSize.height
     val drawn = if (isWithin) talkSize.within else talkSize.height
-    val ground = if (!isMain) look.composer else if (isOff) look.button else look.main
+    val ground = if (!isMain) look.pop else if (isOff) look.button else look.main
     Box(
         Modifier.size(touched).clip(CircleShape).press(!isOff, action = action).padding((touched - drawn) / 2)
             .background(ground, CircleShape).then(if (isMain) Modifier else Modifier.outlined(CircleShape))
@@ -576,7 +576,7 @@ fun Modifier.outlined(outline: Shape) = border(1.dp, LocalLook.current.line, out
 @Composable
 fun Modifier.typingGround(): Modifier {
     val outline = RoundedCornerShape(Rounded.control)
-    return background(LocalLook.current.composer, outline).outlined(outline)
+    return background(LocalLook.current.pop, outline).outlined(outline)
 }
 
 @Composable

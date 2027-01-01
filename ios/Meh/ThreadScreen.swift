@@ -375,7 +375,7 @@ struct UnavailableBar: View {
             Spacer(minLength: 0)
         }
         .padding(column.padding)
-        .background(look.composer, in: RoundedRectangle(cornerRadius: Rounded.card))
+        .background(look.pop, in: RoundedRectangle(cornerRadius: Rounded.card))
         .outlined(RoundedRectangle(cornerRadius: Rounded.card))
         .padding(.horizontal, column.margin)
         .padding(.top, 6)
@@ -407,7 +407,7 @@ private struct NextBar: View {
             }
             .padding(.horizontal, column.padding)
             .holdsText()
-            .background(look.composer, in: RoundedRectangle(cornerRadius: Rounded.card))
+            .background(look.pop, in: RoundedRectangle(cornerRadius: Rounded.card))
             .outlined(RoundedRectangle(cornerRadius: Rounded.card))
             .contentShape(Rectangle())
         }

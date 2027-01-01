@@ -64,7 +64,6 @@ struct Look: Equatable, Sendable {
     let branch: Color
     let buttonTint: Color
     let code: Color
-    let composer: Color
     let danger: Color
     let deep: Color
     let failed: Color
@@ -115,6 +114,7 @@ struct Look: Equatable, Sendable {
 
     var button: Color { buttonTint.opacity(0.16) }
     var buttonPointedAt: Color { buttonTint.opacity(0.26) }
+    var popChosen: Color { pop.mix(with: buttonTint, by: 0.26, in: .device) }
 
     static func of(_ theme: Theme, _ system: ColorScheme) -> Look {
         switch theme {
@@ -153,7 +153,6 @@ struct Look: Equatable, Sendable {
         branch: Color(hex: 0x544e64),
         buttonTint: Color(hex: 0x868099),
         code: Color(hex: 0xd6d5d9),
-        composer: Color(hex: 0x0e071a),
         danger: Color(hex: 0xe62330),
         deep: Color(hex: 0x0f091c),
         failed: Color(hex: 0xfe4144),
@@ -213,7 +212,6 @@ struct Look: Equatable, Sendable {
         branch: Color(hex: 0x4e4f51),
         buttonTint: Color(hex: 0x838487),
         code: Color(hex: 0xcfcecb),
-        composer: Color(hex: 0x0e0f10),
         danger: Color(hex: 0xc2533b),
         deep: Color(hex: 0x0c0d0f),
         failed: Color(hex: 0xef7b62),
@@ -273,7 +271,6 @@ struct Look: Equatable, Sendable {
         branch: Color(hex: 0x464b52),
         buttonTint: Color(hex: 0x7f858d),
         code: Color(hex: 0xc4cbd1),
-        composer: Color(hex: 0x02060c),
         danger: Color(hex: 0xca4b46),
         deep: Color(hex: 0x06090f),
         failed: Color(hex: 0xff7b72),
@@ -333,7 +330,6 @@ struct Look: Equatable, Sendable {
         branch: Color(hex: 0x565b64),
         buttonTint: Color(hex: 0x7b808a),
         code: Color(hex: 0xb5bcc9),
-        composer: Color(hex: 0x23272d),
         danger: Color(hex: 0xce4553),
         deep: Color(hex: 0x21252d),
         failed: Color(hex: 0xfd6f79),
@@ -393,7 +389,6 @@ struct Look: Equatable, Sendable {
         branch: Color(hex: 0x5f626f),
         buttonTint: Color(hex: 0x7c7f8d),
         code: Color(hex: 0xd9d9d6),
-        composer: Color(hex: 0x23242e),
         danger: Color(hex: 0xde333a),
         deep: Color(hex: 0x20222e),
         failed: Color(hex: 0xff6c69),
@@ -453,7 +448,6 @@ struct Look: Equatable, Sendable {
         branch: Color(hex: 0x464754),
         buttonTint: Color(hex: 0x7b7d8b),
         code: Color(hex: 0x9ea5c7),
-        composer: Color(hex: 0x171720),
         danger: Color(hex: 0xc84b66),
         deep: Color(hex: 0x14151f),
         failed: Color(hex: 0xf7768e),
@@ -513,7 +507,6 @@ struct Look: Equatable, Sendable {
         branch: Color(hex: 0x4f5062),
         buttonTint: Color(hex: 0x7a7a8e),
         code: Color(hex: 0xb3bad6),
-        composer: Color(hex: 0x191927),
         danger: Color(hex: 0xb75673),
         deep: Color(hex: 0x171726),
         failed: Color(hex: 0xf38ba8),
@@ -573,7 +566,6 @@ struct Look: Equatable, Sendable {
         branch: Color(hex: 0x595959),
         buttonTint: Color(hex: 0x7e7e7e),
         code: Color(hex: 0xcec09e),
-        composer: Color(hex: 0x1f1f1f),
         danger: Color(hex: 0xcc241d),
         deep: Color(hex: 0x212121),
         failed: Color(hex: 0xff6454),
@@ -633,7 +625,6 @@ struct Look: Equatable, Sendable {
         branch: Color(hex: 0x606775),
         buttonTint: Color(hex: 0x7c8391),
         code: Color(hex: 0xcbd2dd),
-        composer: Color(hex: 0x252a36),
         danger: Color(hex: 0xb75a63),
         deep: Color(hex: 0x262c38),
         failed: Color(hex: 0xed8a92),
@@ -693,7 +684,6 @@ struct Look: Equatable, Sendable {
         branch: Color(hex: 0x4e4c5c),
         buttonTint: Color(hex: 0x838192),
         code: Color(hex: 0xc2c0d5),
-        composer: Color(hex: 0x100e1a),
         danger: Color(hex: 0xc34b70),
         deep: Color(hex: 0x110f1c),
         failed: Color(hex: 0xeb6f92),
@@ -753,7 +743,6 @@ struct Look: Equatable, Sendable {
         branch: Color(hex: 0x325965),
         buttonTint: Color(hex: 0x5f8794),
         code: Color(hex: 0x9fb3b7),
-        composer: Color(hex: 0x00232e),
         danger: Color(hex: 0xdc322f),
         deep: Color(hex: 0x00252f),
         failed: Color(hex: 0xff5d53),
@@ -813,7 +802,6 @@ struct Look: Equatable, Sendable {
         branch: Color(hex: 0x3c414b),
         buttonTint: Color(hex: 0x7e838e),
         code: Color(hex: 0xa4a39f),
-        composer: Color(hex: 0x080c14),
         danger: Color(hex: 0xcb4955),
         deep: Color(hex: 0x090d15),
         failed: Color(hex: 0xf06b73),
@@ -873,7 +861,6 @@ struct Look: Equatable, Sendable {
         branch: Color(hex: 0xa2a2a4),
         buttonTint: Color(hex: 0x767678),
         code: Color(hex: 0x312c3f),
-        composer: Color(hex: 0xf8f8fa),
         danger: Color(hex: 0xe62330),
         deep: Color(hex: 0xf6f6f8),
         failed: Color(hex: 0xdb0d26),
@@ -933,7 +920,6 @@ struct Look: Equatable, Sendable {
         branch: Color(hex: 0xa19f9b),
         buttonTint: Color(hex: 0x74726e),
         code: Color(hex: 0x343436),
-        composer: Color(hex: 0xeeece8),
         danger: Color(hex: 0xc4412a),
         deep: Color(hex: 0xeeece8),
         failed: Color(hex: 0xbd3a23),
@@ -993,7 +979,6 @@ struct Look: Equatable, Sendable {
         branch: Color(hex: 0xa6a8aa),
         buttonTint: Color(hex: 0x757779),
         code: Color(hex: 0x383c41),
-        composer: Color(hex: 0xf8fafb),
         danger: Color(hex: 0xcf222e),
         deep: Color(hex: 0xf5f7f9),
         failed: Color(hex: 0xcf222e),
@@ -1053,7 +1038,6 @@ struct Look: Equatable, Sendable {
         branch: Color(hex: 0xb0b0b1),
         buttonTint: Color(hex: 0x727273),
         code: Color(hex: 0x4f5158),
-        composer: Color(hex: 0xeeeeef),
         danger: Color(hex: 0xd2453a),
         deep: Color(hex: 0xf3f3f4),
         failed: Color(hex: 0xc6392f),
@@ -1113,7 +1097,6 @@ struct Look: Equatable, Sendable {
         branch: Color(hex: 0xabaeb3),
         buttonTint: Color(hex: 0x6d6f74),
         code: Color(hex: 0x52566d),
-        composer: Color(hex: 0xe8ebf0),
         danger: Color(hex: 0xd20f39),
         deep: Color(hex: 0xe7eaf0),
         failed: Color(hex: 0xd00a38),
@@ -1173,7 +1156,6 @@ struct Look: Equatable, Sendable {
         branch: Color(hex: 0xb6b0ab),
         buttonTint: Color(hex: 0x78736e),
         code: Color(hex: 0x5a5576),
-        composer: Color(hex: 0xede7e1),
         danger: Color(hex: 0xad5d74),
         deep: Color(hex: 0xf3ede7),
         failed: Color(hex: 0xa05169),
@@ -1233,7 +1215,6 @@ struct Look: Equatable, Sendable {
         branch: Color(hex: 0xb4aa83),
         buttonTint: Color(hex: 0x786f49),
         code: Color(hex: 0x534e48),
-        composer: Color(hex: 0xeee4bb),
         danger: Color(hex: 0xcc241d),
         deep: Color(hex: 0xf4eac1),
         failed: Color(hex: 0xca221b),
@@ -1293,7 +1274,6 @@ struct Look: Equatable, Sendable {
         branch: Color(hex: 0xb9b3a1),
         buttonTint: Color(hex: 0x767160),
         code: Color(hex: 0x4e6064),
-        composer: Color(hex: 0xf2ebd8),
         danger: Color(hex: 0xdc322f),
         deep: Color(hex: 0xf6f0dd),
         failed: Color(hex: 0xcf2223),
@@ -1353,7 +1333,6 @@ struct Look: Equatable, Sendable {
         branch: Color(hex: 0xb7b7b7),
         buttonTint: Color(hex: 0x757575),
         code: Color(hex: 0x595e62),
-        composer: Color(hex: 0xefefef),
         danger: Color(hex: 0xcb494e),
         deep: Color(hex: 0xf5f5f5),
         failed: Color(hex: 0xc24146),

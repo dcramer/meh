@@ -30,7 +30,6 @@ macro_rules! colours {
 colours!(
     ink,
     rail,
-    composer,
     panel,
     hover,
     pick,
@@ -216,7 +215,6 @@ const LIGHT: Steps = Steps {
     bright: 0.2,
 };
 
-const COMPOSER: f64 = 0.76;
 const THREAD: f64 = 0.92;
 const CODE: f64 = 0.865;
 const ROW_TEXT: f64 = 0.45;
@@ -368,7 +366,6 @@ impl ThemePalette {
             colours: Colours {
                 ink,
                 rail,
-                composer: ink.towards(rail, COMPOSER),
                 panel,
                 hover: on_rail(steps.hover_on_rail),
                 pick,

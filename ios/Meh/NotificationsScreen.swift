@@ -78,7 +78,7 @@ struct Bell: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        let fill = isOn ? look.pick : look.composer
+        let fill = isOn ? look.popChosen : look.pop
         Button(action: action) {
             Icon(name: Icons.notifications, size: Size.iconAlone)
                 .foregroundStyle(isOn ? look.text : look.quiet)

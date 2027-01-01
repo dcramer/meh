@@ -88,7 +88,7 @@ impl RenderOnce for Field {
         let look = look(cx);
         let is_typed_in = self.state.focus_handle(cx).is_focused(window);
         let edge = if is_typed_in { look.bar } else { look.line };
-        let input = self.input.bg(look.composer).border_1().border_color(edge);
+        let input = self.input.bg(look.pop).border_1().border_color(edge);
         div().w_full().pastes_into(&self.state).child(input)
     }
 }

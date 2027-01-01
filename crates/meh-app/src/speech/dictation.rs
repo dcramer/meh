@@ -64,7 +64,8 @@ impl Shell {
             return self.cant(why, cx);
         }
         self.composes_in(pane);
-        self.focus_main(window, cx);
+        self.let_go_of_page(cx);
+        self.focus_composer(pane, window, cx);
         let written = TranscriptBuffer::over(
             self.composer_in(pane).selected_range(cx),
             &self.composer_in(pane).value(cx),

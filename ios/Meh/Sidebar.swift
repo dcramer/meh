@@ -680,7 +680,7 @@ struct Sidebar: View {
             .padding(.trailing, isLooking || !looking.isEmpty ? 2 : 14)
             .frame(maxWidth: .infinity)
             .frame(minHeight: barHeight)
-            .background(look.composer, in: Capsule())
+            .background(look.pop, in: Capsule())
             .outlined(Capsule())
             if !isLooking && !isPage {
                 Bell(isOn: place == .notifications, size: barHeight) {

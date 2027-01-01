@@ -9,7 +9,7 @@ use gpui_kit::*;
 use meh_client::tabs::{Key, Pane, SplitOpen, Tab, Tabs, root_of};
 use meh_client_mock::Scenario;
 use meh_link::api::threads::ArchiveThread;
-use meh_proto::id::ThreadId;
+use meh_proto::id::{MessageId, ThreadId};
 use serde_json::Value;
 use std::prelude::v1::test;
 
@@ -532,6 +532,67 @@ fn an_expanded_tab_keeps_its_place_when_stepping_and_dropping() {
             assert!(shell.is_right_pane_visible(window));
             assert_eq!(shell.side.tabs.split_active_key(), Some(&files));
             assert!(!shell.is_drop_target_valid(&drag, DropTarget::Side, window, cx));
+        });
+    });
+}
+
+#[test]
+fn the_message_box_folds_only_over_a_tab_and_opens_to_write() {
+    let name = format!("{NAME}::the_message_box_folds_only_over_a_tab_and_opens_to_write");
+    runs_in_a_window(&name, Scenario::default(), async |shell, window, cx| {
+        let row = Row { shell, window };
+        let (root, _) = row.with_a_subthread(cx).await;
+        row.resizes(1400., cx).await;
+        let files = Key::Tool("files".to_owned());
+        let height = |shell: &Shell| shell.composer.bounds.get().unwrap().size.height;
+        row.does(cx, |shell, window, cx| {
+            shell.open_tool("files", Value::Null, window, cx);
+            shell.move_tab(&files, Pane::Main, window, cx);
+            assert!(shell.is_conversation_covered(window));
+        });
+        draws(2, window, cx).await;
+        let whole = row.does(cx, |shell, window, cx| {
+            let whole = height(shell);
+            shell.fold_composer(window, cx);
+            assert!(!shell.composer.is_focused(window, cx), "it can't be seen");
+            let of = meh_client::drafts::Of::Thread(root);
+            let to = serde_json::from_value(serde_json::json!({
+                "to": {"is": "message", "id": MessageId::made_at(1), "seq": 1}, "excerpt": "So",
+            }));
+            shell
+                .hub
+                .update(cx, |hub, cx| hub.set_reply_to(&of, Some(to.unwrap()), cx));
+            shell.escape("window", window, cx);
+            let kept = shell.hub.read(cx).drafts().reply_to(&of).is_some();
+            assert!(kept, "Escape clears only what can be seen");
+            shell
+                .hub
+                .update(cx, |hub, cx| hub.set_reply_to(&of, None, cx));
+            whole
+        });
+        draws(2, window, cx).await;
+        row.does(cx, |shell, window, cx| {
+            assert!(height(shell) < whole);
+            shell.show_conversation(window, cx);
+            assert!(!shell.is_composer_folded(Pane::Main, window));
+            assert!(shell.composer.is_focused(window, cx), "nothing folds here");
+        });
+        draws(2, window, cx).await;
+        row.does(cx, |shell, window, cx| {
+            assert_eq!(height(shell), whole);
+            shell.select_tab(&files, window, cx);
+        });
+        draws(2, window, cx).await;
+        row.does(cx, |shell, window, cx| {
+            assert!(shell.is_composer_folded(Pane::Main, window), "until opened");
+            shell.append_to_composer(Pane::Main, "notes.md", window, cx);
+        });
+        draws(2, window, cx).await;
+        row.does(cx, |shell, window, cx| {
+            assert_eq!(shell.at, At::Thread(root));
+            assert!(!shell.is_composer_folded(Pane::Main, window));
+            assert!(shell.composer.is_focused(window, cx));
+            assert!(!shell.kept.composer_folded, "and it stays open");
         });
     });
 }

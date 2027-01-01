@@ -319,7 +319,8 @@ test("every mark is on the edge everything starts on or inside its card, and its
           return [...document.querySelectorAll(${JSON.stringify(`${place} .mark`)})].filter((mark) => mark.offsetWidth)
             .map((mark) => [mark, mark.parentElement.querySelector(".mark ~ :not(.grip)")].map((one) => Math.round(one.getBoundingClientRect().left - edge)));`);
         assert.ok(from.length, `${place} in ${scene} has a mark`);
-        const inside = [".plan", ".subthreads", ".going", ".tray"].includes(place) ? (width === 360 ? 10 : 12) : 0;
+        const inCard = [".plan", ".subthreads", ".going"].includes(place) ? (width === 360 ? 10 : 12) : 0;
+        const inside = place === ".tray" ? 14 : inCard;
         for (const one of from) assert.deepEqual(one, [inside, inside + 22], `${place} in ${scene} at ${width}`);
       }
       await tab.close();
