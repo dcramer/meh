@@ -1,20 +1,17 @@
 use crate::{
     app_state::AppState,
     cards::CardEvent,
-    panel::{layout::CardFrame, reply_menu},
+    panel::{AROUND, layout::CardFrame, reply_menu},
     theme::look,
     ui::{
-        self, Outlined as _, Unavailable as _, Weight,
+        self, MarkdownReader, Outlined as _, Unavailable as _, Weight,
         segments::{segment, segments},
     },
     ui_inspector,
 };
 use gpui_kit::{
     base::{ElementExt as _, SelectableText, TextSelectionHandle},
-    component::{
-        input::{InputEvent, Textarea, TextareaState},
-        text::TextViewState,
-    },
+    component::input::{InputEvent, Textarea, TextareaState},
     *,
 };
 use meh_client::{
@@ -74,10 +71,9 @@ impl Stands {
 }
 
 struct ParsedMarkdown {
-    shows_preview: bool,
     hash: String,
     text: String,
-    view: Entity<TextViewState>,
+    reader: MarkdownReader,
     _watching: Subscription,
 }
 
@@ -101,7 +97,6 @@ pub(super) struct DocumentView {
     parsed: Option<ParsedMarkdown>,
     theirs_selection: Option<(String, TextSelectionHandle, Subscription)>,
     trouble: Option<String>,
-    scroll: ScrollHandle,
     theirs_scroll: ScrollHandle,
 }
 
@@ -163,7 +158,6 @@ impl DocumentView {
             parsed: None,
             theirs_selection: None,
             trouble: None,
-            scroll: ScrollHandle::new(),
             theirs_scroll: ScrollHandle::new(),
         }
     }
@@ -262,8 +256,7 @@ impl DocumentView {
         let Some(saved) = self.stands.saved() else {
             return;
         };
-        let shows_preview = self.shows_preview;
-        let source = match shows_preview {
+        let source = match self.shows_preview {
             true => &saved.preview,
             false => &saved.text,
         };
@@ -272,27 +265,21 @@ impl DocumentView {
             return;
         }
         let hash = &saved.hash;
-        if let Some(parsed) = &mut self.parsed
-            && parsed.shows_preview == shows_preview
-        {
+        if let Some(parsed) = &mut self.parsed {
             if parsed.hash == *hash && parsed.text == *source {
                 return;
             }
             parsed.hash = hash.clone();
             parsed.text = source.clone();
-            let text = source.clone();
-            parsed
-                .view
-                .update(cx, |state, cx| state.set_text(&text, cx));
+            parsed.reader.set_text(source, cx);
             return;
         }
-        let view = cx.new(|cx| TextViewState::markdown(source, cx));
-        let watching = cx.observe(&view, |_, _, cx| cx.notify());
+        let reader = MarkdownReader::new(source, cx);
+        let watching = cx.observe(&reader.view, |_, _, cx| cx.notify());
         self.parsed = Some(ParsedMarkdown {
-            shows_preview,
             hash: hash.clone(),
             text: source.clone(),
-            view,
+            reader,
             _watching: watching,
         });
     }
@@ -808,20 +795,14 @@ impl DocumentView {
             let url = url.to_owned();
             let _ = view.update(cx, |_, cx| cx.emit(CardEvent::OpenLink(url)));
         };
-        let heading = |level: u8| match level {
-            1 => px(18.),
-            2 => px(16.),
-            _ => ui::text::CONTROL,
-        };
         let ground = Some(look(cx).raise_2);
-        let text = ui::parsed_markdown(&parsed.view, heading, ground, cx, follow);
-        let parsed_view = parsed.view.clone();
+        let text = parsed.reader.render(px(AROUND), ground, cx, follow);
+        let parsed_view = parsed.reader.view.clone();
         let source = parsed.text.clone();
         let path = self.file_name();
         let thread = self.thread;
         let entity = cx.entity();
-        let text = div()
-            .child(text)
+        text.mr(px(-AROUND))
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                 let (selected, source_range) = {
                     let state = parsed_view.read(cx);
@@ -857,14 +838,7 @@ impl DocumentView {
                         lines,
                     });
                 });
-            });
-        let scroll_id = match (self.is, self.shows_preview) {
-            (Document::Brief, true) => "brief-preview",
-            (Document::Brief, false) => "brief-markdown",
-            (Document::Memory, _) => "memory-markdown",
-        };
-        ui::vertical_scroll(scroll_id, &self.scroll, text)
-            .flex_1()
+            })
             .into_any_element()
     }
 
@@ -1180,10 +1154,10 @@ mod tests {
             assert!(view.status_note().is_none());
             let parsed = view.parsed.as_ref().expect("parsed markdown cached");
             assert!(parsed.text.contains("Boiler serviced"));
-            parsed.view.entity_id()
+            parsed.reader.view.entity_id()
         });
         let second_id = mem.does(cx, |view, _, _| {
-            view.parsed.as_ref().unwrap().view.entity_id()
+            view.parsed.as_ref().unwrap().reader.view.entity_id()
         });
         assert_eq!(
             first_id, second_id,
@@ -1215,7 +1189,7 @@ mod tests {
             assert!(!view.editing, "saving cleanly returns to rendered markdown");
             let parsed = view.parsed.as_ref().expect("markdown updated");
             assert_eq!(parsed.text, "# Updated\n\n- Fresh note");
-            assert_eq!(parsed.view.entity_id(), first_id);
+            assert_eq!(parsed.reader.view.entity_id(), first_id);
         });
 
         let (launch_space, launch_thread) = find_space("Launch", cx);

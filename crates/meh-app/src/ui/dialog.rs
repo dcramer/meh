@@ -7,7 +7,7 @@ use crate::{
 use gpui_kit::{
     component::{
         FocusTrapElement as _,
-        scroll::{Scrollbar, ScrollbarMode},
+        scroll::{Scrollbar, ScrollbarHandle, ScrollbarMode},
     },
     prelude::FluentBuilder as _,
     *,
@@ -442,7 +442,7 @@ pub fn scrolls(
         .child(bar)
 }
 
-pub fn scroll_bar(scroll: &ScrollHandle) -> impl IntoElement + use<> {
+pub fn scroll_bar<H: ScrollbarHandle + Clone>(scroll: &H) -> Scrollbar {
     Scrollbar::vertical(scroll)
         .mode(ScrollbarMode::Always)
         .styles(|styles| {

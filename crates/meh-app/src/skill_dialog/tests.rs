@@ -4,6 +4,7 @@ use crate::{
     linux::mock_shell::{draws, runs_in_a_window, until},
     overlays::Overlay,
     shell::Shell,
+    ui::MarkdownReader,
 };
 use gpui_kit::*;
 use meh_client_mock::Scenario;
@@ -14,6 +15,17 @@ fn dialog(shell: &mut Shell) -> &mut SkillDialog {
         Some(Overlay::Skill(dialog)) => dialog,
         _ => panic!("the skill is open"),
     }
+}
+
+fn list_of_sheet<'a>(shell: &mut Shell, cx: &'a App) -> &'a ListState {
+    let Some(Ok(text)) = dialog(shell).texts.get(SHEET) else {
+        panic!("its text is there");
+    };
+    text.reader.view.read(cx).list_state()
+}
+
+fn first_block(shell: &mut Shell, cx: &App) -> usize {
+    list_of_sheet(shell, cx).logical_scroll_top().item_ix
 }
 
 fn is_ready(shell: &Shell, cx: &App) -> bool {
@@ -63,6 +75,61 @@ fn a_requested_skill_gets_a_yes_only_while_its_open_file_is_drawn() {
                 assert!(!dialog.is_ready(cx), "a long text isn't drawn yet");
             });
             gets_ready(cx).await;
+
+            let reader = |does: fn(&MarkdownReader, &mut App), cx: &mut AsyncApp| {
+                let done = window.update(cx, |_, _, cx| {
+                    shell.update(cx, |shell, cx| {
+                        let Some(Ok(text)) = dialog(shell).texts.get(SHEET) else {
+                            panic!("its text is there");
+                        };
+                        does(&text.reader, cx);
+                    });
+                });
+                done.unwrap();
+            };
+            reader(|its, cx| its.scroll_to_line(3_001, cx), cx);
+            draws(3, window, cx).await;
+            let was_at = cx.update(|cx| shell.update(cx, |shell, cx| first_block(shell, cx)));
+            assert_eq!(was_at, 1_500, "its line is at the top");
+            reader(|its, cx| its.scroll_to_line(9_000, cx), cx);
+            draws(3, window, cx).await;
+            does(cx, &|shell, _, cx| {
+                let at = first_block(shell, cx);
+                assert!(at > 1_900, "a line past the end shows the end, not {at}");
+            });
+            reader(|its, cx| its.scroll_to_line(3_001, cx), cx);
+            draws(3, window, cx).await;
+            reader(
+                |its, cx| its.set_text(&"Another one.\n\n".repeat(1_800), cx),
+                cx,
+            );
+            gets_ready(cx).await;
+            does(cx, &|shell, _, cx| {
+                assert_eq!(first_block(shell, cx), was_at, "a new text stays in place");
+            });
+            reader(
+                |its, cx| its.set_text(&"- One of a long list.\n".repeat(900), cx),
+                cx,
+            );
+            reader(|its, cx| its.scroll_to_line(601, cx), cx);
+            gets_ready(cx).await;
+            draws(4, window, cx).await;
+            let (into_list, height) = cx.update(|cx| {
+                shell.update(cx, |shell, cx| {
+                    let list = list_of_sheet(shell, cx);
+                    assert_eq!(list.item_count(), 1);
+                    let height = list.bounds_for_item(0).unwrap().size.height;
+                    (list.logical_scroll_top().offset_in_item, height)
+                })
+            });
+            let line = height / 900.;
+            assert!(
+                (into_list - line * 600.).abs() < line,
+                "a line far into a list is at the top: {into_list:?} of {height:?}"
+            );
+            reader(|its, cx| its.scroll_to_top(cx), cx);
+            draws(1, window, cx).await;
+            does(cx, &|shell, _, cx| assert_eq!(first_block(shell, cx), 0));
 
             let script = "scripts/run.sh";
             does(cx, &|shell, window, cx| {

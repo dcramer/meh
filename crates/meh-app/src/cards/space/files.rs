@@ -3,11 +3,10 @@ use crate::{
     cards::CardEvent,
     panel::{AROUND, image_format, layout, reply_menu},
     theme::{MONO, look},
-    ui,
+    ui::{self, MarkdownReader},
 };
 use gpui_kit::{
     base::{ElementExt as _, SelectableText, TextSelection, TextSelectionHandle},
-    component::text::TextViewState,
     *,
 };
 use meh_client::{
@@ -45,7 +44,7 @@ fn files_note(index: &Index, space: SpaceId, is_up_to_date: bool, is: Fresh) -> 
 struct ParsedFileMarkdown {
     key: String,
     source: String,
-    view: Entity<TextViewState>,
+    reader: MarkdownReader,
     _watching: Subscription,
 }
 
@@ -156,7 +155,6 @@ impl FilesView {
     pub(super) fn hidden(&mut self, cx: &mut Context<Self>) {
         self.live = None;
         self.clear_picture(cx);
-        self.markdown = None;
         self.text_selection = None;
     }
 
@@ -282,47 +280,43 @@ impl FilesView {
                     true => format!("{}:{}", self.path, sum_of(bytes)),
                     false => format!("{}:{hash}", self.path),
                 };
-                let is_same = self
-                    .markdown
-                    .as_ref()
-                    .is_some_and(|parsed| parsed.key == key && parsed.source == text);
-                if !is_same {
-                    let view = cx.new(|cx| TextViewState::markdown(text, cx));
-                    let watching = cx.observe(&view, |_, _, cx| cx.notify());
-                    self.markdown = Some(ParsedFileMarkdown {
-                        key,
-                        source: text.to_owned(),
-                        view,
-                        _watching: watching,
-                    });
+                match &mut self.markdown {
+                    Some(parsed) if parsed.key == key && parsed.source == text => {}
+                    Some(parsed) => {
+                        parsed.reader.set_text(text, cx);
+                        (parsed.key, parsed.source) = (key, text.to_owned());
+                    }
+                    None => {
+                        let reader = MarkdownReader::new(text, cx);
+                        let watching = cx.observe(&reader.view, |_, _, cx| cx.notify());
+                        self.markdown = Some(ParsedFileMarkdown {
+                            key,
+                            source: text.to_owned(),
+                            reader,
+                            _watching: watching,
+                        });
+                    }
                 }
                 let parsed = self.markdown.as_ref().unwrap();
+                if let Some((from, _)) = self.target_lines
+                    && !self.scrolled_to_target
+                {
+                    self.scrolled_to_target = true;
+                    parsed.reader.scroll_to_line(from, cx);
+                }
                 let link_entity = cx.weak_entity();
                 let follow = move |url: &str, _: &mut Window, cx: &mut App| {
                     let url = url.to_owned();
                     let _ = link_entity.update(cx, |_, cx| cx.emit(CardEvent::OpenLink(url)));
                 };
-                let heading = |level: u8| match level {
-                    1 => px(18.),
-                    2 => px(16.),
-                    _ => ui::text::CONTROL,
-                };
                 let ground = Some(look(cx).raise_2);
-                let rendered = ui::parsed_markdown(&parsed.view, heading, ground, cx, follow);
-                let parsed_view = parsed.view.clone();
+                let rendered = parsed.reader.render(px(AROUND), ground, cx, follow);
+                let parsed_view = parsed.reader.view.clone();
                 let source = parsed.source.clone();
                 let path = format!("files/{}", self.path);
                 let thread = self.thread;
                 let entity = cx.entity();
-                if let Some((from, _)) = self.target_lines
-                    && !self.scrolled_to_target
-                {
-                    self.scrolled_to_target = true;
-                    self.scroll
-                        .set_offset(point(px(0.), px(-((from.saturating_sub(1) as f32) * 20.))));
-                }
-                div()
-                    .child(rendered)
+                rendered
                     .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                         let (selected, source_range) = {
                             let state = parsed_view.read(cx);
@@ -483,6 +477,9 @@ impl FilesView {
                     ..
                 } => {
                     let file = self.render_file(&bytes.0, content_hash, window, cx);
+                    if self.markdown.is_some() {
+                        return reading_frame(lines, file);
+                    }
                     lines.push(
                         div()
                             .px(px(ui::LIST_ROW_SIDES))
@@ -510,6 +507,31 @@ impl FilesView {
             .size_full()
             .into_any_element()
     }
+}
+
+fn reading_frame(above: Vec<AnyElement>, reader: AnyElement) -> AnyElement {
+    let above = div()
+        .flex_none()
+        .px(px(AROUND - ui::LIST_ROW_SIDES))
+        .children(above);
+    let reader = div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .pl(px(AROUND))
+        .pt(px(layout::ITEM_GAP))
+        .child(reader);
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .pt(px(layout::TOP_INSET))
+        .pb(px(AROUND))
+        .text_size(ui::text::CONTROL)
+        .child(above)
+        .child(reader)
+        .into_any_element()
 }
 
 #[cfg(test)]
@@ -754,6 +776,19 @@ mod tests {
                             let after_empty_hash = view.picture.as_ref().unwrap();
                             assert_eq!(after_empty_hash.1.bytes, png1);
                             assert_eq!(after_empty_hash.0, sum_of(&png1));
+
+                            view.path = "notes.md".into();
+                            let reader = |view: &mut FilesView, cx: &mut Context<FilesView>| {
+                                let _ = view.render_file(b"# Notes", "", window, cx);
+                                view.markdown.as_ref().unwrap().reader.view.entity_id()
+                            };
+                            let before = reader(view, cx);
+                            view.hidden(cx);
+                            assert_eq!(
+                                reader(view, cx),
+                                before,
+                                "another tab in between keeps where you were"
+                            );
                         });
                     })
                     .unwrap();

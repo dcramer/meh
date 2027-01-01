@@ -856,7 +856,7 @@ impl Shell {
                 if let Some(its) = over.confirmation_mut() {
                     its.trouble = None;
                 }
-                over.needs_a_new_look();
+                over.needs_a_new_look(cx);
             }
             return self.load_permission(opened, window, cx);
         }
@@ -1120,7 +1120,7 @@ impl Shell {
                                     its.waits = false;
                                     its.trouble = trouble.as_deref().map(sentence);
                                 }
-                                over.needs_a_new_look();
+                                over.needs_a_new_look(cx);
                             }
                             self.load_permission(opened, window, cx);
                         }
@@ -1167,7 +1167,7 @@ impl Shell {
             let has_changed = request != review.request.as_ref();
             if matches!(review.asked, Asked::Over { .. } | Asked::Away) {
                 its.trouble = row.and_then(|row| row.trouble);
-                over.needs_a_new_look();
+                over.needs_a_new_look(cx);
                 self.load_permission(opened, window, cx);
             } else if has_changed {
                 let trouble = row.and_then(|row| row.trouble);

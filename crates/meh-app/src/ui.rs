@@ -10,6 +10,7 @@ mod icon_button;
 mod list_row;
 mod mark;
 mod markdown;
+mod markdown_reader;
 mod meter;
 mod outline;
 mod path_step;
@@ -51,7 +52,8 @@ pub use mark::{
     CornerBadge, MARK, RingGroup, icon_with_dot, live_mark, mark, mark_in_group, mark_in_turn,
     spinner, tile_with_corner_mark, turning,
 };
-pub use markdown::{COMPACT_LINE, compact_markdown, markdown, parsed_markdown};
+pub use markdown::{COMPACT_LINE, compact_markdown, markdown};
+pub use markdown_reader::MarkdownReader;
 pub use meh_client::formatting::sentence;
 pub use meter::{OLD, meter, why_old};
 pub use outline::{OUTLINE, Outlined};

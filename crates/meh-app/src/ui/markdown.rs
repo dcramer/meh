@@ -14,17 +14,7 @@ pub fn markdown(
     follow: impl Fn(&str, &mut Window, &mut App) + Send + Sync + 'static,
 ) -> AnyElement {
     let view = TextView::markdown(id, text.into());
-    styled_markdown(view, heading, under_code, cx, follow)
-}
-
-pub fn parsed_markdown(
-    state: &Entity<TextViewState>,
-    heading: fn(u8) -> Pixels,
-    under_code: Option<Rgba>,
-    cx: &App,
-    follow: impl Fn(&str, &mut Window, &mut App) + Send + Sync + 'static,
-) -> AnyElement {
-    styled_markdown(TextView::new(state), heading, under_code, cx, follow)
+    styled_markdown(view, heading, under_code, cx, follow).into_any_element()
 }
 
 pub const COMPACT_LINE: f32 = 17.;
@@ -67,13 +57,13 @@ pub fn compact_markdown(state: &Entity<TextViewState>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn styled_markdown(
+pub(super) fn styled_markdown(
     view: TextView,
     heading: fn(u8) -> Pixels,
     under_code: Option<Rgba>,
     cx: &App,
     follow: impl Fn(&str, &mut Window, &mut App) + Send + Sync + 'static,
-) -> AnyElement {
+) -> TextView {
     let look = look(cx);
     let code = StyleRefinement::default().border_0();
     let code = match under_code {
@@ -95,5 +85,4 @@ fn styled_markdown(
         .text_size(text::CONTROL)
         .line_height(relative(1.5))
         .text_color(look.text)
-        .into_any_element()
 }

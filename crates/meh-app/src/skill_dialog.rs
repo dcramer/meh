@@ -4,12 +4,12 @@ use crate::{
     shell::Shell,
     theme::{button_pointed_at, faint_ground, look},
     ui::{
-        self, Unavailable as _, Weight,
+        self, MarkdownReader, Unavailable as _, Weight,
         dialog::{self, DialogFrame, DialogSize, Header, scroll_bar},
     },
     ui_inspector::{self, Named as _},
 };
-use gpui_kit::{component::text::TextViewState, *};
+use gpui_kit::*;
 use meh_client::actions::InWords as _;
 use meh_client::link::Link;
 use meh_client::skills::details::{
@@ -27,6 +27,7 @@ mod tests;
 
 const FILES: Pixels = px(210.);
 const LEAST_TEXT: Pixels = px(110.);
+const LEAST_TEXT_BELOW_NOTICES: Pixels = px(60.);
 const BESIDE_THE_BAR: Pixels = px(14.);
 const IN_A_THREAD: &str = "Edit in a thread";
 
@@ -46,7 +47,7 @@ impl ReadText {
 }
 
 struct Text {
-    view: Entity<TextViewState>,
+    reader: MarkdownReader,
     is_empty: bool,
     notices: Vec<String>,
 }
@@ -54,10 +55,10 @@ struct Text {
 impl Text {
     fn new(read: ReadText, cx: &mut Context<Shell>) -> Self {
         let ReadText { markdown, notices } = read;
-        let view = cx.new(|cx| TextViewState::markdown(&markdown, cx));
-        cx.observe(&view, |_, _, cx| cx.notify()).detach();
+        let reader = MarkdownReader::new(&markdown, cx);
+        cx.observe(&reader.view, |_, _, cx| cx.notify()).detach();
         Self {
-            view,
+            reader,
             is_empty: markdown.is_empty(),
             notices,
         }
@@ -76,7 +77,7 @@ pub struct SkillDialog {
     texts: BTreeMap<String, Result<Text, String>>,
     files: ScrollHandle,
     above: ScrollHandle,
-    pub text: ScrollHandle,
+    notices: ScrollHandle,
     asks: Option<Asks>,
 }
 
@@ -94,7 +95,7 @@ impl SkillDialog {
             texts: BTreeMap::new(),
             files: ScrollHandle::new(),
             above: ScrollHandle::new(),
-            text: ScrollHandle::new(),
+            notices: ScrollHandle::new(),
             asks: None,
         }
     }
@@ -112,10 +113,17 @@ impl SkillDialog {
         self.whole.is_some()
     }
 
+    pub fn scroll_to_top(&self, cx: &App) {
+        self.notices.set_offset(Point::default());
+        if let Some(Ok(text)) = self.texts.get(&self.open) {
+            text.reader.scroll_to_top(cx);
+        }
+    }
+
     fn shows_text(&self, cx: &App) -> bool {
         let text = self.texts.get(&self.open);
         let text = text.and_then(|text| text.as_ref().ok());
-        self.has_been_read() && text.is_some_and(|text| !text.view.read(cx).is_parsing())
+        self.has_been_read() && text.is_some_and(|text| !text.reader.is_parsing(cx))
     }
 
     fn above(&self, about: Option<AnyElement>, cx: &App) -> Option<AnyElement> {
@@ -173,14 +181,6 @@ fn scrolling_in(
         .track_scroll(scroll)
         .children(rows);
     div().relative().child(rows).child(scroll_bar(scroll))
-}
-
-fn heading_size(level: u8) -> Pixels {
-    match level {
-        1 => px(18.),
-        2 => px(16.),
-        _ => ui::text::CONTROL,
-    }
 }
 
 impl Shell {
@@ -311,7 +311,7 @@ impl Shell {
             return;
         };
         path.clone_into(&mut dialog.open);
-        dialog.text = ScrollHandle::new();
+        dialog.scroll_to_top(cx);
         if dialog.confirmation.is_review() {
             dialog.confirmation.starts_reading();
         }
@@ -625,7 +625,7 @@ impl Shell {
         let shown = match dialog.texts.get(&dialog.open) {
             None => ui::busy("Reading", cx),
             Some(Err(why)) => ui::quiet(ui::sentence(why), cx).into_any_element(),
-            Some(Ok(text)) if text.view.read(cx).is_parsing() => ui::busy("Reading", cx),
+            Some(Ok(text)) if text.reader.is_parsing(cx) => ui::busy("Reading", cx),
             Some(Ok(text)) if text.is_empty => {
                 ui::quiet("There's nothing in it", cx).into_any_element()
             }
@@ -635,7 +635,10 @@ impl Shell {
                     let _ = shell.update(cx, |shell, cx| shell.follow_in_skill(url, window, cx));
                 };
                 let under_code = is_a_page(&dialog.open).then(|| faint_ground(&look));
-                ui::parsed_markdown(&text.view, heading_size, under_code, cx, follow)
+                let text = text
+                    .reader
+                    .render_in_dialog(BESIDE_THE_BAR, under_code, cx, follow);
+                text.min_h(LEAST_TEXT_BELOW_NOTICES).into_any_element()
             }
         };
         let read = dialog.texts.get(&dialog.open);
@@ -644,25 +647,28 @@ impl Shell {
         let notices = notices.map(|words| {
             let icon = ui::icon(meh_client::icons::WARNING).text_color(look.needs_you);
             div()
+                .flex_none()
                 .flex()
                 .gap(px(8.))
                 .child(icon.flex_none().mt(px(2.)))
                 .child(div().flex_1().min_w_0().child(words.clone()))
+                .into_any_element()
         });
-        let shown = div()
-            .flex_none()
-            .w_full()
+        let notices: Vec<_> = notices.collect();
+        let notices = (!notices.is_empty()).then(|| {
+            dialog::scrolls("skill-notices", px(8.), notices, &dialog.notices, cx)
+                .flex_grow(0.)
+                .mr(BESIDE_THE_BAR)
+        });
+        div()
+            .flex_1()
+            .min_w_0()
             .flex()
             .flex_col()
             .gap(px(8.))
-            .pr(BESIDE_THE_BAR)
-            .py(px(4.))
+            .pt(px(4.))
             .children(notices)
             .child(shown)
-            .into_any_element();
-        scrolling_in("skill-text", [shown], &dialog.text)
-            .flex_1()
-            .min_w_0()
     }
 
     fn follow_in_skill(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {

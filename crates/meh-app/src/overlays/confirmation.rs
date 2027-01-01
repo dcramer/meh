@@ -1,6 +1,6 @@
 use super::{Overlay, permission::Review};
 use crate::shell::Shell;
-use gpui_kit::{Context, Point, Window};
+use gpui_kit::{App, Context, Point, Window};
 use std::{
     cell::Cell,
     time::{Duration, Instant},
@@ -132,10 +132,10 @@ impl Overlay {
         }
     }
 
-    pub(super) fn needs_a_new_look(&mut self) {
+    pub(super) fn needs_a_new_look(&mut self, cx: &App) {
         match self {
             Self::Dialog(dialog) => dialog.scroll.set_offset(Point::default()),
-            Self::Skill(dialog) => dialog.text.set_offset(Point::default()),
+            Self::Skill(dialog) => dialog.scroll_to_top(cx),
             Self::List(_) | Self::Notifications(_) | Self::Overview(_) | Self::Icons(_) => {}
         }
         if let Some(confirmation) = self.confirmation_mut() {
