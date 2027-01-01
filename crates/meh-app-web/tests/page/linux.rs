@@ -1,4 +1,6 @@
+use super::waits_for;
 use gtk::glib::object::ObjectType as _;
+use meh_app_web::web::{Parent, build};
 use raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, WindowHandle, XlibWindowHandle,
 };
@@ -7,11 +9,18 @@ use std::{
     process::{Child, Command, Stdio},
     time::Duration,
 };
-use wry::{WebView, WebViewExtUnix as _};
+use wry::{
+    Rect, WebView, WebViewBuilder, WebViewExtUnix as _,
+    dpi::{PhysicalPosition, PhysicalSize},
+};
 use x11rb::{
     COPY_FROM_PARENT,
     connection::Connection as _,
-    protocol::xproto::{ConnectionExt as _, CreateWindowAux, WindowClass},
+    protocol::{
+        Event,
+        shape::{ConnectionExt as _, SK},
+        xproto::{ConnectionExt as _, CreateWindowAux, ImageFormat, WindowClass},
+    },
     rust_connection::RustConnection,
 };
 
@@ -37,8 +46,10 @@ pub fn screen() -> (Screen, String) {
     (Screen(screen), format!(":{}", number.trim()))
 }
 
+const BLACK: u32 = 0;
+
 pub struct NeverShown {
-    _x: RustConnection,
+    x: RustConnection,
     window: u32,
 }
 
@@ -56,7 +67,7 @@ pub fn never_shown() -> NeverShown {
     let root = x.setup().roots[at].root;
     let window = x.generate_id().unwrap();
     let (depth, class) = (COPY_FROM_PARENT as u8, WindowClass::INPUT_OUTPUT);
-    let as_usual = CreateWindowAux::new();
+    let as_usual = CreateWindowAux::new().background_pixel(BLACK);
     x.create_window(
         depth,
         window,
@@ -72,7 +83,61 @@ pub fn never_shown() -> NeverShown {
     )
     .unwrap();
     x.map_window(window).unwrap().check().unwrap();
-    NeverShown { _x: x, window }
+    NeverShown { x, window }
+}
+
+impl NeverShown {
+    fn shows(&self, what: &str, (x, y): (i16, i16), colour: u32) {
+        waits_for(what, || {
+            let format = ImageFormat::Z_PIXMAP;
+            let asked = self.x.get_image(format, self.window, x, y, 1, 1, !0);
+            let data = asked.unwrap().reply().unwrap().data;
+            let seen = u32::from_le_bytes(data.try_into().unwrap()) & 0xff_ffff;
+            (seen == colour).then_some(())
+        });
+    }
+
+    fn times_reshaped(&self) -> Vec<SK> {
+        self.x.get_input_focus().unwrap().reply().unwrap();
+        let events = std::iter::from_fn(|| self.x.poll_for_event().unwrap());
+        let kinds = events.filter_map(|event| match event {
+            Event::ShapeNotify(its) => Some(its.shape_kind),
+            _ => None,
+        });
+        kinds.collect()
+    }
+}
+
+pub fn a_menu_cuts_its_hole_in_one_step_and_leaves_the_page_whole() {
+    const RED: u32 = 0xff_0000;
+    const MENU: (i32, i32, u32, u32) = (40, 50, 120, 80);
+    const IN_MENU: (i16, i16) = (100, 90);
+    let parent = never_shown();
+    let handle = parent.window_handle().unwrap().as_raw();
+    let page = WebViewBuilder::new().with_html("<body style='background: #f00'>");
+    let (view, cutter) = build(&Parent(handle), page, || {}).unwrap();
+    let bounds = Rect {
+        position: PhysicalPosition::new(0, 0).into(),
+        size: PhysicalSize::new(400, 300).into(),
+    };
+    view.set_bounds(bounds).unwrap();
+    cutter.show(&view, true, &[]);
+    parent.shows("the page", IN_MENU, RED);
+
+    let inside = parent.x.query_tree(parent.window).unwrap().reply().unwrap();
+    let hears = parent.x.shape_select_input(inside.children[0], true);
+    hears.unwrap().check().unwrap();
+    parent.times_reshaped();
+    for holes in [&[MENU][..], &[]] {
+        cutter.show(&view, true, holes);
+        assert_eq!(parent.times_reshaped(), [SK::BOUNDING, SK::INPUT]);
+        let (what, colour) = match holes {
+            [] => ("the page where a menu was", RED),
+            _ => ("the hole for a menu", BLACK),
+        };
+        parent.shows(what, IN_MENU, colour);
+    }
+    close(view);
 }
 
 pub fn turns() {

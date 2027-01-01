@@ -13,7 +13,7 @@ use wry::{
 #[cfg(target_os = "macos")]
 #[path = "web/accessibility.rs"]
 mod accessibility;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(not(windows), test))]
 #[path = "web/clip_rects.rs"]
 mod clip_rects;
 #[path = "web/crashes.rs"]

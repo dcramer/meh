@@ -27,9 +27,13 @@ const CRASHES: &str = "a_page_that_crashed_says_so_and_loads_again";
 const READ: &str = "a_screen_reader_finds_the_page";
 #[cfg(target_os = "macos")]
 const KEY_EQUIVALENTS: &str = "a_focused_page_receives_key_equivalents_before_its_host_view";
+#[cfg(target_os = "linux")]
+const MENU: &str = "a_menu_cuts_its_hole_in_one_step_and_leaves_the_page_whole";
 const TESTS: &[&str] = &[
     NAMED_HOSTS,
     CRASHES,
+    #[cfg(target_os = "linux")]
+    MENU,
     #[cfg(target_os = "macos")]
     READ,
     #[cfg(target_os = "macos")]
@@ -47,6 +51,9 @@ pub fn runs() {
         a_page_only_gets_to_a_host_its_connector_named();
     } else if std::env::var_os(CRASHING).is_some() {
         a_page_that_crashed_says_so_and_loads_again();
+    } else if std::env::var_os(CUTTING).is_some() {
+        #[cfg(target_os = "linux")]
+        window::a_menu_cuts_its_hole_in_one_step_and_leaves_the_page_whole();
     } else {
         let is_chosen = TESTS.iter().any(|name| has(name));
         let is_wanted = |name| !is_chosen || has(name);
@@ -65,11 +72,17 @@ pub fn runs() {
             let ends = on_a_screen(|test| test.env(CRASHING, "1").status());
             assert!(ends.unwrap().success());
         }
+        #[cfg(target_os = "linux")]
+        if is_wanted(MENU) {
+            let ends = on_a_screen(|test| test.env(CUTTING, "1").status());
+            assert!(ends.unwrap().success());
+        }
     }
 }
 
 const INTERNET: &str = "MEH_PRETEND_INTERNET";
 const CRASHING: &str = "MEH_PAGE_CRASHES";
+const CUTTING: &str = "MEH_MENU_OVER_PAGE";
 const PATIENCE: Duration = Duration::from_secs(30);
 const NAMED: &str = "https://site.example";
 const NEAR: [&str; 13] = [

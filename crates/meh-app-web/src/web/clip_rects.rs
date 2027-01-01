@@ -7,6 +7,7 @@ pub struct Area {
 }
 
 impl Area {
+    #[cfg(any(target_os = "macos", test))]
     pub fn has(self, x: f64, y: f64) -> bool {
         (self.left..self.right).contains(&x) && (self.top..self.bottom).contains(&y)
     }

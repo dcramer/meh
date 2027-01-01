@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    clip_rects::{Area, around},
+    *,
+};
 use gtk::{
     gdk::{Atom, Event, EventKey, ModifierType, SELECTION_CLIPBOARD, SELECTION_PRIMARY},
     glib::object::{CastNone as _, IsA, ObjectExt as _},
@@ -18,6 +21,13 @@ use x11rb::{
         xproto::{ClipOrdering, ConnectionExt as _, InputFocus, Rectangle},
     },
     rust_connection::RustConnection,
+};
+
+const WHOLE_PAGE: Area = Area {
+    left: 0.,
+    top: 0.,
+    right: i16::MAX as f64,
+    bottom: i16::MAX as f64,
 };
 
 pub struct Cutter {
@@ -169,31 +179,34 @@ impl Cutter {
             }
             _ => {}
         }
-        let all = Rectangle {
-            x: 0,
-            y: 0,
-            width: 32767,
-            height: 32767,
-        };
-        let whole = if visible { vec![all] } else { vec![] };
         let holes: Vec<_> = holes
             .iter()
-            .map(|&(x, y, width, height)| Rectangle {
-                x: x.clamp(-32768, 32767) as i16,
-                y: y.clamp(-32768, 32767) as i16,
-                width: width.min(65535) as u16,
-                height: height.min(65535) as u16,
+            .map(|&(x, y, width, height)| {
+                let (left, top) = (f64::from(x), f64::from(y));
+                Area {
+                    left,
+                    top,
+                    right: left + f64::from(width),
+                    bottom: top + f64::from(height),
+                }
+            })
+            .collect();
+        let shown = visible.then(|| around(WHOLE_PAGE, &holes));
+        let shown: Vec<_> = shown
+            .into_iter()
+            .flatten()
+            .map(|area| Rectangle {
+                x: area.left as i16,
+                y: area.top as i16,
+                width: (area.right - area.left) as u16,
+                height: (area.bottom - area.top) as u16,
             })
             .collect();
         let cut = || -> anyhow::Result<()> {
             for kind in [SK::BOUNDING, SK::INPUT] {
                 let (order, child) = (ClipOrdering::UNSORTED, self.child);
                 self.x
-                    .shape_rectangles(SO::SET, kind, order, child, 0, 0, &whole)?;
-                if !holes.is_empty() {
-                    self.x
-                        .shape_rectangles(SO::SUBTRACT, kind, order, child, 0, 0, &holes)?;
-                }
+                    .shape_rectangles(SO::SET, kind, order, child, 0, 0, &shown)?;
             }
             self.x.get_input_focus()?.reply()?;
             page.queue_draw();
