@@ -401,7 +401,8 @@ impl InstalledExtension {
             .chain(files)
             .chain(shape)
             .chain(whole_folder);
-        let as_before = drop_provider_oauth.then_some(ours.api);
+        let keeps_its_api = drop_provider_oauth && self.is_known_to(api);
+        let as_before = keeps_its_api.then_some(ours.api);
         let least = least.chain(as_before).max().unwrap_or(1);
         let manifest = manifest.written_for(least.min(api))?;
         let is_known = ours_in(&manifest).is_ok_and(|ours| ours.is_all_known().is_ok());
@@ -414,7 +415,7 @@ impl InstalledExtension {
         }
         let build = |drop_html: bool| -> Result<Package, bool> {
             let manifest: Arc<str> = self
-                .manifest_for_with(api, drop_html, false)
+                .manifest_for_with(api, drop_html, true)
                 .ok_or(false)?
                 .into();
             let is_in_the_old_shape = |manifest: &str| {
