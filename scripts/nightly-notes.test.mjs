@@ -51,6 +51,7 @@ test('the titles of what is in a nightly, the largest first', () => {
   const { page, phone } = notes(from);
   const stable = write(commits(from, repo), from, 'v0.4.1');
   assert.match(stable.page, /still in beta/);
+  assert.match(stable.page, /\]\(https:\/\/meh\.tools\/iphone\)/);
   assert.doesNotMatch(stable.page, /Nobody has tried/);
   const shown = page.split('\n').filter((line) => /^(##|-)/.test(line));
   assert.deepEqual(shown, ['## New', '- Add', '## Changed for you', '- Move', '## Fixed', '- Large', '- Small', '- Accént', '- On a Mac', '- Shared']);

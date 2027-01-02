@@ -47,6 +47,8 @@ longer does. It never tells someone to do something.
   agents do inside.
 - **Each thing is there once.** What's new and was fixed before anybody had it is one line under New. What was added and taken back
   isn't there.
+- **A whole new part of meh comes first under New,** and its line says what it's for. If it arrived since the last release, it's never
+  under Changed, also if the last commits only turned it on for everyone.
 - **Left out:** refactoring, tests, tools for working on meh, how releases are made, the website, and what only a developer of meh
   would notice.
 - **True, and no more than that.** Don't guess, promise or praise. Use the names that things have in the app, and say where they are

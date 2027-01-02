@@ -7,6 +7,7 @@ const PARTS = { new: 'New', changed: 'Changed for you', fixed: 'Fixed' };
 const MOST_LINES = 12;
 const LONGEST_LINE = 300;
 const LONGEST_LEAD = 90;
+const IPHONE_BETA = 'For iPhone and iPad, [join the TestFlight beta](https://meh.tools/iphone).';
 const LONGEST_ANSWER = 64 * 1024;
 const NAMES_A_COMMIT = /^[0-9a-f]{12,40}$/;
 const HAS_A_LINK = /:\/\/|\bwww\.|\S@\S+\.\S/i;
@@ -94,7 +95,7 @@ export function write({ from, found }, since, tag, answer, people = []) {
   const written = fromAnswer(answer, found);
   const lines = written ?? fromTitles(found);
   const all = [
-    isNightly(tag) ? `What's new since ${last}. Nobody has tried this one by hand, so it may break.` : `What's new since ${last}. meh is still in beta.`,
+    isNightly(tag) ? `What's new since ${last}. Nobody has tried this one by hand, so it may break.` : `What's new since ${last}. meh is still in beta. ${IPHONE_BETA}`,
     page(lines) || (found.length ? '' : "There's nothing in it that you'd notice."),
     isNightly(tag) ? '' : thanks(people),
     `[Everything since ${last}](https://github.com/dcramer/meh/compare/${from}...${tag})`,
