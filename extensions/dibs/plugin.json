@@ -14,6 +14,9 @@
       "scopes": { "say": true },
       "panel": { "name": "dibs", "icon": "armchair" },
       "resources": { "board": "dibs://board/{repository}" },
+      "thread_events": [
+        { "event": "message.received", "arguments": { "repository": "{repository}", "branch": "{branch}" } }
+      ],
       "account": {
         "authorize": "https://dibs.sentry.dev/authorize",
         "token": "https://dibs.sentry.dev/token",
