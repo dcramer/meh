@@ -56,11 +56,8 @@ pub(crate) struct SiblingTab {
 
 fn is_cross_thread_shared_key(key: &Key) -> bool {
     match key {
-        Key::Artifact(_)
-        | Key::Automation(_)
-        | Key::Space(_)
-        | Key::Page(_)
-        | Key::PullRequest(_) => true,
+        Key::Artifact(_) | Key::Automation(_) | Key::Space(_) | Key::PullRequest(_) => true,
+        Key::Page(url) => local_port(url).is_none(),
         Key::File(path) | Key::Picture(path) => path.trim().starts_with('/'),
         _ => false,
     }
@@ -369,7 +366,10 @@ impl Shell {
     ) {
         let index = &self.hub.read(cx).index;
         let is_open_here = |here: &ThreadId| {
-            root_of(index, *here) == root_of(index, thread) && self.side.tabs.has_tab(&tab.key)
+            let is_its = *here == thread || is_cross_thread_shared_key(&tab.key);
+            is_its
+                && root_of(index, *here) == root_of(index, thread)
+                && self.side.tabs.has_tab(&tab.key)
         };
         let here = self.side.thread.filter(is_open_here);
         let owner = here.unwrap_or_else(|| {
@@ -1637,5 +1637,12 @@ mod tests {
                 });
             },
         );
+    }
+
+    #[test]
+    fn a_page_on_a_device_belongs_to_its_own_thread() {
+        let page = |url: &str| Key::Page(url.to_owned());
+        assert!(!is_cross_thread_shared_key(&page("http://localhost:5173/")));
+        assert!(is_cross_thread_shared_key(&page("https://acme.dev/")));
     }
 }
