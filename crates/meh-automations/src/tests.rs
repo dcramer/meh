@@ -363,7 +363,10 @@ fn envelope_classifies_autonomous_vs_approval_updates_and_prompt_newlines() {
         |its| its.to_string(),
     )
     .unwrap();
-    assert!(matches!(to_once, UpdateCheck::NeedsApproval { .. }));
+    let UpdateCheck::NeedsApproval { proposed, .. } = to_once else {
+        panic!("one run in place of many needs approval");
+    };
+    assert_eq!(proposed.envelope.min_interval_ms, MIN_INTERVAL_MS);
 
     let slowed = apply_approval_edit(
         &def,
@@ -628,6 +631,13 @@ fn cron_jitter_dst_active_hours_miss_policy_and_expired_once() {
         let planned = compute_next_run_ms(&once, None, &env_hourly, Some(last), last);
         assert_eq!(planned.unwrap(), next, "runs from before don't count");
     }
+    let missed = AutomationSchedule::Once { at_ms: scheduled };
+    let planned = compute_next_run_ms(&missed, Some(&hours), &env_hours, None, outside);
+    let opens = planned.unwrap().unwrap();
+    assert!(
+        opens > outside,
+        "it waits for its hours and isn't due at once"
+    );
 }
 
 struct StubHost {
