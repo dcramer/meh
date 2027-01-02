@@ -301,6 +301,45 @@ impl Shell {
         self.ask_for_rename("Rename this artifact", current_name, rename, window, cx);
     }
 
+    pub(crate) fn edit_artifact_settings(
+        &mut self,
+        artifact: ArtifactId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(summary) = self.hub.read(cx).index.artifacts.get(&artifact) else {
+            return;
+        };
+        let current_name = summary.name.clone();
+        let initial_trimmed = current_name.trim().to_owned();
+        let current_icon = summary.icon.clone();
+        let save = move |shell: &mut Self,
+                         typed: String,
+                         icon: Option<Option<String>>,
+                         _: &mut Window,
+                         cx: &mut Context<Self>| {
+            let name = normalize_name(&typed).map_err(|why| ui::sentence(&why))?;
+            let command = if name == initial_trimmed {
+                let Some(live_name) = shell
+                    .hub
+                    .read(cx)
+                    .index
+                    .artifacts
+                    .get(&artifact)
+                    .map(|summary| summary.name.clone())
+                else {
+                    return Ok::<_, String>(());
+                };
+                ArtifactCommand::updates(artifact, live_name, icon)
+            } else {
+                ArtifactCommand::updates_seen(artifact, name, icon, Some(initial_trimmed.clone()))
+            };
+            shell.change_artifact(command, cx);
+            Ok::<_, String>(())
+        };
+        self.ask_for_artifact_settings(&current_name, current_icon, save, window, cx);
+    }
+
     fn confirm_delete_artifact(
         &mut self,
         artifact: ArtifactId,
@@ -413,13 +452,24 @@ impl Shell {
                 stays_open: true,
                 sits: Sits::Below,
                 ..Line::new(toggle_label, move |shell, _, cx| {
-                    if let Some(Overlay::List(list)) = &mut shell.over
-                        && let Kind::ThreadArtifacts {
-                            shows_archived: ref mut shown,
-                            ..
-                        } = list.kind
-                    {
-                        *shown = !*shown;
+                    let chosen = match &mut shell.over {
+                        Some(Overlay::List(list)) => {
+                            if let Kind::ThreadArtifacts {
+                                shows_archived: ref mut shown,
+                                ..
+                            } = list.kind
+                            {
+                                *shown = !*shown;
+                                Some(list.chosen)
+                            } else {
+                                None
+                            }
+                        }
+                        _ => None,
+                    };
+                    if let Some(chosen) = chosen {
+                        let len = shell.lines(cx).len();
+                        shell.choose(chosen.min(len.saturating_sub(1)));
                         cx.notify();
                     }
                 })
@@ -570,6 +620,7 @@ impl Shell {
             Action::Pin => return self.pin_artifact(artifact, true, window, cx),
             Action::Unpin => return self.pin_artifact(artifact, false, window, cx),
             Action::Rename => return self.rename_artifact(artifact, &name, window, cx),
+            Action::Settings => return self.edit_artifact_settings(artifact, window, cx),
             Action::OpenThread(thread) => return self.go(At::Thread(thread), window, cx),
             Action::MoveTo(thread) => return self.move_artifact(artifact, thread, cx),
             Action::Archive => {
@@ -1274,6 +1325,177 @@ mod tests {
                                 .artifact_menu_lines(artifact_id, ArtifactMenuPlace::Standalone, cx)
                                 .expect("read-only artifact lines");
                             assert!(!ro_lines.iter().any(|l| l.title == "Rename"));
+                            assert!(!ro_lines.iter().any(|l| l.title == "Settings"));
+                        });
+                    })
+                    .unwrap();
+            },
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn artifact_settings_dialog_updates_name_and_icon_and_preserves_custom_icon() {
+        use crate::linux::mock_shell::{draws, runs_in_a_window};
+        use crate::overlays::Overlay;
+        use meh_client_mock::Scenario;
+        use meh_proto::{
+            artifact::{ArtifactKind, ArtifactSummary},
+            id::ArtifactId,
+        };
+
+        runs_in_a_window(
+            "panel::artifact_menu::tests::artifact_settings_dialog_updates_name_and_icon_and_preserves_custom_icon",
+            Scenario::Spaces,
+            async move |shell, window, cx| {
+                draws(2, window, cx).await;
+
+                let (project_thread, artifact_id) = window
+                    .update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            let (&project_thread, _) = shell
+                                .hub
+                                .read(cx)
+                                .index
+                                .threads
+                                .iter()
+                                .find(|(_, l)| {
+                                    l.summary.archived.is_none()
+                                        && !l.summary.has_expired()
+                                        && l.summary.parent.is_none()
+                                        && l.target.project().is_some()
+                                })
+                                .expect("project thread");
+                            let artifact_id = ArtifactId::made_at(77_019);
+                            let summary = ArtifactSummary {
+                                id: artifact_id,
+                                kind: ArtifactKind::Widget,
+                                owner: project_thread,
+                                owner_device: None,
+                                ownership_generation: 0,
+                                name: "Metrics".to_owned(),
+                                icon: Some("table".to_owned()),
+                                latest_version: 1,
+                                state_schema_version: 1,
+                                state_rev: 0,
+                                has_errors: false,
+                                is_sandboxed: false,
+                                created_at_ms: 1,
+                                updated_at_ms: 2,
+                                archived_at_ms: None,
+                            };
+                            shell.hub.update(cx, |hub, cx| {
+                                hub.board.index.beneath(|index| {
+                                    index.artifacts.insert(artifact_id, summary.clone());
+                                });
+                                cx.notify();
+                            });
+                            shell.go(At::Thread(project_thread), window, cx);
+                            shell.open_tab_in(
+                                project_thread,
+                                Tab::artifact(&summary),
+                                false,
+                                window,
+                                cx,
+                            );
+                            (project_thread, artifact_id)
+                        })
+                    })
+                    .unwrap();
+                draws(2, window, cx).await;
+
+                window
+                    .update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            let lines = shell
+                                .artifact_menu_lines(
+                                    artifact_id,
+                                    ArtifactMenuPlace::SplitTab {
+                                        thread: project_thread,
+                                        on_tab: true,
+                                    },
+                                    cx,
+                                )
+                                .expect("artifact menu lines");
+                            assert!(
+                                lines
+                                    .iter()
+                                    .any(|l| l.title == "Rename" && l.icon == Some("pencil"))
+                            );
+                            let settings_then = lines
+                                .into_iter()
+                                .find(|l| l.title == "Settings" && l.icon == Some("settings"))
+                                .and_then(|l| l.then)
+                                .expect("Settings line");
+                            settings_then(shell, window, cx);
+
+                            let Some(Overlay::Dialog(dialog)) = &shell.over else {
+                                panic!("artifact settings dialog should be open");
+                            };
+                            assert_eq!(dialog.title, "Artifact settings");
+                            assert_eq!(dialog.button, "Save");
+                            assert!(!dialog.field_is_ready(cx));
+                            let settings =
+                                dialog.artifact_settings.clone().expect("settings state");
+                            shell.hub.update(cx, |hub, cx| {
+                                hub.board.index.beneath(|index| {
+                                    index.artifacts.get_mut(&artifact_id).unwrap().name =
+                                        "Live Metrics".to_owned();
+                                });
+                                cx.notify();
+                            });
+                            settings.set_icon(Some("rocket".to_owned()));
+                            assert!(dialog.field_is_ready(cx), "icon-only change enables Save");
+                            shell.agree(window, cx);
+
+                            let stale_tab =
+                                Tab::new(Key::Artifact(artifact_id), "Metrics", "layout-grid");
+                            assert_eq!(
+                                shell.tab_title(&stale_tab, cx),
+                                "Live Metrics",
+                                "icon-only save must preserve concurrent rename"
+                            );
+                            assert_eq!(shell.tab_icon(&stale_tab, cx), "rocket");
+
+                            shell.edit_artifact_settings(artifact_id, window, cx);
+                            let Some(Overlay::Dialog(dialog)) = &shell.over else {
+                                panic!("artifact settings dialog should reopen for reset");
+                            };
+                            let settings =
+                                dialog.artifact_settings.clone().expect("settings state");
+                            settings.set_icon(None);
+                            assert!(dialog.field_is_ready(cx));
+                            shell.agree(window, cx);
+                            assert_eq!(shell.tab_icon(&stale_tab, cx), "layout-grid");
+
+                            let custom_id = ArtifactId::made_at(77_020);
+                            shell.hub.update(cx, |hub, cx| {
+                                hub.board.index.beneath(|index| {
+                                    let mut custom = index.artifacts[&artifact_id].clone();
+                                    custom.id = custom_id;
+                                    custom.name = "Custom Icon".to_owned();
+                                    custom.icon = Some("table".to_owned());
+                                    index.artifacts.insert(custom_id, custom);
+                                });
+                                cx.notify();
+                            });
+                            shell.edit_artifact_settings(custom_id, window, cx);
+                            let Some(Overlay::Dialog(dialog)) = &shell.over else {
+                                panic!("artifact settings dialog should open for custom icon");
+                            };
+                            let field = dialog.field.clone().expect("name field");
+                            field.update(cx, |f, cx| {
+                                f.set_value("Ops Metrics".to_owned(), window, cx)
+                            });
+                            assert!(dialog.field_is_ready(cx));
+                            shell.agree(window, cx);
+                            let index = &shell.hub.read(cx).index;
+                            assert_eq!(index.artifacts[&custom_id].name, "Ops Metrics");
+                            assert_eq!(
+                                index.artifacts[&custom_id].icon.as_deref(),
+                                Some("table"),
+                                "custom agent icon outside GLYPHS must be preserved when untouched"
+                            );
                         });
                     })
                     .unwrap();

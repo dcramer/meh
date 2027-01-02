@@ -7,6 +7,7 @@ struct ArtifactsSheet: View {
     @State private var typed = ""
     @State private var showsArchived = false
     @State private var renaming: ThreadArtifactItem?
+    @State private var editing: ArtifactSettingsTarget?
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
@@ -68,10 +69,10 @@ struct ArtifactsSheet: View {
                         ArtifactsSheetRow(item: item) {
                             choose(.artifact(item.id, item.name))
                         } onAction: { action in
-                            if case .rename = action {
-                                renaming = item
-                            } else {
-                                onAction(action, item)
+                            switch action {
+                            case .rename: renaming = item
+                            case .settings: editing = ArtifactSettingsTarget(id: item.id, name: item.name, icon: item.icon)
+                            default: onAction(action, item)
                             }
                         }
                     }
@@ -110,6 +111,11 @@ struct ArtifactsSheet: View {
         .sheet(item: $renaming) { item in
             NameDialog(title: "Rename this artifact", action: "Rename", label: "Name", initial: item.name) { name in
                 if name != item.name { gateway.artifact.rename(artifact: item.id, name: name) }
+            }
+        }
+        .sheet(item: $editing) { item in
+            ArtifactSettingsSheet(initialName: item.name, initialIcon: item.icon) { name, icon in
+                gateway.artifact.update(artifact: item.id, name: name, icon: icon)
             }
         }
     }

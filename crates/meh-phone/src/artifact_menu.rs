@@ -12,6 +12,7 @@ fn action_of(action: Action) -> ArtifactMenuAction {
         Action::Archive => ArtifactMenuAction::Archive,
         Action::Restore => ArtifactMenuAction::Restore,
         Action::Rename => ArtifactMenuAction::Rename,
+        Action::Settings => ArtifactMenuAction::Settings,
         Action::ShowHistory => ArtifactMenuAction::ShowHistory,
         Action::ViewSource => ArtifactMenuAction::ViewSource,
         Action::ExportHtml => ArtifactMenuAction::ExportHtml,
@@ -89,7 +90,7 @@ mod tests {
     use super::*;
     use meh_proto::id::ThreadId;
 
-    fn every_action() -> [Action; 16] {
+    fn every_action() -> [Action; 17] {
         let thread = ThreadId::made_at(1);
         [
             Action::Ask,
@@ -97,6 +98,7 @@ mod tests {
             Action::Pin,
             Action::Unpin,
             Action::Rename,
+            Action::Settings,
             Action::OpenThread(thread),
             Action::MoveTo(thread),
             Action::ShowHistory,

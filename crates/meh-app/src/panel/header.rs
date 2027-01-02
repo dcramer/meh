@@ -26,6 +26,19 @@ impl Shell {
         }
     }
 
+    pub(crate) fn tab_icon(&self, tab: &meh_client::tabs::Tab, cx: &App) -> String {
+        match &tab.key {
+            Key::Artifact(id) => self.hub.read(cx).index.artifacts.get(id).map_or_else(
+                || tab.icon.clone(),
+                |summary| {
+                    crate::ui::known_icon(summary.icon.as_deref().unwrap_or("layout-grid"))
+                        .to_owned()
+                },
+            ),
+            _ => tab.icon.clone(),
+        }
+    }
+
     pub(crate) fn pull_request_in(&self, key: &Key, cx: &App) -> Option<(&'static str, Tone)> {
         self.pull_request_of(self.side.thread?, key, cx)
     }

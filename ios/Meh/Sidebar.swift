@@ -71,6 +71,7 @@ struct Sidebar: View {
     @State private var foundNote: String?
     @State private var showsReachability = false
     @State private var renamingArtifact: RenamedArtifact?
+    @State private var editingArtifact: ArtifactSettingsTarget?
     @State private var visibleFound: Set<String> = []
     @State private var drag = RowDrag()
     @State private var menu = RowMenu()
@@ -174,7 +175,9 @@ struct Sidebar: View {
                                         }
                                         .buttonStyle(Press())
                                         Menu {
-                                            ArtifactMenu(menu: item.menu) { run($0, on: item.id, named: item.name) }
+                                            ArtifactMenu(menu: item.menu) {
+                                                run($0, on: item.id, named: item.name, icon: item.icon)
+                                            }
                                         } label: {
                                             Icon(name: "ellipsis", size: 14)
                                                 .foregroundStyle(look.faint)
@@ -190,7 +193,9 @@ struct Sidebar: View {
                                             .fill(isOpen ? look.pick : .clear)
                                     }
                                     .contextMenu {
-                                        ArtifactMenu(menu: item.menu) { run($0, on: item.id, named: item.name) }
+                                        ArtifactMenu(menu: item.menu) {
+                                            run($0, on: item.id, named: item.name, icon: item.icon)
+                                        }
                                     }
                                 }
                             }
@@ -281,6 +286,11 @@ struct Sidebar: View {
                 if name != artifact.name { gateway.artifact.rename(artifact: artifact.id, name: name) }
             }
         }
+        .sheet(item: $editingArtifact) { artifact in
+            ArtifactSettingsSheet(initialName: artifact.name, initialIcon: artifact.icon) { name, icon in
+                gateway.artifact.update(artifact: artifact.id, name: name, icon: icon)
+            }
+        }
         .sheet(
             item: Binding(
                 get: { gateway.threadArtifacts },
@@ -301,7 +311,7 @@ struct Sidebar: View {
                     gateway.threadArtifacts = nil
                     gateway.tell(["ask": "close_thread_artifacts"])
                 }
-                run(action, on: item.id, named: item.name)
+                run(action, on: item.id, named: item.name, icon: item.icon)
             }
         }
     }
@@ -412,7 +422,9 @@ struct Sidebar: View {
                                 }
                                 .buttonStyle(Press())
                                 Menu {
-                                    ArtifactMenu(menu: art.menu) { run($0, on: art.id, named: art.name) }
+                                    ArtifactMenu(menu: art.menu) {
+                                        run($0, on: art.id, named: art.name, icon: art.icon)
+                                    }
                                 } label: {
                                     Icon(name: "ellipsis", size: 14)
                                         .foregroundStyle(look.faint)
@@ -526,12 +538,13 @@ struct Sidebar: View {
         choose(chosen)
     }
 
-    private func run(_ action: ArtifactMenuAction, on artifact: String, named name: String) {
+    private func run(_ action: ArtifactMenuAction, on artifact: String, named name: String, icon: String?) {
         switch action {
         case .pin, .moveTo, .archive, .restore:
             if let command = action.command { gateway.artifact.send(command, for: artifact) }
         case .open: go(.artifact(artifact, name))
         case .rename: renamingArtifact = RenamedArtifact(id: artifact, name: name)
+        case .settings: editingArtifact = ArtifactSettingsTarget(id: artifact, name: name, icon: icon)
         case .ask, .showHistory, .viewSource, .exportHtml, .reload, .pauseInspection, .resumeInspection, .delete,
             .openExtension, .openThread, .submenu:
             break

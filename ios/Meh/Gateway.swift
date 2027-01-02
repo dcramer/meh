@@ -345,6 +345,7 @@ final class Gateway {
     private(set) var workers = 0
     var pinnedPages: [SidebarPage] = []
     var pinnedArtifacts: [PinnedArtifact] = []
+    var artifactGlyphs: [String] = []
     var pageGroups: [SidebarPageGroup] = []
     var unpinnedPagesUnread: UnreadTone?
     var sections: [SidebarSection] = []
@@ -1216,6 +1217,7 @@ final class Gateway {
         isSynced = false
         pinnedPages = []
         pinnedArtifacts = []
+        artifactGlyphs = []
         threadArtifacts = nil
         pageGroups = []
         unpinnedPagesUnread = nil
@@ -1276,6 +1278,7 @@ final class Gateway {
         workers = view.workers
         pinnedPages = typed.pages
         pinnedArtifacts = typed.pinnedArtifacts
+        artifactGlyphs = typed.artifactGlyphs
         pageGroups = typed.pageGroups
         unpinnedPagesUnread = typed.unpinnedPagesUnread
         sections = typed.sections

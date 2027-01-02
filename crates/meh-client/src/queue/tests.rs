@@ -85,6 +85,7 @@ fn a_pin_waits_for_what_its_artifact_still_has_to_do() {
 fn renames_artifact(name: &str, was: Option<&str>) -> Change {
     artifact(ArtifactChange::Rename {
         name: name.into(),
+        icon: None,
         was: was.map(Into::into),
     })
 }

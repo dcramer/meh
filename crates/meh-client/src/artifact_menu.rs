@@ -19,6 +19,7 @@ pub enum Action {
     Pin,
     Unpin,
     Rename,
+    Settings,
     OpenThread(ThreadId),
     MoveTo(ThreadId),
     ShowHistory,
@@ -82,6 +83,7 @@ impl Action {
             Self::Pin => ("Pin", "pin"),
             Self::Unpin => ("Unpin", "pin-off"),
             Self::Rename => ("Rename", "pencil"),
+            Self::Settings => ("Settings", icons::SETTINGS),
             Self::OpenThread(_) => ("Open thread", "corner-left-up"),
             Self::MoveTo(_) => ("Move", "arrow-right"),
             Self::ShowHistory => ("Version history…", "rotate-ccw-clock"),
@@ -208,6 +210,7 @@ pub fn groups(index: &Index, summary: &ArtifactSummary, context: &MenuContext) -
     let last = [
         item(can_operate, pin),
         item(can_operate, Some(Action::Rename)),
+        item(can_operate, Some(Action::Settings)),
     ];
     let thread = context.opens_thread.then(|| thread_entry(index, summary));
     let moves = can_operate.then(|| move_entry(index, summary));
@@ -246,7 +249,7 @@ pub fn row_groups(
         return vec![];
     }
     let pin = pin_action(index, summary);
-    let first = pin.into_iter().chain([Action::Rename]);
+    let first = pin.into_iter().chain([Action::Rename, Action::Settings]);
     vec![
         first.map(Action::item).collect(),
         vec![archive_action(summary).item()],
@@ -338,7 +341,7 @@ mod tests {
         assert_eq!(
             names(&bench, id, &admin()),
             [
-                vec!["Ask about this", "Pin", "Rename"],
+                vec!["Ask about this", "Pin", "Rename", "Settings"],
                 vec!["Inspect"],
                 vec!["Archive", "Delete…"]
             ]
@@ -351,7 +354,7 @@ mod tests {
         assert_eq!(
             names(&bench, id, &admin()),
             [
-                vec!["Ask about this", "Rename"],
+                vec!["Ask about this", "Rename", "Settings"],
                 vec!["Inspect"],
                 vec!["Restore", "Delete…"]
             ]
@@ -377,7 +380,7 @@ mod tests {
         assert!(row_groups(&bench.index, summary, false).is_empty());
         let row = row_groups(&bench.index, summary, true).concat();
         let row: Vec<_> = row.iter().map(|its| its.name.as_str()).collect();
-        assert_eq!(row, ["Pin", "Rename", "Archive"]);
+        assert_eq!(row, ["Pin", "Rename", "Settings", "Archive"]);
     }
 
     #[test]

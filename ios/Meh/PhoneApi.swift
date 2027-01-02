@@ -17,6 +17,7 @@ enum ArtifactMenuAction: Decodable, Hashable, Sendable {
     case archive
     case restore
     case rename
+    case settings
     case showHistory
     case viewSource
     case exportHtml
@@ -49,6 +50,7 @@ enum ArtifactMenuAction: Decodable, Hashable, Sendable {
         case "archive": self = .archive
         case "restore": self = .restore
         case "rename": self = .rename
+        case "settings": self = .settings
         case "show_history": self = .showHistory
         case "view_source": self = .viewSource
         case "export_html": self = .exportHtml
@@ -444,6 +446,7 @@ enum MoveDirection: String, Codable, Sendable {
 }
 
 struct PhoneView: Decodable, Hashable, Sendable {
+    var artifactGlyphs: [String]
     var devices: DeviceList
     var last: LastOpen?
     var pageGroups: [SidebarPageGroup]

@@ -7,8 +7,8 @@ extension ArtifactMenuAction {
         case .moveTo(let thread): ["do": "move", "thread": thread]
         case .archive: ["do": "archive"]
         case .restore: ["do": "restore"]
-        case .open, .ask, .rename, .showHistory, .viewSource, .exportHtml, .reload, .pauseInspection, .resumeInspection,
-            .delete, .openExtension, .openThread, .submenu:
+        case .open, .ask, .rename, .settings, .showHistory, .viewSource, .exportHtml, .reload, .pauseInspection,
+            .resumeInspection, .delete, .openExtension, .openThread, .submenu:
             nil
         }
     }

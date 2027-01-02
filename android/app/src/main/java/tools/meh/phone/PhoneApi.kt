@@ -51,6 +51,10 @@ sealed interface ArtifactMenuAction {
     data object Rename : ArtifactMenuAction
 
     @Serializable
+    @SerialName("settings")
+    data object Settings : ArtifactMenuAction
+
+    @Serializable
     @SerialName("show_history")
     data object ShowHistory : ArtifactMenuAction
 
@@ -473,6 +477,7 @@ enum class MoveDirection {
 
 @Serializable
 data class PhoneView(
+    @SerialName("artifact_glyphs") val artifactGlyphs: List<String>,
     val devices: DeviceList,
     val last: LastOpen?,
     @SerialName("page_groups") val pageGroups: List<SidebarPageGroup>,

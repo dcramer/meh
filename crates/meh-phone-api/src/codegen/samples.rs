@@ -365,6 +365,7 @@ fn artifact_menus() -> Vec<Vec<Vec<ArtifactMenuItem>>> {
         ArtifactMenuAction::Archive,
         ArtifactMenuAction::Restore,
         ArtifactMenuAction::Rename,
+        ArtifactMenuAction::Settings,
         ArtifactMenuAction::OpenExtension {
             extension_id: text("own:share"),
         },
@@ -567,6 +568,7 @@ fn views() -> Vec<PhoneView> {
         threads: BTreeMap::new(),
         projects: vec![],
         devices: DeviceList::default(),
+        artifact_glyphs: vec![],
     };
     let ids = [thread(), OTHER_THREAD.parse().unwrap()];
     let most = PhoneView {
@@ -591,6 +593,7 @@ fn views() -> Vec<PhoneView> {
             name: text("calc"),
         }],
         devices: device_lists().remove(1),
+        artifact_glyphs: vec![text("house"), text("rocket")],
     };
     vec![least, most]
 }

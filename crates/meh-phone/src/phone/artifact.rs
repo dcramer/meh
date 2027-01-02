@@ -24,7 +24,8 @@ use meh_link::{
 };
 use meh_proto::{
     artifact::{
-        ArtifactKind, ArtifactMessageOrigin, ArtifactSummary, StateMutationOutcome, normalize_name,
+        ArtifactKind, ArtifactMessageOrigin, ArtifactSummary, StateMutationOutcome, normalize_icon,
+        normalize_name,
     },
     id::{ArtifactId, DeviceId, ThreadId},
 };
@@ -1139,10 +1140,28 @@ impl Actor {
         }
         let does = match command {
             ArtifactDoes::Pin { pinned } => return self.pin_artifact(artifact, pinned),
-            ArtifactDoes::Rename { name } => match normalize_name(&name) {
-                Ok(name) => return self.change_artifact(ArtifactCommand::renames(artifact, name)),
-                Err(why) => return self.toast_cant(&why),
-            },
+            ArtifactDoes::Rename { name, icon } => {
+                let name = match name {
+                    Some(raw) => match normalize_name(&raw) {
+                        Ok(name) => name,
+                        Err(why) => return self.toast_cant(&why),
+                    },
+                    None => {
+                        let Some(summary) = self.board.index.artifacts.get(&artifact) else {
+                            return;
+                        };
+                        summary.name.clone()
+                    }
+                };
+                let icon = match icon {
+                    None => None,
+                    Some(raw) => match normalize_icon(raw.as_deref()) {
+                        Ok(clean) => Some(clean),
+                        Err(why) => return self.toast_cant(&why),
+                    },
+                };
+                return self.change_artifact(ArtifactCommand::updates(artifact, name, icon));
+            }
             ArtifactDoes::Move { thread } => {
                 let asked = ArtifactCommand::moves(&self.board.index, artifact, thread);
                 if let Some(asked) = asked {

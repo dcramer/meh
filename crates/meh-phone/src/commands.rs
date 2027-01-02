@@ -897,9 +897,18 @@ pub enum Does {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 pub enum ArtifactDoes {
-    Pin { pinned: bool },
-    Rename { name: String },
-    Move { thread: ThreadId },
+    Pin {
+        pinned: bool,
+    },
+    Rename {
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default, deserialize_with = "meh_proto::compat_serde::double_option")]
+        icon: Option<Option<String>>,
+    },
+    Move {
+        thread: ThreadId,
+    },
     Archive,
     Restore,
     Delete,

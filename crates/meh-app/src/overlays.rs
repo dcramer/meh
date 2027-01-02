@@ -436,6 +436,7 @@ pub struct Dialog {
     removes: bool,
     pub option: Option<DialogOption>,
     pub artifacts: Option<DialogArtifactDisposition>,
+    pub artifact_settings: Option<DialogArtifactSettings>,
     pub stop_threads: Option<Box<StopThreads>>,
     pub(crate) blockers_task: Option<Task<()>>,
     pub button: String,
@@ -462,6 +463,7 @@ impl Dialog {
             removes: false,
             option: None,
             artifacts: None,
+            artifact_settings: None,
             stop_threads: None,
             blockers_task: None,
             button: String::new(),
@@ -481,12 +483,187 @@ impl Dialog {
         if trimmed.is_empty() {
             return false;
         }
+        if let Some(settings) = &self.artifact_settings {
+            return settings.is_ready(trimmed);
+        }
         if let Some(initial) = &self.require_change_from
             && trimmed == initial
         {
             return false;
         }
         true
+    }
+}
+
+#[derive(Clone)]
+pub struct DialogArtifactSettings {
+    initial_name: String,
+    initial_icon: Option<String>,
+    selected_icon: Rc<std::cell::RefCell<Option<String>>>,
+    hovered_glyph: Rc<Cell<Option<&'static str>>>,
+}
+
+impl DialogArtifactSettings {
+    pub fn new(name: &str, icon: Option<String>) -> Self {
+        Self {
+            initial_name: name.trim().to_owned(),
+            initial_icon: icon.clone(),
+            selected_icon: Rc::new(std::cell::RefCell::new(icon)),
+            hovered_glyph: Rc::new(Cell::new(None)),
+        }
+    }
+
+    pub fn is_ready(&self, trimmed_name: &str) -> bool {
+        !trimmed_name.is_empty()
+            && (trimmed_name != self.initial_name
+                || *self.selected_icon.borrow() != self.initial_icon)
+    }
+
+    pub fn icon_patch(&self) -> Option<Option<String>> {
+        let next = self.selected_icon.borrow().clone();
+        if next == self.initial_icon {
+            None
+        } else {
+            Some(next)
+        }
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn set_icon(&self, icon: Option<String>) {
+        *self.selected_icon.borrow_mut() = icon;
+    }
+
+    fn render_preview(&self, cx: &App) -> Stateful<Div> {
+        let look = look(cx);
+        let current = self.selected_icon.borrow();
+        let icon_name = ui::known_icon(current.as_deref().unwrap_or("layout-grid"));
+        div()
+            .id("artifact-settings-preview")
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(34.))
+            .rounded(ui::corner::CONTROL)
+            .bg(look.raise)
+            .border_1()
+            .border_color(look.line)
+            .child(ui::icon(icon_name).size(px(18.)).text_color(look.text))
+    }
+
+    fn render_icon_picker(&self, holes: &ui::Holes, cx: &mut Context<Shell>) -> Div {
+        let look = look(cx);
+        let current = self.selected_icon.borrow().clone();
+        let shown_name = self
+            .hovered_glyph
+            .get()
+            .map(crate::icon_picker::glyph_name)
+            .or_else(|| {
+                current
+                    .as_deref()
+                    .filter(|glyph| meh_link::icons::GLYPHS.contains(glyph))
+                    .map(crate::icon_picker::glyph_name)
+            })
+            .unwrap_or_default();
+        let reset = current.is_some().then(|| {
+            let selected = self.selected_icon.clone();
+            ui::button("artifact-icon-reset", "Reset", Weight::Quiet, cx)
+                .text_color(look.quiet)
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    *selected.borrow_mut() = None;
+                    cx.notify();
+                }))
+        });
+        let columns = 12usize;
+        let mut cells: Vec<AnyElement> = meh_link::icons::GLYPHS
+            .iter()
+            .copied()
+            .map(|glyph| {
+                let is_selected = current.as_deref() == Some(glyph);
+                let selected = self.selected_icon.clone();
+                let hovered = self.hovered_glyph.clone();
+                let tone = if is_selected { look.text } else { look.quiet };
+                let icon = ui::icon(glyph).size(px(17.)).text_color(tone);
+                let name = crate::icon_picker::glyph_name(glyph);
+                let cell = ui::icon_button_with(
+                    icon,
+                    SharedString::from(format!("artifact-icon-{glyph}")),
+                    name,
+                    holes,
+                    cx,
+                )
+                .size(px(32.))
+                .aria_selected(is_selected)
+                .when(is_selected, |cell| cell.bg(look.pick))
+                .on_hover(cx.listener(move |_, on: &bool, _, cx| {
+                    if *on {
+                        hovered.set(Some(glyph));
+                    } else if hovered.get() == Some(glyph) {
+                        hovered.set(None);
+                    }
+                    cx.notify();
+                }))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    let mut slot = selected.borrow_mut();
+                    if slot.as_deref() == Some(glyph) {
+                        *slot = None;
+                    } else {
+                        *slot = Some(glyph.to_owned());
+                    }
+                    cx.notify();
+                }));
+                div()
+                    .flex()
+                    .flex_none()
+                    .size(px(36.))
+                    .items_center()
+                    .justify_center()
+                    .child(cell)
+                    .into_any_element()
+            })
+            .collect();
+        let mut rows = Vec::new();
+        while !cells.is_empty() {
+            let rest = cells.split_off(columns.min(cells.len()));
+            rows.push(div().flex().flex_none().justify_between().children(cells));
+            cells = rest;
+        }
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(px(6.))
+            .pt(px(4.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .h(px(24.))
+                    .child(ui::label("Icon", cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(ui::text::NOTE)
+                            .text_color(look.faint)
+                            .child(shown_name),
+                    )
+                    .children(reset),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .p(px(6.))
+                    .rounded(ui::corner::CARD)
+                    .bg(look.raise)
+                    .border_1()
+                    .border_color(look.line)
+                    .children(rows),
+            )
     }
 }
 
@@ -1471,6 +1648,33 @@ impl Shell {
         self.ask_for(title, value, "Rename", run, window, cx);
         if let Some(Overlay::Dialog(dialog)) = &mut self.over {
             dialog.require_change_from = Some(value.trim().to_owned());
+        }
+    }
+
+    pub fn ask_for_artifact_settings<A: Into<Answer>>(
+        &mut self,
+        name: &str,
+        icon: Option<String>,
+        run: impl Fn(&mut Self, String, Option<Option<String>>, &mut Window, &mut Context<Self>) -> A
+        + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let settings = DialogArtifactSettings::new(name, icon);
+        let submit_settings = settings.clone();
+        self.ask_for(
+            "Artifact settings",
+            name,
+            "Save",
+            move |shell, typed, window, cx| {
+                let icon_patch = submit_settings.icon_patch();
+                run(shell, typed, icon_patch, window, cx)
+            },
+            window,
+            cx,
+        );
+        if let Some(Overlay::Dialog(dialog)) = &mut self.over {
+            dialog.artifact_settings = Some(settings);
         }
     }
 
@@ -2816,6 +3020,7 @@ impl Shell {
         let connect_step = its.review.as_ref().and_then(|review| review.connect_step());
         let is_automation = dialog.automation_form.is_some();
         let size = if is_automation
+            || dialog.artifact_settings.is_some()
             || dialog.extra_action.is_some()
             || connect_step.is_some()
             || dialog.question.is_some()
@@ -2934,7 +3139,29 @@ impl Shell {
             .then(|| dialog::scrolls("details", px(10.), body, &dialog.scroll, cx));
         let field = dialog.field.as_ref().map(|field| {
             let input = ui::input(field).disabled(its.waits);
-            ui_inspector::field(dialog.title.clone(), input).flex_none()
+            let field_label = if dialog.artifact_settings.is_some() {
+                "Name".to_owned()
+            } else {
+                dialog.title.clone()
+            };
+            let input = ui_inspector::field(field_label, input);
+            if let Some(settings) = &dialog.artifact_settings {
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(settings.render_preview(cx))
+                    .child(input.flex_1().min_w_0())
+                    .into_any_element()
+            } else {
+                input.flex_none().into_any_element()
+            }
+        });
+        let artifact_icon_picker = dialog.artifact_settings.as_ref().map(|settings| {
+            settings
+                .render_icon_picker(&self.holes, cx)
+                .into_any_element()
         });
         let option = dialog.option.as_ref().map(|option| option.render(cx));
         let artifacts = dialog
@@ -2945,7 +3172,8 @@ impl Shell {
             .map(IntoElement::into_any_element)
             .into_iter()
             .chain(details.map(IntoElement::into_any_element))
-            .chain(field.map(IntoElement::into_any_element))
+            .chain(field)
+            .chain(artifact_icon_picker)
             .chain(option)
             .chain(artifacts)
             .chain(confirmation_says(its, cx));

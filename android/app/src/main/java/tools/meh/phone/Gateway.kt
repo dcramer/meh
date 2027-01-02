@@ -64,7 +64,8 @@ private val noView = PhoneView(
     sections = emptyList(),
     threads = emptyMap(),
     unpinnedPagesUnread = null,
-    waiting = emptyList()
+    waiting = emptyList(),
+    artifactGlyphs = emptyList()
 )
 
 data class SyncNote(val words: String, val isUpdating: Boolean)

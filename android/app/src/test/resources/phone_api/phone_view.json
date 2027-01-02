@@ -13,7 +13,8 @@
       "devices": [],
       "says": "",
       "is_old": false
-    }
+    },
+    "artifact_glyphs": []
   },
   {
     "pages": [
@@ -199,6 +200,14 @@
               "is_destructive": false,
               "action": {
                 "type": "rename"
+              }
+            },
+            {
+              "name": "Do it",
+              "icon": "pin",
+              "is_destructive": false,
+              "action": {
+                "type": "settings"
               }
             },
             {
@@ -455,6 +464,14 @@
                       "is_destructive": false,
                       "action": {
                         "type": "rename"
+                      }
+                    },
+                    {
+                      "name": "Do it",
+                      "icon": "pin",
+                      "is_destructive": false,
+                      "action": {
+                        "type": "settings"
                       }
                     },
                     {
@@ -969,6 +986,10 @@
       ],
       "says": "As of 5 minutes ago",
       "is_old": true
-    }
+    },
+    "artifact_glyphs": [
+      "house",
+      "rocket"
+    ]
   }
 ]

@@ -150,6 +150,13 @@ class ArtifactPageController(private val gateway: Gateway) {
         change(artifactId, "do" to "rename", "name" to name)
     }
 
+    fun update(artifactId: String, name: String?, iconChanged: Boolean, icon: String?) {
+        val pairs = mutableListOf<Pair<String, Any?>>("do" to "rename")
+        if (name != null) pairs.add("name" to name)
+        if (iconChanged) pairs.add("icon" to (icon ?: JSONObject.NULL))
+        change(artifactId, *pairs.toTypedArray())
+    }
+
     fun closePanel() {
         gateway.ask("close_artifact")
         state = null
@@ -312,6 +319,7 @@ fun ArtifactPage(
     var exportIncludeState by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember(artifactId) { mutableStateOf(false) }
     var showRename by remember(artifactId) { mutableStateOf(false) }
+    var showSettings by remember(artifactId) { mutableStateOf(false) }
     var restoreCandidate by remember { mutableStateOf<JSONObject?>(null) }
 
     DisposableEffect(thread, artifactId) {
@@ -389,6 +397,7 @@ fun ArtifactPage(
                                 openExtension = extensions.firstOrNull { it.str("extension") == action.extensionId }
                             ArtifactMenuAction.Ask -> gateway.artifact.compose(thread, artifactId, title)
                             ArtifactMenuAction.Rename -> showRename = true
+                            ArtifactMenuAction.Settings -> showSettings = true
                             ArtifactMenuAction.ShowHistory -> {
                                 gateway.artifact.listVersions()
                                 showHistory = true
@@ -565,6 +574,18 @@ fun ArtifactPage(
             initial = title,
             dismiss = { showRename = false },
             rename = { next -> gateway.artifact.rename(artifactId, next) }
+        )
+    }
+
+    if (showSettings) {
+        ArtifactSettingsSheet(
+            gateway = gateway,
+            initialName = title,
+            initialIcon = state?.str("icon")?.ifEmpty { null },
+            dismiss = { showSettings = false },
+            onSave = { nextName, iconChanged, nextIcon ->
+                gateway.artifact.update(artifactId, nextName, iconChanged, nextIcon)
+            }
         )
     }
 

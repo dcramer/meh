@@ -611,7 +611,7 @@ impl Shell {
 
     pub(crate) fn make_dragged_tab(
         &self,
-        tab: Tab,
+        mut tab: Tab,
         from: DragFrom,
         initial_at: Option<Value>,
         custom_title: Option<String>,
@@ -621,6 +621,7 @@ impl Shell {
         let thread = self.side.thread?;
         let root = root_of(&self.hub.read(cx).index, thread);
         let title = custom_title.unwrap_or_else(|| self.tab_title(&tab, cx));
+        tab.icon = self.tab_icon(&tab, cx);
         let draft_name = draft_name_for(&tab, &title);
         let pr = self.pull_request_of(thread, &tab.key, cx);
         Some(DraggedTab {

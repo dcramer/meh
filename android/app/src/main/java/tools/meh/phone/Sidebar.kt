@@ -72,6 +72,7 @@ fun Sidebar(
     var looking by remember { mutableStateOf(gateway.shot == "jump") }
     var showsReachability by remember { mutableStateOf(gateway.shot == "reachability") }
     var renamingArtifact by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var editingArtifact by remember { mutableStateOf<ArtifactSettingsTarget?>(null) }
     fun filled(words: String) = TextFieldValue(words, TextRange(words.length))
     var field by remember { mutableStateOf(filled(if (looking) gateway.typed.orEmpty() else "")) }
     val query = field.text
@@ -115,12 +116,13 @@ fun Sidebar(
         gateway.ask("chose", "thread" to (place as? Place.Thread)?.id)
         trail.go(place)
     }
-    fun run(action: ArtifactMenuAction, artifact: String, name: String) {
+    fun run(action: ArtifactMenuAction, artifact: String, name: String, icon: String?) {
         val command = action.command()
         when {
             command != null -> gateway.artifact.send(artifact, command)
             action == ArtifactMenuAction.Open -> go(Place.Artifact(artifact, name))
             action == ArtifactMenuAction.Rename -> renamingArtifact = artifact to name
+            action == ArtifactMenuAction.Settings -> editingArtifact = ArtifactSettingsTarget(artifact, name, icon)
         }
     }
     fun found(item: FoundItem) {
@@ -251,7 +253,7 @@ fun Sidebar(
                                 )
                                 Box {
                                     IconButton("ellipsis", "More for $name") { menuOpen = true }
-                                    ArtifactMenu(item.menu, menuOpen, { menuOpen = false }) { run(it, id, name) }
+                                    ArtifactMenu(item.menu, menuOpen, { menuOpen = false }) { run(it, id, name, item.icon) }
                                 }
                             }
                         }
@@ -350,7 +352,9 @@ fun Sidebar(
                                                 }
                                                 Box {
                                                     IconButton("ellipsis", "More for $artName") { artMenuOpen = true }
-                                                    ArtifactMenu(art.menu, artMenuOpen, { artMenuOpen = false }) { run(it, artId, artName) }
+                                                    ArtifactMenu(art.menu, artMenuOpen, { artMenuOpen = false }) {
+                                                        run(it, artId, artName, art.icon)
+                                                    }
                                                 }
                                             }
                                         }
@@ -499,6 +503,17 @@ fun Sidebar(
                 rename = { next -> gateway.artifact.rename(id, next) }
             )
         }
+        editingArtifact?.let { target ->
+            ArtifactSettingsSheet(
+                gateway = gateway,
+                initialName = target.name,
+                initialIcon = target.icon,
+                dismiss = { editingArtifact = null },
+                onSave = { nextName, iconChanged, nextIcon ->
+                    gateway.artifact.update(target.id, nextName, iconChanged, nextIcon)
+                }
+            )
+        }
         gateway.threadArtifacts?.let { sheet ->
             val closeSheet = {
                 gateway.threadArtifacts = null
@@ -512,7 +527,7 @@ fun Sidebar(
                 },
                 onAction = { action, item ->
                     if (action == ArtifactMenuAction.Open) closeSheet()
-                    run(action, item.id, item.name)
+                    run(action, item.id, item.name, item.icon)
                 },
                 dismiss = closeSheet
             )

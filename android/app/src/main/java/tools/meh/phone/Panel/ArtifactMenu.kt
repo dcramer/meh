@@ -9,7 +9,8 @@ internal fun ArtifactMenuAction.command(): JSONObject? = when (this) {
     is ArtifactMenuAction.MoveTo -> json("do" to "move", "thread" to thread)
     ArtifactMenuAction.Archive -> json("do" to "archive")
     ArtifactMenuAction.Restore -> json("do" to "restore")
-    ArtifactMenuAction.Open, ArtifactMenuAction.Ask, ArtifactMenuAction.Rename, ArtifactMenuAction.ShowHistory,
+    ArtifactMenuAction.Open, ArtifactMenuAction.Ask, ArtifactMenuAction.Rename, ArtifactMenuAction.Settings,
+    ArtifactMenuAction.ShowHistory,
     ArtifactMenuAction.ViewSource, ArtifactMenuAction.ExportHtml, ArtifactMenuAction.Reload,
     ArtifactMenuAction.PauseInspection, ArtifactMenuAction.ResumeInspection, ArtifactMenuAction.Delete,
     is ArtifactMenuAction.OpenExtension, is ArtifactMenuAction.OpenThread, is ArtifactMenuAction.Submenu -> null

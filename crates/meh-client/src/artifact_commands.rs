@@ -35,6 +35,12 @@ pub enum ArtifactChange {
     Restore,
     Rename {
         name: String,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "meh_proto::compat_serde::double_option"
+        )]
+        icon: Option<Option<String>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         was: Option<String>,
     },
@@ -71,11 +77,33 @@ impl ArtifactCommand {
     }
 
     pub fn renames(artifact: ArtifactId, name: String) -> Self {
-        Self::new(artifact, ArtifactChange::Rename { name, was: None })
+        Self::new(
+            artifact,
+            ArtifactChange::Rename {
+                name,
+                icon: None,
+                was: None,
+            },
+        )
+    }
+
+    pub fn updates(artifact: ArtifactId, name: String, icon: Option<Option<String>>) -> Self {
+        Self::updates_seen(artifact, name, icon, None)
+    }
+
+    pub fn updates_seen(
+        artifact: ArtifactId,
+        name: String,
+        icon: Option<Option<String>>,
+        was: Option<String>,
+    ) -> Self {
+        Self::new(artifact, ArtifactChange::Rename { name, icon, was })
     }
 
     pub fn seen_in(mut self, index: &Index) -> Self {
-        if let ArtifactChange::Rename { was, .. } = &mut self.does {
+        if let ArtifactChange::Rename { was, .. } = &mut self.does
+            && was.is_none()
+        {
             *was = index
                 .artifacts
                 .get(&self.artifact)
@@ -137,7 +165,12 @@ impl ArtifactCommand {
                 after.archived_at_ms.get_or_insert(at_ms);
             }
             ArtifactChange::Restore => after.archived_at_ms = None,
-            ArtifactChange::Rename { name, .. } => after.name.clone_from(name),
+            ArtifactChange::Rename { name, icon, .. } => {
+                after.name.clone_from(name);
+                if let Some(next_icon) = icon {
+                    after.icon.clone_from(next_icon);
+                }
+            }
             ArtifactChange::Delete => return None,
         }
         if after != *before {
@@ -193,7 +226,8 @@ impl ArtifactCommand {
             ArtifactChange::Move { .. } => "move",
             ArtifactChange::Archive => "archive",
             ArtifactChange::Restore => "restore",
-            ArtifactChange::Rename { .. } => "rename",
+            ArtifactChange::Rename { icon: Some(_), .. } => "update",
+            ArtifactChange::Rename { icon: None, .. } => "rename",
             ArtifactChange::Delete => "delete",
         };
         format!("Couldn't {did} {it}")
@@ -218,11 +252,9 @@ impl ArtifactCommand {
             },
             ArtifactChange::Archive => ManageArtifactAction::Archive,
             ArtifactChange::Restore => ManageArtifactAction::RestoreArchived,
-            ArtifactChange::Rename { name, was } => ManageArtifactAction::Rename {
-                name,
-                icon: None,
-                was,
-            },
+            ArtifactChange::Rename { name, icon, was } => {
+                ManageArtifactAction::Rename { name, icon, was }
+            }
             ArtifactChange::Delete => return link.set(DeleteArtifact { artifact }),
         };
         link.set(ManageArtifact { artifact, action })
@@ -460,5 +492,46 @@ mod tests {
         assert!(!archive.can_work_again(&bench.index, &refused(ErrorCode::MovedOn)));
         bench.index.artifacts.clear();
         assert!(!archive.can_work_again(&bench.index, &refused(ErrorCode::Offline)));
+    }
+
+    #[test]
+    fn updates_detects_icon_only_changes_and_preserves_untouched_icon() {
+        let mut bench = Bench::new();
+        let owner = bench.thread("Here", |_| {});
+        let mut item = summary(owner);
+        let original_name = item.name.clone();
+        item.icon = Some("table".to_owned());
+        bench.index.artifacts.insert(id(), item);
+
+        let unchanged = ArtifactCommand::updates(id(), original_name.clone(), None);
+        assert!(!unchanged.changes(&bench.index));
+
+        let name_only = ArtifactCommand::updates(id(), "Ops Board".to_owned(), None);
+        assert!(name_only.changes(&bench.index));
+        let applied = name_only
+            .applied(&bench.index, &bench.index.artifacts[&id()], 42)
+            .unwrap();
+        assert_eq!(applied.name, "Ops Board");
+        assert_eq!(applied.icon.as_deref(), Some("table"));
+
+        let icon_only =
+            ArtifactCommand::updates(id(), original_name.clone(), Some(Some("rocket".to_owned())));
+        assert!(icon_only.changes(&bench.index));
+        let applied = icon_only
+            .applied(&bench.index, &bench.index.artifacts[&id()], 42)
+            .unwrap();
+        assert_eq!(applied.name, original_name);
+        assert_eq!(applied.icon.as_deref(), Some("rocket"));
+        assert_eq!(
+            icon_only.didnt_happen(&bench.index),
+            format!("Couldn't update “{original_name}”")
+        );
+
+        let clear_icon = ArtifactCommand::updates(id(), original_name, Some(None));
+        assert!(clear_icon.changes(&bench.index));
+        let applied = clear_icon
+            .applied(&bench.index, &bench.index.artifacts[&id()], 42)
+            .unwrap();
+        assert_eq!(applied.icon, None);
     }
 }

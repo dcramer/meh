@@ -260,6 +260,10 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
         threads,
         projects: projects.collect(),
         devices,
+        artifact_glyphs: meh_link::icons::GLYPHS
+            .iter()
+            .map(|glyph| (*glyph).to_owned())
+            .collect(),
     };
     let mut view = json!({
         "heard": "view",

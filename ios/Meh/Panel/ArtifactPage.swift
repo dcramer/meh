@@ -158,6 +158,17 @@ final class ArtifactPageController {
         change(artifact, ["do": "rename", "name": name])
     }
 
+    func update(artifact: String, name: String?, icon: String??) {
+        var command: [String: Any] = ["do": "rename"]
+        if let name {
+            command["name"] = name
+        }
+        if let icon {
+            command["icon"] = icon ?? NSNull()
+        }
+        change(artifact, command)
+    }
+
     func closePanel() {
         gateway?.tell(["ask": "close_artifact"])
         state = nil
@@ -440,6 +451,7 @@ struct ArtifactPage: View {
     @State private var exportIncludeState = false
     @State private var showDeleteConfirm = false
     @State private var showRename = false
+    @State private var showSettings = false
     @State private var pendingRestore: ArtifactVersionItem?
     @State private var restoreCandidate: ArtifactVersionItem?
     @Environment(Gateway.self) private var gateway
@@ -462,6 +474,7 @@ struct ArtifactPage: View {
         case .openExtension(let id): openExtension = state?.extensions?.first { $0.ext == id }
         case .ask: gateway.artifact.compose(thread: thread, artifact: artifactId, name: title)
         case .rename: showRename = true
+        case .settings: showSettings = true
         case .showHistory:
             gateway.artifact.listVersions()
             showHistory = true
@@ -641,6 +654,11 @@ struct ArtifactPage: View {
         .sheet(isPresented: $showRename) {
             NameDialog(title: "Rename this artifact", action: "Rename", label: "Name", initial: title) { name in
                 if name != title { gateway.artifact.rename(artifact: artifactId, name: name) }
+            }
+        }
+        .sheet(isPresented: $showSettings) {
+            ArtifactSettingsSheet(initialName: title, initialIcon: state?.icon) { name, icon in
+                gateway.artifact.update(artifact: artifactId, name: name, icon: icon)
             }
         }
         .sheet(item: $restoreCandidate) { version in

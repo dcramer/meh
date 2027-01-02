@@ -21,6 +21,7 @@ pub enum ArtifactMenuAction {
     Archive,
     Restore,
     Rename,
+    Settings,
     ShowHistory,
     ViewSource,
     ExportHtml,

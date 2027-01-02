@@ -41,6 +41,7 @@ pub struct PhoneView {
     pub threads: BTreeMap<ThreadId, ThreadInfo>,
     pub projects: Vec<ProjectInfo>,
     pub devices: DeviceList,
+    pub artifact_glyphs: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

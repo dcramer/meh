@@ -204,7 +204,7 @@ impl Shell {
             .map(|&rem_idx| {
                 let idx = remaining[rem_idx];
                 let tab = tabs[idx];
-                (tab.key.clone(), titles[idx].clone(), tab.icon.clone())
+                (tab.key.clone(), titles[idx].clone(), self.tab_icon(tab, cx))
             })
             .collect();
         let more = (!hidden.is_empty() || !other_threads.is_empty()).then(|| {
@@ -252,7 +252,8 @@ impl Shell {
                 Some(ui::pr(icon, tone, &look).size(px(ICON)).into_any_element())
             }
             (None, None) => {
-                let icon = ui::icon(&tab.icon).size(px(ICON));
+                let icon_name = self.tab_icon(tab, cx);
+                let icon = ui::icon(ui::known_icon(&icon_name)).size(px(ICON));
                 let tone = if active { look.text } else { look.quiet };
                 Some(icon.text_color(tone).into_any_element())
             }

@@ -648,3 +648,154 @@ fn sidebar_artifact_overflow_toggles_inline_and_opens_thread_artifacts_sheet() {
         "closed sheet must not emit updates"
     );
 }
+
+#[test]
+fn artifact_settings_updates_icon_resets_and_preserves_custom_icon() {
+    use meh_link::api::{
+        Endpoint as _,
+        artifacts::{ManageArtifact, ManageArtifactAction},
+    };
+
+    let mut its = shown();
+    let thread = its.thread;
+    let art = ArtifactId::made_at(512);
+    add_artifact(&mut its.bench, art, "Launch Board", thread);
+    its.bench
+        .actor
+        .board
+        .index
+        .beneath(|idx| idx.artifacts.get_mut(&art).unwrap().icon = Some("table".to_owned()));
+    its.ask(json!({"ask": "open_artifact", "thread": thread, "artifact": art}));
+    let menu = its
+        .bench
+        .actor
+        .artifact
+        .snapshot_json(&its.bench.actor.board)["menu"]
+        .to_string();
+    assert!(menu.contains("\"Rename\""), "{menu}");
+    assert!(menu.contains("\"Settings\""), "{menu}");
+
+    let sent_manage = |says: &Says| -> Vec<ManageArtifact> {
+        says.asked_for()
+            .into_iter()
+            .filter(|(name, _)| *name == ManageArtifact::NAME)
+            .map(|(_, body)| serde_json::from_value(body).unwrap())
+            .collect()
+    };
+
+    let base_summary = its.bench.actor.board.index.artifacts[&art].clone();
+    let step1_summary = ArtifactSummary {
+        name: "Ops Board".to_owned(),
+        ..base_summary.clone()
+    };
+    let step2_summary = ArtifactSummary {
+        name: "Live Board".to_owned(),
+        icon: Some("rocket".to_owned()),
+        ..step1_summary.clone()
+    };
+    let step3_summary = ArtifactSummary {
+        icon: None,
+        ..step2_summary.clone()
+    };
+
+    let drain_happened = |its: &mut Shown| {
+        let next = its
+            .bench
+            ._runtime
+            .block_on(meh_testing::soon(its.bench.happened.recv()))
+            .expect("happened event");
+        its.bench.actor.happened(next);
+        its.draws();
+    };
+
+    its.says
+        .will_say_to(ManageArtifact::NAME, Ok(json!(step1_summary)));
+    its.ask(json!({
+        "ask": "change_artifact",
+        "artifact": art,
+        "command": {"do": "rename", "name": "Ops Board"},
+    }));
+    let sent = meh_testing::blocks_until(|| sent_manage(&its.says), |sent| !sent.is_empty());
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0],
+        ManageArtifact {
+            artifact: art,
+            action: ManageArtifactAction::Rename {
+                name: "Ops Board".to_owned(),
+                icon: None,
+                was: None,
+            },
+        }
+    );
+    drain_happened(&mut its);
+    its.bench.actor.board.hears(meh_link::api::News::Artifact {
+        artifact: art,
+        summary: Some(Box::new(step1_summary.clone())),
+    });
+    assert_eq!(
+        its.bench.actor.board.index.artifacts[&art].icon.as_deref(),
+        Some("table")
+    );
+
+    let concurrent_summary = ArtifactSummary {
+        name: "Live Board".to_owned(),
+        ..step1_summary.clone()
+    };
+    its.bench.actor.board.hears(meh_link::api::News::Artifact {
+        artifact: art,
+        summary: Some(Box::new(concurrent_summary)),
+    });
+    its.says
+        .will_say_to(ManageArtifact::NAME, Ok(json!(step2_summary)));
+    its.ask(json!({
+        "ask": "change_artifact",
+        "artifact": art,
+        "command": {"do": "rename", "icon": "rocket"},
+    }));
+    let sent = meh_testing::blocks_until(|| sent_manage(&its.says), |sent| !sent.is_empty());
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0],
+        ManageArtifact {
+            artifact: art,
+            action: ManageArtifactAction::Rename {
+                name: "Live Board".to_owned(),
+                icon: Some(Some("rocket".to_owned())),
+                was: None,
+            },
+        }
+    );
+    drain_happened(&mut its);
+    assert_eq!(
+        its.bench.actor.board.index.artifacts[&art].name,
+        "Live Board"
+    );
+    assert_eq!(
+        its.bench.actor.board.index.artifacts[&art].icon.as_deref(),
+        Some("rocket")
+    );
+
+    its.says
+        .will_say_to(ManageArtifact::NAME, Ok(json!(step3_summary)));
+    its.ask(json!({
+        "ask": "change_artifact",
+        "artifact": art,
+        "command": {"do": "rename", "icon": null},
+    }));
+    let sent = meh_testing::blocks_until(|| sent_manage(&its.says), |sent| !sent.is_empty());
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0],
+        ManageArtifact {
+            artifact: art,
+            action: ManageArtifactAction::Rename {
+                name: "Live Board".to_owned(),
+                icon: Some(None),
+                was: None,
+            },
+        }
+    );
+    drain_happened(&mut its);
+    assert_eq!(its.bench.actor.board.index.artifacts[&art].icon, None);
+}

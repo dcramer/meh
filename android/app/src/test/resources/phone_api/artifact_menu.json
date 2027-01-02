@@ -65,6 +65,14 @@
         "icon": "pin",
         "is_destructive": false,
         "action": {
+          "type": "settings"
+        }
+      },
+      {
+        "name": "Do it",
+        "icon": "pin",
+        "is_destructive": false,
+        "action": {
           "type": "open_extension",
           "extension_id": "own:share"
         }
