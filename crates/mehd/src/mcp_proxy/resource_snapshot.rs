@@ -1,11 +1,15 @@
-use super::{McpProxy, Server, ServerTarget, agent_server::ToolResourceServer, server_connection};
+use super::{
+    McpProxy, Server, ServerTarget,
+    agent_server::ToolResourceServer,
+    server_connection::{ServerConnection, discover_gateway_server},
+};
 use crate::{
     habitat::{sniff_mime, unpreviewable_file_size},
     local_device::LocalDevice,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_cards::{detect_image_mime, is_one};
-use meh_daemon_common::formatting::error_string;
+use meh_daemon_common::{formatting::error_string, mcp_servers::ServerConfig};
 use meh_link::{rpc::RpcError, shared::McpServer};
 use meh_proto::{
     cards::{Kind, ending_of, mime_of, plain},
@@ -41,7 +45,7 @@ fn is_file_uri(uri: &str) -> bool {
     starts_with_ascii_ci(uri.trim_start(), b"file:")
 }
 
-fn hello_supports_resources(hello: &Value) -> bool {
+pub(super) fn hello_supports_resources(hello: &Value) -> bool {
     hello["capabilities"]["resources"].is_object()
 }
 
@@ -91,19 +95,16 @@ impl McpProxy {
         })
     }
 
-    fn cached_supports_resources(
+    pub(super) fn is_known_to_support_resources(
         &self,
         local_device: &LocalDevice,
         thread: ThreadId,
-        server: &Server,
+        config: &ServerConfig,
     ) -> Option<bool> {
-        if let Some(hello) = server.connection.hello() {
-            return Some(hello_supports_resources(hello));
+        match local_device.connectors().learned(config) {
+            Some(learned) => Some(hello_supports_resources(&learned.hello)),
+            None => self.agent_server_supports_resources(thread, config),
         }
-        if let Some(caps) = local_device.connectors().learned(&server.config) {
-            return Some(hello_supports_resources(&caps.hello));
-        }
-        self.agent_server_supports_resources(thread, &server.config)
     }
 
     async fn ensure_supports_resources(
@@ -111,23 +112,20 @@ impl McpProxy {
         local_device: &LocalDevice,
         thread: ThreadId,
         server: &Server,
-        target: &ServerTarget,
     ) -> Result<(), RpcError> {
-        let supported = match self.cached_supports_resources(local_device, thread, server) {
-            Some(supported) => supported,
-            None => {
-                let (hello, _) = server_connection::discover_gateway_server(
-                    local_device,
-                    thread,
-                    &server.config.leads(),
-                )
-                .await
-                .map_err(|why| RpcError::from(why.for_whoever_called().message))?;
+        let known = self.is_known_to_support_resources(local_device, thread, &server.config);
+        let supported = match (known, &server.connection) {
+            (Some(supported), _) => supported,
+            (None, ServerConnection::Gateway { leads }) => {
+                let (hello, _) = discover_gateway_server(local_device, thread, leads)
+                    .await
+                    .map_err(|why| RpcError::from(why.for_whoever_called().message))?;
                 hello_supports_resources(&hello)
             }
+            (None, its) => its.hello().is_some_and(hello_supports_resources),
         };
         if !supported {
-            return Err(format!("{} doesn't serve resources", target.name).into());
+            return Err(format!("{} doesn't serve resources", server.config.name).into());
         }
         Ok(())
     }
@@ -215,7 +213,7 @@ impl McpProxy {
             .connect_server(local_device, thread, &target)
             .await
             .map_err(|why| RpcError::from(why.for_whoever_called().message))?;
-        self.ensure_supports_resources(local_device, thread, &server, &target)
+        self.ensure_supports_resources(local_device, thread, &server)
             .await?;
         let read = self.send_to_server(
             server,

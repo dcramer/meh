@@ -1,6 +1,6 @@
 use super::{
     McpProxy, ServerTarget, ToolCall, agents_side, instructions, is_visible_to, names,
-    structured_output, unsupported_method,
+    resource_snapshot::hello_supports_resources, structured_output, unsupported_method,
 };
 use crate::{local_device::LocalDevice, tools::on_device_of};
 use meh_daemon_common::{
@@ -103,10 +103,6 @@ impl AgentServer {
     fn is_instructions_tool(&self, name: &Value) -> bool {
         let tool = self.instructions_tool.as_ref();
         tool.is_some_and(|tool| tool["name"] == *name)
-    }
-
-    fn supports_resources(&self) -> bool {
-        self.hello["capabilities"]["resources"].is_object()
     }
 }
 
@@ -321,13 +317,9 @@ impl McpProxy {
             return self.resolve_merged_resource_server(local_device, thread, tool);
         }
         let config = local_device.agent_server(thread, server).ok()?;
-        let supports_resources = match self.ready_agent_server(thread, server) {
-            Some(server) => server.supports_resources(),
-            None => {
-                let learned = local_device.connectors().learned(&config);
-                learned.is_some_and(|its| its.hello["capabilities"]["resources"].is_object())
-            }
-        };
+        let supports_resources = self
+            .is_known_to_support_resources(local_device, thread, &config)
+            .unwrap_or_default();
         Some(ToolResourceServer {
             config,
             scheme: None,
@@ -344,7 +336,7 @@ impl McpProxy {
         let its = servers.iter().filter(|((of, _), _)| *of == thread);
         let mut its = its.filter_map(|(_, cell)| cell.get());
         let server = its.find(|server| server.is_available && server.config == *config)?;
-        Some(server.supports_resources())
+        Some(hello_supports_resources(&server.hello))
     }
 }
 

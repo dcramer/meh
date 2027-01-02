@@ -3,6 +3,7 @@ use super::{
     agent_server::ToolResourceServer,
     agents_side, is_visible_to,
     names::{assign_tool_names, longest_in},
+    resource_snapshot::hello_supports_resources,
     structured_output,
 };
 use crate::{local_device::LocalDevice, log_error, rpc, store::connector_names::Names};
@@ -353,7 +354,7 @@ impl McpProxy {
         let supports_resources = local_device
             .connectors()
             .learned(&config)
-            .is_some_and(|caps| caps.hello["capabilities"]["resources"].is_object());
+            .is_some_and(|caps| hello_supports_resources(&caps.hello));
         Some(ToolResourceServer {
             config,
             scheme: Some(names::scheme(prefix)),
