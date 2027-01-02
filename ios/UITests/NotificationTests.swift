@@ -15,7 +15,7 @@ final class NotificationTests: PhoneTests {
         goHome(from: phone)
         waitForNotification(asks).tap()
         phone.isInFront()
-        phone.shown(phone.page(saying: "I can fix it in place"), "the thread that asks")
+        phone.shown(phone.page(saying: "fix it in place, since"), "the thread that asks")
         phone.shoot("opened-from-a-notification")
     }
 
