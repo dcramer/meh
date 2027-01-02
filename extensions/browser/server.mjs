@@ -15,7 +15,7 @@ const CLOSES_WITHIN_MS = 2_000;
 const FRAMES_ANSWER_WITHIN_MS = 300;
 const POINTS_WITHIN_MS = 1500;
 const MOVES_EVERY_MS = 30;
-const BLOCK_CHECKED_WITHIN_MS = 300;
+const BLOCK_CHECKED_WITHIN_MS = 5_000;
 const ACCESS_NOTES = {
   challenge: `### Access
 - Blocked by: the site's bot protection
@@ -607,6 +607,8 @@ const agentIsAt = (page, { at, clicks }) => {
   }, MOVES_EVERY_MS);
 };
 
+const dialogOf = (page) => (page.dialog ??= Promise.withResolvers());
+
 const hears = (link) => (method, params, session) => {
   const its = params.targetInfo;
   if (method === "Page.screencastFrame") {
@@ -638,6 +640,12 @@ const hears = (link) => (method, params, session) => {
       page.title = told.title.slice(0, 200);
       tell();
     }
+  } else if (method === "Page.javascriptDialogOpening") {
+    const page = pageOf(session);
+    if (page) dialogOf(page).resolve();
+  } else if (method === "Page.javascriptDialogClosed") {
+    const page = pageOf(session);
+    if (page) page.dialog = undefined;
   } else if (method === "Target.targetDestroyed") {
     pages.get(params.targetId)?.film?.close();
     if (pages.delete(params.targetId)) tell();
@@ -1029,10 +1037,10 @@ const inBlockedPage = () => {
   if (CHALLENGE_TEXT.test(text) || document.querySelector(CHALLENGE_PAGE)) return "challenge";
 };
 
-const blockIn = async (link, { session }) => {
+const blockIn = async (link, page) => {
   const how = { expression: `(${inBlockedPage})()`, returnByValue: true };
-  const { result } = await link.ask("Runtime.evaluate", how, session);
-  return result.value;
+  const answer = await Promise.race([link.ask("Runtime.evaluate", how, page.session), dialogOf(page).promise]);
+  return answer?.result.value;
 };
 
 const noteBlock = async (result) => {

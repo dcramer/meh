@@ -159,6 +159,14 @@ const pretendTools = (endpoint) => {
     shut: ({ id }) => ask(`close/${id}`),
     list: () => ask("list"),
     use: ({ url }) => `### Page\n- Page URL: ${url}`,
+    keep_busy: ({ id, url, ms }) => {
+      sends(id, "Runtime.evaluate", { expression: `for (const end = performance.now() + ${ms}; performance.now() < end; );` });
+      return does.use({ url });
+    },
+    alert: ({ id, url }) => {
+      sends(id, "Runtime.evaluate", { expression: "alert()" }).catch(() => {});
+      return does.use({ url });
+    },
     navigate: async ({ id, url }) => {
       await sends(id, "Page.navigate", { url });
       const expression = `new Promise((done) => document.readyState === "loading" ? addEventListener("DOMContentLoaded", done) : done())`;
@@ -628,6 +636,18 @@ const tests = ({ name, path }) => {
       }
     assert.match(await visit("challenge"), /bot protection/);
     assert.doesNotMatch(await visit("after"), /bot protection/);
+  });
+
+  test("a page that's slow to answer is still checked, and one with an open dialog doesn't hold a tool up", async () => {
+    const id = await open("before");
+    const url = `http://127.0.0.1:${site.address().port}/challenge`;
+    await call("navigate", { id, url });
+    await lists((all) => all.find((page) => page.id === id)?.about.endsWith("/challenge"));
+    assert.match(await call("keep_busy", { id, url, ms: 1000 }), /Kind: challenge/);
+    await call("alert", { id, url });
+    assert.doesNotMatch(await call("use", { url }), /bot protection/);
+    await call("shut", { id });
+    await lists((all) => !all.some((page) => page.id === id));
   });
 
   test("a tab that a link opened says it too, and tabs on one address never get each other's", async () => {
