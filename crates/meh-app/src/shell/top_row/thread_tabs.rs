@@ -1,6 +1,6 @@
 use super::{
-    CHAR_WIDTH, DIMMED_OPACITY, DRAG_ROOM, MARK_WIDTH, MoreLabel, SLOT_WIDTH, TAB_GAP, TAB_PADDING,
-    TITLE_MIN, TabRow, TabShell, hidden_until_hover,
+    CHAR_WIDTH, CLOSE_ROOM, DIMMED_OPACITY, DRAG_ROOM, LEADING_GAP, MARK_WIDTH, MoreLabel,
+    SLOT_WIDTH, TAB_GAP, TAB_PADDING, TITLE_MIN, TabRow, TabShell, hidden_until_hover,
     panel_tabs::{MIN_SPLIT_TAB, OtherThread, PanelStrip, estimate_panel_tab_width, more_label},
     render_tab_slot, tab_shell,
 };
@@ -25,7 +25,7 @@ const THREAD_TAB_MAX_IN_ONE_ROW: f32 = 170.;
 const MENU_BUTTON: f32 = 22.;
 const CLOSE_WIDTH: f32 = ui::CLOSE_TAB + 2.;
 const MIN_THREAD_TAB: f32 = TAB_PADDING + AROUND_THREAD_TITLE + TITLE_MIN;
-const AROUND_THREAD_TITLE: f32 = 28.;
+const AROUND_THREAD_TITLE: f32 = 23.;
 const SPACE_ICON: Pixels = px(18.);
 
 fn estimate_thread_tab_width(title: &str, leading: f32) -> f32 {
@@ -34,9 +34,9 @@ fn estimate_thread_tab_width(title: &str, leading: f32) -> f32 {
 }
 
 const fn around_subthread_title(has_mark: bool, active: bool) -> f32 {
-    let leading = if has_mark { 17. } else { 0. };
+    let leading = if has_mark { 10. + LEADING_GAP } else { 0. };
     let menu = if active { MENU_BUTTON + 2. } else { 0. };
-    leading + 7. + menu + ui::CLOSE_TAB - 3.
+    leading + menu + CLOSE_ROOM
 }
 
 fn estimate_subthread_tab_width(title: &str, has_mark: bool, active: bool) -> f32 {

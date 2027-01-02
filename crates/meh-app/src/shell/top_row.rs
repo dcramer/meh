@@ -35,6 +35,10 @@ const MIN_RIGHT_FOR_SEARCH: f32 = 160.;
 const ICON_BUTTON: f32 = 28.;
 const TAB_LEFT: f32 = 10.;
 const TAB_RIGHT: f32 = 6.;
+const LEADING_GAP: f32 = 7.;
+const TRAILING_GAP: f32 = 2.;
+const TRAILING_OVERHANG: f32 = 3.;
+const CLOSE_ROOM: f32 = TRAILING_GAP + ui::CLOSE_TAB - TRAILING_OVERHANG;
 const TAB_PADDING: f32 = TAB_LEFT + TAB_RIGHT;
 const PANE_LEFT: f32 = 12.;
 const PANE_RIGHT: f32 = 8.;
@@ -267,10 +271,13 @@ fn tab_shell(
         .max_w(px(max_width))
         .pl(px(TAB_LEFT))
         .pr(px(TAB_RIGHT))
-        .gap(px(7.))
+        .gap(px(TRAILING_GAP))
         .items_center()
-        .tooltip(ui::tip(title.clone(), holes))
-        .children(leading.map(|leading| div().flex().flex_none().items_center().child(leading)))
+        .tooltip(ui::tip_below(px(titlebar::HEADER), title.clone(), holes))
+        .children(leading.map(|leading| {
+            let leading = div().flex().flex_none().items_center().child(leading);
+            leading.mr(px(LEADING_GAP - TRAILING_GAP))
+        }))
         .child(
             div()
                 .min_w(px(title_min))
@@ -278,7 +285,9 @@ fn tab_shell(
                 .when(italic, |el| el.italic())
                 .child(title),
         )
-        .children(trailing.map(|trailing| div().flex_none().mr(px(-3.)).child(trailing)))
+        .children(
+            trailing.map(|trailing| div().flex_none().mr(px(-TRAILING_OVERHANG)).child(trailing)),
+        )
 }
 
 fn hidden_until_hover(button: Stateful<Div>, is_shown: bool, group: SharedString) -> Stateful<Div> {
@@ -799,7 +808,7 @@ impl Shell {
                 leading: Some(leading),
                 title: name,
                 title_min: TITLE_MIN,
-                around_title: 14. + 7.,
+                around_title: 14. + LEADING_GAP,
                 italic: false,
                 trailing: None,
             },

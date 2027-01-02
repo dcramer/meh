@@ -74,4 +74,4 @@ pub use text::{
     card_title, even_digits, gets, heading, label, mono, quiet, steady, text, width_of,
 };
 pub use tile::{Tile, tiles};
-pub use tooltip::{tip, tip_in_list};
+pub use tooltip::{tip, tip_below, tip_in_list};

@@ -10,6 +10,23 @@ pub fn tip(
     tip_with(text.into(), holes.clone())
 }
 
+pub fn tip_below(
+    bottom: Pixels,
+    text: impl Into<SharedString>,
+    holes: &Holes,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let (text, holes) = (text.into(), holes.clone());
+    move |window, cx| {
+        let gap = (bottom - window.mouse_position().y).max(px(0.));
+        cx.new(|_| Tip {
+            text: text.clone(),
+            holes: holes.clone(),
+            gap,
+        })
+        .into()
+    }
+}
+
 pub fn tip_in_list(
     text: impl Into<SharedString>,
     holes: &Holes,
@@ -25,6 +42,7 @@ fn tip_with(
         cx.new(|_| Tip {
             text: text.clone(),
             holes: holes.clone(),
+            gap: px(0.),
         })
         .into()
     }
@@ -33,6 +51,7 @@ fn tip_with(
 struct Tip {
     text: SharedString,
     holes: Holes,
+    gap: Pixels,
 }
 
 impl Render for Tip {
@@ -41,7 +60,7 @@ impl Render for Tip {
         if self.holes.1.get() {
             return div();
         }
-        div()
+        let tip = div()
             .relative()
             .max_w(px(360.))
             .px(px(8.))
@@ -52,6 +71,7 @@ impl Render for Tip {
             .font_family(crate::theme::SANS)
             .text_size(text::NOTE)
             .child(self.text.clone())
-            .child(self.holes.record())
+            .child(self.holes.record());
+        div().pt(self.gap).child(tip)
     }
 }

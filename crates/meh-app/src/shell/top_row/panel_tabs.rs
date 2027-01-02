@@ -1,6 +1,6 @@
 use super::{
-    CHAR_WIDTH, DIMMED_OPACITY, MoreLabel, SLOT_WIDTH, TAB_GAP, TAB_PADDING, TITLE_MIN, TabRow,
-    TabShell, hidden_until_hover, render_tab_slot, tab_shell,
+    CHAR_WIDTH, CLOSE_ROOM, DIMMED_OPACITY, LEADING_GAP, MoreLabel, SLOT_WIDTH, TAB_GAP,
+    TAB_PADDING, TITLE_MIN, TabRow, TabShell, hidden_until_hover, render_tab_slot, tab_shell,
 };
 use crate::{
     overlays::{Line as MenuLine, Sits},
@@ -17,7 +17,7 @@ use meh_proto::{id::ThreadId, thread::State};
 const SPLIT_TAB_MAX: f32 = 180.;
 const READABLE_THREAD_TAB: f32 = 100.;
 const ICON: f32 = 14.;
-const AROUND_TITLE: f32 = ICON + 7. + 24.;
+const AROUND_TITLE: f32 = ICON + LEADING_GAP + CLOSE_ROOM;
 pub(super) const MIN_SPLIT_TAB: f32 = TAB_PADDING + AROUND_TITLE;
 
 pub(super) struct OtherThread {

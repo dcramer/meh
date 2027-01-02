@@ -1,6 +1,7 @@
-use super::{Holes, PRESSED, Ring as _, Spots, corner, icon, tip};
+use super::{Holes, PRESSED, Ring as _, Spots, corner, icon, tip, tip_below};
 use crate::{
     theme::{button_ground, look},
+    titlebar,
     ui_inspector::{Named as _, off},
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -155,7 +156,6 @@ pub fn close_tab_button(
         .id(id.into())
         .role(Role::Button)
         .named(format!("Close {title}"))
-        .occlude()
         .flex()
         .flex_none()
         .items_center()
@@ -165,7 +165,7 @@ pub fn close_tab_button(
         .text_color(look.quiet)
         .cursor_pointer()
         .hover(move |style| style.bg(button_ground(&look)).text_color(look.text))
-        .tooltip(tip("Close tab", holes))
+        .tooltip(tip_below(px(titlebar::HEADER), "Close tab", holes))
         .child(icon("x").size(px(12.)).text_color(look.quiet))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
