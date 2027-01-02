@@ -404,7 +404,7 @@ pub fn compute_next_run_ms(
             Ok(None)
         }
         AutomationSchedule::Once { at_ms } => {
-            if last_started_at_ms.is_some()
+            if last_started_at_ms.is_some_and(|last| last >= *at_ms)
                 || at_ms.saturating_add(DAILY_CATCHUP_WINDOW_MS) < now_ms
             {
                 return Ok(None);
