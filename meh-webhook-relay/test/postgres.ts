@@ -3,8 +3,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { type Listen, type NotificationHandlers, postgresNotifications } from "../src/buses/notifications.ts";
 import { type Database, postgres } from "../src/database.ts";
 
-const REAL = process.env.TEST_DATABASE_URL;
-let shared: Promise<PGlite> | undefined;
+const SERVER = process.env.TEST_DATABASE_URL ?? (await PGlite.create());
 
 export class TestPostgres {
   readonly database: Database;
@@ -41,9 +40,8 @@ export class TestPostgres {
   }
 
   static async start(): Promise<TestPostgres> {
-    if (!REAL) {
-      shared ??= PGlite.create();
-      const lite = await shared;
+    if (SERVER instanceof PGlite) {
+      const lite = SERVER;
       const database: Database = {
         query: async <Row>(text: string, values?: unknown[]) => (await lite.query<Row>(text, values)).rows,
         transaction: (run) => lite.transaction((tx) => run(async <Row>(text: string, values?: unknown[]) => (await tx.query<Row>(text, values)).rows)),
@@ -55,11 +53,11 @@ export class TestPostgres {
       return new TestPostgres(database, listen, async () => void (await lite.exec("DROP SCHEMA public CASCADE; CREATE SCHEMA public")));
     }
     const schema = `test_${randomBytes(8).toString("hex")}`;
-    const url = new URL(REAL);
+    const url = new URL(SERVER);
     url.searchParams.set("options", `-c search_path=${schema}`);
     const database = postgres(url.toString());
     await database.query(`CREATE SCHEMA ${schema}`);
-    return new TestPostgres(database, postgresNotifications(REAL), async () => {
+    return new TestPostgres(database, postgresNotifications(SERVER), async () => {
       await database.query(`DROP SCHEMA ${schema} CASCADE`);
       await database.close();
     });
