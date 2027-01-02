@@ -665,13 +665,13 @@ test("links in a shown markdown delivery open sibling files shown with it, and r
   assert.deepEqual(opened, [["attachment", "5/1"]]);
 });
 
-test("a quiet turn keeps its lead and folds work without inventing a Nothing needed you line", async () => {
+test("a quiet turn keeps its lead and its last words, and folds its work", async () => {
   const { tab } = await host.open("quiet");
-  const turn = await tab.run<string>("return document.querySelector('.turn:last-child').innerText.replace(/\\s+/g, ' ').trim()");
-  assert.equal(turn, "Checks on #482 passed. Worked for 18s");
+  const turn = await tab.run<string>("return [...document.querySelectorAll('.turn:last-child > .entry:not(.stamped)')].map((entry) => entry.innerText.trim()).join(' ')");
+  assert.equal(turn, "Checks on #482 passed. Worked for 12s Checks are green; waiting on review.");
   await tab.run(`document.querySelector('.turn:last-child .fold > .act').click(); ${frame}`);
   const expanded = await tab.run<string>("return document.querySelector('.turn:last-child').innerText.replace(/\\s+/g, ' ').trim()");
-  assert.ok(expanded.includes("Checks are green; waiting on review."), expanded);
+  assert.ok(expanded.includes("gh pr checks 482"), expanded);
 });
 
 test("a quiet timer wake-up shows its clock icon when it worked, and nothing when it didn't", async () => {
@@ -679,7 +679,7 @@ test("a quiet timer wake-up shows its clock icon when it worked, and nothing whe
   const icons = await tab.run<string[]>("return [...document.querySelectorAll('.fold > .mark .icon')].map((icon) => [...icon.classList].find((name) => name.startsWith('is-')))");
   assert.deepEqual(icons, ["is-wait"]);
   const folded = await tab.run<string>("return document.querySelector('.fold > .act').textContent.replace(/\\s+/g, ' ').trim()");
-  assert.equal(folded, "60 minutes passed. Worked for 18s");
+  assert.equal(folded, "60 minutes passed. Worked for 12s");
   assert.deepEqual(await tab.run("const last = document.querySelector('.turn:last-child'); return [last.childElementCount, last.offsetHeight]"), [0, 0]);
 });
 
@@ -2790,7 +2790,7 @@ test("a quiet line is close to what is above it, and everything else is evenly a
   assert.equal(await back.run("return document.querySelector('.boxed + .stamped + .agent') !== null"), true);
   assert.ok((await gaps(back)).slice(-4).includes("other agent 24"));
   const { tab: asked } = await host.open("timers");
-  assert.deepEqual([...new Set(await gaps(asked))].sort(), ["agent fold 10", "fold you 24", "you agent 24"]);
+  assert.deepEqual([...new Set(await gaps(asked))].sort(), ["agent fold 10", "agent you 24", "fold agent 24", "you agent 24"]);
 });
 
 test("a timer that woke it is on the line that says how long it worked", async () => {

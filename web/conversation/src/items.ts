@@ -238,7 +238,7 @@ export function lead(turn: Turn, options?: StretchOptions): Item[] {
   const { begun, quiet } = turn;
   const here = partitionLead(turn, compact).kept;
   if (!begun || !quiet) return here;
-  return stretches(turn, options).some(({ work }) => work.size > 0) ? here : here.filter((item) => !isTimer(item));
+  return stretches(turn, options).some(({ items }) => items.length > 0) ? here : here.filter((item) => !isTimer(item));
 }
 
 export function stretches(turn: Turn, options?: StretchOptions): Stretch[] {
@@ -326,19 +326,28 @@ const isSaid = (item: Item) => item.is === "said" && !item.live;
 
 const notesIn = (items: Item[], { settled, hasWritten }: Section, compact: boolean): Set<Item> => (compact && !hasWritten ? progressNotes(items, settled) : new Set());
 
+const LEGACY_QUIET_MARKER = /^\W*nothing for you\W*$/i;
+
+function foldsWhole({ quiet, inSpace, items }: Turn, compact: boolean): boolean {
+  if (!quiet) return false;
+  if (compact && inSpace) return true;
+  const last = items.findLast((item) => item.is === "said");
+  return !!last && LEGACY_QUIET_MARKER.test(textsOf(last.content).join("\n\n"));
+}
+
 function endsAStretch(turn: Turn, item: Item, compact: boolean): boolean {
   if (isAsk(item) || fromYou(item)) return true;
-  return !turn.quiet && !compact && (isSaid(item) || isTalk(turn, item, compact) || item === turn.end);
+  return !compact && !foldsWhole(turn, compact) && (isSaid(item) || isTalk(turn, item, compact) || item === turn.end);
 }
 
 function isWork(turn: Turn, item: Item, notes: Set<Item>, compact: boolean): boolean {
   if (isTalk(turn, item, compact) || isMade(item) || item === turn.end) return false;
-  if (turn.quiet || notes.has(item)) return true;
+  if (notes.has(item) || foldsWhole(turn, compact)) return true;
   return !isSaid(item) && (compact || item.is !== "widgets");
 }
 
-function answersIn({ quiet }: Turn, items: Item[], { settled, steered }: Section, compact: boolean): Set<Item> {
-  if (quiet) return new Set();
+function answersIn(turn: Turn, items: Item[], { settled, steered }: Section, compact: boolean): Set<Item> {
+  if (foldsWhole(turn, compact)) return new Set();
   const direct = steered && items.find((item) => (item.is === "said" && !isPending(item)) || item.is === "reply");
   if (compact) return direct ? new Set([direct]) : settled ? closingWords(items) : new Set();
   const latest = settled && !isSteer(items) && lastWords(items);
@@ -432,10 +441,7 @@ function mergeWidgets(turn: Turn, all: Stretch[], compact: boolean) {
     const firstAt = stretch.items.indexOf(first);
     stretch.items = stretch.items.filter((item) => item.is !== "widgets");
     for (const shelf of shelves) stretch.work.delete(shelf);
-    if (turn.quiet) {
-      stretch.items.push(merged);
-      stretch.work.add(merged);
-    } else if (compact) {
+    if (turn.quiet || compact) {
       const insertAt = Math.min(Math.max(0, firstAt), stretch.items.length);
       stretch.items.splice(insertAt, 0, merged);
       stretch.work.add(merged);

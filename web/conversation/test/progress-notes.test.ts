@@ -116,9 +116,13 @@ const TURNS_ONCE_DRAWN_WRONG: Record<string, Case> = {
     events: [says("Waiting for it."), subthreadDone, says("It's done."), works(), says("Merged.")],
     summary: ["▸ Waiting for it. | subthreads | It's done. | steps", "Merged."],
   },
-  "a quiet turn folds whole": {
-    events: [says("I'll look."), works(), says("Nothing new."), hadNothing],
-    summary: ["▸ I'll look. | steps | Nothing new."],
+  "a quiet turn keeps its last words": {
+    events: [says("I'll look."), works(), says("The full run stopped early:\n\n- two code rules"), works(), says("I've fixed both, and it's going again."), hadNothing],
+    summary: ["▸ I'll look. | steps | steps", "The full run stopped early: - two code rules", "I've fixed both, and it's going again."],
+  },
+  "a quiet turn from when agents wrote a marker folds whole": {
+    events: [says("I'll look."), works(), says("Nothing for you."), hadNothing],
+    summary: ["▸ I'll look. | steps | Nothing for you."],
   },
 };
 
@@ -134,7 +138,7 @@ for (const [name, { events, summary }] of Object.entries(TURNS_ONCE_DRAWN_WRONG)
 test("Transcript folds nothing the agent said", () => {
   for (const [name, { events }] of Object.entries(TURNS_ONCE_DRAWN_WRONG)) {
     const turn = turnOf(events);
-    if (turn.quiet) continue;
+    if (name.includes("marker")) continue;
     assert.deepEqual(presentation(turn, "transcript").stretches.flatMap(({ work }) => [...work]).filter(isSpoken), [], name);
   }
 });
@@ -172,7 +176,7 @@ function randomTurn(seed: number): { events: Event[]; isOver: boolean } {
     return [{ kind: "shown", content: [showing], by: "show" }];
   }).flat();
   const isOver = next() < 0.85;
-  return { events: log(you("start"), started, ...middle, ...(isOver ? [pick([finished, finished, interrupted, failed])] : [])), isOver };
+  return { events: log(you("start"), started, ...middle, ...(isOver ? [pick([finished, hadNothing, interrupted, failed])] : [])), isOver };
 }
 
 const outlinedFrom = (events: Event[]): Event[] =>

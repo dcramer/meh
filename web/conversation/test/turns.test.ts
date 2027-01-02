@@ -287,7 +287,7 @@ test("only a person's message during a turn makes the first answer to it as larg
   assert.equal(again.last!.answer?.key, "final");
   assert.equal(again.news, 3);
   const quiet = turnsOf(started, said("start"), you("steer"), said("first"), said("last"), hadNothing).last!;
-  assert.deepEqual(shown(quiet).map(({ key }) => key), ["steer"]);
+  assert.deepEqual(shown(quiet).map(({ key }) => key), ["start", "steer", "first", "last"]);
 });
 
 test("a goal's changes and its end are lines of their own", () => {
@@ -946,14 +946,14 @@ test("news of one pull request leaves what another needs", () => {
   assert.equal(turnsOf(...before, second({ state: "merged" }, "#2 was merged."), started, edit, finished).last!.pr?.number, 1);
 });
 
-test("a quiet turn keeps its lead and folds any narration with its work", () => {
+test("a quiet turn keeps its lead and what it said, and isn't news", () => {
   const over: EventKind = { kind: "wait_over", id: "w", end: "happened", note: "The checks passed." };
   const ends = (...kinds: EventKind[]) => {
     const turns = turnsOf(over, started, step("1", "read", "a"), ...kinds);
     return [turns.last!.quiet, is(shown(turns.last!)), is(work(turns.last!)), turns.news];
   };
   assert.deepEqual(ends(hadNothing), [true, ["waited"], ["steps"], 0]);
-  assert.deepEqual(ends(said("m", "Checks passed; waiting on review."), hadNothing), [true, ["waited"], ["steps", "said"], 0]);
+  assert.deepEqual(ends(said("m", "Checks passed; waiting on review."), hadNothing), [true, ["waited", "said"], ["steps"], 0]);
   assert.deepEqual(ends(said("m", "It's merged."), finished), [false, ["waited", "said"], ["steps"], 1]);
   assert.deepEqual(ends(failed), [false, ["waited", "failed"], ["steps"], 0]);
 });
@@ -963,7 +963,7 @@ test("making room, or a note while it works, is part of the work", () => {
   assert.deepEqual([is(shown(turn)), is(work(turn))], [["message", "note", "said"], ["note"]]);
 });
 
-test("a quiet turn only shows a work fold when it has work or notes, and hides silent timers", () => {
+test("a quiet turn only shows a work fold when it has work, and hides silent timers", () => {
   const timer = (id: string): EventKind => ({ kind: "waiting", id, for: { what: "time" }, text: "60 minutes", until_ms: 0 });
   const over = (id: string): EventKind => ({ kind: "wait_over", id, end: "happened", note: "60 minutes passed." });
   const subthread: EventKind = { kind: "subthread_finished", thread: "c1", title: "Design review", summary: "Looks good.", end: "finished" };
@@ -988,7 +988,10 @@ test("a quiet turn only shows a work fold when it has work or notes, and hides s
   assert.deepEqual([is(lead(subNoop)), folds(subNoop)], [["subthreads"], false]);
 
   const subNoteOnly = last(subthread, started, said("n", "Found a bug in login."), hadNothing);
-  assert.deepEqual([is(lead(subNoteOnly)), folds(subNoteOnly), is(work(subNoteOnly))], [["subthreads"], true, ["said"]]);
+  assert.deepEqual([is(shown(subNoteOnly)), folds(subNoteOnly)], [["subthreads", "said"], false]);
+
+  const timerNoteOnly = last(over("w"), started, said("n", "Still waiting."), hadNothing);
+  assert.deepEqual([is(shown(timerNoteOnly)), folds(timerNoteOnly)], [["waited", "said"], false]);
 
   const subWorked = last(subthread, started, step("1", "read", "a"), said("n", "Started next slice."), hadNothing);
   assert.deepEqual([is(lead(subWorked)), folds(subWorked)], [["subthreads"], true]);

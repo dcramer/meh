@@ -129,16 +129,11 @@ test("text-only answer protection keeps last said despite trailing steps and pro
   assert.deepEqual(keys(shown(twoLong, "summary")), ["u4", "m2"]);
 });
 
-test("quiet turns promote nothing in summary mode", () => {
-  const turn = turnsOf(
-    you("u1"),
-    started,
-    step("s1", "run", "check"),
-    said("m1", "Nothing to report."),
-    hadNothing,
-  ).last!;
-  assert.deepEqual(keys(shown(turn, "summary")), ["u1"]);
-  assert.ok(work(turn, "summary").some(({ key }) => key === "m1"));
+test("Summary leaves a quiet turn's last words out only in a Space", () => {
+  const events = log(you("u1"), started, step("s1", "run", "check"), said("m1", "Nothing to report."), hadNothing);
+  const shownIn = (inSpace: boolean) => keys(shown(reduced(events, inSpace).last!, "summary"));
+  assert.deepEqual(shownIn(false), ["u1", "m1"]);
+  assert.deepEqual(shownIn(true), ["u1"]);
 });
 
 test("memory_changed folds in summary mode both mid-turn and in post-turn orphan turns without hiding user_notify notes", () => {
