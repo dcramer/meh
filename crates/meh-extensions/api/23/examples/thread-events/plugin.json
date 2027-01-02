@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "thread-events",
+  "description": "Passes on what happens at a service to each open thread.",
+  "extensions": {
+    "tools.meh": {
+      "api": 23,
+      "name": "Tickets",
+      "icon": "ticket",
+      "thread_events": [
+        {
+          "event": "ticket.created",
+          "arguments": { "repository": "{repository}", "branch": "{branch}", "urgent": true }
+        },
+        { "event": "ticket.closed" }
+      ]
+    }
+  }
+}

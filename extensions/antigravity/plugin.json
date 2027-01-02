@@ -5,7 +5,7 @@
   "homepage": "https://antigravity.google/",
   "extensions": {
     "tools.meh": {
-      "api": 22,
+      "api": 23,
       "name": "Antigravity",
       "icon": "agent-antigravity",
       "display": {

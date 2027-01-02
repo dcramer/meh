@@ -5,7 +5,7 @@
   "homepage": "https://meh.tools/docs/dibs/",
   "extensions": {
     "tools.meh": {
-      "api": 22,
+      "api": 23,
       "name": "dibs",
       "icon": "dibs",
       "display": { "experimental": true },

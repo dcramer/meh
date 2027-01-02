@@ -30,6 +30,7 @@ mod schema;
 mod scopes;
 mod server;
 mod settings;
+mod thread_events;
 mod tools;
 
 pub use account::{Account, Who, is_within, name_in, saved_with_a_sign_in};
@@ -66,6 +67,7 @@ pub use resources::Resources;
 pub use scopes::{Reads, Scopes, scopes_in};
 pub use server::{AroundServer, FoundPrograms, Needs, PROGRAMS, RequiredProgram, RunsOn, lacking};
 pub use settings::{Exports, Settings};
+pub use thread_events::{ThreadEvent, ThreadEventContext};
 pub use tools::{
     LARGEST_TOOL_SCHEMA_BYTES, LONGEST_TOOL_DESCRIPTION, LONGEST_TOOL_NAME, MOST_TOOLS, Tool,
     ToolApproval, ToolTarget, is_valid_tool_name,
@@ -86,7 +88,7 @@ pub const ACTIVITY_TYPES: &str = "tools.meh/thread_activity.d.ts";
 pub const SCHEMA: &str = "tools.meh/plugin.schema.json";
 pub const TEST: &str = "test/main.ts";
 pub const SERVERS: &str = "mcp.json";
-pub const API: u32 = 22;
+pub const API: u32 = 23;
 pub const MIN_API: u32 = 11;
 pub const MIN_PEER_API: u32 = 17;
 const FOR_A_NEWER_MEH: &str = "it requires a newer version of meh";
@@ -113,6 +115,7 @@ pub const SINCE_ARTIFACTS: u32 = 21;
 const SINCE_RESOURCES: u32 = 21;
 pub const SINCE_PROVIDER_OAUTH: u32 = 21;
 pub const SINCE_ACCOUNT_RESOURCES: u32 = 22;
+const SINCE_THREAD_EVENTS: u32 = 23;
 pub const MAX_WIDGETS: usize = 32;
 pub const MAX_WIDGET_TOOL_NAME: usize = 128;
 pub const MAX_ARTIFACT_FOLDERS: usize = 16;
@@ -132,6 +135,7 @@ pub struct Ours {
     pub hosts: Vec<String>,
     pub tools: Vec<Tool>,
     pub resources: Resources,
+    pub thread_events: Vec<ThreadEvent>,
     pub options: Options,
     pub self_hostable: bool,
     pub opt_in: bool,
@@ -175,6 +179,8 @@ struct Said {
     #[cfg_attr(feature = "schema", schemars(with = "BTreeMap<String, String>"))]
     #[serde(default)]
     resources: Resources,
+    #[serde(default)]
+    thread_events: Vec<ThreadEvent>,
     #[serde(default)]
     options: Options,
     #[cfg_attr(feature = "schema", schemars(skip))]
@@ -243,6 +249,7 @@ impl TryFrom<Value> for Ours {
             hosts,
             tools,
             resources,
+            thread_events,
             options,
             self_hostable,
             opt_in,
@@ -295,6 +302,7 @@ impl TryFrom<Value> for Ours {
             hosts,
             tools,
             resources,
+            thread_events,
             options,
             self_hostable,
             opt_in,
@@ -485,6 +493,11 @@ impl Ours {
             (!self.widgets.is_empty(), "widgets", SINCE_WIDGETS),
             (!self.resources.is_empty(), "resources", SINCE_RESOURCES),
             (
+                !self.thread_events.is_empty(),
+                "thread_events",
+                SINCE_THREAD_EVENTS,
+            ),
+            (
                 provider(Provider::has_oauth),
                 "a provider with oauth",
                 SINCE_PROVIDER_OAUTH,
@@ -576,6 +589,7 @@ impl Ours {
             self.panel.as_ref().map_or(Ok(()), Panel::is_all_known),
             tools::check_all(&self.tools, self.scopes.artifacts),
             self.resources.is_all_known(),
+            thread_events::check_all(&self.thread_events),
             self.scopes.is_all_known(),
             self.server.is_all_known(),
             command::are_named(&self.commands),

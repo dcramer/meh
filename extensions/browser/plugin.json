@@ -5,7 +5,7 @@
   "homepage": "https://meh.tools/docs/extensions/browser/",
   "extensions": {
     "tools.meh": {
-      "api": 22,
+      "api": 23,
       "display": { "experimental": true },
       "server": {
         "requires": [

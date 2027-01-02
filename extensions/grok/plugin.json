@@ -5,7 +5,7 @@
   "homepage": "https://grok.com/",
   "extensions": {
     "tools.meh": {
-      "api": 22,
+      "api": 23,
       "name": "Grok Build",
       "icon": "agent-grok",
       "display": { "experimental": true },

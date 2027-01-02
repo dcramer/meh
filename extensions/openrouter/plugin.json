@@ -5,7 +5,7 @@
   "homepage": "https://openrouter.ai/",
   "extensions": {
     "tools.meh": {
-      "api": 22,
+      "api": 23,
       "name": "OpenRouter",
       "icon": "openrouter",
       "display": { "experimental": true },

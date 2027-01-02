@@ -893,6 +893,11 @@ impl Extension {
         if !it.is.resources.is_empty() && it.service.is_none() {
             return Err("plugin.json: resources needs a server with a url in mcp.json".to_owned());
         }
+        if !it.is.thread_events.is_empty() && it.service.is_none() {
+            return Err(
+                "plugin.json: thread_events requires a server with a URL in mcp.json".to_owned(),
+            );
+        }
         if !it.is.widgets.is_empty() && it.program.is_none() && it.service.is_none() {
             return Err("plugin.json: widgets needs a server in mcp.json".to_owned());
         }

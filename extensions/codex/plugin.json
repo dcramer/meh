@@ -5,7 +5,7 @@
   "homepage": "https://openai.com/codex/",
   "extensions": {
     "tools.meh": {
-      "api": 22,
+      "api": 23,
       "name": "Codex",
       "icon": "agent-codex",
       "display": {

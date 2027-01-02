@@ -5,7 +5,7 @@
   "homepage": "https://claude.com/product/claude-code",
   "extensions": {
     "tools.meh": {
-      "api": 22,
+      "api": 23,
       "name": "Claude Code",
       "icon": "agent-claude",
       "display": {

@@ -5,7 +5,7 @@
   "homepage": "https://mehusercontent.com",
   "extensions": {
     "tools.meh": {
-      "api": 22,
+      "api": 23,
       "name": "Public Artifacts",
       "icon": "globe",
       "self_hostable": true,
