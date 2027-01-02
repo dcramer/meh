@@ -2,12 +2,14 @@ use super::{NEW_MENU_BUTTON, SidebarEvent, row_id};
 use crate::{
     NextThread, ShowKeys,
     linux::mock_shell::{draws, runs_in_a_window, until},
+    motion::Pace,
     shell::{At, Shell},
     tab_drag::DropTarget,
 };
 use gpui_kit::*;
 use meh_client::sidebar::{Group, Page};
 use meh_client_mock::Scenario;
+use meh_link::api::SidebarSection;
 use meh_proto::id::ThreadId;
 use std::prelude::v1::test;
 
@@ -77,6 +79,11 @@ impl Its<'_> {
                 .map(|row| row.thread)
                 .collect()
         })
+    }
+
+    fn goes(&mut self, at: At) {
+        self.does(|shell, window, cx| shell.go(at, window, cx));
+        self.renders();
     }
 
     fn open(&mut self) -> At {
@@ -298,6 +305,82 @@ fn a_second_click_closes_the_menu_a_button_opened() {
                 assert_eq!(opened, is_open, "{button}");
             }
         }
+    });
+}
+
+const PASSES: &str = "sidebar::redraw_tests::a_row_on_its_way_takes_a_click_alone";
+
+#[test]
+fn a_row_on_its_way_takes_a_click_alone() {
+    runs(PASSES, async |its| {
+        let folds_spaces = |its: &mut Its| {
+            its.does(|shell, _, cx| {
+                shell.sidebar.update(cx, |sidebar, cx| {
+                    sidebar.toggle_section(Group::Spaces, cx);
+                });
+            });
+            its.renders();
+        };
+        let opens_only = |its: &mut Its, thread: ThreadId| {
+            let at = its.row(thread).center();
+            let mut others = its.rows();
+            others.retain(|&other| other != thread);
+            assert!(
+                others.into_iter().any(|other| its.row(other).contains(&at)),
+                "it's over another row"
+            );
+            let (button, click_count) = (MouseButton::Left, 1);
+            its.gets(PlatformInput::MouseDown(MouseDownEvent {
+                button,
+                position: at,
+                click_count,
+                ..MouseDownEvent::default()
+            }));
+            its.gets(PlatformInput::MouseUp(MouseUpEvent {
+                button,
+                position: at,
+                click_count,
+                ..MouseUpEvent::default()
+            }));
+            assert_eq!(its.open(), At::Thread(thread));
+        };
+        let spaces = its.does(|shell, _, cx| {
+            let index = &shell.hub.read(cx).index;
+            index.sidebar_items_in(SidebarSection::Spaces)
+        });
+        let first = its.rows()[0];
+        let below = its.rows()[spaces.len()];
+        folds_spaces(its);
+        its.goes(At::Settings(Page::General));
+        its.cx.update(|cx| {
+            cx.set_reduce_motion(false);
+            cx.set_global(Pace(1000.));
+        });
+        its.goes(At::New(None));
+        folds_spaces(its);
+        opens_only(its, below);
+
+        its.goes(At::Settings(Page::General));
+        its.goes(At::New(None));
+        let last = its.rows()[spaces.len() - 1];
+        let let_go = its.row(first).center();
+        its.does(|shell, _, cx| {
+            let places = &shell.sidebar.read(cx).places;
+            places.dropped(last.to_string(), let_go);
+            shell.hub.update(cx, |hub, cx| {
+                hub.board.index.beneath(|index| {
+                    let mut order = index.sidebar_order.clone().unwrap_or_default();
+                    let mut spaces = spaces;
+                    spaces.rotate_right(1);
+                    order.0.insert(SidebarSection::Spaces, spaces);
+                    index.sidebar_order = Some(order);
+                });
+                cx.notify();
+            });
+        });
+        its.renders();
+        assert_eq!(its.rows()[..2], [last, first]);
+        opens_only(its, last);
     });
 }
 
