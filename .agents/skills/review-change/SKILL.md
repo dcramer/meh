@@ -14,9 +14,13 @@ If more than one fits, take the lowest.
 
 | The change | Its review |
 | --- | --- |
-| Words, a test, or a few lines whose test shows they're right | Your own look at the level, below |
+| Comments, docs, a test, or a few lines whose test shows they're right | Your own look at the level, below |
 | Anything more | One reviewer |
 | What's hard to undo, or decides who gets in: updates, releases, stored data, sign-ins, keys, the sandbox | Two on different models, who don't see each other's findings. They review the design too, before you build it |
+
+**New or changed text that people read** also goes to another model than yours, whatever else the change needs. Give it only the
+strings, where each one shows, and "Voice & Content Strategy" in `DESIGN.md`. It rewrites each one it wouldn't expect in a
+well-made app. Take its version unless it's wrong about the facts.
 
 ## Is it at the right level?
 

@@ -225,46 +225,50 @@ Only news moves, and you never have to wait for it. [docs/motion.md](docs/motion
 
 ## Voice & Content Strategy
 
-meh talks like a colleague who's good at the job and not that impressed by it. Casual, tongue in cheek, and the joke
-is on us. It's an app for ignoring your computer, and it's called meh. We know.
+**Write what any well-made app would say.** Most text in meh is a label, a status or an error, and nobody should notice how it's
+worded. The personality below is only for the places listed under “One joke at a time”.
 
-- **Casual.** Short words, contractions, “you”. Say it the way you'd say it across a desk.
+- **Use the standard term, even if it's longer or technical:** snooze, decline, resume, attachment, API key, unexpected response.
+  Don't describe something that has a name.
+- **Name the subject.** “This project”, “Your answer”, “GitHub”. Write “it”, “that” or “the one” only if the same sentence, or the
+  title right above, names what it stands for.
+- **Software doesn't talk, want, wait its turn, come along or go.** It returns, rejects, requires, queues, moves and deletes.
+- **State the fact, not a scene or a lesson.** What will the phone be able to do? Don't tell what somebody might do with it.
+- **Keep a warning to a few words.** Explain or advise only if the person has to act. Never put a caveat under a list they choose from.
+- **Say it once.** A spinner beside “Updating” is enough, and so is a name, an icon or a lit button. Add a second line only for
+  what they'd ask next.
+- **Leave out how meh works inside,** unless they have to do something about it, such as keep the app open.
+- **Write full, ordinary sentences** where a label won't do. Use contractions and “you”. Don't clip a sentence until it's a riddle.
+
+To check a line, imagine it in GitHub, Linear or macOS. If it would stand out there, rewrite it.
+
+| Write | Not |
+| --- | --- |
+| This phone will be able to run commands on your devices. | Whoever opens meh on this phone can then run things on your devices. |
+| Couldn't snooze notification | Couldn't put that off |
+| Tool output and images | What steps returned, and pictures |
+| Couldn't update: the connector is offline | Its new version couldn't come, since the connector is offline |
+| GitHub returned an unexpected response | GitHub said something odd |
+| This message was already sent. | Too late, the agent already took this one. |
+| This removes the project from all devices. | It's gone from meh on every device. |
+| Updating | Updating. This app is sending it. |
+| No changes yet | No changes yet. Files the agent edits show up here. |
+| 0.4.4 crashed, so meh rolled it back. | 0.4.4 crashed, so it went back. |
+
+**The personality** is a colleague who's good at the job and not that impressed by it. It's an app for ignoring your computer, and
+it's called meh. We know.
+
 - **Deadpan.** State it flatly and move on. No winking, no exclamation marks, no emoji.
 - **Self-deprecating.** Laugh at meh, never at the person using it, their code or other people's tools. Never sell:
   no “powerful”, “seamless” or “supercharge”.
-- **True.** A joke that isn't also a fact gets cut.
-
-**Read it out loud.** If you wouldn't say it to someone at the next desk, rewrite it. What goes wrong is rarely
-corporate. It's stiff, or it explains the plumbing:
-
-- **Say what it means for them, not how meh does it.** Nobody asked which program sends what to which. Mention a part of
-  meh only if they have to do something about it, such as keep the app open.
-- **Use the word everyone uses.** Updating, checking, expired, no matches, rolled back. A fresh way to say an old thing
-  reads like a bad translation.
-- **Name it before you call it “it”.** A tooltip or a toast has nothing above it to point back to.
-- **Say it once.** A spinner beside “Updating” is the whole story. A name, an icon or a lit button has said it too. Add a second
-  line only for what they'd ask next. If there's nothing, leave it out, don't reword it.
-- **Two short sentences beat a clever one.** Don't leave out so many words that it turns into a riddle.
-
-| We'd say | Not |
-| --- | --- |
-| Good evening. | Ship faster while you sleep! |
-| A meta-harness, named accordingly. It turns your computers into one private cloud for coding agents. | The next-generation agent platform |
-| Nothing needs you. Meh. | You're all caught up! 🎉 |
-| Updating | Updating. This app is sending it. |
-| Live | Live. What the agent sees |
-| No changes yet | No changes yet. Files the agent edits show up here. |
-| 0.4.4 crashed, so meh rolled it back. | 0.4.4 crashed, so it went back. |
-| Its sign-in expired | Its sign-in ran out |
-| atlas is offline, and this conversation lives there. | atlas is offline, and its threads' conversations stay there. |
+- **True.** A joke that isn't also a fact gets cut. “Nothing needs you. Meh.”, not “You're all caught up! 🎉”.
 
 **One joke at a time, where nobody's in a hurry:** an empty screen, a tip, a release, a drawing. In the docs, at most in a
 description or a first line. What they see fifty times a day stays plain, greetings included.
 
 **No jokes when something's wrong or at stake:** errors, questions from an agent, security, money, or deleting things.
-Those are still casual, just plain:
 
-- **Say what happened.** “Paused until 14:30”, not “Rate limit exceeded”.
+- **Say what happened.** “Usage limit reached. Resets at 14:30.”
 - **A button says what it does.** “Restart to update”, not “OK”.
 - **An error says what to do next.**
 
