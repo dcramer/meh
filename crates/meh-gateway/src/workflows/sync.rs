@@ -96,6 +96,7 @@ pub fn follow(view: &mut View) {
         usage: _,
         todos: _,
         views: _,
+        webhooks: _,
     } = view.parts();
     agents::follow(view);
     sign_ins(view);

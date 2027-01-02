@@ -33,3 +33,4 @@ pub mod threads;
 mod views;
 mod wanted_agents;
 pub mod wanted_skills;
+mod webhooks;

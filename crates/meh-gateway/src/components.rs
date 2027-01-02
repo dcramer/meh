@@ -19,3 +19,4 @@ pub mod todos;
 pub mod updates;
 pub mod usage;
 pub mod views;
+pub mod webhooks;

@@ -20,7 +20,7 @@ use super::{
     },
     components::{
         agents, artifacts, automations, connectors, devices, events, exports, extensions, members,
-        skills, spaces, threads, usage, views,
+        skills, spaces, threads, usage, views, webhooks,
     },
     shared::{
         permissions, repositories,
@@ -198,10 +198,11 @@ fn name_this_install(tx: &rusqlite::Transaction) -> std::result::Result<(), migr
     Ok(())
 }
 
-const KEYS: [(&str, &str); 3] = [
+const KEYS: [(&str, &str); 4] = [
     stored_secrets::TABLES[0],
     stored_secrets::TABLES[1],
     members::RECEIPT_KEYS,
+    webhooks::ADDRESS_KEYS,
 ];
 
 pub struct Store {
@@ -1322,6 +1323,11 @@ mod tests {
     fn one_without_its_secrets_has_none_in_any_file() {
         let (path, store) = with_a_secret();
         assert!(stored_secrets::may_exist_in(&path));
+        let address = json!({"key": "hush-address"});
+        let id = "mcp_events/a/b".to_owned();
+        store
+            .set_value(ValueKind::WebhookAddress, &id, Some(&address))
+            .unwrap();
         drop(store);
         assert!(empty_secrets(&path).unwrap());
         assert!(!stored_secrets::may_exist_in(&path) && !has(&path, "hush-"));

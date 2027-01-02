@@ -46,6 +46,7 @@ pub enum JobKind {
     EventPolls,
     EventDeliveries,
     EventAutomations,
+    WebhookRelay,
     #[strum(serialize = "")]
     Unknown,
 }

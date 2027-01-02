@@ -53,6 +53,12 @@ struct Signed {
     token: Token,
 }
 
+impl Signed {
+    fn is_answered(&self, gateway: &Gateway, status: StatusCode) {
+        sign_ins::answered(gateway, self.extension.into(), &self.token.value, status);
+    }
+}
+
 pub struct Answered {
     pub status: u16,
     pub response: Value,
@@ -262,6 +268,24 @@ impl ExtensionHttp {
         })
     }
 
+    pub async fn post_to_resource(&self, url: &str, body: Vec<u8>) -> Result<Response> {
+        let at = address::read(url).map_err(refused)?;
+        let host = at.host_str().unwrap_or_default().to_owned();
+        let (http, signed) = self.client_and_sign_in(&at).await?;
+        let signed = signed.ok_or_else(|| refused("sign in again"))?;
+        let request = http.client().post(at).body(body);
+        let request = request.header(CONTENT_TYPE, "application/json");
+        let failed = |failure: SendFailure| refused(failure.words(&host));
+        let sent = timeout(TIMEOUT, signed.keyed.sends(request)).await;
+        let response = match sent {
+            Ok(Ok(response)) => response,
+            Ok(Err(_)) => return Err(failed(SendFailure::NeverArrived)),
+            Err(_) => return Err(failed(SendFailure::TimedOut)),
+        };
+        signed.is_answered(&self.gateway, response.status());
+        Ok(response)
+    }
+
     fn remembers_its_idempotent(&self, host: &str) {
         let kept = self.gateway.with(|core| {
             core.save(While::ItsTheGateway, Keep::ForSure, |step| {
@@ -304,8 +328,7 @@ impl ExtensionHttp {
         };
         let status = response.status();
         if let Some(signed) = &signed {
-            let (whose, token) = (signed.extension.into(), &signed.token.value);
-            sign_ins::answered(&self.gateway, whose, token, status);
+            signed.is_answered(&self.gateway, status);
         }
         let headers: BTreeMap<String, String> = response
             .headers()

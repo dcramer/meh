@@ -71,13 +71,15 @@ const fn kind_of(value: ValueKind) -> Kind {
     use ValueKind::*;
     match value {
         ConnectorKey | ConnectorNetwork | PanelsOpened | ProjectIcon | ReadUpto | ReceiptKey
-        | Rings | SidebarOrder | SpaceIcon => Shared,
+        | Rings | SidebarOrder | SpaceIcon | WebhookAddress => Shared,
         BroughtBy | MadeOn | Placed | Replaced => Placement,
         LeftoverAgents | PushRegistration | SkillsBrought => Report,
         Changed | Handed | HeldAnswer | PendingProjectIcon | Receipt | SignedOut
         | SignedOutAccount | Starting | StillOpen | StillOpenAccount | Todos | WaitingCommand
         | Wanted => Pending,
-        Click | FlaggedThrough | LastHere | Notifications | Raised | Ran => History,
+        Click | FlaggedThrough | LastHere | Notifications | Raised | Ran | WebhooksConnected => {
+            History
+        }
         Build | ExtensionCatalog | FoundAgent | Icon | ProviderModels | PullRequest
         | Repository | SkillSource => Fetched,
     }
