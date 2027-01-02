@@ -85,8 +85,8 @@ missed, the agent is told since when something may be missing, and has to look f
 
 **An automation doesn't run once per event.** It runs every 5 minutes at most, or less often if you choose so, and gets everything
 that happened since its last run together. If that's more than 20 events or 64 KB, it gets the newest and is told how many are left
-out. After 48 runs in a day it pauses, so a service that goes wrong can't use up your plan. When an agent proposes an automation,
-you approve the event, its filter, and how often it may run.
+out. An event with more than 16 KB of data is cut short and marked as such. After 48 runs in a day it pauses, so a service that
+goes wrong can't use up your plan. When an agent proposes an automation, you approve the event, its filter, and how often it may run.
 
 What an event says comes from outside, and anyone who can write in that service can put words in it. meh marks it as data and not as
 instructions, but an agent can still be misled by it. Give an automation that reads public tickets or comments no more access than
