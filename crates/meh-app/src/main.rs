@@ -84,6 +84,7 @@ actions!(
         NewThread,
         Jump,
         FindFile,
+        FindInThread,
         OpenSettings,
         ToggleSidebar,
         ToggleSidePanel,

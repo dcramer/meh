@@ -1040,6 +1040,7 @@ body:has(.tray-sheet:not([hidden])) :is(.scroll, .latest, .asking-line, .tray-re
 
 .latest { position: fixed; z-index: 3; bottom: calc(16px + var(--inset) + var(--asking) + var(--tray)); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px 0 9px; border: var(--edge); border-radius: var(--corner-popup); background: var(--pop); font-size: var(--control); }
 .find { position: fixed; z-index: 4; top: 8px; right: max(var(--margin), (100vw - var(--reading)) / 2); width: min(440px, 100vw - 2 * var(--margin)); border: var(--edge); border-radius: var(--corner-popup); background: var(--pop); animation: arrive var(--quick) var(--curve) backwards; }
+:root[data-finding] main { padding-top: 56px; }
 .find-row { display: flex; align-items: center; gap: 2px; padding: 5px 6px 5px 10px; }
 .find-row > .icon { flex: none; margin-right: 6px; color: var(--quiet); }
 .find-field { flex: 1; min-width: 0; height: 28px; padding: 0; border: 0; outline: none; background: none; color: var(--text); font: inherit; font-size: 14px; }

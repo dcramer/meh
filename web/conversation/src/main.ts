@@ -346,8 +346,10 @@ const find = new Find({
 });
 
 function closeFind() {
+  if (findBar.el.hidden) return find.close();
   const hadFocus = findBar.el.contains(document.activeElement);
   find.close();
+  scroll.resize(() => root.toggleAttribute("data-finding", false));
   findBar.close();
   findBar.clear();
   if (hadFocus) box.focus({ preventScroll: true });
@@ -1413,6 +1415,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     if (inStrip) return;
     pointAtNothing();
     find.open();
+    scroll.resize(() => root.toggleAttribute("data-finding", true));
     findBar.open();
     tellClosable();
   },

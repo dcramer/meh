@@ -5,10 +5,10 @@ mod top_row;
 
 use crate::{
     CloseTabOrWindow, CloseWindow, Complete, Confirm, Dismiss, Down, ExpandPane, FindFile,
-    FullScreen, GoIn, GoOut, Jump, Minimize, NewThread, NextTab, NextThread, NextWaiting, OpenNth,
-    OpenSettings, Pick, PreviousTab, PreviousThread, ShowKeys, Talk as TalkAction, ThreadAbove,
-    ThreadBelow, ToggleConversationView, ToggleSidePanel, ToggleSidebar, ToggleTerminal, Up,
-    ZoomWindow,
+    FindInThread, FullScreen, GoIn, GoOut, Jump, Minimize, NewThread, NextTab, NextThread,
+    NextWaiting, OpenNth, OpenSettings, Pick, PreviousTab, PreviousThread, ShowKeys,
+    Talk as TalkAction, ThreadAbove, ThreadBelow, ToggleConversationView, ToggleSidePanel,
+    ToggleSidebar, ToggleTerminal, Up, ZoomWindow,
     activity::{ActivityEvent, ActivityView},
     app_state::{AppState, AppStateEvent, Status, hub},
     automations::{AutomationsEvent, AutomationsView},
@@ -3093,6 +3093,9 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|shell, _: &Jump, window, cx| shell.show_jump(window, cx)))
             .on_action(cx.listener(|shell, _: &FindFile, window, cx| shell.find_file(window, cx)))
+            .on_action(
+                cx.listener(|shell, _: &FindInThread, window, cx| shell.find_in_thread(window, cx)),
+            )
             .on_action(cx.listener(|shell, _: &OpenSettings, window, cx| {
                 if shell.setup.is_none() {
                     shell.go(At::Settings(Page::General), window, cx);
@@ -3350,6 +3353,21 @@ impl Shell {
         if self.setup.is_none() {
             self.show_list(Kind::Jump, window, cx);
         }
+    }
+
+    fn find_in_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let pane = self.composing();
+        let is_shown = matches!(self.at, At::Thread(_))
+            && (pane == Pane::Split || !self.is_conversation_covered(window));
+        if !is_shown || self.over.is_some() || self.setup.is_some() {
+            return;
+        }
+        let Some(page) = self.page_in(pane) else {
+            return;
+        };
+        self.taking_keys = Task::ready(());
+        page.read(cx).open_find();
+        page.read(cx).web().focus();
     }
 
     fn show_jump_with(&mut self, words: &str, window: &mut Window, cx: &mut Context<Self>) {

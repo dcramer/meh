@@ -73,6 +73,19 @@ test("it starts at what you read and goes through old messages, output and diffs
   assert.deepEqual(tab.errors, []);
 });
 
+test("a match in the first line of a short thread isn't under the bar", async () => {
+  const { tab } = await host.open("long", {
+    edit: (scene) => {
+      const events: Event[] = [told[0]!].map((kind, i) => ({ seq: i + 1, at_ms: NOW, ...kind, content: text("The needle") }) as Event);
+      Object.assign(scene, { events, summary: { ...scene.summary, seq: 1 } });
+    },
+  });
+  await begin(tab);
+  await answers(tab, [{ seq: 1, count: 1 }], { through: 1 });
+  assert.equal((await sees(tab)).isSeen, true);
+  assert.deepEqual(tab.errors, []);
+});
+
 test("it goes through folded work in Summary too", async () => {
   const { tab } = await open();
   await tab.run(`meh.hear({ tell: "viewMode", view: "summary" }); ${atRest}`);
@@ -238,9 +251,9 @@ test("closing it leaves you where you are and stops nothing", async () => {
   await begin(tab);
   await answers(tab, MATCHES);
   await press(tab, "Enter");
-  const top = await tab.run<number>("return document.querySelector('.scroll').scrollTop");
+  const top = await tab.run<number>("return document.querySelector('.log').getBoundingClientRect().top");
   await press(tab, "Escape");
-  assert.equal(await tab.run("return document.querySelector('.scroll').scrollTop"), top);
+  assert.equal(await tab.run("return document.querySelector('.log').getBoundingClientRect().top"), top);
   assert.equal(await tab.run("return document.querySelector('.find').hidden && !CSS.highlights.has('match') && !CSS.highlights.has('current-match')"), true);
   const said = (await calls(tab)).map(({ call }) => call);
   assert.ok(!said.includes("key") && !said.includes("interrupt"), said.join());
