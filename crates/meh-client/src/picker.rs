@@ -30,6 +30,10 @@ pub enum Choice {
     RunsOn(ExtensionId, Box<DeviceSelectionView>, DeviceScope),
     UsedIn(ProjectScope),
     Skills(Chosen),
+    SpaceProjects {
+        group: Option<String>,
+        linked: BTreeSet<ProjectId>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -77,19 +81,22 @@ impl Choice {
             }
             Self::UsedIn(used_in) => used_in.words(&index.state),
             Self::Skills(chosen) => chosen.words(index),
+            Self::SpaceProjects { linked, .. } => {
+                crate::spaces::linked_projects_label(linked.len())
+            }
         }
     }
 
     pub fn searches(&self) -> &'static str {
         match self {
             Self::RunsOn(..) => "Search devices and tags",
-            Self::UsedIn(_) => "Search projects",
+            Self::UsedIn(_) | Self::SpaceProjects { .. } => "Search projects",
             Self::Skills(_) => "Search skills",
         }
     }
 
     fn may_be_nothing(&self) -> bool {
-        matches!(self, Self::Skills(_))
+        matches!(self, Self::Skills(_) | Self::SpaceProjects { .. })
     }
 
     fn flip(&mut self, index: &Index, pick: &Pick, on: bool) {
@@ -110,6 +117,13 @@ impl Choice {
             }
             (Self::Skills(its), Pick::All) => its.turn_all(index, on),
             (Self::Skills(its), Pick::Skill(id)) => its.turn(index, id, on),
+            (Self::SpaceProjects { linked, .. }, Pick::Project(id)) => {
+                if on {
+                    linked.insert(*id);
+                } else {
+                    linked.remove(id);
+                }
+            }
             _ => {}
         }
     }
@@ -119,6 +133,7 @@ impl Choice {
             Self::RunsOn(_, its, runs_on) => devices(index, its, runs_on),
             Self::UsedIn(used_in) => projects(index, used_in),
             Self::Skills(chosen) => chosen.lines(index),
+            Self::SpaceProjects { group, linked } => space_projects(index, group.as_ref(), linked),
         }
     }
 
@@ -139,6 +154,7 @@ impl Choice {
                 project.is_some_and(|project| its.differs_in(*id, project))
             }
             (Self::Skills(its), Pick::Skill(id)) => its.has(id),
+            (Self::SpaceProjects { linked, .. }, Pick::Project(id)) => linked.contains(id),
             _ => false,
         }
     }
@@ -319,5 +335,25 @@ fn projects(index: &Index, used_in: &ProjectScope) -> Lines {
         each: std::iter::once(chats).chain(rooms).chain(each).collect(),
         heading: "Groups",
         together: together.collect(),
+    }
+}
+
+fn space_projects(index: &Index, group: Option<&String>, linked: &BTreeSet<ProjectId>) -> Lines {
+    let each = crate::spaces::linkable(index, group)
+        .into_iter()
+        .map(|(id, name)| Line {
+            pick: Pick::Project(id),
+            icon: crate::icons::PROJECT,
+            name,
+            says: String::new(),
+            is_on: linked.contains(&id),
+            could_be_on: true,
+        })
+        .collect();
+    Lines {
+        all: None,
+        each,
+        heading: "",
+        together: vec![],
     }
 }

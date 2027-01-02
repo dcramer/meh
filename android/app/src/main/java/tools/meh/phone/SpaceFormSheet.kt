@@ -19,7 +19,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -29,7 +28,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
-@OptIn(ExperimentalLayoutApi::class)
+private enum class SpaceFormPicker { Projects, Devices, Groups }
+
 @Composable
 fun SpaceFormSheet(gateway: Gateway, form: JSONObject) {
     val look = LocalLook.current
@@ -42,12 +42,16 @@ fun SpaceFormSheet(gateway: Gateway, form: JSONObject) {
     val deviceIcon = form.str("device_icon").ifEmpty { null }
     val devices = form.rows("devices")
     val canPickDevice = form.bool("can_pick_device")
+    val searchDevices = form.bool("search_devices")
     val group = form.str("group").ifEmpty { null }
     val groupLabel = form.str("group_label")
     val groups = form.strings("groups")
     val showGroup = form.bool("show_group")
     val groupLocked = form.bool("group_locked")
+    val searchGroups = form.bool("search_groups")
     val linkedProjects = form.rows("linked_projects")
+    val linkedProjectsLabel = form.str("linked_projects_label").ifEmpty { "Link projects" }
+    val searchLinkedProjects = form.bool("search_linked_projects")
     val promoteNote = form.str("promote_note").ifEmpty { null }
     val runsDirectlyOn = form.str("runs_directly_on")
     val canSubmit = form.bool("can_submit")
@@ -58,7 +62,29 @@ fun SpaceFormSheet(gateway: Gateway, form: JSONObject) {
     var name by remember(sessionId) { mutableStateOf(form.str("name")) }
     var deviceMenu by remember(sessionId) { mutableStateOf(false) }
     var groupMenu by remember(sessionId) { mutableStateOf(false) }
+    var activePicker by remember(sessionId) { mutableStateOf<SpaceFormPicker?>(null) }
     val nameFocus = remember { FocusRequester() }
+
+    val projectItems = remember(linkedProjects) {
+        linkedProjects.map { project ->
+            PickerItem(
+                id = project.str("id"),
+                name = project.str("name"),
+                selected = project.bool("selected"),
+                projectIcon = project.typedOrNull<ProjectIcon>("project_icon")
+            )
+        }
+    }
+
+    LaunchedEffect(canPickDevice, showGroup, groupLocked, projectItems.isEmpty()) {
+        if (activePicker == SpaceFormPicker.Devices && !canPickDevice) {
+            activePicker = null
+        } else if (activePicker == SpaceFormPicker.Groups && (groupLocked || !showGroup)) {
+            activePicker = null
+        } else if (activePicker == SpaceFormPicker.Projects && projectItems.isEmpty()) {
+            activePicker = null
+        }
+    }
 
     LaunchedEffect(sessionId) {
         if (mode == "create" && gateway.shot == null) {
@@ -148,41 +174,36 @@ fun SpaceFormSheet(gateway: Gateway, form: JSONObject) {
                 if (canPickDevice) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Device", style = Type.note, color = look.quiet)
-                        Box {
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = Size.row)
-                                    .press(!submitting) { deviceMenu = true }
-                                    .background(look.button, RoundedCornerShape(Rounded.control))
-                                    .padding(horizontal = 12.dp)
-                                    .semantics { contentDescription = "Device, ${deviceName ?: "none"}" },
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        if (searchDevices) {
+                            PickerField(
+                                label = "Device",
+                                text = deviceName ?: "Pick a device",
+                                iconName = deviceIcon,
+                                disabled = submitting
                             ) {
-                                if (deviceIcon != null) {
-                                    Icon(deviceIcon, Size.icon, look.quiet)
-                                }
-                                Text(
-                                    deviceName ?: "Pick a device",
-                                    Modifier.weight(1f),
-                                    style = Type.control,
-                                    color = if (submitting) look.faint else look.text,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Icon("chevron-down", 14.dp, look.quiet)
+                                activePicker = SpaceFormPicker.Devices
                             }
-                            Menu(deviceMenu, { deviceMenu = false }) {
-                                for (item in devices) {
-                                    val id = item.str("id")
-                                    MenuChoice(
-                                        name = item.str("name"),
-                                        isOn = id == device,
-                                        icon = { Icon(item.str("icon"), 16.dp) }
-                                    ) {
-                                        deviceMenu = false
-                                        gateway.updateSpaceForm(device = id)
+                        } else {
+                            Box {
+                                PickerField(
+                                    label = "Device",
+                                    text = deviceName ?: "Pick a device",
+                                    iconName = deviceIcon,
+                                    disabled = submitting
+                                ) {
+                                    deviceMenu = true
+                                }
+                                Menu(deviceMenu, { deviceMenu = false }) {
+                                    for (item in devices) {
+                                        val id = item.str("id")
+                                        MenuChoice(
+                                            name = item.str("name"),
+                                            isOn = id == device,
+                                            icon = { Icon(item.str("icon"), 16.dp) }
+                                        ) {
+                                            deviceMenu = false
+                                            gateway.updateSpaceForm(device = id)
+                                        }
                                     }
                                 }
                             }
@@ -203,28 +224,22 @@ fun SpaceFormSheet(gateway: Gateway, form: JSONObject) {
                             ) {
                                 Text(groupLabel, style = Type.control, color = look.quiet)
                             }
+                        } else if (searchGroups) {
+                            PickerField(
+                                label = "Group",
+                                text = groupLabel,
+                                disabled = submitting
+                            ) {
+                                activePicker = SpaceFormPicker.Groups
+                            }
                         } else {
                             Box {
-                                Row(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = Size.row)
-                                        .press(!submitting) { groupMenu = true }
-                                        .background(look.button, RoundedCornerShape(Rounded.control))
-                                        .padding(horizontal = 12.dp)
-                                        .semantics { contentDescription = "Group, $groupLabel" },
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                PickerField(
+                                    label = "Group",
+                                    text = groupLabel,
+                                    disabled = submitting
                                 ) {
-                                    Text(
-                                        groupLabel,
-                                        Modifier.weight(1f),
-                                        style = Type.control,
-                                        color = if (submitting) look.faint else look.text,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Icon("chevron-down", 14.dp, look.quiet)
+                                    groupMenu = true
                                 }
                                 Menu(groupMenu, { groupMenu = false }) {
                                     MenuChoice("No group", isOn = group == null) {
@@ -242,51 +257,25 @@ fun SpaceFormSheet(gateway: Gateway, form: JSONObject) {
                         }
                     }
                 }
-                if (linkedProjects.isNotEmpty()) {
+                if (projectItems.isNotEmpty()) {
+                    val selectedProjects = projectItems.filter { it.selected }
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Linked projects", style = Type.note, color = look.quiet)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        PickerField(
+                            label = "Linked projects",
+                            text = linkedProjectsLabel,
+                            disabled = submitting
                         ) {
-                            for (project in linkedProjects) {
-                                val id = project.str("id")
-                                val projectName = project.str("name")
-                                val isSelected = project.bool("selected")
-                                Row(
-                                    Modifier
-                                        .heightIn(min = 38.dp)
-                                        .press(!submitting) {
-                                            gateway.updateSpaceForm(toggleProject = id)
-                                        }
-                                        .background(
-                                            if (isSelected) look.main else look.button,
-                                            RoundedCornerShape(Rounded.control)
-                                        )
-                                        .padding(horizontal = 12.dp)
-                                        .semantics { selected = isSelected },
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    if (isSelected) {
-                                        Icon("check", 13.dp, look.ink)
-                                    }
-                                    project.typedOrNull<ProjectIcon>("project_icon")?.let { icon ->
-                                        ProjectIconView(icon, 16.dp, onInverted = isSelected)
-                                    }
-                                    Text(
-                                        projectName,
-                                        style = Type.sans(
-                                            Size.control,
-                                            if (isSelected) FontWeight.Medium else FontWeight.Normal
-                                        ),
-                                        color = if (isSelected) look.ink else look.text,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
+                            activePicker = SpaceFormPicker.Projects
                         }
+                        RemovableChips(
+                            items = selectedProjects,
+                            removePrefix = "Unlink",
+                            moreLabel = "linked projects",
+                            disabled = submitting,
+                            onRemove = { gateway.updateSpaceForm(toggleProject = it) },
+                            onMore = { activePicker = SpaceFormPicker.Projects }
+                        )
                     }
                 }
                 Text(runsDirectlyOn, style = Type.note, color = look.quiet)
@@ -318,5 +307,49 @@ fun SpaceFormSheet(gateway: Gateway, form: JSONObject) {
                 }
             }
         }
+    }
+    when (activePicker) {
+        SpaceFormPicker.Projects -> PickerSheet(
+            title = "Linked projects",
+            searchPlaceholder = "Search projects",
+            items = projectItems,
+            showsSearch = searchLinkedProjects,
+            multiSelect = true,
+            disabled = submitting,
+            onSelect = { gateway.updateSpaceForm(toggleProject = it) },
+            done = { activePicker = null }
+        )
+        SpaceFormPicker.Devices -> PickerSheet(
+            title = "Device",
+            searchPlaceholder = "Search devices",
+            items = devices.map {
+                val id = it.str("id")
+                PickerItem(
+                    id = id,
+                    name = it.str("name"),
+                    selected = id == device,
+                    iconName = it.str("icon").ifEmpty { null }
+                )
+            },
+            showsSearch = searchDevices,
+            multiSelect = false,
+            disabled = submitting,
+            onSelect = { gateway.updateSpaceForm(device = it) },
+            done = { activePicker = null }
+        )
+        SpaceFormPicker.Groups -> PickerSheet(
+            title = "Group",
+            searchPlaceholder = "Search groups",
+            items = listOf(PickerItem(id = "", name = "No group", selected = group == null)) +
+                groups.map { PickerItem(id = it, name = it, selected = it == group) },
+            showsSearch = searchGroups,
+            multiSelect = false,
+            disabled = submitting,
+            onSelect = { next ->
+                gateway.updateSpaceForm(setGroup = true, group = next.ifEmpty { null })
+            },
+            done = { activePicker = null }
+        )
+        null -> {}
     }
 }

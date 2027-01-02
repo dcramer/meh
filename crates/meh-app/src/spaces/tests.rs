@@ -850,3 +850,104 @@ fn a_renamed_space_shows_its_name_at_once_waits_offline_and_goes_back_if_refused
         .await;
     });
 }
+
+#[test]
+fn linked_projects_picker_scales_to_100_projects_and_unlinks_chips() {
+    let name = "spaces::tests::linked_projects_picker_scales_to_100_projects_and_unlinks_chips";
+    runs_in_a_window(name, Scenario::Spaces, async |shell, window, cx| {
+        let its = Its { shell, window };
+        let (project_42, project_99) = its.does(cx, |shell, _, cx| {
+            let mut project_42 = None;
+            let mut project_99 = None;
+            shell.hub.update(cx, |hub, cx| {
+                hub.board.index.beneath(|index| {
+                    for n in 1..=100u64 {
+                        let id = meh_proto::id::ProjectId::made_at(600_000 + n);
+                        if n == 42 {
+                            project_42 = Some(id);
+                        }
+                        if n == 99 {
+                            project_99 = Some(id);
+                        }
+                        index.state.projects.insert(
+                            id,
+                            meh_link::shared::Project {
+                                name: format!("project-{n:03}"),
+                                ..meh_link::shared::Project::default()
+                            },
+                        );
+                    }
+                });
+                cx.notify();
+            });
+            (project_42.unwrap(), project_99.unwrap())
+        });
+
+        its.does(cx, |shell, window, cx| shell.new_space(window, cx));
+        draws(2, window, cx).await;
+
+        let form = its.does(cx, |shell, _, _| {
+            let Some(Step::Space(creating)) = shell.setup.as_ref().map(|setup| &setup.step) else {
+                panic!("new space dialog should be open");
+            };
+            creating.form.clone()
+        });
+
+        its.does(cx, |_, _, cx| {
+            form.update(cx, |form, cx| form.open_projects_picker(cx));
+        });
+        draws(2, window, cx).await;
+
+        its.does(cx, |shell, window, cx| {
+            let Some(Overlay::List(list)) = &shell.over else {
+                panic!("linked projects picker should be open");
+            };
+            let field = list
+                .field
+                .clone()
+                .expect("100+ projects must show search field");
+            assert_eq!(shell.lines(cx).len(), 6, "unfiltered picker stays bounded");
+            field.update(cx, |field, cx| {
+                field.set_value("project-042".to_owned(), window, cx);
+            });
+        });
+        draws(2, window, cx).await;
+
+        its.does(cx, |shell, window, cx| {
+            let titles: Vec<String> = shell.lines(cx).into_iter().map(|l| l.title).collect();
+            assert_eq!(titles, vec!["project-042"]);
+            shell.take_choice(window, cx);
+            let Some(Overlay::List(list)) = &shell.over else {
+                panic!("picker stays open after toggling a project");
+            };
+            let field = list.field.clone().unwrap();
+            field.update(cx, |field, cx| {
+                field.set_value("project-099".to_owned(), window, cx);
+            });
+        });
+        draws(2, window, cx).await;
+
+        its.does(cx, |shell, window, cx| {
+            let titles: Vec<String> = shell.lines(cx).into_iter().map(|l| l.title).collect();
+            assert_eq!(titles, vec!["project-099"]);
+            shell.take_choice(window, cx);
+            shell.dismiss(window, cx);
+        });
+        draws(3, window, cx).await;
+
+        its.does(cx, |_, window, cx| {
+            let linked = form.read(cx).linked_projects().clone();
+            assert_eq!(linked, [project_42, project_99].into());
+            form.update(cx, |form, cx| {
+                form.unlink_project(project_42, window, cx);
+                form.unlink_project(project_42, window, cx);
+            });
+        });
+        draws(2, window, cx).await;
+
+        its.does(cx, |_, _, cx| {
+            let linked = form.read(cx).linked_projects().clone();
+            assert_eq!(linked, [project_99].into());
+        });
+    });
+}

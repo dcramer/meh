@@ -607,6 +607,20 @@ impl Shell {
                 current,
                 pick,
             } => self.open_icon_picker(*opener, *current, pick.clone(), window, cx),
+            CardEvent::ShowPicker {
+                at,
+                choice,
+                on_change,
+            } => {
+                let on_change = on_change.clone();
+                self.show_picker(
+                    *at,
+                    choice.clone(),
+                    move |_, from, to, window, cx| on_change(from, to, window, cx),
+                    window,
+                    cx,
+                );
+            }
             CardEvent::Confirm {
                 question,
                 button,

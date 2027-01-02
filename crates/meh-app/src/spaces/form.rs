@@ -11,11 +11,13 @@ use crate::{
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 use meh_client::{
+    picker::Choice,
     project_icon::{self, PROJECT_TINT_COUNT},
     space_commands::SpaceCommand,
     space_icon::{Mark, SpaceIcon},
     spaces::{
-        NewSpace, Owner, changes, group_of_device, groups, linkable, owners, runs_directly_on,
+        NewSpace, Owner, changes, group_of_device, groups, linkable, linked_projects_label, owners,
+        runs_directly_on,
     },
 };
 use meh_link::{
@@ -50,6 +52,7 @@ pub struct SpaceForm {
     existing: Option<Existing>,
     name: Entity<InputState>,
     letters: Entity<InputState>,
+    linked_scroll: ScrollHandle,
     icon_rev: u64,
     is_uploading: bool,
     is_renaming: bool,
@@ -134,6 +137,7 @@ impl SpaceForm {
             existing,
             name,
             letters,
+            linked_scroll: ScrollHandle::new(),
             icon_rev: 0,
             is_uploading: false,
             is_renaming: false,
@@ -162,6 +166,21 @@ impl SpaceForm {
     #[cfg(all(test, target_os = "linux"))]
     pub fn shows_icon(&self) -> bool {
         self.existing.is_some()
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn open_projects_picker(&mut self, cx: &mut Context<Self>) {
+        self.offers_projects(cx);
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn unlink_project(
+        &mut self,
+        project: ProjectId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.unlink(project, window, cx);
     }
 
     pub fn focus_name(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -533,32 +552,49 @@ impl SpaceForm {
     }
 
     fn offers_projects(&mut self, cx: &mut Context<Self>) {
-        let hub = self.hub.clone();
-        let (projects, mut icons) = {
-            let index = &hub.read(cx).index;
-            (
-                linkable(index, self.its.group.as_ref()),
-                project_icon::all(&index.state.projects),
-            )
+        let choice = Choice::SpaceProjects {
+            group: self.its.group.clone(),
+            linked: self.its.linked_projects.clone(),
         };
-        let left = projects
-            .into_iter()
-            .filter(|(id, _)| !self.its.linked_projects.contains(id));
-        let lines = left.map(|(id, name)| {
-            let mut line = Self::line(name, false, cx, move |form, window, cx| {
-                form.toggles(id, window, cx)
-            });
-            line.project_icon = icons.remove(&id);
-            line
+        let form = cx.weak_entity();
+        let on_change = Rc::new(move |from, to, window: &mut Window, cx: &mut App| {
+            if let (
+                Choice::SpaceProjects { linked: from, .. },
+                Choice::SpaceProjects { linked: to, .. },
+            ) = (from, to)
+            {
+                let _ = form.update(cx, |form, cx| {
+                    form.apply_linked_projects(from, to, window, cx);
+                });
+            }
         });
-        let lines = lines.collect();
-        self.offers("projects", "space-projects", lines, cx);
+        let at = self.spots.menu("space-projects");
+        cx.emit(CardEvent::ShowPicker {
+            at,
+            choice,
+            on_change,
+        });
     }
 
-    fn toggles(&mut self, project: ProjectId, window: &mut Window, cx: &mut Context<Self>) {
-        self.its.toggle_project(project);
+    fn apply_linked_projects(
+        &mut self,
+        from: std::collections::BTreeSet<ProjectId>,
+        to: std::collections::BTreeSet<ProjectId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let hub = self.hub.clone();
+        self.its
+            .apply_linked_projects_diff(&hub.read(cx).index, &from, &to);
         self.saves(window, cx);
         cx.notify();
+    }
+
+    fn unlink(&mut self, project: ProjectId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.its.unlink_project(project) {
+            self.saves(window, cx);
+            cx.notify();
+        }
     }
 
     fn offers_icons(&self, current: Option<&'static str>, cx: &mut Context<Self>) {
@@ -700,70 +736,67 @@ impl SpaceForm {
     }
 
     fn render_projects(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let look = look(cx);
         let hub = self.hub.read(cx);
         let index = &hub.index;
         let projects = linkable(index, self.its.group.as_ref());
-        if projects.is_empty() && self.its.linked_projects.is_empty() {
+        let mut linked: Vec<(ProjectId, String)> = self
+            .its
+            .linked_projects
+            .iter()
+            .map(|id| {
+                let name = index
+                    .state
+                    .projects
+                    .get(id)
+                    .map(|project| project.name.clone())
+                    .unwrap_or_else(|| id.to_string());
+                (*id, name)
+            })
+            .collect();
+        linked.sort_by_key(|(_, name)| name.to_lowercase());
+        if projects.is_empty() && linked.is_empty() {
             return None;
         }
         let icons = project_icon::all(&index.state.projects);
-        let (linked, left): (Vec<_>, Vec<_>) = projects
+        let trigger = (!projects.is_empty()).then(|| {
+            let words = linked_projects_label(linked.len());
+            ui::select("space-projects", None, words.clone(), &self.spots, cx)
+                .aria_label(format!("Linked projects: {words}"))
+                .on_click(cx.listener(|form, _, _, cx| form.offers_projects(cx)))
+        });
+        let tags: Vec<_> = linked
             .into_iter()
-            .partition(|(id, _)| self.its.linked_projects.contains(id));
-        let tags = linked.into_iter().map(|(id, name)| {
-            let off = SharedString::from(format!("unlink-{id}"));
-            let off = ui::tag_off(off, format!("Unlink {name}"), cx)
-                .on_click(cx.listener(move |form, _, window, cx| form.toggles(id, window, cx)));
-            let tile = icons
-                .get(&id)
-                .map(|icon| icon_tiles::project_tile_sized(icon, px(14.), hub, cx));
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(5.))
-                .h(px(22.))
-                .pl(px(if tile.is_some() { 4. } else { 7. }))
-                .pr(px(4.))
-                .rounded(ui::corner::SMALL)
-                .bg(look.raise_3)
-                .text_color(look.text)
-                .text_size(ui::text::NOTE)
-                .children(tile)
-                .child(div().min_w_0().truncate().child(name))
-                .child(off)
-        });
-        let tags: Vec<_> = tags.collect();
-        let add = (!left.is_empty()).then(|| {
-            div()
-                .relative()
-                .child(
-                    ui::button("link-project", "Link a project…", Weight::Quiet, cx)
-                        .text_color(look.quiet)
-                        .on_click(cx.listener(|form, _, _, cx| form.offers_projects(cx))),
-                )
-                .child(self.spots.record("space-projects".into()))
-        });
+            .map(|(id, name)| {
+                let off = SharedString::from(format!("unlink-{id}"));
+                let off = ui::tag_off(off, format!("Unlink {name}"), cx)
+                    .on_click(cx.listener(move |form, _, window, cx| form.unlink(id, window, cx)));
+                let tile = icons.get(&id).map(|icon| {
+                    icon_tiles::project_tile_sized(icon, px(14.), hub, cx).into_any_element()
+                });
+                ui::removable_tag(tile, name, off, cx)
+            })
+            .collect();
+        let chips = (!tags.is_empty())
+            .then(|| ui::chip_list("space-linked-projects", &self.linked_scroll, tags));
         Some(
             div()
                 .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(12.))
-                .child(div().font_weight(FontWeight::MEDIUM).child("Projects"))
+                .flex_col()
+                .gap(px(8.))
                 .child(
                     div()
                         .flex()
-                        .flex_1()
-                        .min_w_0()
-                        .flex_wrap()
                         .items_center()
-                        .justify_end()
-                        .gap(px(6.))
-                        .children(tags)
-                        .children(add),
+                        .justify_between()
+                        .gap(px(12.))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child("Linked projects"),
+                        )
+                        .children(trigger),
                 )
+                .children(chips)
                 .into_any_element(),
         )
     }

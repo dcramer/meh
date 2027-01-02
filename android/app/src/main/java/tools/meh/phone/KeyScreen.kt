@@ -284,16 +284,3 @@ private fun OlderRow(count: Int, open: Boolean, fold: () -> Unit) {
 
 @Composable
 private fun Fold(open: Boolean) = Icon("chevron-down", 14.dp, modifier = Modifier.rotate(if (open) 0f else -90f))
-
-@Composable
-private fun Tick(ticked: String) {
-    val look = LocalLook.current
-    val isOn = ticked != "none"
-    Box(
-        Modifier.size(20.dp).background(if (isOn) look.main else look.raise3, RoundedCornerShape(Rounded.small)),
-        Alignment.Center
-    ) {
-        if (ticked == "all") Icon("check", 14.dp, look.ink)
-        if (ticked == "some") Spacer(Modifier.size(10.dp, 2.dp).background(look.ink))
-    }
-}

@@ -327,6 +327,13 @@ pub fn groups(index: &Index, device: DeviceId) -> Vec<String> {
     }
 }
 
+pub fn linked_projects_label(linked_count: usize) -> String {
+    match linked_count {
+        0 => "Link projects".to_owned(),
+        n => count(n as u64, "project"),
+    }
+}
+
 pub fn linkable(index: &Index, group: Option<&String>) -> Vec<(ProjectId, String)> {
     let projects = index.state.projects.iter();
     let its = projects.filter(|(id, _)| can_link(&index.state, group, **id));
@@ -424,6 +431,25 @@ impl NewSpace {
         if !self.linked_projects.remove(&project) {
             self.linked_projects.insert(project);
         }
+    }
+
+    pub fn unlink_project(&mut self, project: ProjectId) -> bool {
+        self.linked_projects.remove(&project)
+    }
+
+    pub fn apply_linked_projects_diff(
+        &mut self,
+        index: &Index,
+        from: &BTreeSet<ProjectId>,
+        to: &BTreeSet<ProjectId>,
+    ) {
+        for id in to.difference(from) {
+            self.linked_projects.insert(*id);
+        }
+        for id in from.difference(to) {
+            self.linked_projects.remove(id);
+        }
+        self.keep_linkable(index);
     }
 
     fn keep_linkable(&mut self, index: &Index) {
@@ -1389,5 +1415,29 @@ mod tests {
         assert_eq!(adopters(index, thread), [launch].into());
         index.threads.get_mut(&below).unwrap().summary.parent = Some(thread);
         assert!(adopters(index, thread).is_empty(), "too deep");
+    }
+
+    #[test]
+    fn linked_project_diff_preserves_concurrent_links_and_unlink_is_idempotent() {
+        let mut bench = Bench::new();
+        device(&mut bench, "atlas", None);
+        let p1 = bench.another_project("alpha");
+        let p2 = bench.another_project("beta");
+        let p3 = bench.another_project("gamma");
+
+        let mut space = NewSpace::on(&bench.index, 1);
+        space.linked_projects = [p1, p2].into();
+        let opened: BTreeSet<_> = [p1].into();
+        let picked: BTreeSet<_> = [p3].into();
+
+        space.apply_linked_projects_diff(&bench.index, &opened, &picked);
+        assert_eq!(
+            space.linked_projects,
+            [p2, p3].into(),
+            "concurrent p2 survives while p1 is removed and p3 is added"
+        );
+        assert!(space.unlink_project(p2));
+        assert!(!space.unlink_project(p2), "second unlink is a no-op");
+        assert_eq!(space.linked_projects, [p3].into());
     }
 }

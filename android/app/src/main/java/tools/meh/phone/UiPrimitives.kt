@@ -715,6 +715,19 @@ fun PullRequestIcon(name: String, tone: Tone, size: Dp = 12.dp) {
 }
 
 @Composable
+fun Tick(ticked: String) {
+    val look = LocalLook.current
+    val isOn = ticked != "none"
+    Box(
+        Modifier.size(20.dp).background(if (isOn) look.main else look.raise3, RoundedCornerShape(Rounded.small)),
+        Alignment.Center
+    ) {
+        if (ticked == "all") Icon("check", 14.dp, look.ink)
+        if (ticked == "some") Spacer(Modifier.size(10.dp, 2.dp).background(look.ink))
+    }
+}
+
+@Composable
 fun PlainButton(words: String, says: String? = null, isOn: Boolean = true, action: () -> Unit) {
     val look = LocalLook.current
     Box(

@@ -4,6 +4,7 @@ use meh_client::{
     client_state::ClientState,
     devices,
     files::LARGEST_WORDS,
+    filter_threshold::is_many,
     formatting::{ago, bytes, sentence},
     markdown, now_ms,
     project_icon::ProjectIcon,
@@ -242,6 +243,7 @@ pub fn details(
         memory_preview(memory.as_ref()),
     ];
     let projects = linked_projects(index, its);
+    let search_projects = is_many(projects.len());
     let new_thread = new_thread_label(&projects);
     let projects: Vec<Value> = projects
         .into_iter()
@@ -272,6 +274,7 @@ pub fn details(
     json!({
         "documents": documents,
         "projects": projects,
+        "search_projects": search_projects,
         "new_thread": new_thread,
         "facts": facts,
         "note": MANAGED_ELSEWHERE,

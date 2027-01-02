@@ -41,6 +41,24 @@ impl Picking {
 }
 
 impl Shell {
+    pub fn show_picker(
+        &mut self,
+        at: Point<Pixels>,
+        now: Choice,
+        then: impl Fn(&mut Self, Choice, Choice, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let picker = Picker::new(now);
+        let picking = Picking {
+            at,
+            is_long: picker.is_long(&self.hub.read(cx).index),
+            picker,
+            then: Rc::new(then),
+        };
+        self.show_list(Kind::Picker(Box::new(picking)), window, cx);
+    }
+
     pub fn select_from(
         &self,
         key: &'static str,
@@ -54,14 +72,15 @@ impl Shell {
         ui::select(key, None, words.clone(), &self.spots, cx)
             .aria_label(format!("{label}: {words}"))
             .on_click(cx.listener(move |shell, _, window, cx| {
-                let picker = Picker::new(now.clone());
-                let picking = Picking {
-                    at: shell.spots.menu(key),
-                    is_long: picker.is_long(&shell.hub.read(cx).index),
-                    picker,
-                    then: then.clone(),
-                };
-                shell.show_list(Kind::Picker(Box::new(picking)), window, cx);
+                let at = shell.spots.menu(key);
+                let then = then.clone();
+                shell.show_picker(
+                    at,
+                    now.clone(),
+                    move |shell, from, to, window, cx| then(shell, from, to, window, cx),
+                    window,
+                    cx,
+                );
             }))
     }
 
@@ -86,7 +105,9 @@ impl Shell {
         };
         let all = lines.all.map(|all| line(all).sits(Sits::First));
         let mut drawn: Vec<_> = all.into_iter().collect();
-        drawn.push(Line::default());
+        if !drawn.is_empty() {
+            drawn.push(Line::default());
+        }
         drawn.extend(lines.each.into_iter().map(line));
         if !lines.together.is_empty() {
             drawn.push(Line::heading(lines.heading));

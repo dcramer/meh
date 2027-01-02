@@ -2062,3 +2062,87 @@ fn space_form_closes_on_suspend_and_reflects_operate_scope_and_device_group_chan
     its.draws();
     assert_eq!(its.last_space_form(), Value::Null);
 }
+
+#[test]
+fn space_form_linked_projects_discloses_search_past_eight_and_tracks_label() {
+    let mut its = visit();
+    its.ask(json!({"ask": "open_space_form"}));
+    let few = its.last_space_form();
+    let initial_count = few["linked_projects"].as_array().unwrap().len();
+    assert!(initial_count <= 8);
+    assert_eq!(few["search_linked_projects"], false);
+    assert_eq!(few["search_devices"], false);
+    assert_eq!(few["search_groups"], false);
+    assert_eq!(few["linked_projects_label"], "Link projects");
+
+    let mut many = (*its.bench.actor.board.index).clone();
+    many.states = None;
+    let mut p42 = None;
+    let mut p99 = None;
+    for n in 1..=100u64 {
+        let id = ProjectId::made_at(500_000 + n);
+        if n == 42 {
+            p42 = Some(id);
+        }
+        if n == 99 {
+            p99 = Some(id);
+        }
+        many.state.projects.insert(
+            id,
+            meh_link::shared::Project {
+                name: format!("project-{n:03}"),
+                ..meh_link::shared::Project::default()
+            },
+        );
+    }
+    let template_worker = many
+        .workers
+        .values()
+        .find(|info| info.online && info.spaces.is_supported)
+        .expect("online space worker")
+        .clone();
+    for n in 1..=10u64 {
+        let dev = DeviceId::made_at(550_000 + n);
+        many.state.devices.insert(
+            dev,
+            meh_link::shared::Device::new(
+                format!("worker-{n:02}"),
+                meh_link::pairing::DeviceKind::Computer,
+                meh_link::keys::DeviceKey::generate().public(),
+            ),
+        );
+        many.workers.insert(dev, template_worker.clone());
+    }
+    for n in 1..=8u64 {
+        many.state.projects.insert(
+            ProjectId::made_at(560_000 + n),
+            meh_link::shared::Project {
+                name: format!("grouped-{n:02}"),
+                group: Some(format!("Group {n:02}")),
+                ..meh_link::shared::Project::default()
+            },
+        );
+    }
+    its.told(many);
+    let form = its.last_space_form();
+    assert!(form["linked_projects"].as_array().unwrap().len() >= 100);
+    assert_eq!(form["search_linked_projects"], true);
+    assert_eq!(form["search_devices"], true);
+    assert_eq!(form["search_groups"], true);
+    assert_eq!(form["linked_projects_label"], "Link projects");
+
+    let p42 = p42.unwrap();
+    let p99 = p99.unwrap();
+    its.ask(json!({"ask": "update_space_form", "toggle_project": p42}));
+    assert_eq!(its.last_space_form()["linked_projects_label"], "1 project");
+
+    its.ask(json!({"ask": "update_space_form", "toggle_project": p99}));
+    assert_eq!(its.last_space_form()["linked_projects_label"], "2 projects");
+
+    its.ask(json!({"ask": "update_space_form", "toggle_project": p42}));
+    its.ask(json!({"ask": "update_space_form", "toggle_project": p99}));
+    assert_eq!(
+        its.last_space_form()["linked_projects_label"],
+        "Link projects"
+    );
+}

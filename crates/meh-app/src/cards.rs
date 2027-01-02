@@ -80,6 +80,9 @@ pub struct OpenCardArgs<'a> {
 
 pub type MenuRun = Rc<dyn Fn(&mut Window, &mut App)>;
 
+pub type PickerChange =
+    Rc<dyn Fn(meh_client::picker::Choice, meh_client::picker::Choice, &mut Window, &mut App)>;
+
 pub struct CardMenuLine {
     pub label: String,
     pub icon: Option<&'static str>,
@@ -215,6 +218,11 @@ pub enum CardEvent {
         opener: &'static str,
         current: Option<&'static str>,
         pick: crate::icon_picker::PickIcon,
+    },
+    ShowPicker {
+        at: Point<Pixels>,
+        choice: meh_client::picker::Choice,
+        on_change: PickerChange,
     },
     Confirm {
         question: String,

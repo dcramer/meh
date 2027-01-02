@@ -71,7 +71,14 @@ struct OverviewPage: View {
                 ForEach(space.documents ?? []) { document in
                     SpaceDocumentRow(document: document) { looks(at: document.panel, name: document.name) }
                 }
-                if let label { NewThreadRow(label: label, projects: space.projects ?? [], open: starts) }
+                if let label {
+                    NewThreadRow(
+                        label: label,
+                        projects: space.projects ?? [],
+                        showsSearch: space.searchProjects ?? false,
+                        open: starts
+                    )
+                }
             }
         }
     }
@@ -403,22 +410,48 @@ private struct SpaceDocumentRow: View {
 private struct NewThreadRow: View {
     let label: String
     let projects: [Overview.SpaceProject]
+    let showsSearch: Bool
     let open: (String) -> Void
+    @State private var picking = false
 
     var body: some View {
-        if projects.count == 1, let project = projects.first {
-            OverviewRow(icon: "plus", name: label) { open(project.id) }
-        } else {
-            Menu {
-                ForEach(projects) { project in
-                    Button(project.name) { open(project.id) }
+        Group {
+            if projects.count == 1, let project = projects.first {
+                OverviewRow(icon: "plus", name: label) { open(project.id) }
+            } else if showsSearch {
+                OverviewRow(icon: "plus", name: label) { picking = true }
+            } else {
+                Menu {
+                    ForEach(projects) { project in
+                        Button(project.name) { open(project.id) }
+                    }
+                } label: {
+                    OverviewRowLabel(icon: "plus", name: label)
                 }
-            } label: {
-                OverviewRowLabel(icon: "plus", name: label)
+                .buttonStyle(Press())
+                .accessibilityLabel(label)
+                .named(label)
             }
-            .buttonStyle(Press())
-            .accessibilityLabel(label)
-            .named(label)
+        }
+        .onChange(of: showsSearch) { _, isSearch in
+            if !isSearch { picking = false }
+        }
+        .onChange(of: projects.count) { _, count in
+            if count <= 1 { picking = false }
+        }
+        .sheet(isPresented: $picking) {
+            PickerSheet(
+                title: "New thread in",
+                searchPlaceholder: "Search projects",
+                items: projects.map {
+                    PickerItem(id: $0.id, name: $0.name, projectIcon: $0.projectIcon)
+                },
+                showsSearch: true,
+                multiSelect: false,
+                onSelect: open,
+                done: { picking = false }
+            )
+            .coversToasts()
         }
     }
 }

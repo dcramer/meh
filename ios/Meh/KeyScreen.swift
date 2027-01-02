@@ -56,9 +56,7 @@ struct KeyModel: Codable, Identifiable, Equatable, Sendable {
 }
 
 struct ModelFamily: Codable, Identifiable, Equatable, Sendable {
-    enum Ticked: String, Codable, Sendable {
-        case none, some, all
-    }
+    typealias Ticked = TickState
 
     let name: String
     let says: String?
@@ -476,24 +474,5 @@ struct KeyModelsList: View {
 
     private func turn(_ models: [String], on: Bool) {
         gateway.tell(["ask": "turn_key_models", "key": key, "models": models, "on": on])
-    }
-}
-
-private struct Tick: View {
-    let ticked: ModelFamily.Ticked
-    @Environment(\.look) private var look
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: Rounded.small)
-            .fill(ticked == .none ? look.raise3 : look.main)
-            .frame(width: 20, height: 20)
-            .overlay {
-                switch ticked {
-                case .none: EmptyView()
-                case .some: Rectangle().fill(look.ink).frame(width: 10, height: 2)
-                case .all: Icon(name: "check", size: 14).foregroundStyle(look.ink)
-                }
-            }
-            .accessibilityHidden(true)
     }
 }

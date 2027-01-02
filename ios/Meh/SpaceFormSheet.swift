@@ -24,12 +24,16 @@ struct SpaceFormState: Decodable, Equatable, Sendable {
     let deviceIcon: String?
     let devices: [SpaceFormDevice]
     let canPickDevice: Bool
+    let searchDevices: Bool
     let group: String?
     let groupLabel: String
     let groups: [String]
     let showGroup: Bool
     let groupLocked: Bool
+    let searchGroups: Bool
     let linkedProjects: [SpaceFormProject]
+    let linkedProjectsLabel: String
+    let searchLinkedProjects: Bool
     let promoteNote: String?
     let runsDirectlyOn: String
     let whyNot: String?
@@ -43,10 +47,18 @@ struct SpaceFormHeard: Decodable, Sendable {
     let form: SpaceFormState?
 }
 
+private enum SpaceFormPicker: String, Identifiable {
+    case projects, devices, groups
+    var id: String { rawValue }
+}
+
 struct SpaceFormSheet: View {
+    private static let noGroupId = ""
+
     let form: SpaceFormState
     @State private var sessionId: UInt64 = 0
     @State private var name = ""
+    @State private var activePicker: SpaceFormPicker?
     @FocusState private var nameFocused: Bool
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
@@ -101,12 +113,79 @@ struct SpaceFormSheet: View {
         .tint(look.text)
         .onAppear { syncSession(form) }
         .onChange(of: form.id) { _, _ in syncSession(form) }
+        .onChange(of: form) { _, current in
+            if activePicker == .devices, !current.canPickDevice {
+                activePicker = nil
+            } else if activePicker == .groups, current.groupLocked || !current.showGroup {
+                activePicker = nil
+            } else if activePicker == .projects, current.linkedProjects.isEmpty {
+                activePicker = nil
+            }
+        }
+        .sheet(item: $activePicker) { picker in
+            pickerSheet(for: picker).coversToasts()
+        }
+    }
+
+    @ViewBuilder
+    private func pickerSheet(for picker: SpaceFormPicker) -> some View {
+        switch picker {
+        case .projects:
+            PickerSheet(
+                title: "Linked projects",
+                searchPlaceholder: "Search projects",
+                items: projectPickerItems,
+                showsSearch: form.searchLinkedProjects,
+                multiSelect: true,
+                disabled: form.submitting,
+                onSelect: { gateway.updateSpaceForm(toggleProject: $0) },
+                done: { activePicker = nil }
+            )
+        case .devices:
+            PickerSheet(
+                title: "Device",
+                searchPlaceholder: "Search devices",
+                items: form.devices.map {
+                    PickerItem(id: $0.id, name: $0.name, selected: $0.id == form.device, iconName: $0.icon)
+                },
+                showsSearch: form.searchDevices,
+                multiSelect: false,
+                disabled: form.submitting,
+                onSelect: { next in
+                    if !next.isEmpty, next != form.device {
+                        gateway.updateSpaceForm(device: next)
+                    }
+                },
+                done: { activePicker = nil }
+            )
+        case .groups:
+            PickerSheet(
+                title: "Group",
+                searchPlaceholder: "Search groups",
+                items: [PickerItem(id: Self.noGroupId, name: "No group", selected: form.group == nil)]
+                    + form.groups.map { PickerItem(id: $0, name: $0, selected: form.group == $0) },
+                showsSearch: form.searchGroups,
+                multiSelect: false,
+                disabled: form.submitting,
+                onSelect: { next in
+                    gateway.updateSpaceForm(group: .some(next.isEmpty ? nil : next))
+                },
+                done: { activePicker = nil }
+            )
+        }
+    }
+
+    private var projectPickerItems: [PickerItem] {
+        form.linkedProjects.map {
+            PickerItem(id: $0.id, name: $0.name, selected: $0.selected, projectIcon: $0.projectIcon)
+        }
     }
 
     private func syncSession(_ current: SpaceFormState) {
         guard sessionId != current.id else { return }
         sessionId = current.id
         name = current.name
+        activePicker = nil
         if current.mode == "create", Shot.asked == nil {
             nameFocused = true
         }
@@ -144,50 +223,51 @@ struct SpaceFormSheet: View {
     private var devicePicker: some View {
         VStack(alignment: .leading, spacing: 6) {
             fieldLabel("Device")
-            Menu {
-                Picker(
-                    "",
-                    selection: Binding(
-                        get: { form.device ?? "" },
-                        set: { next in
-                            if !next.isEmpty, next != form.device {
-                                gateway.updateSpaceForm(device: next)
-                            }
-                        }
-                    )
+            if form.searchDevices {
+                PickerField(
+                    label: "Device",
+                    text: form.deviceName ?? "Pick a device",
+                    iconName: form.deviceIcon,
+                    disabled: form.submitting
                 ) {
-                    ForEach(form.devices) { device in
-                        Label {
-                            Text(device.name)
-                        } icon: {
-                            Drawings.shared.inMenu(device.icon)
+                    activePicker = .devices
+                }
+            } else {
+                Menu {
+                    Picker(
+                        "",
+                        selection: Binding(
+                            get: { form.device ?? "" },
+                            set: { next in
+                                if !next.isEmpty, next != form.device {
+                                    gateway.updateSpaceForm(device: next)
+                                }
+                            }
+                        )
+                    ) {
+                        ForEach(form.devices) { device in
+                            Label {
+                                Text(device.name)
+                            } icon: {
+                                Drawings.shared.inMenu(device.icon)
+                            }
+                            .tag(device.id)
                         }
-                        .tag(device.id)
                     }
+                    .pickerStyle(.inline)
+                } label: {
+                    PickerFieldLabel(
+                        text: form.deviceName ?? "Pick a device",
+                        iconName: form.deviceIcon,
+                        disabled: form.submitting
+                    )
                 }
-                .pickerStyle(.inline)
-            } label: {
-                HStack(spacing: 8) {
-                    if let icon = form.deviceIcon {
-                        Icon(name: icon, size: Size.icon).foregroundStyle(look.quiet)
-                    }
-                    Text(form.deviceName ?? "Pick a device")
-                        .font(.control)
-                        .foregroundStyle(form.submitting ? look.faint : look.text)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                    Icon(name: "chevron-down", size: 14).foregroundStyle(look.quiet)
-                }
-                .padding(.horizontal, 12)
-                .holdsText()
-                .background(look.button, in: RoundedRectangle(cornerRadius: Rounded.control))
-                .contentShape(Rectangle())
+                .menuStyle(.button)
+                .buttonStyle(Press())
+                .disabled(form.submitting)
+                .accessibilityLabel("Device, \(form.deviceName ?? "none")")
+                .named("Device")
             }
-            .menuStyle(.button)
-            .buttonStyle(Press())
-            .disabled(form.submitting)
-            .accessibilityLabel("Device, \(form.deviceName ?? "none")")
-            .named("Device")
         }
     }
 
@@ -204,6 +284,14 @@ struct SpaceFormSheet: View {
                     .holdsText()
                     .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.control))
                     .named("Group")
+            } else if form.searchGroups {
+                PickerField(
+                    label: "Group",
+                    text: form.groupLabel,
+                    disabled: form.submitting
+                ) {
+                    activePicker = .groups
+                }
             } else {
                 Menu {
                     Button {
@@ -227,18 +315,7 @@ struct SpaceFormSheet: View {
                         }
                     }
                 } label: {
-                    HStack(spacing: 8) {
-                        Text(form.groupLabel)
-                            .font(.control)
-                            .foregroundStyle(form.submitting ? look.faint : look.text)
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
-                        Icon(name: "chevron-down", size: 14).foregroundStyle(look.quiet)
-                    }
-                    .padding(.horizontal, 12)
-                    .holdsText()
-                    .background(look.button, in: RoundedRectangle(cornerRadius: Rounded.control))
-                    .contentShape(Rectangle())
+                    PickerFieldLabel(text: form.groupLabel, disabled: form.submitting)
                 }
                 .menuStyle(.button)
                 .buttonStyle(Press())
@@ -250,39 +327,24 @@ struct SpaceFormSheet: View {
     }
 
     private var linkedProjectsSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let selected = projectPickerItems.filter(\.selected)
+        return VStack(alignment: .leading, spacing: 8) {
             fieldLabel("Linked projects")
-            Wrapping(gap: 8) {
-                ForEach(form.linkedProjects) { project in
-                    Button {
-                        gateway.updateSpaceForm(toggleProject: project.id)
-                    } label: {
-                        HStack(spacing: 6) {
-                            if project.selected {
-                                Icon(name: "check", size: 13)
-                            }
-                            if let icon = project.projectIcon {
-                                ProjectIconView(icon: icon, size: 16, onInverted: project.selected)
-                            }
-                            Text(project.name)
-                                .font(.sans(Size.control, project.selected ? .medium : .regular))
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(project.selected ? look.ink : look.text)
-                        .padding(.horizontal, 12)
-                        .holdsText(38)
-                        .background(
-                            project.selected ? look.main : look.button,
-                            in: RoundedRectangle(cornerRadius: Rounded.control)
-                        )
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(Press())
-                    .disabled(form.submitting)
-                    .accessibilityAddTraits(project.selected ? .isSelected : [])
-                    .named(project.name)
-                }
+            PickerField(
+                label: "Linked projects",
+                text: form.linkedProjectsLabel,
+                disabled: form.submitting
+            ) {
+                activePicker = .projects
             }
+            RemovableChips(
+                items: selected,
+                removePrefix: "Unlink",
+                moreLabel: "linked projects",
+                disabled: form.submitting,
+                onRemove: { gateway.updateSpaceForm(toggleProject: $0) },
+                onMore: { activePicker = .projects }
+            )
         }
     }
 

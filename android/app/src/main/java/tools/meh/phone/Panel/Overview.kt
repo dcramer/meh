@@ -110,7 +110,11 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
                     }
                 }
                 if (newThread.isNotEmpty()) row("new-thread") {
-                    NewThreadRow(newThread, space?.rows("projects").orEmpty()) { project ->
+                    NewThreadRow(
+                        newThread,
+                        space?.rows("projects").orEmpty(),
+                        space?.bool("search_projects") == true
+                    ) { project ->
                         focus.clearFocus()
                         gateway.composeProject(project)
                         gateway.ask("chose", "thread" to null)
@@ -219,15 +223,42 @@ private fun SpaceDocumentRow(gateway: Gateway, document: JSONObject, press: () -
 }
 
 @Composable
-private fun NewThreadRow(label: String, projects: List<JSONObject>, open: (String) -> Unit) {
+private fun NewThreadRow(
+    label: String,
+    projects: List<JSONObject>,
+    showsSearch: Boolean,
+    open: (String) -> Unit
+) {
     val only = projects.singleOrNull()
     if (only != null) return OverviewRow("plus", label) { open(only.str("id")) }
-    var isOpen by remember { mutableStateOf(false) }
+    var menuOpen by remember(showsSearch) { mutableStateOf(false) }
+    var sheetOpen by remember(showsSearch) { mutableStateOf(false) }
+    if (showsSearch) {
+        OverviewRow("plus", label) { sheetOpen = true }
+        if (sheetOpen) {
+            PickerSheet(
+                title = "New thread in",
+                searchPlaceholder = "Search projects",
+                items = projects.map {
+                    PickerItem(
+                        id = it.str("id"),
+                        name = it.str("name"),
+                        projectIcon = it.typedOrNull<ProjectIcon>("project_icon")
+                    )
+                },
+                showsSearch = true,
+                multiSelect = false,
+                onSelect = open,
+                done = { sheetOpen = false }
+            )
+        }
+        return
+    }
     Box(Modifier.fillMaxWidth()) {
-        OverviewRow("plus", label) { isOpen = true }
-        Menu(isOpen, { isOpen = false }) {
+        OverviewRow("plus", label) { menuOpen = true }
+        Menu(menuOpen, { menuOpen = false }) {
             MenuChoices(projects) {
-                isOpen = false
+                menuOpen = false
                 open(it.str("id"))
             }
         }

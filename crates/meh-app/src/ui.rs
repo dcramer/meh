@@ -69,7 +69,7 @@ pub use separator::vertical_separator;
 pub use spots::{Holes, Spots};
 pub use status::{busy, done, failed, get_tailscale, nothing_found, sign, trouble_line};
 pub use switch::switch;
-pub use tag::{add_tag, experimental, tag, tag_off, tag_width};
+pub use tag::{add_tag, chip_list, experimental, removable_tag, tag, tag_off, tag_width};
 pub use text::{
     card_title, even_digits, gets, heading, label, mono, quiet, steady, text, width_of,
 };

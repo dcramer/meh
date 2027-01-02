@@ -1,5 +1,6 @@
 use crate::{icons, thread_info};
 use meh_client::{
+    filter_threshold::is_many,
     formatting::sentence,
     spaces::{self, NewSpace, Promoting},
 };
@@ -232,9 +233,11 @@ fn render(index: &Index, form: &OpenForm, can_operate: bool) -> Value {
     let device_name = device.map(|id| index.state.device_name(id));
     let device_icon = device.map(|id| thread_info::device_icon(index, id));
     let can_pick_device = owners.iter().any(|owner| Some(owner.device) != device);
+    let search_devices = is_many(devices.len());
     let groups = device
         .map(|id| spaces::groups(index, id))
         .unwrap_or_default();
+    let search_groups = is_many(groups.len() + 1);
     let device_group = device.and_then(|id| spaces::group_of_device(index, id));
     let group_locked = device_group.is_some();
     let active_group = device_group.or_else(|| form.new.group.clone());
@@ -243,7 +246,14 @@ fn render(index: &Index, form: &OpenForm, can_operate: bool) -> Value {
         .clone()
         .unwrap_or_else(|| "No group".to_owned());
     let icons = meh_client::project_icon::all(&index.state.projects);
-    let linked_projects: Vec<Value> = spaces::linkable(index, form.new.group.as_ref())
+    let linkable = spaces::linkable(index, form.new.group.as_ref());
+    let selected_count = linkable
+        .iter()
+        .filter(|(id, _)| form.new.linked_projects.contains(id))
+        .count();
+    let linked_projects_label = spaces::linked_projects_label(selected_count);
+    let search_linked_projects = is_many(linkable.len());
+    let linked_projects: Vec<Value> = linkable
         .into_iter()
         .map(|(id, name)| {
             json!({
@@ -309,12 +319,16 @@ fn render(index: &Index, form: &OpenForm, can_operate: bool) -> Value {
         "device_icon": device_icon,
         "devices": devices,
         "can_pick_device": can_pick_device,
+        "search_devices": search_devices,
         "group": active_group,
         "group_label": group_label,
         "groups": groups,
         "show_group": show_group,
         "group_locked": group_locked,
+        "search_groups": search_groups,
         "linked_projects": linked_projects,
+        "linked_projects_label": linked_projects_label,
+        "search_linked_projects": search_linked_projects,
         "promote_note": promote_note,
         "runs_directly_on": runs_directly_on,
         "why_not": why_not,

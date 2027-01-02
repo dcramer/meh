@@ -93,6 +93,7 @@ struct Overview: Decodable, Equatable, Sendable {
     struct Space: Decodable, Equatable, Sendable {
         let documents: [SpaceDocument]?
         let projects: [SpaceProject]?
+        let searchProjects: Bool?
         let newThread: String?
         let facts: [Fact]
         let note: String

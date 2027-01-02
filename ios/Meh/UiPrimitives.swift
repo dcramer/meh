@@ -847,3 +847,26 @@ struct PullRequestIcon: View {
         Icon(name: pr.icon, size: 12).foregroundStyle(look.colour(of: pr.tone))
     }
 }
+
+enum TickState: String, Codable, Sendable {
+    case none, some, all
+}
+
+struct Tick: View {
+    let ticked: TickState
+    @Environment(\.look) private var look
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: Rounded.small)
+            .fill(ticked == .none ? look.raise3 : look.main)
+            .frame(width: 20, height: 20)
+            .overlay {
+                switch ticked {
+                case .none: EmptyView()
+                case .some: Rectangle().fill(look.ink).frame(width: 10, height: 2)
+                case .all: Icon(name: "check", size: 14).foregroundStyle(look.ink)
+                }
+            }
+            .accessibilityHidden(true)
+    }
+}

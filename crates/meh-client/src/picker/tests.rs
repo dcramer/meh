@@ -336,3 +336,62 @@ fn one_for_a_mac_is_about_macs() {
     bench.index.state.runs_on.insert(PHONE.to_owned(), mac);
     assert_eq!(shown(&bench), every, "picked before it was one");
 }
+
+#[test]
+fn space_projects_picker_uses_search_past_eight_and_keeps_linked_first() {
+    let names: Vec<String> = (1..=100).map(|n| format!("project-{n:03}")).collect();
+    let few_pairs: Vec<(&str, Option<&str>)> =
+        names[..8].iter().map(|n| (n.as_str(), None)).collect();
+    let few_bench = Bench::with_projects(&few_pairs);
+    let few_choice = Choice::SpaceProjects {
+        group: None,
+        linked: BTreeSet::new(),
+    };
+    let few_picker = Picker::new(few_choice.clone());
+    assert!(!few_picker.is_long(&few_bench.index));
+    assert_eq!(few_choice.words(&few_bench.index), "Link projects");
+    assert_eq!(few_picker.lines(&few_bench.index, false).each.len(), 8);
+
+    let many_pairs: Vec<(&str, Option<&str>)> = names.iter().map(|n| (n.as_str(), None)).collect();
+    let many_bench = Bench::with_projects(&many_pairs);
+    let linked_id = *many_bench
+        .index
+        .state
+        .projects
+        .iter()
+        .find(|(_, project)| project.name == "project-042")
+        .expect("project-042")
+        .0;
+    let many_choice = Choice::SpaceProjects {
+        group: None,
+        linked: BTreeSet::from([linked_id]),
+    };
+    assert_eq!(many_choice.words(&many_bench.index), "1 project");
+    let mut many_picker = Picker::new(many_choice);
+    assert!(many_picker.is_long(&many_bench.index));
+    assert_eq!(many_picker.searches(), "Search projects");
+
+    let initial = many_picker.lines(&many_bench.index, false);
+    assert!(initial.all.is_none());
+    assert_eq!(initial.each.len(), LIKELY);
+    assert_eq!(initial.each[0].name, "project-042");
+    assert!(initial.each[0].is_on);
+
+    assert_eq!(many_picker.lines(&many_bench.index, true).each.len(), 100);
+
+    many_bench.picks(&mut many_picker, "project-099");
+    let updated = many_picker
+        .clone()
+        .changed(&many_bench.index)
+        .expect("adding project changes selection")
+        .1;
+    assert_eq!(updated.words(&many_bench.index), "2 projects");
+
+    many_bench.picks(&mut many_picker, "project-042");
+    many_bench.picks(&mut many_picker, "project-099");
+    let cleared = many_picker
+        .changed(&many_bench.index)
+        .expect("clearing all linked projects is allowed")
+        .1;
+    assert_eq!(cleared.words(&many_bench.index), "Link projects");
+}
