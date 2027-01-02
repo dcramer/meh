@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createHmac, randomBytes } from 'node:crypto';
 import { listen, pretendEvents } from './events.mjs';
 
 const META = 'io.modelcontextprotocol';
 
-async function served(t) {
-  const events = pretendEvents();
+async function served(t, send) {
+  const events = pretendEvents(send);
   const server = await listen(events);
   t.after(() => server.close());
   const ask = async (method, params = {}, headers = {}) => {
@@ -78,4 +79,38 @@ test('it is as strict as a real one about what a client declares and its headers
   const closed = { name: 'ticket.closed', arguments: { project: 'web' } };
   assert.equal((await poll(closed)).error.code, -32020);
   assert.ok((await ask('events/poll', closed, { 'mcp-param-project': 'web' })).result);
+});
+
+test('an event that only has webhooks is sent, signed, to who answered the challenge', async (t) => {
+  const got = [];
+  let does;
+  const secret = randomBytes(32);
+  const isSigned = (headers, body) => headers['webhook-signature'] === `v1,${createHmac('sha256', secret).update(`${headers['webhook-id']}.${headers['webhook-timestamp']}.${body}`).digest('base64')}`;
+  const its = await served(t, async (_, headers, body) => {
+    const { challenge, ...rest } = JSON.parse(body);
+    if (challenge) return Response.json({ challenge });
+    got.push({ ...rest, isSigned: isSigned(headers, body) });
+    return new Response();
+  });
+  ({ does } = its);
+  const asked = { name: 'comment.added', arguments: {} };
+  const url = 'https://hooks.acme.example/a';
+  const delivery = { mode: 'webhook', url, secret: `whsec_${secret.toString('base64')}` };
+  assert.equal((await its.poll(asked)).error.code, -32026);
+  const { result } = await its.ask('events/subscribe', { ...asked, delivery, cursor: null });
+  assert.equal(result.cursor, '0');
+  does('fire comment.added {"n":1}');
+  does('fire ticket.created');
+  does('bad-signature');
+  does('gap');
+  does('repeat');
+  assert.deepEqual(got.map((it) => [it.type ?? it.data.n, it.isSigned]), [[1, true], ['gap', true]]);
+  does('expire');
+  does('fire comment.added {"n":2}');
+  assert.equal(got.length, 2);
+  await its.ask('events/subscribe', { ...asked, delivery, cursor: '1' });
+  assert.equal(got.at(-1).data.n, 2);
+  assert.ok((await its.ask('events/unsubscribe', { ...asked, delivery: { url } })).result);
+  assert.equal((await its.ask('events/unsubscribe', { ...asked, delivery: { url } })).error.code, -32023);
+  assert.match(does('webhooks'), /"what":"gap","answers":\[200\]/);
 });
