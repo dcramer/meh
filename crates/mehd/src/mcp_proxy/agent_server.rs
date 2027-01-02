@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{local_device::LocalDevice, tools::on_device_of};
 use meh_daemon_common::{
-    mcp::{self, Answer},
+    mcp::{self, Answer, Refusal},
     mcp_servers::{ServerCapabilities, ServerConfig, ServerSource},
 };
 use meh_harness::{OnDevice, ToolLoading};
@@ -123,7 +123,7 @@ impl McpProxy {
                 if let Ok(config) = local_device.agent_server(thread, &name) {
                     let mcp_proxy = local_device.mcp_proxy();
                     mcp_proxy
-                        .get_agent_server(&local_device, thread, &name, &config)
+                        .initialize_agent_server(&local_device, thread, &name, &config)
                         .await;
                 }
             });
@@ -131,6 +131,26 @@ impl McpProxy {
     }
 
     async fn get_agent_server(
+        &self,
+        local_device: &LocalDevice,
+        thread: ThreadId,
+        name: &str,
+        config: &ServerConfig,
+    ) -> Result<Arc<AgentServer>, Refusal> {
+        if let Some(known) = self.known_agent_server(thread, name) {
+            return Ok(known);
+        }
+        let (local_device, name, config) = (local_device.clone(), name.to_owned(), config.clone());
+        let initialized = self.spawn_tracked(thread, async move {
+            let mcp_proxy = local_device.mcp_proxy();
+            mcp_proxy
+                .initialize_agent_server(&local_device, thread, &name, &config)
+                .await
+        });
+        initialized.await.map_err(|_| "it was stopped".into())
+    }
+
+    async fn initialize_agent_server(
         &self,
         local_device: &LocalDevice,
         thread: ThreadId,
@@ -213,11 +233,11 @@ impl McpProxy {
         match method {
             "initialize" => {
                 self.start_agent_servers(local_device, thread);
-                Ok(agents_side::greeting(&params, &server().await.hello, name))
+                Ok(agents_side::greeting(&params, &server().await?.hello, name))
             }
-            "tools/list" => Ok(server().await.list_tools_response()),
+            "tools/list" => Ok(server().await?.list_tools_response()),
             "tools/call" => {
-                let server = server().await;
+                let server = server().await?;
                 if server.is_instructions_tool(&params["name"]) {
                     let text = &server.hello["instructions"];
                     return Ok(json!({"content": [{"type": "text", "text": text}]}));
