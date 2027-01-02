@@ -1,5 +1,5 @@
 use crate::{
-    shell::{At, Shell},
+    shell::{At, Shell, TAB_GAP},
     sidebar::RowDrop,
     theme::look,
     titlebar, ui,
@@ -372,6 +372,23 @@ fn merged_scope_rects(
         }
     }
     out
+}
+
+fn tab_mids(
+    tabs: &[(usize, Bounds<Pixels>)],
+    slot: Option<Bounds<Pixels>>,
+    split_row: Option<Bounds<Pixels>>,
+) -> Vec<f32> {
+    let is_in_split =
+        |bounds: Bounds<Pixels>| split_row.is_some_and(|row| row.contains(&bounds.center()));
+    let slot_width = |tab: Bounds<Pixels>| match slot {
+        Some(slot) if slot.left() < tab.left() && is_in_split(slot) == is_in_split(tab) => {
+            f32::from(slot.size.width) + TAB_GAP
+        }
+        _ => 0.,
+    };
+    let mid = |&(_, tab): &(usize, Bounds<Pixels>)| f32::from(tab.center().x) - slot_width(tab);
+    tabs.iter().map(mid).collect()
 }
 
 pub(crate) fn append_to_draft(current: &str, name: &str) -> String {
@@ -940,24 +957,21 @@ impl Shell {
         let narrow = self.is_narrow_workspace(window);
         let current_thread = self.active_thread_for_drop();
         let rects = self.tab_drag_rects.borrow();
+        let (slot, split_row) = (self.tab_drag_slot.get(), self.split_drag_row.get());
         let row_mids = drag
             .row_scope(current_thread)
             .map(|scope| {
                 let dragged_row = self.dragged_row_index(drag, cx);
-                merged_scope_rects(&rects, scope, dragged_row)
-                    .into_iter()
-                    .map(|(_, bounds)| f32::from(bounds.left() + bounds.size.width / 2.))
-                    .collect()
+                let tabs = merged_scope_rects(&rects, scope, dragged_row);
+                tab_mids(&tabs, slot.filter(|_| dragged_row.is_none()), split_row)
             })
             .unwrap_or_default();
         let split_mids = drag
             .split_scope(current_thread)
             .map(|scope| {
                 let dragged_split = self.dragged_tab_index(drag, Pane::Split, cx);
-                merged_scope_rects(&rects, scope, dragged_split)
-                    .into_iter()
-                    .map(|(_, bounds)| f32::from(bounds.left() + bounds.size.width / 2.))
-                    .collect()
+                let tabs = merged_scope_rects(&rects, scope, dragged_split);
+                tab_mids(&tabs, slot.filter(|_| dragged_split.is_none()), split_row)
             })
             .unwrap_or_default();
         drop(rects);
@@ -1300,6 +1314,28 @@ mod tests {
         assert_eq!(
             compute_drop_target(point(px(120.), px(160.)), &with_thread),
             None
+        );
+    }
+
+    #[test]
+    fn a_tab_from_elsewhere_is_placed_by_where_tabs_were_without_its_slot() {
+        let overview = |left| vec![(0, rect(left, 10., 118., 28.))];
+        let split_row = Some(rect(840., 0., 440., 48.));
+        let slot = Some(rect(848., 10., 112., 28.));
+        let without_slot = tab_mids(&overview(848.), None, split_row);
+        assert_eq!(without_slot, [907.]);
+        assert_eq!(
+            tab_mids(&overview(964.), slot, split_row),
+            without_slot,
+            "the slot pushes Overview aside, but its place stays"
+        );
+        let after = Some(rect(970., 10., 112., 28.));
+        assert_eq!(tab_mids(&overview(848.), after, split_row), without_slot);
+        let on_the_left = Some(rect(400., 10., 112., 28.));
+        assert_eq!(
+            tab_mids(&overview(848.), on_the_left, split_row),
+            without_slot,
+            "a slot in the other pane moves nothing here"
         );
     }
 

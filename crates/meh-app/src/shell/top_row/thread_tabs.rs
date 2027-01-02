@@ -448,7 +448,7 @@ impl Shell {
         let mut elements = vec![thread_tab];
         for (at, &idx) in placed.visible.iter().enumerate() {
             if slot == Some(at) {
-                elements.push(render_tab_slot(cx));
+                elements.push(render_tab_slot(self.tab_drag_slot.clone(), cx));
             }
             let subthread = &remaining[idx];
             let is_active = in_sight && subthread.thread == current;
@@ -457,7 +457,7 @@ impl Shell {
                 .push(self.render_subthread_tab(root, subthread, is_active, is_dimmed, window, cx));
         }
         if slot.is_some_and(|slot| slot >= placed.visible.len()) {
-            elements.push(render_tab_slot(cx));
+            elements.push(render_tab_slot(self.tab_drag_slot.clone(), cx));
         }
         let hidden = placed.overflow.iter().map(|&idx| {
             let it = &remaining[idx];

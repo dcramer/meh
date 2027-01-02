@@ -3,6 +3,7 @@ mod pending_thread;
 mod thread_header;
 mod top_row;
 
+pub(crate) use self::top_row::TAB_GAP;
 use crate::{
     CloseTabOrWindow, CloseWindow, Complete, Confirm, Dismiss, Down, ExpandPane, FindFile,
     FindInThread, FullScreen, GoIn, GoOut, Jump, Minimize, NewThread, NextTab, NextThread,
@@ -247,6 +248,7 @@ pub struct Shell {
     pub(crate) tab_drag_row: Region,
     pub(crate) split_drag_row: Region,
     pub(crate) tab_drag_rects: TabRects,
+    pub(crate) tab_drag_slot: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub(crate) sidebar_pin_bounds: Region,
     pub(crate) sidebar_rects: SidebarRects,
     pub(crate) sidebar_thread_rects: ThreadRowRects,
@@ -586,6 +588,7 @@ impl Shell {
             tab_drag_row: Rc::default(),
             split_drag_row: Rc::default(),
             tab_drag_rects: Rc::default(),
+            tab_drag_slot: Rc::default(),
             sidebar_pin_bounds: Rc::default(),
             sidebar_rects: Rc::default(),
             sidebar_thread_rects: Rc::default(),
@@ -2824,6 +2827,7 @@ impl Render for Shell {
         self.tab_drag_row.set(None);
         self.split_drag_row.set(None);
         self.tab_drag_rects.borrow_mut().clear();
+        self.tab_drag_slot.set(None);
         self.composer.bounds.set(None);
         self.beside.composer.bounds.set(None);
         self.sidebar_pin_bounds.set(None);

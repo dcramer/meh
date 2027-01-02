@@ -170,7 +170,7 @@ impl Shell {
         let mut elements = Vec::with_capacity(placed.visible.len() + 2);
         for (at, &rem_idx) in placed.visible.iter().enumerate() {
             if slot == Some(at) {
-                elements.push(render_tab_slot(cx));
+                elements.push(render_tab_slot(self.tab_drag_slot.clone(), cx));
             }
             let idx = remaining[rem_idx];
             let tab = tabs[idx];
@@ -192,7 +192,7 @@ impl Shell {
             elements.push(self.render_panel_tab(item, window, cx));
         }
         if slot.is_some_and(|slot| slot >= placed.visible.len()) {
-            elements.push(render_tab_slot(cx));
+            elements.push(render_tab_slot(self.tab_drag_slot.clone(), cx));
         }
         let hides_overview = placed
             .overflow

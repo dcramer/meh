@@ -44,7 +44,7 @@ const PANE_LEFT: f32 = 12.;
 const PANE_RIGHT: f32 = 8.;
 const ROW_RIGHT: f32 = 10.;
 const OPEN_ARTIFACT_MAX: f32 = 260.;
-const TAB_GAP: f32 = 4.;
+pub(crate) const TAB_GAP: f32 = 4.;
 const PLACE_PADDING: f32 = 10.;
 const MORE_AROUND: f32 = 35.;
 const MARK_WIDTH: f32 = 14.;
@@ -231,7 +231,7 @@ impl MoreLabel {
     }
 }
 
-fn render_tab_slot(cx: &App) -> AnyElement {
+fn render_tab_slot(drawn_at: Rc<Cell<Option<Bounds<Pixels>>>>, cx: &App) -> AnyElement {
     let look = look(cx);
     div()
         .id("tab-drop-slot")
@@ -240,6 +240,8 @@ fn render_tab_slot(cx: &App) -> AnyElement {
         .h(px(ui::TAB))
         .rounded(ui::corner::CONTROL)
         .bg(look.raise_2)
+        .relative()
+        .child(record_bounds(drawn_at))
         .into_any_element()
 }
 

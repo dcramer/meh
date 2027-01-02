@@ -1,7 +1,7 @@
 use crate::{
     linux::mock_shell::{draws, runs_in_a_window, until},
     shell::{At, Shell},
-    tab_drag::{DragFrom, DropTarget},
+    tab_drag::{DragFrom, DragScope, DropTarget},
     titlebar,
     ui_inspector::CONTROLS,
 };
@@ -273,6 +273,75 @@ fn a_tab_moves_between_the_panes_and_both_stay_in_sight() {
             assert_eq!(shell.shown_keys(window), [&changes]);
             assert!(shell.close_active_tab(window, cx));
             assert!(!shell.is_conversation_covered(window), "the thread is back");
+        });
+    });
+}
+
+#[test]
+fn a_tab_dropped_past_the_middle_of_another_lands_after_it() {
+    let name = format!("{NAME}::a_tab_dropped_past_the_middle_of_another_lands_after_it");
+    runs_in_a_window(&name, Scenario::default(), async |shell, window, cx| {
+        let row = Row { shell, window };
+        let (root, _) = row.with_a_subthread(cx).await;
+        row.resizes(1500., cx).await;
+        let files = Key::Tool("files".to_owned());
+        row.does(cx, |shell, window, cx| {
+            shell.go_to_conversation(root, window, cx);
+            shell.open_tool("files", Value::Null, window, cx);
+            shell.move_tab(&files, Pane::Main, window, cx);
+            if !shell.is_right_pane_visible(window) {
+                shell.toggle_right_pane(window, cx);
+            }
+            let split = shell.side.tabs.split.iter().map(|tab| &tab.key);
+            assert_eq!(split.collect::<Vec<_>>(), [&Key::Overview]);
+        });
+        draws(2, window, cx).await;
+        let places = row.does(cx, |shell, _, _| shell.tab_drag_rects.borrow().clone());
+        let place = |from: DragScope| places.iter().find(|its| its.0 == from).unwrap().2;
+        let start = place(DragScope::Main(root)).center();
+        let overview = place(DragScope::Split(root));
+        let gets = |cx: &mut AsyncApp, input: PlatformInput| {
+            let got = window.update(cx, |_, window, cx| window.dispatch_event(input, cx));
+            got.unwrap();
+        };
+        gets(
+            cx,
+            PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position: start,
+                click_count: 1,
+                ..Default::default()
+            }),
+        );
+        let past_it = point(overview.center().x + px(8.), overview.center().y);
+        for position in [
+            start + point(px(12.), px(0.)),
+            overview.origin,
+            past_it,
+            past_it,
+        ] {
+            gets(
+                cx,
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position,
+                    pressed_button: Some(MouseButton::Left),
+                    ..Default::default()
+                }),
+            );
+            draws(1, window, cx).await;
+        }
+        gets(
+            cx,
+            PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                position: past_it,
+                click_count: 1,
+                ..Default::default()
+            }),
+        );
+        row.does(cx, |shell, _, _| {
+            let split = shell.side.tabs.split.iter().map(|tab| &tab.key);
+            assert_eq!(split.collect::<Vec<_>>(), [&Key::Overview, &files]);
         });
     });
 }
