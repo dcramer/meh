@@ -393,7 +393,7 @@ pub(super) async fn tick_one(gateway: Gateway, id: AutomationId) -> Did {
                             core,
                             &mut detail,
                             &run,
-                            RunStatus::Failed,
+                            RunStatus::SkippedOffline,
                             None,
                             Some("The automation changed before this run started".to_owned()),
                             now,

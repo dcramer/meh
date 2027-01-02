@@ -1,6 +1,6 @@
 use super::{
     actions::{
-        CreateAutomationAction, UpdateAutomationAction, execution_target,
+        CreateAutomationAction, UpdateAutomationAction, execution_target, next_run_after_edit,
         validate_definition_against_view,
     },
     dispatch::wake,
@@ -16,7 +16,7 @@ use meh_automations::{
     envelope::{
         UpdateCheck, apply_user_update, build_definition_from_create, classify_agent_update,
     },
-    schedule::{compute_next_run_ms, compute_override_next_run_ms},
+    schedule::compute_override_next_run_ms,
     validation::{validate_state_json, validate_summary},
 };
 use meh_link::{
@@ -116,21 +116,10 @@ pub fn propose_update_for_agent(
     match checked.map_err(RpcError::from)? {
         UpdateCheck::Autonomous(updated_def) => {
             validate_definition_against_view(&view, existing.owner, &updated_def)?;
-            existing.definition = updated_def;
+            let before = std::mem::replace(&mut existing.definition, updated_def);
             existing.definition_rev = existing.definition_rev.saturating_add(1);
             existing.progress.updated_at_ms = now;
-            existing.next_run_ms = if existing.definition.enabled {
-                compute_next_run_ms(
-                    &existing.definition.schedule,
-                    existing.definition.active_hours.as_ref(),
-                    &existing.definition.envelope,
-                    existing.progress.last_started_at_ms,
-                    now,
-                )
-                .map_err(RpcError::from)?
-            } else {
-                None
-            };
+            existing.next_run_ms = next_run_after_edit(&existing, &before, now)?;
             core.save(While::ItsTheGateway, Keep::ForSure, |step| {
                 automations::update_automation(step, &existing)
             })?;

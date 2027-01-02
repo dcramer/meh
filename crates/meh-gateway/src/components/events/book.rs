@@ -371,7 +371,8 @@ impl Book {
             .expect("it's there")
             .progress;
         if !was_active && progress.cursor.is_none() {
-            progress.polled_ms = None;
+            progress.polled_ms = progress.polled_ms.map(|_| now_ms);
+            progress.expected_ms = now_ms;
         }
         id
     }
