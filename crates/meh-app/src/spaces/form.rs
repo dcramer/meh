@@ -921,6 +921,10 @@ mod window_tests {
             assert_eq!(leaves(cx), ("Home lab".to_owned(), false));
 
             let mock = cx.update(|cx| hub.read(cx).mock().unwrap());
+            until(cx, "the gateway's new name", |_| {
+                (mock.space_name(space).as_deref() == Some("Home lab")).then_some(())
+            })
+            .await;
             mock.refuse_space_updates(Some("no"));
             let edited = window.update(cx, |_, window, cx| {
                 form.update(cx, |form, cx| {
