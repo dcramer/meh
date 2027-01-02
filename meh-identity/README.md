@@ -6,7 +6,7 @@ The sign-in for what we host for [meh](https://meh.tools), at `id.meh.tools`. It
 
 1. A gateway opens `/authorize` with PKCE and the service it wants to use, as `resource`.
 2. The person signs in with GitHub. We read their public profile once and keep their number and name.
-3. `/token` gives the gateway an access token for that one service, for an hour, and a refresh token that ends 90 days after its last use.
+3. `/token` gives the gateway an access token for that one service, for an hour, and a refresh token that ends 30 days after its last use.
 
 A service checks the access token by itself, with our public key. Blocking someone ends their refresh tokens here, and each service also has to stop them: `scripts/moderate.mjs` does both for publishing.
 

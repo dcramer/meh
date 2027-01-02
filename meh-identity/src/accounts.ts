@@ -35,12 +35,18 @@ CREATE TABLE IF NOT EXISTS codes (
 );
 CREATE INDEX IF NOT EXISTS codes_of_account ON codes (account);
 `,
+  `
+ALTER TABLE grants ADD COLUMN previous_expires_at timestamptz;
+UPDATE grants SET previous_expires_at = now() + interval '1 day' WHERE previous_secret IS NOT NULL;
+UPDATE grants SET expires_at = expires_at - interval '60 days';
+`,
 ];
 const SCHEMA_LOCK = 4_061_101;
 
 export const CODE_MS = 60_000;
 export const USED_CODE_KEPT_MS = 60 * 60_000;
-export const GRANT_MS = 90 * 24 * 60 * 60_000;
+export const GRANT_MS = 30 * 24 * 60 * 60_000;
+export const PREVIOUS_SECRET_MS = 24 * 60 * 60_000;
 export const UNUSED_ACCOUNT_MS = 180 * 24 * 60 * 60_000;
 
 export interface Account {
@@ -155,23 +161,25 @@ export class Accounts {
     const { id, hash } = parseRefreshToken(refreshToken);
     return this.#database.transaction(async (query) => {
       const account = await lockAccount(query, "id = (SELECT account FROM grants WHERE id = $1)", id);
-      const [found] = await query<{ resource: string; secret: Uint8Array; previous_secret: Uint8Array | null; expires_at: Date }>(
-        "SELECT resource, secret, previous_secret, expires_at FROM grants WHERE id = $1",
+      const [found] = await query<{ resource: string; secret: Uint8Array; previous_secret: Uint8Array | null; previous_expires_at: Date | null; expires_at: Date }>(
+        "SELECT resource, secret, previous_secret, previous_expires_at, expires_at FROM grants WHERE id = $1",
         [id],
       );
       if (!account || !found) return undefined;
       const isCurrent = hash.equals(found.secret);
-      const isPrevious = found.previous_secret !== null && hash.equals(found.previous_secret);
+      const previousExpiresAt = (isCurrent ? null : found.previous_expires_at) ?? new Date(now + PREVIOUS_SECRET_MS);
+      const isPrevious = found.previous_secret !== null && hash.equals(found.previous_secret) && previousExpiresAt.getTime() > now;
       if (!(isCurrent || isPrevious) || found.expires_at.getTime() <= now || account.isBlocked) {
         await query("DELETE FROM grants WHERE id = $1", [id]);
         return undefined;
       }
       if (resource !== undefined && resource !== found.resource) return undefined;
       const secret = randomSecret();
-      await query("UPDATE grants SET secret = $2, previous_secret = $3, expires_at = $4 WHERE id = $1", [
+      await query("UPDATE grants SET secret = $2, previous_secret = $3, previous_expires_at = $4, expires_at = $5 WHERE id = $1", [
         id,
         sha256(secret),
         hash,
+        previousExpiresAt,
         new Date(now + GRANT_MS),
       ]);
       await query("UPDATE accounts SET last_used_at = $2 WHERE id = $1", [account.id, new Date(now)]);

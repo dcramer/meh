@@ -239,15 +239,15 @@ describe("a code", () => {
 });
 
 describe("renewing", () => {
-  it("gives another token each time, for 90 days since the last", async () => {
+  it("gives another token each time, for 30 days since the last", async () => {
     let { refresh_token } = await granted(exchange(await code()));
-    for (let month = 0; month < 6; month++) {
-      nowMs += 60 * DAY;
+    for (let renewal = 0; renewal < 6; renewal++) {
+      nowMs += 29 * DAY;
       const next = await granted(renew(refresh_token));
       expect(next.refresh_token).not.toBe(refresh_token);
       refresh_token = next.refresh_token;
     }
-    nowMs += 90 * DAY;
+    nowMs += 30 * DAY;
     await refuses(renew(refresh_token));
   });
 
@@ -257,6 +257,25 @@ describe("renewing", () => {
     await granted(renew(refresh_token));
     const { refresh_token: arrived } = await granted(renew(refresh_token));
     await granted(renew(arrived));
+  });
+
+  it("takes the previous token for a day after it was first replaced", async () => {
+    const { refresh_token } = await granted(exchange(await code()));
+    await granted(renew(refresh_token));
+    nowMs += DAY - 1000;
+    const { refresh_token: latest } = await granted(renew(refresh_token));
+    nowMs += 1000;
+    await refuses(renew(refresh_token));
+    await refuses(renew(latest));
+  });
+
+  it("takes a token again that an older version of this service replaced", async () => {
+    const { refresh_token } = await granted(exchange(await code()));
+    const [id] = refresh_token.split(".");
+    await database.query("UPDATE grants SET previous_secret = secret, secret = 'lost' WHERE id = $1", [id]);
+    await granted(renew(refresh_token));
+    nowMs += DAY;
+    await refuses(renew(refresh_token));
   });
 
   it("ends the sign-in when an older token is used", async () => {
@@ -341,8 +360,8 @@ describe("what's kept", () => {
   it("keeps somebody the same while they use it, however long ago they signed in", async () => {
     const first = await granted(exchange(await code()));
     let { refresh_token } = first;
-    for (let month = 0; month < 7; month++) {
-      nowMs += 30 * DAY;
+    for (let renewal = 0; renewal < 7; renewal++) {
+      nowMs += 29 * DAY;
       ({ refresh_token } = await granted(renew(refresh_token)));
     }
     await post("/revoke", { token: refresh_token });
@@ -395,6 +414,24 @@ describe("requests", () => {
 });
 
 describe("the database", () => {
+  it("shortens the sign-ins that are there", async () => {
+    const dropAll = () => database.query("DROP TABLE accounts, grants, codes, identity_schema_version CASCADE");
+    await dropAll();
+    await migrate(database, 1, "identity_schema_version", MIGRATIONS.slice(0, 1));
+    await database.query("INSERT INTO accounts (id, github_id, login, created_at, last_used_at) VALUES ('old', 1, 'octocat', now(), now())");
+    await database.query(`INSERT INTO grants (id, account, resource, secret, previous_secret, created_at, expires_at) VALUES
+      ('long', 'old', 'x', 'a', 'b', now(), now() + interval '80 days'), ('short', 'old', 'x', 'a', NULL, now(), now() + interval '5 days')`);
+    await migrate(database, 1, "identity_schema_version", MIGRATIONS);
+    expect(
+      await database.query(`SELECT id, round(extract(epoch FROM expires_at - now()) / 86400)::int AS days,
+        round(extract(epoch FROM previous_expires_at - now()) / 86400)::int AS previous_days FROM grants ORDER BY id`),
+    ).toEqual([
+      { id: "long", days: 20, previous_days: 1 },
+      { id: "short", days: -55, previous_days: null },
+    ]);
+    await dropAll();
+  });
+
   it("keeps the rows from before versions, and gets each later migration once", async () => {
     const [first] = MIGRATIONS;
     const next = [first!, "ALTER TABLE accounts ADD COLUMN note text NOT NULL DEFAULT 'none'"];
