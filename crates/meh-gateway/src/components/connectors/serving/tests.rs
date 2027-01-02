@@ -393,10 +393,12 @@ async fn a_service_can_tell_the_threads_of_one_connection_apart() {
     office.calls("find").await.unwrap();
     let call = json!({"name": "find", "arguments": {}});
     let other = ThreadId::made_at(77);
+    let mut child = summary(ProfileId::made_at(1));
+    child.parent = Some(office.thread);
     let report = Report::Thread {
         thread: other,
         target: office.bench.gateway.index().threads[&office.thread].target,
-        summary: summary(ProfileId::made_at(1)).into(),
+        summary: child.into(),
     };
     office.workers[0].reports(&office.bench.gateway, report);
     office.asks(0, other, "tools/call", call).await.unwrap();
@@ -405,7 +407,9 @@ async fn a_service_can_tell_the_threads_of_one_connection_apart() {
     assert!(seen.sessions.iter().all(|one| *one == seen.sessions[0]));
     assert_eq!(seen.baggage[0], seen.baggage[2]);
     assert_ne!(seen.baggage[0], seen.baggage[1]);
-    assert!(seen.baggage[0].starts_with("gen_ai.conversation.id="));
+    let parent = seen.baggage[0].strip_prefix("gen_ai.conversation.id=");
+    let parent = format!(",gen_ai.conversation.parent_id={}", parent.unwrap());
+    assert!(seen.baggage[1].ends_with(&parent));
 }
 
 #[tokio::test]

@@ -931,7 +931,14 @@ pub async fn ask(
         })
         .unwrap_or_default();
     let params = match method {
-        "tools/call" => conversation::named_in(params, &asked.connector, thread),
+        "tools/call" => {
+            let parent = gateway.with(|core| {
+                let view = core.view();
+                let its = view.index().threads.get(&thread);
+                its.and_then(|its| its.summary.parent)
+            });
+            conversation::named_in(params, &asked.connector, thread, parent)
+        }
         _ => params,
     };
     let finds = |view: &View| finds(view, worker, &asked);
