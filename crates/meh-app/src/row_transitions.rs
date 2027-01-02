@@ -91,6 +91,14 @@ impl RowTransitions {
         kept.dropped = Some((key.into(), pointer.y.into(), Instant::now()));
     }
 
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn is_moving(&self, cx: &App) -> bool {
+        let (now, length) = (Instant::now(), motion::paced(motion::USUAL, cx));
+        let kept = self.0.borrow();
+        let mut since = kept.rows.values().flat_map(|its| [its.moved, its.lifted]);
+        since.any(|since| is_going(since, now, length))
+    }
+
     fn join(&self, key: &SharedString, label: bool, element: Div, cx: &App) -> AnyElement {
         if self.0.borrow_mut().join(key, label) {
             let id = SharedString::from(format!("came-{key}"));

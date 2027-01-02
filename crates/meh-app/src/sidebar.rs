@@ -1159,8 +1159,9 @@ impl SidebarView {
 mod tests {
     use super::*;
     use crate::{
-        linux::mock_shell::{draws, runs_in_a_window},
+        linux::mock_shell::{draws, runs_in_a_window, until},
         overlays::{Kind, Overlay},
+        shell::Shell,
         tab_drag::DropTarget,
     };
     use meh_client::sidebar::Page;
@@ -2276,6 +2277,21 @@ mod tests {
         );
     }
 
+    async fn center_once_still(
+        spot: &SharedString,
+        shell: &Entity<Shell>,
+        window: AnyWindowHandle,
+        cx: &mut AsyncApp,
+    ) -> Point<Pixels> {
+        until(cx, "the end of the rows' move", |cx| {
+            let sidebar = shell.read(cx).sidebar.read(cx);
+            (!sidebar.places.is_moving(cx)).then_some(())
+        })
+        .await;
+        draws(2, window, cx).await;
+        cx.update(|cx| shell.read(cx).spots.bounds_of(spot.clone()).center())
+    }
+
     #[test]
     fn sidebar_artifact_overflow_expands_inline_up_to_eight_and_opens_searchable_popover_above_eight()
      {
@@ -2415,13 +2431,8 @@ mod tests {
 
                 let launch_more_spot =
                     SharedString::from(format!("thread-art-more-link-{launch_thread}"));
-                let launch_more_pos = cx.update(|cx| {
-                    shell
-                        .read(cx)
-                        .spots
-                        .bounds_of(launch_more_spot.clone())
-                        .center()
-                });
+                let launch_more_pos =
+                    center_once_still(&launch_more_spot, &shell, window, cx).await;
                 click_at(launch_more_pos, window, cx).await;
                 let (launch_all, launch_at, launch_over) = cx.update(|cx| {
                     let s = shell.read(cx);
@@ -2438,13 +2449,8 @@ mod tests {
                 assert_eq!(launch_at, initial_at);
                 assert!(!launch_over, "inline expand must not open any popover");
 
-                let launch_less_pos = cx.update(|cx| {
-                    shell
-                        .read(cx)
-                        .spots
-                        .bounds_of(launch_more_spot.clone())
-                        .center()
-                });
+                let launch_less_pos =
+                    center_once_still(&launch_more_spot, &shell, window, cx).await;
                 click_at(launch_less_pos, window, cx).await;
                 assert!(
                     !cx.update(|cx| shell
@@ -2458,8 +2464,7 @@ mod tests {
 
                 let home_more_spot =
                     SharedString::from(format!("thread-art-more-link-{home_thread}"));
-                let home_more_pos =
-                    cx.update(|cx| shell.read(cx).spots.bounds_of(home_more_spot).center());
+                let home_more_pos = center_once_still(&home_more_spot, &shell, window, cx).await;
                 click_at(home_more_pos, window, cx).await;
                 let (at_after_open, is_thread_artifacts, visible_titles) = cx.update(|cx| {
                     let s = shell.read(cx);
