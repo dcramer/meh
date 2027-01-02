@@ -581,7 +581,7 @@ fun ArtifactPage(
         ArtifactSettingsSheet(
             gateway = gateway,
             initialName = title,
-            initialIcon = state?.str("icon")?.ifEmpty { null },
+            initialIcon = current?.str("icon")?.ifEmpty { null },
             dismiss = { showSettings = false },
             onSave = { nextName, iconChanged, nextIcon ->
                 gateway.artifact.update(artifactId, nextName, iconChanged, nextIcon)
