@@ -204,6 +204,13 @@ impl Its {
         })
     }
 
+    fn revision(&self, cx: &mut AsyncApp) -> Option<usize> {
+        self.does(cx, |shell, _, _| match &shell.over {
+            Some(Overlay::Dialog(dialog)) => Some(dialog.confirmation.revision),
+            _ => None,
+        })
+    }
+
     fn finish_reading(&self, cx: &mut AsyncApp) {
         self.does(cx, |shell, _, _| {
             if let Some(Overlay::Dialog(dialog)) = &mut shell.over {
@@ -1009,6 +1016,7 @@ fn a_click_when_another_thread_starts_does_not_stop_it() {
             assert_eq!(shown.threads[0].thread, work);
             its.finish_reading(cx);
             let gateway = its.start(cx, GATEWAY_WORK).await;
+            let revision = its.revision(cx);
             its.click(cx, "Stop and move").await;
             until(cx, "the new blocker is shown", |cx| {
                 let view = its.shell.read(cx);
@@ -1020,11 +1028,10 @@ fn a_click_when_another_thread_starts_does_not_stop_it() {
                     .then_some(())
             })
             .await;
-            assert!(
-                its.does(cx, |shell, _, _| {
-                    matches!(&shell.over, Some(Overlay::Dialog(dialog)) if dialog.confirmation.just_opened())
-                }),
-                "the list change restarts the guard before the test extends it"
+            assert_ne!(
+                its.revision(cx),
+                revision,
+                "the list change restarts the guard"
             );
             draws(2, window, cx).await;
             assert!(its.mock(cx).stop_requests().is_empty());
