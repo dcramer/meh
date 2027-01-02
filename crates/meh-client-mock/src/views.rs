@@ -64,7 +64,7 @@ pub fn adds(index: &mut Index) {
     }}});
     keeps(index, OVER_TIME, &sentry);
     let share = json!({"name": "meh-public-artifacts", "extensions": {"tools.meh": {
-        "api": 22, "name": "Public Artifacts", "icon": "globe", "scopes": {"artifacts": true},
+        "api": 23, "name": "Public Artifacts", "icon": "globe", "scopes": {"artifacts": true},
         "hosts": ["mehusercontent.com"],
         "account": {
             "authorize": "https://id.meh.tools/authorize", "token": "https://id.meh.tools/token",

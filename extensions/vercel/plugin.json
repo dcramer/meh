@@ -5,7 +5,7 @@
   "homepage": "https://vercel.com/ai-gateway",
   "extensions": {
     "tools.meh": {
-      "api": 22,
+      "api": 23,
       "name": "Vercel AI Gateway",
       "icon": "vercel",
       "display": { "experimental": true },

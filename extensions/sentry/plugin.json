@@ -5,7 +5,7 @@
   "homepage": "https://meh.tools/docs/extensions/sentry/",
   "extensions": {
     "tools.meh": {
-      "api": 22,
+      "api": 23,
       "name": "Sentry",
       "icon": "sentry",
       "display": { "experimental": true },

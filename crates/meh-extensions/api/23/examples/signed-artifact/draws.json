@@ -1,0 +1,55 @@
+[
+  {
+    "call": "draws",
+    "given": {
+      "artifact": {
+        "name": "Chart",
+        "account": {
+          "signed_in": false
+        }
+      }
+    },
+    "gives": {
+      "view": "column",
+      "children": [
+        {
+          "view": "quiet",
+          "text": "Sign in to upload."
+        },
+        {
+          "view": "buttons",
+          "buttons": [
+            {
+              "label": "Sign in",
+              "sign_in": true,
+              "primary": true
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "call": "draws",
+    "given": {
+      "artifact": {
+        "name": "Chart",
+        "account": {
+          "signed_in": true
+        }
+      }
+    },
+    "gives": {
+      "view": "buttons",
+      "buttons": [
+        {
+          "label": "Upload",
+          "action": {
+            "does": "upload"
+          },
+          "primary": true
+        }
+      ]
+    }
+  }
+]

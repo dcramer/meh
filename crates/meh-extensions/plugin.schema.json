@@ -823,6 +823,29 @@
               }
             ]
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "thread_events": {
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "thread_events"
+            ]
+          },
+          "then": {
+            "properties": {
+              "api": {
+                "minimum": 23
+              }
+            },
+            "required": [
+              "api"
+            ]
+          }
         }
       ],
       "properties": {
@@ -838,7 +861,7 @@
         },
         "api": {
           "format": "uint32",
-          "maximum": 22,
+          "maximum": 23,
           "minimum": 16,
           "type": "integer"
         },
@@ -965,6 +988,13 @@
               "type": "null"
             }
           ]
+        },
+        "thread_events": {
+          "items": {
+            "$ref": "#/definitions/ThreadEvent"
+          },
+          "maxItems": 4,
+          "type": "array"
         },
         "tools": {
           "default": [],
@@ -1150,6 +1180,38 @@
           "type": "boolean"
         }
       },
+      "type": "object"
+    },
+    "ThreadEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "arguments": {
+          "additionalProperties": {
+            "maxLength": 200,
+            "pattern": "^([^{}]|\\{repository\\}|\\{branch\\})*$",
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "default": {},
+          "maxProperties": 16,
+          "propertyNames": {
+            "maxLength": 64,
+            "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+          },
+          "type": "object"
+        },
+        "event": {
+          "maxLength": 128,
+          "pattern": "^[!-~]+$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "event"
+      ],
       "type": "object"
     },
     "Tool": {

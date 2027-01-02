@@ -1,7 +1,11 @@
 use super::{
     API, MAX_PAGES, MAX_WIDGET_TOOL_NAME, MAX_WIDGETS, SINCE_ARTIFACTS, SINCE_PAGES,
-    SINCE_RESOURCES, SINCE_WIDGETS, Said, command,
+    SINCE_RESOURCES, SINCE_THREAD_EVENTS, SINCE_WIDGETS, Said, command,
     resources::{LONGEST_URI, MAX_RESOURCES},
+    thread_events::{
+        LONGEST_ARGUMENT, LONGEST_ARGUMENT_NAME, LONGEST_EVENT_NAME, MAX_ARGUMENTS,
+        MAX_THREAD_EVENTS,
+    },
 };
 use crate::schema::{also, written};
 use serde_json::{Value, json};
@@ -13,6 +17,9 @@ const NAME: &str = "^[a-z0-9-]{1,40}$";
 const WIDGET_TOOL: &str = "^[A-Za-z0-9_][A-Za-z0-9._:/-]{0,127}$";
 const RESOURCE: &str = "^[a-z][a-z0-9_]{0,31}$";
 const RESOURCE_URI: &str = r"^[a-z][a-z0-9+-]*://[!-z|~]*\{repository\}[!-z|~]*$";
+const EVENT: &str = "^[!-~]+$";
+const ARGUMENT: &str = "^[A-Za-z_][A-Za-z0-9_-]*$";
+const ARGUMENT_TEXT: &str = r"^([^{}]|\{repository\}|\{branch\})*$";
 const PLAIN: &str = r"^[!#-\[\]-~]+$";
 const POINTER: &str = r"^/[!#-\[\]-~]*$";
 const WORD: &str = "^(Basic )?(?![Bb][Aa][Ss][Ii][Cc]$)[A-Za-z0-9-]{1,40}$";
@@ -97,6 +104,8 @@ pub fn schema() -> Value {
     let has_resources = has("resources", json!({"type": "object", "minProperties": 1}));
     let needs_panel_and_account = json!({"allOf": [has("panel", there.clone()), has_an_account.clone(),
         has("api", json!({"minimum": SINCE_RESOURCES}))]});
+    let has_thread_events = has("thread_events", json!({"type": "array", "minItems": 1}));
+    let needs_thread_events_api = has("api", json!({"minimum": SINCE_THREAD_EVENTS}));
     also(
         &mut all,
         "/definitions/Ours",
@@ -110,6 +119,7 @@ pub fn schema() -> Value {
             needs(has_tools, needs_artifacts_api),
             needs(has_artifact_tool, has_artifacts_scope),
             needs(has_resources, needs_panel_and_account),
+            needs(has_thread_events, needs_thread_events_api),
         ]}),
     );
     let word = json!({"type": "string", "pattern": WORD});
@@ -191,6 +201,26 @@ pub fn schema() -> Value {
                 "propertyNames": {"pattern": RESOURCE},
                 "maxProperties": MAX_RESOURCES,
                 "additionalProperties": {"type": "string", "pattern": RESOURCE_URI, "maxLength": LONGEST_URI}
+            }),
+        ),
+        (
+            "Ours/properties/thread_events",
+            json!({"maxItems": MAX_THREAD_EVENTS}),
+        ),
+        (
+            "ThreadEvent/properties/event",
+            json!({"pattern": EVENT, "maxLength": LONGEST_EVENT_NAME}),
+        ),
+        (
+            "ThreadEvent/properties/arguments",
+            json!({
+                "propertyNames": {"pattern": ARGUMENT, "maxLength": LONGEST_ARGUMENT_NAME},
+                "maxProperties": MAX_ARGUMENTS,
+                "additionalProperties": {
+                    "type": ["string", "number", "boolean"],
+                    "pattern": ARGUMENT_TEXT,
+                    "maxLength": LONGEST_ARGUMENT,
+                },
             }),
         ),
         (

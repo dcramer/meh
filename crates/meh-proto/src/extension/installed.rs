@@ -1,7 +1,8 @@
 use super::{
     API, Account, Agent, Api, Commands, MIN_API, MIN_PEER_API, Options, Ours, Package, PageSource,
     Provider, Runs, SINCE_ARTIFACT_FOLDERS, SINCE_ARTIFACTS, SINCE_DISCOVER, SINCE_PAGES,
-    SINCE_RESOURCES, SINCE_SELF_HOSTABLE, SINCE_WHOLE_FOLDERS, SINCE_WIDGETS, Service, ToFetch,
+    SINCE_RESOURCES, SINCE_SELF_HOSTABLE, SINCE_THREAD_EVENTS, SINCE_WHOLE_FOLDERS, SINCE_WIDGETS,
+    Service, ToFetch,
     manifest::{Manifest, as_written, first_that_says, is_too_old, its_provider_says},
     ours_in,
 };
@@ -125,6 +126,9 @@ fn leaves_out_what_is_newer(
     }
     if api < SINCE_WIDGETS {
         all.remove("widgets");
+    }
+    if api < SINCE_THREAD_EVENTS {
+        all.remove("thread_events");
     }
     let account = all.get_mut("account");
     let commands = account.and_then(|its| its.get_mut("commands"));
@@ -671,6 +675,29 @@ mod tests {
         assert!(api18.is_known_to(18));
         let ours18 = ours_in(&api18.manifest).unwrap();
         assert!(ours18.widgets.is_empty());
+    }
+
+    #[test]
+    fn an_older_peer_gets_an_extension_without_its_thread_events() {
+        let manifest = json!({
+            "name": "toy",
+            "description": "",
+            "extensions": {"tools.meh": {
+                "api": 23,
+                "name": "Toy",
+                "panel": {"name": "Toy", "icon": "box"},
+                "thread_events": [{"event": "ticket.created"}],
+            }}
+        });
+        let mut full = Package::new(manifest.to_string(), "");
+        let server = json!({"mcpServers": {"toy": {"type": "http", "url": "https://toy.dev/mcp"}}});
+        full.files
+            .insert("mcp.json".to_owned(), server.to_string().into());
+        let kept = InstalledExtension::without_files(&full).with_files_of(&full);
+        let older = kept.as_known_to(22).unwrap();
+        assert!(older.is_known_to(22));
+        let ours = ours_in(&older.manifest).unwrap();
+        assert!(ours.thread_events.is_empty() && ours.panel.is_some());
     }
 
     #[test]

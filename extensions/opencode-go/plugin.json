@@ -5,7 +5,7 @@
   "homepage": "https://opencode.ai/go",
   "extensions": {
     "tools.meh": {
-      "api": 22,
+      "api": 23,
       "name": "OpenCode Go",
       "icon": "opencode-go",
       "display": { "experimental": true },

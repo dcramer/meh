@@ -5,7 +5,7 @@
   "homepage": "https://pi.dev/",
   "extensions": {
     "tools.meh": {
-      "api": 22,
+      "api": 23,
       "name": "Pi",
       "icon": "agent-pi",
       "display": { "experimental": true },

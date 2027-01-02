@@ -1,0 +1,12 @@
+{
+  "name": "widgets",
+  "description": "An example extension with a tool widget",
+  "extensions": {
+    "tools.meh": {
+      "api": 23,
+      "name": "Widgets",
+      "icon": "box",
+      "widgets": ["get_item"]
+    }
+  }
+}

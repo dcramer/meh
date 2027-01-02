@@ -152,10 +152,11 @@ fn gateway_takes(manifest: &Value) -> Result<(), String> {
     let has_widgets = ours["widgets"]
         .as_array()
         .is_some_and(|its| !its.is_empty());
+    let has_thread_events = ours["thread_events"].is_array();
     let has_screens = !ours["server"]["screens"].is_null();
     if has_screens {
         package.files = kept("screens").files;
-    } else if has_widgets || ours["resources"].is_object() {
+    } else if has_widgets || has_thread_events || ours["resources"].is_object() {
         package.files.insert(
             extension::SERVERS.to_owned(),
             json!({"mcpServers": {"acme": {"type": "http", "url": "https://mcp.acme.dev/mcp"}}})
@@ -259,6 +260,10 @@ fn whole() -> Value {
             }
         ],
         "resources": {"board": "acme://board/{repository}"},
+        "thread_events": [
+            {"event": "ticket.created", "arguments": {"at": "{repository}@{branch}", "urgent": true, "most": 2}},
+            {"event": "ticket.closed"},
+        ],
         "server": {
             "platform": "mac",
             "check": true,
@@ -315,7 +320,11 @@ fn a_schema_and_the_gateway_take_and_refuse_the_same_manifests() {
         same("/server/requires/0/program", json!("acme")),
         same("/settings", json!({})),
         changed(
-            &changed(&whole, "/resources", Value::Null),
+            &changed(
+                &changed(&whole, "/resources", Value::Null),
+                "/thread_events",
+                Value::Null,
+            ),
             "/server/screens",
             json!({"name": "Acme", "icon": "box"}),
         ),
@@ -365,6 +374,17 @@ fn a_schema_and_the_gateway_take_and_refuse_the_same_manifests() {
         ("/widgets", json!(["bad name"])),
         ("/widgets", json!(["get_issue", "get_issue"])),
         ("/widgets", json!([""])),
+        ("/thread_events", json!([{"arguments": {}}])),
+        ("/thread_events", json!([{"event": "a b"}])),
+        ("/thread_events", json!([{"event": ""}])),
+        ("/thread_events", json!([{"event": "a", "when": "b"}])),
+        ("/thread_events", json!(vec![json!({"event": "a"}); 5])),
+        ("/thread_events/0/arguments", json!({"at": "{thread}"})),
+        ("/thread_events/0/arguments", json!({"at": "{branch"})),
+        ("/thread_events/0/arguments", json!({"at": ["a"]})),
+        ("/thread_events/0/arguments", json!({"at": null})),
+        ("/thread_events/0/arguments", json!({"a b": "c"})),
+        ("/thread_events/0/arguments", json!({"at": "a".repeat(201)})),
         ("/server/platform", json!("linux")),
         ("/server/runs_on", json!("the_device")),
         ("/server/command", json!("node")),
