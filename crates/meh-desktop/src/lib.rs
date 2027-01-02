@@ -5,6 +5,7 @@ pub mod device_role;
 pub mod discovery;
 pub mod gateway_migration;
 pub mod installer;
+pub mod localhost_proxy;
 pub mod placement;
 pub mod prefs;
 pub mod setup;

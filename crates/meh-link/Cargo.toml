@@ -22,6 +22,7 @@ axum.workspace = true
 base64.workspace = true
 ed25519-dalek.workspace = true
 flate2.workspace = true
+futures-core.workspace = true
 hkdf.workspace = true
 hmac.workspace = true
 if-addrs.workspace = true

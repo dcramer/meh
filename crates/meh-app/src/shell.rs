@@ -1906,11 +1906,7 @@ impl Shell {
                 );
             }
             Wants::Link(url) => self.open_link(url, window, cx),
-            Wants::LinkOutside(url) => {
-                if webview_inbound::opens_outside(url) {
-                    cx.open_url(url);
-                }
-            }
+            Wants::LinkOutside(url) => self.open_in_browser(thread, url, window, cx),
             Wants::Panel(name, detail, expanded) => {
                 self.open_from_page(*name, detail, *expanded, window, cx);
             }
@@ -2113,7 +2109,8 @@ impl Shell {
             };
             return self.go(to, window, cx);
         }
-        if local_port(url).is_some() && self.side.has_a_thread() {
+        let page = self.read_page(url, cx);
+        if page.is_some_and(|page| local_port(&page).is_some()) && self.side.has_a_thread() {
             return self.open_page(url, window, cx);
         }
         if webview_inbound::opens_outside(url) {

@@ -9,6 +9,7 @@ use crate::{
             PairingStarted, SeeGateway, SignIn, StartPairing, Token,
         },
         proof_of_key,
+        tunnel::{self, ConnectToPort},
     },
     compression::{DeflateDecoder, ENCODING},
     copy::CHECK_ITS_THERE,
@@ -19,6 +20,7 @@ use crate::{
     release::{BuildNumber, Version},
     shared::State,
     tls,
+    tunnel::Tunnel,
 };
 use endpoint_pool::{ActiveEndpoint, EndpointPool};
 use meh_proto::{compat_serde::lenient, id::DeviceId};
@@ -169,6 +171,8 @@ const SILENCE: Duration = Duration::from_secs(40);
 const QUIET_STREAM: Duration = Duration::from_secs(45);
 const SLOWEST_READ: Duration = Duration::from_secs(60);
 const SLOWEST_WORK: Duration = Duration::from_secs(16 * 60);
+const TUNNEL_OPENS_WITHIN: Duration = Duration::from_secs(30);
+pub const TUNNEL_CONNECTION_WINDOW: u32 = 128 * IN_FLIGHT_PER_STREAM;
 const SIGN_IN: Duration = Duration::from_secs(20);
 const BIG: usize = 256 * 1024;
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
@@ -228,6 +232,14 @@ fn http(tls: rustls::ClientConfig) -> Result<reqwest::Client> {
 
 fn patient(tls: rustls::ClientConfig) -> Result<reqwest::Client> {
     built(builder(tls).tcp_keepalive(KEEP_ALIVE))
+}
+
+fn for_tunnels(mut tls: rustls::ClientConfig) -> Result<reqwest::Client> {
+    tls.alpn_protocols = vec![b"h2".to_vec()];
+    built(
+        endpoint_pool::keeps_alive(builder(tls))
+            .http2_initial_connection_window_size(TUNNEL_CONNECTION_WINDOW),
+    )
 }
 
 fn built(client: reqwest::ClientBuilder) -> Result<reqwest::Client> {
@@ -644,6 +656,7 @@ struct Inner {
     ways: EndpointPool,
     key: DeviceKey,
     patient: reqwest::Client,
+    tunnels: reqwest::Client,
     token: Mutex<Option<(String, Instant)>>,
 }
 
@@ -655,6 +668,7 @@ impl Client {
         let token = Mutex::default();
         Ok(Self(Arc::new(Inner {
             patient: patient(tls.clone())?,
+            tunnels: for_tunnels(tls.clone())?,
             ways: EndpointPool::new(tls, paired.addresses.clone()),
             paired,
             key,
@@ -860,6 +874,60 @@ impl Client {
         let request = request.headers(headers).bearer_auth(token).body(body);
         let answer = send(request, &Asks::to_hand_on(method, path), address).await?;
         Ok(answer.response)
+    }
+
+    pub async fn connect(&self, asked: ConnectToPort) -> Result<Tunnel> {
+        self.opens_tunnel(&written(&asked)?.path, ConnectToPort::PATH)
+            .await
+    }
+
+    pub async fn join_tunnel(&self, to: &str) -> Result<Tunnel> {
+        self.opens_tunnel(&tunnel::worker_path(to), tunnel::WORKER_PATH)
+            .await
+    }
+
+    async fn opens_tunnel(&self, path: &str, route: &str) -> Result<Tunnel> {
+        let opens = async {
+            let (mut is_fresh, mut tried_again) = (false, false);
+            loop {
+                let way = self.0.ways.get().await?;
+                match self.opens_tunnel_with(&way, (path, route), is_fresh).await {
+                    Err(ClientError::Refused {
+                        code: ErrorCode::SignedOut,
+                        ..
+                    }) if !is_fresh => is_fresh = true,
+                    Err(ClientError::Unreachable { .. } | ClientError::Lost) if !tried_again => {
+                        self.look_again().await;
+                        tried_again = true;
+                    }
+                    opened => return opened,
+                }
+            }
+        };
+        timeout(TUNNEL_OPENS_WITHIN, opens)
+            .await
+            .unwrap_or(Err(ClientError::Lost))
+    }
+
+    async fn opens_tunnel_with(
+        &self,
+        way: &ActiveEndpoint,
+        (path, route): (&str, &str),
+        fresh: bool,
+    ) -> Result<Tunnel> {
+        let address = &way.address;
+        let token = self.token(way, fresh).await?;
+        let (begun, outgoing) = Tunnel::begin();
+        let request = self.0.tunnels.post(format!("https://{address}{path}"));
+        let request = request
+            .bearer_auth(token)
+            .body(reqwest::Body::wrap_stream(outgoing));
+        let asks = Asks {
+            route: route.to_owned(),
+            ..Asks::to_hand_on(Method::POST, path)
+        };
+        let answer = check(send(request, &asks, address).await?).await?;
+        Ok(begun.open(answer.response.bytes_stream()))
     }
 
     pub async fn download(&self, path: &str) -> Result<Response> {

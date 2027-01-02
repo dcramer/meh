@@ -144,6 +144,7 @@ requests! {
         };
         Worker { command: WorkerCommand };
         ShowScreen { screen: super::screen::FollowScreen, to: String } => ();
+        ConnectToPort { thread: ThreadId, port: u16, to: String } => ();
         Read {
             thread: ThreadId,
             after: u64,

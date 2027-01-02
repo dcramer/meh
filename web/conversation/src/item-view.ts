@@ -12,6 +12,7 @@ import { goesOutside, linked, openLink } from "./links.ts";
 import { target } from "./markdown.ts";
 import { type Send, drawLink, drawSaid } from "./markdown-view.ts";
 import { prIcon } from "./pr-view.ts";
+import { followHost, shownAddress } from "./remote-host.ts";
 import { ARE_SHOWN, Rest, isMany } from "./overflow-toggle.ts";
 import { clockOn } from "./time.ts";
 import * as words from "./formatters.ts";
@@ -189,7 +190,12 @@ function pageCard(block: Extract<Block, { type: "resource_link" }>, ref: BlockRe
     if (url && goesOutside(url, event)) openLink(url, context.send, event);
     else context.send({ call: "openPanel", name: "page", detail: block.uri, ...(inTab && { inTab: true }) });
   };
-  return drawCard({ ...block, name }, ref, name === at ? [] : [new Text(at)], context, { act, url, canTab: true });
+  const shown = url ? shownAddress(url) : at;
+  const isUntitled = name === at;
+  const card = drawCard({ ...block, name: isUntitled ? shown : name }, ref, isUntitled ? [] : [new Text(at)], context, { act, url, canTab: true });
+  const says = card.querySelector<HTMLElement>(isUntitled ? ".name" : ".by");
+  if (url && says) followHost(says, url, at);
+  return card;
 }
 
 class ArtifactCardControls {

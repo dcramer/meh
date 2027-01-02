@@ -40,3 +40,4 @@ pub mod text_sanitize;
 pub mod thread_search;
 pub mod tls;
 pub mod trust_alert;
+pub mod tunnel;

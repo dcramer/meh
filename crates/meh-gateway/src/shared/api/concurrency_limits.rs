@@ -29,28 +29,34 @@ const LARGE_ONES_IN_ALL: usize = 256 * 1024 * KB;
 const WAITS_ITS_TURN: Duration = Duration::from_secs(20);
 
 #[derive(Clone)]
-pub struct Room {
+pub struct Places {
     taken: Arc<Mutex<HashMap<DeviceId, usize>>>,
+    most: usize,
+}
+
+#[derive(Clone)]
+pub struct Room {
+    places: Places,
     large: Arc<Semaphore>,
 }
 
 impl Default for Room {
     fn default() -> Self {
         Self {
-            taken: Arc::default(),
+            places: Places::new(MOST_FOR_A_DEVICE),
             large: Arc::new(Semaphore::new(LARGE_ONES_IN_ALL / KB)),
         }
     }
 }
 
 pub struct Place {
-    room: Room,
+    places: Places,
     device: DeviceId,
 }
 
 impl Drop for Place {
     fn drop(&mut self) {
-        let mut taken = self.room.taken.lock().unwrap();
+        let mut taken = self.places.taken.lock().unwrap();
         if let Some(its) = taken.get_mut(&self.device) {
             *its -= 1;
             if *its == 0 {
@@ -60,21 +66,30 @@ impl Drop for Place {
     }
 }
 
-impl Room {
-    #[cfg(test)]
-    pub fn taken_by_all(&self) -> usize {
-        self.taken.lock().unwrap().values().sum()
+impl Places {
+    pub fn new(most: usize) -> Self {
+        Self {
+            taken: Arc::default(),
+            most,
+        }
     }
 
-    fn takes(&self, device: DeviceId) -> Option<Place> {
+    pub fn takes(&self, device: DeviceId) -> Option<Place> {
         let mut taken = self.taken.lock().unwrap();
         let its = taken.entry(device).or_default();
-        if *its >= MOST_FOR_A_DEVICE {
+        if *its >= self.most {
             return None;
         }
         *its += 1;
-        let room = self.clone();
-        Some(Place { room, device })
+        let places = self.clone();
+        Some(Place { places, device })
+    }
+}
+
+impl Room {
+    #[cfg(test)]
+    pub fn taken_by_all(&self) -> usize {
+        self.places.taken.lock().unwrap().values().sum()
     }
 
     pub(super) async fn for_body(
@@ -131,7 +146,7 @@ pub async fn if_theres_room(
         return next.run(request).await;
     };
     let room = gateway.with(|core| core.view().room());
-    let Some(place) = room.takes(who.device()) else {
+    let Some(place) = room.places.takes(who.device()) else {
         return problem(&GatewayError::Busy);
     };
     let place = Arc::new(place);
@@ -157,7 +172,7 @@ mod tests {
 
     #[test]
     fn a_device_that_never_stops_asking_leaves_room_for_the_others() {
-        let room = Room::default();
+        let room = Places::new(MOST_FOR_A_DEVICE);
         let (busy, other) = (DeviceId::made_at(1), DeviceId::made_at(2));
         let mut open: Vec<_> = (0..MOST_FOR_A_DEVICE).map(|_| room.takes(busy)).collect();
         assert!(open.iter().all(Option::is_some));

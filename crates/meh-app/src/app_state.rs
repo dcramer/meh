@@ -31,6 +31,7 @@ use meh_client::{
 };
 use meh_client_mock::{Mock, Pacing, Scenario};
 use meh_desktop::{
+    localhost_proxy::LocalhostProxies,
     prefs::{Folder, Prefs},
     setup,
     updater::Updater,
@@ -115,6 +116,7 @@ pub struct AppState {
     pub device: DeviceId,
     network: Network,
     pub board: ClientState,
+    pub localhost_proxies: LocalhostProxies,
     pending_attachments: BTreeMap<Of, Vec<PendingAttachment>>,
     next_pending_attachment: u64,
     draft_generations: BTreeMap<Of, u64>,
@@ -213,6 +215,7 @@ impl AppState {
             device,
             network,
             board,
+            localhost_proxies: LocalhostProxies::default(),
             pending_attachments: BTreeMap::new(),
             next_pending_attachment: 0,
             draft_generations: BTreeMap::new(),
@@ -495,6 +498,7 @@ impl AppState {
         cx.emit(AppStateEvent::Left(initiator));
         self.clear_delivered_notifications(cx);
         self.board.forgets();
+        self.localhost_proxies = LocalhostProxies::default();
         self.forget_copies(cx);
         self.pending_attachments.clear();
         self.untold.clear();
@@ -586,6 +590,7 @@ impl AppState {
     }
 
     fn follow_link(&mut self, link: Link, cx: &mut Context<Self>) {
+        self.localhost_proxies = LocalhostProxies::default();
         let mut following = link.follow();
         self.board.connects(link);
         self.following = Some(cx.spawn(async move |hub, cx| {

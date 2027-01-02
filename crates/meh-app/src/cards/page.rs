@@ -8,6 +8,7 @@ use meh_app_web::{web::Web, webview_sandbox};
 use meh_client::{
     live_sessions::LiveSessions,
     load_trace::{LoadTrace, Screen},
+    local_host::LocalHost,
     tabs::{Key, address, local_port},
 };
 use meh_link::{
@@ -42,6 +43,7 @@ struct PageView {
     has_crashed: Rc<Cell<bool>>,
     bounds: Region,
     field: Entity<InputState>,
+    shown: String,
     trouble: Option<String>,
 }
 
@@ -129,11 +131,11 @@ impl PageView {
             });
         })
         .detach();
-        let text = address(&url).to_owned();
+        let text = shown_address(&hub, thread, &url, cx);
         let field = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("A port or a URL")
-                .default_value(text)
+                .default_value(text.clone())
         });
         cx.subscribe_in(&field, window, |view, field, event, _, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
@@ -145,6 +147,8 @@ impl PageView {
             }
         })
         .detach();
+        cx.observe_in(&hub, window, Self::follow_device_name)
+            .detach();
         Self {
             thread,
             hub,
@@ -153,6 +157,7 @@ impl PageView {
             has_crashed,
             bounds: Rc::default(),
             field,
+            shown: text,
             trouble: None,
         }
     }
@@ -163,12 +168,29 @@ impl PageView {
     }
 
     fn go(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.url = url.clone();
         self.web.go(&inside(&url));
-        let text = address(&url).to_owned();
+        self.url = url;
+        self.show_address(window, cx);
+        cx.notify();
+    }
+
+    fn show_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shown = shown_address(&self.hub, self.thread, &self.url, cx);
+        let text = self.shown.clone();
         self.field
             .update(cx, |field, cx| field.set_value(text, window, cx));
-        cx.notify();
+    }
+
+    fn follow_device_name(
+        &mut self,
+        hub: Entity<AppState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_unedited = self.field.read(cx).value() == self.shown.as_str();
+        if is_unedited && shown_address(&hub, self.thread, &self.url, cx) != self.shown {
+            self.show_address(window, cx);
+        }
     }
 
     fn render_body(&self, ctx: &RenderCardCtx<'_>, cx: &mut Context<Self>) -> AnyElement {
@@ -182,16 +204,20 @@ impl PageView {
             .get(&self.thread)
             .map(|listed| listed.worker);
         let is_here = worker.is_some_and(|worker| hub.is_here(worker));
-        let opens_elsewhere = is_here || local_port(&self.url).is_none();
+        let is_sandboxed = hub.index.thread_habitat(self.thread) != Some(HabitatKind::Worktree);
+        let opens_elsewhere = is_here || !is_sandboxed || local_port(&self.url).is_none();
         let back = ui::icon_button("page-back", "arrow-left", "Back", ctx.holes, cx)
             .on_click(cx.listener(|view, _, _, _| view.web.run("history.back()")));
         let reload = ui::icon_button("reload", "rotate-cw", "Reload", ctx.holes, cx)
             .on_click(cx.listener(|view, _, _, _| view.web.reload()));
         let out = opens_elsewhere.then(|| {
-            let url = self.url.clone();
             let name = "Open in your browser";
-            ui::icon_button("page-out", "external-link", name, ctx.holes, cx)
-                .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
+            ui::icon_button("page-out", "external-link", name, ctx.holes, cx).on_click(cx.listener(
+                |view, _, _, cx| {
+                    let (thread, url) = (view.thread, view.address_now());
+                    cx.emit(CardEvent::OpenInBrowser { thread, url });
+                },
+            ))
         });
         let bar = div()
             .flex()
@@ -292,6 +318,11 @@ impl OpenCard for PageCard {
             self.entity.update(cx, |view, cx| view.go(url, window, cx));
         }
     }
+}
+
+fn shown_address(hub: &Entity<AppState>, thread: ThreadId, url: &str, cx: &App) -> String {
+    let host = LocalHost::of_thread(&hub.read(cx).index, thread);
+    host.map_or_else(|| address(url).to_owned(), |host| host.address(url))
 }
 
 fn inside(url: &str) -> String {

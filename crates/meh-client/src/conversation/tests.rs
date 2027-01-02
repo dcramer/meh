@@ -1441,6 +1441,39 @@ async fn a_page_knows_which_computer_its_thread_is_on_unless_thats_here() {
 }
 
 #[tokio::test]
+async fn a_page_knows_what_to_call_local_pages_and_if_they_open_outside() {
+    let mut threads = Threads::new();
+    let thread = threads.thread("a", |_| {});
+    let worker = threads.worker;
+    has_device(&mut threads, worker, "linux-02");
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.page.open(&bench.board, thread, None);
+    let told = |bench: &Bench| {
+        let told = bench.told("computer").last().cloned().unwrap();
+        (told["localHost"].clone(), told["opensPorts"] == true)
+    };
+    let host = json!("linux-02.meh.localhost");
+    assert_eq!(told(&bench), (host.clone(), true));
+    bench.board.index.beneath(|index| {
+        let listed = index.threads.get_mut(&thread).expect("it's there");
+        listed.summary.is_sandboxed = true;
+    });
+    bench.page.shows(&bench.board);
+    assert_eq!(
+        told(&bench),
+        (host.clone(), false),
+        "a sandbox stays in meh"
+    );
+    let workers_here = BTreeSet::from([worker]);
+    bench.is_in(Around {
+        workers_here,
+        ..around()
+    });
+    assert_eq!(told(&bench), (host, true));
+}
+
+#[tokio::test]
 async fn this_device_goes_by_that_and_others_by_their_name() {
     let mut threads = Threads::new();
     let other = threads.worker;

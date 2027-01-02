@@ -45,6 +45,7 @@ pub mod thread_rpc;
 pub mod threads;
 pub mod todos;
 pub mod tools;
+pub mod tunnel;
 pub mod updates;
 pub mod usage;
 pub mod views;

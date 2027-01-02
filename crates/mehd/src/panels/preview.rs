@@ -133,6 +133,10 @@ pub fn only_leading_out(mut fetched: Fetched) -> Fetched {
     fetched
 }
 
+pub fn nothing_listens(port: u16) -> String {
+    format!("nothing is listening on port {port}")
+}
+
 pub async fn fetch(host: &str, fetch: Fetch) -> Result<Fetched, String> {
     static HTTP: OnceLock<reqwest::Client> = OnceLock::new();
     let http = HTTP.get_or_init(|| {
@@ -153,7 +157,7 @@ pub async fn fetch(host: &str, fetch: Fetch) -> Result<Fetched, String> {
     }
     let mut response = request.body(fetch.body.0).send().await.map_err(|error| {
         if error.is_connect() {
-            format!("nothing is listening on port {}", fetch.port)
+            nothing_listens(fetch.port)
         } else {
             error_string(error)
         }

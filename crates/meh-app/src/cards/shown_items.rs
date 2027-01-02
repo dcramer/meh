@@ -13,6 +13,7 @@ use gpui_kit::component::{
 use gpui_kit::*;
 use meh_client::{
     formatting,
+    local_host::{self, LocalHost},
     overview::{ASKS_BEFORE_THE_END, Row, SEARCH, searches},
     query::{Fresh, LiveQuery, Shows},
     thread_artifacts::ThreadArtifacts,
@@ -208,6 +209,7 @@ impl ThingsView {
                     .collect()
             })
             .unwrap_or_default();
+        let host = LocalHost::of_thread(&self.hub.read(cx).index, self.thread);
         let rows_data = Arc::new(rows_data);
         let rows_for_list = rows_data.clone();
         let rows = cx.processor(move |this: &mut Self, range: Range<usize>, _, cx| {
@@ -220,6 +222,8 @@ impl ThingsView {
                 .map(|(at, (row, is_new))| {
                     let when = row.when(formatting::ago);
                     let tab = row.tab.clone();
+                    let shown = |text: &str| local_host::shown_text(host.as_ref(), &tab.key, text);
+                    let (name, about) = (shown(&tab.name), shown(&row.about));
                     let look = look(cx);
                     let meta = div()
                         .flex()
@@ -228,12 +232,12 @@ impl ThingsView {
                         .gap(px(12.))
                         .children((*is_new).then(|| ui::dot(look.news).size(px(7.))))
                         .child(ui::row_note(when, &look));
-                    let item = ui::list_row_button(("any-thing", at), tab.name.clone(), cx)
+                    let item = ui::list_row_button(("any-thing", at), name.clone(), cx)
                         .items_center()
                         .h(px(32.))
                         .child(ui::icon(&tab.icon).text_color(look.quiet))
-                        .child(ui::row_name(tab.name.clone()))
-                        .child(ui::row_detail(row.about.clone(), &look))
+                        .child(ui::row_name(name))
+                        .child(ui::row_detail(about, &look))
                         .child(meta)
                         .on_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
                             cx.emit(CardEvent::OpenTab {

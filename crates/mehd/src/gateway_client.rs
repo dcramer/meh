@@ -11,7 +11,7 @@ use meh_daemon_common::{
 };
 use meh_gateway::{
     AgentGateway, Gateway, agent_file, ask_connector, enclosed, github, hand_on_stream,
-    proxy_service_request,
+    join_tunnel, proxy_service_request,
 };
 use meh_link::{
     api::{
@@ -24,8 +24,10 @@ use meh_link::{
     },
     client::{Client, ClientError},
     rpc::{RpcError, RpcErrorKind},
+    tunnel::Tunnel,
 };
 use serde_json::{Value, json};
+use std::future::pending;
 
 const REQUEST_ID: u64 = 1;
 pub const GATEWAY_IS_OLDER: &str = "your gateway has to update first";
@@ -184,6 +186,22 @@ impl GatewayClient {
                         .carry_live(&format!("/link/streams/{to}"), body)
                         .await,
                 );
+            }
+        }
+    }
+
+    pub async fn join_tunnel(&self, to: &str) -> Result<Tunnel, String> {
+        match self {
+            Self::Local(gateway) => {
+                let (begun, outgoing) = Tunnel::begin();
+                let (sends, never) = (Body::from_stream(outgoing), Box::pin(pending()));
+                let hears = join_tunnel(gateway, gateway.id(), to, sends, never).await;
+                let hears = hears.map_err(|error| error.to_string())?;
+                Ok(begun.open(hears.into_data_stream()))
+            }
+            Self::Remote(client) => {
+                let joined = client.join_tunnel(to).await;
+                joined.map_err(|error| error.to_string())
             }
         }
     }

@@ -6,7 +6,7 @@ mod tests;
 mod unread;
 
 use concurrency_limits::Place;
-pub use concurrency_limits::{Room, if_theres_room};
+pub use concurrency_limits::{Places, Room, if_theres_room};
 #[cfg(test)]
 pub use live::listens;
 pub use live::{AsItComes, Goes, Listener, Sent, Software, event, once, stream};
@@ -34,7 +34,7 @@ use axum::{
 use meh_link::{
     api::{
         Endpoint, Hidden, Scope,
-        endpoint::{self, File, Means},
+        endpoint::{self, Duplex, File, Means},
         error::{Detailed, PROBLEM},
         files::UNKNOWN_KIND,
     },
@@ -278,6 +278,47 @@ impl Routes {
         self
     }
 
+    pub fn tunnel<E, F, A>(mut self, begins: F) -> Self
+    where
+        E: Endpoint<Answer = Duplex>,
+        F: Fn(Gateway, Caller, E, Body, Goes) -> A + Clone + Send + Sync + 'static,
+        A: Future<Output = Result<Body>> + Send + 'static,
+    {
+        const {
+            assert!(
+                E::SCOPE.is_for_a_device() && E::SENDS_A_FILE,
+                "a tunnel is for a device that's let in, and what it sends isn't read first"
+            )
+        };
+        let answers = move |State(gateway): State<Gateway>, request: Request| {
+            let begins = begins.clone();
+            async move {
+                Span::current().record("rpc.method", E::NAME);
+                let (parts, sends) = request.into_parts();
+                let began = async {
+                    let Admitted {
+                        caller,
+                        mut until_out,
+                    } = let_ask::<E>(&gateway, &parts)?;
+                    let (who, asks) = (Authenticated::from(&caller), gateway.clone());
+                    let is_out = Box::pin(async move {
+                        while until_out.changed().await.is_ok() {
+                            if lets_ask::<E>(&asks, who).is_err() {
+                                return;
+                            }
+                        }
+                    });
+                    let asked = read(Request::from_parts(parts, Body::empty())).await?;
+                    begins(gateway, caller, asked, sends, is_out).await
+                };
+                let began = began.await;
+                began.map_or_else(|error| problem(&error), tunnelled)
+            }
+        };
+        self.adds_at::<E, _, _>(answers);
+        self
+    }
+
     pub fn relay<R: Relay<To>, To: 'static>(self) -> Self {
         self.on(relayed::<R, To>)
     }
@@ -295,6 +336,10 @@ impl Routes {
     pub fn into_router(self) -> Router<Gateway> {
         self.router
     }
+}
+
+pub fn tunnelled(body: Body) -> Response {
+    ([(header::CONTENT_TYPE, UNKNOWN_KIND)], body).into_response()
 }
 
 pub struct Admitted<C> {

@@ -8,9 +8,11 @@ use meh_link::{
         screen::FollowScreen,
         terminals::{ResizeTerminal, TerminalNews, TypeInTerminal},
         threads::{FetchFromPort, UsePanel, UseScreen},
+        tunnel::ConnectToPort,
     },
     client::ClientError,
     pairing::Bytes,
+    tunnel::Tunnel,
 };
 use meh_proto::{
     id::{DeviceId, ThreadId},
@@ -162,6 +164,17 @@ impl LiveSessions {
     #[expect(clippy::disallowed_methods, reason = "it reads from a port")]
     pub fn fetches(&self, asked: FetchFromPort) -> Asked<Fetched> {
         self.link.tell(asked)
+    }
+
+    pub fn connect(&self, asked: ConnectToPort) -> Asked<Tunnel> {
+        self.link.connect(asked)
+    }
+
+    pub fn runs<T: Send + 'static>(
+        &self,
+        work: impl Future<Output = Result<T, ClientError>> + Send + 'static,
+    ) -> Asked<T> {
+        self.link.run(work)
     }
 }
 

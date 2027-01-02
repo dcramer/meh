@@ -1,5 +1,8 @@
 use super::{files, reading, screens, terminals::follow_terminal};
-use crate::shared::api::{Routes, ThreadRelay};
+use crate::shared::{
+    api::{Routes, ThreadRelay},
+    streams::tunnel::connect,
+};
 use meh_link::api::{
     SuggestionAct,
     terminals::{CloseTerminal, FollowTerminal, ResizeTerminal, TypeInTerminal},
@@ -92,6 +95,7 @@ pub fn routes() -> Routes {
         .sends(files::get_video)
         .live::<FollowTerminal, _, _, _>(follow_terminal)
         .passed_on(screens::follow)
+        .tunnel(connect)
         .relay::<TypeInTerminal, _>()
         .relay::<ResizeTerminal, _>()
         .relay::<CloseTerminal, _>()

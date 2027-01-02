@@ -1,9 +1,16 @@
 use crate::shell::Shell;
 use gpui_kit::*;
-use meh_client::tabs::Key;
+use meh_client::{
+    local_host::{self, LocalHost},
+    tabs::Key,
+};
 use meh_proto::pr::{PULL_REQUEST_PANEL, display::Tone};
 
 impl Shell {
+    pub(crate) fn local_host(&self, cx: &App) -> Option<LocalHost> {
+        LocalHost::of_thread(&self.hub.read(cx).index, self.side.thread?)
+    }
+
     pub(crate) fn tab_title(&self, tab: &meh_client::tabs::Tab, cx: &App) -> String {
         match &tab.key {
             Key::Tool(id) => self
@@ -21,6 +28,9 @@ impl Shell {
                 let threads = &self.hub.read(cx).index.threads;
                 let listed = threads.get(thread);
                 listed.map_or_else(|| tab.name.clone(), |it| it.summary.title.clone())
+            }
+            Key::Page(_) => {
+                local_host::shown_text(self.local_host(cx).as_ref(), &tab.key, &tab.name)
             }
             _ => tab.name.clone(),
         }

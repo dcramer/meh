@@ -152,6 +152,10 @@ pub enum CardEvent {
     DeleteSpace(SpaceId),
     CloseAutomation(meh_proto::id::AutomationId),
     OpenLink(String),
+    OpenInBrowser {
+        thread: ThreadId,
+        url: String,
+    },
     OpenExtensionSettings(ExtensionId),
     OpenPrompt {
         text: String,

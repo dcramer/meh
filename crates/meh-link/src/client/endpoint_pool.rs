@@ -43,6 +43,14 @@ pub(super) struct EndpointPool {
     made: AtomicU64,
 }
 
+pub(super) fn keeps_alive(client: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+    client
+        .http2_keep_alive_interval(QUIET)
+        .http2_keep_alive_timeout(PONG)
+        .http2_keep_alive_while_idle(true)
+        .http2_initial_stream_window_size(IN_FLIGHT_PER_STREAM)
+}
+
 async fn answers(http: &reqwest::Client, address: &str) -> Result<()> {
     let path = MakeChallenge::PATH;
     let request = http
@@ -151,13 +159,8 @@ impl EndpointPool {
     }
 
     fn http(&self) -> Result<reqwest::Client> {
-        let client = builder(self.tls.clone())
-            .http2_keep_alive_interval(QUIET)
-            .http2_keep_alive_timeout(PONG)
-            .http2_keep_alive_while_idle(true)
-            .http2_initial_stream_window_size(IN_FLIGHT_PER_STREAM)
-            .http2_initial_connection_window_size(IN_FLIGHT);
-        built(client)
+        let client = keeps_alive(builder(self.tls.clone()));
+        built(client.http2_initial_connection_window_size(IN_FLIGHT))
     }
 
     async fn race(&self) -> Result<ActiveEndpoint> {

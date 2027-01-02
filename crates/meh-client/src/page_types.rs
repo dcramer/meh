@@ -974,6 +974,8 @@ fn tells() -> String {
         WebviewMessage::Computer {
             name: Some("desk"),
             is_offline: true,
+            local_host: Some("desk.meh.localhost"),
+            opens_ports: true,
         },
         WebviewMessage::Inset {
             bottom: 8.,

@@ -16,6 +16,7 @@ use crate::{
     link::{Asked, Following, Link, Since},
     load_trace::{LoadTrace, Screen},
     local::collections::Picture,
+    local_host::LocalHost,
     now_ms,
     outbox::is_starting,
     pending_messages::{ReadBlob, Sending},
@@ -32,7 +33,7 @@ use crate::{
         WebviewCall,
     },
     webview_outbound::{
-        Answering, AppReply, BesideBlock, Comes, ConversationView, GalleryEntry, Host,
+        Answering, AppReply, BesideBlock, Comes, ConversationView, GalleryEntry, Host, Platform,
         WebviewMessage,
     },
     workflow::WorkflowProgress,
@@ -46,6 +47,7 @@ use meh_link::{
         },
     },
     client::ClientError,
+    habitat::HabitatKind,
 };
 use meh_proto::{
     cards::{self, Kind},
@@ -709,8 +711,10 @@ impl Serves {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Computer {
-    name: String,
+    name: Option<String>,
     is_offline: bool,
+    local_host: Option<String>,
+    opens_ports: bool,
 }
 
 impl<V> Drop for Conversation<V> {
@@ -1110,9 +1114,16 @@ impl<V: View> Conversation<V> {
         let away = worker.filter(|worker| !self.workers_here.contains(worker));
         let device = away.and_then(|worker| board.index.state.devices.get(&worker));
         let is_there = away.is_some_and(|worker| board.index.device(worker).is_there());
-        let computer = device.map(|device| Computer {
-            name: device.name.clone(),
-            is_offline: !is_there,
+        let local_host = worker.and_then(|worker| LocalHost::of(&board.index.state, worker));
+        let is_sandboxed = thread.is_some_and(|thread| {
+            board.index.thread_habitat(thread) != Some(HabitatKind::Worktree)
+        });
+        let is_desktop = self.own.host.platform == Platform::Desktop;
+        let computer = worker.map(|_| Computer {
+            name: device.map(|device| device.name.clone()),
+            is_offline: device.is_some() && !is_there,
+            local_host: local_host.map(|host| host.name()),
+            opens_ports: is_desktop && (away.is_none() || !is_sandboxed),
         });
         if self.computer != computer {
             self.computer = computer;
@@ -1123,8 +1134,10 @@ impl<V: View> Conversation<V> {
     fn tell_computer(&self) {
         let computer = self.computer.as_ref();
         self.tell(&WebviewMessage::Computer {
-            name: computer.map(|its| its.name.as_str()),
+            name: computer.and_then(|its| its.name.as_deref()),
             is_offline: computer.is_some_and(|its| its.is_offline),
+            local_host: computer.and_then(|its| its.local_host.as_deref()),
+            opens_ports: computer.is_some_and(|its| its.opens_ports),
         });
     }
 

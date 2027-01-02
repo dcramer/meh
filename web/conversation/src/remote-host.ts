@@ -1,25 +1,52 @@
 import { el } from "./dom.ts";
+import { address } from "./formatters.ts";
+import type { Tell } from "./proto.ts";
 
 let computer: string | null = null;
 let isOffline = false;
+let localHost: string | null = null;
+let opensPorts = true;
 
 export const onComputer = () => `on ${computer ?? "this device"}`;
 export const isAway = () => isOffline;
 
-const isLocal = (url: string) => /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])$/.test(new URL(url).hostname);
+const isLocal = (url: string) => {
+  const { hostname } = new URL(url);
+  return hostname === localHost || /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])$/.test(hostname);
+};
 
 export function placesFor(url: string): { browser: boolean; panel: boolean } {
-  const isOnlyThere = isLocal(url) && computer !== null;
-  return { browser: /^https?:/.test(url) && !isOnlyThere, panel: /^http:\/\/[^/@]*(?:\/|$)/.test(url) && isLocal(url) };
+  const isReached = !isLocal(url) || (opensPorts && (computer === null || /^http:/.test(url)));
+  return { browser: /^https?:/.test(url) && isReached, panel: /^http:\/\/[^/@]*(?:\/|$)/.test(url) && isLocal(url) };
 }
 
-export function whose(url: string, label: string): HTMLElement | null {
+export function shownAddress(url: string): string {
+  const shown = address(url);
+  if (!localHost || !/^http:/.test(url) || !isLocal(url)) return shown;
+  return shown.replace(/^(?:\[[^\]]*\]|[^:/?#]+)/, localHost);
+}
+
+export function whose(link: HTMLElement, url: string): HTMLElement | null {
   if (!isLocal(url)) return null;
-  const { host } = new URL(url);
-  const node = el("span", { class: "local" });
-  node.dataset.host = label.includes(host) ? "" : host;
-  say(node);
+  if (address(link.textContent.trim()) === address(url)) {
+    followHost(innermost(link), url);
+    return null;
+  }
+  const node = el("span", {});
+  followHost(node, url);
   return node;
+}
+
+export function followHost(node: HTMLElement, url: string, label = node.textContent) {
+  if (!isLocal(url)) return;
+  node.classList.add("local");
+  [node.dataset.local, node.dataset.label] = [url, label];
+  say(node);
+}
+
+function innermost(node: HTMLElement): HTMLElement {
+  const only = node.childNodes.length === 1 && node.firstElementChild;
+  return only ? innermost(only as HTMLElement) : node;
 }
 
 export function whyNot(): HTMLElement {
@@ -28,8 +55,10 @@ export function whyNot(): HTMLElement {
   return node;
 }
 
-export function setComputer(next: string | null, isOff: boolean) {
-  [computer, isOffline] = [next, isOff];
+export type Computer = Omit<Extract<Tell, { tell: "computer" }>, "tell">;
+
+export function setComputer(next: Computer) {
+  ({ name: computer, isOffline, localHost, opensPorts } = next);
   document.querySelectorAll<HTMLElement>(".local").forEach(say);
   document.querySelectorAll<HTMLElement>(".why-not").forEach(sayWhyNot);
 }
@@ -39,6 +68,10 @@ function sayWhyNot(node: HTMLElement) {
 }
 
 function say(node: HTMLElement) {
-  const { host } = node.dataset;
-  node.textContent = computer === null ? "" : host ? ` (${host} on ${computer})` : ` on ${computer}`;
+  const { local, label } = node.dataset;
+  const shown = shownAddress(local!);
+  const isNamed = localHost !== null && /^http:/.test(local!);
+  const where = computer !== null && !isNamed ? ` on ${computer}` : "";
+  if (label) node.textContent = (isNamed ? shown : label) + where;
+  else node.textContent = computer === null ? "" : ` (${shown}${where})`;
 }

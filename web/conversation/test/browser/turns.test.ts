@@ -3222,15 +3222,17 @@ test("a link beside what's asked still opens", async () => {
   assert.deepEqual(opened, ["https://example.com/plan", "https://example.com/log"]);
 });
 
-test("a link to this computer says which computer it means", async () => {
+test("a link to a local page names the device it is on", async () => {
   const { tab, scene } = await host.open("finished");
-  await teller(tab, scene)(said("url", "It runs at http://localhost:3000 and [here](http://127.0.0.1:8080/a). Not https://example.com."));
-  const last = "return document.querySelector('.turn:last-child').innerText";
-  assert.doesNotMatch(await tab.run(last), /on linux-02/);
-  await tab.run("meh.hear({ tell: 'computer', name: 'linux-02' })");
-  assert.match(await tab.run(last), /http:\/\/localhost:3000 on linux-02 and here \(127\.0\.0\.1:8080 on linux-02\)\. Not https:\/\/example\.com\./);
-  await tab.run("meh.hear({ tell: 'computer', name: null })");
-  assert.doesNotMatch(await tab.run(last), /on linux-02/);
+  await teller(tab, scene)(said("url", "It runs at http://localhost:3000, `http://localhost:3000/b` and [here](http://127.0.0.1:8080/a). Or https://localhost:8443/c. Not https://example.com."));
+  const last = () => tab.run<string>("return document.querySelector('.turn:last-child').innerText");
+  const isOn = (name: string | null, localHost: string | null) =>
+    tab.run(`meh.hear(${JSON.stringify({ tell: "computer", name, isOffline: false, localHost, opensPorts: true })})`);
+  assert.match(await last(), /It runs at http:\/\/localhost:3000,/);
+  await isOn("linux-02", "linux-02.meh.localhost");
+  assert.match(await last(), /at linux-02\.meh\.localhost:3000, .* and here \(linux-02\.meh\.localhost:8080\/a\)\. Or .*localhost:8443\/c on linux-02\. Not https:\/\/example\.com\./);
+  await isOn(null, "desk.meh.localhost");
+  assert.match(await last(), /at desk\.meh\.localhost:3000, .* and here\. Or .*localhost:8443\/c\. Not/);
 });
 
 test("only turns near the window have elements, and what you left comes back as it was", async () => {

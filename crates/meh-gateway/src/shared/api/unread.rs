@@ -2,11 +2,15 @@ use super::LARGEST_BODY;
 use axum::{
     Error,
     body::{Body, BodyDataStream, Bytes, HttpBody},
-    extract::Request,
+    extract::{MatchedPath, Request},
     middleware::Next,
     response::Response,
 };
 use futures_core::Stream;
+use meh_link::api::{
+    Endpoint as _,
+    tunnel::{ConnectToPort, WORKER_PATH},
+};
 use std::{
     future::poll_fn,
     pin::Pin,
@@ -16,6 +20,7 @@ use std::{
 use tokio::{runtime::Handle, time::timeout};
 
 const LONGEST: Duration = Duration::from_secs(10);
+const TUNNELS: [&str; 2] = [ConnectToPort::PATH, WORKER_PATH];
 
 struct Sending(Option<BodyDataStream>);
 
@@ -53,8 +58,10 @@ async fn takes(mut rest: BodyDataStream) {
 }
 
 pub async fn hears_the_answer_while_sending(request: Request, next: Next) -> Response {
+    let route = request.extensions().get::<MatchedPath>();
+    let is_a_tunnel = route.is_some_and(|route| TUNNELS.contains(&route.as_str()));
     let (parts, body) = request.into_parts();
-    let body = match body.is_end_stream() {
+    let body = match is_a_tunnel || body.is_end_stream() {
         true => body,
         false => Body::from_stream(Sending(Some(body.into_data_stream()))),
     };

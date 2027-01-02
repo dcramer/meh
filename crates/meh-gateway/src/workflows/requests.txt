@@ -223,6 +223,7 @@ POST   /v2/threads/{thread}/panels/{panel} admin    UsePanel 1 MB
 POST   /v2/threads/{thread}/panels/{panel}/click operate  ClickInPanel 1 MB
 POST   /v2/threads/{thread}/panels/{panel}/look read     LookAtPanel 1 MB
 PUT    /v2/threads/{thread}/pinned      operate  PinThread
+POST   /v2/threads/{thread}/ports/{port}/connect admin    ConnectToPort any size
 DELETE /v2/threads/{thread}/questions/{question} operate  DismissQuestion
 POST   /v2/threads/{thread}/questions/{question}/answer operate  AnswerQuestion 1 MB
 POST   /v2/threads/{thread}/read        operate  ReadThread

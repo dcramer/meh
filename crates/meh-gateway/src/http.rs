@@ -10,8 +10,9 @@ use super::{
         api::{
             Admitted, CameFrom, LARGEST_BODY, Routes, Sent, event as sent,
             hears_the_answer_while_sending, if_theres_room, let_worker_in, problem, stream,
+            tunnelled,
         },
-        streams::hand_on,
+        streams::{hand_on, tunnel::join},
     },
     workflows::{
         self,
@@ -41,9 +42,9 @@ use meh_link::{
         command_proxy,
         files::{ENCLOSED, GetEnclosed},
         gateway_migration::DATABASE,
-        mcp,
+        mcp, tunnel,
     },
-    client::IN_FLIGHT_PER_STREAM,
+    client::{IN_FLIGHT_PER_STREAM, TUNNEL_CONNECTION_WINDOW},
     listen::{Encrypted, Limits, UnauthLimiter, encrypt},
     pairing::PairError,
     rpc::RpcErrorKind,
@@ -182,6 +183,7 @@ pub fn router(gateway: Gateway, routes: Routes) -> Router {
         )
         .route("/link/reports", post(reports))
         .route("/link/streams/{to}", post(streamed))
+        .route(tunnel::WORKER_PATH, post(tunnels))
         .route(ENCLOSED, get(enclosed))
         .route("/link/skills/{sum}", get(files_of_skills))
         .route("/link/extensions/{mark}", get(files_of_extension))
@@ -318,6 +320,23 @@ async fn streamed(
     request: Request,
 ) {
     hand_on(&gateway, member.caller.device(), &to, request.into_body()).await;
+}
+
+async fn tunnels(
+    State(gateway): State<Gateway>,
+    Extension(Member {
+        caller,
+        mut session,
+    }): Extension<Member>,
+    Path(to): Path<String>,
+    request: Request,
+) -> Result<Response> {
+    let is_out = Box::pin(async move {
+        let _ = session.changed().await;
+    });
+    let sends = request.into_body();
+    let hears = join(&gateway, caller.device(), &to, sends, is_out).await?;
+    Ok(tunnelled(hears))
 }
 
 async fn enclosed(
@@ -463,7 +482,8 @@ async fn answers(
         .timer(TokioTimer::new())
         .keep_alive_interval(QUIET)
         .keep_alive_timeout(PONG)
-        .initial_stream_window_size(IN_FLIGHT_PER_STREAM);
+        .initial_stream_window_size(IN_FLIGHT_PER_STREAM)
+        .initial_connection_window_size(TUNNEL_CONNECTION_WINDOW);
     loop {
         let Ok(place) = room.clone().acquire_owned().await else {
             return;

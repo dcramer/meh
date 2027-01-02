@@ -106,11 +106,11 @@ impl Shell {
         let is_listed = |url: &str| left.iter().any(|its| its.port == local_port(url));
         let servers = self.side.there.tabs.iter().filter_map(|plugin| {
             let url = plugin.url.as_deref().filter(|url| !is_listed(url))?;
-            Some(self.serves(url, plugin.name.clone()))
+            Some(self.serves(url, plugin.name.clone(), cx))
         });
         let left = left.iter().map(|its| {
             let url = its.port.map(|port| format!("http://localhost:{port}/"));
-            let serves = url.map(|url| self.serves(&url, its.name.clone()));
+            let serves = url.map(|url| self.serves(&url, its.name.clone(), cx));
             Up {
                 since_ms: its.since_ms,
                 task: Some(its.id.clone()),
@@ -122,15 +122,17 @@ impl Shell {
         all
     }
 
-    fn serves(&self, url: &str, name: String) -> Up {
+    fn serves(&self, url: &str, name: String, cx: &App) -> Up {
         let port = local_port(url);
         let is_it = |page: &str| local_port(page) == port;
         let mut things = self.side.things.items.iter();
         let shown = things.find(|thing| thing.url.as_deref().is_some_and(is_it));
         let shown = shown.map(Tab::thing);
         Up {
-            name: shown.as_ref().map_or(name, |tab| tab.name.clone()),
-            about: address(url).to_owned(),
+            name: shown.as_ref().map_or(name, |tab| self.tab_title(tab, cx)),
+            about: self
+                .local_host(cx)
+                .map_or_else(|| address(url).to_owned(), |host| host.short_address(url)),
             since_ms: None,
             opens: Some(shown.unwrap_or_else(|| Tab::page(url))),
             task: None,

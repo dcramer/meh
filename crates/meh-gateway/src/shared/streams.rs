@@ -1,4 +1,5 @@
 mod relay;
+pub mod tunnel;
 
 pub use relay::passes;
 
@@ -24,32 +25,70 @@ use tokio::{sync::oneshot, time::timeout};
 
 const BEGINS_WITHIN: Duration = Duration::from_secs(20);
 
-struct Waits {
+struct Waits<T> {
     device: DeviceId,
-    body: oneshot::Sender<Body>,
+    came: oneshot::Sender<T>,
 }
 
 #[derive(Default)]
 pub struct State {
-    asked: Asked,
+    asked: Asked<Body>,
     room: Room,
+    tunnels: tunnel::State,
 }
 
-#[derive(Clone, Default)]
-struct Asked(Arc<Mutex<HashMap<String, Waits>>>);
+struct Asked<T>(Arc<Mutex<HashMap<String, Waits<T>>>>);
 
-impl Asked {
-    fn all(&self) -> MutexGuard<'_, HashMap<String, Waits>> {
-        self.0.lock().unwrap()
+impl<T> Clone for Asked<T> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
     }
 }
 
-struct Until {
-    asked: Asked,
+impl<T> Default for Asked<T> {
+    fn default() -> Self {
+        Self(Arc::default())
+    }
+}
+
+impl<T> Asked<T> {
+    fn all(&self) -> MutexGuard<'_, HashMap<String, Waits<T>>> {
+        self.0.lock().unwrap()
+    }
+
+    fn takes(&self, device: DeviceId, to: &str) -> Option<oneshot::Sender<T>> {
+        let mut all = self.all();
+        let is_its = all.get(to).is_some_and(|waits| waits.device == device);
+        is_its.then(|| all.remove(to))?.map(|waits| waits.came)
+    }
+
+    async fn comes<R: RpcRequest + Into<GatewayRequest>>(
+        self,
+        gateway: &Gateway,
+        by: Option<&Caller>,
+        device: DeviceId,
+        asks: impl FnOnce(String) -> R,
+    ) -> Result<(R::Reply, T)> {
+        let (came, comes) = oneshot::channel();
+        let to = random_token();
+        self.all().insert(to.clone(), Waits { device, came });
+        let until = Until { asked: self, to };
+        let what = asks(until.to.clone()).into();
+        let told = gateway.ask_device(by, device, None, what, BEGINS_WITHIN);
+        let answer = read::<R>(told.await?)?;
+        let begun = timeout(BEGINS_WITHIN, comes).await;
+        let came = begun.ok().and_then(std::result::Result::ok);
+        let name = || gateway.with(|core| core.view().index().state.device_name(device));
+        Ok((answer, came.ok_or_else(|| GatewayError::TooSlow(name()))?))
+    }
+}
+
+struct Until<T> {
+    asked: Asked<T>,
     to: String,
 }
 
-impl Drop for Until {
+impl<T> Drop for Until<T> {
     fn drop(&mut self) {
         self.asked.all().remove(&self.to);
     }
@@ -74,37 +113,21 @@ pub async fn comes<R: RpcRequest + Into<GatewayRequest>>(
     device: DeviceId,
     asks: impl FnOnce(String) -> R,
 ) -> Result<(R::Reply, Body)> {
-    let (name, asked) = gateway.with(|core| {
-        let view = core.view();
-        let name = view.index().state.device_name(device);
-        (name, view.mine::<State>().asked.clone())
-    });
-    let (body, comes) = oneshot::channel();
-    let to = random_token();
-    asked.all().insert(to.clone(), Waits { device, body });
-    let until = Until { asked, to };
-    let what = asks(until.to.clone()).into();
-    let told = gateway.ask_device(by, device, None, what, BEGINS_WITHIN);
-    let answer = read::<R>(told.await?)?;
-    let begun = timeout(BEGINS_WITHIN, comes).await;
-    let body = begun.ok().and_then(std::result::Result::ok);
-    Ok((answer, body.ok_or(GatewayError::TooSlow(name))?))
+    let asked = gateway.with(|core| core.view().mine::<State>().asked.clone());
+    asked.comes(gateway, by, device, asks).await
 }
 
 pub async fn hand_on(gateway: &Gateway, device: DeviceId, to: &str, body: Body) {
     let asked = gateway.with(|core| core.view().mine::<State>().asked.clone());
-    let waits = {
-        let mut all = asked.all();
-        let is_its = all.get(to).is_some_and(|waits| waits.device == device);
-        is_its.then(|| all.remove(to)).flatten()
+    let Some(waits) = asked.takes(device, to) else {
+        return;
     };
-    let Some(waits) = waits else { return };
     let (ends, ended) = oneshot::channel();
     let handed = Handed {
         rest: body.into_data_stream(),
         _ends: ends,
     };
-    if waits.body.send(Body::from_stream(handed)).is_ok() {
+    if waits.send(Body::from_stream(handed)).is_ok() {
         let _ = ended.await;
     }
 }

@@ -475,6 +475,7 @@ impl Retarget for GatewayRequest {
             | Self::Thread(_)
             | Self::ShowScreen(_)
             | Self::FindInThread(_)
+            | Self::ConnectToPort(_)
             | Self::Read(_)
             | Self::Turns(_)
             | Self::Turn(_)

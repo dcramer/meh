@@ -201,6 +201,9 @@ impl Session {
             GatewayRequest::ShowScreen(show) => {
                 answer_now(show, |its| local_device.stream_screen(its.screen, its.to))
             }
+            GatewayRequest::ConnectToPort(connect) => {
+                answer(connect, |its| local_device.connect_to_port(its)).await
+            }
             GatewayRequest::Read(read) => answer_now(read, |its| {
                 if its.brief {
                     return fine(worker.after(its.thread, its.after, its.limit)?);

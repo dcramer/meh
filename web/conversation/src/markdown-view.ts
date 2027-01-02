@@ -248,7 +248,7 @@ function link(to: Target, label: Node[], send: Send): HTMLElement {
   const shown = node.textContent;
   const elsewhere = disguised(shown, to.url);
   if (elsewhere) return el("span", {}, node, ` (${elsewhere})`);
-  const local = whose(to.url, shown);
+  const local = whose(node, to.url);
   return local ? el("span", {}, node, local) : node;
 }
 

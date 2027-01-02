@@ -612,7 +612,7 @@ export type Tell =
   | { "tell": "automationFindings", thread: Id, rows: Array<AutomationFindingRow> }
   | { "tell": "look", look: Look }
   | { "tell": "names", names: Names }
-  | { "tell": "computer", name: string | null, isOffline: boolean }
+  | { "tell": "computer", name: string | null, isOffline: boolean, localHost: string | null, opensPorts: boolean }
   | { "tell": "inset", bottom: number, joined: boolean }
   | { "tell": "strip", on: boolean }
   | { "tell": "refreshed" }

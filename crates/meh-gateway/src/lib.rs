@@ -27,7 +27,7 @@ use meh_harness::{now_ms, rpc, timed_command};
 #[cfg(test)]
 use meh_link::cli_error;
 use shared::access::{Authenticated, WorkerCaller};
-pub use shared::streams::hand_on as hand_on_stream;
+pub use shared::streams::{hand_on as hand_on_stream, tunnel::join as join_tunnel};
 pub use shared::{access::Caller, api::Routes};
 #[cfg(any(test, feature = "test"))]
 pub use workflows::events::poll_now as poll_events_now;

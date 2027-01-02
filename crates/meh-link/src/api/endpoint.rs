@@ -32,6 +32,9 @@ pub struct Live<T>(#[serde(skip)] PhantomData<fn() -> T>);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Passed {}
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Duplex {}
+
 pub trait IsAFile {}
 
 impl IsAFile for File {}

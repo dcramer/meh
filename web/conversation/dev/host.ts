@@ -229,7 +229,7 @@ find("float").onclick = () => {
   find("float").textContent = covered ? "No composer" : "Composer over it";
 };
 find("away").onclick = () => {
-  page.meh.hear({ tell: "computer", name: (away = away ? null : "linux-02"), isOffline: away !== null });
+  page.meh.hear({ tell: "computer", name: (away = away ? null : "linux-02"), isOffline: away !== null, localHost: `${away ?? "desk"}.meh.localhost`, opensPorts: away === null });
   find("away").textContent = away ? "On this computer" : "On linux-02, offline";
 };
 find<HTMLInputElement>("reply").onkeydown = (event) => {

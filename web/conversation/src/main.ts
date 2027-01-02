@@ -1338,10 +1338,10 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   refreshed() {
     pullToRefresh.finish();
   },
-  computer({ name, isOffline }) {
-    setComputer(name, isOffline);
+  computer(computer) {
+    setComputer(computer);
     menu.close();
-    if (!isOffline) triesAgain();
+    if (!computer.isOffline) triesAgain();
     asking.secret?.draw();
     conversation.tick(clock());
   },

@@ -16,7 +16,7 @@ const openAll = `${unfold} ${atRest} document.querySelectorAll(".log .step-line[
 const OPENS_ONE = `window.brings = () => {}; document.querySelector(".tile").click(); ${atRest} const { file } = posted.findLast((said) => said.call === "bringMedia");`;
 const COMING_IN_3D = `const ways = [{ is: "coming", part: 0.3, words: "4 of 13 MB" }, { is: "stalled", part: 0.3, words: "4 of 13 MB" }]; window.brings = ({ file }) => meh.hear({ tell: "media", file, comes: ways.shift() }); document.querySelectorAll(".opens-viewer").forEach((b) => b.click())`;
 const OFF = `meh.hear({ tell: "computer", name: "atlas", isOffline: true });`;
-const ON_ATLAS = `meh.hear({ tell: "computer", name: "atlas", isOffline: false });`;
+const ON_ATLAS = `meh.hear({ tell: "computer", name: "atlas", isOffline: false, localHost: "atlas.meh.localhost", opensPorts: true });`;
 const TYPED = `${ON_ATLAS} const typed = document.querySelector(".secret input"); typed.value = "not-a-real-key-0000"; typed.dispatchEvent(new Event("input"));`;
 const PASTED = `${ON_ATLAS} const pasted = new DataTransfer(); pasted.setData("text/plain", "-----BEGIN KEY-----\\nabc\\ndef\\n-----END KEY-----"); document.querySelector(".secret input").dispatchEvent(new ClipboardEvent("paste", { clipboardData: pasted, cancelable: true }));`;
 const OPENED = `${ON_ATLAS} document.querySelector(".line .act[aria-expanded]").click()`;

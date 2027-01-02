@@ -28,9 +28,10 @@ Each piece beside a thread comes from a different place. **Overview** is built i
 size, so two open windows don't fight over the window size or separate shells.
 
 **Web pages** take two different paths. External sites load directly from your computer, while pull requests and extension
-panels come through the gateway. A worker's own web pages, such as a dev server, are proxied through the gateway as single HTTP
-requests and replies, so pages that rely on WebSockets like live reload don't fully work yet. See **Localhost links** on the
-[roadmap](/docs/roadmap/).
+panels come through the gateway. So do a worker's own web pages, such as a dev server, which
+go by their device, such as `atlas.meh.localhost:5173`. The tab loads them as single requests and replies,
+so for live reload and other WebSockets, choose **Open in your browser**. A page from a [sandbox](/docs/sandbox/) on another
+device opens only in the tab.
 
 ## The bell
 

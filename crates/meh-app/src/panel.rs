@@ -1,5 +1,6 @@
 mod actions;
 pub(crate) mod artifact_menu;
+mod browser;
 mod charts;
 pub(crate) mod code;
 #[cfg(all(test, target_os = "linux"))]
@@ -507,6 +508,9 @@ impl Shell {
             }
             CardEvent::OpenThread(thread) => self.go(At::Thread(*thread), window, cx),
             CardEvent::OpenLink(url) => self.open_link(url, window, cx),
+            CardEvent::OpenInBrowser { thread, url } => {
+                self.open_in_browser(*thread, url, window, cx);
+            }
             CardEvent::OpenExtensionSettings(id) => {
                 self.go(At::ExtensionSettings(*id), window, cx);
             }

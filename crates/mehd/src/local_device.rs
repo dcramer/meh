@@ -30,6 +30,7 @@ mod mismatches;
 pub mod models;
 mod new_projects;
 mod permission_outcomes;
+mod port_tunnel;
 mod prs;
 mod pushes;
 mod remote_lookup;

@@ -26,7 +26,7 @@ use crate::{
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::tabs::Pane;
 use meh_client::{
-    formatting,
+    formatting, local_host,
     overview::{self, NOTHING_YET, Row, icon_or_puzzle},
     query::Shows,
     tabs::{Key, Tab, is_same_key, read_url},
@@ -292,8 +292,9 @@ impl Shell {
     ) -> AnyElement {
         let when = row.when(formatting::ago);
         let Row { tab, about, .. } = row;
+        let about = local_host::shown_text(self.local_host(cx).as_ref(), &tab.key, &about);
         let id = SharedString::from(format!("shown-{}", tab_id(&tab.key)));
-        let drawn = OverviewRow::new(id, tab.name.clone())
+        let drawn = OverviewRow::new(id, self.tab_title(&tab, cx))
             .icon(&tab.icon, cx)
             .detail(about)
             .meta(is_new.then(|| dot(look(cx).news)))

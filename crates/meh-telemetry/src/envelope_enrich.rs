@@ -3,12 +3,14 @@ use sentry::TransactionContext;
 use serde_json::{Value, json};
 use std::sync::{LazyLock, RwLock};
 
-const UNTRACED: [&str; 9] = [
+const UNTRACED: [&str; 11] = [
     "GET /v2/builds/{sum}",
     "GET /v2/threads/{thread}/screens",
     "POST /link/reports",
+    "POST /link/tunnels/{to}",
     "POST /v2/builds/{sum}",
     "POST /v2/threads/{thread}/folder/watch",
+    "POST /v2/threads/{thread}/ports/{port}/connect",
     "POST /v2/views/wait",
     "thread/see_screens",
     "thread/watch_folder",

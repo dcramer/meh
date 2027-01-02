@@ -15,12 +15,14 @@ use meh_link::{
         screen::FollowScreen,
         terminals::{FollowTerminal, TerminalNews},
         threads::{FollowThread, ListScreens, SearchThreads},
+        tunnel::ConnectToPort,
     },
     client::{Client, ClientError, Coming, Paired},
     icons::sum_of,
     keys::DeviceKey,
     search::Results,
     shared::State,
+    tunnel::Tunnel,
 };
 use meh_proto::id::{ArtifactId, DeviceId, ThreadId};
 use serde::Deserialize;
@@ -836,6 +838,17 @@ impl Link {
             answer
                 .map(|answer| chats.reply(answer))
                 .map_err(|error| name_an_older_gateway(error, peer.paired()))
+        })
+    }
+
+    pub(crate) fn connect(&self, asked: ConnectToPort) -> Asked<Tunnel> {
+        let Peer::Remote(client) = &self.peer else {
+            return self.run(async { Err(unavailable()) });
+        };
+        let client = client.clone();
+        self.run(async move {
+            let tunnel = client.connect(asked).await;
+            tunnel.map_err(|error| name_an_older_one(error, client.paired()))
         })
     }
 

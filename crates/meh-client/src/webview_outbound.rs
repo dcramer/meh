@@ -263,6 +263,8 @@ pub enum WebviewMessage<'a> {
     Computer {
         name: Option<&'a str>,
         is_offline: bool,
+        local_host: Option<&'a str>,
+        opens_ports: bool,
     },
     Inset {
         bottom: f32,

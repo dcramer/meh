@@ -901,6 +901,11 @@ impl Shell {
         self.open_page_where(typed, false, window, cx);
     }
 
+    pub(crate) fn read_page(&self, typed: &str, cx: &App) -> Option<String> {
+        self.local_host(cx)
+            .map_or_else(|| read_url(typed), |host| host.read_url(typed))
+    }
+
     pub fn open_page_where(
         &mut self,
         typed: &str,
@@ -908,7 +913,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(url) = read_url(typed).filter(|_| self.side.thread.is_some()) else {
+        let Some(url) = self
+            .read_page(typed, cx)
+            .filter(|_| self.side.thread.is_some())
+        else {
             return;
         };
         let tab = self.side.tab_for(&url);
@@ -935,7 +943,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(url), Some(thread)) = (read_url(typed), self.side.thread) else {
+        let (Some(url), Some(thread)) = (self.read_page(typed, cx), self.side.thread) else {
             return;
         };
         let to = self.side.tab_for(&url);

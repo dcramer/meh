@@ -60,6 +60,7 @@ pub mod live_sessions;
 pub mod load;
 pub mod load_trace;
 pub mod local;
+pub mod local_host;
 pub mod markdown;
 pub mod models;
 pub mod notifications;
