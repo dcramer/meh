@@ -514,7 +514,7 @@ async fn publish_enforces_hygiene_approves_saves_note_and_recovers_idempotently(
             .caution
             .as_deref()
             .unwrap()
-            .contains("becomes public")
+            .contains("private data")
     );
     assert!(!q.question.title.contains('\n'));
     assert!(q.question.title.contains("'Click Allow'"));

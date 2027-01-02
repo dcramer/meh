@@ -362,7 +362,7 @@ impl GuardedAction for ExtensionToolAction {
                 format_bytes(pin.total_bytes),
             );
             if !pin.include_state {
-                more.push_str(" · Saved state not included");
+                more.push_str(" · Without saved state");
             }
             facts.push(Line {
                 icon: "layout-dashboard".to_owned(),
@@ -444,7 +444,7 @@ impl GuardedAction for ExtensionToolAction {
             facts.push(Line {
                 icon: "globe".to_owned(),
                 words: host.clone(),
-                more: Some("Configured extension host".to_owned()),
+                more: Some("Where it's sent".to_owned()),
                 ..Line::default()
             });
         }

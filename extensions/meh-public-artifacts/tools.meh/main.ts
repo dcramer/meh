@@ -352,7 +352,7 @@ const artifactPanel: ArtifactPanel<At> = {
           )
         : null,
       ui.buttons(
-        ui.button("Publish publicly", "publish", {
+        ui.button("Make public", "publish", {
           about: { include_state: includeState },
           primary: true,
         }),
@@ -439,14 +439,12 @@ function publishPrompt(artifact: Artifact, includeState: boolean): ToolPromptHin
     };
   }
   return {
-    title: includeState ? "Publish {name} with state" : "Publish {name} publicly",
-    text: includeState
-      ? "Publishes this artifact and a snapshot of its saved state for 30 days."
-      : "Anyone with the link can view this artifact for 30 days.",
+    title: "Make {name} public",
+    text: "Anyone with the link can see it for 30 days.",
     caution: includeState
-      ? "Everything in the artifact’s files and its saved state becomes public. Live meh workspace queries won’t run on the public copy."
-      : "Everything in this artifact’s files becomes public. Check for private data or hardcoded tokens before publishing.",
-    button: includeState ? "Publish with state" : "Publish publicly",
+      ? "Check its files and saved state for private data and keys. Live data from meh won’t show in the public copy."
+      : "Check its files for private data and keys.",
+    button: "Make public",
     badge_icon: "globe",
     says: `Public Artifacts · {host}${includeState ? " · Includes saved state" : ""}`,
     doing: "Publishing {name}…",

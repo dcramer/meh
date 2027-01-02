@@ -2243,7 +2243,7 @@ fn mock_artifact_extension_view(
                 View::Buttons {
                     buttons: vec![
                         Button::new(
-                            "Publish publicly",
+                            "Make public",
                             json!({
                                 "does": "publish",
                                 "about": { "include_state": include_state }

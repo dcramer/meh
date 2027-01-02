@@ -13,7 +13,7 @@ test("unpublished artifact shows publish button and live-API warning", async () 
       state: { items: [1, 2, 3] },
     },
   });
-  assert.match(view.text, /Publish publicly/);
+  assert.match(view.text, /Make public/);
   assert.match(view.text, /meh\.devices/);
   assert.match(view.text, /Include current data/);
 });
@@ -38,7 +38,7 @@ test("publish action uploads gzipped bundle, saves record, and copies link", asy
     },
   });
 
-  const after = await view.click("Publish publicly");
+  const after = await view.click("Make public");
   assert.equal(after.effects.http?.length, 1);
   assert.equal(after.effects.http?.[0]?.method, "POST");
   assert.equal(after.effects.http?.[0]?.compress, "gzip");
@@ -114,7 +114,7 @@ test("unpublish deletes remote blob and clears saved record", async () => {
 
   const after = await view.click("Unpublish");
   assert.equal(after.effects.http?.[0]?.method, "DELETE");
-  assert.match(after.text, /Publish publicly/);
+  assert.match(after.text, /Make public/);
 });
 
 const PUBLISHED = {
@@ -238,8 +238,8 @@ test("publish tool requires explicit include_state when saved state is non-empty
   });
   const asked = ok.result as { title: string; caution: string; include_state: boolean };
   assert.equal(asked.include_state, true);
-  assert.equal(asked.title, "Publish {name} with state");
-  assert.match(asked.caution, /saved state becomes public/);
+  assert.equal(asked.title, "Make {name} public");
+  assert.match(asked.caution, /files and saved state/);
 });
 
 test("publish tool sends Idempotency-Key and saves its link", async () => {
@@ -393,7 +393,7 @@ test("a second publish is refused while one is running, and works after it faile
   await running.set(LOCK, "another-click");
 
   const view = await render.artifact({ artifact, cache: running });
-  await assert.rejects(view.click("Publish publicly"), /already being published/);
+  await assert.rejects(view.click("Make public"), /already being published/);
   const publish = { tool: "publish", args: {}, artifact, idempotency_key: "key-1", cache: running };
   await assert.rejects(render.tool(publish), /already being published/);
   await assert.rejects(render.tool({ tool: "unpublish", artifact, cache: running }), /already being published/);
@@ -434,7 +434,7 @@ const TAKEN_AWAY = {
 test("somebody who isn't signed in is asked to, and can't publish", async () => {
   const view = await render.artifact({ artifact: { version: 1, account: SIGNED_OUT, state: { count: 1 } } });
   assert.match(view.text, /Sign in with GitHub/);
-  assert.ok(!/Publish publicly|Include current data/.test(view.text));
+  assert.ok(!/Make public|Include current data/.test(view.text));
 
   const published = await render.artifact({ artifact: { version: 2, account: SIGNED_OUT, saved: PUBLISHED } });
   assert.match(published.text, /Sign in with GitHub/);
@@ -473,7 +473,7 @@ test("a link from before sign-ins is only ever replaced, and says so", async () 
 test("an expired link of somebody else doesn't stop a new one", async () => {
   const saved = { ...PUBLISHED, expires_at_ms: Date.now() - 1000 };
   const view = await render.artifact({ artifact: { version: 2, saved, files: { "index.html": "hi" }, responses: NEW_LINK } });
-  const after = await view.click("Publish publicly");
+  const after = await view.click("Make public");
   assert.deepEqual(after.effects.http?.map((its) => its.method), ["POST"]);
 });
 

@@ -194,7 +194,7 @@ const SAMPLES: [Sample; 23] = [
         asks_for: AsksFor::Tool {
             tone: QuestionTone::Caution,
             badge_icon: "globe",
-            button: "Publish",
+            button: "Make public",
             with_state: false,
         },
         goes: Goes::Well,
@@ -206,7 +206,7 @@ const SAMPLES: [Sample; 23] = [
         asks_for: AsksFor::Tool {
             tone: QuestionTone::Caution,
             badge_icon: "globe",
-            button: "Publish",
+            button: "Make public",
             with_state: true,
         },
         goes: Goes::Well,
@@ -453,10 +453,9 @@ pub(super) fn threads(
                         tone: QuestionTone::Danger,
                         ..
                     } => format!("{} needs your permission to unpublish '{name}'.", agent()),
-                    AsksFor::Tool { .. } => format!(
-                        "{} needs your permission to publish '{name}' publicly.",
-                        agent()
-                    ),
+                    AsksFor::Tool { .. } => {
+                        format!("{} needs your permission to make '{name}' public.", agent())
+                    }
                 },
             ),
             EventKind::turn_finished(TurnEnd::Finished, Usage::default()),
@@ -755,19 +754,19 @@ fn question_about_tool(
     let title = if is_danger {
         format!("Unpublish '{name}'?")
     } else {
-        format!("Publish '{name}' publicly?")
+        format!("Make '{name}' public")
     };
     let text = if is_danger {
         "Takes the public page offline immediately. Anyone opening the link will see 404."
     } else {
-        "Uploads a snapshot of this artifact and returns a public URL anyone with the link can view."
+        "Anyone with the link can see it for 30 days."
     };
     let caution = if is_danger {
         "Existing bookmarks and shared links to this page will stop working immediately."
     } else if with_state {
-        "Everything in this artifact's files and saved state becomes public. Anyone with the link can view it."
+        "Check its files and saved state for private data and keys."
     } else {
-        "Everything in this artifact's files becomes public. Anyone with the link can view it."
+        "Check its files for private data and keys."
     };
     let mut may = vec![
         line("globe", "Host: share.meh.tools", None),

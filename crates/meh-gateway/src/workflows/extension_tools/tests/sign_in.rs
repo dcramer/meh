@@ -118,11 +118,11 @@ async fn sharing_offers_to_sign_in_and_then_publishes_with_it() {
         (looked.from.clone(), json!(looked).to_string())
     };
     let (signed_out, view) = look().await;
-    assert!(view.contains(r#""sign_in":true"#) && !view.contains("Publish publicly"));
+    assert!(view.contains(r#""sign_in":true"#) && !view.contains("Make public"));
     assert!(acme.gateway.index().todos.is_empty());
     acme.signs_in().await;
     let (signed_in, view) = look().await;
-    assert!(view.contains("Publish publicly") && !view.contains(r#""sign_in":true"#));
+    assert!(view.contains("Make public") && !view.contains(r#""sign_in":true"#));
     let click = async |from: &str| {
         let click = ClickInArtifact {
             artifact,

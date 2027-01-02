@@ -84,9 +84,7 @@ fn artifact_extension_modal_occludes_webviews_runs_actions_and_dismisses() {
 
         until(cx, "unpublished share view", |cx| {
             let view = loaded_view(shell.read(cx))?;
-            format!("{view:?}")
-                .contains("Publish publicly")
-                .then_some(())
+            format!("{view:?}").contains("Make public").then_some(())
         })
         .await;
         draws(2, window, cx).await;
@@ -172,7 +170,7 @@ fn artifact_extension_modal_occludes_webviews_runs_actions_and_dismisses() {
                 json!({ "does": "publish", "about": { "include_state": true } }),
                 None,
                 false,
-                "Publish publicly".to_owned(),
+                "Make public".to_owned(),
                 seen,
                 window,
                 cx,
@@ -230,9 +228,7 @@ fn artifact_extension_modal_occludes_webviews_runs_actions_and_dismisses() {
         });
         until(cx, "unpublished view after unpublish", |cx| {
             let view = loaded_view(shell.read(cx))?;
-            format!("{view:?}")
-                .contains("Publish publicly")
-                .then_some(())
+            format!("{view:?}").contains("Make public").then_some(())
         })
         .await;
         draws(1, window, cx).await;
@@ -362,7 +358,7 @@ fn a_signed_out_share_dialog_signs_in_and_then_publishes() {
             loaded_view(shell.read(cx)).filter(View::has_sign_ins)
         })
         .await;
-        assert!(!format!("{signs_in:?}").contains("Publish publicly"));
+        assert!(!format!("{signs_in:?}").contains("Make public"));
         draws(2, window, cx).await;
 
         let link = shell.read_with(cx, |shell, cx| shell.hub.read(cx).board.link.clone());
@@ -378,9 +374,7 @@ fn a_signed_out_share_dialog_signs_in_and_then_publishes() {
         finishes.await.unwrap();
         until(cx, "share view once signed in", |cx| {
             let view = loaded_view(shell.read(cx))?;
-            format!("{view:?}")
-                .contains("Publish publicly")
-                .then_some(())
+            format!("{view:?}").contains("Make public").then_some(())
         })
         .await;
         let is_same = shell.read_with(cx, |shell, _| {

@@ -1145,7 +1145,7 @@ fn extension_tool_dialog_shows_tone_badge_target_artifact_and_not_now_declines_w
                 row.target_artifact.is_some(),
                 "publish row carries target_artifact for Open artifact button"
             );
-            its.shows("Publish 'Weekly Metrics' publicly?", cx).await;
+            its.shows("Make 'Weekly Metrics' public", cx).await;
             its.does(cx, |shell, _, _| {
                 let Overlay::Dialog(dialog) = shell.over.as_ref().expect("dialog open") else {
                     panic!("expected dialog overlay");

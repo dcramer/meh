@@ -942,7 +942,7 @@ export function scenes(now: number): Record<string, Scene> {
     },
     permission: permission({}, now),
     permissionArtifact: permission({
-      title: 'Publish "How meh is doing" publicly',
+      title: 'Make "How meh is doing" public',
       says: "Public Artifacts · mehusercontent.com",
       targetArtifact: "01JARTIFACT000000000000001",
     }, now),
