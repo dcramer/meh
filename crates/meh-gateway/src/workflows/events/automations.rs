@@ -133,7 +133,7 @@ pub(in crate::workflows) fn follow_automations(core: &mut Core) -> Result<()> {
     }
     core.save(While::ItsTheGateway, Keep::ForSure, |step| {
         if !is_on {
-            automations::forget_all_waiting_events(step)?;
+            automations::forget_events_of_all(step)?;
         }
         events::edit(step, |its| *its = book)
     })?;

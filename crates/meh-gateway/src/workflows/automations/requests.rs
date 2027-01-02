@@ -101,7 +101,7 @@ async fn get_automation(
     })
 }
 
-async fn update_automation(
+pub(super) async fn update_automation(
     gateway: Gateway,
     caller: Caller,
     asked: UpdateAutomation,
@@ -116,7 +116,6 @@ async fn update_automation(
         let Some(mut detail) = view.read(|db| automations::load_one(db, asked.automation))? else {
             return Err(RpcError::from("automation not found").into());
         };
-        let was_enabled = detail.definition.enabled;
         let timing_changed = asked.patch.schedule.is_some()
             || asked.patch.active_hours.is_some()
             || asked.patch.timezone.is_some()
@@ -126,14 +125,15 @@ async fn update_automation(
         let updated_def =
             apply_user_update(&detail.definition, &asked.patch, now).map_err(RpcError::from)?;
         validate_definition_against_view(&view, detail.owner, &updated_def)?;
-        detail.definition = updated_def;
+        let before = std::mem::replace(&mut detail.definition, updated_def);
+        automations::count_runs_anew(&mut detail, &before, now);
         detail.definition_rev = detail.definition_rev.saturating_add(1);
         detail.progress.updated_at_ms = now;
         if asked.patch.clear_state {
             detail.progress.state_json = None;
         }
         if detail.definition.enabled {
-            if !was_enabled {
+            if !before.enabled {
                 detail.progress.consecutive_failures = 0;
             }
             if timing_changed || detail.next_run_ms.is_none() {

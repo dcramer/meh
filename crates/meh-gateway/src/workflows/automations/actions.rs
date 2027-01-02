@@ -1,3 +1,4 @@
+use super::worker_api::check_definition;
 use crate::{
     Result, Step, View,
     components::{automations, connectors},
@@ -249,14 +250,15 @@ fn format_final_summary(
 }
 
 fn describe_start(state: &State, def: &AutomationDefinition) -> String {
-    let schedule = describe_schedule(&def.schedule, |whose| state.tool_owner_name(whose));
-    match def.schedule.is_event() {
-        true => format!(
-            "Starts {schedule}. At most every {} minutes, and {MAX_EVENT_RUNS_PER_DAY} times a day.",
+    if let AutomationSchedule::Event { whose, name, .. } = &def.schedule {
+        return format!(
+            "Starts when {name} happens in {}. At most every {} minutes, and {MAX_EVENT_RUNS_PER_DAY} times a day.",
+            state.tool_owner_name(*whose),
             def.envelope.min_interval_ms / 60_000
-        ),
-        false => format!("Schedule: {schedule} ({})", def.envelope.timezone),
+        );
     }
+    let schedule = describe_schedule(&def.schedule, |whose| state.tool_owner_name(whose));
+    format!("Schedule: {schedule} ({})", def.envelope.timezone)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -325,8 +327,9 @@ impl GuardedAction for CreateAutomationAction {
         }))
     }
 
-    async fn prepare(_: &Look, _: &Approval<Self>) -> Result<Self::Prepared> {
-        Ok(())
+    async fn prepare(look: &Look, approval: &Approval<Self>) -> Result<Self::Prepared> {
+        let action = approval.action();
+        check_definition(look.gateway(), action.owner, &action.definition).await
     }
 
     fn apply(step: &mut Step, approval: Approval<Self>, _: Self::Prepared) -> Result<Outcome> {
@@ -459,8 +462,9 @@ impl GuardedAction for UpdateAutomationAction {
         }))
     }
 
-    async fn prepare(_: &Look, _: &Approval<Self>) -> Result<Self::Prepared> {
-        Ok(())
+    async fn prepare(look: &Look, approval: &Approval<Self>) -> Result<Self::Prepared> {
+        let action = approval.action();
+        check_definition(look.gateway(), action.owner, &action.proposed).await
     }
 
     fn apply(step: &mut Step, approval: Approval<Self>, _: Self::Prepared) -> Result<Outcome> {
@@ -474,7 +478,8 @@ impl GuardedAction for UpdateAutomationAction {
             );
         }
         let now = step.now_ms();
-        existing.definition = action.proposed.clone();
+        let before = std::mem::replace(&mut existing.definition, action.proposed.clone());
+        automations::count_runs_anew(&mut existing, &before, now);
         existing.definition_rev = existing.definition_rev.saturating_add(1);
         existing.progress.updated_at_ms = now;
         existing.next_run_ms = if existing.definition.enabled {

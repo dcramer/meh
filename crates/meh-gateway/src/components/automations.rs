@@ -2,9 +2,9 @@ mod store;
 mod waiting_events;
 
 pub use store::{
-    TABLES, active_run, delete_automation, delete_for_owner, delete_pruned_run, dismiss_findings,
-    finish_run, fit, fit_space_links, forget_devices, forget_profiles, has_skip_run,
-    insert_automation, insert_finished_skip_run, load_by_owner, load_one, load_runs,
+    TABLES, active_run, count_runs_anew, delete_automation, delete_for_owner, delete_pruned_run,
+    dismiss_findings, finish_run, fit, fit_space_links, forget_devices, forget_profiles,
+    has_skip_run, insert_automation, insert_finished_skip_run, load_by_owner, load_one, load_runs,
     mark_run_promoted, mark_run_running, mark_run_stop_requested, pause_with_drift, plan_next_run,
     prunable_quiet_runs, record_run_report, replace_device, reserve_run, run_by_id, runs_since,
     thread_is_gone, unpromoted_threads_for_automation, unpromoted_threads_for_owner,
@@ -12,7 +12,7 @@ pub use store::{
 };
 
 pub use waiting_events::{
-    TABLES as EVENT_TABLES, claim_events, events_of_run, forget_all_waiting_events, receive_events,
+    TABLES as EVENT_TABLES, claim_events, events_of_run, forget_events_of_all, receive_events,
     return_events, waiting_events,
 };
 

@@ -1,6 +1,4 @@
-use super::waiting_events::{
-    forget_all_events, forget_events_of_run, forget_waiting_events, may_have_lost_events,
-};
+use super::waiting_events::{forget_all_events, forget_events_of_run, may_have_lost_events};
 use crate::{
     Result, Step, StoreError,
     base::db::{Stored, json},
@@ -543,23 +541,20 @@ fn drops_its_events(before: &AutomationDetail, now: &AutomationDetail) -> bool {
         && (!now.definition.enabled || before.definition.schedule != now.definition.schedule)
 }
 
-fn has_resumed(before: &AutomationDetail, now: &AutomationDetail) -> bool {
-    !before.definition.enabled
-        && now.definition.enabled
-        && before.definition.paused_reason != Some(PausedReason::Agent)
+pub fn count_runs_anew(detail: &mut AutomationDetail, before: &AutomationDefinition, now_ms: u64) {
+    let now = &detail.definition;
+    if now.enabled && (!before.enabled || before.schedule != now.schedule) {
+        detail.progress.runs_count_from_ms = Some(now_ms);
+    }
 }
 
 pub fn update_automation(step: &mut Step, detail: &AutomationDetail) -> Result<()> {
     let before = load_one(step.tx(), detail.id)?;
-    let mut progress = detail.progress.clone();
-    if before.as_ref().is_some_and(|its| has_resumed(its, detail)) {
-        progress.resumed_at_ms = Some(step.now_ms());
-    }
     if before.is_some_and(|its| drops_its_events(&its, detail)) {
-        forget_waiting_events(step, detail.id)?;
+        forget_all_events(step, detail.id)?;
     }
     let def_json = json(&detail.definition);
-    let prog_json = json(&progress);
+    let prog_json = json(&detail.progress);
     let changed = step
         .tx()
         .execute(
