@@ -205,6 +205,15 @@ fn without_a_cursor_only_a_late_poll_may_have_missed_some() {
 }
 
 #[test]
+fn a_first_poll_that_comes_late_may_have_missed_some() {
+    for (late_ms, missed) in [(MINUTE, None), (HOUR, Some(START))] {
+        let mut desk = Desk::new();
+        desk.polls(page(Some("1"), []), START + late_ms);
+        assert_eq!(desk.missed(1), missed);
+    }
+}
+
+#[test]
 fn an_idle_subscription_without_a_cursor_starts_anew() {
     let mut desk = Desk::new();
     desk.polls(page(None, [event("a", START)]), START);

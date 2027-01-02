@@ -1,4 +1,6 @@
-use super::waiting_events::{forget_all_events, forget_events_of_run, may_have_lost_events};
+use super::waiting_events::{
+    drop_events, forget_all_events, forget_events_of_run, may_have_lost_events,
+};
 use crate::{
     Result, Step, StoreError,
     base::db::{Stored, json},
@@ -543,7 +545,7 @@ fn drops_its_events(before: &AutomationDetail, now: &AutomationDetail) -> bool {
 
 pub fn count_runs_anew(detail: &mut AutomationDetail, before: &AutomationDefinition, now_ms: u64) {
     let now = &detail.definition;
-    if now.enabled && (!before.enabled || before.schedule != now.schedule) {
+    if now.enabled && !before.enabled || before.schedule != now.schedule {
         detail.progress.runs_count_from_ms = Some(now_ms);
     }
 }
@@ -551,7 +553,7 @@ pub fn count_runs_anew(detail: &mut AutomationDetail, before: &AutomationDefinit
 pub fn update_automation(step: &mut Step, detail: &AutomationDetail) -> Result<()> {
     let before = load_one(step.tx(), detail.id)?;
     if before.is_some_and(|its| drops_its_events(&its, detail)) {
-        forget_all_events(step, detail.id)?;
+        drop_events(step, detail.id)?;
     }
     let def_json = json(&detail.definition);
     let prog_json = json(&detail.progress);

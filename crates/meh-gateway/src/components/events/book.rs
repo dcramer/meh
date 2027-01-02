@@ -127,6 +127,7 @@ struct News {
     events: Vec<(Option<u64>, ReceivedEvent)>,
     unread: u64,
     missed_since_ms: Option<u64>,
+    is_first: bool,
     has_more: bool,
 }
 
@@ -153,7 +154,9 @@ impl Membership {
         now_ms: u64,
         has_room: impl Fn(&EventOutcome, &ReceivedEvent) -> bool,
     ) {
-        if let Some(since_ms) = news.missed_since_ms.filter(|_| self.was_listening(now_ms)) {
+        let is_first = news.is_first && !self.has_caught_up;
+        let missed_since_ms = news.missed_since_ms.or(is_first.then_some(self.joined_ms));
+        if let Some(since_ms) = missed_since_ms.filter(|_| self.was_listening(now_ms)) {
             let since_ms = since_ms.max(self.joined_ms);
             let missed = &mut outcome.missed_since_ms;
             *missed = Some(missed.map_or(since_ms, |its| its.min(since_ms)));
@@ -382,8 +385,14 @@ impl Book {
         }
     }
 
-    pub fn leave(&mut self, automation: AutomationId) {
-        self.automations.remove(&automation);
+    pub fn leave(&mut self, automation: AutomationId) -> Option<Subscribed> {
+        let (id, _) = self.automations.remove(&automation)?;
+        let its = self.subscriptions.get(&id)?;
+        Some(Subscribed {
+            owner: its.owner,
+            name: its.name.clone(),
+            arguments: its.arguments.clone(),
+        })
     }
 
     pub fn subscribe(
@@ -437,6 +446,7 @@ impl Book {
         let may_have_missed =
             arrived.has_dropped_cursor || is_late || page.truncated && arrived.sent_cursor;
         let missed_since_ms = progress.polled_ms.filter(|_| may_have_missed);
+        let is_first = progress.polled_ms.is_none() && !arrived.sent_cursor;
         let most = MOST_EVENTS as usize;
         let unread = page.events.len().saturating_sub(most) as u64;
         let mut new = vec![];
@@ -478,6 +488,7 @@ impl Book {
             events: new,
             unread,
             missed_since_ms,
+            is_first,
             has_more,
         };
         for (thread, listener) in self.listeners_of_mut(id) {

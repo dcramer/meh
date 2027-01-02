@@ -388,6 +388,18 @@ pub(super) async fn tick_one(gateway: Gateway, id: AutomationId) -> Did {
                         )?;
                         return Ok(next_action(&detail));
                     }
+                    if view.read(|db| automations::has_lost_its_events(db, &run))? {
+                        finish_run_in_core(
+                            core,
+                            &mut detail,
+                            &run,
+                            RunStatus::Failed,
+                            None,
+                            Some("The automation changed before this run started".to_owned()),
+                            now,
+                        )?;
+                        return Ok(next_action(&detail));
+                    }
                     let mut pinned_same_worker = detail.clone();
                     pinned_same_worker.definition.envelope.on = Where::Computer {
                         id: original_worker,

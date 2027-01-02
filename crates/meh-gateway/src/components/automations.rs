@@ -12,8 +12,8 @@ pub use store::{
 };
 
 pub use waiting_events::{
-    TABLES as EVENT_TABLES, claim_events, events_of_run, forget_events_of_all, receive_events,
-    return_events, waiting_events,
+    TABLES as EVENT_TABLES, claim_events, drop_events_of_all, events_of_run, has_lost_its_events,
+    receive_events, return_events, waiting_events,
 };
 
 use crate::{Result, View};
