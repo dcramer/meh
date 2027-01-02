@@ -18,15 +18,16 @@ use std::{
 
 pub const SKILL: &str = "acme-skills:ship";
 pub const WHAT_THE_SKILL_IS_FOR: &str = "Ships it";
+const A_CONNECTOR: &str = "library";
 pub const IN_A_BIG_CONNECTOR: &str = "Lends out a book from the library";
 pub const COMMAND: &str = "acme-notes";
 const SHIMS_DIR: &str = "stand-ins";
-pub const ITS_LAST_TOOL: &str = "library_lend_000000000000000000000000000079";
+pub const ITS_LAST_TOOL: &str = "lend_000000000000000000000000000079";
 
 const MOST_THAT_CLAUDE_CODE_PASSES_ON: usize = 4096;
 const MOST_THAT_CODEX_LISTS: usize = 247;
 
-pub fn what_the_connectors_say() -> String {
+pub fn what_the_connector_says() -> String {
     let words = (0..).map(|n| format!("w{n:04} "));
     let mut text: String = words
         .take(MOST_THAT_CLAUDE_CODE_PASSES_ON / 6 + 1)
@@ -36,7 +37,7 @@ pub fn what_the_connectors_say() -> String {
 }
 
 pub fn what_codex_lists_of_it() -> String {
-    what_the_connectors_say()[..MOST_THAT_CODEX_LISTS].to_owned()
+    what_the_connector_says()[..MOST_THAT_CODEX_LISTS].to_owned()
 }
 
 #[derive(Default)]
@@ -94,7 +95,7 @@ impl SessionSetup for Meh {
     fn servers(&self, _: ThreadId) -> Vec<String> {
         let servers = self.4.lock().unwrap().clone();
         match servers.is_empty() {
-            true => vec![meh_link::servers::CONNECTORS.to_owned()],
+            true => vec![A_CONNECTOR.to_owned()],
             false => servers,
         }
     }
@@ -124,12 +125,12 @@ impl HostCall for Meh {
     ) -> Work<Result<Value, Refusal>> {
         let answer = match &*method {
             "initialize" => json!({"protocolVersion": params["protocolVersion"],
-                "instructions": what_the_connectors_say(),
-                "capabilities": {"tools": {}}, "serverInfo": {"name": meh_link::servers::CONNECTORS, "version": "1"}}),
+                "instructions": what_the_connector_says(),
+                "capabilities": {"tools": {}}, "serverInfo": {"name": server, "version": "1"}}),
             "tools/list" => {
                 let about = format!("{IN_A_BIG_CONNECTOR}. ").repeat(60);
                 let tool = |n: usize| {
-                    json!({"name": format!("library_lend_{n:0>30}"), "description": about,
+                    json!({"name": format!("lend_{n:0>30}"), "description": about,
                         "inputSchema": {"type": "object", "properties": {}}})
                 };
                 json!({"tools": (0..80).map(tool).collect::<Vec<_>>()})

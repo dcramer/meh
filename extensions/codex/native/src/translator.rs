@@ -1109,8 +1109,8 @@ mod tests {
         let item = json!({
             "type": "mcpToolCall",
             "id": "m2",
-            "server": "meh_connectors",
-            "tool": "sentry_get_issue_details",
+            "server": "sentry",
+            "tool": "get_issue_details",
             "arguments": {"issueId": "MEH-1"},
             "result": {
                 "content": [{"type": "text", "text": "summary"}],
@@ -1133,8 +1133,8 @@ mod tests {
         assert_eq!(
             step.mcp,
             meh_proto::event::StepMcp::from_server(
-                "meh_connectors",
-                "sentry_get_issue_details",
+                "sentry",
+                "get_issue_details",
                 Some(json!({"issueId": "MEH-1"})),
             )
         );

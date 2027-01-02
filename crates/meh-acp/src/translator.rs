@@ -930,7 +930,7 @@ fn changed_lines(before: &str, after: &str) -> (u32, u32) {
 mod tests {
     use super::*;
     use meh_harness::fuzz_helpers as odd;
-    use meh_link::servers::{CONNECTORS, MEH};
+    use meh_link::servers::MEH;
     use meh_proto::event::Response;
     use rand::RngExt;
     use serde_json::json;
@@ -940,7 +940,7 @@ mod tests {
     fn translator() -> Translator {
         Translator::new(
             "/work/api",
-            TranslatorConfig::generic("Acme", vec![CONNECTORS.to_owned(), MEH.to_owned()]),
+            TranslatorConfig::generic("Acme", vec!["linear".to_owned(), MEH.to_owned()]),
         )
     }
 
@@ -1389,7 +1389,8 @@ mod tests {
 
     #[test]
     fn default_mcp_tool_parser_matches_common_separators() {
-        let parser = default_mcp_tool_parser(vec![MEH.to_owned(), CONNECTORS.to_owned()]);
+        let parser =
+            default_mcp_tool_parser([MEH, "linear", "linear_docs"].map(str::to_owned).to_vec());
         assert_eq!(
             parser("mcp_meh_user_ask"),
             Some((MEH.to_owned(), "user_ask".to_owned()))
@@ -1399,12 +1400,16 @@ mod tests {
             Some((MEH.to_owned(), "user_ask".to_owned()))
         );
         assert_eq!(
-            parser("meh_connectors-linear_find"),
-            Some((CONNECTORS.to_owned(), "linear_find".to_owned()))
+            parser("linear-find"),
+            Some(("linear".to_owned(), "find".to_owned()))
         );
         assert_eq!(
-            parser("meh_connectors__linear_find"),
-            Some((CONNECTORS.to_owned(), "linear_find".to_owned()))
+            parser("linear__find"),
+            Some(("linear".to_owned(), "find".to_owned()))
+        );
+        assert_eq!(
+            parser("linear_docs_find"),
+            Some(("linear_docs".to_owned(), "find".to_owned()))
         );
         assert_eq!(parser("bash"), None);
     }

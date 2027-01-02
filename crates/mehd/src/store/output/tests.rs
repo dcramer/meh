@@ -841,7 +841,7 @@ fn step_mcp_input_moves_apart_and_reads_back_on_open() {
         files: vec![],
         result: vec![Block::text("issue details")],
         helper: None,
-        tool: Some("mcp__meh_connectors__sentry_get_issue_details".into()),
+        tool: Some("mcp__sentry__get_issue_details".into()),
         brief: None,
         about: None,
         mcp: Some(Box::new(StepMcp {
@@ -902,7 +902,7 @@ fn step_mcp_input_moves_apart_and_reads_back_on_open() {
             files: vec![],
             result: vec![],
             helper: None,
-            tool: Some("mcp__meh_connectors__toy_run".into()),
+            tool: Some("mcp__toy__run".into()),
             brief: None,
             about: None,
             mcp: Some(Box::new(StepMcp {
@@ -938,7 +938,7 @@ fn widget_steps_filters_by_provenance_skips_running_and_caps_to_latest() {
             files: vec![],
             result: vec![Block::text(format!("out-{id}"))],
             helper: None,
-            tool: Some(format!("mcp__meh_connectors__{tool}")),
+            tool: Some(format!("mcp__sentry__{tool}")),
             brief: None,
             about: None,
             mcp: Some(Box::new(StepMcp {
@@ -1043,7 +1043,7 @@ fn widget_steps_filters_by_provenance_skips_running_and_caps_to_latest() {
         files: vec![],
         result: vec![Block::text("x".repeat(5 * 1024 * 1024))],
         helper: None,
-        tool: Some("mcp__meh_connectors__get_issue".into()),
+        tool: Some("mcp__sentry__get_issue".into()),
         brief: None,
         about: None,
         mcp: Some(Box::new(StepMcp {

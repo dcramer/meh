@@ -16,7 +16,6 @@ test('meh, meh_spaces, and meh_automations use direct exposure while other MCP s
         { name: 'meh_spaces', command: '/opt/meh/mehd', args: ['mcp', 'meh_spaces'], environment: {} },
         { name: 'meh_automations', command: '/opt/meh/mehd', args: ['mcp', 'meh_automations'], environment: {} },
         { name: 'meh_artifacts', command: '/opt/meh/mehd', args: ['mcp', 'meh_artifacts'], environment: {} },
-        { name: 'meh_connectors', command: '/opt/meh/mehd', args: ['mcp', 'meh_connectors'], environment: {} },
         { name: 'docs', command: '/opt/meh/mehd', args: ['mcp', 'docs'], environment: {} },
       ],
     });
@@ -25,7 +24,6 @@ test('meh, meh_spaces, and meh_automations use direct exposure while other MCP s
     assert.equal(mcpServers.meh_spaces.exposure, 'direct');
     assert.equal(mcpServers.meh_automations.exposure, 'direct');
     assert.equal(mcpServers.meh_artifacts.exposure, 'deferred');
-    assert.equal(mcpServers.meh_connectors.exposure, 'deferred');
     assert.equal(mcpServers.docs.exposure, 'deferred');
   } finally {
     rmSync(keepsIn, { recursive: true, force: true });

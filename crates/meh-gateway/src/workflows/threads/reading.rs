@@ -417,12 +417,12 @@ export default extension({
             kind: EventKind::Step(Step {
                 id: format!("s{seq}"),
                 kind: StepKind::Other,
-                subject: format!("toy_{tool}"),
+                subject: format!("toy.{tool}"),
                 status: StepStatus::Done,
                 files: vec![],
                 result: vec![Block::text("42")],
                 helper: None,
-                tool: Some(format!("mcp__meh_connectors__toy_{tool}")),
+                tool: Some(format!("mcp__toy__{tool}")),
                 brief: gone.then_some(StepSummary {
                     is_gone: true,
                     ..StepSummary::default()

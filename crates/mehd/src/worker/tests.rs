@@ -5792,7 +5792,7 @@ async fn step_mcp_provenance_is_resolved_by_worker_and_rejects_spoofing() {
         let StepMcpSource::Server { name } = mcp.source else {
             return None;
         };
-        if name == "meh_connectors" && mcp.tool == "sentry_get_issue_details" {
+        if name == "sentry" && mcp.tool == "get_issue_details_1a2b3c" {
             return Some(StepMcp {
                 source: StepMcpSource::Service {
                     extension: "sentry".into(),
@@ -5812,12 +5812,12 @@ async fn step_mcp_provenance_is_resolved_by_worker_and_rejects_spoofing() {
         EventKind::Step(Step {
             id: id.into(),
             kind: StepKind::Other,
-            subject: "sentry_get_issue_details".into(),
+            subject: "get_issue_details".into(),
             status,
             files: vec![],
             result: vec![Block::text("result")],
             helper: None,
-            tool: Some("mcp__meh_connectors__sentry_get_issue_details".into()),
+            tool: Some("mcp__sentry__get_issue_details".into()),
             brief: None,
             about: None,
             mcp,
@@ -5828,8 +5828,8 @@ async fn step_mcp_provenance_is_resolved_by_worker_and_rejects_spoofing() {
         "ok-1",
         StepStatus::Done,
         StepMcp::from_server(
-            "meh_connectors",
-            "sentry_get_issue_details",
+            "sentry",
+            "get_issue_details_1a2b3c",
             Some(serde_json::json!({"issueId": "MEH-1"})),
         ),
     ));
@@ -5837,8 +5837,8 @@ async fn step_mcp_provenance_is_resolved_by_worker_and_rejects_spoofing() {
         "fail-2",
         StepStatus::Failed,
         StepMcp::from_server(
-            "meh_connectors",
-            "sentry_get_issue_details",
+            "sentry",
+            "get_issue_details_1a2b3c",
             Some(serde_json::json!({"issueId": "MEH-1"})),
         ),
     ));
@@ -5909,17 +5909,17 @@ async fn step_mcp_provenance_is_resolved_by_worker_and_rejects_spoofing() {
     bench.fake.say(EventKind::Step(Step {
         id: "replay-4".into(),
         kind: StepKind::Other,
-        subject: "sentry_get_issue_details".into(),
+        subject: "get_issue_details".into(),
         status: StepStatus::Running,
         files: vec![],
         result: vec![],
         helper: None,
-        tool: Some("mcp__meh_connectors__sentry_get_issue_details".into()),
+        tool: Some("mcp__sentry__get_issue_details".into()),
         brief: None,
         about: None,
         mcp: StepMcp::from_server(
-            "meh_connectors",
-            "sentry_get_issue_details",
+            "sentry",
+            "get_issue_details_1a2b3c",
             Some(serde_json::json!({"issueId": "MEH-4"})),
         ),
     }));
@@ -5931,8 +5931,8 @@ async fn step_mcp_provenance_is_resolved_by_worker_and_rejects_spoofing() {
         "replay-4",
         StepStatus::Done,
         StepMcp::from_server(
-            "meh_connectors",
-            "sentry_get_issue_details",
+            "sentry",
+            "get_issue_details_1a2b3c",
             Some(serde_json::json!({"issueId": "MEH-4"})),
         ),
     ));

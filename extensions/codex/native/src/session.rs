@@ -2009,7 +2009,6 @@ mod tests {
             servers: vec![
                 meh_link::servers::SPACES.to_owned(),
                 meh_link::servers::ARTIFACTS.to_owned(),
-                meh_link::servers::CONNECTORS.to_owned(),
                 "docs".to_owned(),
             ],
         };
@@ -2022,11 +2021,6 @@ mod tests {
         );
         assert!(
             servers[meh_link::servers::ARTIFACTS]
-                .get("omit_tools_from")
-                .is_none()
-        );
-        assert!(
-            servers[meh_link::servers::CONNECTORS]
                 .get("omit_tools_from")
                 .is_none()
         );
