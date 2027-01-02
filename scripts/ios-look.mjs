@@ -91,8 +91,13 @@ const running = (pid) => {
   }
 };
 
+const signal = (pid, name) => {
+  if (running(pid)) process.kill(Number(fs.readFileSync(pid, 'utf8')), name);
+};
+
 const end = (pid) => {
-  if (running(pid)) process.kill(Number(fs.readFileSync(pid, 'utf8')), 'SIGTERM');
+  signal(pid, 'SIGTERM');
+  signal(pid, 'SIGCONT');
 };
 
 function stay(program, args, options, pid, name) {
@@ -136,7 +141,11 @@ function newLink() {
 }
 
 function serveInvitations() {
-  const server = createWebServer((_, answer) => answer.end(newLink()));
+  const server = createWebServer(({ url }, answer) => {
+    if (url === '/') return answer.end(newLink());
+    signal(pid, url === '/pause' ? 'SIGSTOP' : 'SIGCONT');
+    answer.end(url);
+  });
   server.listen(0, '127.0.0.1', () => publish(itsInvitations, `http://127.0.0.1:${server.address().port}/`));
 }
 

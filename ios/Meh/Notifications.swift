@@ -146,6 +146,18 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
             UNNotificationRequest(identifier: "device \(device) \(title.hashValue)", content: content, trigger: nil))
     }
 
+    private func post(unsentAnswerIn thread: String, title: String) async {
+        guard UIApplication.shared.applicationState != .active else { return }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = "Your answer hasn’t been sent yet. Open meh to send it."
+        content.threadIdentifier = thread
+        content.userInfo = ["threads": [thread]]
+        content.sound = .default
+        try? await UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: "unsent answer \(thread)", content: content, trigger: nil))
+    }
+
     private func post(_ alert: Alert) {
         guard let thread = alert.threads.first else { return }
         let isOpen = alert.threads.count == 1 && gateway?.open == thread
@@ -205,7 +217,11 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
             let left = UIApplication.shared.backgroundTimeRemaining
             let limit = inBack && left.isFinite ? min(15, max(5, left - 5)) : 15
             let ask = ["ask": "answer", "thread": thread, "question": question, "text": answer]
-            _ = try? await gateway.ask(ask, within: .seconds(limit))
+            do {
+                _ = try await gateway.ask(ask, within: .seconds(limit))
+            } catch is CancellationError {
+                await post(unsentAnswerIn: thread, title: response.notification.request.content.title)
+            } catch {}
         } else {
             gateway.chose(threads.count == 1 ? thread : nil)
             wanted = threads.count == 1 ? .thread(thread) : .notifications

@@ -208,6 +208,13 @@ final class Phone {
 
     static func mayCome(_ element: XCUIElement) -> Bool { element.waitForExistence(timeout: foretold) }
 
+    static func gateway(isPaused: Bool) {
+        let helper = ProcessInfo.processInfo.environment["MEH_INVITATIONS"].flatMap(URL.init(string:))
+        let path = isPaused ? "pause" : "resume"
+        let said = helper.flatMap { try? String(contentsOf: $0.appendingPathComponent(path), encoding: .utf8) }
+        XCTAssertEqual(said, "/\(path)", "the gateway didn't \(path)")
+    }
+
     static func letItNotify() {
         let allow = system.buttons["Allow"]
         if mayCome(allow) { allow.tap() }

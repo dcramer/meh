@@ -2,6 +2,7 @@ import XCTest
 
 @MainActor
 final class NotificationTests: PhoneTests {
+    private static let unsent = "Your answer hasn’t been sent yet. Open meh to send it."
     private let home = Phone.system
 
     override func tearDown() async throws {
@@ -42,6 +43,31 @@ final class NotificationTests: PhoneTests {
         phone.app.activate()
         phone.see(phone.page(saying: "adds now"), "the answer was taken")
         phone.shoot("answered-on-a-notification")
+    }
+
+    func testAnAnswerThatCantBeSentSaysSoAndIsSentOnceTheGatewayIsBack() throws {
+        let words = "Fix add without a network"
+        let (phone, unsent) = try answerWithoutTheGateway(words)
+        XCTAssertTrue(unsent.label.contains(words), "it has the thread's title: \(unsent.label)")
+        phone.shoot("answer-not-sent", of: home)
+        unsent.tap()
+        phone.isInFront()
+        phone.shown(phone.page(saying: "Nothing has changed yet"), "the thread that asks")
+        phone.shoot("answer-not-sent-opened")
+        Phone.gateway(isPaused: false)
+        phone.see(phone.page(saying: "adds now"), "the answer was taken")
+        phone.shoot("answer-sent-once-back")
+    }
+
+    func testOneAboutAnUnsentAnswerIsGoneOnceItsSent() throws {
+        let (phone, _) = try answerWithoutTheGateway("Fix add once it's back")
+        phone.app.activate()
+        Phone.gateway(isPaused: false)
+        phone.see(phone.page(saying: "adds now"), "the answer was taken")
+        goHome(from: phone)
+        openNotificationCenter()
+        XCTAssertFalse(Phone.mayCome(notification(Self.unsent)), "what was sent isn't in Notification Center")
+        phone.shoot("answer-sent-notification-gone", of: home)
     }
 
     func testAChoiceOnOneOfALockedPhoneOpensItAndAnswersOnceItsYou() throws {
@@ -102,6 +128,17 @@ final class NotificationTests: PhoneTests {
         guard Phone.isPad else { return }
         phone.tap("Split")
         Phone.comes(NSPredicate(format: "exists == false"), of: row, "it's still unread once the conversation is back")
+    }
+
+    private func answerWithoutTheGateway(_ words: String) throws -> (phone: Phone, unsent: XCUIElement) {
+        try XCTSkipIf(Phone.isPad, "holding a banner in an iPad's simulator doesn't open it")
+        let phone = startOneThatAsks(words)
+        goHome(from: phone)
+        let asks = waitForNotification(words)
+        addTeardownBlock { @MainActor in Phone.gateway(isPaused: false) }
+        Phone.gateway(isPaused: true)
+        choose("Fix it in place", on: asks, of: phone)
+        return (phone, waitForNotification(Self.unsent))
     }
 
     private func choose(_ words: String, on notification: XCUIElement, of phone: Phone) {
