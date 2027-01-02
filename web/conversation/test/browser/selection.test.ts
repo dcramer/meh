@@ -58,6 +58,7 @@ for (const [scene, container, words] of [
 ] as const) {
   test(`a selection over ${container} marks its words, and not the space around them`, async () => {
     const { tab } = await host.open(scene);
+    await tab.until(`return !!document.querySelector(${JSON.stringify(`${container} :is(${words})`)})`);
     const marked = await tab.run<{ space: boolean[]; words: boolean[] }>(`
       const isMarked = (node) => getComputedStyle(node, "::selection").backgroundColor !== "rgba(0, 0, 0, 0)";
       const areMarked = (selector) => [...new Set([...document.querySelectorAll(selector)].map(isMarked))];
