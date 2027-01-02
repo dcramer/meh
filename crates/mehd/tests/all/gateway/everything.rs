@@ -1,8 +1,9 @@
 use super::*;
-use meh_link::api::Report;
+use meh_link::{api::Report, system_load::SystemLoad};
 
 const ROUNDS: usize = 40;
-const AT_ONCE: usize = 50;
+const LARGE_AT_ONCE: usize = 3;
+const SMALL_AT_ONCE: usize = 47;
 
 async fn named(net: &Net, name: &str) -> ProjectId {
     let id = ProjectId::made_at(1);
@@ -42,16 +43,19 @@ async fn who_reads_slowly_gets_everything_again_and_holds_up_nobody() {
     let mut quickly = quick.follow(FollowNews::OURS).await.unwrap();
     let mut index = Index::default();
     index.apply(soon(quickly.next()).await.unwrap());
-    let words = "a device says a lot ".repeat(100);
+    let words = "a device says a lot ".repeat(200);
     for round in 0..ROUNDS {
         let says = |at| WorkerInfo {
-            problems: vec![format!("{round} {at} {words}"); 5],
+            problems: vec![format!("{round} {at} {words}"); 50],
             ..WorkerInfo::default()
         };
-        let reports = (0..AT_ONCE).map(|at| Report::Info { info: says(at) });
-        let reports = reports.collect();
+        let small = (0..SMALL_AT_ONCE).map(|_| Report::Load {
+            load: SystemLoad::default(),
+        });
+        let large = (0..LARGE_AT_ONCE).map(|at| Report::Info { info: says(at) });
+        let reports = small.chain(large).collect();
         assert!(net.gateway.report(worker, link, reports).unwrap());
-        let last = says(AT_ONCE - 1).problems;
+        let last = says(LARGE_AT_ONCE - 1).problems;
         let hears = async {
             while index.workers.get(&worker).map(|info| &info.problems) != Some(&last) {
                 let heard = quickly.next().await.unwrap();
