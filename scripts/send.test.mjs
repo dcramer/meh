@@ -145,6 +145,28 @@ test("a device gets the kind it needs, whatever this computer is", async () => {
   }
 });
 
+test("cross-building Linux mehd puts zig ar and ranlib on PATH for configure scripts", async () => {
+  await writeFile(join(folder, "programs/zig"), '#!/bin/sh\necho "zig $*"\n', { mode: 0o755 });
+  await writeFile(
+    join(folder, "programs/cargo"),
+    `#!/bin/sh
+if [ "$1" = metadata ]; then
+  echo '{"target_directory":"${folder}/target"}'
+  exit 0
+fi
+x86_64-unknown-linux-musl-ar crus libtest.a foo.o
+aarch64-unknown-linux-musl-ranlib libtest.a
+printf 'x86_64_ldflags=%s\\naarch64_ldflags=%s\\n' "\${X86_64_UNKNOWN_LINUX_MUSL_LDFLAGS+set}" "\${AARCH64_UNKNOWN_LINUX_MUSL_LDFLAGS+set}"
+`,
+    { mode: 0o755 },
+  );
+  const { ok, said } = await send(["atlas"], { HERE: "Darwin", KIND: "Linux x86_64" });
+  assert.ok(ok, said);
+  assert.match(said, /^zig ar crus libtest\.a foo\.o$/m);
+  assert.match(said, /^zig ranlib libtest\.a$/m);
+  assert.match(said, /^x86_64_ldflags=set\naarch64_ldflags=set$/m);
+});
+
 test("one that's bigger than a device takes stops the build", async () => {
   await truncate(join(folder, "target/x86_64-unknown-linux-musl/release/mehd"), 1024 * 1024 * 1024 + 1);
   const { ok, said } = await send(["atlas"]);
