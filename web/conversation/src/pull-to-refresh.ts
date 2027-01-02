@@ -6,6 +6,7 @@ const PULL_RATIO = 0.5;
 interface Pull {
   x: number;
   y: number;
+  retainedTarget: EventTarget;
 }
 
 export class PullToRefresh {
@@ -14,6 +15,7 @@ export class PullToRefresh {
   #isEnabled: () => boolean;
   #refresh: () => void;
   #start: Pull | null = null;
+  #touch = new AbortController();
   #isReady = false;
   #isRefreshing = false;
 
@@ -22,9 +24,6 @@ export class PullToRefresh {
     this.#isEnabled = isEnabled;
     this.#refresh = refresh;
     box.addEventListener("touchstart", (event) => this.#begin(event), { passive: true });
-    box.addEventListener("touchmove", (event) => this.#move(event), { passive: true });
-    box.addEventListener("touchend", () => this.#release(), { passive: true });
-    box.addEventListener("touchcancel", () => this.#cancel(), { passive: true });
   }
 
   finish() {
@@ -33,10 +32,16 @@ export class PullToRefresh {
     this.#show(0);
   }
 
-  #begin({ touches }: TouchEvent) {
+  #begin({ touches, target }: TouchEvent) {
     this.#cancel();
     const canPull = touches.length === 1 && !this.#isRefreshing && this.#isEnabled() && this.#isAtEnd();
-    if (canPull) this.#start = { x: touches[0]!.clientX, y: touches[0]!.clientY };
+    if (!canPull) return;
+    this.#start = { x: touches[0]!.clientX, y: touches[0]!.clientY, retainedTarget: target! };
+    this.#touch = new AbortController();
+    const given = { passive: true, signal: this.#touch.signal };
+    target!.addEventListener("touchmove", (event) => this.#move(event as TouchEvent), given);
+    target!.addEventListener("touchend", () => this.#release(), given);
+    target!.addEventListener("touchcancel", () => this.#cancel(), given);
   }
 
   #move({ touches }: TouchEvent) {
@@ -50,6 +55,7 @@ export class PullToRefresh {
   #release() {
     if (!this.#isReady) return this.#cancel();
     this.#start = null;
+    this.#touch.abort();
     this.#isReady = false;
     this.#isRefreshing = true;
     this.#box.classList.remove("is-pulling");
@@ -59,6 +65,7 @@ export class PullToRefresh {
 
   #cancel() {
     this.#start = null;
+    this.#touch.abort();
     if (!this.#isRefreshing) this.#show(0);
   }
 
