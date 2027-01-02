@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ConversationView, EventKind } from "../../src/proto.ts";
 import { delivered, finished, log, queued, said, started, step, you } from "../log-of.ts";
+import { ISLANDS, WOKEN_LAST_WORDS, islandsThread } from "../mid-turn-exchanges.ts";
 import type { Tab } from "./chrome.ts";
 import { frame, hostForTests, teller } from "./host.ts";
 import { atRest } from "./rest.ts";
@@ -49,6 +50,25 @@ test("Summary folds the notes, and finding a step shows them with each run of st
   assert.equal(await tab.run("return document.querySelectorAll('.group > .gallery').length"), 1, "a closed line still shows its pictures");
   await press(tab, ".fold > .act");
   assert.deepEqual(await seen(tab), ["Fix the export", "Worked for 8m 00s", "Fixed."]);
+  assert.deepEqual(tab.errors, []);
+});
+
+test("Summary folds the notes of a long turn you wrote in, and opening its row shows them", async () => {
+  const { tab } = await host.open("finished", { edit: (scene) => {
+    scene.events = islandsThread();
+    scene.summary = { ...scene.summary, seq: scene.events.length, pr: null };
+  } });
+  await tab.run(`meh.hear({ tell: "viewMode", view: "summary" }); ${frame}`);
+  const drawn = (text: string) => text.replaceAll("`", "");
+  const saidAfter = Object.entries(ISLANDS.said);
+  const stays = saidAfter.filter(([seq]) => !(ISLANDS.folds as number[]).includes(Number(seq))).map(([, text]) => drawn(text));
+  const lines = await seen(tab);
+  const from = lines.indexOf(stays[0]!);
+  assert.match(lines[from - 1]!, /^Worked for /);
+  assert.deepEqual(lines.slice(from), [...stays, "Worked for 18s", WOKEN_LAST_WORDS]);
+  await tab.run(`[...document.querySelectorAll(".fold > .act")].at(-2).click(); ${atRest}`);
+  const opened = await seen(tab);
+  for (const [, text] of saidAfter) assert.ok(opened.includes(drawn(text)), text);
   assert.deepEqual(tab.errors, []);
 });
 

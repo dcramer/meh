@@ -4,6 +4,7 @@ import { type Item, type Turn, isPending, textsOf } from "../src/items.ts";
 import type { Block, ConversationView, Event, EventKind } from "../src/proto.ts";
 import { presentation } from "../src/summary.ts";
 import { delivered, failed, finished, hadNothing, interrupted, log, queued, reduced, replied, said, started, step, you } from "./log-of.ts";
+import { EXCHANGES, ISLANDS, WOKEN_LAST_WORDS, WOKEN_NOTE, islandsThread, steeredTurn } from "./mid-turn-exchanges.ts";
 
 const nameOf = (item: Item): string => ("content" in item ? textsOf(item.content).join(" / ").replace(/\s+/g, " ") : item.is);
 
@@ -88,7 +89,7 @@ const TURNS_ONCE_DRAWN_WRONG: Record<string, Case> = {
     events: [{ kind: "agent_message", id: "picture", content: [{ type: "text", text: "Like this." }, showing] }, works(), says("Fixed.")],
     summary: ["▸ steps", "Like this.", "Fixed."],
   },
-  "everything after you write stays, and its row stays below the reply": {
+  "the first messages after you write stay, and their row is below yours": {
     events: [says("I'll look."), works(), says("Found it."), works(), ...writes("Is it the lock?"), says("Yes."), works(), says("Writing the test."), works(), says("Fixed.")],
     summary: ["▸ I'll look. | steps | steps", "Found it.", "Is it the lock?", "▸ steps | steps", "Yes.", "Writing the test.", "Fixed."],
   },
@@ -96,9 +97,41 @@ const TURNS_ONCE_DRAWN_WRONG: Record<string, Case> = {
     events: [works(), ...writes("Is it the lock?"), says("Tests first."), works(), says("Yes, the lock."), works(), says("Fixed.")],
     summary: ["▸ steps", "Is it the lock?", "▸ steps | steps", "Tests first.", "Yes, the lock.", "Fixed."],
   },
-  "everything after you answer a question stays": {
+  "the first messages after you answer a question stay": {
     events: [says("I'll look."), works(), says("There are two."), question, answered, says("Taking A."), works(), says("Fixed.")],
     summary: ["▸ I'll look. | steps", "There are two.", "question", "A", "▸ steps", "Taking A.", "Fixed."],
+  },
+  "from the fifth message after you write, notes fold again": {
+    events: [works(), ...writes("Is it the lock?"), ...["One.", "Two.", "Three.", "Four.", "Five.", "Six."].flatMap((note) => [says(note), works()]), says("Fixed.")],
+    summary: ["▸ steps", "Is it the lock?", "▸ steps | steps | steps | steps | Five. | steps | Six. | steps", "One.", "Two.", "Three.", "Four.", "Fixed."],
+  },
+  "a later message with a word of yours stays": {
+    events: [works(), ...writes("Does the Export drop pages?"), ...["One.", "Two.", "Three.", "Four.", "Five."].map(says), says("The exports do lose one."), says("Six."), works(), says("Fixed.")],
+    summary: ["▸ steps", "Does the Export drop pages?", "▸ Five. | Six. | steps", "One.", "Two.", "Three.", "Four.", "The exports do lose one.", "Fixed."],
+  },
+  "a word of an earlier message of yours still counts": {
+    events: [works(), ...writes("Does the export drop pages?"), says("Looking."), ...writes("Thanks."), ...["One.", "Two.", "Three.", "Four.", "Five."].map(says), says("The export loses one."), works(), says("Fixed.")],
+    summary: ["▸ steps", "Does the export drop pages?", "Looking.", "Thanks.", "▸ Five. | steps", "One.", "Two.", "Three.", "Four.", "The export loses one.", "Fixed."],
+  },
+  "a word of yours counts with another ending, also if it's five letters long": {
+    events: [works(), ...writes("Why does focus jump when I export?"), ...["One.", "Two.", "Three.", "Four.", "It focuses twice.", "Exporting does it."].map(says), works(), says("Fixed.")],
+    summary: ["▸ steps", "Why does focus jump when I export?", "▸ steps", "One.", "Two.", "Three.", "Four.", "It focuses twice.", "Exporting does it.", "Fixed."],
+  },
+  "a word of yours counts with accents and vowel signs": {
+    events: [works(), ...writes("निर्यात क्यों रुकता है"), ...["One.", "Two.", "Three.", "Four.", "Five.", "निर्यात ठीक है।"].map(says), works(), says("Fixed.")],
+    summary: ["▸ steps", "निर्यात क्यों रुकता है", "▸ Five. | steps", "One.", "Two.", "Three.", "Four.", "निर्यात ठीक है।", "Fixed."],
+  },
+  "everything stays after you write without spaces between words": {
+    events: [works(), ...writes("导出功能为什么丢失页面"), ...["One.", "Two.", "Three.", "Four.", "导出功能丢失页面是因为缓存。"].map(says), works(), says("Fixed.")],
+    summary: ["▸ steps", "导出功能为什么丢失页面", "▸ steps", "One.", "Two.", "Three.", "Four.", "导出功能丢失页面是因为缓存。", "Fixed."],
+  },
+  "everything stays after you write in Korean, whose words are short": {
+    events: [works(), ...writes("페이지가 왜 사라지나요"), ...["One.", "Two.", "Three.", "Four.", "페이지가 캐시 때문에 사라집니다."].map(says), works(), says("Fixed.")],
+    summary: ["▸ steps", "페이지가 왜 사라지나요", "▸ steps", "One.", "Two.", "Three.", "Four.", "페이지가 캐시 때문에 사라집니다.", "Fixed."],
+  },
+  "a short word of yours keeps nothing": {
+    events: [works(), ...writes("Is it the lock?"), ...["One.", "Two.", "Three.", "Four.", "It is the lock file's turn."].map(says), works(), says("Fixed.")],
+    summary: ["▸ steps", "Is it the lock?", "▸ It is the lock file's turn. | steps", "One.", "Two.", "Three.", "Four.", "Fixed."],
   },
   "a reply sent on purpose stays": {
     events: [says("I'll look."), works(), replied("r", "It's the lock."), says("Writing the test."), works(), says("Fixed.")],
@@ -134,6 +167,36 @@ for (const [name, { events, summary }] of Object.entries(TURNS_ONCE_DRAWN_WRONG)
     assert.deepEqual(drawn(turnOf(events), "summary"), summary);
   });
 }
+
+const isSaidMidTurn = (item: Item) => item.is === "said" && /^m\d/.test(item.key);
+const foldedIn = (turn: Turn) => presentation(turn, "summary").stretches.flatMap(({ work }) => [...work]).filter(isSaidMidTurn).map(({ key }) => Number(key.slice(1)));
+
+for (const [name, exchange] of Object.entries(EXCHANGES)) {
+  test(`in thread ${exchange.thread}, ${name}`, () => {
+    const folded = foldedIn(reduced(log(...steeredTurn(exchange))).last!);
+    assert.deepEqual(exchange.replies.filter((seq) => folded.includes(seq)), [], "no reply folds");
+    assert.deepEqual(folded, exchange.folds);
+  });
+}
+
+test("the message that begins a turn keeps none of its notes", () => {
+  const turn = reduced(log(you("start", "Fix the export"), started, says("Reading the export."), works(), says("Fixed."), finished)).last!;
+  assert.deepEqual(drawn(turn, "summary"), ["▸ Reading the export. | steps", "Fixed."]);
+});
+
+test("if two messages begin a turn, the words of both count", () => {
+  const turn = reduced(log(queued("a", "Why does the export drop pages?"), queued("b", "Thanks."), delivered("a", "b"), started, ...["One.", "Two.", "Three.", "Four.", "Five.", "The export skips one."].map(says), works(), says("Fixed."), finished)).last!;
+  assert.deepEqual(drawn(turn, "summary"), ["▸ Five. | steps", "One.", "Two.", "Three.", "Four.", "The export skips one.", "Fixed."]);
+});
+
+test("the notes of thread 2fb2a67 fold like any others if nobody writes", () => {
+  const turn = reduced(log(...steeredTurn(ISLANDS, false))).last!;
+  assert.deepEqual(foldedIn(turn), Object.keys(ISLANDS.said).map(Number).slice(0, -1));
+});
+
+test("the turn that news starts after it folds its note and keeps its last words", () => {
+  assert.deepEqual(drawn(reduced(islandsThread()).last!, "summary"), [`▸ ${WOKEN_NOTE} | steps`, WOKEN_LAST_WORDS]);
+});
 
 test("Transcript folds nothing the agent said", () => {
   for (const [name, { events }] of Object.entries(TURNS_ONCE_DRAWN_WRONG)) {
@@ -182,12 +245,16 @@ function randomTurn(seed: number): { events: Event[]; isOver: boolean } {
 const outlinedFrom = (events: Event[]): Event[] =>
   events.map((event): Event => (event.kind === "step" ? { seq: event.seq, at_ms: event.at_ms, kind: "skipped", last: event.seq, steps: 1, failed: event.status === "failed" ? 1 : 0 } : event));
 
-test("whatever a turn holds, no reply or last word folds and nothing goes missing", () => {
+test("whatever a turn holds, no reply sent on purpose, none of the first four messages after yours and no last word folds, and nothing goes missing", () => {
   for (let seed = 1; seed <= 3000; seed++) {
     const { events, isOver } = randomTurn(seed);
     const turn = reduced(events).last!;
     const spoken = turn.items.filter(isSpoken);
-    const wroteAt = turn.items.findIndex((item, at) => at > 0 && item.is === "message");
+    const mayReply = (item: Item) => {
+      const before = turn.items.slice(0, turn.items.indexOf(item));
+      const wroteAt = before.findLastIndex((one) => one.is === "message");
+      return wroteAt > 0 && before.slice(wroteAt).filter(isSpoken).length < 4;
+    };
     for (const view of ["transcript", "summary"] as const) {
       const all = presentation(turn, view).stretches;
       const why = `seed ${seed}, ${view}: ${JSON.stringify(events.map((event) => ("content" in event ? [event.kind, textsOf((event.content as Block[]).map((block, index) => ({ block, ref: { seq: event.seq, index } })))] : event.kind)))}`;
@@ -195,7 +262,7 @@ test("whatever a turn holds, no reply or last word folds and nothing goes missin
       const folded = new Set(all.flatMap(({ work }) => [...work]));
       assert.deepEqual(placed, spoken, `each message is there once, in order. ${why}`);
       for (const item of spoken) {
-        const mustStay = view === "transcript" || item.is === "reply" || (wroteAt >= 0 && turn.items.indexOf(item) > wroteAt) || (isOver && item === spoken.at(-1)) || (!["On it.", "Found it.", MEDIUM].includes(nameOf(item)));
+        const mustStay = view === "transcript" || item.is === "reply" || mayReply(item) || (isOver && item === spoken.at(-1)) || (!["On it.", "Found it.", MEDIUM].includes(nameOf(item)));
         if (mustStay) assert.ok(!folded.has(item), `“${nameOf(item)}” folds. ${why}`);
       }
       const spokenIn = (one: Turn) => drawn(one, view).map((line) => line.replaceAll("away", "steps").replace(/steps( \| steps)+/g, "steps"));

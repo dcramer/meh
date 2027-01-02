@@ -261,21 +261,22 @@ export function stretches(turn: Turn, options?: StretchOptions): Stretch[] {
   const found: Stretch[] = [];
   let items: Item[] = [];
   let steered = false;
-  let hasWritten = turn.items.slice(0, turn.leadCount).filter(fromYou).length > 1;
+  const opening = turn.items.slice(0, turn.leadCount).filter(fromYou);
+  let written: ItemOf<"message">[] = opening.length > 1 ? opening : [];
   const foldedLead = compact ? partitionLead(turn, compact).folded : [];
   const body = [...foldedLead, ...turn.items.slice(turn.leadCount).filter((item) => !isEmpty(item))];
   for (const [at, item] of body.entries()) {
     items.push(item);
     if (!isAsk(item) && (!fromYou(item) || fromYou(body[at + 1]))) continue;
-    split(turn, items, { settled: true, steered, hasWritten }, found, options);
+    split(turn, items, { settled: true, steered, written }, found, options);
     steered = isSteer(items);
-    hasWritten ||= items.some(fromYou);
+    written = [...written, ...items.filter(fromYou)];
     items = [];
   }
   const last = body.at(-1);
   const goesOn = fromYou(last) || (isAsk(last) && isTold(last));
   const hasLive = items.some((item) => (item.is === "said" && item.live) || (item.is === "steps" && item.steps.some(isRunning)));
-  if (items.length || !found.length || goesOn) split(turn, items, { settled: turn.state === "done" || (turn.state === "ahead" && !hasLive), steered, hasWritten }, found, options);
+  if (items.length || !found.length || goesOn) split(turn, items, { settled: turn.state === "done" || (turn.state === "ahead" && !hasLive), steered, written }, found, options);
   if (!compact) bringDownPlan(turn, found);
   bringDownRunning(found);
   mergeWidgets(turn, found, compact);
@@ -284,7 +285,7 @@ export function stretches(turn: Turn, options?: StretchOptions): Stretch[] {
 
 const isSteer = (items: Item[]) => items.some((item) => fromYou(item) && !item.answers);
 
-type Section = { settled: boolean; steered: boolean; hasWritten: boolean };
+type Section = { settled: boolean; steered: boolean; written: ItemOf<"message">[] };
 
 function split(turn: Turn, all: Item[], section: Section, found: Stretch[], options?: StretchOptions) {
   const compact = !!options?.compact;
@@ -324,7 +325,7 @@ function split(turn: Turn, all: Item[], section: Section, found: Stretch[], opti
 
 const isSaid = (item: Item) => item.is === "said" && !item.live;
 
-const notesIn = (items: Item[], { settled, hasWritten }: Section, compact: boolean): Set<Item> => (compact && !hasWritten ? progressNotes(items, settled) : new Set());
+const notesIn = (items: Item[], { settled, written }: Section, compact: boolean): Set<Item> => (compact ? progressNotes(items, settled, written) : new Set());
 
 const LEGACY_QUIET_MARKER = /^\W*nothing for you\W*$/i;
 
