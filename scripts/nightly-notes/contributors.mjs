@@ -7,8 +7,8 @@ const IS_A_LOGIN = /^[a-z\d][a-z\d-]{0,38}$/i;
 
 const gh = (...args) => JSON.parse(execFileSync('gh', ['api', ...args], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }));
 
-export function identities(from, cwd) {
-  const log = execFileSync('git', ['log', '--no-merges', '--format=%x00%H%x1f%an <%ae>%x1f%(trailers:key=Co-Authored-By,valueonly,separator=%x1f)', `${from}..HEAD`, '--'], { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+export function identities(from, cwd, to = 'HEAD') {
+  const log = execFileSync('git', ['log', '--no-merges', '--format=%x00%H%x1f%an <%ae>%x1f%(trailers:key=Co-Authored-By,valueonly,separator=%x1f)', `${from}..${to}`, '--'], { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   const all = new Map();
   for (const entry of log.split('\0').slice(1)) {
     const [commit, ...people] = entry.trim().split('\x1f');
@@ -33,19 +33,24 @@ function loginsOf(people, ask) {
   return new Map(authors.flatMap(({ email, user }) => (user && IS_A_LOGIN.test(user.login) ? [[email.toLowerCase(), user.login]] : [])));
 }
 
-export function contributors(people, ask = gh) {
+export function accounts(people, ask = gh) {
   if (!people.length) return [];
   const logins = loginsOf(people, ask);
-  const team = new Set(ask('repos/{owner}/{repo}/assignees?per_page=100').map(({ login }) => login));
   const loginByName = new Map(people.filter(({ email }) => logins.has(email)).map(({ email, name }) => [name.toLowerCase(), logins.get(email)]));
   const all = new Map();
   for (const { email, name, commits } of people) {
     const login = logins.get(email) ?? loginByName.get(name.toLowerCase());
-    if (team.has(login) || IS_A_BOT.test(login ?? '')) continue;
+    if (IS_A_BOT.test(login ?? '')) continue;
     const key = login ?? name.toLowerCase();
     const one = all.get(key) ?? { login, name, commits: 0 };
     one.commits += commits;
     all.set(key, one);
   }
   return [...all.values()].sort((a, b) => b.commits - a.commits).map(({ login, name }) => (login ? { login } : { name }));
+}
+
+export function contributors(people, ask = gh) {
+  if (!people.length) return [];
+  const team = new Set(ask('repos/{owner}/{repo}/assignees?per_page=100').map(({ login }) => login));
+  return accounts(people, ask).filter(({ login }) => !team.has(login));
 }
