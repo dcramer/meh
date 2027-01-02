@@ -374,8 +374,13 @@ fn serving_in(settings: &Settings, target: ThreadTarget) -> Vec<ServerConfig> {
 }
 
 fn all_in(settings: &Settings, target: ThreadTarget) -> impl Iterator<Item = ServerConfig> {
-    let all = serving_in(settings, target).into_iter();
-    all.chain(services_for(settings, target))
+    let mut all = serving_in(settings, target);
+    for service in services_for(settings, target) {
+        if !all.contains(&service) {
+            all.push(service);
+        }
+    }
+    all.into_iter()
 }
 
 type Finds<'a> = &'a (dyn Fn(&View) -> std::result::Result<ServerConfig, String> + Send + Sync);

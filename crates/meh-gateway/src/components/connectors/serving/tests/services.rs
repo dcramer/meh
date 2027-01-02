@@ -505,8 +505,17 @@ async fn a_connector_with_its_name_stays_and_comes_first() {
         shop.projects.iter().all(only_its),
         "the sign-in wasn't completed"
     );
+    let times_found = |at: ProjectId| {
+        let index = gateway.index();
+        let all = all_in(&index.state, at.into());
+        all.filter(|its| its.whose() == Some(shop.whose)).count()
+    };
+    for at in shop.projects {
+        assert_eq!(times_found(at), 1);
+    }
     shop.signs_in().await;
     for at in shop.projects {
+        assert_eq!(times_found(at), 1);
         let all = serving_in(&gateway.index().state, at.into());
         assert_eq!(serving(at), [id.into(), shop.whose]);
         assert_ne!(all[0].leads(), all[1].leads());
