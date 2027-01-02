@@ -11,7 +11,7 @@ struct Hearer: @unchecked Sendable {
 }
 
 struct NoMicrophone: Error, LocalizedError {
-    var errorDescription: String? { "There's no microphone." }
+    var errorDescription: String? { "No microphone found." }
 }
 
 final class Microphone: @unchecked Sendable {

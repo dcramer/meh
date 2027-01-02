@@ -125,7 +125,7 @@ impl Compatibility {
         let (tone, words) = match self {
             Self::Compatible => return None,
             Self::NeedsNewerMeh => (Tone::NeedsYou, NEEDS_NEWER_MEH),
-            Self::Invalid => (Tone::Failed, "Doesn't work with this meh"),
+            Self::Invalid => (Tone::Failed, "Incompatible with this version of meh"),
         };
         Some(status_text(tone, words))
     }
@@ -374,7 +374,7 @@ impl ExtensionViewModel {
             .map(|entry| self.offer_row(entry, &badges));
         let mut to_add: Vec<_> = installable.chain(self.unusable_rows()).collect();
         to_add.sort_by_key(|row| row.name.to_lowercase());
-        let sections = kinds.chain([("More to add", to_add)]);
+        let sections = kinds.chain([("Available", to_add)]);
         let sections = sections.filter(|(_, rows): &(_, Vec<_>)| !rows.is_empty());
         let repositories = self.repository_items();
         ExtensionsView {

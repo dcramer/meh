@@ -281,7 +281,7 @@ fn sentrys_page_shows_its_empty_states() {
 
     assert!(rows(&said["nobody"]).iter().all(|row| row["title"] != "Me"));
     for (name, title) in [
-        ("nowhere", "Your threads don't go to Sentry"),
+        ("nowhere", "Threads aren't sent to Sentry"),
         ("signed_out", "Not signed in"),
     ] {
         assert_eq!(said[name]["view"]["title"], title);

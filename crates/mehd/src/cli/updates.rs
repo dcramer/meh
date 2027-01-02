@@ -32,14 +32,14 @@ pub fn say(is: &Updating, name_of: impl Fn(DeviceId) -> String, now: u64) -> Opt
     let next_try = |at| format!("Next try: {}", formatting::relative_time(at, now));
     let its = version_name(is.version()?);
     Some(match is {
-        Updating::Ready { .. } => format!("{its} is ready, waiting for your go-ahead"),
+        Updating::Ready { .. } => format!("{its} is ready to install"),
         Updating::Installs { .. } => format!("{its} is installing"),
         Updating::Restarting { version } if version.is_empty() => return None,
         Updating::Restarting { .. } => format!("{its} is installing"),
         Updating::Arriving { percent, .. } => {
-            format!("{its} is on its way to your gateway, {percent}%")
+            format!("{its} is being sent to your gateway, {percent}%")
         }
-        Updating::Sending { percent, .. } => format!("{its} is on its way, {percent}%"),
+        Updating::Sending { percent, .. } => format!("{its} is being sent, {percent}%"),
         Updating::Waits {
             after, again_ms, ..
         } => match (after, again_ms) {
@@ -48,7 +48,7 @@ pub fn say(is: &Updating, name_of: impl Fn(DeviceId) -> String, now: u64) -> Opt
                 let after = name_of(*after);
                 format!("gets {its} after {after}. {}", next_try(*again))
             }
-            (None, Some(again)) => format!("{its} was cut off. {}", next_try(*again)),
+            (None, Some(again)) => format!("{its} was interrupted. {}", next_try(*again)),
             (None, None) => format!("gets {its} soon"),
         },
         Updating::Failed {
@@ -151,8 +151,8 @@ pub async fn run(whose: Whose, check: bool, out: Out) -> Result<()> {
         let after = answer.after.map(|after| reach.device_name(after));
         out.say(match (answer.now, after) {
             (true, _) => format!("{name} is updating to {shown}."),
-            (false, Some(after)) => format!("{name} gets {shown} after {after}."),
-            (false, None) => format!("{name} gets {shown}."),
+            (false, Some(after)) => format!("{name} will update to {shown} after {after}."),
+            (false, None) => format!("{name} will update to {shown}."),
         });
         data.push(json!({
             "device": id, "name": name, "version": version, "now": answer.now,
@@ -174,7 +174,9 @@ pub async fn run(whose: Whose, check: bool, out: Out) -> Result<()> {
                 },
             ) => {
                 let version = version_name(version);
-                out.say(format!("{name} is off, and gets {version} once it's back."));
+                out.say(format!(
+                    "{name} is offline and will get {version} when it reconnects."
+                ));
             }
             _ => failed.push((name.clone(), devices::isnt_there(&name, its))),
         }
@@ -322,13 +324,14 @@ mod tests {
         };
         assert_eq!(said(&update(None), false), "0.4.3 is installing");
         let failed = said(&update(Some("Update failed: the disk is full")), true);
-        let full = "0.4.3 is out. Update failed: the disk is full. It'll try again within a day";
+        let full =
+            "0.4.3 is available. Update failed: the disk is full. meh will try again within a day";
         assert_eq!(failed, full);
         let crashed = NewVersion {
             rolled_back: Some("crashed".into()),
             ..update(None)
         };
-        let failure = "0.4.3 crashed, so meh rolled it back. It'll try again within a day";
+        let failure = "0.4.3 crashed, so meh rolled it back. meh will try again within a day";
         assert_eq!(said(&crashed, true), failure);
 
         let handed = |after: Option<u64>, again_ms| {
@@ -341,7 +344,7 @@ mod tests {
         };
         assert_eq!(handed(Some(1), None), "gets 0.4.3 after atlas");
         assert_eq!(handed(None, None), "gets 0.4.3 soon");
-        assert!(handed(None, Some(9)).starts_with("0.4.3 was cut off. Next try: "));
+        assert!(handed(None, Some(9)).starts_with("0.4.3 was interrupted. Next try: "));
         let not_sent = Updating::Failed {
             version: "0.4.3".into(),
             how: Failing::NotSent,

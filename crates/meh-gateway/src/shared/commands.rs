@@ -17,11 +17,11 @@ fn goal(index: &Index, worker: DeviceId, thread: Option<ThreadId>) -> Option<Com
             GoalAction::Clear => (goal.is_some(), "Stop working toward this goal"),
             GoalAction::Pause => (
                 its.pauses_goals && goal.is_some() && !is_paused,
-                "Don't go on until you resume it",
+                "Pause the goal until you resume it",
             ),
             GoalAction::Resume => (
                 is_stuck || its.pauses_goals && goal.is_some() && is_held,
-                "Go on with it",
+                "Resume the goal",
             ),
         };
         let suggestion = Suggestion {

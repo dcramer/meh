@@ -172,7 +172,7 @@ fn what_it_needs(summary: &Summary, asks: Option<&Asks>, why: &[EventKind]) -> O
         return Some("It was interrupted, and goes on once someone writes to it.".to_owned());
     }
     if let Some(stuck) = summary.stuck() {
-        return Some(format!("It's stuck on its goal: {}", stuck.words()));
+        return Some(format!("Its goal has stopped. {}", stuck.words()));
     }
     let is_held = summary
         .waits_for_you
@@ -188,7 +188,7 @@ fn what_holds(why: Option<WaitsForYou>) -> String {
         Some(WaitsForYou::YouStoppedIt) => "The person stopped it",
         Some(WaitsForYou::AThreadStoppedIt) => "It was stopped",
         Some(WaitsForYou::AgentOff) => "The person removed its agent",
-        Some(WaitsForYou::CutOff) => "It kept being cut off",
+        Some(WaitsForYou::CutOff) => "It was interrupted repeatedly",
         Some(WaitsForYou::NoRoom) => "The disk was full",
         None | Some(WaitsForYou::Failed | WaitsForYou::Archived | WaitsForYou::Unknown) => {
             "It couldn't go on"

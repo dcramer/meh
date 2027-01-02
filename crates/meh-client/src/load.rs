@@ -75,7 +75,7 @@ pub fn opens_on(device: &DeviceState) -> ResourcePressure {
 pub fn heading(what: ResourcePressure) -> &'static str {
     match what {
         ResourcePressure::Cpu => "Busiest threads",
-        ResourcePressure::Memory => "Hungriest threads",
+        ResourcePressure::Memory => "Highest-memory threads",
         ResourcePressure::Disk => "Biggest threads",
     }
 }

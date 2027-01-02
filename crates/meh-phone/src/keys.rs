@@ -227,10 +227,10 @@ mod tests {
         keys.looks_at(&board, Some(key));
         let said = keys.news(&board, true, 0).expect("its page");
         assert_eq!(said["on"], "2 selected");
-        assert_eq!(said["credit"], "Asking");
-        assert_eq!(said["waits"], "Getting its models");
+        assert_eq!(said["credit"], "Loading");
+        assert_eq!(said["waits"], "Loading models");
         assert_eq!(said["agents"][1]["is_on"], true);
-        assert_eq!(keys.news(&board, true, 0), None, "nothing new");
+        assert_eq!(keys.news(&board, true, 0), None, "no new permissions");
 
         let codex = agents(&board.index.state, key).swap_remove(1);
         for change in turning_agent(&board.index.state, key, &codex, false) {
@@ -254,7 +254,7 @@ mod tests {
             its.state.extensions.insert("openrouter".to_owned(), plan);
         });
         let its = limits_of(&board.index, key, 0).unwrap();
-        assert_eq!(its["note"], "Its limits aren't known yet.");
+        assert_eq!(its["note"], "Limits aren't available yet.");
         assert_eq!(its["windows"], json!([]));
     }
 

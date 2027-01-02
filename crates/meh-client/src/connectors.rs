@@ -923,7 +923,7 @@ mod tests {
             ..is(api::WayIn::SignedOut)
         };
         let out = seen(&mut index, whose, live);
-        let about = "Its access at acme.dev may still be live";
+        let about = "Access at acme.dev may still be active";
         assert_eq!(
             (&*out.way_in.words, &*out.way_in.about),
             ("Signed out", about)
@@ -962,7 +962,10 @@ mod tests {
         let is_in = seen(&mut index, whose, is(is_in));
         assert_eq!(
             (&*is_in.way_in.words, &*is_in.way_in.about),
-            ("Signed in as dana", "This build of meh can't renew it")
+            (
+                "Signed in as dana",
+                "This build of meh can't renew the sign-in"
+            )
         );
         index.services.clear();
         let unheard_of = row_of(&index, whose).unwrap();

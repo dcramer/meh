@@ -425,12 +425,12 @@ impl Shell {
                 let on = elsewhere.on;
                 let see = ui::button("elsewhere", format!("See in {on}"), Weight::Plain, cx)
                     .on_click(|_, _, cx| cx.open_url(elsewhere.page));
-                let words = format!("{on} doesn't tell meh what's left.");
+                let words = format!("{on} doesn't report remaining usage.");
                 row.child(ui::quiet(words, cx)).child(see)
             } else if profile.account.provider().is_some() {
                 row.child(ui::quiet(limits.about, cx))
             } else {
-                row.child(ui::quiet("Shown after its first reply.", cx))
+                row.child(ui::quiet("Shown after the first reply.", cx))
             }
         };
         Some(section("Limits", [row]))

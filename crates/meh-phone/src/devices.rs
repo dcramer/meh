@@ -405,7 +405,7 @@ mod tests {
         let bench = bench();
         let removal = |id| its(&bench, id).removal.clone();
         let worker = removal(bench.laptop);
-        assert!(worker.says.contains("forgets the keys"));
+        assert!(worker.says.contains("lose the keys"));
         assert_eq!(worker.commands, ["meh setup uninstall"]);
         let app = removal(bench.app);
         assert!(app.says.starts_with("It will disconnect"));
@@ -452,11 +452,14 @@ mod tests {
             let can_unblock = commands.eq([&DeviceCommand::Resume]);
             (needs[0].words.clone(), can_unblock)
         };
-        let cut_off = "It's cut off until you unblock it.".to_owned();
+        let cut_off = "The device can't connect until you unblock it.".to_owned();
         assert_eq!(blocked(None, true), (cut_off.clone(), true));
         assert_eq!(blocked(None, false), (cut_off, false));
         let (copied, _) = blocked(Some(TrustAlert::CopiedKey), true);
-        assert!(copied.starts_with("Its key was copied."), "{copied}");
+        assert!(
+            copied.starts_with("The device's key was copied."),
+            "{copied}"
+        );
     }
 
     #[tokio::test]
@@ -474,7 +477,7 @@ mod tests {
         assert_eq!(sign_in.label, "Sign in");
         let to = sign_ins::named(&sign_in.to).unwrap();
         assert!(meh_client::sign_ins::wanted(&index).any(|its| its == to));
-        let failed = "Codex isn't installed yet: the download failed. It keeps trying";
+        let failed = "Codex isn't installed yet: the download failed. Retrying";
         assert_eq!((&*needs[1].words, needs[1].state), (failed, State::Failed));
         assert_eq!(needs[1].sign_in, None);
         let rest = all.iter().filter(|its| its.name != "studio");
@@ -551,7 +554,7 @@ mod tests {
                 answers: vec![],
             });
         }
-        assert_eq!(its(&bench, bench.script).says, "Its key is in two places");
+        assert_eq!(its(&bench, bench.script).says, "Duplicate key");
         let phone = its(&bench, bench.phone);
         assert_eq!((phone.mark, &*phone.says), (None, "Connected"));
     }
@@ -582,7 +585,7 @@ mod tests {
         assert_eq!(laptop.release, "Build 1538");
         assert_eq!(laptop.agents, ["claude"]);
         assert_eq!(laptop.agent_names, "Claude Code");
-        assert_eq!(laptop.graphics.as_deref(), Some("Not known"));
+        assert_eq!(laptop.graphics.as_deref(), Some("Unknown"));
         assert_eq!(its(&bench, bench.phone).system, "iOS");
         assert_eq!(its(&bench, bench.phone).graphics, None);
         assert_eq!(its(&bench, bench.app).release, "0.1.1");
@@ -602,7 +605,7 @@ mod tests {
         assert_eq!(laptop.graphics.as_deref(), Some("None"));
         bench.index.workers.clear();
         let laptop = its(&bench, bench.laptop);
-        assert_eq!(laptop.graphics.as_deref(), Some("Not known"));
+        assert_eq!(laptop.graphics.as_deref(), Some("Unknown"));
     }
 
     #[test]

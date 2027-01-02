@@ -6,10 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const AS_IT_WAS: &str = "as it was";
 pub(super) const WITH_ITS_ACCOUNT: &str = "with its account";
-pub(super) const CHANGED_SINCE: &str = "it changed just now. Look at it again";
-pub(super) const CAN_CHANGE: &str =
-    "its files can change at any time, so nobody can say yes to them";
-pub(super) const NOT_LISTED: &str = "its source doesn't have that skill any more";
+pub(super) const CHANGED_SINCE: &str = "it just changed. Review it again";
+pub(super) const CAN_CHANGE: &str = "its files can change at any time, so they can't be approved";
+pub(super) const NOT_LISTED: &str = "its source no longer has that skill";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

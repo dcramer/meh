@@ -177,7 +177,7 @@ impl Shell {
         let words = if all.repositories.is_empty() {
             "Skills and extensions from a repository are off until you turn them on."
         } else if repository_of(typed).is_some() {
-            "No matches. Add gets it from GitHub."
+            "No matches. Choose Add to fetch it from GitHub."
         } else {
             "No matches"
         };

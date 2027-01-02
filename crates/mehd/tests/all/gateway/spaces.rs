@@ -142,7 +142,7 @@ async fn a_memory_is_read_live_and_goes_on_without_its_device() {
         expected_hash: expected_hash.into(),
     };
     let refused = app.ask(puts("Mondays", "another")).await.unwrap_err();
-    assert!(refused.to_string().contains("changed since you opened it"));
+    assert!(refused.to_string().contains("has changed"));
     app.ask(puts("Mondays", &memory.content_hash))
         .await
         .unwrap();

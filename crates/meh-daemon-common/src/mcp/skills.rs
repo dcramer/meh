@@ -94,14 +94,14 @@ impl Served {
             serde_json::from_value(entry).map_err(|error| format!("it can't be read: {error}"))?;
         let name = its.name();
         if !is_a_name(name) {
-            return Err("it has no name that fits a folder".to_owned());
+            return Err("its name can't be used as a folder name".to_owned());
         }
         let (_, last) = its.root()?.rsplit_once(['/', ':']).unwrap_or_default();
         if last != name {
             return Err(format!("{} doesn't end with its name", its.uri));
         }
         if its.about().is_empty() {
-            return Err("it doesn't say what it's for".to_owned());
+            return Err("it has no description".to_owned());
         }
         its.check_files()?;
         Ok(its)
@@ -225,7 +225,7 @@ impl Served {
     }
 
     fn check_sheet(&self, sheet: &str) -> Result<(), String> {
-        let differs = || format!("its {SHEET} says something else than the server's list");
+        let differs = || format!("its {SHEET} doesn't match the server's list");
         let sheet = sheet.trim_start_matches('\u{feff}');
         let mut lines = sheet.split_inclusive('\n');
         if lines.next().map(str::trim_end) != Some("---") {

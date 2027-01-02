@@ -38,8 +38,7 @@ use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
 use url::{Host, Url};
 
 const LONGEST: Duration = Duration::from_secs(30);
-const METADATA: &str =
-    "it leads to where a cloud keeps a machine's own keys, and meh never connects there";
+const METADATA: &str = "it points to a cloud metadata address, which meh blocks";
 const USUAL_CODES: [&str; 6] = [
     "invalid_request",
     "invalid_scope",
@@ -73,11 +72,11 @@ const WHICH_ACCOUNT: [(&str, &str); 2] = [("prompt", "select_account"), ("force_
 pub enum Error {
     #[error("couldn't reach {0}. Try again")]
     Unreachable(String),
-    #[error("it wants you to sign in again")]
+    #[error("it requires you to sign in again")]
     Over,
     #[error("this build of meh can't sign in there")]
     WrongApp,
-    #[error("it couldn't read who meh is. Try again")]
+    #[error("it couldn't verify meh's identity. Try again")]
     CouldntReadMeh,
     #[error("{0}")]
     LeadsNearby(String),
@@ -677,7 +676,7 @@ impl Services {
         redirect: String,
     ) -> Result<(Url, Attempt)> {
         if !comes_back_to_this_device(&redirect) {
-            return Err(refused("that isn't an address sign-in can come back to"));
+            return Err(refused("that redirect address isn't supported"));
         }
         match place {
             Place::Server(server) => self.begin_at(&server, network, redirect).await,
@@ -763,13 +762,14 @@ impl Services {
     }
 
     pub async fn finish(&self, whose: ToolOwner, attempt: Attempt, back: &str) -> Result<Session> {
-        let back = Url::parse(back)
-            .map_err(|_| refused("that isn't the address you were sent back to. Copy all of it"))?;
+        let back = Url::parse(back).map_err(|_| {
+            refused("that isn't the address you were redirected to. Copy the full address")
+        })?;
         let said: BTreeMap<_, _> = back.query_pairs().collect();
         let get = |name: &str| said.get(name).map(AsRef::<str>::as_ref);
         if get("state") != Some(&attempt.state) {
             return Err(refused(
-                "that answer belongs to another sign-in. Start again",
+                "that response belongs to another sign-in. Start again",
             ));
         }
         let is_from_its_issuer = match get("iss") {
@@ -778,14 +778,16 @@ impl Services {
             None => !attempt.answers_name_it,
         };
         if !is_from_its_issuer {
-            return Err(refused("that answer came from somewhere else. Start again"));
+            return Err(refused(
+                "the response came from a different server. Start again",
+            ));
         }
         match get("error") {
-            Some("access_denied") => return Err(refused("you said no to its question")),
+            Some("access_denied") => return Err(refused("you declined the sign-in")),
             Some(_) => return Err(refused("it couldn't sign you in. Start again")),
             None => {}
         }
-        let code = get("code").ok_or_else(|| refused("its answer had no code in it"))?;
+        let code = get("code").ok_or_else(|| refused("its response didn't contain a code"))?;
         let mut fields = vec![
             ("grant_type", "authorization_code"),
             ("code", code),
@@ -796,7 +798,7 @@ impl Services {
         let its = attempt.signs_in_at();
         let exchanged = self.exchange(whose, &its, &attempt.client, &fields).await;
         let (granted, network) = exchanged.map_err(|error| match error {
-            Error::Over => refused("that sign-in took too long. Start again"),
+            Error::Over => refused("that sign-in timed out. Start again"),
             error => error,
         })?;
         let mut session = Session {
@@ -849,7 +851,7 @@ impl Services {
         }
         let said: Value = read(reply).await.ok_or_else(|| unreachable(&at))?;
         let who_it_is = who.is_in(&said).map(str::to_owned);
-        let nobody = || refused("it didn't say who signed in. Start again");
+        let nobody = || refused("it didn't return an account. Start again");
         who_it_is.map(Some).ok_or_else(nobody)
     }
 
@@ -908,7 +910,7 @@ impl Services {
         let (reply, _) = self.post(&its, &session.client, at, &fields).await?;
         match reply.status() {
             status if status.is_success() => Ok(Ended::There),
-            status => Err(refused(format!("it answered {status}"))),
+            status => Err(refused(format!("it returned {status}"))),
         }
     }
 
@@ -939,7 +941,7 @@ impl Services {
             status if status.is_success() => Ok(Ended::There),
             StatusCode::NOT_FOUND if is_its_app => Ok(Ended::There),
             StatusCode::NOT_FOUND => Ok(Ended::OnlyHere),
-            status => Err(refused(format!("it answered {status}"))),
+            status => Err(refused(format!("it returned {status}"))),
         }
     }
 
@@ -987,7 +989,7 @@ impl Services {
             "invalid_client" if client.shared_at().is_some() => Err(Error::CouldntReadMeh),
             code if WRONG_APP.contains(&code) => match self.built_in.of(whose, made_for) {
                 Some(_) => Err(Error::WrongApp),
-                None => Err(refused("it no longer knows meh. Sign in again")),
+                None => Err(refused("it no longer recognizes meh. Sign in again")),
             },
             code if OVER.contains(&code) => Err(Error::Over),
             _ if status.is_server_error() || matches!(status.as_u16(), 408 | 429) => {
@@ -1000,7 +1002,7 @@ impl Services {
                     "http.response.status_code" = status.as_u16(),
                     "a sign-in was refused"
                 );
-                Err(refused("it refused that sign-in. Start again"))
+                Err(refused("it rejected the sign-in. Start again"))
             }
         }
     }
@@ -1012,9 +1014,7 @@ async fn found(http: &ConnectorClient, at: &Url, greeting: &Greeting) -> Result<
         .as_ref()
         .is_some_and(|resource| !resource.authorization_servers.is_empty());
     if greeting.status.is_success() && !has_sign_in {
-        return Err(refused(
-            "it lets everybody in, so there's nothing to sign in to",
-        ));
+        return Err(refused("it doesn't require a sign-in"));
     }
     let issuer = resource
         .as_ref()
@@ -1103,15 +1103,15 @@ async fn issuer_of(http: &ConnectorClient, server: &Url, issuer: &str) -> Result
         let methods = &found.code_challenge_methods_supported;
         if !methods.iter().any(|method| method == "S256") {
             return Err(refused(
-                "its sign-in is too old to be safe. Use a key instead",
+                "its sign-in method is outdated and insecure. Use a key instead",
             ));
         }
         return Ok(found);
     }
     Err(refused(if goes_by_another_name {
-        "its sign-in goes by another name than it says, so meh won't use it. Use a key instead"
+        "its sign-in server reports a different identity than expected. Use a key instead"
     } else {
-        "it doesn't say how to sign in. Use a key instead"
+        "it has no sign-in information. Use a key instead"
     }))
 }
 
@@ -1139,7 +1139,7 @@ async fn client(
         _ if reads => Registered::as_published(),
         _ => {
             return Err(refused(
-                "it only lets in apps that it knows, and meh isn't one. Use a key instead",
+                "it only accepts registered apps, and meh isn't registered. Use a key instead",
             ));
         }
     };
@@ -1171,7 +1171,9 @@ async fn register(
     let reply = post.body(who.to_string()).send().await;
     let reply = reply.map_err(|error| failed(server, &at, &error))?;
     if !reply.status().is_success() {
-        return Err(refused("it doesn't let meh sign in. Use a key instead"));
+        return Err(refused(
+            "it doesn't support signing in from meh. Use a key instead",
+        ));
     }
     read(reply).await.ok_or_else(|| unreachable(server))
 }
@@ -1216,11 +1218,11 @@ fn failed(server: &Url, at: &Url, error: &(dyn std::error::Error + 'static)) -> 
 fn leads_nearby(server: &Url, at: &Url) -> Error {
     let why = match at.host_str().filter(|_| at.host() == server.host()) {
         Some(host) => format!(
-            "{host} leads to your gateway's local network now, so meh didn't connect. If you moved \
-             it there, remove it and add it again"
+            "{host} now points to your gateway's local network, so meh didn't connect. If you moved \
+             it there, remove the connector and add it again"
         ),
-        None => "its sign-in leads to your gateway's local network, but it's on the internet \
-                 itself, so meh won't use it"
+        None => "its sign-in points to your gateway's local network although the server is on \
+                 the internet, so meh won't use it"
             .to_owned(),
     };
     Error::LeadsNearby(why)
@@ -1877,7 +1879,7 @@ mod tests {
         for free in ["/free", "/plain"] {
             assert_eq!(
                 begin(free).await.unwrap_err(),
-                "it lets everybody in, so there's nothing to sign in to",
+                "it doesn't require a sign-in",
                 "{free}"
             );
         }
@@ -1955,8 +1957,16 @@ mod tests {
         assert_eq!(session.client.revocation_endpoint, None);
 
         for (field, wrong, why) in [
-            ("registration_endpoint", json!(7), "apps that it knows"),
-            ("code_challenge_methods_supported", json!("S256"), "too old"),
+            (
+                "registration_endpoint",
+                json!(7),
+                "only accepts registered apps",
+            ),
+            (
+                "code_challenge_methods_supported",
+                json!("S256"),
+                "outdated",
+            ),
         ] {
             let server = serve(|server| server.also_says = json!({field: wrong})).await;
             let address = format!("{}/mcp", server.at);
@@ -2010,7 +2020,10 @@ mod tests {
         let address = format!("{}/mcp", closed.at);
         let refused = sign_ins.begin_at(&address, None, REDIRECT.into()).await;
         let refused = refused.map(drop).unwrap_err().to_string();
-        assert_eq!(refused, "it doesn't let meh sign in. Use a key instead");
+        assert_eq!(
+            refused,
+            "it doesn't support signing in from meh. Use a key instead"
+        );
     }
 
     #[tokio::test]
@@ -2107,7 +2120,7 @@ mod tests {
             let finished = sign_ins.finish(whose(), attempt, &back).await;
             finished.map(drop).map_err(|error| error.to_string())
         };
-        let elsewhere = Err("that answer came from somewhere else. Start again".to_owned());
+        let elsewhere = Err("the response came from a different server. Start again".to_owned());
         for server in [&quiet, &named] {
             let right = format!("&iss={}/login", server.at);
             assert_eq!(finish(server, &format!("&code=c{right}")).await, Ok(()));
@@ -2139,7 +2152,7 @@ mod tests {
 
         let renamed = serve(|server| server.issuer.push('/')).await;
         let refused = begin(format!("{}/mcp", renamed.at), REDIRECT).await;
-        assert!(refused.unwrap_err().contains("goes by another name"));
+        assert!(refused.unwrap_err().contains("a different identity"));
 
         let fine = serve(|_| {}).await;
         let refused = begin(format!("{}/mcp", fine.at), "https://evil.example/").await;

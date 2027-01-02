@@ -80,7 +80,7 @@ pub async fn passes(
     let stalls = async move {
         let _room = room;
         activity.wait_idle(STALLS_FOR).await;
-        "nothing of it moved any more".to_owned()
+        "nothing of it moved anymore".to_owned()
     };
     Ok((about, cancel_on(stalls, body)))
 }

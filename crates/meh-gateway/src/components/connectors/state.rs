@@ -27,7 +27,7 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
 };
 
-const NOT_LET_IN: &str = "it says you aren't allowed in";
+const NOT_LET_IN: &str = "it denied access";
 const MOST_TOOLS: usize = 1000;
 const LONGEST_NAME: usize = 800;
 const LONGEST_PROBLEM: usize = 2000;

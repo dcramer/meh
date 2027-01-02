@@ -36,7 +36,7 @@ pub async fn run(what: Option<Device>, out: Out) -> Result<()> {
                 reach.change(SuspendDevice { device: id }).await?;
             }
             out.say(format!(
-                "{name} is blocked. To let it back in: meh device unblock '{wanted}'"
+                "{name} is blocked. To unblock it: meh device unblock '{wanted}'"
             ));
             out.data(&json!({"device": id, "suspended": true}));
         }
@@ -62,7 +62,7 @@ pub async fn run(what: Option<Device>, out: Out) -> Result<()> {
             if id == reach.gateway() {
                 let why = format!("{name} is your gateway, so it can't be removed");
                 return Err(CliError::refused(why)
-                    .hint("make another device the gateway first, under Settings, Devices"));
+                    .hint("make another device the gateway first, under Settings > Devices"));
             }
             let (what_happens, again) = match device.kind {
                 DeviceKind::Computer => (
@@ -70,7 +70,7 @@ pub async fn run(what: Option<Device>, out: Out) -> Result<()> {
                     "run on it: meh setup reset, then meh setup join",
                 ),
                 _ => (
-                    "It's cut off right away",
+                    "It will disconnect immediately",
                     "connect it with a link from: meh setup code",
                 ),
             };
@@ -277,7 +277,7 @@ pub fn isnt_there(name: &str, its: &DeviceState) -> CliError {
     CliError::unreachable(text.trim_end_matches('.'))
         .detail("Check that it's on, and on the same network or VPN as your gateway.")
         .hint(format!(
-            "meh doctor, on {name} itself. If meh is gone there, set it up again under Settings, Devices in the app"
+            "meh doctor, on {name} itself. If meh is gone there, set it up again under Settings > Devices in the app"
         ))
 }
 

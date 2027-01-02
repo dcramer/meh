@@ -1794,7 +1794,7 @@ pub(crate) mod tests {
         let its = program.path.clone();
         drop(program);
         again.keep_only(&BTreeSet::new(), false, &[]).await;
-        assert!(!its.exists(), "nobody uses it any more");
+        assert!(!its.exists(), "nobody uses it anymore");
     }
 
     #[tokio::test]
@@ -2078,7 +2078,10 @@ pub(crate) mod tests {
             .installer
             .take_at_most([(CODEX, Version::new(0, 199, 0))].into());
         let held = bench.installer.need(CODEX).await.unwrap_err();
-        assert_eq!(held.to_string(), "the newest one doesn't work with meh yet");
+        assert_eq!(
+            held.to_string(),
+            "the latest version isn't supported by meh yet"
+        );
         assert_eq!(bench.folders(), ["next-codex-0.200.0"]);
         assert!(bench.installer.ready(CODEX).is_none());
         bench.installer.take_at_most(BTreeMap::new());
@@ -2093,7 +2096,10 @@ pub(crate) mod tests {
         let most = BTreeMap::from([(of, oldest_supported(of))]);
         bench.hold(most.clone());
         let held = bench.installer.need(of).await.unwrap_err();
-        assert_eq!(held.to_string(), "the newest one doesn't work with meh yet");
+        assert_eq!(
+            held.to_string(),
+            "the latest version isn't supported by meh yet"
+        );
 
         bench.hold(BTreeMap::new());
         drop(bench.installer.need(of).await.unwrap());
@@ -2212,7 +2218,7 @@ pub(crate) mod tests {
         write_stub_script(&old, "codex", "echo codex-cli 0.149.0");
         *bench.npm.newest.lock().unwrap() = Version::new(0, 149, 5);
         let refused = bench.installer.need(CODEX).await.unwrap_err();
-        let why = "the newest one there is, 0.149.5, is too old";
+        let why = "the latest version, 0.149.5, is too old";
         assert_eq!(refused.to_string(), why);
         let now = bench.installer.now();
         assert_eq!(now.failed, [(CODEX, why.to_owned())].into());

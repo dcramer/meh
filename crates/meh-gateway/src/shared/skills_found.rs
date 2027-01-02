@@ -93,7 +93,7 @@ pub fn flag_of(step: &Step, on: DeviceId, what: Mismatch) -> Option<Raised> {
             });
             let flag = Flag {
                 title: format!("The skill {known} was changed"),
-                did: was_put_back.then(|| "Put back".to_owned()),
+                did: was_put_back.then(|| "Restored".to_owned()),
                 thread: thread.filter(|thread| runs(step, on, *thread)),
                 evidence: evidence.collect(),
                 has_more: has_more || files.len() > MOST_FILES,

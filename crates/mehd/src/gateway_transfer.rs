@@ -386,7 +386,7 @@ pub async fn check(
     let command = worker_commands::CouldHost {};
     let mut new = gateway.ask_worker(device, to, command, ASK).await?;
     if new.gateway != to {
-        return Err(refusal(format!("{name} didn't say who it is")));
+        return Err(refusal(format!("{name} didn't identify itself")));
     }
     new.name = name;
     Ok((own, new))
@@ -541,7 +541,7 @@ pub(crate) async fn wait_for_start(
     };
     if !gateway.end_start_wait() {
         return Err(refusal(format!(
-            "the move was cancelled, so {own} is still the gateway"
+            "the move was canceled, so {own} is still the gateway"
         )));
     }
     match started {

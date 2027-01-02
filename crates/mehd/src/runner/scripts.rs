@@ -90,7 +90,7 @@ pub async fn run_script(spec: &StartScript) -> Result<(), String> {
         Err(_) => {
             stop_processes(&[spec.thread], None).await;
             let minutes = limit.as_secs() / 60;
-            let why = format!("It wasn't done after {minutes} minutes, so meh stopped it.");
+            let why = format!("The script timed out after {minutes} minutes and was stopped.");
             (why, true)
         }
     };
@@ -101,7 +101,7 @@ pub async fn run_script(spec: &StartScript) -> Result<(), String> {
     Err(if end.trim().is_empty() {
         why
     } else if was_stopped {
-        format!("{why} The end of what it said:\n{end}")
+        format!("{why} Last output:\n{end}")
     } else {
         end
     })

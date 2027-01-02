@@ -203,7 +203,7 @@ pub(super) fn save(
         return Err(was_removed());
     }
     if is_offered && discovery::is_yours(step.settings(), &server, &used_in) {
-        return Err(GatewayError::Worker("you have that one already".into()));
+        return Err(GatewayError::Worker("it's already added".into()));
     }
     let name = a_free_name(step.settings(), &name, &used_in);
     let (server, keys) = with_what_was_given(&name, server, keys, key)?;

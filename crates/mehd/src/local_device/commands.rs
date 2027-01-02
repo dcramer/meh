@@ -46,8 +46,8 @@ const SHIMS_DIR: &str = "bin";
 const FOR_ONE_RUN: &str = "run/commands";
 const ITS_FILES: &str = "files";
 const ITS_SOCKET: &str = "door";
-const CHANGED: &str = "that changed in meh meanwhile. Run it again";
-const NOT_FOUND_YET: &str = "meh couldn't find out so far which one to get, and keeps trying";
+const CHANGED: &str = "that has changed in meh. Run it again";
+const NOT_FOUND_YET: &str = "meh hasn't found the right version yet and will keep trying";
 const KEEP_UNUSED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 #[derive(Default)]
@@ -751,7 +751,7 @@ mod tests {
         assert_eq!(fs::read_dir(all.join("acme")).unwrap().count(), 0);
         from.from = None;
         let why = ready(&from).await.err().unwrap();
-        assert!(why.contains("keeps trying"), "{why}");
+        assert!(why.contains("will keep trying"), "{why}");
         from.from = from_its(None);
         let by_name = ready(&from).await.unwrap();
         assert_eq!(fs::read(&by_name.program).unwrap(), ITS.as_bytes());

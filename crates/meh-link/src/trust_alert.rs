@@ -50,7 +50,7 @@ pub fn how_to_settle(apps: &[String], gateway: &str) -> String {
         _ => ("If none of those is left", "each name"),
     };
     format!(
-        "Answer it in the app on {}. {gone}, run meh device remove with {names} on {gateway}, then connect this one again with a link from meh setup code",
+        "Review this alert in meh on {}. {gone}, run meh device remove with {names} on {gateway}, then reconnect this device with a link from meh setup code",
         apps.join(" or ")
     )
 }

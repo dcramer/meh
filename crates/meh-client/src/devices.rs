@@ -20,7 +20,7 @@ mod update_proving;
 pub use meh_link::api::updates::{Act, Percent};
 pub use update_proving::UpdateProving;
 
-const WHEN_ITS_BACK: &str = "Updates when it's back";
+const WHEN_ITS_BACK: &str = "Updates when it's back online";
 
 pub fn what_it_waits_for(index: &Index, update: &UpdateState, now: u64) -> String {
     if update.when_its_back {
@@ -40,7 +40,7 @@ pub fn what_it_waits_for(index: &Index, update: &UpdateState, now: u64) -> Strin
         Updating::Installs { version } => format!("{} is installing.", named(version)),
         Updating::Arriving { version, percent } => {
             let version = named(version);
-            format!("{version} is on its way to your gateway, {percent}%")
+            format!("{version} is being sent to your gateway, {percent}%")
         }
         Updating::Waits {
             version,
@@ -50,7 +50,7 @@ pub fn what_it_waits_for(index: &Index, update: &UpdateState, now: u64) -> Strin
             let version = named(version);
             let after = after.and_then(|id| index.state.devices.get(&id));
             match (again_ms, after) {
-                (Some(again), _) => format!("{version} was cut off. {}", next_try(*again)),
+                (Some(again), _) => format!("{version} was interrupted. {}", next_try(*again)),
                 (None, Some(after)) => format!("Updates after {}", after.name),
                 (None, None) => "Updates soon".to_owned(),
             }
@@ -151,7 +151,7 @@ pub fn sign(update: &UpdateState, waits: &str, is_asked: bool, name: &str) -> Op
         })
     };
     match &update.is {
-        Updating::Proving => return still(Shows::Proving, "Updating. Making sure it works."),
+        Updating::Proving => return still(Shows::Proving, "Updating. Verifying the new version."),
         Updating::Restarting { .. } => {}
         _ if is_asked => {}
         Updating::Sending { percent, .. } if !update.when_its_back => {
@@ -180,7 +180,7 @@ pub fn sign(update: &UpdateState, waits: &str, is_asked: bool, name: &str) -> Op
             });
         }
     }
-    still(Shows::Restarting, "Updating. It'll restart itself.")
+    still(Shows::Restarting, "Updating")
 }
 
 pub fn versions(info: &WorkerInfo) -> String {
@@ -266,7 +266,7 @@ impl Removal {
             let mut commands = compose::sign_outs_on(index, id);
             commands.push(meh("meh setup uninstall"));
             return Self {
-                says: "It's cut off right away, and forgets the keys your gateway lent it. You can add it again later. meh stays on it, with its threads and its own sign-ins. To sign out and remove meh there too, run these on it, in this order:".to_owned(),
+                says: "It will disconnect immediately and lose the keys your gateway shared with it. You can add it again later. meh stays installed on it, with its threads and its own sign-ins. To sign out and uninstall meh, run these commands on it in order:".to_owned(),
                 commands,
             };
         }
@@ -276,8 +276,7 @@ impl Removal {
                 commands: vec![],
             };
         }
-        let forgets =
-            "This app forgets your threads and has to be set up again. The threads carry on.";
+        let forgets = "This app will lose access to your threads until you set it up again. The threads keep running.";
         let has_another = index.may_answer.iter().any(|app| *app != id);
         if has_another || hosted_here {
             return Self {
@@ -287,7 +286,7 @@ impl Removal {
         }
         Self {
             says: format!(
-                "{forgets} No other app of yours can add it back, so you'll need a link from {gateway_name}. Run this there:"
+                "{forgets} You have no other app to add it back with, so you'll need a link from {gateway_name}. Run this there:"
             ),
             commands: vec![meh("meh setup code")],
         }
@@ -558,7 +557,7 @@ pub(crate) mod tests {
             }),
             still(
                 Shows::Sending(40),
-                "Build 142 is on its way to your gateway, 40%"
+                "Build 142 is being sent to your gateway, 40%"
             )
         );
         assert_eq!(
@@ -592,7 +591,7 @@ pub(crate) mod tests {
             (went_wrong, shows, act),
             (false, Shows::Waiting, Some(Act::TryAgain))
         );
-        assert!(words.starts_with("Build 142 was cut off. Next try: "));
+        assert!(words.starts_with("Build 142 was interrupted. Next try: "));
         let (went_wrong, shows, act, words) = shown(Updating::Failed {
             version: version(),
             how: Failing::NotSent,
@@ -610,7 +609,7 @@ pub(crate) mod tests {
         assert!(says.starts_with(why), "{says}");
 
         bench.at(second).online = false;
-        assert_eq!(bench.waits(second), "Updates when it's back");
+        assert_eq!(bench.waits(second), "Updates when it's back online");
     }
 
     #[test]
@@ -904,7 +903,7 @@ pub(crate) mod tests {
         bench.offer(first, Some("Update failed: the disk is full"));
         assert_eq!(
             bench.waits(first),
-            "0.4.4 is out. Update failed: the disk is full. It'll try again within a day."
+            "0.4.4 is available. Update failed: the disk is full. meh will try again within a day."
         );
     }
 
@@ -916,7 +915,7 @@ pub(crate) mod tests {
         let sent = serde_json::json!({"version": "0.4.4", "problem": sentence});
         bench.at(first).update.next = serde_json::from_value(sent).unwrap();
         let says = bench.says(first);
-        let words = format!("0.4.4 didn't work. {sentence}. It'll try again within a day.");
+        let words = format!("0.4.4 didn't work. {sentence}. meh will try again within a day.");
         assert_eq!(bench.waits(first), words);
         assert_eq!((says.can, says.has_failed()), (Some(Act::TryAgain), true));
     }

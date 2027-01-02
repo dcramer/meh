@@ -49,9 +49,9 @@ const PASSED_ON: [&str; 7] = [
 
 const LARGEST_ANSWER: usize = 32 * 1024 * 1024;
 const STOPPED: &str = "it stopped";
-const NO_REASON: &str = "it refused without saying why";
+const NO_REASON: &str = "it returned an error without a reason";
 const TOO_LONG: &str = "it took too long";
-const TOO_LARGE: &str = "it sent more than 32 MB at once, which meh doesn't take";
+const TOO_LARGE: &str = "its response was over the 32 MB limit";
 
 const MAY_HAVE_HAPPENED: &str = "It may have happened anyway, so check before you call it again";
 
@@ -115,7 +115,7 @@ impl Refusal {
         let was_kept_from_nearby = was_kept_from_nearby(why);
         let message = match was_kept_from_nearby {
             true => {
-                format!("{host} leads to your gateway's local network now, so meh didn't connect")
+                format!("{host} now points to your gateway's local network, so meh didn't connect")
             }
             false if was_kept_from_cloud_metadata(why) => format!(
                 "{host} leads to where a cloud keeps a machine's own keys, and meh never connects \

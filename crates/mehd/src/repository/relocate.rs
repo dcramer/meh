@@ -15,9 +15,9 @@ const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(50);
 pub enum RelocateError {
     #[error("it's a worktree of another repository")]
     IsWorktree,
-    #[error("there's something at that path already")]
+    #[error("that path already exists")]
     DestinationOccupied,
-    #[error("that's inside itself")]
+    #[error("that path is inside the folder being moved")]
     DestinationInsideSource,
     #[error("it's on another disk")]
     CrossDevice,

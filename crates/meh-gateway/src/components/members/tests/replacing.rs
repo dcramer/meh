@@ -211,7 +211,7 @@ async fn an_old_one_thats_on_keeps_its_place() {
     let gateway = home.gateway().clone();
     home.old.comes_back(&gateway);
     let refused = why(home.replaces());
-    assert_eq!(refused, "tower is online, so nothing can take its place");
+    assert_eq!(refused, "tower is online, so it can't be replaced");
     home.old.reports(&gateway, has("tower", &OURS));
     assert_eq!(why(home.replaces()), refused);
     assert_eq!(home.on(home.old.id), all(&OURS));

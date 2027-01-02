@@ -97,7 +97,7 @@ async fn a_public_one_asks_the_api_once_for_each_new_commit_and_never_in_between
         );
         assert_eq!(home.repository.requests(), (1, 1), "the first look");
         assert_eq!(home.looks(&known).await.as_ref(), Ok(&known));
-        assert_eq!(home.repository.requests(), (0, 1), "nothing new");
+        assert_eq!(home.repository.requests(), (0, 1), "no new permissions");
         home.repository.commits(&[SECOND]);
         let now = home.looks(&known).await.unwrap();
         assert_eq!((now.id, now.commit), (7, home.commit()));

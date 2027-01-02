@@ -310,7 +310,7 @@ mod tests {
         assert!(kept.exists());
         let left = someone_signs_in(&local_device, "ada@example.com");
         with_claude(&local_device, id);
-        assert!(!left.exists(), "nobody signs in there any more");
+        assert!(!left.exists(), "nobody signs in there anymore");
         local_device.set_state(State::default());
         assert!(!kept.parent().unwrap().exists());
     }

@@ -206,7 +206,7 @@ async fn a_second_yes_or_no_changes_nothing() {
     assert_eq!(office.yes_to(id, &looked).unwrap(), None);
     assert_eq!(office.state(id), Some(PermissionState::Approved));
     let why = office.says_no(id).unwrap_err().to_string();
-    assert!(why.contains("being done"), "{why}");
+    assert!(why.contains("in progress"), "{why}");
     let lines = office.gateway.audited(20).unwrap();
     let yeses = lines.iter().filter(|its| its.what.contains("do this"));
     assert_eq!(yeses.count(), 1);
@@ -338,7 +338,7 @@ async fn whats_impossible_now_is_over() {
     let outcome = office.asks("1", "Den").await.unwrap().outcome.unwrap();
     assert_eq!(
         (outcome.end, &*outcome.note),
-        (PermissionEnd::Over, "That device is gone.")
+        (PermissionEnd::Over, "That device was removed.")
     );
 }
 

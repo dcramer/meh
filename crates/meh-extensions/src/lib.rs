@@ -46,7 +46,7 @@ const MAX_ACTION_TOAST_BYTES: usize = 240;
 const READS_WITHIN: Duration = Duration::from_secs(30);
 const PAGE_GLANCE_REQUESTS: u32 = 5;
 const PAGE_GLANCE_READS_WITHIN: Duration = Duration::from_secs(10);
-const NOT_READ: &str = "It's only read once you keep this extension";
+const NOT_READ: &str = "Available once you keep this extension";
 const WIDGET_WORK: u64 = 200_000_000;
 const MAX_WIDGET_INPUT_BYTES: usize = 256 * 1024;
 
@@ -826,7 +826,7 @@ impl Extension {
             .map_err(|error| format!("plugin.json can't be read: {error}"))?;
         let is = ours_in(&package.manifest)?;
         if is.api > API {
-            return Err("it's made for a newer meh".to_owned());
+            return Err("it requires a newer version of meh".to_owned());
         }
         Ok(Self {
             id: it.name,
@@ -989,7 +989,7 @@ impl Extension {
                     );
                 }
                 let drawn: Drawn = serde_json::from_value(value)
-                    .map_err(|_| "it returned something that isn't a widget".to_owned())?;
+                    .map_err(|_| "it returned an invalid widget".to_owned())?;
                 if drawn.around != Around::default() {
                     return Err(
                         "a widget can't use ui.under, ui.search, ui.updated or a trail".to_owned(),
@@ -1066,8 +1066,11 @@ impl Extension {
     {
         if self.is.panel.is_none() {
             let (title, text) = match self.is.has_any_account_page() {
-                true => ("It has a page", "It's drawn once you keep it and sign in."),
-                false => ("Nothing open yet", "What it opens gets a panel of its own."),
+                true => (
+                    "This extension has a page",
+                    "It's available once you keep the extension and sign in.",
+                ),
+                false => ("Nothing open yet", "Anything it opens gets its own panel."),
             };
             return Ok(Drawn {
                 view: View::nothing_since(title, text),
@@ -1640,13 +1643,13 @@ impl Extension {
                     return Err(why);
                 }
                 CallOutcome::Asks(asks) if asks.is_empty() => {
-                    return Err("It never finished.".to_owned());
+                    return Err("The extension didn't return a result.".to_owned());
                 }
                 CallOutcome::Asks(asks) => asks,
             };
             so_far.asked += asks.len();
             if so_far.asked > MOST_ASKED {
-                return Err("It asked for too much, so meh stopped it.".to_owned());
+                return Err("Stopped: too many requests.".to_owned());
             }
             let answers = self.answers(call, &asks, &mut so_far, &host).await;
             outcome = sandbox.answers(asks.iter().map(|ask| ask.id).zip(answers))?;
@@ -1729,10 +1732,11 @@ impl Extension {
     }
 
     fn may_ask(&self, call: &Call, words: &str, so_far: &mut SoFar) -> Result<Ask, String> {
-        let ask: Ask = serde_json::from_str(words).map_err(|_| "this meh can't do that")?;
+        let ask: Ask =
+            serde_json::from_str(words).map_err(|_| "this version of meh doesn't support that")?;
         if let Some(named) = ask.lacks(&self.is) {
             return Err(format!(
-                "{} didn't say in plugin.json that it does that: {named}",
+                "{} didn't declare this capability in plugin.json: {named}",
                 self.id
             ));
         }

@@ -60,7 +60,7 @@ struct PairScreen: View {
                     Icon(name: "lock")
                         .foregroundStyle(look.quiet)
                         .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
-                    Text("Whoever opens meh on this \(Platform.device) can then run things on your devices.")
+                    Text("This \(Platform.device) will be able to run commands on your devices.")
                         .font(.control)
                         .foregroundStyle(look.text)
                         .fixedSize(horizontal: false, vertical: true)
@@ -133,8 +133,8 @@ struct PairScreen: View {
 
     private var explanation: String {
         let how = pasting
-            ? "On your computer, open Settings, then Devices, then Add device. Choose Phone, copy the link and paste it here."
-            : "On your computer, open Settings, then Devices, then Add device, and choose Phone. Point the camera at the code it shows."
+            ? "On your computer, open Settings > Devices > Add device. Choose Phone, copy the link and paste it here."
+            : "On your computer, open Settings > Devices > Add device, and choose Phone. Point the camera at the code it shows."
         if case .removed(let why) = gateway.standing, !why.isEmpty {
             let lead = why.hasSuffix(".") ? why : "\(why)."
             return "\(lead) \(how)"

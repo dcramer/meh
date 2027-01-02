@@ -179,8 +179,12 @@ impl Shell {
         let info = hub.index.workers.get(&worker);
         let on = hub.device_name(worker);
         let words = match &making.at {
-            None => info
-                .and_then(|info| Some(format!("Goes in {}.", info.projects.clones_to.as_ref()?))),
+            None => info.and_then(|info| {
+                Some(format!(
+                    "Will be created in {}.",
+                    info.projects.clones_to.as_ref()?
+                ))
+            }),
             Some(at) => Some(whats_there(at, &on)),
         };
         if making.at.is_none() {
@@ -199,7 +203,7 @@ impl Shell {
             }
             Some(files) => {
                 let first = named(&files.worth_a_look);
-                let first = first.map(|named| format!("Check these first: {named}"));
+                let first = first.map(|named| format!("Check these files first: {named}"));
                 let ink = look(cx).text;
                 content
                     .extend(first.map(|words| text(words, cx).text_color(ink).into_any_element()));
@@ -223,14 +227,21 @@ impl Shell {
                 1 => "Commit it".to_owned(),
                 count => format!("Commit all {count} files"),
             };
-            (title, "Threads get a copy.", Some(mark.clone()))
+            (
+                title,
+                "Included in every thread's worktree.",
+                Some(mark.clone()),
+            )
         });
         let none = (
-            "Leave them out",
-            "They stay there, but threads don't see them.",
+            "Don't commit them",
+            "They stay in the folder, but aren't available in threads.",
         );
         let none = match files.count {
-            1 => ("Leave it out", "It stays there, but threads don't see it."),
+            1 => (
+                "Don't commit it",
+                "It stays in the folder, but isn't available in threads.",
+            ),
             _ => none,
         };
         let none = (none.0.to_owned(), none.1, None);

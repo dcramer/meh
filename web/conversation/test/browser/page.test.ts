@@ -457,7 +457,7 @@ test("a page that leaves as soon as it's there is loaded again once, and then sa
   const isOver = (times: number) => tab.until(`return document.querySelectorAll('.still .link').length === 1 && given.filter((said) => said === 'Here').length === ${times}`);
   await isOver(2);
   await tab.run(atRest);
-  assert.equal(await tab.run("return document.querySelector('.still .link').parentElement.textContent"), "No answer. Try again");
+  assert.equal(await tab.run("return document.querySelector('.still .link').parentElement.textContent"), "No response. Try again");
   await tab.run("document.querySelector('.still .link').click()");
   await isOver(3);
   await tab.run("document.querySelector('.scroll').style.height = '0'");
@@ -471,7 +471,7 @@ test("a page whose address never comes says there was no answer, and can be trie
   const silent = `if (window === top) { const { heard } = window; window.heard = (said) => (said.call === "frame" && window.hurries ? posted.push(said) : heard(said)) }`;
   const { tab } = await host.open("paused", { before: GIVEN + HURRIES + silent, height: 1600, servesEdited: true, edit: besideAPage(HERE) });
   await tab.until("return document.querySelectorAll('.still .link').length === 2");
-  assert.equal(await tab.run("return document.querySelector('.still .link').parentElement.textContent"), "No answer. Try again");
+  assert.equal(await tab.run("return document.querySelector('.still .link').parentElement.textContent"), "No response. Try again");
   await tab.run("window.hurries = false; for (const again of document.querySelectorAll('.still .link')) again.click()");
   await tab.until("return given.length === 2 && document.querySelectorAll('iframe').length === 2");
 });
@@ -756,7 +756,7 @@ test("a picture that can't be had says so", async () => {
   const seq = scene.summary.seq + 1;
   const image = { type: "image", mime: "image/png", data: { blob: { id: "gone", bytes: 9 } } };
   await append(tab, { seq, at_ms: NOW, kind: "shown", by: "show", content: [image] }, { ...scene.summary, seq });
-  await tab.until("return [...document.querySelectorAll('.gallery figcaption')].some((n) => n.textContent.startsWith(\"Couldn't load this\"))");
+  await tab.until("return [...document.querySelectorAll('.gallery figcaption')].some((n) => n.textContent.startsWith(\"Couldn't load content\"))");
 });
 
 test("a file that isn't text can be saved but not copied", async () => {

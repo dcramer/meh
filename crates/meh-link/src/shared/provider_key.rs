@@ -193,7 +193,7 @@ impl State {
             (None, _) => Ok(()),
             (Some(_), None) => Err(format!("{name} was removed")),
             (Some(began), Some(now)) if began == now => Ok(()),
-            (Some(_), Some(_)) => Err(format!("{name} was updated meanwhile. Sign in again")),
+            (Some(_), Some(_)) => Err(format!("{name} was updated in the meantime. Sign in again")),
         }
     }
 

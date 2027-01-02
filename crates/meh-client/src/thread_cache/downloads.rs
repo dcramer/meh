@@ -284,7 +284,7 @@ async fn whole(
     if marks.into_iter().flatten().any(|mark| mark != sum) {
         let anew = part.starts_over().await;
         anew.map_err(|error| unwritten(&error))?;
-        return Err(ClientError::Unreadable("it isn't what was sent".into()));
+        return Err(ClientError::Unreadable("the download is damaged".into()));
     }
     let mime = about.mime;
     let picture = Picture { mime, bytes };

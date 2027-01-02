@@ -161,7 +161,7 @@ impl Actor {
             return Err(WorkerError::NotRunning);
         }
         let text = format!(
-            "Stopped what it left running: {}.",
+            "Stopped leftover background processes: {}.",
             formatting::all(&stopped)
         );
         self.record(EventKind::note(text));

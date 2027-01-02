@@ -109,7 +109,7 @@ test("a viewer that doesn't answer can be tried again", async () => {
   const { tab } = await host.open("models", { before: NOTES + breaks + HURRIES, height: 1200 });
   await tab.run(`${atRest} ${PRESS}`);
   await tab.until("return document.querySelector('.media-line .link')");
-  assert.equal(await line(tab), "No answer. Try again");
+  assert.equal(await line(tab), "No response. Try again");
   assert.equal(await tab.run("return document.querySelectorAll('.viewed iframe').length"), 0);
   assert.equal((await said(tab, "leaveMedia")).length, 1, "it holds up nothing else");
 });

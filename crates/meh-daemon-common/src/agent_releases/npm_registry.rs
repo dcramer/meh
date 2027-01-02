@@ -29,7 +29,7 @@ pub enum NpmError {
     Fetch(#[from] FetchError),
     #[error("{0} isn't signed with npm's key, so it wasn't used")]
     Signature(String),
-    #[error("npm didn't say what {0} is")]
+    #[error("npm returned no details for {0}")]
     Unreadable(String),
     #[error("couldn't ask npm about {0}")]
     Unreachable(String),

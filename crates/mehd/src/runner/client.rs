@@ -2294,7 +2294,7 @@ impl Runtime for Arc<Runners> {
                 RunnerReply::Shows { picture } => Ok(picture),
                 RunnerReply::Error { message } => Err(message),
                 RunnerReply::Unsupported { .. } => {
-                    Err("this thread still runs with an older meh".to_owned())
+                    Err("this thread still runs on an older version of meh".to_owned())
                 }
                 other => Err(format!("unexpected screen reply: {other:?}")),
             }

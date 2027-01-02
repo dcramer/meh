@@ -277,7 +277,7 @@ fn what(what: &Happened, is_archived: bool) -> String {
         Happened::Failed { .. } => "Failed".into(),
         Happened::Unread { about, .. } => match about {
             About::PullRequest => "Pull request needs a fix".into(),
-            About::Held => "Waits for a message".into(),
+            About::Held => "Waiting for a message".into(),
             About::Other => "Unread".into(),
         },
         Happened::Finished => "Finished".into(),

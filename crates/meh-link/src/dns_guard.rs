@@ -42,15 +42,15 @@ pub struct PublicDnsResolver {
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("that name leads to no public address")]
+#[error("that name has no public address")]
 struct NotPublic;
 
 #[derive(Debug, thiserror::Error)]
-#[error("couldn't tell where that address leads")]
+#[error("couldn't resolve that address")]
 struct Undetermined;
 
 #[derive(Debug, thiserror::Error)]
-#[error("that name leads to a cloud's metadata")]
+#[error("that name points to a cloud metadata address")]
 struct CloudMetadata;
 
 pub type BoxError = Box<dyn Error + Send + Sync>;

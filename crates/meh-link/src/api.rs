@@ -1739,9 +1739,9 @@ mod tests {
             is_outdated,
             is_given: false,
         };
-        let missing = "Codex isn't installed yet: no network. It keeps trying";
+        let missing = "Codex isn't installed yet: no network. Retrying";
         assert_eq!(failure(false).words("Codex"), missing);
-        let outdated = "Codex is too old: no network. It keeps trying";
+        let outdated = "Codex is too old: no network. Retrying";
         assert_eq!(failure(true).words("Codex"), outdated);
     }
 
@@ -1757,7 +1757,7 @@ mod tests {
             ..NewVersion::default()
         };
         let why = "0.4.4 stopped 3 times, so meh rolled it back.";
-        let again = format!("{why} It'll try again within a day.");
+        let again = format!("{why} meh will try again within a day.");
         assert_eq!(says(&new, true), Some(again));
         assert_eq!(says(&new, false).as_deref(), Some(why));
         new.version = "0.4.4-dev.9".into();
@@ -1802,7 +1802,7 @@ mod tests {
         assert!(had_no_room.went_wrong());
         assert!(!had_no_room.went_back(), "it can still work");
         assert!(had_no_room.brings(&build("0.4.4", "a")), "it tries itself");
-        let why = "0.4.4 is out. no network. It'll try again within a day.";
+        let why = "0.4.4 is available. no network. meh will try again within a day.";
         assert_eq!(says(&had_no_room, true).as_deref(), Some(why));
     }
 

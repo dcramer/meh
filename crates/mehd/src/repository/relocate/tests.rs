@@ -98,8 +98,11 @@ fn what_cant_move_stays() {
     let tree = repo.thread("One").folder().to_owned();
     let why = |from: &Path, to: &Path| check_relocate(from, to).unwrap_err().to_string();
     assert_eq!(why(&tree, &to), "it's a worktree of another repository");
-    assert_eq!(why(&from, &tree), "there's something at that path already");
-    assert_eq!(why(&from, &from.join("in")), "that's inside itself");
+    assert_eq!(why(&from, &tree), "that path already exists");
+    assert_eq!(
+        why(&from, &from.join("in")),
+        "that path is inside the folder being moved"
+    );
     fs::write(from.join(".git/index.lock"), "").unwrap();
     let why = move_repository(&from, &to).unwrap_err().to_string();
     assert!(why.contains("index.lock"), "{why}");

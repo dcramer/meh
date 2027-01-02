@@ -12,7 +12,7 @@ to list every device with an issue.
 ✓ mehd 0.2.1 is running
 ✗ not connected to forge. Check that it's on, and on the same network
   or VPN as this device
-✓ it starts by itself
+✓ it starts automatically
 ✓ Claude Code: 2.1.352 (Claude Code), with no sign-in of its own
 ```
 
@@ -42,7 +42,7 @@ login if it's a headless Mac.
 Check that at least one online worker matches your project, profile, and any device or tags you chose. See
 [Where a thread runs](/docs/placement/) for how meh picks a worker.
 
-### "It keeps being cut off, so now it waits for you"
+### "This thread was interrupted repeatedly"<a id="it-keeps-being-cut-off-so-now-it-waits-for-you" />
 
 Check the thread's last output and run `meh logs` on that worker to see what stopped it, such as a build running out of memory. Then
 send a message to continue. meh paused the thread because `mehd` or the agent stopped more than **3 times in an hour**.
@@ -73,7 +73,7 @@ than the one you picked.
 
 ## Adding a device fails
 
-### "Couldn't get into atlas"
+### "Couldn't connect to atlas"<a id="couldnt-get-into-atlas" />
 
 Test `ssh atlas` in a terminal to see why SSH failed, or click **Use a command instead**. During first-time setup of meh, both SSH
 and remote setup failures show **"Couldn't set up"**.

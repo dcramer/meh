@@ -330,7 +330,7 @@ impl Shell {
             ClientError::Lost => {
                 format!("If the move didn't finish, {old} is still your gateway.")
             }
-            _ => format!("Nothing moved, and {old} is still your gateway."),
+            _ => format!("Nothing was moved. {old} is still your gateway."),
         };
         let why = format!("{} {still}", sentence(&error.to_string()));
         let was_cancelled = self.hub.read(cx).cancels_move;
@@ -360,11 +360,13 @@ impl Shell {
             let look = look(cx);
             let words = match (&bring.updating, bring.doing) {
                 (Some(name), _) => {
-                    format!("Updating mehd on {name} first. It starts again, which takes a moment.")
+                    format!("Updating mehd on {name} first. It restarts, which takes a moment.")
                 }
                 (None, Doing::Joining) => format!("Connecting {old} to {new}"),
                 (None, Doing::Letting) => format!("Connecting {new} to {old}"),
-                _ => format!("Moving everything to {new}. {old} keeps it all until that's done."),
+                _ => format!(
+                    "Moving everything to {new}. {old} keeps everything until the move is done."
+                ),
             };
             let slow = self.hub.read(cx).index.slow_move.as_ref();
             let slow = slow.filter(|slow| slow.to == bring.there.gateway);
@@ -396,7 +398,7 @@ impl Shell {
                 |has| format!("It has {has}, so it can't just join {old}."),
             );
             let join = format!("Let it join {old}");
-            let joins = "Its threads, projects and the agents signed in there come along. The rest of its settings and its keys are deleted.";
+            let joins = "Keeps its threads, projects and agent sign-ins. Deletes its other settings and keys.";
             let join = answer("let-join", join, joins, false, cx)
                 .child(chevron(cx))
                 .on_click(cx.listener(|shell, _, window, cx| shell.let_it_join(window, cx)));
@@ -404,7 +406,7 @@ impl Shell {
             let use_it = answer(
                 "use-it",
                 uses,
-                "You decide next what moves there.",
+                "You'll choose what to move next.",
                 false,
                 cx,
             )
@@ -420,11 +422,11 @@ impl Shell {
         }
         if bring.asks == Asks::AboutOld {
             let others = self.who_else_uses_it(cx);
-            let joins = "Its threads, projects and the agents signed in there come along. The rest of its settings are deleted. Threads that used an API key or a sign-in made for every device can't go on.".to_owned();
+            let joins = "Keeps its threads, projects and agent sign-ins. Deletes its other settings. Threads that use a shared API key or sign-in will stop working.".to_owned();
             let join = answer("join", format!("Yes, for {new}"), joins, false, cx)
                 .child(chevron(cx))
                 .on_click(cx.listener(|shell, _, window, cx| shell.keep_old_as_worker(window, cx)));
-            let stays = "It stays a gateway of its own, with its threads and settings. You can go back to it.".to_owned();
+            let stays = "It stays a separate gateway and keeps its threads and settings. You can switch back to it.".to_owned();
             let stay = answer("stay", "No, leave it as it is", stays, false, cx)
                 .child(chevron(cx))
                 .on_click(cx.listener(|shell, _, window, cx| shell.leave_old_alone(window, cx)));
@@ -455,7 +457,7 @@ impl Shell {
             let use_it = answer(
                 "use-theirs",
                 format!("Use what's on {new}"),
-                format!("Nothing from {old}'s settings comes along."),
+                format!("Settings on {old} aren't moved."),
                 false,
                 cx,
             )
@@ -494,7 +496,7 @@ impl Shell {
             content.push(fact(
                 format!("Deleted from {new}"),
                 format!(
-                    "{has}, with its settings, API keys and sign-ins. Its threads stay. Clients and devices that use it have to be added again."
+                    "{has}, with its settings, API keys and sign-ins. Its threads are kept. Clients and devices that use it have to be added again."
                 ),
             ));
         }
@@ -504,7 +506,7 @@ impl Shell {
         ));
         content.push(fact(
             format!("Stays on {old}"),
-            format!("Its threads and their code. It keeps running threads, now for {new}."),
+            format!("Its threads and their code. It keeps running threads, connected to {new}."),
         ));
         content.push(
             text(

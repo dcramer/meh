@@ -111,7 +111,7 @@ impl ExportError {
             }
             Self::TooManyEntries => format!("{path} has too many files in it"),
             Self::UnsupportedEntry { name } => {
-                format!("{path} has {name} in it, which is a link or no plain file")
+                format!("{path} contains {name}, which is a symlink or not a regular file")
             }
             Self::Changed => format!("{path} changed while it was copied"),
             Self::RunnerOutdated => {

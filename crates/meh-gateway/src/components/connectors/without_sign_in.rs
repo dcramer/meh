@@ -93,7 +93,7 @@ async fn run_probe(
     request: &ProbeRequest,
 ) -> std::result::Result<ProbeResult, Refusal> {
     let McpServer::Http { url, .. } = &request.config.server else {
-        return Err("it isn't a server on the web".into());
+        return Err("it isn't a remote server".into());
     };
     let hidden = Hidden::new(request.secrets.values(), None);
     let address = Address {

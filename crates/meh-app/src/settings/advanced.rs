@@ -43,7 +43,7 @@ impl Shell {
         if !can_admin {
             content.push(
                 ui::quiet(
-                    "This app can't change these settings. Allow it on another device, under Settings, then Devices.",
+                    "This app can't change these settings. Allow it on another device, in Settings > Devices.",
                     cx,
                 )
                 .into_any_element(),

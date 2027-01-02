@@ -52,8 +52,8 @@ use std::collections::BTreeSet;
 const NEWER: &str = "This needs a newer meh on your gateway";
 const CHANGED: &str = "This changed since you looked at it";
 const ANSWERED_DIFFERENTLY: &str =
-    "this was answered already, but not for the same ones. That answer counts";
-const IS_BEING_DONE: &str = "somebody said yes already, and it's being done";
+    "this request was already answered with different choices, and that answer applies";
+const IS_BEING_DONE: &str = "this request was already approved and is in progress";
 
 pub fn routes() -> Routes {
     Routes::default()

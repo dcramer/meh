@@ -27,7 +27,7 @@ mod tests;
 
 pub use endpoints::*;
 
-pub(crate) const MAY_HAVE_WORKED: &str = "That may have worked";
+pub(crate) const MAY_HAVE_WORKED: &str = "Couldn't confirm the change";
 const UNTIL_ITS_SENT: Duration = Duration::from_secs(10);
 pub(crate) const FOR_A_DROP: Duration = Duration::from_secs(60);
 const BETWEEN_TRIES: Duration = Duration::from_secs(1);

@@ -81,7 +81,7 @@ impl SendFailure {
             Self::Redirected(status) => {
                 format!("{host} tried to redirect ({})", status.as_u16())
             }
-            Self::ServerError(status) => format!("{host} answered {}", status.as_u16()),
+            Self::ServerError(status) => format!("{host} returned HTTP {}", status.as_u16()),
             Self::Unread { why, .. } => why.clone(),
         }
     }

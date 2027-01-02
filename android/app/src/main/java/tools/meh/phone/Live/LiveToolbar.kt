@@ -52,8 +52,8 @@ internal fun Dock(picture: LivePicture, capture: () -> Unit) {
         } else if (glass.canFollow) {
             IconButton("locate-fixed", "Follow the agent", glass.follows) { picture.does("follows") }
         }
-        IconButton("scan", "See it all", glass.seesAll) { picture.does("sees_all") }
-        IconButton("camera", "Add a picture to your message") { if (picture.hasPicture) capture() }
+        IconButton("scan", "Fit to screen", glass.seesAll) { picture.does("sees_all") }
+        IconButton("camera", "Add an image to your message") { if (picture.hasPicture) capture() }
     }
 }
 

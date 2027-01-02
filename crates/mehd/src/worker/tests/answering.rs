@@ -119,7 +119,10 @@ async fn a_threads_answer_doesnt_let_a_thread_go_on_that_waits_for_the_person() 
     assert_eq!(summary.waits_for_you, Some(WaitsForYou::OutOfTurns));
     assert_eq!(bench.fake.heard().len(), before);
     let why = bench.why_its_unread(thread).unwrap();
-    assert!(why.contains("\"Parent\" wrote to it."), "{why}");
+    assert!(
+        why.contains("\"Parent\" sent a message to this thread."),
+        "{why}"
+    );
 
     bench.say_as_a_person(thread, "go on").await;
     bench.started().await;

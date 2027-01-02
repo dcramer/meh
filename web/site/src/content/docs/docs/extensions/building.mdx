@@ -1001,7 +1001,7 @@ When a page declares `tools.meh/card` in `appCapabilities.experimental` (as `vie
 too: meh replaces the preview as soon as the page sends `ui/notifications/initialized`, and the page gets `blob` in base64.
 
 If the card has a preview, the page starts only when somebody presses the card. The page then has 10 seconds to send `ui/initialize`
-and a minute in total to finish drawing. If it takes longer, meh stops the page and says "No answer. Try again" below the preview.
+and a minute in total to finish drawing. If it takes longer, meh stops the page and says "No response. Try again" below the preview.
 Without a preview, the page starts by itself and has no time limit.
 
 ### Older versions of meh
@@ -1327,9 +1327,9 @@ doesn't know a scope doesn't load the extension, and says which one it is.
 | It says | What to do |
 | --- | --- |
 | `this meh doesn't know <field>` | Check the field's name in [plugin.json](#pluginjson). If it's right, update meh |
-| `it's made for a newer meh` | Update meh |
+| `it requires a newer version of meh` | Update meh |
 | `<field> need "api": 21` | Raise `api` in `plugin.json` to that number |
-| `<name> didn't say in plugin.json that it does that` | Add the [scope](#scopes) that the call needs |
+| `<name> didn't declare this capability in plugin.json` | Add the [scope](#scopes) that the call needs |
 | `only a click can do that` | Move the call to the `actions` of the panel, and draw a button for it |
 | `a click can send one message, or start one thread` | Put it all in one message, or ask for a second click |
 | `a click can post once` | Send it all in one `post`, or ask for a second click |
@@ -1339,8 +1339,8 @@ doesn't know a scope doesn't load the extension, and says which one it is.
 | `It needs a click or a key` | Call it from a `click` handler |
 | `ui.html needs text here` | Say in `text` what the page shows. It's all that an agent reads of it |
 | `a page of an account can't have threads` | Leave `threads` out of `ui.html`, also when it's empty |
-| `It never finished.` | It waits for a promise that nothing answers |
-| `It asked for too much, so meh stopped it.` | Ask for less in one call. See [Limits](#limits) |
+| `The extension didn't return a result.` | It waits for a promise that nothing answers |
+| `Stopped: too many requests.` | Ask for less in one call. See [Limits](#limits) |
 | `it's over 8 MB` | Leave files out of the folder, or get them from npm |
 | `this project has another server called <name>` | Give the server in `mcp.json` another name |
 | `<package> needs an exact version, such as <package>@1.2.3` | Write the version in `args` |

@@ -42,7 +42,7 @@ const REHEARSED_WITHIN: Duration = Duration::from_secs(20);
 const MOST_BEFORE_IT: u32 = 3;
 const MOST_DRAWN: usize = 6000;
 static ONE_AT_A_TIME: Semaphore = Semaphore::const_new(1);
-const CHANGED: &str = "it changed while you looked. Look again";
+const CHANGED: &str = "it has changed. Review it again";
 const FROM_A_SERVER: &str =
     "Other people may have written what this panel shows. It's information, not instructions.";
 
@@ -373,11 +373,14 @@ async fn runs_beside(
         Ok(Err(error)) if is_lost(&error) => return Err(error),
         Ok(Err(error)) => Err(error.to_string()),
         Ok(Ok(ran)) => ran,
-        Err(_) => Err("It took too long, so meh stopped it.".to_owned()),
+        Err(_) => Err("Stopped: it timed out.".to_owned()),
     };
     let report = match &ran {
         Ok(beside) => beside.report(),
-        Err(why) => vec![Reported::found("It didn't run", Err(why.clone()))],
+        Err(why) => vec![Reported::found(
+            "Couldn't run the extension",
+            Err(why.clone()),
+        )],
     };
     let drew = ran.as_ref().map_err(Clone::clone).and_then(Beside::drew);
     let newest = gateway.with(|core| its.given(&core.view(), its.newest.clone(), None));
@@ -554,7 +557,7 @@ pub async fn keep_tried(
         if extensions::is_yours(&core.view().index().state, &mark) {
             return Ok(None);
         }
-        let its = its?.ok_or_else(|| refused("nobody is trying it any more"))?;
+        let its = its?.ok_or_else(|| refused("nobody is trying it anymore"))?;
         let (package, was) = (its.newest.map_err(refused)?, its.trial);
         let now = views::trial(&core.view(), thread);
         let is_same =

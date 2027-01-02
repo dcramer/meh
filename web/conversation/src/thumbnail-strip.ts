@@ -44,7 +44,7 @@ export class Glimpses {
       else if (trouble === "not now") whenBack(glimpse, () => void view.bring());
     };
     const view = new PictureView(picture.block, { waits: true, found });
-    const glimpse: HTMLButtonElement = el("button", { class: "tile", label: name ? `Look at ${name}` : "Look at this image", onclick: () => {
+    const glimpse: HTMLButtonElement = el("button", { class: "tile", label: name ? `View ${name}` : "View image", onclick: () => {
       const here = this.#here;
       this.#context.look(here, here.findIndex(({ key }) => key === picture.key), glimpse);
     } }, view.el);

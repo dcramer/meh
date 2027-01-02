@@ -25,7 +25,7 @@ struct PendingAttachment: Identifiable, Equatable {
 }
 
 struct StillAttaching: LocalizedError {
-    var errorDescription: String? { "Still attaching a file. Give it a second." }
+    var errorDescription: String? { "Still attaching a file. Try again in a moment." }
 }
 
 struct Brought: Sendable {
@@ -239,7 +239,7 @@ struct AttachButton: View {
             if Camera.canTakePhoto { Button("Camera", action: takePhoto) }
             Button("Photos") { picksPhotos = true }
             Button("Files") { picksFiles = true }
-            if UIPasteboard.general.hasImages { Button("Paste picture", action: paste) }
+            if UIPasteboard.general.hasImages { Button("Paste image", action: paste) }
         } label: {
             Icon(name: "paperclip", size: Size.iconAlone)
                 .foregroundStyle(look.quiet)

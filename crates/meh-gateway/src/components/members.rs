@@ -80,7 +80,7 @@ fn is_over(step: &Step, device: DeviceId, before: &Device) -> Option<Raised> {
         goes_on: false,
         is_read: true,
         flag: Flag {
-            title: format!("{}'s key was in two places", before.name),
+            title: format!("{} had a duplicate key", before.name),
             of: None,
             did: Some(did.to_owned()),
             icon: Icon::Key,
@@ -167,13 +167,13 @@ pub fn replace(step: &mut Step, caller: &Caller, asked: &ReplaceDevice) -> Resul
     }
     let name = |id| step.settings().device_name(id);
     if is_on(step.index(), old) || step.is_linked(old) {
-        let why = format!("{} is online, so nothing can take its place", name(old));
+        let why = format!("{} is online, so it can't be replaced", name(old));
         return Err(GatewayError::Worker(why.into()));
     }
     if !is_the_same_computer(step.index(), device, old) {
         let (device, old) = (name(device), name(old));
         let why = format!(
-            "{device} isn't the same computer as {old}. If you don't use {old} any more, remove it"
+            "{device} isn't the same computer as {old}. If you don't use {old} anymore, remove it"
         );
         return Err(GatewayError::Worker(why.into()));
     }

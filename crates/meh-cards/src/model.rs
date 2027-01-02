@@ -268,7 +268,7 @@ impl<'a> Glb<'a> {
         }
         let triangles = model.triangles();
         if triangles == 0 {
-            return Err("has nothing in it to show".into());
+            return Err("is empty".into());
         }
         if triangles > MOST_TRIANGLES {
             return Err(format!(
@@ -416,7 +416,7 @@ mod tests {
                 cube_with("buffers", json!([{"uri": "a.bin"}])),
                 "other files",
             ),
-            (cube_with("nodes", json!([])), "nothing in it"),
+            (cube_with("nodes", json!([])), "is empty"),
             (cube_with("accessors", many), "2000001 triangles"),
             (b"glTF".to_vec(), "damaged"),
             (glb(&cube(), b"")[..90].to_vec(), "damaged"),

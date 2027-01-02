@@ -340,7 +340,7 @@ impl TestRunner {
                 CallOutcome::Said(words) => return Ok(words),
                 CallOutcome::Failed(why) => return Err(why),
                 CallOutcome::Asks(asks) if asks.is_empty() => {
-                    return Err("It never finished.".to_owned());
+                    return Err("The extension never finished.".to_owned());
                 }
                 CallOutcome::Asks(asks) => {
                     let all = asks.into_iter();

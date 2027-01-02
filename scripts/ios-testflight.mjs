@@ -5,8 +5,8 @@ import { ownStore } from './app-store.mjs';
 const GROUP = 'Beta';
 const LONGEST_NOTES = 4000;
 const NO_NOTES = {
-  nightly: "Straight from main. It's newer than a release, and it may break.",
-  stable: 'A new version of meh. What it brings is on GitHub.',
+  nightly: "The latest build from main. It may be unstable.",
+  stable: "A new version of meh. See what's new on GitHub.",
 };
 const LOOK_EVERY = 30_000;
 const PROCESSED_WITHIN = 60 * 60_000;

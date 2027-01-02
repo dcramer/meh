@@ -229,7 +229,7 @@ export class PublishingService {
       return outcome === "sent" ? json({}) : refused(429, "reported_enough", "This page was already reported. Thank you.");
     } catch (error) {
       console.error("report_failed", error);
-      return refused(503, "unavailable", "Couldn’t send it. Try again in a minute.");
+      return refused(503, "unavailable", "Couldn’t send report. Try again in a minute.");
     }
   }
 
@@ -266,11 +266,11 @@ export class PublishingService {
         break;
       case "suspend":
         if (!reason) return refused(400, "invalid", "Send a reason");
-        if (!account) return refused(409, "no_owner", "This link is from before sign-ins, so nobody is known. Remove it instead");
+        if (!account) return refused(409, "no_owner", "This link was published before sign-ins were required, so it has no owner. Remove it instead");
         await this.#publications.suspend(account, reason, githubId);
         break;
       case "unsuspend":
-        if (!account) return refused(409, "no_owner", "This link is from before sign-ins, so nobody is known");
+        if (!account) return refused(409, "no_owner", "This link was published before sign-ins were required, so it has no owner");
         await this.#publications.unsuspend(account, githubId);
         break;
     }

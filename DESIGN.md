@@ -231,13 +231,16 @@ worded. The personality below is only for the places listed under “One joke at
 - **Use the standard term, even if it's longer or technical:** snooze, decline, resume, attachment, API key, unexpected response.
   Don't describe something that has a name.
 - **Name the subject.** “This project”, “Your answer”, “GitHub”. Write “it”, “that” or “the one” only if the same sentence, or the
-  title right above, names what it stands for.
+  title right above, names what it stands for. In a list or far down a page, name it again. “This device” is only the one
+  they're holding.
 - **Software doesn't talk, want, wait its turn, come along or go.** It returns, rejects, requires, queues, moves and deletes.
 - **State the fact, not a scene or a lesson.** What will the phone be able to do? Don't tell what somebody might do with it.
 - **Keep a warning to a few words.** Explain or advise only if the person has to act. Never put a caveat under a list they choose from.
 - **Say it once.** A spinner beside “Updating” is enough, and so is a name, an icon or a lit button. Add a second line only for
   what they'd ask next.
 - **Leave out how meh works inside,** unless they have to do something about it, such as keep the app open.
+- **Use one term for one thing.** US spelling: canceled, anymore. An image, not a picture. Characters, not letters. A key or
+  sign-in is rejected, a server responds, a setting is turned on or off. Write a path as Settings > Devices.
 - **Write full, ordinary sentences** where a label won't do. Use contractions and “you”. Don't clip a sentence until it's a riddle.
 
 To check a line, imagine it in GitHub, Linear or macOS. If it would stand out there, rewrite it.

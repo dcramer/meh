@@ -35,7 +35,7 @@ test("an opened step tells what was cleared from what never was", async () => {
   const steps = await all(tab, ".output");
   const ends = steps.map((said) => said.match(/(The rest and its output expired|Output expired|No output)/)?.[0] ?? null);
   assert.deepEqual(ends, ["Output expired", "No output", "Output expired", "The rest and its output expired", "Output expired", null]);
-  assert.match(steps[2]!, /It ended with exit\scode\s1\.$/);
+  assert.match(steps[2]!, /Exited with exit\scode\s1\.$/);
   assert.match(steps[3]!, /^\$ python3.*…The rest/s);
   assert.match(steps[5]!, /Checked 214 files/);
 });

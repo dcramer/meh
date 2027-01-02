@@ -597,7 +597,7 @@ struct Sidebar: View {
                 .focused($searching)
                 .named("Jump to anything")
                 if isLooking || !looking.isEmpty {
-                    IconButton(icon: "x", name: "Stop looking", action: stopLooking)
+                    IconButton(icon: "x", name: "Close search", action: stopLooking)
                 }
             }
             .padding(.leading, 14)
@@ -926,7 +926,7 @@ private struct ReachabilitySheet: View {
                     detailRow("Address", value: address, isMono: true)
                 }
                 if let lastHeard = gateway.lastHeardAt {
-                    detailRow("Last heard", value: lastHeard.formatted(.relative(presentation: .named)))
+                    detailRow("Last connected", value: lastHeard.formatted(.relative(presentation: .named)))
                 }
                 if gateway.outboxWaiting > 0 {
                     let count = gateway.outboxWaiting

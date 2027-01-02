@@ -277,7 +277,7 @@ impl CommandProxy {
             match request.headers().get(PROXY_AUTHORIZATION) {
                 None => return proxy_auth_required(),
                 Some(key) if is_key(key.as_bytes(), &key_for(&self.key)) => {}
-                Some(_) => return forbidden("that command isn't running any more"),
+                Some(_) => return forbidden("that command isn't running anymore"),
             }
         }
         let asked = match &transport {
@@ -456,7 +456,7 @@ impl CommandProxy {
             json_error(StatusCode::BAD_GATEWAY, &why)
         };
         let Ok(url) = url.parse() else {
-            return failed("that isn't an address");
+            return failed("that isn't a valid URL");
         };
         let mut upstream_request = reqwest::Request::new(parts.method, url);
         *upstream_request.headers_mut() = self.strip_key_and_hop_headers(parts.headers);

@@ -63,7 +63,7 @@ fn nobody_is_in(group: &String, state: &State) -> Option<String> {
     let projects = state.projects.values().map(|its| &its.group);
     let chats = state.chats.values().map(|its| &its.group);
     let has_one = projects.chain(chats).any(|its| its.as_ref() == Some(group));
-    (!has_one).then(|| format!("No project is in {group}, so nothing can use it."))
+    (!has_one).then(|| format!("No projects are in {group} yet."))
 }
 
 impl Shell {
@@ -149,7 +149,7 @@ fn new_group(pick: PickGroup) -> Line {
     Line::new("New group…", move |shell, window, cx| {
         let pick = pick.clone();
         shell.ask_for(
-            "What's the new group called? Something like Work or Personal.",
+            "Group name, such as Work or Personal.",
             "",
             "Add group",
             move |shell, typed, _, cx| {

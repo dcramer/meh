@@ -167,7 +167,7 @@ internal fun ColumnScope.ModelsPage(gateway: Gateway, key: String, name: String,
         }
         if (models == null) {
             val waits = page?.str("waits").orEmpty()
-            if (page == null || page.bool("is_coming")) Waiting(waits.ifEmpty { "Getting its models" })
+            if (page == null || page.bool("is_coming")) Waiting(waits.ifEmpty { "Loading models" })
             else Text(waits, style = Type.control, color = look.quiet)
             return@Column
         }

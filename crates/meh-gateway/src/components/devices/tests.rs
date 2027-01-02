@@ -114,7 +114,7 @@ async fn a_debug_report_names_who_is_off_and_who_is_slow_and_has_the_rest() {
     tokio::time::advance(REPORTS_WITHIN).await;
     let report = asking.await.unwrap().unwrap();
     let parts: Vec<_> = report.split("\n\n").collect();
-    let told = "== gpu-3\nNo report: gpu-3 took too long to answer";
+    let told = "== gpu-3\nNo report: gpu-3 took too long to respond";
     assert!(parts[0].starts_with("meh gateway "), "{report}");
     assert_eq!(parts.last().unwrap(), &"== gpu-4\nOffline");
     assert!(parts.contains(&"== gpu-2\nall is well"), "{report}");

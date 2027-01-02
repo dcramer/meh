@@ -62,7 +62,7 @@ fn authorize_request(
     if current != *expected || !target.is_for_one_of(&ours.commands) {
         return Err(CHANGED.to_owned());
     }
-    let url = Url::parse(url).map_err(|_| "that isn't an address".to_owned())?;
+    let url = Url::parse(url).map_err(|_| "that isn't a valid URL".to_owned())?;
     let host = url.host_str().unwrap_or_default();
     let is_mcp_server_host =
         |host: &str| kept.service.as_ref().is_some_and(|svc| svc.host() == host);
@@ -87,7 +87,7 @@ fn resolve_credentials(
     let value = value.filter(|_| is_valid_or_renewable);
     let value = value.ok_or_else(|| match is_valid_or_renewable {
         true => format!("meh couldn't renew your sign-in to {host}. Run it again"),
-        false => format!("{host} wants you to sign in to it again in meh"),
+        false => format!("{host} requires you to sign in again in meh"),
     })?;
     let http = sign_ins::guarded(view)?;
     let token = Token { word, value };
@@ -165,7 +165,7 @@ pub async fn proxy_request(
             let host = url.host_str().unwrap_or_default();
             text_response(
                 StatusCode::BAD_GATEWAY,
-                format!("{host} answered in a form meh can't check"),
+                format!("{host} returned an unexpected response"),
             )
         }
         Ok(response) => {

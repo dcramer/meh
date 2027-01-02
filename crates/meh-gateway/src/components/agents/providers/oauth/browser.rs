@@ -63,11 +63,12 @@ impl Attempt {
         if let Some(answer) = &self.answer {
             return match answer.back == back {
                 true => Ok(Answered::Again),
-                false => Err(refused("that sign-in was answered already")),
+                false => Err(refused("that sign-in is already complete")),
             };
         }
-        let url = Url::parse(back)
-            .map_err(|_| refused("that isn't the address you were sent back to. Copy all of it"))?;
+        let url = Url::parse(back).map_err(|_| {
+            refused("that isn't the address you were redirected to. Copy the full address")
+        })?;
         let said: BTreeMap<_, _> = url.query_pairs().collect();
         let get = |name: &str| said.get(name).map(AsRef::<str>::as_ref);
         let error = get("error");
@@ -77,7 +78,7 @@ impl Attempt {
         };
         if !is_its_answer {
             return Err(refused(
-                "that answer belongs to another sign-in. Start again",
+                "that response belongs to another sign-in. Start again",
             ));
         }
         match error {
@@ -86,7 +87,8 @@ impl Attempt {
             None => {}
         }
         let code = get("code").filter(|code| !code.trim().is_empty());
-        let code = code.ok_or_else(|| refused("that address has no code in it. Copy all of it"))?;
+        let code = code
+            .ok_or_else(|| refused("that address doesn't contain a code. Copy the full address"))?;
         self.answer = Some(Answer {
             back: back.to_owned(),
             code: Some(code.to_owned()),
@@ -108,7 +110,7 @@ pub(super) async fn begin(
         ))
     })?;
     if !comes_back_to_this_device(&redirect) {
-        return Err(refused("that isn't an address sign-in can come back to"));
+        return Err(refused("that redirect address isn't supported"));
     }
     let client_id = match &oauth.grant {
         OAuthGrant::ApiKey { .. } => None,
@@ -170,7 +172,7 @@ async fn register(
         .map_err(refused)?;
     if !status.is_success() {
         return Err(refused(format!(
-            "{provider_name} doesn't let meh sign in (HTTP {})",
+            "{provider_name} rejected sign-in (HTTP {})",
             status.as_u16()
         )));
     }
@@ -180,7 +182,7 @@ async fn register(
     let id = id.filter(|id| is_sendable(id, MAX_ID) && !needs_a_secret);
     id.map(str::to_owned).ok_or_else(|| {
         refused(format!(
-            "{provider_name} didn't register meh in a way it can use"
+            "{provider_name} returned an unsupported app registration"
         ))
     })
 }
@@ -214,7 +216,7 @@ pub(super) async fn exchange(
     let fields = fields.map(|(name, value)| (name.to_owned(), value.into()));
     let (status, json) = post_oauth(http, &oauth.token, oauth.body, &fields.collect()).await?;
     if json.get("error").and_then(Value::as_str) == Some("invalid_grant") {
-        return Err("That sign-in took too long or was used already. Start again.".to_owned());
+        return Err("This sign-in expired or was already used. Start again.".to_owned());
     }
     if !status.is_success() || json.get("error").is_some_and(|its| !its.is_null()) {
         return Err(format!(
@@ -222,7 +224,7 @@ pub(super) async fn exchange(
             status.as_u16()
         ));
     }
-    let odd = || format!("{provider_name} answered with something else. Start again.");
+    let odd = || format!("{provider_name} returned an unexpected response. Start again.");
     match &oauth.grant {
         OAuthGrant::Session { .. } => serde_json::from_value::<TokenReply>(json)
             .ok()

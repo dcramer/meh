@@ -551,6 +551,6 @@ mod tests {
         );
         assert_eq!(cache.read(&sum), Saved::AsItWas(its));
         cache.prune(&BTreeSet::new(), u64::MAX).unwrap();
-        assert_eq!(cache.read(&sum), Saved::Lacks, "nobody may use it any more");
+        assert_eq!(cache.read(&sum), Saved::Lacks, "nobody may use it anymore");
     }
 }

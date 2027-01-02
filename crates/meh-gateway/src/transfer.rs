@@ -431,7 +431,7 @@ impl Gateway {
             };
         }
         block_in_place(|| Config::clear_transfer_target(&Home(self.0.folder.clone())))?;
-        self.audit(&mut core, app, "cancelled moving the gateway", false);
+        self.audit(&mut core, app, "canceled moving the gateway", false);
         if let Some(cancel) = core.take_start_wait() {
             core.was_cancelled = true;
             let _ = cancel.send(());

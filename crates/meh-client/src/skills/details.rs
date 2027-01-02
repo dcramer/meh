@@ -198,7 +198,7 @@ pub fn sheet_path(files: &[FileToReview]) -> &str {
 pub fn notices(path: &str, not_shown: &NotShown) -> Vec<String> {
     let is_named_so = has_hidden_name(path);
     let path = shown_path(path);
-    let named = is_named_so.then(|| format!("The name {path} has characters you can't see."));
+    let named = is_named_so.then(|| format!("The filename {path} contains invisible characters."));
     let NotShown {
         hidden_characters: hidden,
         marked_characters: marked,
@@ -206,20 +206,20 @@ pub fn notices(path: &str, not_shown: &NotShown) -> Vec<String> {
         ..
     } = *not_shown;
     let has = match hidden {
-        1 => format!("{path} has a character you can't see."),
-        _ => format!("{path} has {hidden} characters you can't see."),
+        1 => format!("{path} contains an invisible character."),
+        _ => format!("{path} contains {hidden} invisible characters."),
     };
     let marks = match (hidden, marked) {
-        (1, 1) => "It's marked where it is.".to_owned(),
+        (1, 1) => "Its position is marked below.".to_owned(),
         (1, 0) => "It can't be marked here.".to_owned(),
         (_, 0) => "They can't be marked here.".to_owned(),
-        _ if hidden == marked => "They're marked where they are.".to_owned(),
+        _ if hidden == marked => "Their positions are marked below.".to_owned(),
         _ => format!("Only {marked} can be marked here."),
     };
     let hides = (hidden > 0).then(|| format!("{has} {marks}"));
     let is_cut = (cut_bytes > 0).then(|| {
         let left = bytes(cut_bytes);
-        format!("{path} is too long to show. The last {left} isn't here, but agents get it too.")
+        format!("{path} is too long to show in full. Agents also get the last {left}, which isn't shown.")
     });
     let all = [named, hides, is_cut];
     all.into_iter().flatten().collect()
@@ -603,7 +603,7 @@ mod tests {
         let odd = file("a\u{200b}/b\n.md", NotShown::default());
         assert_eq!(odd.notes(), ["Hidden characters"]);
         let named = notices(&odd.path, &NotShown::default());
-        let says = "The name a[U+200B]/b[U+000A].md has characters you can't see.";
+        let says = "The filename a[U+200B]/b[U+000A].md contains invisible characters.";
         assert_eq!(named, [says]);
         assert_eq!(sheet_path(std::slice::from_ref(&odd)), odd.path);
         assert_eq!(sheet_path(&[odd.clone(), file(SHEET, binary)]), SHEET);
@@ -615,17 +615,17 @@ mod tests {
             (NotShown::default(), vec![]),
             (
                 hides(1, 1, 0),
-                vec!["a.md has a character you can't see. It's marked where it is."],
+                vec!["a.md contains an invisible character. Its position is marked below."],
             ),
             (
                 hides(3, 0, 0),
-                vec!["a.md has 3 characters you can't see. They can't be marked here."],
+                vec!["a.md contains 3 invisible characters. They can't be marked here."],
             ),
             (
                 hides(3, 2, 40_000),
                 vec![
-                    "a.md has 3 characters you can't see. Only 2 can be marked here.",
-                    "a.md is too long to show. The last 40 KB isn't here, but agents get it too.",
+                    "a.md contains 3 invisible characters. Only 2 can be marked here.",
+                    "a.md is too long to show in full. Agents also get the last 40 KB, which isn't shown.",
                 ],
             ),
         ] {

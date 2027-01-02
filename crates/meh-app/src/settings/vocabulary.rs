@@ -139,12 +139,12 @@ impl Shell {
                 .on_click(cx.listener(move |shell, _, _, cx| shell.change(change.clone(), cx)));
             tag.pr(px(3.)).child(off)
         });
-        let title = format!("What does it write instead of {word}?");
+        let title = format!("What does speech to text write instead of {word}?");
         let of_word = word.to_owned();
         let add = can_manage.then(|| {
             ui::add_tag(
                 SharedString::from(format!("replace-{word}")),
-                format!("Replace something with {word}"),
+                format!("Add replacement for {word}"),
                 cx,
             )
             .on_click(cx.listener(move |shell, _, window, cx| {

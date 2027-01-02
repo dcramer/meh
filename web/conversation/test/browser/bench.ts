@@ -19,7 +19,7 @@ async function run(open: (url: string) => Promise<() => unknown>, path = "bench"
   try {
     const said = await Promise.race([
       server.measured,
-      new Promise<never>((_, reject) => (late = setTimeout(() => reject(new Error("It never finished.")), 180_000))),
+      new Promise<never>((_, reject) => (late = setTimeout(() => reject(new Error("The extension never finished.")), 180_000))),
     ]);
     const measured = JSON.parse(said) as Measured | { error: string };
     if ("error" in measured) throw new Error(measured.error);

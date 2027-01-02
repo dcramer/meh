@@ -64,7 +64,7 @@ pub(crate) fn named(typed: &str) -> Result<String, CantSet> {
         return Err(CantSet::because("Type a name."));
     }
     if name.chars().count() > LONGEST_NAME {
-        let why = format!("A name can have {LONGEST_NAME} letters at most.");
+        let why = format!("Name must be {LONGEST_NAME} characters or fewer.");
         return Err(CantSet::Refused(why));
     }
     Ok(name)

@@ -92,10 +92,10 @@ final class SkillsTests: PhoneTests {
         phone.shown(phone.named("tickets:handover"), "a skill of a connector that isn't on")
         phone.shoot("skills-off")
         phone.tap("tickets:handover")
-        phone.shown(phone.named("What it says"), "what's in the skill")
+        phone.shown(phone.named("Skill contents"), "what's in the skill")
         phone.shoot("skills-review")
         phone.tap("Turn on")
-        phone.gone(phone.named("What it says"), "the review, once it's on")
+        phone.gone(phone.named("Skill contents"), "the review, once it's on")
         let isWritten = NSPredicate(format: "value CONTAINS 'handover '")
         Phone.comes(isWritten, of: message, "it says \(message.value ?? "nothing")")
         phone.shoot("skills-turned-on")
@@ -109,7 +109,7 @@ final class SkillsTests: PhoneTests {
             func review(_ name: String) {
                 _ = typing(" $\(name)", in: phone)
                 phone.shown(phone.named("acme-skills:\(name)"), name).tap()
-                let reviews = phone.app.scrollViews.containing(.staticText, identifier: "What it says")
+                let reviews = phone.app.scrollViews.containing(.staticText, identifier: "Skill contents")
                 let scroll = phone.rests(reviews.firstMatch, "the review")
                 if scroll.frame.minY > phone.window.height * 0.4 {
                     let handle = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02))
@@ -117,20 +117,20 @@ final class SkillsTests: PhoneTests {
                     handle.press(forDuration: 0.05, thenDragTo: top)
                 }
                 phone.shown(phone.text(saying: "Turn on \(name)?"), "the review title")
-                phone.shown(phone.named("What it says"), "the skill")
+                phone.shown(phone.named("Skill contents"), "the skill")
                 phone.shoot("review-\(name)-\(look)")
             }
 
             review("look-closely")
             phone.shown(phone.text(saying: "marked where it is"), "the hidden character warning")
             phone.shown(phone.text(saying: "The last 12 KB"), "the size of the missing part")
-            XCTAssertTrue(phone.named("What it says").label.contains("[U+202E]"))
+            XCTAssertTrue(phone.named("Skill contents").label.contains("[U+202E]"))
             for (path, note) in [("SKILL.md", "Hidden characters"), ("logo.png", "Not text"), ("long.md", "Too long")] {
                 let row = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", path, note)
                 phone.shown(phone.app.staticTexts.matching(row).firstMatch, "\(note) beside \(path)")
             }
             phone.tap("Cancel")
-            phone.gone(phone.named("What it says"), "the first review")
+            phone.gone(phone.named("Skill contents"), "the first review")
             review("write-docs")
             phone.shown(phone.app.staticTexts["scripts/run.sh"].firstMatch, "the plain skill's script")
             XCTAssertFalse(phone.text(saying: "marked where it is").exists)

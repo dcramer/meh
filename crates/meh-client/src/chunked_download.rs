@@ -57,7 +57,7 @@ impl Drop for Part {
 pub fn unwritten(error: &io::Error) -> ClientError {
     ClientError::GaveUp(match error.kind() {
         io::ErrorKind::StorageFull => "this disk is full".to_owned(),
-        io::ErrorKind::PermissionDenied => "that folder doesn't allow it".to_owned(),
+        io::ErrorKind::PermissionDenied => "the folder isn't writable".to_owned(),
         _ => error.to_string(),
     })
 }
@@ -152,7 +152,7 @@ async fn goes_on(
         anew.map_err(|error| unwritten(&error))?;
     }
     if about.from != part.at {
-        let why = "it came from the middle of the file";
+        let why = "the server returned the wrong part of the file";
         return Err(ClientError::Unreadable(why.into()));
     }
     part.mark.clone_from(&about.mark);

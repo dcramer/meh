@@ -110,7 +110,7 @@ main() {
     *) fail "there's no mehd for $(uname -m)" ;;
   esac
   [ "$action$system" != appdarwin ] || fail "on a Mac, get the app from https://meh.tools"
-  [ "$(id -u)" != 0 ] || fail "run this as yourself, not root. Agents get the same rights as the user they run as"
+  [ "$(id -u)" != 0 ] || fail "run this as yourself, not root. Agents have the same permissions as the user they run as"
   need curl
   need openssl
   need git

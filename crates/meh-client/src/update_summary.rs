@@ -5,9 +5,12 @@ use meh_link::{
 };
 
 pub fn said(index: &Index, found: &FoundUpdates) -> String {
-    let release = found.release.iter().map(|its| format!("{its} is out"));
+    let release = found
+        .release
+        .iter()
+        .map(|its| format!("{its} is available"));
     let trouble = found.release_trouble.iter();
-    let trouble = trouble.map(|why| format!("Couldn't check for a new meh: {why}"));
+    let trouble = trouble.map(|why| format!("Couldn't check for meh updates: {why}"));
     let mut said: Vec<_> = release.chain(trouble).collect();
     said.extend(agents::found(index, &found.agents));
     for (repository, its) in &found.skills {
@@ -59,7 +62,7 @@ mod tests {
             .map(|(name, is_newer, trouble)| (name.to_owned(), FoundSkills { is_newer, trouble }))
             .into();
         found.commands.insert("gh".into(), "2.9.0".into());
-        let all = "0.2.0 is out. Couldn't check Codex. acme/skills has an update. \
+        let all = "0.2.0 is available. Couldn't check Codex. acme/skills has an update. \
                    Couldn't check vendor/skills. The gh command has an update";
         assert_eq!(said(&index, &found), all);
         found.extensions_trouble = trouble("no network");
@@ -68,6 +71,8 @@ mod tests {
         assert_eq!(said(&index, &found), format!("{all}. {rest}"));
         found.release = None;
         found.release_trouble = trouble("GitHub is away");
-        assert!(said(&index, &found).starts_with("Couldn't check for a new meh: GitHub is away."));
+        assert!(
+            said(&index, &found).starts_with("Couldn't check for meh updates: GitHub is away.")
+        );
     }
 }

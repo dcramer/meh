@@ -407,7 +407,7 @@ fn a_reason_to_look_comes_with_those_words_and_isnt_a_failure() {
 
 #[test]
 fn a_reason_to_look_from_during_a_turn_comes_when_it_ends_and_only_once() {
-    const WHY: &str = "maria asked for changes on #65.";
+    const WHY: &str = "maria requested changes on #65.";
     let ends = |end| EventKind::turn_finished(end, Usage::default());
     let paused = |cut_off| EventKind::Paused {
         window: String::new(),

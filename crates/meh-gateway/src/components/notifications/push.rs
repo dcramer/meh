@@ -205,18 +205,18 @@ pub fn build_push_alert(
             let (title, text) = match about {
                 meh_link::trust_alert::TrustAlert::Joined => (
                     format!("{name} joined"),
-                    "If it isn't yours, remove it in Settings.".to_owned(),
+                    "If you don't recognize the device, remove it in Settings.".to_owned(),
                 ),
                 meh_link::trust_alert::TrustAlert::CopiedKey => (
-                    format!("{name}'s key is in two places"),
-                    "Two devices use it. Block it in Settings.".to_owned(),
+                    format!("{name} has a duplicate key"),
+                    "Two devices are using the same key. Block the device in Settings.".to_owned(),
                 ),
                 meh_link::trust_alert::TrustAlert::Outdated => (
                     format!("{name} needs an update"),
-                    "It takes no new work until then.".to_owned(),
+                    "It can't start threads until it's updated.".to_owned(),
                 ),
                 meh_link::trust_alert::TrustAlert::Unknown => (
-                    format!("{name} needs a look"),
+                    format!("{name} needs attention"),
                     "Open meh to see why.".to_owned(),
                 ),
             };

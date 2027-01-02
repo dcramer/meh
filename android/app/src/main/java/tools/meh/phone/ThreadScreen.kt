@@ -36,7 +36,7 @@ fun ThreadScreen(gateway: Gateway, card: ThreadCard, thread: String, trail: Trai
     val space = info?.space
     val unavailable = space?.unavailable.orEmpty()
     val livesAway = if (info != null && !info.isThere) {
-        "${info.workerName} is ${info.workerState.lowercase()}, and this conversation lives there"
+        "${info.workerName} is ${info.workerState.lowercase()}. This conversation will be available when it reconnects."
     } else null
     DisposableEffect(thread) { onDispose { gateway.endFind() } }
     BackHandler(gateway.canDismiss && !LocalCovered.current) { gateway.ask("dismiss") }
@@ -223,7 +223,7 @@ private fun TopBar(
         }
         val isNew = gateway.hasSomethingNew(thread)
         Box {
-            IconButton("layout-grid", if (isNew) "Overview, something new" else "Overview", trail.panel != null) {
+            IconButton("layout-grid", if (isNew) "Overview, new" else "Overview", trail.panel != null) {
                 focus.clearFocus()
                 if (trail.panelPage == "list" && trail.panel != null) trail.closePanel() else trail.lists()
             }
@@ -399,7 +399,7 @@ private fun StartsWith(
             focus.clearFocus()
             card.open(thread)
             if (models != null) models.obj("turns_on")?.let { card.turnsOn = it } ?: card.go(models.str("name"))
-        }.semantics { onClick("Change its profile and model", null) }.padding(horizontal = column.margin),
+        }.semantics { onClick("Change profile and model", null) }.padding(horizontal = column.margin),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

@@ -190,25 +190,24 @@ impl Managed {
         let all = self.picked.values().flat_map(|its| &its.below);
         let below: BTreeSet<_> = all.filter(|id| !self.is_picked(**id)).collect();
         let below = below.len() as u64;
-        let mut what = match (is_one, below) {
-            (true, 0) => "Its conversation".to_owned(),
-            (false, 0) => "Their conversations".to_owned(),
-            (true, 1) => "It and its subthread".to_owned(),
-            (true, _) => format!("It and its {}", count(below, "subthread")),
-            (false, 1) => "They and their subthread".to_owned(),
-            (false, _) => format!("They and their {}", count(below, "subthread")),
-        };
         let have_branches = self.have_branches(index);
         let have_folders = self.have_folders(index);
         let have_more = self.shows.which == PutAwayAs::Archived || below > 0;
         let have_more = have_more && (have_branches || self.have_chats());
+        let and = if have_more { "," } else { " and" };
+        let mut what = match (is_one, below) {
+            (true, 0) => "Its conversation".to_owned(),
+            (false, 0) => "Their conversations".to_owned(),
+            (true, 1) => format!("This thread{and} its subthread"),
+            (true, _) => format!("This thread{and} its {}", count(below, "subthread")),
+            (false, 1) => format!("These threads{and} their subthread"),
+            (false, _) => format!("These threads{and} their {}", count(below, "subthread")),
+        };
         if have_more && have_branches {
-            what.push_str(" and anything not committed");
+            what.push_str(" and any uncommitted changes");
         } else if have_more {
             what.push_str(" and all files");
         }
-        let is_alone = is_one && below == 0 && !have_more;
-        let are = if is_alone { "is" } else { "are" };
         let device = index.device(self.shows.device);
         let when = match device.is_online() {
             true => String::new(),
@@ -226,8 +225,8 @@ impl Managed {
         };
         let folders = match (have_folders, is_one && below == 0) {
             (false, _) => "",
-            (true, true) => " Its project folder stays.",
-            (true, false) => " Their project folders stay.",
+            (true, true) => " Its project folder is kept.",
+            (true, false) => " Their project folders are kept.",
         };
         let freed = match below {
             0 => self.frees_in_words(),
@@ -235,7 +234,7 @@ impl Managed {
         };
         Asks {
             title: format!("Delete {}?", self.named()),
-            text: format!("{what} {are} gone for good{when}.{branches}{folders}{freed}"),
+            text: format!("{what} will be permanently deleted{when}.{branches}{folders}{freed}"),
             button: format!("Delete {}", self.counted()),
         }
     }
@@ -399,7 +398,7 @@ mod tests {
         assert_eq!(asks.title, "Delete “Fix a typo”?");
         assert_eq!(
             asks.text,
-            "Its conversation and anything not committed are gone for good. Its branch stays in the repository. This frees about 390 MB."
+            "Its conversation and any uncommitted changes will be permanently deleted. Its branch stays in the repository. This frees about 390 MB."
         );
 
         its.picks(find(two));
@@ -416,12 +415,13 @@ mod tests {
         let asks = its.asks_to_delete(&bench.index);
         assert_eq!(
             asks.text,
-            "They and their subthread and anything not committed are gone for good. Their branches stay in the repository."
+            "These threads, their subthread and any uncommitted changes will be permanently deleted. Their branches stay in the repository."
         );
         its.picks(find(below));
         let asks = its.asks_to_delete(&bench.index);
         assert!(
-            asks.text.starts_with("Their conversations and anything"),
+            asks.text
+                .starts_with("Their conversations and any uncommitted changes"),
             "{asks:?}"
         );
         assert_eq!(its.expires().archived_at_ms[&one], NOW - 3 * DAY);
@@ -444,7 +444,7 @@ mod tests {
 
         bench.device_is(|info| info.online = false);
         let asks = its.asks_to_delete(&bench.index);
-        assert!(asks.text.contains("for good, once "), "{asks:?}");
+        assert!(asks.text.contains("permanently deleted, once "), "{asks:?}");
         its.turns_to(PutAwayAs::Expired);
         assert!(!its.has_picked());
     }
@@ -467,11 +467,11 @@ mod tests {
         };
         assert_eq!(
             asks(&[sandboxed]),
-            "Its conversation and anything not committed are gone for good. First push any commits you want to keep."
+            "Its conversation and any uncommitted changes will be permanently deleted. First push any commits you want to keep."
         );
         assert_eq!(
             asks(&[above]),
-            "It and its subthread and anything not committed are gone for good. First push any commits you want to keep."
+            "This thread, its subthread and any uncommitted changes will be permanently deleted. First push any commits you want to keep."
         );
         assert!(asks(&[plain, sandboxed]).ends_with(PUSH_FIRST));
         assert!(asks(&[plain]).ends_with("Its branch stays in the repository."));
@@ -491,7 +491,7 @@ mod tests {
         );
         assert_eq!(
             its.asks_to_delete(&bench.index).text,
-            "Its conversation and all files are gone for good."
+            "Its conversation and all files will be permanently deleted."
         );
         let state = &mut bench.index.state;
         state.projects.get_mut(&bench.project).unwrap().is_folder = true;
@@ -504,7 +504,7 @@ mod tests {
         );
         assert_eq!(
             its.asks_to_delete(&bench.index).text,
-            "Its conversation is gone for good. Its project folder stays."
+            "Its conversation will be permanently deleted. Its project folder is kept."
         );
     }
 }

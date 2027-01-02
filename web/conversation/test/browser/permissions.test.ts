@@ -88,7 +88,7 @@ test("a request can be answered while its conversation is out of reach", async (
   await tab.run(`meh.hear({ tell: "absent", thread: ${JSON.stringify(scene.thread)}, absent: { name: "linux-02", why: "offline", since_ms: null } }); ${frame}`);
   const lines = () => tab.run<string[]>("return [...document.querySelectorAll('main .entry')].filter((node) => node.checkVisibility()).map((node) => node.innerText.replace(/\\s+/g, ' ').trim())");
   const [why, asks, ...more] = await lines();
-  assert.match(why!, /^linux-02 is offline, and this conversation lives there\./);
+  assert.match(why!, /^linux-02 is offline\. This conversation will be available when it reconnects\./);
   assert.match(asks!, /Add Postgres from acme\/tools\? Not now Review$/);
   assert.deepEqual(more, []);
 });

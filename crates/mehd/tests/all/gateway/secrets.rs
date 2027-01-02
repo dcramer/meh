@@ -132,7 +132,7 @@ async fn a_key_isnt_shown_or_passed_on_and_goes_with_its_thread_or_its_time() {
     let link = folder.join("link");
     std::os::unix::fs::symlink(&path, &link).unwrap();
     let around = path.with_file_name("../secrets/STRIPE_KEY");
-    let is_a_key = "a key you gave it";
+    let is_a_key = "a key you provided";
     let ways = [(&path, is_a_key), (&around, is_a_key), (&link, "outside")];
     for (way, because) in ways {
         let way = way.display().to_string();

@@ -29,8 +29,8 @@ use meh_link::api::{
 use meh_proto::id::{SpaceId, ThreadId};
 
 const SAVE_FIRST: &str = "Save to see your changes here.";
-const CHANGED_MEANWHILE: &str = "It changed since you began.";
-const SHOWING_THEIRS: &str = "Their version. Your draft is still kept.";
+const CHANGED_MEANWHILE: &str = "This document changed while you were editing.";
+const SHOWING_THEIRS: &str = "Showing the saved version. Your draft is kept.";
 
 #[derive(Clone, PartialEq)]
 struct Saved {
@@ -121,7 +121,7 @@ impl DocumentView {
     ) -> Self {
         let hint = match is {
             Document::Brief => BRIEF_HINT,
-            Document::Memory => "What its agent should remember.",
+            Document::Memory => "What this space's agent should remember.",
         };
         let field = cx.new(|cx| TextareaState::new(window, cx).placeholder(hint));
         cx.subscribe_in(&field, window, |view, _, event, window, cx| match event {
@@ -710,9 +710,9 @@ impl DocumentView {
     fn render_behind(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         (self.is_behind() && self.editing && !self.shows_preview && !self.is_saving()).then(|| {
             if self.inspecting_theirs {
-                let back = ui::button("back-to-yours", "Back to yours", Weight::Plain, cx)
+                let back = ui::button("back-to-yours", "Back to your draft", Weight::Plain, cx)
                     .on_click(cx.listener(|view, _, window, cx| view.back_to_yours(window, cx)));
-                let replace = ui::button("replace-yours", "Replace yours", Weight::Plain, cx)
+                let replace = ui::button("replace-yours", "Replace your draft", Weight::Plain, cx)
                     .on_click(cx.listener(|view, _, window, cx| view.take_theirs(window, cx)));
                 return div()
                     .flex()
@@ -725,9 +725,9 @@ impl DocumentView {
                     .child(replace)
                     .into_any_element();
             }
-            let theirs = ui::button("show-theirs", "Show theirs", Weight::Plain, cx)
+            let theirs = ui::button("show-theirs", "Show saved version", Weight::Plain, cx)
                 .on_click(cx.listener(|view, _, _, cx| view.inspect_theirs(cx)));
-            let mine = ui::button("keep-mine", "Keep yours", Weight::Plain, cx)
+            let mine = ui::button("keep-mine", "Keep your draft", Weight::Plain, cx)
                 .on_click(cx.listener(|view, _, _, cx| view.keeps_mine(cx)));
             div()
                 .flex()
@@ -744,11 +744,11 @@ impl DocumentView {
 
     fn render_theirs(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(saved) = self.stands.saved() else {
-            return ui::quiet("Their version is empty.", cx).into_any_element();
+            return ui::quiet("The saved version is empty.", cx).into_any_element();
         };
         if saved.text.trim().is_empty() {
             self.theirs_selection = None;
-            return ui::quiet("Their version is empty.", cx).into_any_element();
+            return ui::quiet("The saved version is empty.", cx).into_any_element();
         }
         let key = format!("{}:{}", saved.hash, saved.text.len());
         let is_same = self

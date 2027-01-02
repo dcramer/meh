@@ -72,7 +72,7 @@ impl Shell {
         let trying = self.trying(cx)?;
         let lets_run = still_asks_to_run(tried, trying);
         let (words, weight) = match lets_run {
-            Some(_) => ("Let it run its program?", Weight::Plain),
+            Some(_) => ("Allow this extension to run its program?", Weight::Plain),
             None => ("Only in this thread", Weight::Main),
         };
         let buttons = [(lets_run, Weight::Main), (tried.keep.as_ref(), weight)];
@@ -86,7 +86,7 @@ impl Shell {
             let row = div()
                 .px(px(16.))
                 .pb(px(12.))
-                .child(ui::busy("Keeping it", cx));
+                .child(ui::busy("Keeping extension", cx));
             return Some(row.into_any_element());
         }
         let row = div()
@@ -124,7 +124,7 @@ mod tests {
     #[test]
     fn it_asks_once_to_run_a_program() {
         let does = json!({"type": "unknown"});
-        let button = json!({"label": "Let it", "name": "Let it", "does": does});
+        let button = json!({"label": "Allow", "name": "Allow", "does": does});
         let tried = json!({"extension": "own:toy", "lets_run": button});
         let tried: BeingTried = serde_json::from_value(tried).unwrap();
         let asks = |agreed: Option<&str>| {

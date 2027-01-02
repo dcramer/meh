@@ -337,7 +337,7 @@ pub fn thread_branch_tip_or_saved_head(repo: &Path, tree: &Worktree) -> Result<S
 }
 
 fn missing_branch_error() -> GitError {
-    let why = "its worktree was cleaned up and its branch is gone, so it can't go on";
+    let why = "its worktree and branch were deleted, so it can't continue";
     GitError::Git(why.to_owned())
 }
 
@@ -463,7 +463,10 @@ mod tests {
         go();
         delete_saved_refs(&repo.repo(), &tree).unwrap();
         let error = restore(&repo.repo(), &tree).unwrap_err().to_string();
-        assert!(error.contains("its branch is gone"), "{error}");
+        assert!(
+            error.contains("its worktree and branch were deleted"),
+            "{error}"
+        );
     }
 
     fn goes_to_another_branch(repo: &Repo, title: &str) -> (Worktree, String) {

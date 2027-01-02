@@ -67,7 +67,7 @@ impl DatabaseCopy {
         };
         let why = async {
             given_up.await;
-            "the move was called off".to_owned()
+            "the move was canceled".to_owned()
         };
         Ok(cancel_on(why, Body::from_stream(pieces)))
     }

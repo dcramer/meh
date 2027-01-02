@@ -736,7 +736,7 @@ impl Drafts {
             .cloned()
             .collect();
         if attached.len() != files.len() {
-            return Err("a file you attached isn't there any more".into());
+            return Err("an attached file no longer exists".into());
         }
         let mut reply_to = self.reply_to(of).cloned();
         if let (Some(reply), Some(snapshot)) = (reply_to.as_mut(), self.reply_snapshot(of).cloned())

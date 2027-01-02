@@ -35,7 +35,7 @@ const TIPS: &[&str] = &[
     "Add a project once. Any device can work on it, and clones it the first time it has to.",
     "Out of usage? Send it anyway. It gets going when your limit resets.",
     "Commits from a thread on another device come back as a branch, ready for the agent to merge.",
-    "{next} takes you to the next thread that needs you, then to what you haven't read.",
+    "{next} opens the next thread that needs you, then the next unread one.",
     "Your gateway should be the device that never sleeps. Move it in Settings > Devices.",
     "Agents can read a project's other threads. Ask one to pick up where another left off.",
     "Put a device in a group, such as Work, and only that group's projects run on it.",
@@ -46,7 +46,7 @@ const TIPS: &[&str] = &[
     "Ask for a chart, a table or a mock-up. Agents can show you things, not just tell you.",
     "Merged threads put themselves away. Pin the ones you want to keep around.",
     "Agents here don't ask for permission. Want to approve something first? Say so in your message.",
-    "{jump} finds what was said, too. Add `in:` a project or `file:` a path to narrow it down.",
+    "{jump} also searches messages. Add `in:` a project or `file:` a path to narrow it down.",
     "Archived isn't gone. Send a thread a message and it's back, worktree and all.",
 ];
 

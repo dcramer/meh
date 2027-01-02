@@ -542,7 +542,7 @@ impl Actor {
             }
             Neural::Failed { why } if is_wanted || self.used() == nemotron => {
                 tracing::warn!(why, "couldn't load the speech model");
-                self.fail_neural("It couldn't be loaded".into());
+                self.fail_neural("Couldn't load the model".into());
             }
             Neural::Loading | Neural::Here | Neural::Failed { .. } => {}
         }
@@ -554,7 +554,7 @@ impl Actor {
             self.uses == Some(nemotron) || self.uses.is_none() && self.has(nemotron);
         self.nemotron = Listener::NemotronNeural;
         if std::mem::take(&mut self.loads_neural) {
-            self.fail_neural("It stopped meh while getting ready".into());
+            self.fail_neural("meh crashed while loading this model".into());
         } else if ran_the_other && !self.has(nemotron) {
             self.uses = None;
             self.wish.get_or_insert(Wish::new(nemotron, false));
@@ -775,10 +775,10 @@ impl Wish {
 fn why_nothing(trouble: &Trouble) -> Option<String> {
     Some(match trouble {
         Trouble::OnlySilence => return None,
-        Trouble::NoMicrophone => "There's no microphone.".into(),
+        Trouble::NoMicrophone => "No microphone found.".into(),
         Trouble::NotAllowed => "meh can't hear you.".into(),
         Trouble::Microphone(why) => format!("Couldn't use the microphone: {why}"),
-        Trouble::Engine(why) => format!("Couldn't turn speech into text: {why}"),
+        Trouble::Engine(why) => format!("Couldn't transcribe speech: {why}"),
     })
 }
 

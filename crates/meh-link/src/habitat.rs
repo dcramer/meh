@@ -33,7 +33,7 @@ impl HabitatKind {
         match self {
             Self::Worktree => "Worktree",
             Self::Sandbox => "Sandbox",
-            Self::Unknown => "Another kind",
+            Self::Unknown => "Unknown",
         }
     }
 
@@ -275,7 +275,7 @@ pub fn validate_project_id_habitat(
     if kind == HabitatKind::Sandbox && its.on_github().is_none() {
         let name = &its.name;
         return Err(format!(
-            "{name} isn't on GitHub, which a sandbox needs. Its settings can have it in a worktree"
+            "{name} isn't on GitHub, which sandboxes require. Switch it to a worktree in project settings."
         ));
     }
     Ok(())

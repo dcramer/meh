@@ -488,7 +488,7 @@ fn effort_line(pane: Pane, efforts: Vec<Effort>) -> Line {
             shell.choose_model(pane, effort.choice.clone(), window, cx)
         })
     };
-    let words = "Higher effort is more thorough, but it's slower and uses more.";
+    let words = "Higher effort is more thorough, but slower and uses more tokens.";
     let levels = [Line::note(words)].into_iter();
     Line {
         on: false,

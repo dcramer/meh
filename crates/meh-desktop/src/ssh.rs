@@ -112,11 +112,13 @@ pub enum SshError {
     Run(String),
     #[error("{0}")]
     Refused(String),
-    #[error("{0} didn't let you in. Check the name before the @, and the password")]
+    #[error("{0} refused the sign-in. Check the username and password")]
     NotLetIn(String),
-    #[error("connect as yourself, not root. Agents get the same rights as the user they run as")]
+    #[error(
+        "connect as yourself, not root. Agents have the same permissions as the user they run as"
+    )]
     Root,
-    #[error("meh runs agents on Linux and macOS, and that's {0}")]
+    #[error("meh runs agents on Linux and macOS, not {0}")]
     Unsupported(String),
     #[error("it's one of your devices already")]
     AlreadyYours(DeviceId),
@@ -131,12 +133,12 @@ pub enum SshError {
     )]
     RunsFor(String),
     #[error(
-        "it only has a public address, and for security meh doesn't listen on public ones. Put it and this computer on the same VPN, such as Tailscale or WireGuard, then try again"
+        "it only has a public address, and meh doesn't listen on public addresses. Connect it and this computer to the same VPN, such as Tailscale or WireGuard, then try again"
     )]
     ShutIn,
     #[error("{0}")]
     Said(String),
-    #[error("the connection ended before it was done")]
+    #[error("the connection closed before it finished")]
     Ended,
 }
 
@@ -463,7 +465,11 @@ fn read_end(status: &str, said: &str, goal: &Goal, there: &There) -> Result<Reac
 fn why_it_failed(status: &str, said: &str, goal: &Goal, there: &There) -> SshError {
     let Some(problem) = cli_output::problem(said) else {
         let first = said.lines().map(str::trim).find(|line| !line.is_empty());
-        return SshError::Said(first.unwrap_or("it stopped without saying why").to_owned());
+        return SshError::Said(
+            first
+                .unwrap_or("it stopped without an error message")
+                .to_owned(),
+        );
     };
     let is_out_of_reach = status.parse() == Ok(ExitCode::Unreachable as u8);
     match (&problem.reason, goal) {
@@ -525,18 +531,18 @@ fn why_not(host: &str, complaints: &str) -> SshError {
     if complaints.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") {
         let name = host.rsplit_once('@').map_or(host, |(_, name)| name);
         return SshError::Refused(format!(
-            "its key isn't the one ssh knows, so it may be another device. If you reinstalled it, run: ssh-keygen -R {name}"
+            "its host key has changed, so it may be a different device. If you reinstalled it, run: ssh-keygen -R {name}"
         ));
     }
     if complaints.contains("Host key verification failed") {
-        return SshError::Refused("you didn't trust its key, so nothing was sent".to_owned());
+        return SshError::Refused("you didn't trust its host key".to_owned());
     }
     if complaints.contains("Permission denied") {
         return SshError::NotLetIn(host.to_owned());
     }
     if complaints.contains("Could not resolve hostname") {
         return SshError::Refused(
-            "ssh can't find it. Check the name, or type its address".to_owned(),
+            "the host wasn't found. Check the name, or enter its address".to_owned(),
         );
     }
     let mut lines = complaints.lines().map(str::trim);
@@ -998,7 +1004,7 @@ esac
         for (said, why) in [
             (
                 "Warning: something\r\nssh: Could not resolve hostname atlas: Name or service not known\r\n",
-                "ssh can't find it. Check the name, or type its address",
+                "the host wasn't found. Check the name, or enter its address",
             ),
             (
                 "ssh: connect to host atlas port 22: Connection refused\r\n",
@@ -1006,7 +1012,7 @@ esac
             ),
             (
                 "Host key verification failed.\r\n",
-                "you didn't trust its key, so nothing was sent",
+                "you didn't trust its host key",
             ),
         ] {
             std::fs::write(place.0.join("refuses"), said).unwrap();

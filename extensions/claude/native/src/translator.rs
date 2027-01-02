@@ -1321,7 +1321,7 @@ fn error_text(result: &Value) -> String {
     match result["result"].as_str() {
         Some(text) if !text.is_empty() => text.to_owned(),
         _ if !errors.is_empty() => errors,
-        _ => "Claude stopped without saying why".to_owned(),
+        _ => "Claude stopped unexpectedly".to_owned(),
     }
 }
 

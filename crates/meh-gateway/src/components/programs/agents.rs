@@ -39,7 +39,7 @@ use tokio::task::JoinSet;
 const FIRST_LOOK: Duration = Duration::from_secs(10);
 const JUST_NOW: Duration = Duration::from_secs(5);
 const PATIENCE: Duration = Duration::from_secs(30);
-const NOT_KNOWN: &str = "couldn't find out which one is the newest";
+const NOT_KNOWN: &str = "couldn't find the latest version";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Found {

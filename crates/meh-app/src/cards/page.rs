@@ -383,10 +383,10 @@ fn serve(
             return responder.respond(say(404, "Nothing to show here.".into()));
         };
         if comes_from_elsewhere(request.headers(), own) {
-            return responder.respond(say(403, "Another site asked for this.".into()));
+            return responder.respond(say(403, "This request came from another site.".into()));
         }
         if port != own {
-            let why = format!("This went on to port {port}. Type {port} above to see it.");
+            let why = format!("Redirected to port {port}. Enter {port} above to open it.");
             return responder.respond(say(403, why));
         }
         let headers = request

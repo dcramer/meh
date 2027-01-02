@@ -75,7 +75,7 @@ impl Shell {
     ) -> Option<AnyElement> {
         let mut rows = self.its_tools(it, cx);
         rows.extend(self.row_to_skills(it.id, cx));
-        (!rows.is_empty()).then(|| section("What it brings", rows))
+        (!rows.is_empty()).then(|| section("Includes", rows))
     }
 
     fn its_tools(&self, it: &Connector, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
@@ -197,7 +197,7 @@ fn render_details(its: &Details, server: &str, cx: &App) -> Div {
     });
     let is_shortened = its
         .is_shortened
-        .then(|| ui::quiet("There's more than fits here.", cx));
+        .then(|| ui::quiet("Some content isn't shown.", cx));
     div()
         .w_full()
         .min_w_0()

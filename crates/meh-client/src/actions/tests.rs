@@ -212,7 +212,7 @@ async fn whoever_left_while_it_failed_still_hears_of_it() {
 #[tokio::test]
 async fn one_that_may_have_arrived_says_so() {
     for (went, why) in [
-        (lost(), "your gateway didn't answer"),
+        (lost(), "your gateway didn't respond"),
         (refused(ErrorCode::TooSlow), "atlas took too long"),
     ] {
         let mut bench = Bench::new();
@@ -225,7 +225,10 @@ async fn one_that_may_have_arrived_says_so() {
         assert_eq!(not_done.why, why);
         drop(doing);
         let why = format!("meh tried to add Work, but {why}");
-        assert_eq!(bench.goes_on(), vec![problem("That may have worked", &why)]);
+        assert_eq!(
+            bench.goes_on(),
+            vec![problem("Couldn't confirm the change", &why)]
+        );
     }
 }
 

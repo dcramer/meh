@@ -32,7 +32,7 @@ use std::{
     sync::Arc,
 };
 
-pub(crate) const CANT_SHOW: &str = "Can't show this one. It may be a binary file.";
+pub(crate) const CANT_SHOW: &str = "Can't preview this file. It may be a binary file.";
 pub(crate) const NO_CHANGES: &str = "No changes to show.";
 pub(crate) const INITIAL_LINES: usize = 400;
 pub(crate) const LINE_CHUNK: usize = 1000;

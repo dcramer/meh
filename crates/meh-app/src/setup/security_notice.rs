@@ -19,12 +19,12 @@ impl Place {
         };
         [
             (
-                "Agents don't ask first",
-                format!("They can do anything your user can {there}."),
+                "Agents run without asking",
+                format!("They have the same access as your user account {there}."),
             ),
             (
-                "Every app you connect can start them",
-                format!("So whoever opens meh on your phone can run things {too}, too."),
+                "Connected apps can start agents",
+                format!("For example, meh on your phone can run commands {too}."),
             ),
             (
                 "Keep those devices locked",

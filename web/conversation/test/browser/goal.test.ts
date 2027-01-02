@@ -93,9 +93,9 @@ for (const platform of ["desktop", "mobile"] as const) {
 
   test(`a stopped goal says when it goes on, on ${platform}`, async () => {
     const { tab, scene } = await open("goal");
-    const goal = { ...scene.summary.goal!, note: "Goes on after your next message" };
+    const goal = { ...scene.summary.goal!, note: "Resumes after your next message" };
     await tab.run(`meh.hear({ tell: "summary", summary: ${JSON.stringify({ ...scene.summary, goal })} })`);
-    await tab.until(`return document.querySelector(".tray").innerText.includes("Goes on after your next message")`);
+    await tab.until(`return document.querySelector(".tray").innerText.includes("Resumes after your next message")`);
     assert.equal(await tab.run(`return document.querySelector(".goal .needs-you")`), null);
   });
 

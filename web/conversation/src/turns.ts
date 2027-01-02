@@ -57,7 +57,7 @@ const GOAL_OVER: Record<GoalEnd, string> = {
   met: "**Goal met.**",
   dropped: "Goal dropped.",
   cleared: "You cleared the goal.",
-  unknown: "The goal is over.",
+  unknown: "Goal ended.",
 };
 
 type Of<K extends Item["is"]> = { turn: Turn; item: ItemOf<K> };

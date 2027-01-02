@@ -313,7 +313,7 @@ impl Catalog for Echoes {
         Box::pin(async move {
             works
                 .then_some(())
-                .ok_or_else(|| "OpenAI says that key doesn't work".to_owned())
+                .ok_or_else(|| "OpenAI rejected that key".to_owned())
         })
     }
     fn sign_in(
@@ -2460,10 +2460,7 @@ async fn a_key_typed_once_works_on_every_computer() {
     let kept = |word: &str| keeps(&remote.net.dir.join("atlas"), word);
     let id = ProfileId::made_at(1);
     let refused = remote.app.ask(typed(&remote, id, "sk-made-up")).await;
-    assert_eq!(
-        refused.unwrap_err().to_string(),
-        "OpenAI says that key doesn't work"
-    );
+    assert_eq!(refused.unwrap_err().to_string(), "OpenAI rejected that key");
     let good = typed(&remote, id, "sk-good-4f2a");
     remote.app.ask(good).await.unwrap();
     let has = |worker: DeviceId| {
@@ -2744,9 +2741,9 @@ async fn chatgpt_is_signed_in_to_once_for_every_computer() {
     let other = back.replace("state=", "state=x");
     assert!(no(finish(other).await).contains("another sign-in"));
     openai.how.lock().unwrap().forged = true;
-    assert!(no(finish(back.clone()).await).contains("make sure"));
+    assert!(no(finish(back.clone()).await).contains("couldn't verify"));
     assert!(
-        no(finish(back).await).contains("isn't open"),
+        no(finish(back).await).contains("no longer active"),
         "one try each"
     );
     {
@@ -3049,7 +3046,7 @@ async fn a_second_install_on_the_same_device_is_turned_away() {
     assert_eq!(
         refused.to_string(),
         "meh is already set up on this device, as gpu-01. If that's no longer true, remove gpu-01 \
-         in the app first, under Settings, Devices"
+         in the app first, under Settings > Devices"
     );
     let other = Some("another".to_owned());
     let joined = join(other).await;
@@ -3173,7 +3170,7 @@ async fn a_device_that_runs_no_threads_takes_no_messages() {
     assert!(remote.local_device.used_agents().is_empty());
     let refused = remote.send(thread, "more").await.unwrap_err().to_string();
     assert!(
-        refused.starts_with("gpu-01 doesn't run threads any more"),
+        refused.starts_with("gpu-01 doesn't run threads anymore"),
         "{refused}"
     );
 }
@@ -3482,8 +3479,7 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     assert_eq!(sessions[..3], [&*sessions[0]; 3]);
     assert_ne!(sessions[3], sessions[0], "it may be somebody else's");
     tracker.seen.lock().unwrap().refuses = true;
-    let refused =
-        "it says you aren't allowed in. Try again, or sign in again in Settings, under Connectors";
+    let refused = "it denied access. Try again, or sign in again in Settings > Connectors";
     let calls = async || {
         let params = json!({"name": "find", "arguments": {}});
         let mcp_proxy = local_device.mcp_proxy();
@@ -3954,7 +3950,7 @@ async fn you_hear_of_requested_changes_unless_the_agent_waits_for_a_review() {
             .unwrap();
     };
     hear("maria").await;
-    assert_eq!(alerted(&mut news).await, "maria asked for changes on #482.");
+    assert_eq!(alerted(&mut news).await, "maria requested changes on #482.");
 
     let wait = Wait {
         id: WaitId::made_at(1),
@@ -3979,7 +3975,7 @@ async fn you_hear_of_requested_changes_unless_the_agent_waits_for_a_review() {
     assert_eq!(worker.summary(thread).unwrap().waits, []);
     remote.idle_after(thread, 2).await;
     hear("sam").await;
-    assert_eq!(alerted(&mut news).await, "sam asked for changes on #482.");
+    assert_eq!(alerted(&mut news).await, "sam requested changes on #482.");
 }
 
 #[tokio::test(flavor = "multi_thread")]

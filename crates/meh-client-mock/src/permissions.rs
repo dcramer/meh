@@ -24,7 +24,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const MINUTE: u64 = 60_000;
 const CHANGED: &str = "It isn't the same as when you opened this, so nothing was done.";
-const TOO_OLD_TO_SHOW: &str = "this app can't show all of it. Update meh to answer";
+const TOO_OLD_TO_SHOW: &str =
+    "this version of meh can't show the full request. Update meh to answer";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Goes {
@@ -634,7 +635,7 @@ pub(super) fn automation_asks(
     let title = format!("Schedule {}?", auto_q.name);
     let question = Question {
         title: title.clone(),
-        text: format!("{owner_name} wants to schedule an automation."),
+        text: format!("{owner_name} requested a new automation."),
         button: "Allow".into(),
         asker: Some(Asker {
             agent: agent().into(),
@@ -650,7 +651,7 @@ pub(super) fn automation_asks(
         scopes: ["admin".to_owned()].into(),
         format,
         title,
-        says: format!("{owner_name} wants to schedule an automation"),
+        says: format!("{owner_name} requested a new automation"),
         trouble: None,
         where_to_answer: "Review it in the desktop app.".into(),
         asked_ms: now.saturating_sub(5 * MINUTE),
@@ -864,9 +865,7 @@ fn replaces(asks: &Asks) -> PermissionQuestion {
     now.hash = "second".into();
     now.question.title = now.question.title.replacen("Add", "Replace", 1);
     now.question.button = "Replace".into();
-    now.question.text =
-        "The one you have goes, with its sign-in, notes and settings. This one starts fresh."
-            .into();
+    now.question.text = "This replaces the version from your own files and deletes its sign-in, notes and settings.".into();
     now
 }
 

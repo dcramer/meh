@@ -75,7 +75,7 @@ fn said(index: &Index, shown: &Shows<UsageKept>, now: u64) -> Value {
             }
         }
         (None, Some(why)) => why,
-        (None, None) => "Asking your gateway".to_owned(),
+        (None, None) => "Loading".to_owned(),
     };
     let uncounted = |id: ProfileId| -> BTreeSet<DeviceId> {
         let its = known.map(|known| usage::uncounted(index, known, id));
@@ -285,7 +285,7 @@ mod tests {
         assert_eq!(said(left(25.0)).1, None);
         let low = Some("9% of 5-hour left".to_owned());
         assert_eq!(said(left(9.0)), ("Work, 9% left".to_owned(), low));
-        let out = format!("Work is out of usage until {until}. Send it anyway and it'll wait.");
+        let out = format!("Work is out of usage until {until}. Your message will be sent then.");
         assert_eq!(
             said(Room::Out { until_ms }),
             (format!("Work, out until {until}"), Some(out))
@@ -306,11 +306,11 @@ mod tests {
         index.quotas.insert(work, readings);
 
         let before = said(&index, &Shows::NotYet { is_slow: false }, NOW);
-        assert_eq!(before["says"], "Asking your gateway");
+        assert_eq!(before["says"], "Loading");
         let of_home = &before["profiles"][0];
         assert_eq!(
             (&of_home["says"], &of_home["days"]),
-            (&json!("Asking your gateway"), &json!([]))
+            (&json!("Loading"), &json!([]))
         );
         assert_eq!(before["profiles"][0]["name"], "Home");
         let left = [0, 1].map(|at| &before["profiles"][at]["left"]);

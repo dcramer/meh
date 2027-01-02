@@ -567,7 +567,7 @@ echo "Joined atlas""#;
 
         assert!(!is_gateway());
         let gone = complaint(&run("keep")).to_string();
-        assert_eq!(gone, "mehd isn't in WSL any more");
+        assert_eq!(gone, "mehd isn't in WSL anymore");
 
         write_program(&mehd, "exit 0");
         assert!(is_gateway());
@@ -598,7 +598,7 @@ echo "Joined atlas""#;
         std::fs::remove_file(&settings).unwrap();
         assert!(!is_gateway());
         let left = complaint(&run("keep")).to_string();
-        assert_eq!(left, "meh isn't set up in WSL any more");
+        assert_eq!(left, "meh isn't set up in WSL anymore");
     }
 
     #[test]

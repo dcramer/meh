@@ -539,8 +539,8 @@ async fn a_no_that_comes_with_a_200_is_a_no() {
     let github = Pretend::starts().await;
     let bench = github.bench();
     for (why, says) in [
-        ("bad_verification_code", "took too long"),
-        ("redirect_uri_mismatch", "refused that sign-in"),
+        ("bad_verification_code", "timed out"),
+        ("redirect_uri_mismatch", "rejected the sign-in"),
     ] {
         github.set(|seen| seen.refuses = Some(why));
         let back = begins(&bench).await;

@@ -193,7 +193,7 @@ private fun Gateway.attachScreen(thread: String, image: Bitmap) {
             Unit
         } catch (_: Exception) {
             if (isPending(thread, pending.id)) {
-                toast("failed", "Couldn't attach that picture.")
+                toast("failed", "Couldn't attach image.")
             }
         } finally {
             finishPending(thread, pending.id)

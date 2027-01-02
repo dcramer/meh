@@ -35,7 +35,7 @@ export function setComputer(next: string | null, isOff: boolean) {
 }
 
 function sayWhyNot(node: HTMLElement) {
-  node.textContent = isOffline && computer ? `${computer} is offline.` : "Couldn't load this.";
+  node.textContent = isOffline && computer ? `${computer} is offline.` : "Couldn't load content.";
 }
 
 function say(node: HTMLElement) {

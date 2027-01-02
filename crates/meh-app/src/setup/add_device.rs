@@ -748,7 +748,7 @@ impl Shell {
         let is_back = self.device_there(&what, cx).is_some();
         let detail = match (&what, gateway, is_running) {
             _ if is_back => "Already added, but offline",
-            (_, true, _) => "A gateway of its own",
+            (_, true, _) => "Already a gateway",
             (Pick::Here, ..) => "Threads stop when it sleeps",
             (_, _, false) => "Stopped. Adding it starts it",
             _ => "",
@@ -756,7 +756,7 @@ impl Shell {
         let key = SharedString::from(format!("add-{name}"));
         let label = match gateway {
             _ if is_back => "Start",
-            true => "Use it…",
+            true => "Connect…",
             false => "Add",
         };
         let setup = self.setup.as_ref();
@@ -811,11 +811,11 @@ impl Shell {
             View::Start => (title, self.render_start(setup, cx)),
             View::Phone => ("Add a phone or iPad".into(), self.render_phone(new, cx)),
             View::Computer => (
-                "Open meh on it".into(),
+                "Open meh on the other computer".into(),
                 self.render_new_code(setup, new, window, cx),
             ),
             View::Link => (
-                "Paste this into meh there".into(),
+                "Paste this link on the other computer".into(),
                 self.render_link(new, cx),
             ),
             View::Server => (title, self.render_server(setup, cx)),
@@ -828,7 +828,8 @@ impl Shell {
                     Some(_) => title,
                     None => "Add a device with a command".to_owned(),
                 };
-                let words = "Run this on it. It works on Linux, on a Mac and in WSL.";
+                let words =
+                    "Run this command on the other device. It works on Linux, macOS, and WSL.";
                 let has_no_command = new.code.is_none() && self.has_failed();
                 let mut content = vec![];
                 if !has_no_command {
@@ -847,7 +848,7 @@ impl Shell {
                 (title, content)
             }
             View::NothingYet => (
-                "What does it say there?".into(),
+                "What does the terminal show?".into(),
                 self.render_nothing_yet(cx),
             ),
             View::Failed(failed) => (failed.title.clone(), self.render_failed(new, failed, cx)),
@@ -932,8 +933,8 @@ impl Shell {
     ) -> Vec<AnyElement> {
         let boxes = code_boxes::render(&setup.field, &look(cx), false, window, cx);
         let state = match new.typed {
-            Some(_) => busy("Waiting for it to connect", cx),
-            None => text("Type the code it shows", cx).into_any_element(),
+            Some(_) => busy("Waiting for device to connect", cx),
+            None => text("Enter the code shown on the other computer", cx).into_any_element(),
         };
         let mut content = vec![boxes.into_any_element(), state];
         content.extend(self.why_tailscale(cx));
@@ -974,7 +975,7 @@ impl Shell {
             .child(ui::label(SSH_NAME, cx))
             .child(line);
         content.push(ui::gets(
-            "Agents can do anything this user can, and don't ask first.",
+            "Agents run without asking and have this user's access.",
             cx,
         ));
         content.push(name.into_any_element());
@@ -1016,7 +1017,7 @@ impl Shell {
             return Some(self.render_getting_a_code(cx).into_iter().collect());
         };
         (code.expires_ms <= meh_client::now_ms()).then(|| {
-            let fresh = ui::button("fresh", "Get a new one", Weight::Plain, cx)
+            let fresh = ui::button("fresh", "Generate new code", Weight::Plain, cx)
                 .on_click(cx.listener(|shell, _, window, cx| shell.fresh_code(window, cx)));
             let line = div().flex().items_center().gap(px(10.));
             let line = line.child(text(expired, cx)).child(fresh);
@@ -1046,11 +1047,8 @@ impl Shell {
                 .justify_center()
                 .child(scannable(&link))
                 .into_any_element(),
-            ui::gets(
-                "Whoever opens meh on it can run things on your devices.",
-                cx,
-            ),
-            waits_for_device("Waiting for it to pair", cx),
+            ui::gets("It will be able to run commands on your devices.", cx),
+            waits_for_device("Waiting for device to pair", cx),
         ];
         content.extend(self.why_tailscale(cx));
         content.push(self.foot(Some(copy.into_any_element()), vec![back], cx));
@@ -1067,7 +1065,7 @@ impl Shell {
         let link = client::invitation(&self.ways_in(code, cx), &code.code.0);
         let mut content = vec![
             self.command_box(link, cx),
-            waits_for_device("Waiting for it to pair", cx),
+            waits_for_device("Waiting for device to pair", cx),
         ];
         content.extend(self.why_tailscale(cx));
         content.push(self.foot(None, vec![back], cx));
@@ -1085,7 +1083,7 @@ impl Shell {
         if !self.has_an_installer() {
             return vec![command];
         }
-        vec![command, waits_for_device("Waiting for it to join", cx)]
+        vec![command, waits_for_device("Waiting for device to join", cx)]
     }
 
     fn render_gateway_command(&self, new: &NewDevice, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -1106,19 +1104,20 @@ impl Shell {
 
     fn render_nothing_yet(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let gateway = self.hub.read(cx).gateway_name();
-        let type_it = self.view_button("type-it", "Type it", || View::Computer, cx);
+        let type_it = self.view_button("type-it", "Enter code", || View::Computer, cx);
         let command = self.view_button("new-command", "New command", || View::Command, cx);
         let rows = [
-            Row::new(format!("It can't reach {gateway}"))
-                .detail("Put both on one network. Tailscale does that from anywhere."),
-            Row::new("curl can't connect")
-                .detail("Put both on one network, and let meh through this computer's firewall."),
+            Row::new(format!("Can't reach {gateway}"))
+                .detail("Connect both to the same network, or use Tailscale."),
+            Row::new("curl can't connect").detail(
+                "Connect both to the same network, and allow meh through this computer's firewall.",
+            ),
             Row::new("The code has expired")
                 .detail("Codes work once, for 10 minutes. Run a new command.")
                 .control(command),
-            Row::new("It belongs to another gateway")
+            Row::new("Already connected to another gateway")
                 .detail("Run meh setup reset there, then the command again."),
-            Row::new("It shows a code").control(type_it),
+            Row::new("Terminal shows a code").control(type_it),
         ];
         let back = self.view_button("back-to-command", "Back", || View::Command, cx);
         vec![
@@ -1137,7 +1136,7 @@ impl Shell {
         if failed.next == Next::Command {
             content.push(
                 text(
-                    "If you can open a terminal on it some other way, run this there:",
+                    "If you have another way to open a terminal on it, run this there:",
                     cx,
                 )
                 .into_any_element(),
@@ -1146,7 +1145,7 @@ impl Shell {
         }
         let (host, leaves) = (failed.host.clone(), failed.next == Next::Leave);
         let words = match leaves {
-            true => "Leave it and join",
+            true => "Leave and join",
             false => "Try again",
         };
         let again = ui::button("again", words, Weight::Main, cx).on_click(cx.listener(
@@ -1202,7 +1201,7 @@ impl Shell {
             let on = new.ticked.contains(&name);
             let state = match (gateway, is_running) {
                 _ if self.device_there(&what, cx).is_some() => "Offline",
-                (true, _) => "A gateway of its own",
+                (true, _) => "Already a gateway",
                 (_, true) => "Running",
                 (_, false) => "Stopped",
             };
@@ -1296,8 +1295,8 @@ impl Shell {
                 Stands::Waits => row.state("Waiting", cx),
                 Stands::Works => row.show(busy(
                     match added.was {
-                        Some(_) => "Starting it",
-                        None => "Setting it up",
+                        Some(_) => "Starting",
+                        None => "Setting up",
                     },
                     cx,
                 )),
@@ -1316,7 +1315,7 @@ impl Shell {
         });
         let mut content = vec![group(rows.collect::<Vec<_>>())];
         if is_going {
-            let words = "You can close this. It'll keep going while the app is open.";
+            let words = "You can close this. Setup continues while the app is open.";
             content.push(text(words, cx).into_any_element());
         } else if self.is_late() {
             content.push(text(LATE_WORDS, cx).into_any_element());
@@ -1392,8 +1391,13 @@ impl Shell {
             device: worker,
             old: before,
         };
-        let replace = ui::button("replace-device", "Replace it", Weight::Main, cx)
-            .on_click(cx.listener(move |shell, _, _, cx| shell.change(replaces, cx)));
+        let replace = ui::button(
+            "replace-device",
+            "Replace existing device",
+            Weight::Main,
+            cx,
+        )
+        .on_click(cx.listener(move |shell, _, _, cx| shell.change(replaces, cx)));
         let keep = ui::button("keep-both", "Keep both", Weight::Plain, cx).on_click(cx.listener(
             |shell, _, _, cx| {
                 if let Some(setup) = &mut shell.setup {
@@ -1404,10 +1408,10 @@ impl Shell {
         ));
         let rows = [
             Row::new(format!("Yes, it's {name}"))
-                .detail("It was set up again. It takes the old one's place, with its name, group and tags. Threads it no longer has disappear from your list.")
+                .detail("This replaces the old entry and keeps its name, group and tags. Threads that are no longer on the device are removed from your list.")
                 .control(replace),
             Row::new("No, it's a copy")
-                .detail(format!("A cloned disk, for example. Both stay, and this one is {its}."))
+                .detail(format!("For example, from a cloned disk. Both devices are kept, and this one is named {its}."))
                 .control(keep),
         ];
         let words = format!("It's the same computer as {name}, which is offline.");

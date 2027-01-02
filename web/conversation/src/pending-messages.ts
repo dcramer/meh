@@ -43,7 +43,7 @@ export class SendingView {
       this.#line.before(view.el);
       view.placed();
     }
-    this.#said.textContent = isStarting ? "Setting up its worktree." : "Sending.";
+    this.#said.textContent = isStarting ? "Setting up worktree." : "Sending.";
     this.#tellWhenSlow(all, isStarting);
   }
 

@@ -70,7 +70,7 @@ async fn a_shell_that_cant_answer_is_a_problem_until_it_can() {
     let profile = place.folder.join("home/.profile");
     std::fs::write(&profile, "exit\n").unwrap();
     place.start_with(&[("PATH", "/usr/bin:/bin")]);
-    let why = "sh ended before it said its PATH. Agents may miss programs";
+    let why = "sh exited before printing its PATH. Agents may miss programs";
     let shows = |said: &Said| said.out.contains(why);
     let said = place.until("meh device --json", shows).await;
     assert_eq!(said.json()[0]["problems"], json!([why]));

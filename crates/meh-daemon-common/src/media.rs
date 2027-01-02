@@ -46,7 +46,10 @@ impl Found {
     pub fn here(self) -> Result<Its, RpcError> {
         match self {
             Self::Here(its) => Ok(its),
-            Self::Gone => Err(RpcError::new(RpcErrorKind::Gone, "that file is gone")),
+            Self::Gone => Err(RpcError::new(
+                RpcErrorKind::Gone,
+                "that file no longer exists",
+            )),
             Self::NoPreview => Err(RpcError::new(
                 RpcErrorKind::NoPreview,
                 "that file has no preview",

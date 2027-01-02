@@ -83,7 +83,7 @@ struct SkillReview: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
             .background(look.deep, in: RoundedRectangle(cornerRadius: Rounded.control))
-            .named("What it says")
+            .named("Skill contents")
         if !read.files.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(Array(read.files.enumerated()), id: \.offset) { _, file in

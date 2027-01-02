@@ -542,7 +542,7 @@ async fn a_new_gateway_that_starts_slowly_is_waited_for_unless_its_cancelled() {
     let refused = moved.unwrap_err().to_string();
     assert_eq!(
         refused,
-        "the move was cancelled, so atlas is still the gateway"
+        "the move was canceled, so atlas is still the gateway"
     );
     let role = async || net.gpu.config().role;
     meh_testing::until(role, |role| matches!(role, Role::Worker { .. })).await;
@@ -617,7 +617,7 @@ async fn a_move_the_old_gateway_gives_up_on(puts: Puts) {
     let refused = |answer: &Result<_, _>| matches!(answer, Err(ClientError::Refused { .. }));
     let refused = meh_testing::until(asks, refused).await.unwrap_err();
     let refused = refused.to_string();
-    assert!(refused.contains("taking over as your gateway"), "{refused}");
+    assert!(refused.contains("your gateway is moving"), "{refused}");
     assert!(net.gpu.keeps(HUSH));
 
     net.atlas.run(&[]);
@@ -1012,7 +1012,7 @@ async fn a_move_out_that_is_given_up_on(puts: Puts) {
         ticket: Hidden("used".into()),
     };
     let refused = goes_out(&net.app, &again).await.unwrap_err().to_string();
-    assert!(refused.contains("was called off"), "{refused}");
+    assert!(refused.contains("was canceled"), "{refused}");
     other.computer.run(&[]);
     is_called_off(&net.atlas).await;
     other.is_as_before().await;

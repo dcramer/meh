@@ -41,7 +41,7 @@ const HOURLY: Duration = Duration::from_secs(60 * 60);
 const LONGEST_TIDY: Duration = Duration::from_secs(60);
 const NO_ACCOUNT: &str = "git on the gateway's computer can't read it, and GitHub isn't signed in to an account that can";
 const NOT_ALL_CAME: &str = "several of its skills couldn't be downloaded";
-const NOT_IN_IT: &str = "its repository doesn't have that version any more";
+const NOT_IN_IT: &str = "its repository no longer has that version";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Lacks {

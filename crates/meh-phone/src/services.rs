@@ -297,7 +297,7 @@ fn tools_view(tools: &Tools, server: &str, says_who: bool) -> Value {
             its => count(its as u64, "tool"),
         },
         "can_change": tools.how_many_can_change(),
-        "about": says_who.then(|| format!("As {server} describes them")),
+        "about": says_who.then(|| format!("Descriptions from {server}")),
         "search": is_many(tools.count()),
         "kinds": kinds.iter().map(|kind| kind.words()).collect::<Vec<_>>(),
         "left_out": (tools.left_out > 0)
@@ -578,12 +578,15 @@ mod tests {
         let shown = tools_view(&its, "Acme", true);
         assert_eq!(shown["count"], "3 tools");
         assert_eq!(shown["left_out"], "And 1 more tool");
-        assert_eq!(shown["can_change"], "1 says it can change things");
+        assert_eq!(shown["can_change"], "1 listed as changing data");
         assert_eq!(shown["kinds"], json!(["All", "Only read", "Can change"]));
         assert_eq!(shown["all"][0]["kind"], "Only read");
         assert_eq!(shown["all"][1]["tag"], "Destructive");
         let details = &shown["all"][1]["details"];
-        assert_eq!(details["says"], "Acme says it can overwrite or delete.");
+        assert_eq!(
+            details["says"],
+            "Acme lists this tool as able to overwrite or delete data."
+        );
         assert_eq!(details["takes"][0]["is"], "optional");
     }
 }

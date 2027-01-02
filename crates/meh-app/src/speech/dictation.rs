@@ -59,7 +59,9 @@ impl Shell {
         }) {
             let why = match self.hub.read(cx).prefs.speech {
                 None => "Speech to text is off. Turn it on in Settings.",
-                Some(_) => "Speech to text isn't downloaded yet. See how far it is in Settings.",
+                Some(_) => {
+                    "Speech to text isn't downloaded yet. Check download progress in Settings."
+                }
             };
             return self.cant(why, cx);
         }
@@ -165,12 +167,12 @@ impl Shell {
 
     fn say_why_not(&mut self, trouble: &Trouble, cx: &mut Context<Self>) {
         match trouble {
-            Trouble::NoMicrophone => self.cant("There's no microphone.", cx),
+            Trouble::NoMicrophone => self.cant("No microphone found.", cx),
             Trouble::NotAllowed | Trouble::OnlySilence => {
                 self.cant(format!("meh can't hear you. {ALLOWS_IT}"), cx);
             }
             Trouble::Microphone(why) => self.failed("Couldn't use the microphone", why, cx),
-            Trouble::Engine(why) => self.failed("Couldn't turn speech into text", why, cx),
+            Trouble::Engine(why) => self.failed("Couldn't transcribe speech", why, cx),
         }
     }
 
@@ -179,7 +181,7 @@ impl Shell {
         let is_here = draft_of(self.at_in(pane)).as_ref() == Some(&talk.draft);
         is_here.then_some(match talk.is_over {
             false => "Listening",
-            true => "Writing it down",
+            true => "Transcribing",
         })
     }
 
@@ -208,7 +210,7 @@ impl Shell {
                 .id(id)
                 .role(Role::Button)
                 .named(if talk.is_over {
-                    "Writing it down"
+                    "Transcribing"
                 } else {
                     "Stop listening"
                 })

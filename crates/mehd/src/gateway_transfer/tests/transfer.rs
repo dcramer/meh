@@ -65,12 +65,12 @@ async fn a_device_that_never_answers_is_slow_and_not_offline() {
     let (app, gpu) = (Laptop::joins(gateway).id, Worker::joins(gateway, 2));
 
     let asked = check(gateway, app, gpu.id).await.unwrap_err();
-    assert_eq!(asked.to_string(), "gpu-2 took too long to answer");
+    assert_eq!(asked.to_string(), "gpu-2 took too long to respond");
     let there = at(&gpu, "127.0.0.1:1".into());
     let database = gateway.copy_database().unwrap();
     let handed = gateway.send_database(gpu.id, there, database);
     let handed = handed.await.unwrap_err();
-    assert_eq!(handed.to_string(), "gpu-2 took too long to answer");
+    assert_eq!(handed.to_string(), "gpu-2 took too long to respond");
 }
 
 #[tokio::test]
@@ -176,7 +176,7 @@ async fn when_it_goes_wrong_the_old_gateway_carries_on() {
     let cancelled = meh_testing::soon(moving).await.unwrap().unwrap_err();
     assert_eq!(
         cancelled.to_string(),
-        "the move was cancelled, so atlas is still the gateway"
+        "the move was canceled, so atlas is still the gateway"
     );
     assert_eq!(Config::load(&home).unwrap(), config);
     bench.edits(|_| {}).unwrap();

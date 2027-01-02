@@ -75,7 +75,7 @@ impl Beside {
                     device: None,
                     at: Value::Null,
                 };
-                let read = panel.ok_or("it isn't there any more")?.read(context);
+                let read = panel.ok_or("it isn't there anymore")?.read(context);
                 read.await.map(Reading::from).map_err(|why| why.words)
             }
             Its::Drawn(id) => extension::read(local_device, thread, id)
@@ -84,7 +84,7 @@ impl Beside {
             Its::Live(its) => {
                 let runtime = local_device.runtime();
                 let shows = runtime.look_at_screen(thread, &its.by, &its.id).await?;
-                let shows = shows.ok_or("it showed nothing in time")?.0;
+                let shows = shows.ok_or("it took too long to load")?.0;
                 let mime = mime_of(&shows).ok_or("its picture can't be read")?;
                 let about = [&its.title, &its.about];
                 let about = about.into_iter().chain(&its.address);

@@ -149,7 +149,7 @@ pub async fn open(github: &GitHub, new: &NewPr) -> Result<Opened> {
     };
     let number = opened["pullRequest"]["number"].as_u64();
     let id = number.and_then(|number| PrId::new(&new.repository, number).ok());
-    let id = id.ok_or_else(|| refused("GitHub didn't say which pull request it opened"))?;
+    let id = id.ok_or_else(|| refused("GitHub didn't return the new pull request"))?;
     Ok(Opened { id, is_new: true })
 }
 
@@ -266,7 +266,7 @@ async fn of_each<K: Ord + Clone + fmt::Display>(
         match (of_some(github, letter, some).await?, some) {
             (Some(all), _) => found.extend(all),
             (None, [(one, _)]) => {
-                let why = refused(format!("GitHub can't say all of {one} at once"));
+                let why = refused(format!("GitHub couldn't return all of {one} at once"));
                 found.insert((*one).clone(), Err(why));
             }
             (None, _) => {
@@ -396,7 +396,7 @@ async fn read_some(github: &GitHub, ids: &[PrId]) -> Result<Each<PrDetail>> {
     let ids: Vec<_> = ids.iter().collect();
     let found = with_checks(github, 'p', &ids, asks, reads).await?;
     let read = found.into_iter().map(|(id, found)| {
-        let odd = || refused(format!("GitHub said something odd about {id}"));
+        let odd = || refused(format!("GitHub returned an unexpected response for {id}"));
         let pr = found.and_then(|its| parse(&its.is, &its.checks).ok_or_else(odd));
         (id, pr)
     });

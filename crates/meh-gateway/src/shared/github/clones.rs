@@ -38,7 +38,7 @@ pub enum CloneError {
     TooBig,
     #[error("it has too many files")]
     TooManyFiles,
-    #[error("its repository doesn't have that version any more")]
+    #[error("its repository no longer has that version")]
     NoSuchCommit,
     #[error("{0}")]
     ForNow(Error),

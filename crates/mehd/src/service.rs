@@ -394,7 +394,7 @@ fn launchd_domain() -> String {
 pub fn not_as_root() -> io::Result<()> {
     if geteuid().is_root() {
         return Err(io::Error::other(
-            "run this as yourself, not root. Agents get the same rights as the user they run as",
+            "run this as yourself, not root. Agents have the same permissions as the user they run as",
         ));
     }
     Ok(())

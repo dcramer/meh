@@ -79,7 +79,7 @@ internal fun ConnectorScreen(
     val look = LocalLook.current
     if (connector == null) {
         SettingsPage("Connector", back) {
-            Text("This connector is no longer here.", style = Type.reading, color = look.quiet)
+            Text("This connector is no longer available.", style = Type.reading, color = look.quiet)
         }
         return
     }
@@ -200,7 +200,7 @@ internal fun SkillSourceScreen(
     val look = LocalLook.current
     if (source == null) {
         SettingsPage("Skills", back) {
-            Text("This skill source is no longer here.", style = Type.reading, color = look.quiet)
+            Text("This skill source is no longer available.", style = Type.reading, color = look.quiet)
         }
         return
     }
@@ -296,14 +296,14 @@ internal fun SkillSourceScreen(
                 }
                 if (source.bool("has_more")) {
                     Text(
-                        "And more, which meh left out",
+                        "Some items aren't shown",
                         Modifier.padding(horizontal = 16.dp),
                         style = Type.label, color = look.quiet
                     )
                 }
             }
         } else if (!source.bool("is_reading")) {
-            Text("None that agents could use.", style = Type.reading, color = look.quiet)
+            Text("No compatible skills found.", style = Type.reading, color = look.quiet)
         }
         trouble?.let { FailedLine(it) }
         source.obj("owner")?.let { owner ->
@@ -487,7 +487,7 @@ internal fun ExtensionScreen(
     val look = LocalLook.current
     if (item == null) {
         SettingsPage("Extension", back) {
-            Text("This extension is no longer here.", style = Type.reading, color = look.quiet)
+            Text("This extension is no longer available.", style = Type.reading, color = look.quiet)
         }
         return
     }

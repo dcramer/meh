@@ -154,7 +154,7 @@ export abstract class Framed {
 
   #saysNoAnswer() {
     if (this.#opens) this.#opens.hidden = true;
-    this.#arrival.says("No answer.", () => this.#start());
+    this.#arrival.says("No response.", () => this.#start());
   }
 
   async #show(): Promise<Ended> {

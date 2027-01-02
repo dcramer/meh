@@ -838,12 +838,14 @@ pub fn archiving_stops(index: &Index, thread: ThreadId) -> Option<String> {
     let starts = its.is_some_and(|listed| !listed.status.is_running);
     match (stops(&thread), below) {
         (false, 0) => None,
-        (true, 0) if starts => Some("It's about to start.".into()),
-        (true, 0) => Some("It's running.".into()),
+        (true, 0) if starts => Some("This thread is about to start.".into()),
+        (true, 0) => Some("This thread is running.".into()),
         (true, _) if starts => Some(format!(
-            "It's about to start, and {subthreads} {are} running."
+            "This thread is about to start, and {subthreads} {are} running."
         )),
-        (true, _) => Some(format!("It's running, and so {are} {subthreads}.")),
+        (true, _) => Some(format!(
+            "This thread is running, and so {are} {subthreads}."
+        )),
         (false, _) => Some(format!("{subthreads} {are} running.")),
     }
 }
@@ -1332,13 +1334,16 @@ pub(crate) mod tests {
         assert_eq!(archiving_stops(&bench.index, top), None);
         let starting = bench.thread("About to start", |s| s.patch("due", true));
         let asks = archiving_stops(&bench.index, starting);
-        assert_eq!(asks.unwrap(), "It's about to start.");
+        assert_eq!(asks.unwrap(), "This thread is about to start.");
         bench.thread("Below it", |s| {
             s.parent = Some(starting);
             s.patch("running", true);
         });
         let asks = archiving_stops(&bench.index, starting).unwrap();
-        assert_eq!(asks, "It's about to start, and 1 subthread is running.");
+        assert_eq!(
+            asks,
+            "This thread is about to start, and 1 subthread is running."
+        );
 
         let child = bench.thread("Child", |s| s.parent = Some(top));
         bench.thread("Grandchild", |s| {
@@ -1372,14 +1377,20 @@ pub(crate) mod tests {
                 helper: None,
             }]
         });
-        assert_eq!(stops(&bench), "It's running, and so is 1 subthread.");
+        assert_eq!(
+            stops(&bench),
+            "This thread is running, and so is 1 subthread."
+        );
         bench
             .index
             .threads
             .get_mut(&child)
             .unwrap()
             .changes(|s| s.patch("running", true));
-        assert_eq!(stops(&bench), "It's running, and so are 2 subthreads.");
+        assert_eq!(
+            stops(&bench),
+            "This thread is running, and so are 2 subthreads."
+        );
     }
 
     #[test]

@@ -124,7 +124,7 @@ fun PageActions(gateway: Gateway) {
                 } catch (_: Exception) {
                     val words = when (action) {
                         "open_link" -> "Couldn't open that link."
-                        else -> "Couldn't copy that."
+                        else -> "Couldn't copy to clipboard."
                     }
                     gateway.toast("failed", words)
                 }

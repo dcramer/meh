@@ -373,7 +373,7 @@ fn away_from_the_gateway_a_phone_shows_what_it_kept_and_says_what_it_cant() {
     let said = its.hears("look");
     assert_eq!(
         said["trouble"],
-        "Can't reach atlas. They'll show once it's back."
+        "Can't reach atlas. Items will appear once it's back online."
     );
     assert_eq!(said["view"], Value::Null);
 }
@@ -520,13 +520,13 @@ fn each_outcome_of_a_click_is_told() {
     let other = ThreadId::made_at(9);
     let didnt = "Couldn't do that: ";
     let refused = format!("{didnt}No pull request.");
-    let unsure = "That may have worked: meh tried to do that, but it took too long.";
+    let unsure = "Couldn't confirm the change: meh tried to do that, but it took too long.";
     for (did, kind, says) in [
         (json!({"did": "done", "thread": other}), "go", json!(other)),
         (
             json!({"did": "done", "but": "one stayed"}),
             "toasts",
-            json!("Not all of that worked: One stayed."),
+            json!("Some changes failed: One stayed."),
         ),
         (
             json!({"did": "refused", "why": "no pull request"}),

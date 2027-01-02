@@ -360,11 +360,13 @@ fn is_still_right(ready: Version, found: &Result<Option<Newer>, UpdateError>) ->
 impl Standing {
     fn words(&self) -> String {
         match self {
-            Self::BuiltFromSource => "You built this one, so updating it is on you.".into(),
+            Self::BuiltFromSource => {
+                "You built this version yourself, so meh can't update it.".into()
+            }
             Self::Looking => "Checking for updates.".into(),
             Self::Newest => "This is the newest version.".into(),
-            Self::Out(version) => format!("{} is out.", version.title()),
-            Self::ByHand(version, why) => format!("{} is out. {why}.", version.title()),
+            Self::Out(version) => format!("{} is available.", version.title()),
+            Self::ByHand(version, why) => format!("{} is available. {why}.", version.title()),
             Self::Getting(version) => format!("Downloading {}.", version.name()),
             Self::Ready(version) => format!("{} is ready.", version.title()),
             Self::Failed(why) => sentence(&format!("couldn't update: {why}")),
@@ -392,7 +394,7 @@ impl Shell {
         let button = match standing {
             Standing::Ready(_) => Some(restart),
             Standing::Out(_) => Some("Update"),
-            Standing::ByHand(..) => Some("Download it"),
+            Standing::ByHand(..) => Some("Download update"),
             Standing::Failed(_) => Some("Try again"),
             _ => None,
         };

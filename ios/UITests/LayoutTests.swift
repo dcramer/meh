@@ -148,7 +148,7 @@ final class LayoutTests: PhoneTests {
         phone.shown(phone.row("Explain what calc does"), "a thread it found")
         phone.shown(phone.row("New thread in calc"), "a place to go, below the threads")
         phone.shoot("looking")
-        phone.tap("Stop looking")
+        phone.tap("Close search")
         phone.shown(phone.named("New thread"), "the whole sidebar, once you stop")
     }
 
@@ -405,7 +405,7 @@ final class LayoutTests: PhoneTests {
 
     private func foldsAsYouLeftIt(_ folded: XCUIElement, _ unfolded: XCUIElement, _ fold: String) {
         for (file, value) in [(folded, "Folded"), (unfolded, "Unfolded")] {
-            Phone.comes("a changed file isn't \(value) any more, \(fold)") {
+            Phone.comes("a changed file isn't \(value) anymore, \(fold)") {
                 file.exists && file.value as? String == value
             }
         }

@@ -10,8 +10,8 @@ use std::time::Duration;
 use tokio::time::{sleep, timeout};
 use tracing::Instrument;
 
-const TOO_SLOW: &str = "that took too long, so meh gave up";
-const BROKE: &str = "something in meh broke while it did that";
+const TOO_SLOW: &str = "that took too long, so meh stopped it";
+const BROKE: &str = "meh had an internal error";
 
 pub async fn works(gateway: Gateway) {
     let wakes = gateway.with(|core| core.view().work(|work| work.wakes()));

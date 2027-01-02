@@ -25,7 +25,7 @@ pub(super) fn who_have_it(index: &Index, project: ProjectId) -> Result<(Vec<Devi
     let mut online: Vec<_> = online.collect();
     let last = online.pop().ok_or_else(|| {
         let why = match any {
-            true => "every device with that project is off",
+            true => "every device with that project is offline",
             false => "no device has that project yet",
         };
         GatewayError::Worker(why.into())

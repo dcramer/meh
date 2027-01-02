@@ -26,9 +26,9 @@ use std::{
 use url::Url;
 
 const OUTSIDE: &str = "that's outside this thread's folder";
-const SECRET: &str = "that's a key you gave it, which meh doesn't show";
-const GONE: &str = "that file is gone";
-const GUARDED: &str = "macOS keeps that folder private, so meh can't open it";
+const SECRET: &str = "that file contains a key you provided, so meh doesn't show it";
+const GONE: &str = "that file no longer exists";
+const GUARDED: &str = "macOS doesn't allow meh to open that folder";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Is {

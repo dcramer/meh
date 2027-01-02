@@ -406,7 +406,7 @@ fn what_an_older_version_gave_up_on_stays_yours_to_send() {
     assert!(trial.next(WRITTEN + MINUTE).is_empty());
     assert_eq!(
         trial.row(thread).not_sent.as_deref(),
-        Some("An older version of meh didn't send it.")
+        Some("An older version of meh didn't send this message.")
     );
     trial.outbox.send_now(id, &trial.bench.index, WRITTEN);
     assert_eq!(trial.only(WRITTEN).id, id);
@@ -932,7 +932,7 @@ fn what_follows_a_message_that_wasnt_sent_waits_for_you_too() {
         why,
         [
             "This thread was archived.",
-            "The one before it wasn't sent."
+            "An earlier message wasn't sent."
         ]
     );
     assert_eq!(trial.only(WRITTEN).id, elsewhere);
@@ -1268,8 +1268,8 @@ fn what_was_held_stays_when_you_remove_the_one_before_it() {
     assert_eq!(
         why.collect::<Vec<_>>(),
         [
-            "The one before it was removed.",
-            "The one before it wasn't sent."
+            "An earlier message was removed.",
+            "An earlier message wasn't sent."
         ]
     );
     assert!(trial.next(WRITTEN).is_empty());

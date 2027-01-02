@@ -114,7 +114,7 @@ const N = (r: Row, f: Str) => +(r[f] ?? 0), rC = (r: Row) => N(r, CNT),
  pk = (l: Str, xs: [Str, Json][], chosen?: Json, more?: Parameters<typeof ui.pick>[2]) => ui.pick(l, xs.map(([label, value]) => ({label, value})), {chosen, ...more});
 
 class NothingToShow extends Error {}
-const asked = async <T>(p: Promise<T>, ok: (a: T) => boolean) => {const a = await p; if (!ok(a)) throw new NothingToShow("Sentry answered with something meh doesn't know"); return a;};
+const asked = async <T>(p: Promise<T>, ok: (a: T) => boolean) => {const a = await p; if (!ok(a)) throw new NothingToShow("Sentry returned an unexpected response"); return a;};
 const orWhyNot = (e: unknown, says: (w: Str) => View) => {if (e instanceof NothingToShow) return says(e.message); throw e;};
 const spPath = (o: Str, p: Str, st: Num, en: Num, path: "events" | "events-timeseries", q: Str, more: [Str, Str][], env?: Str) =>
  `organizations/${enc(o)}/${path}/?${([["dataset", "spans"], ["project", p], ...(env ? [["environment", env]] : []), ["query", q], ["start", iso(st)], ["end", iso(en)], ...more] as [Str, Str][]).map(([k, v]) => `${k}=${enc(v)}`).join("&")}`;
@@ -124,7 +124,7 @@ const asking = ({get, sent, person, proj, st, en}: Reads) => <T>(w: "events" | "
  const uq = person && person !== "all" ? `(${is(USR_ID, person)} OR ${is(`tags[${USR_ID},string]`, person)}) ` : "";
  const pq = proj && proj !== "all" ? `${is(PRJ, proj)} ` : "";
  return spReq<T>(get, sent.region, sent.organization, sent.project, st, en, w, `${uq}${pq}${q}`.trim(), more).catch((e: Refused) => {
-  if (e.status === 429) e.message = "Sentry had too many questions at once. Wait a minute";
+  if (e.status === 429) e.message = "Sentry rate limit reached. Try again in a minute";
   if (e.status && NOT_YOURS.includes(e.status)) throw new NothingToShow(`Your sign-in can't see ${sent.organization}/${sent.slug}`);
   throw e;
  });
@@ -616,7 +616,7 @@ const renderTeam = async (get: Account["get"], cache: Cache | undefined, sent: S
  const cached = await trCached(cache, key, TR_TTL, now, reload, () => fetchTeamData({get, sent, person: cur.person, proj: cur.project, st: dayAt(0), en: now}, isSample));
  const data = cached.v;
  if (!data.people.length && !data.projects.length && !data.hasSample && cur.project === "all" && cur.person === "all") {
-  return withUp(cached.ms, No("Nothing yet", "It counts threads sent since you signed in."));
+  return withUp(cached.ms, No("Nothing yet", "Counts threads sent since you signed in."));
  }
  const spanNames: Record<Str, Str> = {};
  for (const p of data.people) if (p.id && p.spanName) spanNames[p.id] = p.spanName;
@@ -1046,7 +1046,7 @@ const renderDetail = async (get: Account["get"], cache: Cache | undefined, sent:
 const page: Page<TranscriptsAt, AccountPage> = {
  async render({account: acc, sends_to: st, get, cache}, at, options) {
   if (!acc.signed_in) return No("Not signed in", `Sign in to Sentry ${EXT_SET}`);
-  if (!st) return No("Your threads don't go to Sentry", `Pick a project for them ${EXT_SET}`);
+  if (!st) return No("Threads aren't sent to Sentry", `Pick a project for them ${EXT_SET}`);
   const sent = st.value as Sent, now = Date.now(), hasCache = cache as Cache | undefined, reload = Boolean(options?.reload);
   const run = () => {
    if (at && at.view === "detail" && isS(at.conversationId) && at.conversationId) {
@@ -1063,17 +1063,17 @@ const page: Page<TranscriptsAt, AccountPage> = {
 
 const settings: Settings<Str | NewP> = {
  async render({account: acc, sends_to: st, get}, at) {
-  if (!acc.signed_in) return Q(st ? `Your threads still go to ${st.label}. Sign in to change that.` : "Sign in to choose where your threads are sent.");
+  if (!acc.signed_in) return Q(st ? `Your threads are still sent to ${st.label}. Sign in to change that.` : "Sign in to choose where your threads are sent.");
   const orgs = await asked(get<{slug: Str; links: {regionUrl: Str}}[]>(ORGS_U), isArr).catch(e => {throw NOT_YOURS.includes(e.status) ? new NothingToShow("Your sign-in can't see your organizations. Sign out and in again.") : e;}).catch(e => orWhyNot(e, Q));
   if (!isArr(orgs)) return orgs;
   const [sent, nAt] = [st?.value as Sent | undefined, typeof at === "object" ? at : U], org = orgs.find(({slug}) => slug === (nAt ? nAt.creates_in : (at ?? sent?.organization))) ?? orgs[0];
-  if (!org) return Q("You're in no organization.");
+  if (!org) return Q("You don't belong to any organization.");
   const {slug: s, links: {regionUrl: reg}} = org, [ps, ts] = await allP([listed(s, "projects", get<{id: Str; slug: Str}[]>(projsUrl(reg, s))), nAt ? listed(s, "teams", get<{slug: Str; isMember: boolean; access: Str[]}[]>(api0(reg, `organizations/${enc(s)}/teams/?detailed=0`))) : U]);
   const all = ps.all.map((p): Sent => ({region: reg, organization: s, project: p.id, slug: p.slug})), cur = all.find(x => x.organization === sent?.organization && x.project === sent?.project), chs: Choice[] = all.map(value => ({label: value.slug, value}));
   if (st && !cur) chs.unshift(st);
   const cr = ps.why ? U : {label: "New project for threads", value: {creates_in: s}}, us = ts?.all.filter(t => t.isMember || t.access.includes("project:write")).map(x => x.slug) ?? [];
   const tm = us.length === 1 ? us[0] : us.find(x => x === nAt?.team), inT = (team: Str): NewP => ({creates_in: s, team}), why = ps.why || ts?.why || (nAt ? !us.length && `No team in ${s} lets you create projects.` : !all.length && `${s} has no projects yet.`);
-  return Cl(pk("Organization", orgs.map(o => [o.slug, o.slug]), s), (chs.length > 0 || cr) && ui.pick("Project for your threads", chs, {chosen: nAt ? cr?.value : (cur ?? st?.value), does: "send", none: "Off", create: cr, detail: nAt || !st ? "Best one just for this. Whoever can open it can read your threads." : U}), cr && us.length > 0 && pk("Team", us.map(x => [x, inT(x)]), tm && inT(tm), {detail: "It gets the project."}), cr && tm && Bt(Bn("Create", "create", {about: {region: reg, organization: s, team: tm}, ask: {label: "Name", initial: "meh-thread-transcripts"}})), why && Q(why), (ps.failed || ts?.failed) && Bt(Bn("Try again", "again")));
+  return Cl(pk("Organization", orgs.map(o => [o.slug, o.slug]), s), (chs.length > 0 || cr) && ui.pick("Project for your threads", chs, {chosen: nAt ? cr?.value : (cur ?? st?.value), does: "send", none: "Off", create: cr, detail: nAt || !st ? "Use a separate project. Anyone with access to it can read your threads." : U}), cr && us.length > 0 && pk("Team", us.map(x => [x, inT(x)]), tm && inT(tm), {detail: "Owns the new project."}), cr && tm && Bt(Bn("Create", "create", {about: {region: reg, organization: s, team: tm}, ask: {label: "Name", initial: "meh-thread-transcripts"}})), why && Q(why), (ps.failed || ts?.failed) && Bt(Bn("Try again", "again")));
  },
  actions: {
   again() {},
@@ -1288,7 +1288,7 @@ const trNav = (h: Hdr, traceId: Str, d?: Dt, keepProj = true) => {
  return {up, cur, trail};
 };
 const emptyOf = (title: Str, msg: Str, h?: Hdr, d?: Dt, try30d?: At, retry?: At, now = Date.now(), traceId?: Str): View => {
- const acts = [...(try30d ? [{title: "Try last 30d", detail: "Widen the window to 30 days", open: try30d}] : []), ...(retry ? [{title: "Retry", detail: "Ask Sentry again", open: {...retry, retry: now}}] : [])];
+ const acts = [...(try30d ? [{title: "Try last 30d", detail: "Widen the window to 30 days", open: try30d}] : []), ...(retry ? [{title: "Retry", detail: "Run the query again", open: {...retry, retry: now}}] : [])];
  if (!h) return acts.length ? Cl(No(title, msg), Rw(acts)) : No(title, msg);
  if (traceId) {const {up, trail} = trNav(h, traceId, d); return Un(up, Cl(h.st && Q(h.st), No(title, msg), acts.length > 0 && Rw(acts)), {trail});}
  if (d) {const {up, cur, trail} = dtNav(h, d); return Un(up, Cl(rngP(cur), h.st && Q(h.st), No(title, msg), acts.length > 0 && Rw(acts)), {trail});}
@@ -3097,7 +3097,7 @@ const investigations: Page<InvAt, AccountPage> = {
   };
 
   const renderError = (title: Str, msg: Str, allowRetry = false): View => {
-   const retryRows = allowRetry ? [Rw([{title: "Retry", detail: "Ask Sentry again", open: {...retryAt, retry: now}}])] : [];
+   const retryRows = allowRetry ? [Rw([{title: "Retry", detail: "Run the query again", open: {...retryAt, retry: now}}])] : [];
    if (detailId && org) {
     const up = mkInvAt(org.slug, status, workflow);
     return Un(up, Cl(orgStale && Q(orgStale), No(title, msg), ...retryRows), {trail: invDetailTrail(org, up)});
@@ -3131,7 +3131,7 @@ const investigations: Page<InvAt, AccountPage> = {
       try {
        const raw = await get<unknown>(detailUrl);
        const item = parseInvestigationDetail(raw);
-       if (!item || item.id !== detailId) throw new NothingToShow("Sentry answered with something meh doesn't know");
+       if (!item || item.id !== detailId) throw new NothingToShow("Sentry returned an unexpected response");
        return {missing: false as const, item};
       } catch (err) {
        if ((err as Refused | undefined)?.status === 404) return {missing: true as const};

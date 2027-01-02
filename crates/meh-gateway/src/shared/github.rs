@@ -390,7 +390,9 @@ impl GitHub {
         while let Some(more) = reply.chunk().await.map_err(unreachable)? {
             all.extend_from_slice(&more);
             if all.len() > MOST_OF_RELEASES {
-                return Err(refused(format!("{repository} has too much to read")));
+                return Err(refused(format!(
+                    "the response for {repository} is too large"
+                )));
             }
         }
         serde_json::from_slice(&all).map_err(unreachable)

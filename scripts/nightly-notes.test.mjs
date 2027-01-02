@@ -66,7 +66,7 @@ test('what was undone the same day is nothing, and from before it is said', () =
   land(`revert: Add it\n\nThis takes back ${added.slice(0, 7)}.`, app(6));
   land('fix(app): Same name', app(7));
   land('Revert "fix(app): Same name"', app(8));
-  assert.match(notes(from).page, /nothing in it that you'd notice/);
+  assert.match(notes(from).page, /No visible changes/);
   land(`revert: Older\n\nThis takes back ${old.slice(0, 7)}.`, app(9));
   land('fix(gateway): Before', app(3));
   const then = since();

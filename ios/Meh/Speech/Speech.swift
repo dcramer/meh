@@ -430,7 +430,7 @@ final class Speech {
                 let text = try await talk.follow { soFar in tell(["so_far": soFar]) }
                 tell(["text": text])
             } catch {
-                tell(["failed": "Couldn't turn speech into text: \(error.localizedDescription)"])
+                tell(["failed": "Couldn't transcribe speech: \(error.localizedDescription)"])
             }
         }
         Task {

@@ -36,7 +36,7 @@ impl Places {
     fn ground(&self, path: &Path) -> Result<Ground, String> {
         let shown = self.shown(path);
         if self.user.starts_with(path) {
-            return Err(format!("{shown} is too much for one project"));
+            return Err(format!("{shown} is too broad to use as a project folder"));
         }
         if path.starts_with(&self.own) && path.parent() != Some(&*self.clones) {
             return Err(format!("{shown} is where meh keeps its own files"));
@@ -54,7 +54,7 @@ impl Places {
                 Ok(Ground::Nothing)
             }
             Err(error) if error.kind() == ErrorKind::NotADirectory => {
-                Err(format!("{shown} is below something that isn't a folder"))
+                Err(format!("{shown} is inside a path that isn't a folder"))
             }
             Err(error) => Err(format!("couldn't look at {shown}: {error}")),
         }

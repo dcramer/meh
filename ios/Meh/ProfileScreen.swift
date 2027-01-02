@@ -602,7 +602,7 @@ struct AddProfileSheet: View {
         case .keys:
             "Add an API key"
         case .key, .provider:
-            if let existing { "Replace the key of \(existing.name)" } else { keyChoice?.title ?? "Add an API key" }
+            if let existing { "Replace key for \(existing.name)" } else { keyChoice?.title ?? "Add an API key" }
         case .providerOAuth:
             "Sign in to \(pickedOAuth?.name ?? existing?.name ?? "provider")"
         case .models:
@@ -708,7 +708,7 @@ struct AddProfileSheet: View {
         case .providerOAuth:
             providerOAuthView
         case .models:
-            waiting("Getting its models")
+            waiting("Loading models")
         case .cloud:
             cloudView
         case .checking:
@@ -860,7 +860,7 @@ struct AddProfileSheet: View {
             case "installing":
                 installingView
             case "starting":
-                waiting("Getting the page to sign in on…")
+                waiting("Loading the sign-in page…")
             case "open":
                 if let deviceCode = state?.code, let urlString = state?.url, let url = URL(string: urlString) {
                     Text("Sign in on \(site)'s page in Safari, and enter this code there.")
@@ -880,7 +880,7 @@ struct AddProfileSheet: View {
                     }
                     .outlinedGroup()
                     MainButton(words: "Open \(site) sign-in page") { openURL(url) }
-                    waiting("Waiting for you to finish there…")
+                    waiting("Waiting for you to sign in…")
                 } else if let urlString = state?.url, let url = URL(string: urlString) {
                     Text("Sign in on \(site)'s page in Safari, then paste the code or callback URL back here.")
                         .font(.reading)
@@ -912,7 +912,7 @@ struct AddProfileSheet: View {
 
     private func browserSignInView(site: String, url: URL, submit: @escaping (String) -> Void) -> some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("Sign in on \(site)'s page in Safari. If Safari doesn't hand you back automatically, paste the final page address below.")
+            Text("Sign in on \(site) in Safari. If Safari doesn't redirect back automatically, paste the final URL below.")
                 .font(.reading)
                 .foregroundStyle(look.quiet)
                 .fixedSize(horizontal: false, vertical: true)
@@ -941,7 +941,7 @@ struct AddProfileSheet: View {
                 .font(.note)
                 .foregroundStyle(look.quiet)
                 .fixedSize(horizontal: false, vertical: true)
-            MainButton(words: busy ? "Checking it" : existing == nil ? "Add" : "Replace key", busy: busy) { submitKey() }
+            MainButton(words: busy ? "Checking key" : existing == nil ? "Add" : "Replace key", busy: busy) { submitKey() }
                 .disabled(apiKey.isBlank || busy)
         }
     }
@@ -970,7 +970,7 @@ struct AddProfileSheet: View {
                     }
                 }
             }
-            MainButton(words: busy ? "Checking it" : choice == nil ? "Replace key" : "Next", busy: busy) { submitProvider() }
+            MainButton(words: busy ? "Checking key" : choice == nil ? "Replace key" : "Next", busy: busy) { submitProvider() }
                 .disabled(lacks || busy)
         }
     }
@@ -983,7 +983,7 @@ struct AddProfileSheet: View {
             VStack(alignment: .leading, spacing: 18) {
                 switch state?.stage ?? "starting" {
                 case "starting":
-                    waiting("Getting the page to sign in on…")
+                    waiting("Loading the sign-in page…")
                 case "waiting":
                     if let url = state?.url.flatMap(URL.init(string:)), state?.code == nil {
                         browserSignInView(site: site, url: url) { finishProviderOAuth(back: $0) }
@@ -1005,9 +1005,9 @@ struct AddProfileSheet: View {
                         }
                         .outlinedGroup()
                         MainButton(words: "Open \(site) sign-in page") { openURL(url) }
-                        waiting("Waiting for you to finish there…")
+                        waiting("Waiting for you to sign in…")
                     } else {
-                        waiting("Waiting for you to finish there…")
+                        waiting("Waiting for you to sign in…")
                     }
                 case "checking":
                     waiting("Checking who's signed in…")
@@ -1074,7 +1074,7 @@ struct AddProfileSheet: View {
                 .font(.note)
                 .foregroundStyle(look.quiet)
                 .fixedSize(horizontal: false, vertical: true)
-            MainButton(words: busy ? "Checking it" : "Add", busy: busy) { submitCloud() }
+            MainButton(words: busy ? "Checking" : "Add", busy: busy) { submitCloud() }
                 .disabled(cloudProject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy)
         }
     }

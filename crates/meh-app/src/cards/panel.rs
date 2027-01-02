@@ -1958,11 +1958,11 @@ mod tests {
     #[test]
     fn cant_show_keeps_already_loaded_picture_when_refresh_fails() {
         let mut view = InView::new();
-        cant_show(&mut view, "a.png".to_owned(), "No answer.".to_owned());
+        cant_show(&mut view, "a.png".to_owned(), "No response.".to_owned());
         assert!(view["a.png"].is_err());
         let picture = Image::from_bytes(ImageFormat::Png, vec![]);
         view.insert("a.png".to_owned(), Ok(Arc::new(picture)));
-        cant_show(&mut view, "a.png".to_owned(), "No answer.".to_owned());
+        cant_show(&mut view, "a.png".to_owned(), "No response.".to_owned());
         assert!(view["a.png"].is_ok());
     }
 

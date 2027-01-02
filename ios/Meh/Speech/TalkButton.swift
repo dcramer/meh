@@ -31,7 +31,7 @@ struct TalkButton: View {
                 .accessibilityElement()
                 .accessibilityLabel(name)
                 .accessibilityValue(speech.progress.map { "Downloading, \($0)%" } ?? "")
-                .accessibilityHint(talk == nil ? "Hold it to send when you let go" : "")
+                .accessibilityHint(talk == nil ? "Hold to record, release to send" : "")
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction(.default, tap)
                 .named(name)
@@ -114,7 +114,7 @@ struct TalkButton: View {
 
     private var name: String {
         guard let talk else { return "Talk" }
-        return talk.isOver ? "Writing it down" : "Stop listening"
+        return talk.isOver ? "Transcribing" : "Stop listening"
     }
 }
 
@@ -143,7 +143,7 @@ private struct OffersSpeech: ViewModifier {
     private var title: String {
         switch speech.model {
         case .off, .here: "Talk instead of typing"
-        case .waits: "Speech to text waits for Wi-Fi"
+        case .waits: "Speech to text is waiting for Wi-Fi"
         case .getting(let percent): "Downloading speech to text, \(percent)%"
         case .failed: "Couldn't download speech to text"
         }
@@ -156,7 +156,7 @@ private struct OffersSpeech: ViewModifier {
                 "meh downloads a model, \($0), and runs it on this \(Platform.device). Your voice never leaves it."
             } ?? "iOS downloads Apple's model once and runs it on this \(Platform.device). Your voice never leaves it."
         case .waits: speech.size.map { "It's \($0)." } ?? ""
-        case .getting: "It goes on while meh is open."
+        case .getting: "The download continues while meh is open."
         case .failed(let why): why
         }
     }

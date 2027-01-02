@@ -19,7 +19,7 @@ pub fn typed(words: &str) -> Result<String, CantSet> {
         return Err(CantSet::because("Type a name or word."));
     }
     if words.chars().count() > LONGEST {
-        let why = format!("A name or word can have {LONGEST} letters at most.");
+        let why = format!("A name or word must be {LONGEST} characters or fewer.");
         return Err(CantSet::Refused(why));
     }
     Ok(words)
@@ -36,7 +36,7 @@ impl State {
             return Ok(());
         }
         if let Some(its) = self.words.keys().find(|its| is_same(its, &word)) {
-            return Err(CantSet::Refused(format!("{its} is already there.")));
+            return Err(CantSet::Refused(format!("{its} is already in the list.")));
         }
         if self.words.len() >= MOST_WORDS {
             let why = format!("You can have {MOST_WORDS} names and words at most.");

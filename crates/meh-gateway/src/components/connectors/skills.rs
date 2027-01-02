@@ -26,9 +26,9 @@ use std::{
     time::Duration,
 };
 
-const NOT_LET_IN: &str = "its connector isn't signed in, or lacks a key";
+const NOT_LET_IN: &str = "its connector needs a sign-in or a key";
 const ANSWERS_WITHIN: Duration = Duration::from_secs(2 * 60);
-pub(super) const NOBODY_ONLINE: &str = "no device that could use it is online";
+pub(super) const NOBODY_ONLINE: &str = "no device that can use it is online";
 
 pub(super) type AllListed = BTreeMap<ToolOwner, Arc<Listed>>;
 

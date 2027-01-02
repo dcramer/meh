@@ -35,7 +35,7 @@ impl Purpose {
 pub struct PublicKey([u8; 32]);
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
-#[error("that signature isn't right")]
+#[error("that signature isn't valid")]
 pub struct BadSignature;
 
 impl PublicKey {

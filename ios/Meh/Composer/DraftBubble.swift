@@ -27,7 +27,7 @@ struct YourWords: View {
             .buttonStyle(Press())
             .accessibilityLabel("Your message, not sent yet: \(String(shown.characters))")
             .accessibilityHint("Opens the keyboard to correct it")
-            .named("Your words")
+            .named("Your draft")
         }
     }
 

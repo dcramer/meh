@@ -903,8 +903,8 @@ fn ended(agent_name: &str, reason: Option<&str>) -> TurnEnd {
     let failed = |error: String| TurnEnd::Failed { error };
     match reason {
         Some("cancelled") => TurnEnd::Interrupted,
-        Some("refusal") => failed("The model refused to go on".to_owned()),
-        Some("max_tokens") => failed("The model wrote as much as it can in one go".to_owned()),
+        Some("refusal") => failed("The model refused to continue".to_owned()),
+        Some("max_tokens") => failed("The model reached its output limit".to_owned()),
         Some("max_turn_requests") => {
             failed(format!("{agent_name} hit its step limit for one turn"))
         }
@@ -1416,7 +1416,7 @@ mod tests {
             (
                 "refusal",
                 TurnEnd::Failed {
-                    error: "The model refused to go on".into(),
+                    error: "The model refused to continue".into(),
                 },
             ),
             ("cancelled", TurnEnd::Finished),

@@ -152,7 +152,7 @@ fn the_list_says_only_what_keeps_it_from_working() {
     bench.only(&["atlas"]);
     assert_eq!(bench.list(), "");
     bench.only(&[]);
-    assert_eq!(bench.list(), "Runs on no device");
+    assert_eq!(bench.list(), "Doesn't run on any device");
 
     let ready = Works::READY;
     let some = Bench::new(&[("atlas", "linux", ready), ("forge", "linux", lacks())]);

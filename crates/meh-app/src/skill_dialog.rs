@@ -627,7 +627,7 @@ impl Shell {
             Some(Err(why)) => ui::quiet(ui::sentence(why), cx).into_any_element(),
             Some(Ok(text)) if text.reader.is_parsing(cx) => ui::busy("Reading", cx),
             Some(Ok(text)) if text.is_empty => {
-                ui::quiet("There's nothing in it", cx).into_any_element()
+                ui::quiet("This file is empty", cx).into_any_element()
             }
             Some(Ok(text)) => {
                 let shell = cx.weak_entity();

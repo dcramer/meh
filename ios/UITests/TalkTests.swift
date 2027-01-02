@@ -10,13 +10,13 @@ final class TalkTests: PhoneTests {
         phone.see(phone.row(Self.thread), Self.thread).tap()
         phone.see(phone.named("Message box"), "the composer")
         phone.tap("Talk")
-        phone.tap("Throw away")
+        phone.tap("Discard")
         phone.see(phone.named("Type"), "that it rests at Talk")
         return phone
     }
 
     private func words(_ phone: Phone, end words: String, line: UInt = #line) {
-        let its = NSPredicate(format: "identifier == 'Your words' AND label ENDSWITH %@", ": \(words)")
+        let its = NSPredicate(format: "identifier == 'Your draft' AND label ENDSWITH %@", ": \(words)")
         phone.see(phone.app.buttons.matching(its).firstMatch, "“\(words)”, in grey", line: line)
     }
 
@@ -41,10 +41,10 @@ final class TalkTests: PhoneTests {
         XCTAssertFalse(phone.keyboard.exists, "talking put the keyboard away, or left it")
         XCTAssertEqual(phone.named("Message box").frame, rest, "the row keeps its size")
         phone.shoot("talking")
-        phone.tap("Throw away")
+        phone.tap("Discard")
         words(phone, end: "Before")
         XCTAssertFalse(phone.keyboard.exists, "throwing away opened the keyboard")
-        phone.tap("Your words")
+        phone.tap("Your draft")
         phone.shown(phone.keyboard, "the keyboard, to correct the words")
         XCTAssertEqual(phone.named("Message").value as? String, "Before")
         clear(phone)
@@ -77,11 +77,11 @@ final class TalkTests: PhoneTests {
         let middle = talk.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         middle.press(forDuration: 1.5, thenDragTo: x)
         phone.see(phone.named("Type"), "that it stopped")
-        phone.leaves(phone.named("Your words"), "the words, once you slide onto the X,")
-        Phone.never("the words you threw away came back") { phone.named("Your words").exists }
+        phone.leaves(phone.named("Your draft"), "the words, once you slide onto the X,")
+        Phone.never("the words you threw away came back") { phone.named("Your draft").exists }
         middle.press(forDuration: 2)
         phone.see(phone.page(saying: "say hello to everyone"), "what you said, sent")
-        phone.leaves(phone.named("Your words"), "the grey words, once sent,")
+        phone.leaves(phone.named("Your draft"), "the grey words, once sent,")
         XCTAssertFalse(phone.keyboard.exists, "holding opened the keyboard")
         phone.shoot("sent-by-letting-go")
     }
@@ -136,7 +136,7 @@ final class TalkTests: PhoneTests {
         field.typeText("Sentry")
         phone.tap("Add")
         phone.see(phone.named("Remove Sentry"), "Sentry in the list")
-        phone.tap("Replace something with Cramer")
+        phone.tap("Add replacement for Cramer")
         let wrong = phone.see(phone.app.textFields["Wrong word"], "the replacement field")
         wrong.typeText("Kramer")
         phone.tap("Replace")

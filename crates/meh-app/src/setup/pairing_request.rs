@@ -226,7 +226,7 @@ impl Shell {
         let elsewhere = (let_in.is_heard == Some(false)).then(|| {
             text("There, choose Settings, Devices, Add device, Computer.", cx).into_any_element()
         });
-        let stuck = ui::button("stuck", "Can't get to it?", Weight::Quiet, cx)
+        let stuck = ui::button("stuck", "Can't use that computer?", Weight::Quiet, cx)
             .hangs_right()
             .text_color(look(cx).quiet)
             .on_click(cx.listener(|shell, _, window, cx| shell.reach_ones_own(window, cx)));

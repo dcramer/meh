@@ -453,7 +453,7 @@ async fn goes_on_with_flow(gateway: Gateway, which: String) -> Did {
     if now_ms() >= active.expires_at_ms && !is_answered {
         let why = match active.flow {
             Flow::DeviceCode(_) => "Sign-in code expired. Start again to get a new code.",
-            Flow::Browser(_) => "That sign-in took too long. Start again.",
+            Flow::Browser(_) => "Sign-in timed out. Start again.",
         };
         return fails(&gateway, run, why.into());
     }

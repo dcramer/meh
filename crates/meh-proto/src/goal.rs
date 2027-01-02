@@ -95,11 +95,11 @@ impl Stuck {
     pub fn words(&self) -> &str {
         match self.why {
             _ if !self.note.is_empty() => &self.note,
-            StuckBy::NoProgress => "It went on several times without doing anything.",
-            StuckBy::TurnLimit => "It went on very often without you.",
-            StuckBy::Failed => "Its last turn failed.",
+            StuckBy::NoProgress => "Stopped after several turns without progress.",
+            StuckBy::TurnLimit => "Reached the limit for automatic turns.",
+            StuckBy::Failed => "The last turn failed.",
             StuckBy::Paused => Self::PAUSED,
-            StuckBy::Blocked | StuckBy::Unknown => "It can't get any further.",
+            StuckBy::Blocked | StuckBy::Unknown => "The agent is blocked.",
         }
     }
 }

@@ -158,11 +158,11 @@ pub struct Picked {
 impl Picked {
     pub fn check(label: &str, value: &Value) -> Result<(), CantSet> {
         if label.trim().is_empty() || label.chars().count() > LONGEST_LABEL {
-            let why = format!("What it's called has 1 to {LONGEST_LABEL} letters.");
+            let why = format!("Name must be 1 to {LONGEST_LABEL} characters.");
             return Err(CantSet::Refused(why));
         }
         if value.to_string().len() > LARGEST_VALUE {
-            let why = format!("Its value can have {LARGEST_VALUE} bytes at most.");
+            let why = format!("Value must be {LARGEST_VALUE} bytes or fewer.");
             return Err(CantSet::Refused(why));
         }
         Ok(())
@@ -297,7 +297,7 @@ impl ExportTo {
             Self::Sentry { dsn } => sentry(dsn),
             Self::OpenTelemetry { address, header } => {
                 let mut address = web(address).ok_or_else(|| {
-                    CantSet::because("That isn't an address. It starts with http:// or https://.")
+                    CantSet::because("Enter a valid URL starting with http:// or https://.")
                 })?;
                 let path = address.path().trim_end_matches('/').to_owned();
                 if !path.ends_with("/traces") {

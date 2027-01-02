@@ -28,7 +28,7 @@ use std::{collections::BTreeSet, sync::Arc};
 pub const MEMORY_FILE: &str = "MEMORY.md";
 pub const AGENT_IS_WORKING: &str = "Agent is working — save once the turn finishes";
 pub const BRIEF_HINT: &str = "What this space is for, and anything its agent should always know.";
-pub const NO_DEVICE: &str = "No device that can have a space is online.";
+pub const NO_DEVICE: &str = "No device that can host a space is online.";
 const MAX_SPACE_NAME_CHARS: usize = 80;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -467,16 +467,16 @@ impl NewSpace {
             let name = index.state.device_name(device);
             return Some(if available.is_empty() {
                 if !index.device(device).is_online() {
-                    format!("{name} is offline. Bring a device online to create a space.")
+                    format!("{name} is offline. Bring a device online to create a Space.")
                 } else {
-                    format!("{name} can't have a space now.")
+                    format!("{name} can't host a Space right now.")
                 }
             } else {
-                format!("{name} can't have a space now. Pick another device.")
+                format!("{name} can't host a Space right now. Pick another device.")
             });
         }
         if self.name.trim().is_empty() {
-            return Some("Give it a name first.".to_owned());
+            return Some("Enter a name first.".to_owned());
         }
         if self.brief.len() > MAX_BRIEF_BYTES {
             return Some(BRIEF_TOO_LONG.to_owned());
@@ -531,7 +531,7 @@ pub fn why_unavailable(index: &Index, its: &SpaceSummary) -> Option<String> {
             its.name
         ),
         false => format!(
-            "{} isn't available. The device its folder was on was removed.",
+            "{} isn't available because its device was removed.",
             its.name
         ),
     })
@@ -542,7 +542,7 @@ pub fn offline_files_note(index: &Index, space: SpaceId, is_up_to_date: bool) ->
     let is_offline = is_up_to_date && index.device(its.owner_device_id).is == DeviceIs::Offline;
     is_offline.then(|| {
         let device = index.state.device_name(its.owner_device_id);
-        format!("{device} is offline. Its files show once it's back.")
+        format!("{device} is offline. Files will be available when it reconnects.")
     })
 }
 
@@ -666,10 +666,10 @@ impl Memory {
         let where_it_went = match (its.unavailable || memory.unavailable, is_online) {
             (true, _) => format!("Its folder isn't on {device} anymore."),
             (false, false) => format!("{device} is offline."),
-            (false, true) => format!("{device} didn't answer."),
+            (false, true) => format!("{device} didn't respond."),
         };
         let Some(at_ms) = memory.as_of_ms else {
-            let why = format!("{where_it_went} meh hasn't seen this space's memory yet.");
+            let why = format!("{where_it_went} meh hasn't synced this space's memory yet.");
             return Self::Unknown { why };
         };
         let is_from_now = is_heard && matches!(is, Fresh::Now | Fresh::Coming);
@@ -718,12 +718,12 @@ pub fn deleting(index: &Index, its: &SpaceSummary) -> Deletes {
     let below = children.len() as u64;
     let stays = match below {
         0 => String::new(),
-        _ => " The threads it started stay.".to_owned(),
+        _ => " The threads it started are kept.".to_owned(),
     };
     Deletes {
         title: format!("Delete {}?", its.name),
         text: format!(
-            "Its conversation, brief, memory and files on {device} are gone for good.{stays}"
+            "Its conversation, brief, memory and files on {device} will be permanently deleted.{stays}"
         ),
         children: (below > 0).then(|| format!("Also delete {}", count(below, "subthread"))),
         expected_children: children,
@@ -815,7 +815,7 @@ mod tests {
         let names = linkable(&bench.index, new.group.as_ref());
         assert_eq!(names, [(work, "payments".to_owned())]);
 
-        assert_eq!(new.why_not(&bench.index).unwrap(), "Give it a name first.");
+        assert_eq!(new.why_not(&bench.index).unwrap(), "Enter a name first.");
         new.name = " Launch ".into();
         new.toggle_project(work);
         let asks = new.asks(&bench.index).unwrap();
@@ -845,7 +845,10 @@ mod tests {
         new.follows(&bench.index);
         assert_eq!(new.device, picked, "it only moves if you say so");
         let why = new.why_not(&bench.index).unwrap();
-        assert_eq!(why, "atlas can't have a space now. Pick another device.");
+        assert_eq!(
+            why,
+            "atlas can't host a Space right now. Pick another device."
+        );
         assert_eq!(owners(&bench.index)[0].device, other);
 
         bench.index.workers.get_mut(&other).unwrap().online = false;
@@ -853,7 +856,7 @@ mod tests {
         let why = new.why_not(&bench.index).unwrap();
         assert!(why.contains("atlas"), "{why}");
         assert!(!why.contains("Pick another device"), "{why}");
-        assert!(!why.contains("Give it a name"), "{why}");
+        assert!(!why.contains("Enter a name"), "{why}");
 
         new.device = None;
         assert_eq!(new.why_not(&bench.index).as_deref(), Some(NO_DEVICE));
@@ -908,7 +911,7 @@ mod tests {
         let Memory::Unknown { why } = unseen else {
             panic!("{unseen:?}");
         };
-        let expected = "atlas is offline. meh hasn't seen this space's memory yet.";
+        let expected = "atlas is offline. meh hasn't synced this space's memory yet.";
         assert_eq!(why, expected);
         let was_live = of(&bench, now(live("milk")));
         assert!(matches!(was_live, Memory::Snapshot { .. }), "it just left");
@@ -963,7 +966,7 @@ mod tests {
         });
         let its = asks(&bench);
         assert_eq!(its.expected_children, [child].into(), "expired ones go too");
-        assert!(its.text.ends_with("The threads it started stay."));
+        assert!(its.text.ends_with("The threads it started are kept."));
         assert_eq!(its.children.as_deref(), Some("Also delete 1 subthread"));
     }
 
@@ -988,7 +991,7 @@ mod tests {
         assert_eq!(offline_files_note(&bench.index, space, false), None);
         assert_eq!(
             offline_files_note(&bench.index, space, true).as_deref(),
-            Some("atlas is offline. Its files show once it's back.")
+            Some("atlas is offline. Files will be available when it reconnects.")
         );
         bench.device_is(|info| info.online = true);
         assert_eq!(offline_files_note(&bench.index, space, true), None);
@@ -1025,7 +1028,7 @@ mod tests {
         bench.index.state.devices.remove(&owner);
         assert_eq!(
             crate::outbox::why_cant_write_to(&bench.index, thread).as_deref(),
-            Some("Home isn't available. The device its folder was on was removed.")
+            Some("Home isn't available because its device was removed.")
         );
     }
 

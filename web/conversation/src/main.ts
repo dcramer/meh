@@ -718,7 +718,7 @@ function drawAside() {
 function drawOutOfReach() {
   const its = absent?.of === thread ? absent.now : null;
   outOfReach.hidden = !its || log.events.length > 0 || summary!.is_about_to_start || (!permissionRows().length && !awaitedSignInRows().length);
-  if (its) outOfReach.firstElementChild!.textContent = `${its.name} is offline, and this conversation lives there. It'll open once ${its.name} is back.`;
+  if (its) outOfReach.firstElementChild!.textContent = `${its.name} is offline. This conversation will be available when it reconnects.`;
 }
 
 let saidWhy = false;

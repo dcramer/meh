@@ -202,7 +202,7 @@ fn neither(computer: &str, sign_in: &GitError) -> GitError {
     let sign_in = sign_in.to_string();
     let sign_in = sign_in.strip_prefix("remote: ").unwrap_or(&sign_in);
     GitError::Git(format!(
-        "{computer}\nmeh's GitHub sign-in couldn't get in either: {sign_in}"
+        "{computer}\nmeh's GitHub sign-in also failed to authenticate: {sign_in}"
     ))
 }
 

@@ -250,15 +250,11 @@ async fn a_repository_of_another_group_looks_like_one_nobody_has() {
             let id = ids[3].unwrap();
             let asked = theirs.says(id);
             assert!(
-                asked.text.contains("already, for projects in Work"),
+                asked.text.contains("for projects in Work"),
                 "{}",
                 asked.text
             );
-            assert!(
-                asked.text.contains("shop, where this was asked"),
-                "{}",
-                asked.text
-            );
+            assert!(asked.text.contains("shop doesn't get"), "{}", asked.text);
             theirs.office.works();
             theirs.says_yes(id, &[]);
             let (_, heard) = theirs.hears(id).await;
@@ -286,18 +282,17 @@ async fn skills_that_are_all_on_in_another_group_are_only_said_after_a_yes() {
     let id = library.wants_and_is_asked(json!({"from": ITS})).await;
     let asked = library.office.question(id).unwrap();
     assert_eq!((asked.format, asked.question.skills.len()), (1, 0));
-    assert_eq!(asked.question.title, "Say that you have Acme/skills?");
+    assert_eq!(asked.question.title, "Confirm you have Acme/skills?");
     assert_eq!(
         asked.question.text,
-        "You have Acme/skills already, for projects in Work, and a is turned on there. shop, \
-         where this was asked, doesn't get it. Nothing changes: the agent only learns that you \
-         have it."
+        "You already have Acme/skills for projects in Work, and a is turned on there. shop \
+         doesn't get it. Nothing changes, and the agent is only told that you have it."
     );
     let before = library.shown();
     library.office.works();
     library.says_yes(id, &[]);
     let (note, heard) = library.hears(id).await;
-    assert_eq!(note, "You said that you have Acme/skills");
+    assert_eq!(note, "Confirmed you have Acme/skills");
     assert!(
         heard.contains("It's on, but not used in this project"),
         "{heard}"
@@ -315,11 +310,11 @@ async fn a_private_one_joins_only_the_group_of_the_project_that_asked() {
         .wants_and_is_asked(json!({"from": ITS, "skills": ["a"]}))
         .await;
     let asked = library.says(id);
-    assert_eq!(asked.title, "Look for acme/skills?");
+    assert_eq!(asked.title, "Check acme/skills?");
     assert!(
         asked.text.ends_with(
-            "If it's there, it joins your skills, for projects in Home, all off, and the agent \
-             learns their names."
+            "If found, it's added to your skills for projects in Home with all skills off, and \
+             the agent can see their names."
         ),
         "{}",
         asked.text
@@ -701,7 +696,7 @@ async fn a_private_one_they_remove_while_it_waits_isnt_added_again() {
     };
     library.office.gateway.set(removed).unwrap();
     let (_, heard) = library.hears(id).await;
-    assert!(heard.contains("isn't in their skills any more"), "{heard}");
+    assert!(heard.contains("isn't in their skills anymore"), "{heard}");
     assert_eq!(library.group(), None);
 }
 
@@ -711,7 +706,7 @@ async fn a_yes_that_only_says_its_there_never_reads_a_repository() {
     library.is_for_another_group();
     library.is_private();
     let id = library.wants_and_is_asked(json!({"from": ITS})).await;
-    assert_eq!(library.says(id).title, "Say that you have acme/skills?");
+    assert_eq!(library.says(id).title, "Confirm you have acme/skills?");
     library.says_yes(id, &[]);
     library.repository.requests();
     let removed = Setting::RemoveSkills {
@@ -720,7 +715,10 @@ async fn a_yes_that_only_says_its_there_never_reads_a_repository() {
     library.office.gateway.set(removed).unwrap();
     library.office.works();
     let trouble = library.waits_again(id).await;
-    assert!(trouble.contains("changed since you said yes"), "{trouble}");
+    assert!(
+        trouble.contains("changed after you approved it"),
+        "{trouble}"
+    );
     assert_eq!(library.repository.requests(), (0, 0));
     assert_eq!(library.group(), None);
 }
@@ -747,7 +745,7 @@ async fn a_request_for_another_repository_of_that_name_leaves_the_bell_alone() {
     library.repository.there().id = 8;
     let id = library.wants_and_is_asked(json!({"from": ITS})).await;
     let text = library.says(id).text;
-    assert!(text.contains("this may be another one"), "{text}");
+    assert!(text.contains("this may be a different one"), "{text}");
     assert_eq!(library.in_the_bell(), ["a"]);
     library.says_yes(id, &[]);
     library.office.works();
@@ -773,7 +771,7 @@ async fn a_private_one_thats_only_an_extension_source_now_isnt_added_again() {
     };
     library.office.gateway.set(removed).unwrap();
     let (_, heard) = library.hears(id).await;
-    assert!(heard.contains("isn't in their skills any more"), "{heard}");
+    assert!(heard.contains("isn't in their skills anymore"), "{heard}");
     assert_eq!(library.group(), None);
 }
 

@@ -272,7 +272,7 @@ fn was_removed_from(config: Option<Vec<u8>>, gateway: DeviceId) -> bool {
 }
 
 fn join_with(mehd: &Path, to: &Joining, leaves: bool) -> Result<(), LocalError> {
-    let mut last = LocalError::Said("the gateway says it has no address".into());
+    let mut last = LocalError::Said("the gateway returned no address".into());
     for address in &to.addresses {
         let mut arguments = vec!["setup", "join", address, "--code", &to.code, "--json"];
         arguments.extend(leaves.then_some("--leave"));

@@ -145,7 +145,7 @@ export class IdentityService {
     } catch (error) {
       if (!(error instanceof GitHubError)) throw error;
       console.error("github_failed", error.message);
-      return messagePage("GitHub didn’t answer", "Try again from meh in a minute.", 502);
+      return messagePage("GitHub didn’t respond", "Try again from meh in a minute.", 502);
     }
     if (this.#now() - user.createdAtMs < YOUNGEST_GITHUB_ACCOUNT_MS) {
       return messagePage("Your GitHub account is too new", "You can sign in once it’s 7 days old.", 403);

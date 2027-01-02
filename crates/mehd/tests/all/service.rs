@@ -4,8 +4,7 @@ use std::path::PathBuf;
 
 const ANSWERS: &str = "[ \"$*\" != '--user show-environment' ] || exit 0";
 const WITHOUT_A_MANAGER: &str = "✗ neither systemd nor launchd runs for this user, so it won't start by itself. After each restart, run: meh start";
-const NO_ANSWER: &str =
-    "✗ systemd doesn't answer, so meh can't tell if it starts by itself. Try again: meh doctor";
+const NO_ANSWER: &str = "✗ systemd isn't responding, so meh can't check if it starts automatically. Try again: meh doctor";
 
 fn pretend(place: &Place, name: &str, does: &str) {
     meh_testing::write_stub_script(&place.folder.join("bin"), name, does);
@@ -61,7 +60,7 @@ fn doctor_asks_systemd_if_mehd_starts_by_itself() {
 
     is_enabled("enabled");
     lingers("yes");
-    doctor_says(&place, "✓ it starts by itself");
+    doctor_says(&place, "✓ it starts automatically");
 
     lingers("no");
     doctor_says(
@@ -77,7 +76,7 @@ fn doctor_asks_systemd_if_mehd_starts_by_itself() {
         ("masked", to_unmask),
     ] {
         is_enabled(state);
-        let off = "✗ its service is turned off, so it won't start by itself. Run:";
+        let off = "✗ its service is turned off, so it won't start automatically. Run:";
         doctor_says(&place, &format!("{off} {command}"));
     }
 
@@ -108,7 +107,7 @@ fn doctor_finds_systemd_where_no_login_says_where_it_is() {
     );
     pretend(&place, "loginctl", "echo Linger=yes");
     let wanted = if is_there {
-        "✓ it starts by itself"
+        "✓ it starts automatically"
     } else {
         WITHOUT_A_MANAGER
     };

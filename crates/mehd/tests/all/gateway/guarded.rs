@@ -157,9 +157,9 @@ async fn whoever_lost_the_app_that_could_answer_gets_back_in_as_the_refusal_says
     let again = net.join("laptop", DeviceKind::App).await;
     let refused = refusal(again.ask(MakeCode::default()).await);
     for step in [
-        "Answer it in the app on laptop.",
+        "Review this alert in meh on laptop.",
         "run meh device remove with its name on atlas",
-        "connect this one again with a link from meh setup code",
+        "reconnect this device with a link from meh setup code",
     ] {
         assert!(refused.contains(step), "{refused}");
     }

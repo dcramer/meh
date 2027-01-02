@@ -50,7 +50,7 @@ export default extension({
   page: {
     async render(project) {
       const threads = withActiveThreads(await project.threads());
-      if (!threads.length) return ui.nothing("Nothing going on", "");
+      if (!threads.length) return ui.nothing("No activity", "");
       return renderThreads(threads);
     },
   },

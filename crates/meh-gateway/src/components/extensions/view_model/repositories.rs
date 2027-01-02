@@ -96,13 +96,11 @@ impl ExtensionViewModel {
             return Some(format!("{name} couldn't be read: {why}"));
         }
         match catalog.entry(id.as_str()) {
-            None => Some(format!(
-                "It's gone from {name}, so it isn't updated any more"
-            )),
+            None => Some(format!("Removed from {name}, so it no longer gets updates")),
             Some(Entry {
                 unusable: Some(why),
                 ..
-            }) => Some(format!("Its newest version can't be used: {why}")),
+            }) => Some(format!("The latest version can't be used: {why}")),
             Some(_) => None,
         }
     }
@@ -139,7 +137,7 @@ impl ExtensionViewModel {
                     (None, Some(_)) => None,
                 },
                 about: match (contents.is_empty(), catalog) {
-                    (true, Some(_)) => "Nothing for meh in it".to_owned(),
+                    (true, Some(_)) => "No skills or extensions".to_owned(),
                     _ => contents.join(", "),
                 },
                 remove: self.if_admin(self.remove_repository_button(repository, name)),
@@ -162,15 +160,18 @@ impl ExtensionViewModel {
         let named: Vec<_> = named.collect();
         let skills = self.skills.get(repository).copied().unwrap_or_default();
         let text = match (&named[..], skills) {
-            ([], 0) => "Nothing you use is from it.".to_owned(),
-            ([], _) => "Its skills go too.".to_owned(),
-            ([_], 0) => format!("{} goes too, with its sign-in and notes.", named[0]),
+            ([], 0) => "You aren't using anything from this repository.".to_owned(),
+            ([], _) => "This also removes its skills.".to_owned(),
+            ([_], 0) => format!(
+                "This also removes {}, with its sign-in and notes.",
+                named[0]
+            ),
             (_, 0) => format!(
-                "{} go too, with their sign-ins and notes.",
+                "This also removes {}, with their sign-ins and notes.",
                 formatting::all(&named)
             ),
             _ => format!(
-                "{} and its skills go too, on all your devices. So do their sign-ins and notes.",
+                "This also removes {} and the repository's skills from all your devices, with their sign-ins and notes.",
                 named.join(", ")
             ),
         };

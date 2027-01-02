@@ -51,7 +51,7 @@ struct PanelImage: View {
                     .accessibilityLabel(name)
             }
         } else {
-            FailedLine(words: "Couldn't read that picture.").padding(isAlone ? Layout.margin : 0)
+            FailedLine(words: "Couldn't load image.").padding(isAlone ? Layout.margin : 0)
         }
     }
 }

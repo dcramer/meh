@@ -130,7 +130,7 @@ impl ProxyHost for OnAPlan {
 impl SandboxContext for OnAPlan {
     fn proxy_config(&self, thread: ThreadId) -> Result<EgressProxyConfig, String> {
         if self.was_updated.load(Relaxed) {
-            return Err("it has no plan for sandboxes any more".to_owned());
+            return Err("it has no plan for sandboxes anymore".to_owned());
         }
         let models = GetsToItsModels::Itself {
             file: "auth.json".to_owned(),

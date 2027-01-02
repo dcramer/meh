@@ -272,13 +272,11 @@ impl Actor {
             }
             Wants::TurnOn => {
                 self.toast_cant(
-                    "Extensions are managed on your computer. Open Settings, then Extensions.",
+                    "Extensions are managed on your computer. Open Settings > Extensions.",
                 );
             }
             Wants::ChangeLimit => {
-                self.toast_cant(
-                    "Devices are managed on your computer. Open Settings, then Devices.",
-                );
+                self.toast_cant("Devices are managed on your computer. Open Settings > Devices.");
             }
             Wants::Copy(text) => self.tell(json!({"heard": "copy", "text": text})),
             Wants::ReplyTo(reply_to, snapshot) => {
@@ -541,7 +539,7 @@ impl Actor {
         self.board.types(&Of::note(thread), text);
         let written = self.board.drafts().noted(thread, &things, text);
         if self.page.write(&mut self.board, thread, written).is_none() {
-            return self.reply(id, Err("That thread isn't there any more".into()));
+            return self.reply(id, Err("This thread no longer exists".into()));
         }
         self.screens.glass().was_sent(&which);
         self.tell(json!({"heard": "glass"}));
@@ -576,7 +574,7 @@ impl Actor {
             Err(why) => return self.reply(id, Err(why)),
         };
         if self.page.write(&mut self.board, thread, written).is_none() {
-            return self.reply(id, Err("That thread isn't there any more".into()));
+            return self.reply(id, Err("This thread no longer exists".into()));
         }
         self.tell_each(crate::drafts::taken(&self.board, &of, text));
         self.flush();
@@ -601,7 +599,7 @@ impl Actor {
         }
         let text = text.trim();
         if text.is_empty() && files.is_empty() {
-            return self.reply(id, Err("Say what it should do first".into()));
+            return self.reply(id, Err("Enter a message first".into()));
         }
         let index = &self.board.index;
         let target = index.state.resolve_target(project);

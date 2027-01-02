@@ -39,7 +39,7 @@ pub enum Answer {
     SignIn(ProfileId),
 }
 
-const NO_NEW_WORK: &str = "It takes no new work until then.";
+const NO_NEW_WORK: &str = "It can't start threads until it's updated.";
 
 struct Words {
     of_one: &'static str,
@@ -53,7 +53,7 @@ const SIGN_IN: Words = Words {
     of_one: " isn't signed in",
     of_several: " aren't signed in",
     of_itself: "Isn't signed in",
-    advice: "It can't run threads until then.",
+    advice: "It can't run threads until you sign in.",
     settle: None,
 };
 
@@ -70,14 +70,14 @@ fn words_for_a_concern(concern: TrustAlert) -> Words {
             of_one: " joined",
             of_several: " joined",
             of_itself: "Joined",
-            advice: "If it isn't yours, remove it in Settings.",
+            advice: "If you don't recognize the device, remove it in Settings.",
             settle: Some("It's mine"),
         },
         TrustAlert::CopiedKey => Words {
-            of_one: "'s key is in two places",
-            of_several: "' keys are in two places",
-            of_itself: "Its key is in two places",
-            advice: "Two devices use it. Block it in Settings.",
+            of_one: " has a duplicate key",
+            of_several: " have duplicate keys",
+            of_itself: "Duplicate key",
+            advice: "Two devices are using the same key. Block the device in Settings.",
             settle: Some("Ignore"),
         },
         TrustAlert::Outdated => Words {
@@ -88,9 +88,9 @@ fn words_for_a_concern(concern: TrustAlert) -> Words {
             settle: None,
         },
         TrustAlert::Unknown => Words {
-            of_one: " needs a look",
-            of_several: " need a look",
-            of_itself: "Needs a look",
+            of_one: " needs attention",
+            of_several: " need attention",
+            of_itself: "Needs attention",
             advice: "Update this app to see why.",
             settle: None,
         },
@@ -170,12 +170,12 @@ pub fn detail(index: &Index, ask: &Ask, now: u64) -> String {
         Some(DeviceKind::App) => "App",
         Some(DeviceKind::Phone) => "Phone",
         Some(DeviceKind::Script) => "Script",
-        Some(DeviceKind::Unknown) => "Another kind of device",
+        Some(DeviceKind::Unknown) => "Unknown device type",
     };
     match ask.about {
         About::Concern(TrustAlert::Joined) => format!("{what}, {since}"),
         About::Concern(TrustAlert::CopiedKey) => {
-            format!("Two devices use its key. Noticed {since}")
+            format!("Two devices are using the same key. Detected {since}")
         }
         About::Concern(TrustAlert::Outdated | TrustAlert::Unknown) => advice(ask.about).to_owned(),
         About::SignIn(profile) => {
@@ -214,10 +214,10 @@ pub fn how_to_resume(gateway: &str) -> String {
 pub fn why_suspended(suspended: &Suspended) -> &'static str {
     match suspended.why {
         Some(TrustAlert::CopiedKey) => {
-            "Its key was copied. Remove it and add it again for a new one."
+            "The device's key was copied. Remove the device and add it again to get a new key."
         }
         Some(TrustAlert::Joined | TrustAlert::Outdated | TrustAlert::Unknown) | None => {
-            "It's cut off until you unblock it."
+            "The device can't connect until you unblock it."
         }
     }
 }
@@ -326,7 +326,7 @@ mod tests {
         );
         assert_eq!(
             line(About::Concern(TrustAlert::CopiedKey), &two),
-            "2 devices' keys are in two places"
+            "2 devices have duplicate keys"
         );
         assert_eq!(
             line(About::Concern(TrustAlert::Outdated), &one),
@@ -334,7 +334,7 @@ mod tests {
         );
         assert_eq!(
             line(About::Concern(TrustAlert::Unknown), &one),
-            "gpu-01 needs a look"
+            "gpu-01 needs attention"
         );
         let sign_in = About::SignIn(ProfileId::made_at(1));
         assert_eq!(line(sign_in, &one), "gpu-01 isn't signed in");

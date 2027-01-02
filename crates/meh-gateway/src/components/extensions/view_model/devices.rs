@@ -94,7 +94,7 @@ fn no_devices_reason(index: &Index, id: ExtensionId, state: &ExtensionState) -> 
         platform_requirement(index, id).filter(|_| eligible_devices(state).next().is_none());
     Some(
         platform
-            .map_or("Runs on no device", Needs::words)
+            .map_or("Doesn't run on any device", Needs::words)
             .to_owned(),
     )
 }
@@ -245,10 +245,16 @@ fn device_status(
         .map(|setup| (setup.is, DeviceAction::Open(setup.thread)))
     {
         Some((SetupIs::Working, open)) => {
-            return (status_text(Tone::Working, "An agent is on it"), open);
+            return (
+                status_text(Tone::Working, "An agent is setting this up"),
+                open,
+            );
         }
         Some((SetupIs::NeedsYou, open)) => {
-            return (status_text(Tone::NeedsYou, "The agent needs you"), open);
+            return (
+                status_text(Tone::NeedsYou, "The agent needs your input"),
+                open,
+            );
         }
         Some((SetupIs::Stopped, _)) | None => {}
     }

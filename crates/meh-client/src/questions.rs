@@ -67,7 +67,7 @@ mod tests {
         listed.changes(|s| s.patch("running", true));
         let asks = Question {
             title: "Archive “Fix the race”?".into(),
-            text: "It's running.".into(),
+            text: "This thread is running.".into(),
             button: "Stop and archive",
         };
         assert_eq!(before_archiving(&bench.index, race), Some(asks));

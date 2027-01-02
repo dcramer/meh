@@ -553,7 +553,7 @@ fun ArtifactPage(
             gateway.artifact.delete(artifactId)
         }, removes = true) {
             Text(
-                "This artifact, its version history, and saved data are gone for good.",
+                "This artifact, its version history and its saved data will be permanently deleted.",
                 style = Type.control,
                 color = look.quiet
             )

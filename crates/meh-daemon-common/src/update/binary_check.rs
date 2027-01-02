@@ -16,11 +16,11 @@ const MACOS_BAD_CPU_TYPE: i32 = 86;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Broken {
-    #[error("it's for another kind of computer")]
+    #[error("it's built for a different kind of computer")]
     OtherKind,
-    #[error("it needs something this device doesn't have")]
+    #[error("it requires something this device doesn't have")]
     Lacks,
-    #[error("this device doesn't let it run")]
+    #[error("this device blocked it")]
     NotAllowed,
     #[error("it doesn't answer")]
     Silent,
@@ -142,19 +142,19 @@ mod tests {
             ("echo no luck >&2; kill -6 $$", "no luck"),
             (
                 "echo 'dyld[7]: Library not loaded: a' >&2; kill -6 $$",
-                "it needs something this device doesn't have",
+                "it requires something this device doesn't have",
             ),
             (
                 "echo \"mehd: libc.so.6: version 'A' not found (required by mehd)\" >&2; exit 1",
-                "it needs something this device doesn't have",
+                "it requires something this device doesn't have",
             ),
             (
                 "echo cannot execute binary file >&2; exit 126",
-                "it's for another kind of computer",
+                "it's built for a different kind of computer",
             ),
             (
                 "echo no libc >&2; exit 127",
-                "it needs something this device doesn't have",
+                "it requires something this device doesn't have",
             ),
             ("exit 0", "it isn't mehd"),
             ("echo git version 99.0.0-dev.7", "it isn't mehd"),
@@ -169,11 +169,11 @@ mod tests {
         }
         assert_eq!(
             why_not("#!/nowhere/sh\n").await,
-            "it needs something this device doesn't have"
+            "it requires something this device doesn't have"
         );
         assert_eq!(
             why_not(of_a_computer_nobody_has()).await,
-            "it's for another kind of computer"
+            "it's built for a different kind of computer"
         );
     }
 
@@ -182,7 +182,7 @@ mod tests {
         let says = |error: Errno| UpdateError::from(Broken::unstarted(error.into())).to_string();
         assert_eq!(
             says(Errno::ACCESS),
-            "the new version can't be used: this device doesn't let it run"
+            "the new version can't be used: this device blocked it"
         );
         let full = io::Error::from(Errno::MFILE).to_string();
         assert_eq!(says(Errno::MFILE), full);

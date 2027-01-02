@@ -10,8 +10,8 @@ use meh_link::{
 use meh_proto::shown_item::ShownItem;
 
 pub const ASKS_BEFORE_THE_END: usize = 20;
-pub const NOTHING_YET: &str = "Nothing to look at yet.";
-pub const SEARCH: &str = "Search what it showed";
+pub const NOTHING_YET: &str = "Nothing here yet.";
+pub const SEARCH: &str = "Search items";
 const NEWEST: usize = 5;
 
 #[derive(Clone, Debug, PartialEq)]

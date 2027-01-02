@@ -25,7 +25,7 @@ pub enum UpdateError {
     AppleSignature,
     #[error("{0}")]
     ByHand(&'static str),
-    #[error("it stopped before it was done")]
+    #[error("it stopped before it finished")]
     Stopped,
 }
 
@@ -39,9 +39,10 @@ enum Place {
     ByHand(&'static str),
 }
 
-const BY_PACKAGE_MANAGER: &str = "Your package manager installed meh, so it updates meh too";
+const BY_PACKAGE_MANAGER: &str = "meh is managed by your package manager. Update it there";
 const NOT_IN_APPLICATIONS: &str = "Move meh to Applications, and it can update itself";
-const NOT_WRITABLE: &str = "meh can't write to its own folder, so download it and replace it";
+const NOT_WRITABLE: &str =
+    "meh can't write to its own folder. Download the update and replace the app yourself";
 
 impl Place {
     fn of(program: &Path) -> Self {

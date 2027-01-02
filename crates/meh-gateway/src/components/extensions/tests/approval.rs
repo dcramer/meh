@@ -85,7 +85,7 @@ async fn one_that_changed_while_its_question_was_open_is_asked_about_again() {
     let button = its.adds_with().await;
     its.offers(toy(&json!({"say": true, "read": true}), "2"));
     let another = its.presses(&button).await.unwrap().unwrap();
-    assert!(another.why.contains("changed since"));
+    assert!(another.why.contains("has changed"));
     assert_eq!((its.kept(), its.packages()), (None, vec![]));
     assert_eq!(may(&another.now), [(READS, false), SAYS]);
     assert_eq!(its.presses(&another.now).await.unwrap(), None);
@@ -168,7 +168,7 @@ async fn one_that_became_something_this_meh_cant_describe_isnt_asked_about() {
         for offered in offered.clone() {
             its.offers(offered);
             let why = its.presses(button).await.unwrap_err().to_string();
-            assert!(why.contains("changed since"), "{why}");
+            assert!(why.contains("has changed"), "{why}");
         }
         its.offers(toy(&json!({"say": true}), "2"));
     };

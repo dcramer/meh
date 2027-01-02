@@ -99,7 +99,7 @@ fn whats_to_add_is_what_you_dont_have_by_name() {
         named("codex", "Codex", Yours::Nothing),
     ];
     let listed = view_model(&Index::default(), offers).list();
-    assert_eq!(names(&listed, "More to add"), ["Codex", "Files", "web"]);
+    assert_eq!(names(&listed, "Available"), ["Codex", "Files", "web"]);
 }
 
 #[test]
@@ -111,7 +111,7 @@ fn an_update_is_shown_until_you_have_it_and_if_it_can_be_said_what_it_wants() {
         keeps(&mut index, "own:toy", kept);
         let offer = offer("own:toy", &json!({"api": api, "scopes": scopes}));
         let list = view_model(&index, vec![(offer, yours)]).list();
-        assert!(names(&list, "More to add").is_empty());
+        assert!(names(&list, "Available").is_empty());
         list.row("own:toy").unwrap().update == Some(Update::Ready)
     };
     assert!(shows(json!({"say": true}), 11, older));
@@ -157,7 +157,7 @@ fn updating_all_asks_once_for_those_that_want_more() {
     assert_eq!(takes(&asks), ["two", "four"]);
     let question = asks.asks.unwrap();
     assert_eq!(question.title, "Update two and four?");
-    assert_eq!(question.text, "What they ask for has changed.");
+    assert_eq!(question.text, "Their permissions have changed.");
     let named: Vec<_> = question.extensions.iter().map(|its| &*its.name).collect();
     assert_eq!(named, ["two", "four"]);
     assert_eq!(
@@ -504,7 +504,7 @@ fn a_newer_command_is_offered_where_it_comes_from() {
     let command = "sentry".to_owned();
     let versions = &mut index.newest_commands;
     versions.insert(command.clone(), "4.11.0".to_owned());
-    let is_out = "4.11.0 is out".to_owned();
+    let is_out = "4.11.0 is available".to_owned();
     let updates = ExtensionAction::UpdatesCommand(UpdateCommand { command });
     assert_eq!(says(&index, true), (true, is_out.clone(), Some(updates)));
     assert_eq!(says(&index, false), (true, is_out, None));
@@ -529,7 +529,8 @@ fn removing_a_repository_names_its_extensions_and_accounts_for_its_skills() {
     let row = model.repository_items().remove(0);
     let asks = row.remove.unwrap().asks.unwrap();
     assert!(
-        asks.text.starts_with("Box, Toy and its skills"),
+        asks.text
+            .starts_with("This also removes Box, Toy and the repository's skills"),
         "{}",
         asks.text
     );

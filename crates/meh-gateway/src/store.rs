@@ -484,7 +484,7 @@ mod tests {
     }
 
     #[test]
-    fn why_an_older_gateway_didnt_send_a_message_still_reads_the_same() {
+    fn why_an_older_gateway_didnt_send_a_message_is_kept() {
         let mut db = Connection::open_in_memory().unwrap();
         migrate(&mut db, None, &STEPS[..37]).unwrap();
         db.execute("INSERT INTO threads VALUES ('one', '{}')", [])
@@ -512,11 +512,19 @@ mod tests {
             let its = "SELECT message FROM held_messages WHERE id = ?1";
             db.query_row(its, [id], |row| row.get(0)).unwrap()
         };
-        for why in whys {
+        let now = [
+            NotSent::Archived,
+            NotSent::Asked,
+            NotSent::MovedOn,
+            NotSent::Held,
+            NotSent::Alone,
+            NotSent::Taken,
+            NotSent::Refused(whys[6].into()),
+        ];
+        for (why, now) in whys.into_iter().zip(now) {
             let message: Value = serde_json::from_str(&message(why)).unwrap();
-            let now: NotSent = serde_json::from_value(message["why"].clone()).unwrap();
-            assert_eq!(now.why(), why);
-            assert_eq!(matches!(now, NotSent::Refused(_)), why == whys[6]);
+            let read: NotSent = serde_json::from_value(message["why"].clone()).unwrap();
+            assert_eq!(read, now);
         }
         assert_eq!(others.map(message), others);
     }

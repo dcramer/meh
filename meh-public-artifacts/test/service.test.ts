@@ -468,7 +468,7 @@ describe("reports", () => {
   it("limits them for each link and day, and doesn't count one that failed", async () => {
     const { json } = await publish("dana");
     reportsFail = true;
-    expect(await report({ token: json.token, message: "Spam" })).toMatchObject({ status: 503, json: { error: "Couldn’t send it. Try again in a minute." } });
+    expect(await report({ token: json.token, message: "Spam" })).toMatchObject({ status: 503, json: { error: "Couldn’t send report. Try again in a minute." } });
     reportsFail = false;
     const all = await Promise.all(Array.from({ length: MOST_REPORTS_A_DAY + 2 }, () => report({ token: json.token, message: "Spam" })));
     expect(all.filter((one) => one.status === 429)).toHaveLength(2);

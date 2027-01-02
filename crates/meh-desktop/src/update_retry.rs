@@ -114,7 +114,7 @@ async fn catch_up(link: &Link, here: Option<&Here>) -> Result<(), ClientError> {
         return in_time(changed(link, own, &before, failed)).await;
     }
     let Some(here) = here else {
-        let why = "nothing newer is out for it. Update it there, then try again";
+        let why = "there's no newer version for it. Update it there, then try again";
         return Err(ClientError::GaveUp(why.into()));
     };
     start_here(here.clone()).await?;
@@ -123,11 +123,7 @@ async fn catch_up(link: &Link, here: Option<&Here>) -> Result<(), ClientError> {
 
 async fn in_time(back: impl Future<Output = Result<(), ClientError>>) -> Result<(), ClientError> {
     let back = tokio::time::timeout(LONGEST, back).await;
-    back.unwrap_or_else(|_| {
-        Err(ClientError::GaveUp(
-            "it took too long to start again".into(),
-        ))
-    })
+    back.unwrap_or_else(|_| Err(ClientError::GaveUp("it took too long to restart".into())))
 }
 
 async fn start_here(here: Here) -> Result<(), ClientError> {

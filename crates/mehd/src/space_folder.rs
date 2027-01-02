@@ -30,7 +30,7 @@ const FILES: &str = "files";
 const READ_ONLY: u32 = 0o444;
 const WRITABLE: u32 = 0o600;
 const MAX_DEPTH: usize = 32;
-const CHANGED: &str = "the memory changed since you opened it. Look at it again first";
+const CHANGED: &str = "the memory has changed. Review it first";
 const TOO_LARGE_TO_EDIT: &str = "the memory is too large to change here";
 
 #[derive(Clone, Debug)]

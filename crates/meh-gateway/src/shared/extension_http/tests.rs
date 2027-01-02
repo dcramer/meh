@@ -94,7 +94,7 @@ async fn whats_run_for_one_sign_in_never_goes_with_another() {
     acme.asked();
     for http in [&before, &first] {
         let refused = gets(http, PAGE).await.unwrap_err();
-        assert!(refused.contains("changed meanwhile"), "{refused}");
+        assert!(refused.contains("has changed"), "{refused}");
     }
     assert_eq!(sent_with(&acme), []);
 }

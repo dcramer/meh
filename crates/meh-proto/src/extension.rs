@@ -89,9 +89,9 @@ pub const SERVERS: &str = "mcp.json";
 pub const API: u32 = 22;
 pub const MIN_API: u32 = 11;
 pub const MIN_PEER_API: u32 = 17;
-const FOR_A_NEWER_MEH: &str = "it's made for a newer meh";
+const FOR_A_NEWER_MEH: &str = "it requires a newer version of meh";
 const FOR_AN_OLDER_MEH: &str =
-    "it's made for an older meh. Its plugin.json has to move to \"api\": 11 or newer";
+    "it's made for an older version of meh. Set \"api\" in its plugin.json to 11 or newer";
 
 const SINCE_PROGRAMS_OF_OURS: u32 = 13;
 pub const SINCE_NPM: u32 = 13;
@@ -671,7 +671,7 @@ mod tests {
             json!({"scopes": {"microphone": true}}),
         ] {
             newer["api"] = json!(API + 1);
-            let why = "it's made for a newer meh".to_owned();
+            let why = "it requires a newer version of meh".to_owned();
             assert_eq!(package(newer).is_all_known(), Err(why));
         }
     }

@@ -81,7 +81,7 @@ internal class SignIn(
         SignInStep.ChatGpt -> "Sign in to ChatGPT"
         SignInStep.Keys -> "Add an API key"
         SignInStep.Key, SignInStep.Provider ->
-            if (existing == null) from?.str("title").orEmpty() else "Replace the key of ${existing.str("name")}"
+            if (existing == null) from?.str("title").orEmpty() else "Replace key for ${existing.str("name")}"
         SignInStep.ProviderOAuth ->
             "Sign in to ${pickedOAuth?.str("name") ?: existing?.str("name") ?: "provider"}"
         SignInStep.Models -> ""
@@ -350,7 +350,7 @@ fun AddProfileSheet(
     Sheet(dismiss, large = true) {
         if (signIn.step == SignInStep.Models) {
             val profile = signIn.newProfile
-            if (profile == null) Box(Modifier.padding(16.dp)) { Waiting("Getting its models") }
+            if (profile == null) Box(Modifier.padding(16.dp)) { Waiting("Loading models") }
             else ModelsPage(gateway, profile.str("key"), profile.str("name")) { signIn.added = profile.str("id") }
             return@Sheet
         }
@@ -509,7 +509,7 @@ private fun AgentSignIn(signIn: SignIn) {
     val url = signIn.gateway.agentSignIn?.str("url").orEmpty()
     when (signIn.agentStage) {
         "installing" -> Installing(signIn)
-        "starting" -> Waiting("Getting the page to sign in on…")
+        "starting" -> Waiting("Loading the sign-in page…")
         "open" -> if (deviceCode.isNotEmpty()) {
             Text("Sign in on $site's page in your browser, and enter this code there.", style = Type.reading, color = look.quiet)
             SettingsGroup {
@@ -526,7 +526,7 @@ private fun AgentSignIn(signIn: SignIn) {
                 }
             }
             OpenSignIn(signIn.gateway, site, url)
-            Waiting("Waiting for you to finish there…")
+            Waiting("Waiting for you to sign in…")
         } else {
             var code by remember { mutableStateOf("") }
             Text(
@@ -548,7 +548,7 @@ private fun AgentSignIn(signIn: SignIn) {
 private fun BrowserSignIn(signIn: SignIn, site: String, url: String, submit: (String) -> Unit) {
     var back by remember(url) { mutableStateOf("") }
     Text(
-        "Sign in on $site's page in your browser. If it doesn't hand you back automatically, paste the final page address below.",
+        "Sign in on $site in your browser. If it doesn't redirect back automatically, paste the final URL below.",
         style = Type.reading, color = LocalLook.current.quiet
     )
     OpenSignIn(signIn.gateway, site, url)
@@ -566,7 +566,7 @@ private fun KeySignIn(signIn: SignIn) {
         style = Type.note, color = LocalLook.current.quiet
     )
     val button = if (signIn.existing == null) "Add" else "Replace key"
-    SubmitButton(if (signIn.busy) "Checking it" else button, key.isNotBlank() && !signIn.busy) {
+    SubmitButton(if (signIn.busy) "Checking key" else button, key.isNotBlank() && !signIn.busy) {
         scope.launch {
             signIn.send {
                 signIn.submit("add_key_profile", "device" to signIn.deviceId, "harness" to signIn.harness, "key" to key.trim())
@@ -598,7 +598,7 @@ private fun ProviderKey(signIn: SignIn) {
     }
     val isReady = key.isNotBlank() && (from == null || agents.isNotEmpty()) && (!needsAName || name.isNotBlank())
     val button = if (from == null) "Replace key" else "Next"
-    SubmitButton(if (signIn.busy) "Checking it" else button, isReady && !signIn.busy) {
+    SubmitButton(if (signIn.busy) "Checking key" else button, isReady && !signIn.busy) {
         scope.launch { signIn.send { signIn.submitProvider(key, name, agents) } }
     }
 }
@@ -615,7 +615,7 @@ private fun ProviderOAuthSignIn(signIn: SignIn) {
         val deviceCode = state?.str("code").orEmpty()
         val url = state?.str("url").orEmpty()
         when (stage) {
-            "starting" -> Waiting("Getting the page to sign in on…")
+            "starting" -> Waiting("Loading the sign-in page…")
             "waiting" -> if (deviceCode.isNotEmpty() && url.isNotEmpty()) {
                 Text("Sign in on $site's page in your browser, and enter this code there.", style = Type.reading, color = look.quiet)
                 SettingsGroup {
@@ -632,13 +632,13 @@ private fun ProviderOAuthSignIn(signIn: SignIn) {
                     }
                 }
                 OpenSignIn(signIn.gateway, site, url)
-                Waiting("Waiting for you to finish there…")
+                Waiting("Waiting for you to sign in…")
             } else if (url.isNotEmpty()) {
                 BrowserSignIn(signIn, site, url) { back ->
                     scope.launch { signIn.send { signIn.finishProviderOAuth(back) } }
                 }
             } else {
-                Waiting("Waiting for you to finish there…")
+                Waiting("Waiting for you to sign in…")
             }
             "checking" -> Waiting("Checking who's signed in…")
             else -> Waiting("Finishing sign-in…")
@@ -686,7 +686,7 @@ private fun CloudSignIn(signIn: SignIn) {
         "${signIn.device?.name ?: "This device"} signs in with the login gcloud keeps on it.",
         style = Type.note, color = LocalLook.current.quiet
     )
-    SubmitButton(if (signIn.busy) "Checking it" else "Add", project.isNotBlank() && !signIn.busy) {
+    SubmitButton(if (signIn.busy) "Checking" else "Add", project.isNotBlank() && !signIn.busy) {
         scope.launch {
             signIn.send {
                 signIn.submit("add_cloud_profile", "device" to signIn.deviceId, "project" to project.trim(), "location" to location.trim())

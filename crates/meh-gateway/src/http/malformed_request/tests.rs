@@ -108,7 +108,7 @@ fn a_profile_only_a_later_device_knows_costs_the_rest_of_its_hello_nothing() {
     });
     assert!(office.says(office.worker.link, vec![hello]));
     let threads = office.bench.gateway.index().threads;
-    assert!(threads.is_empty(), "it has none any more: {threads:?}");
+    assert!(threads.is_empty(), "it has none anymore: {threads:?}");
 }
 
 #[test]

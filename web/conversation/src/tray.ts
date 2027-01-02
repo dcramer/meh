@@ -510,7 +510,7 @@ class TrayRow {
       this.#send({ call: "copy", text: field.value });
       this.#gone();
     });
-    field.before(el("p", { class: "tray-note" }, "Too late, the agent already took this one."));
+    field.before(el("p", { class: "tray-note" }, "The agent already received the original message."));
     this.#actions.replaceChildren(copy, iconButton("close", "Close", this.#gone));
   }
 

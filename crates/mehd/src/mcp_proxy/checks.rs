@@ -145,9 +145,9 @@ pub async fn copy_of_a_skill(
     let known = local_device.connectors().learned(&setup.config);
     let all = known.map(|known| known.skills).unwrap_or_default();
     let its = all.into_iter().find(|its| its.uri == asked.uri);
-    let its = its.ok_or("its connector didn't say if it still has that skill")?;
+    let its = its.ok_or("its connector didn't confirm that it still has that skill")?;
     if its.sum().as_ref() != Some(&asked.sum) {
-        return Err(gone("its connector has another version now"));
+        return Err(gone("its connector has a different version now"));
     }
     let run = setup.run_context();
     let fetching = async {
@@ -173,7 +173,7 @@ pub async fn copy_of_a_skill(
     };
     let copy: Result<_, RpcError> = timeout(LONGEST, fetching)
         .await
-        .map_err(|_| "it took too long to answer")?;
+        .map_err(|_| "it took too long to respond")?;
     Ok(STANDARD.encode(copy?.written().map_err(error_string)?))
 }
 

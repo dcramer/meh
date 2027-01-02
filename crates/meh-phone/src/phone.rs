@@ -142,11 +142,11 @@ pub struct Phone {
     _network: Network,
 }
 
-const LEFT: &str = "This phone left its gateway";
+const LEFT: &str = "This device was unpaired from its gateway";
 pub(super) const DOESNT_MANAGE: &str = "This device doesn't have permission for that.";
 const ON_YOUR_COMPUTER: &str = "Open that in meh on your computer";
 const ISNT_PAIRED: &str = "This phone isn't paired with a gateway yet";
-const ISNT_THERE: &str = "That isn't open any more";
+const ISNT_THERE: &str = "That's no longer open";
 
 enum Done {
     Paired(u64, Result<Box<(Paired, DeviceKey)>, String>, Option<u64>),
@@ -1384,7 +1384,7 @@ impl Actor {
             Ask::ChooseLock { on } => {
                 let chosen = self.lock.choose(on);
                 self.tell_lock();
-                let chosen = chosen.map_err(|error| format!("Couldn't keep that: {error}"));
+                let chosen = chosen.map_err(|error| format!("Couldn't save: {error}"));
                 return self.reply(id, chosen.map(|()| Value::Null));
             }
             Ask::Mock { scenario, instant } => return self.enter_mock(id, &scenario, instant),
@@ -1505,7 +1505,7 @@ impl Actor {
             } => {
                 return match Of::keyed(&key) {
                     Some(of) => self.attach(id, of, name, Brings::File(path)),
-                    None => self.reply(id, Err("That thread isn't there any more".into())),
+                    None => self.reply(id, Err("This thread no longer exists".into())),
                 };
             }
             Ask::Detach { key, file } => {
@@ -1557,7 +1557,7 @@ impl Actor {
             Ask::NotifyFinished { on } => {
                 let quietly = !on;
                 if let Err(error) = self.prefs.set_finishes_quietly(quietly) {
-                    return self.reply(id, Err(format!("Couldn't keep that: {error}")));
+                    return self.reply(id, Err(format!("Couldn't save: {error}")));
                 }
                 self.notifications.finishes_quietly(quietly);
                 self.sync_rings();
@@ -2427,7 +2427,7 @@ impl Actor {
         }
         let offers = self.with_services(|_, its| its.offers(&row));
         if !offers.has(&act) {
-            return self.toast_cant("That can't be done right now.");
+            return self.toast_cant("This action isn't available right now.");
         }
         match act {
             ServiceAct::SignIn | ServiceAct::SwitchAccount => {
@@ -2632,7 +2632,7 @@ impl Actor {
         if !self.manages() {
             return self.reply(
                 id,
-                Err("This device doesn't have permission. Enable it in Settings → Devices on another device.".into()),
+                Err("This device doesn't have permission. Turn it on in Settings > Devices on another device.".into()),
             );
         }
         let mut state = self.board.index.state.clone();

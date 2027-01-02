@@ -37,7 +37,7 @@ async fn a_phone_and_a_worker_can_leave() {
         let own = id_of(who);
         who.ask(Leave {}).await.unwrap();
         assert!(!net.gateway.index().state.devices.contains_key(&own));
-        assert!(who.ask(Leave {}).await.is_err(), "it isn't one any more");
+        assert!(who.ask(Leave {}).await.is_err(), "it isn't one anymore");
     }
 }
 
@@ -64,7 +64,7 @@ async fn a_code_for_one_kind_of_device_lets_nothing_else_in() {
             };
             let refused = client::pair(&net.address, &code, introduction).await;
             let why = refusal(refused.map(|_| ()));
-            assert!(why.contains("another kind of device"), "{why}");
+            assert!(why.contains("a different kind of device"), "{why}");
         }
         assert_eq!(net.gateway.index().state.devices, before);
         net.join_with(made, "the right one", only).await;

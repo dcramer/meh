@@ -43,7 +43,7 @@ impl CardMeta {
         let name = card["name"].as_str().ok_or("it has no name")?;
         if !is_plain(name, LONGEST_NAME) {
             return Err(format!(
-                "its name has to be 1 to {LONGEST_NAME} ordinary letters"
+                "its name has to be 1 to {LONGEST_NAME} ordinary characters"
             ));
         }
         let address = |which: &str| match &card[which] {
@@ -51,7 +51,7 @@ impl CardMeta {
             Value::String(uri) if uri.len() <= LONGEST_ADDRESS && is_plain(uri, uri.len()) => {
                 Ok(Some(uri.clone()))
             }
-            _ => Err(format!("its {which} isn't an address")),
+            _ => Err(format!("its {which} isn't a valid URL")),
         };
         Ok(Self {
             name: name.trim().to_owned(),

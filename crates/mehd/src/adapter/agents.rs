@@ -221,7 +221,7 @@ impl Agents {
         let probe = self.probes.of(harness);
         let asking = probe.limits(&self.shop, &sign_in);
         let answer = tokio::time::timeout(ANSWERS_WITHIN, asking).await;
-        answer.unwrap_or_else(|_| Err("it took too long to answer".to_owned()))
+        answer.unwrap_or_else(|_| Err("it took too long to respond".to_owned()))
     }
 
     async fn look_at(&self, harness: Harness, sign_in: &SignInSpec) -> Result<Inspected, String> {
@@ -308,7 +308,7 @@ impl Agents {
         let probe = self.probes.of(harness);
         let files = probe.files_of(&self.shop, sign_in, session);
         let files = tokio::time::timeout(FORGETS_WITHIN, files).await;
-        let files = files.unwrap_or_else(|_| Err("it took too long to answer".to_owned()))?;
+        let files = files.unwrap_or_else(|_| Err("it took too long to respond".to_owned()))?;
         let (folder, session) = (self.folder(harness, sign_in), session.to_owned());
         let deleted = meh_telemetry::blocking(move || match files {
             Some(Files { records, leftovers }) => {
@@ -463,7 +463,7 @@ async fn check_key(asks: &dyn Probes, key: &str) -> Result<(), String> {
         refused_with,
     } = check.ok_or("this agent takes no key of its own")?;
     let at = Url::parse(url).map_err(|e| e.to_string())?;
-    let doesnt_work = || format!("{company} says that key doesn't work");
+    let doesnt_work = || format!("{company} rejected that key");
     let keyed = http.with(&at, headers).map_err(|_| doesnt_work())?;
     let is_refused = |status: StatusCode| refused_with.contains(&status.as_u16());
     match keyed.sends(http.client().get(at)).await {
@@ -514,7 +514,7 @@ impl Catalog for Agents {
     fn ask<'a>(&'a self, asks: &'a Asks) -> Reply<'a, Known> {
         Box::pin(async {
             let known = tokio::time::timeout(ANSWERS_WITHIN, self.ask_its_session(asks)).await;
-            known.unwrap_or_else(|_| Err("it took too long to answer".to_owned()))
+            known.unwrap_or_else(|_| Err("it took too long to respond".to_owned()))
         })
     }
 
@@ -624,7 +624,7 @@ impl Catalog for Agents {
                 ..
             } => format!("Enter a new API key for {agent}"),
             SignInSpec { as_it_is: true, .. } => {
-                format!("{agent} couldn't sign in the way {device} is set up. Fix that there")
+                format!("{agent} couldn't sign in with the settings on {device}. Fix them there")
             }
             _ if is_waiting => format!("Sign in to {agent} on {device}"),
             _ => format!("Sign in to {agent} on {device} again"),
@@ -1109,7 +1109,7 @@ mod tests {
             .err()
             .unwrap();
         assert!(
-            err.to_string().contains("Codex didn't say"),
+            err.to_string().contains("Codex didn't list its models"),
             "missing models catalog fails prepare: {err}"
         );
         assert!(

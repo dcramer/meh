@@ -948,7 +948,7 @@ impl Render for ActivityView {
             }
             Shows::Not { why } => div().child(ui::quiet(why.clone(), cx)),
             Shows::NotYet { is_slow } => {
-                div().when(*is_slow, |page| page.child(busy("Asking your gateway", cx)))
+                div().when(*is_slow, |page| page.child(busy("Loading", cx)))
             }
         };
         let page = div()

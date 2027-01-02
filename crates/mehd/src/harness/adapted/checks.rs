@@ -20,14 +20,14 @@ fn is_a_name(text: &str) -> bool {
 fn named(what: &str, name: &str) -> Checked<()> {
     match is_a_name(name) {
         true => Ok(()),
-        false => Err(format!("gave {what} an odd name")),
+        false => Err(format!("returned an invalid name for {what}")),
     }
 }
 
 fn fits(what: &str, text: &str) -> Checked<()> {
     match text.len() <= LONGEST_TEXT {
         true => Ok(()),
-        false => Err(format!("said too much about {what}")),
+        false => Err(format!("returned too much text for {what}")),
     }
 }
 

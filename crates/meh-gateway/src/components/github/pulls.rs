@@ -35,7 +35,7 @@ pub use discovery::note_panel;
 pub use polling::{between, once_allowed};
 
 const NOBODY_CLICKED: &str = "only you can change a pull request, in the app";
-const HAS_NEW_COMMITS: &str = "its commits changed since you looked";
+const HAS_NEW_COMMITS: &str = "its commits have changed. Review them and try again";
 const BEFORE_A_CHANGE: Duration = Duration::from_secs(60);
 
 pub fn plan(view: &mut View) {

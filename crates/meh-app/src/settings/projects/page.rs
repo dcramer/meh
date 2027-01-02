@@ -630,7 +630,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let own = read.here().map_or(&[][..], |guide| &guide.skills);
-        let words = "Search its skills";
+        let words = "Search skills";
         let search = self.search_for(ITS_SKILLS, words, own.len(), window, cx);
         let found = own.iter();
         let found = found.filter(|it| search.finds(&it.name, &[Some(&*it.about)]));
@@ -676,7 +676,7 @@ impl Shell {
         let (mut own, shared) = (differing_in(index, id), shared_connectors(index, id));
         let offers = self.shown_connectors(cx).found;
         let mut offers = not_added(offers, id);
-        let (count, words) = (own.len() + offers.len(), "Search its connectors");
+        let (count, words) = (own.len() + offers.len(), "Search connectors");
         let search = self.search_for(ITS_CONNECTORS, words, count, window, cx);
         own.retain(|it| search.finds(&it.name, &[Some(it.leads_to.as_str())]));
         offers.retain(|(it, _)| search.finds(&it.is.name, &[]));
@@ -692,7 +692,7 @@ impl Shell {
         let add = ui::button("add-connector", ADD_CONNECTOR, Weight::Plain, cx).on_click(
             cx.listener(move |shell, _, window, cx| shell.go(At::AddConnector(id), window, cx)),
         );
-        let none = "Its agents have no connectors.";
+        let none = "No connectors in this project.";
         section_of(
             "Connectors",
             add,

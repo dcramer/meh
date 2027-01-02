@@ -53,7 +53,7 @@ impl Shell {
             Some(Err(why)) => return trouble_line(&sentence(why), cx),
             Some(Ok(installer)) => command(installer),
         };
-        let about = "It gets meh from this app, so leave this open until it's done.";
+        let about = "It downloads meh from this app, so keep this open until it's done.";
         self.long_command_box(command, about, cx)
     }
 }

@@ -55,7 +55,7 @@ const IS_BEING_DONE: &str = "they said yes to your last request, and it's still 
 const DO_IT_THERE: &str = "Approve this on a device with permission.";
 const REPLACED: &str = "a newer request replaced it";
 const UNREADABLE: &str = "A request for your permission";
-const DAMAGED: &str = "meh can't read it any more";
+const DAMAGED: &str = "meh can no longer read it";
 const MOST_MESSAGES: u32 = 50;
 const MOST_REPEATED_CALLS: u32 = 500;
 const LEFT_SOME_OUT: &str = "They left out the rest of what you asked for.";
@@ -672,7 +672,7 @@ fn damaged(is_open: bool) -> Progress {
     let outcome = PermissionOutcome {
         end: PermissionEnd::Over,
         note: sentence(DAMAGED),
-        for_the_agent: "That request is over, because meh can't read it any more. Look if it was done before you ask again.".to_owned(),
+        for_the_agent: "That request is over, because meh can no longer read it. Look if it was done before you ask again.".to_owned(),
         renews_agent: false,
     };
     Progress::Ended {

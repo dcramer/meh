@@ -148,7 +148,7 @@ async function household(home, release) {
     const link = home.run('desk', 'meh setup code | grep -o "https://[^ ]*"');
     home.screen('pc', 'click:Continue', 'wait:Connect');
     await home.refusesTheFirewallQuestion('pc');
-    home.screen('pc', 'click:Connect', "click:Can't get to it?", 'wait:Link or SSH name');
+    home.screen('pc', 'click:Connect', "click:Can't use that computer?", 'wait:Link or SSH name');
     await home.picture('pc', '3-connect', 'Link or SSH name');
     home.screen('pc', 'click:Link or SSH name', `paste:${link}`, 'press:{ENTER}');
     await home.leavesTheRest('pc');

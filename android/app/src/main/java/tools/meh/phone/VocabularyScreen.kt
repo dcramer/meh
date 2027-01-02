@@ -113,7 +113,7 @@ fun WordsScreen(gateway: Gateway, back: () -> Unit) {
 
     replacing?.let { word ->
         NameDialog(
-            title = "What does it write instead of $word?",
+            title = "What does speech to text write instead of $word?",
             action = "Replace",
             label = "Wrong word",
             initial = "",
@@ -216,7 +216,7 @@ private fun WordRow(
                         Box(
                             Modifier.defaultMinSize(minWidth = Size.row, minHeight = Size.row)
                                 .press(action = onAddHeard)
-                                .semantics { contentDescription = "Replace something with $word" },
+                                .semantics { contentDescription = "Add replacement for $word" },
                             contentAlignment = Alignment.Center
                         ) {
                             Box(

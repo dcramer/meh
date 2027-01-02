@@ -161,7 +161,7 @@ impl LocalDevice {
     ) -> Result<BTreeMap<String, String>, String> {
         let mut all = self.found_servers().await?.into_iter();
         let found = all.find(|found| found.is.id == id);
-        Ok(found.ok_or("it isn't set up there any more")?.secrets.0)
+        Ok(found.ok_or("it isn't set up there anymore")?.secrets.0)
     }
 }
 

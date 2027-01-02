@@ -215,7 +215,7 @@ fn a_startup_file_that_becomes_another_program_is_a_problem_unless_it_knows_bett
         let answer = person.writes(file, "exec true\n").asks(&shell);
         let problem = answer.problem.unwrap();
         assert!(
-            problem.contains("ended before it said its PATH"),
+            problem.contains("exited before printing its PATH"),
             "{problem}"
         );
         let knows = format!("[ -n \"${ASKING}\" ] || exec true\nexport PATH=/new:$PATH\n");

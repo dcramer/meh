@@ -356,7 +356,7 @@ impl Shell {
             cx,
             move |shell, did, _, cx| match did {
                 Ok(()) => {
-                    let words = format!("Move cancelled. {still} is still your gateway.");
+                    let words = format!("Move canceled. {still} is still your gateway.");
                     shell.done_unseen(words, cx);
                 }
                 Err(error) => {
@@ -442,7 +442,7 @@ impl Shell {
             move |shell, _, _, cx| shell.change(Change::AutomaticUpdates { on: !on }, cx),
         ));
         let behind = format!(
-            "A device {} days behind takes no new work until it's updated.",
+            "Devices more than {} days out of date can't start threads until they're updated.",
             release::MAY_BE_BEHIND.as_secs() / DAY
         );
         let (words, button) = self.app_update(cx);
@@ -455,7 +455,7 @@ impl Shell {
                         "Your agents and skills. meh itself updates when you install a build."
                     }
                     true if is_own_build => {
-                        "Your agents, extensions and skills, and each device. You built this app, so updating it is on you."
+                        "Your agents, extensions and skills, and each device. You built this app yourself, so meh can't update it."
                     }
                     true => "This app, your agents, extensions and skills, and each device.",
                     false => behind.as_str(),
@@ -588,9 +588,11 @@ impl Shell {
             rows.push(self.suspended_row(id, suspended, cx));
         } else if its.is == DeviceIs::Offline && self.where_the_gateway_moves(id, cx).is_none() {
             let row = match self.hub.read(cx).place_here(id) {
-                Some(_) => Row::new("It's on this computer").detail("Puts mehd back if it's gone."),
+                Some(_) => {
+                    Row::new("It's on this computer").detail("Reinstalls mehd if it's missing.")
+                }
                 None => Row::new("Is it turned on?")
-                    .detail("Setting it up again keeps the threads that are still on it."),
+                    .detail("Setting it up again keeps its existing threads."),
             };
             rows.push(row.control(self.way_back(id, cx)).render(cx));
         }
@@ -636,7 +638,7 @@ impl Shell {
         let words = match (on, self.hub.read(cx).index.running_on(id)) {
             (true, _) => "",
             (false, 0) => "Doesn't run threads",
-            (false, _) => "No new threads. The ones already running get to finish.",
+            (false, _) => "No new threads. Running threads will finish.",
         };
         let switch = ui::switch("runs", "Run threads", on, cx).on_click(cx.listener(
             move |shell, _, _, cx| {
@@ -681,11 +683,11 @@ impl Shell {
             .flat_map(|its| its.addresses.iter().map(move |address| (its, address)))
             .map(|(its, address)| {
                 let detail = match reach {
-                    _ if its.on_a_vpn.contains(address) => "On a VPN, from anywhere",
+                    _ if its.on_a_vpn.contains(address) => "VPN, reachable from anywhere",
                     Reachability::OnlyItsPc => "Only from this PC",
-                    Reachability::OnlyItself => "Only from itself",
-                    _ if its.only_lead_out.contains(address) => "On a VPN",
-                    Reachability::ItsNetwork | Reachability::Anywhere => "On its local network",
+                    Reachability::OnlyItself => "Only from the device itself",
+                    _ if its.only_lead_out.contains(address) => "VPN",
+                    Reachability::ItsNetwork | Reachability::Anywhere => "Local network",
                 };
                 let row = Row::new(address.trim_end_matches(":7433").to_owned()).detail(detail);
                 match ours.as_ref() == Some(address) {
@@ -697,7 +699,7 @@ impl Shell {
         let missing = match reach {
             Reachability::Anywhere => None,
             Reachability::ItsNetwork => Some((
-                "Only on its network",
+                "Local network only",
                 "With Tailscale, you can reach it from anywhere.",
             )),
             Reachability::OnlyItsPc => Some((
@@ -711,7 +713,7 @@ impl Shell {
             rows.insert(0, row.control(ui::get_tailscale(cx)));
         }
         section(
-            "How others reach it",
+            "Network addresses",
             rows.into_iter().map(|row| row.render(cx)),
         )
     }
@@ -1042,7 +1044,7 @@ impl Shell {
         self.confirm(
             format!("Make {name} your gateway?"),
             format!(
-                "Your clients and other devices connect to {name} instead of {now}, so it has to stay on. What {now} keeps for them moves there: settings, API keys, sign-ins and secrets. Threads stay where they are."
+                "Your clients and other devices connect to {name} instead of {now}, so it has to stay on. Settings, API keys, sign-ins and secrets move there. Threads stay on their current devices."
             ),
             "Make it the gateway",
             then(move |shell, window, cx| {
@@ -1071,7 +1073,7 @@ impl Shell {
         let could = devices::could_be_gateway(&self.hub.read(cx).index, gateway)?;
         let title = "Move the gateway…";
         if could.is_empty() {
-            let why = "No other device is online. Turn on the one it should move to.";
+            let why = "No other device is online. Turn on the device you want to move to.";
             return Some(Line {
                 detail: "None online".into(),
                 off: true,

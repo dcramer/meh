@@ -64,7 +64,7 @@ const inWords = (error) => {
     const its = JSON.parse(text);
     return its.error?.message ?? its.message ?? error;
   } catch {
-    return error ?? 'Pi stopped without saying why';
+    return error ?? 'Pi stopped unexpectedly';
   }
 };
 

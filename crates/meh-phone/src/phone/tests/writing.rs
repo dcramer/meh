@@ -72,7 +72,7 @@ fn words_stay_on_disk_when_the_message_couldnt_be_kept() {
     }
     let trouble = trouble.expect("toasts");
     assert!(
-        trouble.starts_with("Couldn't keep your message"),
+        trouble.starts_with("Couldn't save your message"),
         "{trouble}"
     );
 }

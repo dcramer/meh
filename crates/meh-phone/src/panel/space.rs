@@ -29,11 +29,11 @@ use std::sync::Arc;
 const MANAGED_ELSEWHERE: &str = "Manage this Space on your computer.";
 const AUTOMATIONS_MANAGED_ELSEWHERE: &str = "Manage automations on your computer.";
 const NO_AUTOMATIONS: &str = "No automations yet.";
-const NO_BRIEF: &str = "It has no brief yet";
+const NO_BRIEF: &str = "No brief yet";
 const NOTHING_REMEMBERED: &str = "Nothing in MEMORY.md yet";
-const NO_FILES: &str = "Nothing is in it yet";
-const EMPTY_FILE: &str = "There's nothing in it";
-const NOT_SHOWN: &str = "It can't be shown here";
+const NO_FILES: &str = "No files yet";
+const EMPTY_FILE: &str = "This file is empty";
+const NOT_SHOWN: &str = "No preview available";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SpaceView {
@@ -468,7 +468,7 @@ fn draw_files(path: &str, files: &SpaceFiles, note: Option<String>) -> Shows<Loo
             let rows: Vec<_> = rows.map(|entry| entry_row(path, entry)).collect();
             let view = match rows.is_empty() {
                 true if path.is_empty() => {
-                    View::nothing_since(NO_FILES, "Its agent keeps its files here.")
+                    View::nothing_since(NO_FILES, "This Space's agent saves files here.")
                 }
                 true => View::nothing(NO_FILES),
                 false => View::rows(rows),

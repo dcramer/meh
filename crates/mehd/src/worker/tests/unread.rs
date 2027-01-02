@@ -1,6 +1,6 @@
 use super::*;
 
-const WHY: &str = "maria asked for changes on #65.";
+const WHY: &str = "maria requested changes on #65.";
 
 impl Bench {
     async fn asks_for_changes(&self, thread: ThreadId) {

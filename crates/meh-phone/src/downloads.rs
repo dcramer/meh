@@ -74,7 +74,9 @@ impl Savings {
             return Ok(());
         }
         if self.coming.len() >= MOST {
-            return Err(format!("{MOST} files are downloading. Wait for one first"));
+            return Err(format!(
+                "{MOST} files are already downloading. Wait for one to finish."
+            ));
         }
         let folder = self.a_folder();
         let id = self.last;

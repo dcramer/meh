@@ -282,7 +282,7 @@ async fn every_project_has_it_and_its_server_gets_the_accounts_token_with_its_ow
     assert_eq!(shop.shown().way_in, WayIn::NotSignedIn);
     assert_eq!(shop.shown().can, [Act::SignIn]);
     let refused = why(shop.calls("find").await);
-    assert_eq!(refused, "sign in to acme in Settings, under Extensions");
+    assert_eq!(refused, "sign in to acme in Settings > Extensions");
     assert!(shop.acme.asked().is_empty());
 
     shop.signs_in().await;
@@ -420,7 +420,7 @@ async fn a_running_call_ends_when_its_off_signed_out_or_removed() {
     sign_ins::sign_out(shop.gateway(), shop.caller(), out, |_, _| ())
         .await
         .unwrap();
-    let refused = "sign in to acme in Settings, under Extensions";
+    let refused = "sign in to acme in Settings > Extensions";
     assert_eq!(shop.ends(slow).await, refused);
     assert_eq!(shop.shown().way_in, WayIn::SignedOut);
     assert_eq!(shop.shown().can, [Act::SignIn]);
@@ -501,7 +501,10 @@ async fn a_connector_with_its_name_stays_and_comes_first() {
             .collect::<Vec<_>>()
     };
     let only_its = |at: &ProjectId| serving(*at) == [id.into()];
-    assert!(shop.projects.iter().all(only_its), "nobody signed in");
+    assert!(
+        shop.projects.iter().all(only_its),
+        "the sign-in wasn't completed"
+    );
     shop.signs_in().await;
     for at in shop.projects {
         let all = serving_in(&gateway.index().state, at.into());

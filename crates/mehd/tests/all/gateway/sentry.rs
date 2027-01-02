@@ -304,7 +304,7 @@ async fn a_worker_elsewhere_has_sentrys_tools_from_when_you_sign_in_until_you_si
     let is_served = async || remote.local_device.servers(thread).len();
     let state = async || remote.net.gateway.index().services.get(SENTRY).cloned();
     meh_testing::until(state, Option::is_some).await;
-    assert_eq!(is_served().await, 0, "nobody signed in");
+    assert_eq!(is_served().await, 0, "the sign-in wasn't completed");
 
     remote.signs_in_to(&sentry).await;
     meh_testing::until(is_served, |count| *count == 1).await;

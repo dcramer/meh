@@ -17,8 +17,8 @@ use meh_link::api::members::TypeCode;
 use meh_link::api::members::Waiting;
 use meh_proto::id::DeviceId;
 
-pub const WRONG: &str = "That isn't it. Try again.";
-pub const WHAT_IT_GETS: &str = "It can then run things on your devices.";
+pub const WRONG: &str = "Wrong code. Try again.";
+pub const WHAT_IT_GETS: &str = "It will be able to run commands on your devices.";
 
 pub struct PairingApproval {
     device: DeviceId,
@@ -154,7 +154,7 @@ impl Shell {
         let letting = self.letting_in.as_ref().filter(|it| it.device == device);
         let title = match letting {
             Some(_) => format!("Code on {name}"),
-            None => format!("Let {name} in?"),
+            None => format!("Allow {name} to connect?"),
         };
         let button = |id: &'static str, words: &'static str, weight: Weight| {
             let id = (id, device.as_u128() as u64);

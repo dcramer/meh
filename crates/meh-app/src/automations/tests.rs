@@ -107,7 +107,7 @@ fn format_3_permission_approval_supports_live_overrides_and_inline_validation_er
                     form.read(cx).draft().name.clone(),
                 )
             });
-            assert_eq!(kicker, "Launch wants to schedule an automation");
+            assert_eq!(kicker, "Launch requested a new automation");
             assert_eq!(proposed_name, "Daily release readiness check");
 
             its.does(cx, |shell, window, cx| {

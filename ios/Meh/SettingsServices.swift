@@ -293,7 +293,7 @@ struct ConnectorScreen: View {
                 }
             } else {
                 TopBar(title: "Connector", back: back) { EmptyView() }
-                Text("This connector is no longer here.")
+                Text("This connector is no longer available.")
                     .font(.reading)
                     .foregroundStyle(look.quiet)
                     .settingsPage(in: column)
@@ -511,14 +511,14 @@ struct SkillSourceScreen: View {
                                     .outlinedGroup()
                                 }
                                 if source.hasMore {
-                                    Text("And more, which meh left out")
+                                    Text("Some items aren't shown")
                                         .font(.label)
                                         .foregroundStyle(look.quiet)
                                         .padding(.horizontal, 16)
                                 }
                             }
                         } else if !source.isReading {
-                            Text("None that agents could use.")
+                            Text("No compatible skills found.")
                                 .font(.reading)
                                 .foregroundStyle(look.quiet)
                         }
@@ -563,7 +563,7 @@ struct SkillSourceScreen: View {
                 }
             } else {
                 TopBar(title: "Skills", back: back) { EmptyView() }
-                Text("This skill source is no longer here.")
+                Text("This skill source is no longer available.")
                     .font(.reading)
                     .foregroundStyle(look.quiet)
                     .settingsPage(in: column)
@@ -859,7 +859,7 @@ struct ExtensionScreen: View {
                 }
             } else {
                 TopBar(title: "Extension", back: back) { EmptyView() }
-                Text("This extension is no longer here.")
+                Text("This extension is no longer available.")
                     .font(.reading)
                     .foregroundStyle(look.quiet)
                     .settingsPage(in: column)

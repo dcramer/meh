@@ -196,7 +196,7 @@ fn nothing_secret_shows_when_its_written_out() {
 
 #[test]
 fn a_copied_key_is_noted_once_with_how_it_ended_and_where_it_was_used() {
-    let title = || "laptop's key was in two places".to_owned();
+    let title = || "laptop had a duplicate key".to_owned();
     let places = || ["192.0.2.7", "192.0.2.1"].map(str::to_owned).to_vec();
     let none = Vec::<String>::new;
     for (answer, did, places) in [

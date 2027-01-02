@@ -245,7 +245,7 @@ fn twenty_things_are_a_row_for_each_kind_with_the_most_urgent_first() {
     home.wants([home.all_about(TrustAlert::CopiedKey)[1]]);
     home.can_all_update();
     let expected = said(&[
-        ("forge's key is in two places", "Review"),
+        ("forge has a duplicate key", "Review"),
         ("4 devices joined", "Review"),
         ("Claude is signed out on 4 devices", "Sign in"),
         ("Linear needs a sign-in", "Sign in"),
@@ -267,7 +267,7 @@ fn twenty_things_are_a_row_for_each_kind_with_the_most_urgent_first() {
     let rows = rows(&home.index, home.own);
     let stay: Vec<_> = rows.iter().filter(|row| !row.can_wait()).collect();
     assert_eq!(stay.len(), 1, "only a copied key can't be put off");
-    assert_eq!(stay[0].words, "forge's key is in two places");
+    assert_eq!(stay[0].words, "forge has a duplicate key");
 }
 
 #[test]
@@ -292,8 +292,8 @@ fn each_source_of_skills_is_a_row_that_says_what_it_needs() {
     let mut says = home.says();
     says.sort();
     let one_each = said(&[
-        ("Agents want 2 skills from Linear", "Review"),
-        ("An agent wants changelog from Dana/skills", "Review"),
+        ("Agents requested 2 skills from Linear", "Review"),
+        ("An agent requested changelog from Dana/skills", "Review"),
     ]);
     assert_eq!(says, one_each);
     home.index.skill_sources.clear();
@@ -326,7 +326,7 @@ fn an_app_in_doubt_isnt_told_of_devices_except_that_its_own_key_was_copied() {
     assert_eq!(home.says(), [], "it may not answer for the others");
     home.wants([its_own(TrustAlert::CopiedKey)]);
     home.is_asked_about_itself(TrustAlert::CopiedKey);
-    let own = said(&[("This app's key is in two places", "Review")]);
+    let own = said(&[("This app has a duplicate key", "Review")]);
     assert_eq!(home.says(), own);
 }
 
@@ -360,8 +360,8 @@ fn each_copied_key_is_a_row_since_each_gets_its_own_answer() {
     let mut home = Home::new(&["atlas", "forge"]);
     home.wants(home.all_about(TrustAlert::CopiedKey));
     let both = said(&[
-        ("atlas's key is in two places", "Review"),
-        ("forge's key is in two places", "Review"),
+        ("atlas has a duplicate key", "Review"),
+        ("forge has a duplicate key", "Review"),
     ]);
     assert_eq!(home.says(), both);
     let rows = rows(&home.index, home.own);

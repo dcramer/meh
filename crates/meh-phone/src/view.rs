@@ -451,7 +451,7 @@ mod tests {
         assert_eq!(view["threads"][child.to_string()]["can_stop"], true);
         let asks = |thread: ThreadId| &view["threads"][thread.to_string()]["asks_to_archive"];
         assert_eq!(asks(parent)["text"], "1 subthread is running.");
-        assert_eq!(asks(child)["text"], "It's running.");
+        assert_eq!(asks(child)["text"], "This thread is running.");
         let child_info = &view["threads"][child.to_string()];
         assert_eq!(child_info["in_another_project"], false);
         assert_eq!(child_info["profile"], json!(profile_id));
@@ -564,7 +564,7 @@ mod tests {
             view["threads"][id.to_string()]["prompt"].clone()
         };
         let waits = format!(
-            "Reply. It'll go out at {}",
+            "Reply. Your message will be sent at {}",
             meh_client::formatting::clock(9)
         );
         assert_eq!(goes_out(|_| {}), json!(waits));

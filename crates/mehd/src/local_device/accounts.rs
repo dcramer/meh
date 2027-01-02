@@ -865,7 +865,7 @@ impl LocalDevice {
         let asked = self.0.catalog.inspect(harness, &sign_in).await;
         let refused = |error: String| {
             format!(
-                "Google Cloud didn't let this device in: {error}. Run gcloud auth \
+                "Google Cloud rejected this device's sign-in: {error}. Run gcloud auth \
                  application-default login on it, then try again"
             )
         };

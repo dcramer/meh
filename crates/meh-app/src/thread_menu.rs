@@ -242,18 +242,20 @@ impl Shell {
         });
         let what = match meh_link::api::family(&index.threads, thread).len() as u64 {
             0 => "Its conversation".to_owned(),
-            1 => "It and its subthread".to_owned(),
-            below => format!("It and its {}", formatting::count(below, "subthread")),
+            1 => "This thread, its subthread".to_owned(),
+            below => format!("This thread, its {}", formatting::count(below, "subthread")),
         };
         let when = match index.device(listed.worker).is_online() {
             true => String::new(),
             false => format!(", once {} is back online", hub.device_name(listed.worker)),
         };
         let body = if listed.target.is_chat() {
-            format!("{what} and its files are gone for good{when}.")
+            format!("{what} and its files will be permanently deleted{when}.")
         } else {
             let commits = questions::commits_after_deleting(index, thread);
-            format!("{what} and anything not committed are gone for good{when}. {commits}")
+            format!(
+                "{what} and any uncommitted changes will be permanently deleted{when}. {commits}"
+            )
         };
         let title = format!("Delete “{}”?", listed.summary.title);
         let chosen = disposition.clone();

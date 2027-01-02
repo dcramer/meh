@@ -141,8 +141,8 @@ impl Shell {
                 handoff.terminal = None;
                 cx.open_url(&url);
                 let Some(setup) = &mut self.setup else { return };
-                setup.trouble =
-                    refused.map(|why| format!("{why} Use the one from the page that just opened."));
+                setup.trouble = refused
+                    .map(|why| format!("{why} Use the code from the page that just opened."));
                 if code.is_none() {
                     setup.field.clone().update(cx, |field, cx| {
                         field.set_value("", window, cx);
@@ -230,7 +230,7 @@ impl Shell {
                 match code {
                     Some(code) => {
                         content.push(self.command_box(code.clone(), cx));
-                        content.push(busy("Waiting for you to finish there", cx));
+                        content.push(busy("Waiting for you to sign in", cx));
                     }
                     None => {
                         content.push(field("Code", typed, cx));
@@ -246,7 +246,7 @@ impl Shell {
             is => {
                 content.push(match is {
                     AgentSignInIs::Checking => busy("Checking the code", cx),
-                    _ => busy("Getting the page to sign in on", cx),
+                    _ => busy("Loading the sign-in page", cx),
                 });
                 if let Some(terminal) = &handoff.terminal {
                     content.push(terminal_box(terminal.clone()));

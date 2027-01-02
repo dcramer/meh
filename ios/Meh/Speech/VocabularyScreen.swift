@@ -59,7 +59,7 @@ struct WordsScreen: View {
         .background(look.ink)
         .sheet(isPresented: replacing) {
             if let word = replacingWord {
-                NameDialog(title: "What does it write instead of \(word)?", action: "Replace", label: "Wrong word") {
+                NameDialog(title: "What does speech to text write instead of \(word)?", action: "Replace", label: "Wrong word") {
                     addHeard($0, for: word)
                 }
             }
@@ -217,8 +217,8 @@ private struct WordRow: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(Press())
-                            .accessibilityLabel("Replace something with \(item.word)")
-                            .named("Replace something with \(item.word)")
+                            .accessibilityLabel("Add replacement for \(item.word)")
+                            .named("Add replacement for \(item.word)")
                         }
                     }
                 }

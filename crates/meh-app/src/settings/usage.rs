@@ -31,7 +31,7 @@ impl Shell {
             let row = panel().min_h(px(52.)).id("used");
             let row = match self.usage_kept().why_not() {
                 Some(why) => row.child(ui::quiet(why, cx)),
-                None => row.child(busy("Asking your gateway", cx)),
+                None => row.child(busy("Loading", cx)),
             };
             return section_with(title, div(), [row]);
         };

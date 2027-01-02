@@ -64,7 +64,7 @@ test("without a preview a page starts by itself, and a model with one waits", as
   await tab.run(atRest);
   await tab.until("return document.querySelector('.frame:not(.viewed) iframe')");
   assert.equal(await tab.run("return document.querySelectorAll('.viewed iframe').length"), 0);
-  assert.equal(await tab.run("return document.querySelectorAll('.opens-viewer')[1].title"), "Turn in 3D");
+  assert.equal(await tab.run("return document.querySelectorAll('.opens-viewer')[1].title"), "View in 3D");
   assert.equal(await caption(tab, 2), "pawn.blend From Blender");
   await tab.run(press(1));
   await tab.until(isLive);
@@ -76,7 +76,7 @@ for (const [when, page] of [["never answers", "<p>hi"], ["never draws", null]] a
     if (page) await tab.run(`const { set } = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "src"); Object.defineProperty(HTMLIFrameElement.prototype, "src", { set() { set.call(this, "about:blank") } })`);
     await tab.run(`${atRest} ${press(0)}`);
     await tab.until("return document.querySelector('.media-line .link')");
-    assert.equal(await caption(tab), "sensor-hub.kicad_pcb No answer. Try again");
+    assert.equal(await caption(tab), "sensor-hub.kicad_pcb No response. Try again");
     assert.equal(await tab.run("const line = document.querySelector('.media-line > span'); return line.scrollWidth <= line.clientWidth"), true);
     assert.equal(await tab.run("return document.querySelectorAll('.viewed iframe').length"), 0);
   });

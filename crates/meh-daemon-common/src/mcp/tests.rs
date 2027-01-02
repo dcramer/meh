@@ -449,7 +449,7 @@ async fn what_a_program_spoke_before_is_tried_first() {
 
 #[tokio::test]
 async fn a_server_from_the_future_is_an_error_that_says_so() {
-    let expected = "it only speaks MCP 2030-01-01, which meh doesn't";
+    let expected = "it only supports MCP 2030-01-01, which meh doesn't support";
     let program = Program::that("later");
     let refused = Client::connect(&program.place, Hidden::default(), None).await;
     assert_eq!(refused.err().unwrap().message, expected);
@@ -752,7 +752,7 @@ async fn a_server_that_changed_its_version_is_greeted_again() {
         let refused = client.request("tools/call", find()).await.unwrap_err();
         assert!(client.should_greet_again(), "{before:?} to {after:?}");
         assert_eq!(refused.code, rpc::INTERNAL, "an agent mustn't act on it");
-        let without_its_words = "it answered with an error, 400";
+        let without_its_words = "it returned an error (400)";
         assert_eq!(refused.message, without_its_words, "they can repeat a key");
         let client = site.connect(Some(client.era())).await.unwrap();
         client.list_tools().await.unwrap();

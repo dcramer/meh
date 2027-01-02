@@ -254,8 +254,8 @@ fn limits_of(index: &Index, id: ProfileId, profile: &Profile, now: u64) -> Optio
     }
     let windows = windows(&limits::limits(index, id, &[], now));
     let about = match limits_seen_elsewhere(&profile.account) {
-        Some(elsewhere) => format!("{} doesn't tell meh what's left.", elsewhere.on),
-        None => "Shown after its first reply.".to_owned(),
+        Some(elsewhere) => format!("{} doesn't report remaining usage.", elsewhere.on),
+        None => "Shown after the first reply.".to_owned(),
     };
     let note = windows.is_empty().then_some(about);
     Some(json!({"windows": windows, "note": note}))
@@ -481,7 +481,7 @@ mod tests {
         };
         index.state.profiles.insert(id, profile);
         let limits = |index: &Index| list(index)[0]["limits"].clone();
-        let before = json!({"windows": [], "note": "Shown after its first reply."});
+        let before = json!({"windows": [], "note": "Shown after the first reply."});
         assert_eq!(limits(&index), before);
         let says = |index: &Index| {
             let its = &list(index)[0];
@@ -556,7 +556,7 @@ mod tests {
         assert_eq!(all[0]["aloud"], json!("Claude, Not signed in"));
         let update = &all[0]["agent_update"];
         assert_eq!(update["name"], "Claude Code");
-        assert_eq!(update["title"], "2.2.0 is out");
+        assert_eq!(update["title"], "2.2.0 is available");
         assert_eq!(update["act"], "update");
         let behind = update["behind"].as_array().unwrap();
         assert_eq!(behind.len(), 1);
@@ -574,13 +574,13 @@ mod tests {
         assert_eq!(all[0]["needs_you"], json!(false));
         assert_eq!(
             all[0]["aloud"],
-            json!("Claude, Subscription, Claude Code 2.2.0 is out")
+            json!("Claude, Subscription, Claude Code 2.2.0 is available")
         );
 
         index.state.profiles.get_mut(&profile).unwrap().group = Some("Work".into());
         assert_eq!(
             list(&index)[0]["aloud"],
-            json!("Claude, Work, Subscription, Claude Code 2.2.0 is out")
+            json!("Claude, Work, Subscription, Claude Code 2.2.0 is available")
         );
 
         index.state.profiles.get_mut(&profile).unwrap().group = None;

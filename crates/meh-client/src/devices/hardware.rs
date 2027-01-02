@@ -4,8 +4,8 @@ use meh_link::{
     hardware::{Gpu, Hardware, Maker},
 };
 
-const UNTIL_IT_UPDATES: &str = "Hardware not known until it updates";
-const NOT_KNOWN: &str = "Hardware not known";
+const UNTIL_IT_UPDATES: &str = "Hardware unknown until the device updates";
+const NOT_KNOWN: &str = "Unknown hardware";
 const FAMILIES: [&str; 9] = [
     "Arc", "GeForce", "HD", "Iris", "Quadro", "Radeon", "Tesla", "TITAN", "UHD",
 ];
@@ -24,7 +24,7 @@ pub fn in_a_line(info: &WorkerInfo) -> String {
     let gpus = match &its.gpus {
         Some(gpus) if gpus.is_empty() => Some("no GPU".to_owned()),
         Some(gpus) => Some(all(gpus)),
-        None => Some("GPU not known".to_owned()),
+        None => Some("Unknown GPU".to_owned()),
     };
     let gpus = gpus.filter(|gpus| cpu.as_ref() != Some(gpus));
     let is_known = its.system.is_some() || cpu.is_some() || its.gpus.is_some();
@@ -38,7 +38,7 @@ pub fn in_a_line(info: &WorkerInfo) -> String {
 pub fn graphics(info: &WorkerInfo) -> String {
     let gpus = info.hardware.as_ref().and_then(|its| its.gpus.as_deref());
     match gpus {
-        None => "Not known".to_owned(),
+        None => "Unknown".to_owned(),
         Some([]) => "None".to_owned(),
         Some(gpus) => all(gpus),
     }
@@ -181,7 +181,7 @@ mod tests {
                 "Ubuntu 24.04.4 LTS",
                 "None",
             ),
-            ("Hardware not known until it updates", "-", "Not known"),
+            ("Hardware unknown until the device updates", "-", "Unknown"),
             (
                 "Ubuntu 24.04.4 LTS, Core i9-13900K, GeForce RTX 4080 and UHD Graphics 770",
                 "Ubuntu 24.04.4 LTS",
@@ -209,8 +209,8 @@ mod tests {
             ..Hardware::default()
         };
         let info = with(Some(only_the_cpu));
-        assert_eq!(in_a_line(&info), "Neoverse-N1, GPU not known");
-        assert_eq!(graphics(&info), "Not known");
+        assert_eq!(in_a_line(&info), "Neoverse-N1, Unknown GPU");
+        assert_eq!(graphics(&info), "Unknown");
         let info = with(Some(Hardware::default()));
         assert_eq!(in_a_line(&info), NOT_KNOWN);
         assert_eq!(

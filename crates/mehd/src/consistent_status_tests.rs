@@ -288,7 +288,7 @@ fn the_sidebar_the_bell_the_page_and_the_agents_say_the_same_of_a_thread() {
             [
                 "unread",
                 "",
-                "Waits for a message",
+                "Waiting for a message",
                 "held until someone writes to it",
             ],
         ),

@@ -66,10 +66,10 @@ fn replacement_warning(settings: &State, replaced: &[String]) -> String {
     let origins: BTreeSet<_> = origins.collect();
     let origins = formatting::all(&origins.into_iter().collect::<Vec<String>>());
     let lead = match replaced.len() {
-        1 => format!("The one you have is from {origins}. It goes, with its sign-in"),
-        _ => format!("Those you have are from {origins}. They go, with their sign-ins"),
+        1 => format!("This replaces the version from {origins} and deletes its sign-in"),
+        _ => format!("This replaces the versions from {origins} and deletes their sign-ins"),
     };
-    format!("{lead}, notes and settings. This one starts fresh.")
+    format!("{lead}, notes and settings.")
 }
 
 fn build_asked(
@@ -203,7 +203,7 @@ impl ExtensionViewModel {
             notice: asks.as_ref().map(|_| {
                 super::status_text(
                     super::Tone::NeedsYou,
-                    "There's a new version. The old one is still on",
+                    "New version available. The current version is still on",
                 )
             }),
             asks,
@@ -216,17 +216,17 @@ impl ExtensionViewModel {
         let installed = settings.extensions.get(&entry.offer.id);
         let ours = ours_in(&entry.kept.manifest).ok();
         let text = if !entry.needs_approval() {
-            "There's a new version. It asks for nothing new."
+            "A new version is available. It needs no new permissions."
         } else if entry.kept.runs_a_program() {
-            "It runs a program on your devices, so look at what changed first."
+            "It runs a program on your devices, so review the changes first."
         } else if ours.as_ref().is_some_and(|ours| ours.scopes.say) {
-            "It can send messages, so look at what changed first."
+            "It can send messages, so review the changes first."
         } else if ours.as_ref().is_some_and(|ours| ours.scopes.html) {
-            "It shows its own HTML pages, so look at what changed first."
+            "It shows its own HTML pages, so review the changes first."
         } else if ours.as_ref().is_some_and(|ours| ours.account.is_some()) {
-            "It uses your sign-in, so look at what changed first."
+            "It uses your sign-in, so review the changes first."
         } else {
-            "What it asks for has changed."
+            "It needs your approval again, so review the changes first."
         };
         Question {
             title: format!("Update {}?", entry.summary.name),
@@ -250,8 +250,8 @@ impl ExtensionViewModel {
             .map(|entry| entry.summary.name.clone())
             .collect();
         let text = match entries {
-            [_] => "What it asks for has changed.",
-            _ => "What they ask for has changed.",
+            [_] => "Its permissions have changed.",
+            _ => "Their permissions have changed.",
         };
         let extensions = entries
             .iter()
@@ -436,7 +436,7 @@ fn cleaned(question: Question) -> Question {
     }
 }
 
-const HAVE_IT_ELSEWHERE: &str = "You have it already, but it isn't used in the project this was asked in. Adding it doesn't change that. You can, under Settings > Extensions.";
+const HAVE_IT_ELSEWHERE: &str = "It's already installed, but it isn't used in the project this was asked in. Adding it doesn't change that. You can, under Settings > Extensions.";
 const GITHUB_URL: &str = "https://github.com";
 const SHORT_COMMIT_LEN: usize = 7;
 
@@ -522,22 +522,22 @@ fn source_diff_info(previous: &GitSource, current: &GitSource, changed: Option<u
 }
 
 fn trust_warning(action: &str) -> String {
-    format!("Its program can do anything you can, so only {action} if you trust who made it.")
+    format!("Its program runs with your user's access, so only {action} if you trust the author.")
 }
 
 fn trial_run_warning() -> String {
-    format!("Only in this thread. {}", trust_warning("let it"))
+    format!("Only in this thread. {}", trust_warning("allow it"))
 }
 
 fn keep_extension_description(kept: &InstalledExtension) -> String {
     let ours = ours_in(&kept.manifest).ok();
     let page_only = ours.as_ref().filter(|ours| ours.panel.is_none());
     let scope = if page_only.is_some_and(|ours| ours.has_any_project_page()) {
-        "You'll have it for every project. Search for it to open it."
+        "It will be available in every project. Use search to open it."
     } else if page_only.is_some_and(|ours| ours.has_any_account_page()) {
-        "Search for it to open it."
+        "Use search to open it."
     } else {
-        "You'll have it in every thread."
+        "It will be available in every thread."
     };
     match kept.program {
         Some(_) => format!("{scope} {}", trust_warning("keep it")),
@@ -572,15 +572,15 @@ pub fn trial_prompts(
     };
     let build_run_button = |extensions| Button {
         asks: Some(Question {
-            title: format!("Let {name} run its program?"),
+            title: format!("Allow {name} to run its program?"),
             text: trial_run_warning(),
-            button: "Let it".to_owned(),
+            button: "Allow".to_owned(),
             extensions,
             ..Question::default()
         }),
         ..button(
-            "Let it",
-            "Let it".to_owned(),
+            "Allow",
+            "Allow".to_owned(),
             ExtensionAction::LetsRun(LetTrialRun {
                 thread,
                 mark: mark.clone(),
@@ -591,7 +591,7 @@ pub fn trial_prompts(
     let is_new = replaced.is_empty();
     let (title, keep_label) = match is_new && !settings.extensions.contains_key(id) {
         true => (format!("Keep {name}?"), "Keep it"),
-        false => (format!("Replace {name}?"), "Replace it"),
+        false => (format!("Replace {name}?"), "Replace"),
     };
     let text = match is_new {
         true => keep_extension_description(kept),
@@ -694,7 +694,7 @@ mod tests {
         let text = keep_extension_description(&InstalledExtension::without_files(&package));
         assert!(text.contains("only keep it if you trust"), "{text}");
         let text = trial_run_warning();
-        assert!(text.contains("only let it if you trust"), "{text}");
+        assert!(text.contains("only allow it if you trust"), "{text}");
     }
 
     #[test]
@@ -707,7 +707,7 @@ mod tests {
         let mut page = json!({"name": "States", "icon": "columns-3"});
         let project_page = with(json!({"api": API, "page": page}));
         let text = keep_extension_description(&project_page);
-        assert!(text.contains("for every project"), "{text}");
+        assert!(text.contains("in every project"), "{text}");
         assert_eq!(
             ExtensionSummary::from_kept("own:toy", &project_page).name,
             "States"
@@ -718,7 +718,7 @@ mod tests {
         let account_page = with(json!({"api": API, "page": page, "account": account}));
         assert_eq!(
             keep_extension_description(&account_page),
-            "Search for it to open it."
+            "Use search to open it."
         );
     }
 }

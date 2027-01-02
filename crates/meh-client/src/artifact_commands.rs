@@ -53,7 +53,7 @@ pub struct Undo {
     pub says: String,
 }
 
-pub const CANT_UNDO: &str = "That can't be undone anymore.";
+pub const CANT_UNDO: &str = "This action can no longer be undone.";
 
 impl ArtifactCommand {
     pub fn new(artifact: ArtifactId, does: ArtifactChange) -> Self {

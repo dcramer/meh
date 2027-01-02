@@ -124,7 +124,7 @@ async fn an_answer_waits_for_its_device_and_goes_before_what_was_written_after_i
     assert_eq!(queue.open(), Some(asked()));
     queue.says(phone, "Left").await.unwrap();
     queue.writes(laptop, 10, "And then the door", None).await;
-    assert_eq!(queue.open(), None, "it asks nobody any more");
+    assert_eq!(queue.open(), None, "it asks nobody anymore");
     assert_eq!(queue.held_answer().unwrap().answer, "Left");
 
     queue.home.restarts();
@@ -437,7 +437,7 @@ async fn what_waits_behind_one_that_was_removed_isnt_sent_across_a_late_answer()
     queue.removes(10).await.unwrap();
     let whys = queue.why_not();
     assert!(whys.iter().all(Option::is_some), "{whys:?}");
-    assert!(whys.contains(&Some("The one before it was removed.".into())));
+    assert!(whys.contains(&Some("An earlier message was removed.".into())));
 }
 
 #[tokio::test]

@@ -360,7 +360,7 @@ fn cancelled_checks_start_nothing_and_tell_nobody_but_who_waits() {
     let still_runs = cancelled(at("a1", &["lint"], &["test"]));
     assert_eq!(its.sees(1, &still_runs).ends_a_wait, [""; 0]);
     let ends = its.sees(2, &stopped).ends_a_wait;
-    assert_eq!(ends, ["Checks were cancelled on #1: lint."]);
+    assert_eq!(ends, ["Checks were canceled on #1: lint."]);
 }
 
 #[test]

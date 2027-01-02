@@ -292,7 +292,7 @@ mod tests {
         for project in CREW.iter().flat_map(|crew| crew.projects) {
             let package = package(project);
             let is_in_meh = LICENSES.packages.iter().any(|it| it.name == package);
-            assert!(is_in_meh, "{project} isn't in meh any more");
+            assert!(is_in_meh, "{project} isn't in meh anymore");
         }
     }
 

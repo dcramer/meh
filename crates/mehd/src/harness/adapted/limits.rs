@@ -14,7 +14,7 @@ pub fn read(said: Vec<Limit>, now_ms: u64) -> Result<Vec<Reading>, String> {
         let is_known = window_minutes(&its.window).is_some_and(|minutes| minutes > 0);
         let is_named = is_plain(&its.limit) && its.name.as_deref().is_none_or(is_plain);
         if !is_known || !is_named || !its.used_percent.is_finite() || its.used_percent < 0.0 {
-            return Err(format!("named an odd limit: {its:?}"));
+            return Err(format!("returned an invalid limit: {its:?}"));
         }
         Ok(Reading {
             limit: its.limit,

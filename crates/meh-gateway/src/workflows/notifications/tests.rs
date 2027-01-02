@@ -570,7 +570,10 @@ fn subthreads_ring_only_when_directly_blocked_and_held_writes_stay_quiet() {
         &mut parent,
         EventKind::Unread {
             unread: true,
-            because: Some("\"Child\" wrote to it. You stopped it, so now it waits for you.".into()),
+            because: Some(
+                "\"Child\" wrote to it. You stopped this thread. Send a message to continue."
+                    .into(),
+            ),
         },
     );
     assert_eq!(

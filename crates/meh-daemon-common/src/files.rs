@@ -344,7 +344,7 @@ fn decoded(data: &str) -> io::Result<Vec<u8>> {
 
 pub fn link(path: &Path) -> io::Result<Block> {
     let uri = Url::from_file_path(path);
-    let uri = uri.map_err(|()| io::Error::other("that isn't a whole path"))?;
+    let uri = uri.map_err(|()| io::Error::other("that isn't a full path"))?;
     let name = path.file_name().unwrap_or_default();
     Ok(Block::ResourceLink {
         uri: uri.into(),

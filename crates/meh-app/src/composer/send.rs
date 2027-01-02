@@ -47,10 +47,10 @@ impl Shell {
         if let Some(of) = &of {
             let generation = self.hub.read(cx).draft_generation(of);
             if self.speech(cx).read(cx).is_talking_in(of, generation) {
-                return self.cant("Still turning speech into text in another window.", cx);
+                return self.cant("Speech to text is still active in another window.", cx);
             }
             if self.hub.read(cx).is_arriving(of) {
-                return self.cant("Still attaching a file. Give it a second.", cx);
+                return self.cant("Still attaching a file. Try again in a moment.", cx);
             }
         }
         let hub = self.hub.clone();
@@ -237,7 +237,7 @@ impl Shell {
                     let title = sign_ins::not_signed_in(&hub.index, to);
                     (title, "Your message is still here.".to_owned())
                 } else {
-                    let why = format!("{place} got signed out. Your message is still here.");
+                    let why = format!("{place} was signed out. Your message is still here.");
                     (format!("Sign in to {}?", shared.name), why)
                 };
                 self.confirm(
@@ -327,7 +327,7 @@ impl Shell {
     ) {
         let Some(profile) = self.composer.start.profile else {
             if self.is_getting_agents_ready(cx) {
-                let words = "Still getting your agents ready. Give it a second.";
+                let words = "Your agents are still loading. Try again in a moment.";
                 return self.cant(words, cx);
             }
             return self.add_profile(window, cx);
@@ -608,7 +608,7 @@ impl Shell {
                     if is_same {
                         shell.hub.update(cx, |hub, cx| hub.attach(of, reads, cx));
                     } else {
-                        shell.cant("You left that draft before choosing those files.", cx);
+                        shell.cant("The draft was closed before you chose the files.", cx);
                     }
                 });
             }

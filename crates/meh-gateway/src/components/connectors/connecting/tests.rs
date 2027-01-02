@@ -147,7 +147,7 @@ async fn a_connector_on_the_internet_isnt_followed_to_the_local_network() {
     assert_eq!(office.access(), Access::Guarded);
     office.is_nearby.store(true, Ordering::SeqCst);
     let why = office.looks().await.unwrap_err();
-    let wanted = "mcp.example leads to your gateway's local network now, so meh didn't connect. If \
+    let wanted = "mcp.example now points to your gateway's local network, so meh didn't connect. If \
                   you moved it there, remove this connector and add it again";
     assert_eq!(why, wanted);
     assert_eq!(nearby.times_asked(), 0);

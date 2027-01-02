@@ -44,7 +44,7 @@ fn clearing_every_notification_shows_at_once() {
 fn a_security_entry_opens_and_is_read_with_one_tap() {
     let mut bench = bench();
     let flag = json!({"id": "a", "at_ms": 5, "times": 1, "flag": {
-        "title": "The skill ship was changed", "icon": "files", "did": "Put back",
+        "title": "The skill ship was changed", "icon": "files", "did": "Restored",
         "on": DeviceId::made_at(1),
     }});
     let flag: meh_link::api::flags::FlagEntry = serde_json::from_value(flag).unwrap();
@@ -55,7 +55,7 @@ fn a_security_entry_opens_and_is_read_with_one_tap() {
     let line = &view["unread"][0];
     assert_eq!(
         (&line["icon"], &line["in_short"]),
-        (&json!("file-diff"), &json!("Put back"))
+        (&json!("file-diff"), &json!("Restored"))
     );
     assert_eq!(line["takes_a_click"], true);
     bench.ask(json!({"ask": "history", "on": true, "security": true}));

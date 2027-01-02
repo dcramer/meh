@@ -84,7 +84,10 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let state = &self.hub.read(cx).index.state;
-        let asks = format!("Turn off {} there?", state.extension_name(id.as_str()));
+        let asks = format!(
+            "Turn off {} on the other devices?",
+            state.extension_name(id.as_str())
+        );
         let change = Change::RunExtensionOn {
             extension: id.to_string(),
             from,

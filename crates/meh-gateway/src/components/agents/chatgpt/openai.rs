@@ -23,7 +23,7 @@ const LARGEST: usize = 256 * 1024;
 pub enum Error {
     #[error("couldn't reach OpenAI. Try again")]
     Unreachable,
-    #[error("ChatGPT wants you to sign in again")]
+    #[error("ChatGPT requires you to sign in again")]
     Over,
     #[error("{0}")]
     Refused(String),
@@ -94,7 +94,7 @@ pub struct Attempt {
 
 fn said_in(back: &str) -> Result<BTreeMap<Cow<'_, str>, Cow<'_, str>>> {
     let (_, query) = back.split_once('?').ok_or_else(|| {
-        refused("that isn't the address ChatGPT sent you back to. Copy all of it")
+        refused("that isn't the address ChatGPT redirected you to. Copy the full address")
     })?;
     let query = query.split('#').next().unwrap_or_default();
     Ok(url::form_urlencoded::parse(query.as_bytes()).collect())
@@ -105,7 +105,7 @@ impl Attempt {
         match said_in(back)?.get("state") {
             Some(state) if *state == self.state => Ok(()),
             _ => Err(refused(
-                "that answer belongs to another sign-in. Start again",
+                "that response belongs to another sign-in. Start again",
             )),
         }
     }
@@ -185,7 +185,7 @@ impl OpenAi {
             if found.issuer.trim_end_matches('/') != self.0.at
                 || !all.into_iter().flatten().all(|url| its(url))
             {
-                return Err(refused("OpenAI's sign-in isn't where it should be"));
+                return Err(refused("OpenAI returned an unexpected sign-in address"));
             }
             Ok(found)
         };
@@ -208,7 +208,7 @@ impl OpenAi {
         again: Option<Session>,
     ) -> Result<(String, Attempt)> {
         if !comes_back_to_this_device(&redirect) {
-            return Err(refused("that isn't an address sign-in can come back to"));
+            return Err(refused("that redirect address isn't supported"));
         }
         let endpoints = self.endpoints().await?;
         let attempt = Attempt {
@@ -249,7 +249,7 @@ impl OpenAi {
         let said = said_in(back)?;
         let get = |name: &str| said.get(name).map(AsRef::as_ref);
         match get("error") {
-            Some("access_denied") => return Err(refused("you said no to ChatGPT's question")),
+            Some("access_denied") => return Err(refused("you declined the ChatGPT sign-in")),
             Some(_) => return Err(refused("ChatGPT couldn't sign you in. Start again")),
             None => {}
         }
@@ -260,7 +260,7 @@ impl OpenAi {
             (None, Some(id)) if id.starts_with("oaiapp_") => id,
             _ => return Err(refused("ChatGPT didn't finish connecting meh. Start again")),
         };
-        let code = get("code").ok_or_else(|| refused("ChatGPT's answer had no code in it"))?;
+        let code = get("code").ok_or_else(|| refused("ChatGPT didn't return a sign-in code"))?;
         let granted = self
             .exchange(&[
                 ("grant_type", "authorization_code"),
@@ -272,10 +272,10 @@ impl OpenAi {
             ])
             .await
             .map_err(|error| match error {
-                Error::Over => refused("that sign-in took too long. Start again"),
+                Error::Over => refused("that sign-in timed out. Start again"),
                 error => error,
             })?;
-        let unsure = || refused("couldn't make sure that answer came from ChatGPT. Start again");
+        let unsure = || refused("couldn't verify the response from ChatGPT. Start again");
         let id_token = granted.id_token.clone().ok_or_else(unsure)?;
         let claims = self.verify(&id_token, id).await?.ok_or_else(unsure)?;
         if claims["nonce"] != attempt.nonce.as_str() {
@@ -373,7 +373,7 @@ impl OpenAi {
                     "http.response.status_code" = status.as_u16(),
                     "OpenAI refused a sign-in"
                 );
-                refused("OpenAI refused that sign-in. Start again")
+                refused("OpenAI rejected that sign-in. Start again")
             }
         })
     }
@@ -401,7 +401,7 @@ fn tokens(granted: Granted, before: Option<String>) -> Result<Tokens> {
     let refresh = granted.refresh_token.or(before);
     Ok(Tokens {
         access: granted.access_token,
-        refresh: refresh.ok_or_else(|| refused("ChatGPT didn't let meh stay signed in"))?,
+        refresh: refresh.ok_or_else(|| refused("ChatGPT didn't return a lasting sign-in"))?,
         ends_ms: now_ms().saturating_add(granted.expires_in.saturating_mul(1000)),
     })
 }

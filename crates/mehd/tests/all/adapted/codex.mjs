@@ -539,7 +539,7 @@ class Session {
     if (this.#at.pays && why === 'unauthorized') meh.peer.say('signed_out');
     const ends = { completed: { how: 'finished' }, interrupted: { how: 'stopped' } };
     const paused = isOut ? { how: 'stopped' } : null;
-    meh.peer.say('turn_ended', paused ?? ends[status] ?? { how: 'failed', error: error?.message ?? 'Codex stopped without saying why' });
+    meh.peer.say('turn_ended', paused ?? ends[status] ?? { how: 'failed', error: error?.message ?? 'Codex stopped unexpectedly' });
     this.#rests();
   }
 }
@@ -591,7 +591,7 @@ class Probe {
       this.#said = (method, params) => {
         if (params?.threadId !== thread.id) return;
         if (method === 'item/completed' && params.item.type === 'agentMessage') said = params.item.text;
-        if (method === 'turn/completed') said ? done(said) : fails(new Error(params.turn.error?.message ?? "Codex didn't answer"));
+        if (method === 'turn/completed') said ? done(said) : fails(new Error(params.turn.error?.message ?? "Codex didn't respond"));
       };
     });
     await peer.ask('turn/start', { threadId: thread.id, input: input([{ type: 'text', text }]), effort: choice.effort });

@@ -208,7 +208,7 @@ private fun ToolDetails(details: JSONObject) {
             for (one in takes) Taken(one)
         }
         if (details.bool("is_shortened")) {
-            Text("There's more than fits here.", style = Type.control, color = look.quiet)
+            Text("Some content isn't shown.", style = Type.control, color = look.quiet)
         }
     }
 }

@@ -127,7 +127,7 @@ impl Pack {
     pub fn read(written: &[u8], sum: &str) -> io::Result<Self> {
         let plain = unpack_at_most(written, LARGEST_WRITTEN)?;
         if sum_of(&plain) != sum {
-            return Err(io::Error::other("they aren't the ones the gateway has"));
+            return Err(io::Error::other("they don't match the gateway's copy"));
         }
         Ok(serde_json::from_slice(&plain)?)
     }

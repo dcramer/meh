@@ -128,13 +128,13 @@ fn a_word_is_there_once_and_whats_heard_leads_to_one() {
         on: true,
     };
     for (change, why) in [
-        (word("cramer", true), "Cramer is already there."),
+        (word("cramer", true), "Cramer is already in the list."),
         (word(" ,. ", true), "Type a name or word."),
         (heard_as("Cramer", true), "Cramer is how it's spelled."),
         (to_the_other, "CREMER is already replaced with Cramer."),
         (
             word(&"a".repeat(61), true),
-            "A name or word can have 60 letters at most.",
+            "A name or word must be 60 characters or fewer.",
         ),
     ] {
         assert_eq!(all.refuses(&change).to_string(), why);
@@ -781,7 +781,7 @@ fn an_option_is_on_only_while_its_extension_has_it_and_is_on() {
         package: Package::new(without.to_string(), ""),
         source: None,
     });
-    assert!(all.state.options_on.is_empty(), "it has none any more");
+    assert!(all.state.options_on.is_empty(), "it has none anymore");
     all.does(&KeepExtension {
         extension: GITHUB.to_owned(),
         package: Package::new(manifest.to_string(), ""),

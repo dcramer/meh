@@ -20,7 +20,8 @@ use std::{
 };
 
 pub(super) const MOST_KEPT: u64 = 1024 * 1024 * 1024;
-pub(super) const NO_ROOM: &str = "the gateway already keeps 1 GB of skills. Turn one off first";
+pub(super) const NO_ROOM: &str =
+    "skills on the gateway have reached the 1 GB limit. Turn one off first";
 const _: () = assert!(MOST_KEPT == 1024 * 1024 * 1024);
 const LONG_ENOUGH_TO_DIFFER: usize = 16;
 

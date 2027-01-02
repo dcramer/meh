@@ -365,7 +365,7 @@ fun AttachButton(gateway: Gateway, draft: String) {
             }
             val clipboard = gateway.context.getSystemService(ClipboardManager::class.java)
             if (clipboard?.primaryClipDescription?.hasMimeType("image/*") == true) {
-                MenuChoice("Paste picture") {
+                MenuChoice("Paste image") {
                     expanded = false
                     clipboard.primaryClip?.let { clip ->
                         val pictures = List(clip.itemCount) { clip.getItemAt(it).uri }.filterNotNull()

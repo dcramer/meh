@@ -294,7 +294,7 @@ pub fn profile_list(
         mark: Mark::icon(agent_icon(its.harness)),
         says: match its.signed_in {
             false => sign_ins::key_refused(index, its.profile)
-                .unwrap_or_else(|| "Not signed in there".to_owned()),
+                .unwrap_or_else(|| "Not signed in on that device".to_owned()),
             true => limits::in_short(&its.room, now),
         },
         is_refused: !its.signed_in,
@@ -735,7 +735,7 @@ mod tests {
         let says = rows(&said, "Profile").iter();
         let says: Vec<_> = says.map(|it| (&it["is_refused"], &it["says"])).collect();
         let (yes, no) = (json!(false), json!(true));
-        let why = json!("Not signed in there");
+        let why = json!("Not signed in on that device");
         assert_eq!(says, [(&yes, &json!("")), (&no, &why)]);
     }
 

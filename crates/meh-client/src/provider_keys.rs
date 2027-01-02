@@ -59,8 +59,8 @@ pub fn credit_says(state: &State, key: KeyId, left: &Shows<Option<CreditLeft>>) 
     Some(match (known, left.is()) {
         (Some(Some(left)), _) => credit(left),
         (_, Fresh::Failed(why)) => why,
-        (None, _) | (_, Fresh::Coming) => "Asking".to_owned(),
-        (Some(None), _) => format!("{provider} doesn't tell meh what's left"),
+        (None, _) | (_, Fresh::Coming) => "Loading".to_owned(),
+        (Some(None), _) => format!("{provider} doesn't report remaining usage"),
     })
 }
 
@@ -83,8 +83,11 @@ pub fn waits_for_models(
     let trouble = its.and_then(|its| its.trouble.clone());
     Some(match (trouble, listed.is()) {
         (Some(why), _) | (None, Fresh::Failed(why)) => (why, false),
-        (None, Fresh::Coming) => ("Getting its models".to_owned(), true),
-        (None, _) => ("Its agents can't run any".to_owned(), false),
+        (None, Fresh::Coming) => ("Loading models".to_owned(), true),
+        (None, _) => (
+            "No models available for this provider's agents".to_owned(),
+            false,
+        ),
     })
 }
 
@@ -489,7 +492,7 @@ pub fn no_model_is_on(state: &State, profile: ProfileId) -> String {
     let key = its.and_then(|its| its.account.provider_key());
     let key = key.and_then(|key| state.keys.get(&key));
     match its.filter(|_| key.is_some_and(|key| !key.models.is_empty())) {
-        Some(its) => format!("No model for {} is on", its.harness.name()),
+        Some(its) => format!("No models turned on for {}", its.harness.name()),
         None => "No model selected".to_owned(),
     }
 }

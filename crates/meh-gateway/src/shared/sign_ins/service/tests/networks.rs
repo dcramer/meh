@@ -182,7 +182,11 @@ async fn a_name_that_leads_elsewhere_later_gets_nothing() {
     let renewed = world.sign_ins.renew(whose(), &mut session).await;
     let why = renewed.unwrap_err();
     assert!(why.passes(), "it's tried again later");
-    assert!(why.to_string().contains("local network now"), "{why}");
+    assert!(
+        why.to_string()
+            .contains("now points to your gateway's local network"),
+        "{why}"
+    );
     assert_eq!(session.access(), Some("access-1"));
     let revoked = world.sign_ins.revoke(whose(), &session, Ends::All).await;
     assert!(is_refused(revoked));

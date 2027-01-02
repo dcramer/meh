@@ -38,7 +38,7 @@ function errorKindOf(error: unknown): "syntax" | "render" {
 
 function finish(svg: string, size: { width: number; height: number }, inks: Inks) {
   const root = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement as unknown as SVGSVGElement;
-  if (root.localName !== "svg") throw new Error("The drawing isn't an SVG");
+  if (root.localName !== "svg") throw new Error("The diagram isn't valid SVG");
   const { width: boxWidth, height: boxHeight } = root.viewBox.baseVal;
   const [width, height] = [Math.ceil(size.width || boxWidth || 300), Math.ceil(size.height || boxHeight || 150)];
   for (const [name, value] of Object.entries({ width, height, "font-weight": 500 })) root.setAttribute(name, String(value));

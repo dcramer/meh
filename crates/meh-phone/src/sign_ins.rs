@@ -36,7 +36,7 @@ use tokio::time::timeout;
 
 const WAITS_FOR_THE_BROWSER: Duration = Duration::from_secs(10 * 60);
 
-pub const ISNT_OPEN: &str = "That sign-in isn't open any more";
+pub const ISNT_OPEN: &str = "This sign-in is no longer active";
 
 #[derive(Default)]
 pub struct SignIns {
@@ -166,7 +166,7 @@ impl SignIns {
     pub fn said(&mut self, state: &State) -> Option<Value> {
         let its = self.agent.as_ref()?;
         let refused = its.refused_the_code(state);
-        let refused = refused.map(|why| format!("{why} Open the page again to get a new one."));
+        let refused = refused.map(|why| format!("{why} Open the page again to get a new code."));
         let mut said = json!(its.is());
         (said["heard"], said["refused"]) = (json!("agent_sign_in"), json!(refused));
         if its.is().is_over() {

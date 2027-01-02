@@ -310,7 +310,7 @@ impl Shell {
     ) {
         self.confirm_removal(
             format!("Delete “{name}”?"),
-            "This artifact, its version history, and saved data are gone for good.",
+            "This artifact, its version history and its saved data will be permanently deleted.",
             vec![],
             "Delete artifact",
             then(move |shell, _, cx| {

@@ -356,7 +356,7 @@ pub async fn refresh_single_flight(
     else {
         session.end();
         store_unsaved_and_save(&gateway, key, was, &session)?;
-        return Err(refused("this account wants you to sign in again"));
+        return Err(refused("this account requires you to sign in again"));
     };
     if rejected_mark.is_some() {
         guard.last_early_ms = now;
@@ -382,7 +382,7 @@ pub async fn refresh_single_flight(
         Err(RefreshError::Over) => {
             session.end();
             let _ = store_unsaved_and_save(&gateway, key, was, &session);
-            Err(refused("this account wants you to sign in again"))
+            Err(refused("this account requires you to sign in again"))
         }
         Err(RefreshError::WrongClient(msg)) => {
             tracing::warn!(%msg, "provider OAuth client rejected during refresh");

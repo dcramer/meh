@@ -109,7 +109,7 @@ pub(super) async fn get_version(
         let wanted = match version {
             Version::Preview if makes(|its| its.makes_previews) => Wanted::Preview { thread, blob },
             Version::Preview => {
-                let why = "that device makes no previews yet. Update meh there";
+                let why = "that device doesn't support previews yet. Update meh there";
                 return Err(GatewayError::from(RpcError::new(RpcErrorKind::TooOld, why)));
             }
             Version::Light if makes(|its| its.makes_light) => Wanted::Light { thread, blob },
@@ -197,7 +197,7 @@ pub(super) async fn get_video(gateway: Gateway, caller: Caller, asked: GetVideo)
             .get(&device)
             .is_some_and(|info| info.threads.streams_video);
         if !supports {
-            let why = "that device doesn't stream video yet. Update meh there";
+            let why = "that device doesn't support video yet. Update meh there";
             return Err(GatewayError::from(RpcError::new(RpcErrorKind::TooOld, why)));
         }
         Ok(device)

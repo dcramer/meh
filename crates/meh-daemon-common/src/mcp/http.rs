@@ -32,8 +32,8 @@ use std::{
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use url::Url;
 
-const NOT_LET_IN: &str = "it says you aren't allowed in";
-const NOT_FOR_YOU: &str = "it says your account isn't allowed to do that";
+const NOT_LET_IN: &str = "it denied access";
+const NOT_FOR_YOU: &str = "your account doesn't have permission to do that";
 const WORK: [&str; 4] = ["tools/call", "resources/read", "prompts/get", GET];
 const CANT_BE_SENT: &str = "its sign-in can't be sent";
 const HOLD_A_CREDENTIAL: [&str; 6] = ["auth", "cookie", "key", "password", "secret", "token"];
@@ -41,7 +41,7 @@ const TOO_SHORT_TO_BE_ONE: usize = 8;
 pub const BEARER: &str = "Bearer";
 const SESSION: &str = "Mcp-Session-Id";
 const PER_PARAMETER: &str = "mcp-param-";
-const NO_ROOM: &str = "it sent more at once than meh takes from one connector";
+const NO_ROOM: &str = "its response was too large";
 const GATEWAY_LOST: &str = "the connection to your gateway was lost";
 const STOPPING: Duration = Duration::from_secs(10);
 
@@ -329,7 +329,7 @@ impl Web {
                 self.lost.store(true, Ordering::Relaxed);
                 Err(Refusal {
                     wants_a_new_greeting: true,
-                    ..Refusal::from("it forgot this session. Try again")
+                    ..Refusal::from("its session ended. Try again")
                 }
                 .into())
             }
@@ -451,8 +451,9 @@ async fn reads(
         .is_some_and(|kind| kind.as_bytes().starts_with(b"text/event-stream"));
     if !streams {
         let reply = serde_json::from_slice(&whole(response, &mut taken).await?)
-            .map_err(|_| down("it answered with something that isn't JSON"))?;
-        return answer(reply, id).unwrap_or_else(|| Err("it answered something else".into()));
+            .map_err(|_| down("it returned invalid JSON"))?;
+        return answer(reply, id)
+            .unwrap_or_else(|| Err("it returned an unexpected response".into()));
     }
     let mut events = Events::default();
     while let Some(chunk) = response.chunk().await.map_err(lost)? {
@@ -475,7 +476,7 @@ async fn reads(
             }
         }
     }
-    Err(down("it hung up before it answered").into())
+    Err(down("it closed the connection before responding").into())
 }
 
 pub async fn answer_of_the_gateway(response: Response, id: u64, is_a_call: bool) -> Answer {
@@ -527,9 +528,9 @@ async fn read_gateway_reply(
         .is_some_and(|kind| kind.as_bytes().starts_with(b"text/event-stream"));
     if !streams {
         let reply: Value = serde_json::from_slice(&whole(response, &mut taken).await?)
-            .map_err(|_| down("it answered with something that isn't JSON"))?;
+            .map_err(|_| down("it returned invalid JSON"))?;
         return parse_gateway_envelope(reply, id)
-            .unwrap_or_else(|| Err("it answered something else".into()));
+            .unwrap_or_else(|| Err("it returned an unexpected response".into()));
     }
     let mut events = Events::default();
     while let Some(chunk) = response.chunk().await.map_err(lost)? {
@@ -544,7 +545,7 @@ async fn read_gateway_reply(
             }
         }
     }
-    Err(down("it hung up before it answered").into())
+    Err(down("it closed the connection before responding").into())
 }
 
 pub async fn gateway_reply(
@@ -606,7 +607,7 @@ async fn turned_away(status: u16, response: Response, room: Option<Room>) -> Tro
         said => said.unwrap_or_default(),
     };
     let said: Value = serde_json::from_slice(&said).unwrap_or_default();
-    let without_its_words = format!("it answered with an error, {status}");
+    let without_its_words = format!("it returned an error ({status})");
     let mut why = Trouble::from(down(without_its_words));
     if let Some(code) = said["error"]["code"].as_i64() {
         why.refusal.code = code;
@@ -799,7 +800,7 @@ mod tests {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let router = Router::new().route("/", post(async move || says()));
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        for (room, why) in [(10, NO_ROOM), (2000, "it answered with an error, 502")] {
+        for (room, why) in [(10, NO_ROOM), (2000, "it returned an error (502)")] {
             let web = Web::new(&Address {
                 room: Some(Room::of(room)),
                 through: None,

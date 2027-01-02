@@ -761,7 +761,7 @@ impl Click {
 
     pub fn clicks(self) -> Result<ClickAction, String> {
         let mut action = serde_json::from_str::<Value>(&self.action)
-            .map_err(|error| format!("That button says something odd: {error}"))?;
+            .map_err(|error| format!("This button's action is invalid: {error}"))?;
         if let Some(typed) = &self.typed {
             let text = Asks::takes(typed)
                 .ok_or_else(|| format!("Type 1 to {} characters", Asks::LONGEST))?;

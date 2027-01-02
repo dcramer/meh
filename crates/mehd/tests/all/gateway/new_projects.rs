@@ -207,8 +207,8 @@ async fn some_places_cant_be_a_project() {
     fs::write(user.join("file"), "").unwrap();
     let own = r.net.dir.join("gpu-01/worktrees/new").display().to_string();
     for (path, why) in [
-        ("~", "too much for one project"),
-        ("/", "too much for one project"),
+        ("~", "too broad to use as a project"),
+        ("/", "too broad to use as a project"),
         ("~/src/api", "is a repository already"),
         ("~/src/api/new", "is inside another repository, ~/src/api"),
         ("~/file", "isn't a folder"),

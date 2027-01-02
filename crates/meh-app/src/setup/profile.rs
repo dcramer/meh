@@ -818,7 +818,7 @@ impl Shell {
             }
             Stage::Installing => self.render_installing(adding, &device, cx),
             Stage::Key => {
-                let label = if *waiting { "Checking it" } else { "Add" };
+                let label = if *waiting { "Checking" } else { "Add" };
                 let next = self.next_button(label, ready, cx);
                 let content = vec![
                     field("API key", typed, cx),
@@ -832,7 +832,7 @@ impl Shell {
             }
             Stage::AgentPlatform { location } => {
                 let how = format!("{device} signs in with the login gcloud keeps on it.");
-                let label = if *waiting { "Checking it" } else { "Add" };
+                let label = if *waiting { "Checking" } else { "Add" };
                 let next = self.next_button(label, ready, cx);
                 let content = vec![
                     field("Google Cloud project", typed, cx),
@@ -852,7 +852,7 @@ impl Shell {
             }
             Stage::Handoff(handoff) => (sign_in, self.render_handoff(handoff, cx)),
             Stage::Checking if adding.how == How::Signing(BillingKind::Plan) => {
-                let checking = busy("Checking what your plan has", cx);
+                let checking = busy("Checking your plan", cx);
                 (
                     "Sign in to ChatGPT".into(),
                     vec![checking, self.foot(None, vec![], cx)],
@@ -873,8 +873,7 @@ impl Shell {
     ) -> Vec<AnyElement> {
         let ready = !typed.read(cx).value().trim().is_empty();
         let open = open_again(url, cx);
-        let words =
-            "Sign in on the page that just opened in your browser. meh takes it from there.";
+        let words = "Sign in on the page that just opened in your browser.";
         let next = self.next_button("Continue", ready, cx);
         vec![
             text(words, cx).into_any_element(),
@@ -1115,7 +1114,7 @@ impl Shell {
             .child(ui::label("Agents that may use it", cx))
             .child(chips);
         let lacks = asked.lacks(setup.field.read(cx).value().trim(), cx);
-        let label = if setup.waiting { "Checking it" } else { "Next" };
+        let label = if setup.waiting { "Checking" } else { "Next" };
         let next = self.next_button(label, lacks.is_none(), cx);
         let lacks = lacks.map(|lacks| ui::quiet(lacks, cx).into_any_element());
         let name = asked.its.has_one_already;
@@ -1168,7 +1167,7 @@ impl Shell {
         let typed = setup.field.read(cx).value().trim().to_owned();
         let models = match key {
             Some(key) => self.render_models_of(key, &typed, cx),
-            None => busy("Getting its models", cx),
+            None => busy("Loading models", cx),
         };
         let models = div()
             .id("models-to-pick")

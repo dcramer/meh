@@ -5,7 +5,7 @@ use meh_proto::id::ClickId;
 use serde_json::json;
 
 const THINGS: &str = "https://acme.dev/things";
-const CHANGED: &str = "that changed meanwhile. Look again";
+const CHANGED: &str = "that has changed. Review it and try again";
 
 fn that_writes() -> meh_proto::extension::Package {
     package(|its| {
@@ -122,14 +122,14 @@ async fn an_answer_that_cant_be_read_may_have_worked() {
     let odd = shop.writes(shop.asks()).await;
     assert_eq!(
         odd,
-        may_have_worked("acme.dev answered with something else")
+        may_have_worked("acme.dev returned an unexpected response")
     );
     says(502, "{}");
     let odd = shop.writes(shop.asks()).await;
     assert_eq!(odd, may_have_worked("acme.dev answered 502"));
     says(201, &json!("x".repeat(LARGEST_ANSWER)).to_string());
     let large = shop.writes(shop.asks()).await;
-    let more = "acme.dev answered with more than 2 MB";
+    let more = "acme.dev returned more than 2 MB";
     assert_eq!(large, may_have_worked(more));
     says(204, "");
     let nothing = shop.writes(shop.asks()).await;

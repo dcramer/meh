@@ -99,7 +99,7 @@ async fn it_asks_with_the_words_of_settings() {
 
     home.adds("TOY").await;
     let have_it = Moot::Done(Outcome {
-        says: "you have it already".to_owned(),
+        says: "it's already installed".to_owned(),
         renews_agent: true,
         awaits: None,
     });
@@ -125,7 +125,11 @@ async fn an_update_that_wants_nothing_more_has_a_question_too() {
     home.pushes(Folder::new().panel("toy", "2")).await;
     let question = home.prompts(&home.wants("toy")).unwrap().question;
     assert_eq!(question.title, "Update TOY?");
-    assert!(question.text.contains("nothing new"), "{}", question.text);
+    assert!(
+        question.text.contains("no new permissions"),
+        "{}",
+        question.text
+    );
 }
 
 #[tokio::test]
@@ -143,7 +147,7 @@ async fn a_replacement_that_wants_nothing_new_comes_with_its_question() {
     assert_eq!((&*update.label, update.asks), ("Update", None));
     let now = home.presses(&review).await.unwrap().unwrap().now;
     let asks = now.asks.as_ref().unwrap();
-    assert!(asks.text.contains("nothing new"), "{}", asks.text);
+    assert!(asks.text.contains("no new permissions"), "{}", asks.text);
     assert_eq!(home.presses(&now).await.unwrap(), None);
 }
 
@@ -244,13 +248,13 @@ async fn prepare_refuses_missing_package_and_stale_approval() {
     action.package = package.mark();
     let gone = home.approves(&home.caller(), action.clone());
     let why = home.prepares(&gone).await.unwrap_err().to_string();
-    assert!(why.contains("isn't in its repository"), "{why}");
+    assert!(why.contains("no longer in its repository"), "{why}");
     home.changes(|step| storage::put_files(step, &package));
     let approval = home.approves(&home.caller(), action);
     let other = home.approves(&home.caller(), home.wants("toy"));
     let checked = home.prepares(&other).await.unwrap();
     let why = home.applies(approval, checked).unwrap_err().to_string();
-    assert!(why.contains("changed since"), "{why}");
+    assert!(why.contains("has changed"), "{why}");
     assert!(home.kept(TOY).is_none());
 }
 
@@ -901,7 +905,7 @@ async fn an_unparseable_stored_package_closes_as_missing_instead_of_erroring() {
         .unwrap();
     assert!(matches!(
         prompted,
-        Err(Moot::Gone(why)) if why.contains("isn't in its repository any more")
+        Err(Moot::Gone(why)) if why.contains("no longer in its repository")
     ));
 }
 

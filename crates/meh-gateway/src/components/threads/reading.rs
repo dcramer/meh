@@ -119,7 +119,7 @@ pub async fn list_turns(gateway: Gateway, caller: Caller, asked: ListTurns) -> R
 pub async fn read_turn(gateway: Gateway, caller: Caller, asked: ReadTurn) -> Result<Turn> {
     let ReadTurn { thread, seq: at } = asked;
     let turn = asks_about(&gateway, &caller, thread, gateway_rpc::Turn { thread, at }).await?;
-    let gone = || RpcError::new(RpcErrorKind::Gone, "that turn isn't there anymore");
+    let gone = || RpcError::new(RpcErrorKind::Gone, "that turn no longer exists");
     Ok(turn.ok_or_else(gone)?)
 }
 

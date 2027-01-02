@@ -214,7 +214,7 @@ impl Home {
 
     async fn to_add(&self) -> Vec<ExtensionRow> {
         let mut sections = self.list().await.sections.into_iter();
-        let its = sections.find(|its| its.title == "More to add");
+        let its = sections.find(|its| its.title == "Available");
         its.map_or_else(Vec::new, |its| its.rows)
     }
 
@@ -585,7 +585,7 @@ async fn one_thats_off_from_a_repository_isnt_offered_but_mehs_own_is() {
     };
     assert_eq!(offers(), []);
     let why = adds(None).await.unwrap_err().to_string();
-    assert!(why.contains("isn't offered any more"), "{why}");
+    assert!(why.contains("no longer available"), "{why}");
     assert_eq!(home.kept(TOY), None);
 
     let ours = Package::new(manifest("toy", &json!({})), code("1"));
@@ -597,7 +597,7 @@ async fn one_thats_off_from_a_repository_isnt_offered_but_mehs_own_is() {
     });
     assert_eq!(offers(), [(old.clone(), Yours::Nothing)]);
     let why = adds(None).await.unwrap_err().to_string();
-    assert!(why.contains("another one with that name"), "{why}");
+    assert!(why.contains("has that name"), "{why}");
     let agreed = approval_digest(&home.gateway().index().state, TOY, &old);
     assert_eq!(adds(Some(agreed)).await.unwrap(), None);
     assert_eq!(home.kept(TOY).unwrap().source, None);
@@ -611,7 +611,7 @@ async fn whats_gone_or_unusable_stays_on_and_its_page_says_so() {
     assert_eq!(home.page(TOY).await.trouble, None);
     home.pushes(Folder::new().panel("box", "1")).await;
     let trouble = home.page(TOY).await.trouble.unwrap();
-    assert!(trouble.contains("gone from Acme/tools"), "{trouble}");
+    assert!(trouble.contains("Removed from Acme/tools"), "{trouble}");
     let broken = Folder::new().panel("box", "1");
     home.pushes(broken.file(
         "extensions/toy/plugin.json",
@@ -705,7 +705,7 @@ async fn an_older_app_cant_replace_one_from_a_repository_without_asking() {
     };
     let refused = add_extension(home.gateway().clone(), home.caller(), asked).await;
     let why = refused.unwrap_err().to_string();
-    assert!(why.contains("another one with that name"), "{why}");
+    assert!(why.contains("has that name"), "{why}");
     assert_eq!(home.mark(TOY), mark);
 }
 
@@ -734,7 +734,7 @@ async fn one_look_serves_its_skills_and_its_extensions() {
     assert_eq!(home.repository.requests(), (1, 1), "the first look");
     home.looks().await.unwrap();
     home.looks_for_skills().await;
-    assert_eq!(home.repository.requests(), (0, 1), "nothing new");
+    assert_eq!(home.repository.requests(), (0, 1), "no new permissions");
     home.commits(&Folder::new().panel("toy", "2").skill("ship"));
     let fetches = home.repository.fetches();
     home.looks_for_skills().await;
@@ -833,8 +833,7 @@ async fn one_of_your_own_with_that_name_is_replaced_only_after_a_question() {
     let button = home.button("TOY").await;
     let asks = button.asks.as_ref().unwrap();
     assert_eq!(asks.title, "Replace TOY?");
-    let says = "The one you have is from your own files. It goes, with its sign-in, notes and settings. \
-                This one starts fresh.";
+    let says = "This replaces the version from your own files and deletes its sign-in, notes and settings.";
     assert_eq!(asks.text, says);
     assert_eq!(home.presses(&button).await.unwrap(), None);
     let thread = ThreadId::made_at(1);
@@ -844,7 +843,7 @@ async fn one_of_your_own_with_that_name_is_replaced_only_after_a_question() {
     let prompts = (home.gateway()).with(|core| trial_prompts(&core.view(), &caller, thread, of));
     let text = prompts.keep_button.unwrap().asks.unwrap().text;
     assert!(
-        text.starts_with("The one you have is from Acme/tools. It goes"),
+        text.starts_with("This replaces the version from Acme/tools"),
         "{text}"
     );
     assert_ne!((home.mark(TOY), installation()), (mine.mark(), before));

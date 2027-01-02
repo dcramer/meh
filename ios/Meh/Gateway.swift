@@ -76,7 +76,7 @@ extension SidebarPageGroup: Identifiable {
 
 extension ThreadInfo {
     var livesAway: String? {
-        isThere ? nil : "\(workerName) is \(workerState.lowercased()), and this conversation lives there"
+        isThere ? nil : "\(workerName) is \(workerState.lowercased()). This conversation will be available when it reconnects."
     }
 }
 
@@ -479,7 +479,7 @@ final class Gateway {
         raiseFenceInFront()
         if phone == nil {
             standing = .unpaired
-            startError = "This \(Platform.device) couldn't start its connection."
+            startError = "This \(Platform.device) couldn't connect."
         }
     }
 

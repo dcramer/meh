@@ -96,7 +96,7 @@ impl ToReview {
 
     fn about(&self) -> String {
         format!(
-            "It's from {}. Agents do what it says, and run what's in it, without asking.",
+            "From {}. Agents follow its instructions and run its scripts without asking.",
             self.source
         )
     }
@@ -356,9 +356,9 @@ mod tests {
             review(&of, &is),
             json!({
                 "title": "Approve the new version of triage?",
-                "about": "It's from Acme/tickets. Agents do what it says, and run what's in it, without asking.",
+                "about": "From Acme/tickets. Agents follow its instructions and run its scripts without asking.",
                 "sum": "a", "sheet": "Sort it.",
-                "notices": ["SKILL.md has a character you can't see. It's marked where it is."],
+                "notices": ["SKILL.md contains an invisible character. Its position is marked below."],
                 "files": [
                     {"path": "SKILL.md", "since": null, "notes": ["Hidden characters"]},
                     {"path": "a.sh", "since": "New", "notes": []},

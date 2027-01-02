@@ -1792,7 +1792,10 @@ async fn a_thread_an_older_mehd_held_for_its_turns_waits_until_a_person_writes()
         reply_to: None,
     };
     bench.worker.ask(thread, send()).await.unwrap();
-    let told = format!("\"Another\" wrote to it. {}", waits_for_you());
+    let told = format!(
+        "\"Another\" sent a message to this thread. {}",
+        waits_for_you()
+    );
     assert_eq!(bench.why_its_unread(thread), Some(told));
     let log = bench.worker.after(thread, 0, 100).unwrap();
     let said = log.iter().rev().find_map(|event| match &event.kind {
@@ -2945,7 +2948,7 @@ async fn a_thread_that_keeps_being_cut_off_waits_for_you() {
     let said = summary.said.unwrap();
     assert_eq!(
         said,
-        "This was running when meh restarted. It keeps being cut off, so now it waits for you."
+        "This thread was running when meh restarted. This thread was interrupted repeatedly. Send a message to continue."
     );
     assert_eq!(bench.fake.heard().len(), MAX_INTERRUPTION_RETRIES + 1);
 
@@ -3130,7 +3133,7 @@ async fn only_what_is_too_long_for_an_agent_is_left_out_and_you_hear_which() {
     let content = vec![Block::text("Why?"), log];
     let person = Some(DeviceId::made_at(1));
     bench.worker.send(thread, content, person).await.unwrap();
-    let note = "The agent didn't get \"file:///build.log\". Too long.";
+    let note = "The agent didn't receive \"file:///build.log\". Too long.";
     bench.until(|kind| says(kind, note)).await;
     assert_eq!(bench.fake.heard().pop().unwrap(), "send Why?");
     bench.finish().await;

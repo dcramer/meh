@@ -3,7 +3,7 @@ use meh_proto::ui::View;
 use std::collections::VecDeque;
 
 pub const MOST: usize = 32;
-pub const CANT_SHOW: &str = "Can't show this one here.";
+pub const CANT_SHOW: &str = "Can't preview this file here.";
 pub const TOO_MANY: &str = "Too many to show at once.";
 
 #[derive(Debug, Default, PartialEq, Eq)]

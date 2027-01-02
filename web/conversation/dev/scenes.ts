@@ -204,7 +204,7 @@ export function summaryAfter(before: Summary, event: Event): Summary {
     case "goal_resumed":
       return { ...now, goal: before.goal && { ...before.goal, ...GOING } };
     case "goal_stuck":
-      return { ...now, goal: before.goal && { ...before.goal, note: event.note ?? "It can't get any further.", needs_you: event.why !== "paused", can_resume: true } };
+      return { ...now, goal: before.goal && { ...before.goal, note: event.note ?? "The agent is blocked.", needs_you: event.why !== "paused", can_resume: true } };
     case "goal_over":
       return { ...now, goal: null };
     case "waiting":
@@ -266,7 +266,7 @@ const ran = (ago: number, tookMinutes: number, step: Omit<Extract<EventKind, { k
   return [[ago, { ...begun, kind: "step", status: "running" }], [ago - tookMinutes, { status: "done", ...step, kind: "step" }]];
 };
 const ANALYSIS = "01JTHREADANALYSIS000000000";
-const YOUR_TURN: EventKind = { kind: "note", text: "It used up its turns without you, so now it waits for you.", waits_for_you: true };
+const YOUR_TURN: EventKind = { kind: "note", text: "Reached the limit for automatic turns. Send a message to continue.", waits_for_you: true };
 const INSTALLS = { windows: "01JTHREADINSTALLWINDOWS000", linux: "01JTHREADINSTALLLINUX00000", macos: "01JTHREADINSTALLMACOS00000" };
 const RELEASE = "01JTHREADRELEASE0000000000";
 

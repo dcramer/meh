@@ -1,7 +1,7 @@
 use super::{
     super::{
-        super::profiles, Agents, List, NewKey, add_if, job, limits, lists, name_for, now_lists,
-        provider_of, takes, was_removed,
+        super::profiles, Agents, KEY_REJECTED, List, NewKey, add_if, job, limits, lists, name_for,
+        now_lists, provider_of, takes, was_removed,
     },
     follow,
     http::{TokenReply, clamp_expires_ms, fetch_identity},
@@ -164,7 +164,7 @@ async fn complete_session(
         .await
         .map_err(|err| {
             let msg = err.to_string();
-            if msg.contains("doesn't take that key") {
+            if msg.contains(KEY_REJECTED) {
                 refused(format!(
                     "{name} didn't accept this sign-in. Make sure your account has an active plan."
                 ))

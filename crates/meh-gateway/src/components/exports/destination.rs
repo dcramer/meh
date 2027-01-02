@@ -130,11 +130,11 @@ impl Sender {
                 for_now(format!("{host} didn't accept the key"))
             }
             StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => {
-                for_now(format!("{host} takes no traces at that address"))
+                for_now(format!("{host} doesn't accept traces at this address"))
             }
             StatusCode::REQUEST_TIMEOUT => for_now(format!("{host} took too long")),
             _ if status.is_server_error() || status.is_redirection() => Trouble::ForNow {
-                why: format!("{host} said {}", status.as_u16()),
+                why: format!("{host} returned {}", status.as_u16()),
                 until_ms: wait,
             },
             StatusCode::PAYLOAD_TOO_LARGE => {
@@ -145,7 +145,7 @@ impl Sender {
                 let why = self.without_the_key(&String::from_utf8_lossy(&why));
                 let why = why.lines().next().unwrap_or_default().trim();
                 let why = &why[..why.floor_char_boundary(LONGEST_REASON)];
-                let said = format!("{host} refused a turn: {} {why}", status.as_u16());
+                let said = format!("{host} rejected a turn: {} {why}", status.as_u16());
                 Trouble::WithThis(said.trim_end().to_owned())
             }
         })

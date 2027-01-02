@@ -127,7 +127,7 @@ async fn files_git_ignores_reach_an_agent_on_another_device() {
         "nobody sent it: {refused:?}"
     );
     fs::remove_file(second).unwrap();
-    let gone = Found::Failed("that file is gone".into());
+    let gone = Found::Failed("that file no longer exists".into());
     assert_eq!(looks(&there, child, second).await, gone);
 }
 
@@ -222,7 +222,7 @@ async fn what_cant_go_is_said_and_nothing_is_sent() {
         parcel: Some(parcel),
     });
     let why = sent.await.unwrap_err().words;
-    assert!(why.contains("it isn't being sent any more"), "{why}");
+    assert!(why.contains("it isn't being sent anymore"), "{why}");
     assert_eq!(messages(&office.remote.local_device, child), 1);
     assert_eq!(count(&received(&office)), 0, "and nothing is left of it");
 
@@ -241,7 +241,7 @@ async fn what_cant_go_is_said_and_nothing_is_sent() {
     let tell = json!({"thread": child, "message": "Look", "files": ["app.bin"]});
     let sent = soon(office.uses("thread_send", tell)).await.unwrap();
     let why = sent.unwrap_err();
-    assert!(why.contains("doesn't run threads any more"), "{why}");
+    assert!(why.contains("doesn't run threads anymore"), "{why}");
     let its = received(&office).join(child.to_string());
     assert_eq!(count(&its), 0, "what came with it is gone too");
 }
@@ -488,7 +488,7 @@ async fn a_picture_in_the_first_message_has_a_blur_and_a_preview() {
         panic!("there's no such picture")
     };
     let why = why.to_string();
-    assert!(why.contains("gone"), "{why}");
+    assert!(why.contains("no longer exists"), "{why}");
 }
 
 async fn place(office: &Office, thread: ThreadId, link: &Path) -> Found {

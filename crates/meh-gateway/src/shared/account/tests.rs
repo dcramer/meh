@@ -78,7 +78,7 @@ async fn it_says_the_id_of_who_signed_in_until_that_ends() {
     acme.signs_in().await;
     assert_eq!(who(acme.drawn_for()), Ok(Some("7".to_owned())));
     let before = who("the one before".to_owned()).unwrap_err();
-    assert!(before.contains("changed meanwhile"), "{before}");
+    assert!(before.contains("has changed"), "{before}");
 }
 
 #[tokio::test]
@@ -117,7 +117,7 @@ async fn it_goes_to_the_hosts_of_the_account_and_nowhere_else() {
         let why = why(&acme, url).await;
         assert!(why.contains("isn't one of the hosts"), "{url}: {why}");
     }
-    assert!(why(&acme, "/things").await.contains("isn't an address"));
+    assert!(why(&acme, "/things").await.contains("isn't a valid URL"));
     assert!(acme.asked().is_empty());
 }
 
@@ -271,7 +271,7 @@ async fn an_answer_that_isnt_json_or_is_too_large_is_refused() {
     let (acme, _bench) = Acme::opens().await;
     acme.signs_in().await;
     acme.says(THINGS, 200, None, "<html>");
-    assert!(why(&acme, THINGS).await.contains("something else"));
+    assert!(why(&acme, THINGS).await.contains("an unexpected response"));
     let next = format!("<{THINGS}?page=2>; rel=\"next\"");
     let large = json!(["x".repeat(LARGEST_ANSWER / 2)]);
     acme.says(THINGS, 200, Some(&next), &large);
@@ -327,12 +327,12 @@ async fn whats_read_for_one_sign_in_isnt_mixed_with_the_next() {
     acme.answers_again();
     let read_by_then = meh_testing::soon(reading).await.unwrap().unwrap();
     let why = read_by_then.failed.unwrap();
-    assert!(why.contains("changed meanwhile"), "{why}");
+    assert!(why.contains("has changed"), "{why}");
     assert_eq!(read_by_then.requests, 1);
 
     acme.asked();
     let late = read(&acme.gateway, asked).await.unwrap();
-    assert!(late.failed.unwrap().contains("changed meanwhile"));
+    assert!(late.failed.unwrap().contains("has changed"));
     assert!(acme.asked().is_empty());
 }
 
@@ -345,7 +345,7 @@ async fn what_fails_says_how_often_it_asked_and_ends_in_time() {
     acme.says(&format!("{THINGS}?page=2"), 200, None, "<html>");
     let failed = read(&acme.gateway, asks(&acme, THINGS)).await.unwrap();
     assert_eq!(failed.requests, 2);
-    assert!(failed.failed.unwrap().contains("something else"));
+    assert!(failed.failed.unwrap().contains("an unexpected response"));
 
     acme.holds_its_answers();
     let asked = ReadAccount {

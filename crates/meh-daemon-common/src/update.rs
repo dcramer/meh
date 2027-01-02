@@ -43,7 +43,7 @@ const ASK_AGAIN: Duration = Duration::from_secs(5);
 const KEEPS_BACK: Duration = Duration::from_secs(60 * 60);
 const GOES_BACK: &str = "MEH_GOES_BACK";
 
-pub const CANT_REPLACE: &str = "this meh can't replace its own file, so update it there";
+pub const CANT_REPLACE: &str = "meh can't replace its own file there. Update it on that device";
 
 #[derive(Debug)]
 pub enum LocalBuildError {
@@ -277,7 +277,7 @@ impl Updater {
     pub async fn open(&self, build: &Build) -> Result<Coming, FetchError> {
         let version = build.version().ok_or_else(|| FetchError::Download {
             url: build.file.clone(),
-            error: "it doesn't say which version it is".to_owned(),
+            error: "it has no version number".to_owned(),
         })?;
         self.feed.open(version, &build.file).await
     }
@@ -445,9 +445,7 @@ impl Updater {
         file: ReceivedFile,
         generation: Option<u64>,
     ) -> Result<(), String> {
-        let version = build
-            .version()
-            .ok_or("it doesn't say which version it is")?;
+        let version = build.version().ok_or("it has no version number")?;
         let started = check_version(file.path(), version).await;
         started.map_err(|broken| UpdateError::from(broken).to_string())?;
         if let Some(generation) = generation

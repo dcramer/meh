@@ -230,7 +230,7 @@ async fn a_sign_in_that_was_under_way_doesnt_outlast_signing_out() {
     let back = start_signing_in_to(&app, id).await.unwrap();
     bench.sign_out().await;
     let refused = finish_signing_in_to(&app, id, &back).await.unwrap_err();
-    assert!(refused.to_string().contains("isn't open any more"));
+    assert!(refused.to_string().contains("no longer active"));
 
     let back = start_signing_in_to(&app, id).await.unwrap();
     let held = bench.tracker.holds("/token");

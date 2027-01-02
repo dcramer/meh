@@ -479,7 +479,7 @@ async fn two_installs_at_once_never_mix() {
     offer(&group.app, &[&first]).await;
     let at = part(&group.app, &first, 0).await.unwrap();
     let why = refused(&other, &[&new(LINUX, NEWER, 1000)]).await;
-    assert!(why.contains("another build right now"), "{why}");
+    assert!(why.contains("installing another build"), "{why}");
 
     let sum = std::slice::from_ref(&first.build.sum);
     assert_eq!(offer(&other, &[&first]).await, sum, "the same one goes on");
@@ -508,17 +508,20 @@ async fn only_an_app_or_the_gateway_itself_installs_a_build_and_only_a_whole_one
     assert!(refused.to_string().contains("older than your gateway"));
     let mac_only = self::new(MAC, NEW, 1000);
     let why = self::refused(&group.app, &[&mac_only]).await;
-    assert!(why.contains("nothing for your gateway"), "{why}");
+    assert!(why.contains("no build for your gateway"), "{why}");
 
     let half = OfferBuilds {
         builds: vec![new.build.clone()],
         set: Some(list(NEW, Channel::Dev, &[&new, &mac_only])),
     };
     let refused = group.app.ask(half).await.unwrap_err();
-    assert!(refused.to_string().contains("in its list"), "{refused}");
+    assert!(
+        refused.to_string().contains("match the manifest"),
+        "{refused}"
+    );
     let no_mehd = self::new("meh-mac-arm64.dmg", NEW, 1000);
     let why = self::refused(&group.app, &[&new, &no_mehd]).await;
-    assert!(why.contains("in its list"), "{why}");
+    assert!(why.contains("match the manifest"), "{why}");
 
     let bad = New {
         build: new.build.clone(),

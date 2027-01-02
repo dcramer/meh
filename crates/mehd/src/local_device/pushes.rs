@@ -303,7 +303,7 @@ mod tests {
             )
         };
         let asks = |environment: &str| {
-            let asks = format!("Release v0.3.0 waits for an approval: {environment}.");
+            let asks = format!("Release v0.3.0 is waiting for approval: {environment}.");
             (0, Some(asks))
         };
         waits().await;

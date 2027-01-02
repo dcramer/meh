@@ -1085,7 +1085,10 @@ mod tests {
             group: Some(group.to_owned()),
         };
         let refused = again.set(group("Home")).unwrap_err();
-        assert!(refused.to_string().contains("a newer meh"), "{refused}");
+        assert!(
+            refused.to_string().contains("a newer version of meh"),
+            "{refused}"
+        );
         assert_eq!(again.index().state.devices[&own].group, None);
         again
             .set(test_harness::project(

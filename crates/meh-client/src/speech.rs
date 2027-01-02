@@ -47,9 +47,9 @@ impl Listener {
 
     pub fn about(self) -> &'static str {
         match self {
-            Self::ParakeetUltra => "Writes when you stop. The most accurate.",
+            Self::ParakeetUltra => "Transcribes when you stop speaking. Most accurate.",
             Self::NemotronUnified | Self::NemotronNeural => {
-                "Writes while you talk. Best at English."
+                "Transcribes as you speak. Best for English."
             }
         }
     }
@@ -198,7 +198,9 @@ pub fn why_not(error: &FetchError) -> String {
     match error {
         FetchError::Unreachable(_) | FetchError::Io(_) => error.to_string(),
         FetchError::Download { .. } => "the download broke off".into(),
-        FetchError::Checksum(_) | FetchError::TooBig(_) => "what arrived isn't the model".into(),
+        FetchError::Checksum(_) | FetchError::TooBig(_) => {
+            "the download isn't the expected model".into()
+        }
     }
 }
 

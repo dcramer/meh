@@ -27,7 +27,7 @@ const SQUARE: f32 = 28.;
 pub const PADDING: f32 = 8.;
 const ICON: f32 = 15.;
 pub const NO_AGENTS: &str = "No agents";
-const GETTING_READY: &str = "Getting your agents ready";
+const GETTING_READY: &str = "Loading your agents";
 
 #[derive(Clone)]
 enum Lead {

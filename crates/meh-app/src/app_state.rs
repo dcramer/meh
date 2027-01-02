@@ -942,7 +942,7 @@ impl AppState {
         let tag = Tag::Door(device);
         cx.show_system_notification(SystemNotification {
             tag: tag.to_string().into(),
-            title: format!("Let {} in?", its.name).into(),
+            title: format!("Allow {} to connect?", its.name).into(),
             body: WHAT_IT_GETS.into(),
             actions: vec![action(APPROVE, "Approve"), action(NOT_MINE, "Not mine")],
         });
@@ -1368,7 +1368,7 @@ impl AppState {
         match kept {
             Ok(file) => self.board.attaches(of, file),
             Err(error) => {
-                let problem = Problem::once("Couldn't attach that", error);
+                let problem = Problem::once("Couldn't attach file", error);
                 self.has_a_problem(problem, cx);
             }
         }

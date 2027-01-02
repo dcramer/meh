@@ -198,9 +198,7 @@ impl McpProxy {
             route_key: origin.leads.clone(),
         };
         let Some(config) = local_device.serves_as(thread, &target) else {
-            return Err(
-                format!("{} isn't available in this thread any more", origin.server).into(),
-            );
+            return Err(format!("{} isn't available in this thread anymore", origin.server).into());
         };
         if matches!(config.server, McpServer::Command { .. }) && is_file_uri(&origin.uri) {
             let check_device = local_device.clone();
@@ -238,7 +236,7 @@ impl McpProxy {
         let saved = meh_telemetry::blocking(move || {
             let _hold = guard;
             if worker_check.summary(thread).is_err() {
-                return Err(std::io::Error::other("that thread is gone"));
+                return Err(std::io::Error::other("that thread no longer exists"));
             }
             files.save_resource(thread, seq, index, &filename, &bytes, &mime_for_disk)
         })

@@ -52,7 +52,7 @@ const ISNT_A_REPOSITORY: &str =
 const ANOTHER_ACCOUNT: &str = "can't be read with the account that's signed in to GitHub, or with git on the gateway's computer. The person can change that under Settings > Extensions";
 const CANT_BE_READ: &str = "can't be read from here. The person sees why under Settings > Skills";
 const NEEDS_A_SIGN_IN: &str =
-    "can't be read until the person signs in to it, in Settings under Connectors";
+    "can't be read until the person signs in to it, in Settings > Connectors";
 const HAS_LISTED_NONE: &str = "hasn't listed any skills yet";
 const MAY_HAVE_MORE: &str = ", and there may be more";
 const LISTED_A_PART: &str = "It didn't list all of its skills, so there may be more";

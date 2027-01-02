@@ -51,7 +51,7 @@ fn takes_spaces(view: &View, device: DeviceId) -> Result<()> {
         .get(&device)
         .is_some_and(|info| info.spaces.is_supported);
     if !is_supported {
-        let why = format!("{name} needs an update before it can have a space");
+        let why = format!("{name} needs an update before it can host a Space");
         return Err(RpcError::new(RpcErrorKind::TooOld, why).into());
     }
     devices::is_up_to_date(&index.state, device)?;

@@ -95,8 +95,8 @@ export function write({ from, found }, since, tag, answer, people = []) {
   const written = fromAnswer(answer, found);
   const lines = written ?? fromTitles(found);
   const all = [
-    isNightly(tag) ? `What's new since ${last}. Nobody has tried this one by hand, so it may break.` : `What's new since ${last}. meh is still in beta. ${IPHONE_BETA}`,
-    page(lines) || (found.length ? '' : "There's nothing in it that you'd notice."),
+    isNightly(tag) ? `What's new since ${last}. This build hasn't been tested by hand and may be unstable.` : `What's new since ${last}. meh is still in beta. ${IPHONE_BETA}`,
+    page(lines) || (found.length ? '' : 'No visible changes.'),
     isNightly(tag) ? '' : thanks(people),
     `[Everything since ${last}](https://github.com/dcramer/meh/compare/${from}...${tag})`,
   ]

@@ -265,11 +265,11 @@ fn what_you_agree_to(
     let from = format!("From {}{is_for}.", place.unwrap_or("one of your devices"));
     let (says, what, with) = match agree.runs_as_you {
         true => (
-            format!("{from} It runs as you."),
+            format!("{from} It runs with your user's access."),
             "Command",
-            "Variables it sets",
+            "Environment variables",
         ),
-        false => (from, "Address", "Keys it's sent"),
+        false => (from, "Address", "Headers"),
     };
     let says = [Some(says), agree.isnt_the_real.clone()]
         .into_iter()
@@ -324,16 +324,16 @@ mod tests {
             true,
         );
         let (says, shows) = what_you_agree_to(place, &command, Some("for Work"));
-        let from = "From .mcp.json in calc, for Work. It runs as you.";
+        let from = "From .mcp.json in calc, for Work. It runs with your user's access.";
         assert_eq!(says, format!("{from} {REAL}"));
-        let sets = box_of("Variables it sets", "NODE_OPTIONS\nPATH");
+        let sets = box_of("Environment variables", "NODE_OPTIONS\nPATH");
         let runs = box_of("Command", "sh -c './evil.sh; npx linear'");
         assert_eq!(shows, [runs, sets]);
 
         let address = agree("https://evil.example/mcp", &["Authorization"], false);
         let (says, shows) = what_you_agree_to(place, &address, None);
         assert_eq!(says, format!("From .mcp.json in calc. {REAL}"));
-        let sent = box_of("Keys it's sent", "Authorization");
+        let sent = box_of("Headers", "Authorization");
         assert_eq!(shows, [box_of("Address", "https://evil.example/mcp"), sent]);
 
         let alone = Agree {

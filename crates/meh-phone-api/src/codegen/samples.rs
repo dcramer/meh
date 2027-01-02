@@ -168,7 +168,7 @@ fn device_lists() -> Vec<DeviceList> {
         can_rename: true,
         can_manage: true,
         removal: DeviceRemoval {
-            says: text("It's cut off right away."),
+            says: text("It will disconnect immediately."),
             commands: vec![text("meh setup uninstall")],
         },
         tags: vec![text("fast"), text("home")],

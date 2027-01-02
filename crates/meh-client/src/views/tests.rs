@@ -842,16 +842,21 @@ async fn each_outcome_of_a_click_says_what_happened() {
         (
             but,
             Some(Problem::once(
-                "Not all of that worked",
+                "Some changes failed",
                 "My-app is there, but your threads don't go there.",
             )),
         ),
         (refused, Some(couldnt("it's merged already"))),
         (
             Did::Changed,
-            Some(couldnt("it changed meanwhile. Look at it again")),
+            Some(couldnt(
+                "it changed in the meantime. Review it and try again",
+            )),
         ),
-        (may, Some(Problem::once("That may have worked", unsure))),
+        (
+            may,
+            Some(Problem::once("Couldn't confirm the change", unsure)),
+        ),
     ] {
         let mut bench = Bench::new();
         let of = Of::Field {

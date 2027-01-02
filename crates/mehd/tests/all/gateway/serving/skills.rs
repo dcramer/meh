@@ -431,7 +431,7 @@ async fn a_skill_of_a_program_on_a_device_is_also_given_by_the_gateway() {
     bench.remote.app.ask(yes).await.unwrap();
     let waits = |its: &SourceSkill| its.is == SkillIsNow::Coming && its.held_up_by.is_some();
     let why = bench.becomes(local_device, waits).await.held_up_by.unwrap();
-    assert_eq!(why, "no device that could use it is online");
+    assert_eq!(why, "no device that can use it is online");
     load::comes_back(&mut bench.remote);
     let has_come = |its: &SourceSkill| its.is == SkillIsNow::On && its.held_up_by.is_none();
     bench.becomes(local_device, has_come).await;

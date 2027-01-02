@@ -140,7 +140,7 @@ fn wants(view: &View, caller: &Caller, (thread, by): (ThreadId, &str), say: Say)
         Say::Choose { choice } => {
             if !view.may(caller, Scope::Admin) {
                 return Err(refused(
-                    "this device doesn't have permission. Enable it in Settings → Devices on another device",
+                    "this device doesn't have permission. Turn it on in Settings > Devices on another device",
                 ));
             }
             let by = by.to_owned();

@@ -111,7 +111,7 @@ async fn a_device_hears_how_the_builds_went_that_its_threads_wait_for() {
     assert_eq!(
         says,
         [
-            "aaaaaaa was cancelled: old.",
+            "aaaaaaa was canceled: old.",
             "GitHub can't find ccccccc.",
             "Release failed: build.",
         ],
@@ -167,11 +167,11 @@ async fn a_device_hears_that_a_run_waits_for_an_approval_and_asks_no_more_than_i
     assert_eq!(
         says,
         [
-            "Release v0.3.0 waits for an approval: release.",
+            "Release v0.3.0 is waiting for approval: release.",
             "Timer is still running.",
-            "Fork waits for an approval.",
+            "Fork is waiting for approval.",
             "Test is still running.",
-            "Unseen waits for an approval.",
+            "Unseen is waiting for approval.",
         ]
     );
     assert!(heard.iter().all(|built| built.attempt == 2));

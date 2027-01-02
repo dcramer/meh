@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const MOST_NAMED: usize = 20;
 const NO_ACCOUNT: &str = "git on the gateway's computer can't read it, and GitHub isn't signed in to an account that can";
-const CANT_BE_USED: &str = "Can't be used, since its connector doesn't say what's in it";
+const CANT_BE_USED: &str = "Unavailable: its connector doesn't list the skill's files";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Source {
@@ -40,26 +40,28 @@ pub fn says(skill: &SourceSkill) -> Option<String> {
     let is_on = skill.is == SkillIsNow::On;
     if let (None, Some(why)) = (&skill.review, &skill.held_up_by) {
         let what = match is_on {
-            true => "Its new version waits",
+            true => "Update pending",
             false => "Waiting",
         };
-        return Some(format!("{what}, since {why}"));
+        return Some(format!("{what}: {why}"));
     }
     let words = match &skill.review {
         Some(Review::Again { because }) if is_on => {
-            return Some(format!("Its new version couldn't come, since {because}"));
+            return Some(format!("Couldn't update: {because}"));
         }
-        Some(Review::Again { because }) => return Some(format!("It's off, since {because}")),
-        Some(Review::Wanted { .. }) => "An agent wants this",
-        Some(Review::HasChanged) if is_on => "There's a new version. The old one is still on",
-        Some(Review::HasChanged) => "There's a new version",
-        Some(Review::IsNew) => "It's new, and not on yet",
-        Some(Review::Other) => "It needs a review",
-        None if skill.is_updating => "Downloading its new version",
+        Some(Review::Again { because }) => return Some(format!("Not turned on: {because}")),
+        Some(Review::Wanted { .. }) => "An agent requested this",
+        Some(Review::HasChanged) if is_on => {
+            "New version available. The current version is still on"
+        }
+        Some(Review::HasChanged) => "New version available",
+        Some(Review::IsNew) => "New, not turned on",
+        Some(Review::Other) => "Needs review",
+        None if skill.is_updating => "Downloading update",
         None => match skill.is {
             SkillIsNow::Coming => "Downloading",
             SkillIsNow::CantBeUsed => CANT_BE_USED,
-            _ if skill.is_gone => "Its author took it out. Yours is still on",
+            _ if skill.is_gone => "Removed from the source. Your copy is still on",
             _ => return None,
         },
     };
@@ -120,16 +122,18 @@ impl Source {
         let several = |words: &str| format!("{} {words}", skills(*count));
         Some(match (is, *count) {
             (Review::Again { because }, ..=1) if is_on => {
-                one(&format!("couldn't be updated, since {because}"))
+                one(&format!("couldn't be updated: {because}"))
             }
-            (Review::Again { because }, ..=1) => one(&format!("is off, since {because}")),
-            (Review::Again { .. }, _) => several("need another look"),
-            (Review::Wanted { .. }, ..=1) => format!("An agent wants {name}"),
-            (Review::Wanted { .. }, _) => format!("Agents want {}", skills(*count)),
-            (Review::HasChanged, ..=1) => one("has a new version. The old one is still on"),
-            (Review::HasChanged, _) => several("have new versions. The old ones are still on"),
-            (Review::IsNew, ..=1) => one("is new, and not on yet"),
-            (Review::IsNew, _) => several("are new, and not on yet"),
+            (Review::Again { because }, ..=1) => one(&format!("isn't turned on: {because}")),
+            (Review::Again { .. }, _) => several("need another review"),
+            (Review::Wanted { .. }, ..=1) => format!("An agent requested {name}"),
+            (Review::Wanted { .. }, _) => format!("Agents requested {}", skills(*count)),
+            (Review::HasChanged, ..=1) => one("has a new version. The current version is still on"),
+            (Review::HasChanged, _) => {
+                several("have new versions. The current versions are still on")
+            }
+            (Review::IsNew, ..=1) => one("is new and not turned on"),
+            (Review::IsNew, _) => several("are new and not turned on"),
             (Review::Other, ..=1) => one("needs a review"),
             (Review::Other, _) => several("need a review"),
         })
@@ -142,11 +146,11 @@ impl Source {
         let one = |words: &str| format!("{name} from {from} {words}");
         let several = |words: &str| format!("{} from {from} {words}", skills(*count));
         Some(match (is, *count) {
-            (Review::Again { .. } | Review::Other, ..=1) => one("needs another look"),
-            (Review::Again { .. } | Review::Other, _) => several("need another look"),
-            (Review::Wanted { .. }, ..=1) => format!("An agent wants {name} from {from}"),
+            (Review::Again { .. } | Review::Other, ..=1) => one("needs another review"),
+            (Review::Again { .. } | Review::Other, _) => several("need another review"),
+            (Review::Wanted { .. }, ..=1) => format!("An agent requested {name} from {from}"),
             (Review::Wanted { .. }, _) => {
-                format!("Agents want {} from {from}", skills(*count))
+                format!("Agents requested {} from {from}", skills(*count))
             }
             (Review::HasChanged, ..=1) => one("has a new version"),
             (Review::HasChanged, _) => several("have new versions"),

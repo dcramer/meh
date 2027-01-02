@@ -254,7 +254,7 @@ impl ClientState {
             Err(error) => {
                 let why = match &error {
                     ClientError::Unreachable { .. } | ClientError::Lost if is_unsure => {
-                        format!("{} didn't answer", self.gateway_name())
+                        format!("{} didn't respond", self.gateway_name())
                     }
                     error => self.why(error),
                 };

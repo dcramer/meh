@@ -45,7 +45,7 @@ impl Shell {
         let rows = [
             self.theme_row(cx),
             Row::new(when)
-                .detail("You'll always hear when one needs you.")
+                .detail("You'll always be notified when a thread needs you.")
                 .control(notify),
         ];
         let rows = rows
@@ -73,7 +73,7 @@ impl Shell {
                 hub.remember(cx, |prefs| prefs.quits_with_window ^= true);
             });
         }));
-        let detail = "Notifications keep coming while the window is closed.";
+        let detail = "You'll still receive notifications while the window is closed.";
         Some(Row::new(name).detail(detail).control(switch))
     }
 
@@ -109,7 +109,7 @@ impl Shell {
     fn debug_report_row(&self, cx: &mut Context<Self>) -> Row {
         let asking = self.is_doing(|_: &GetDebugReport| true, cx);
         let words = if asking {
-            "Asking your devices"
+            "Checking your devices"
         } else {
             "Copy"
         };
@@ -118,7 +118,7 @@ impl Shell {
             .unavailable(asking, Weight::Plain, cx)
             .on_click(cx.listener(Self::copy_debug_report));
         Row::new("Debug report")
-            .detail("A checkup of each device and the end of its log, minus the secrets.")
+            .detail("Device diagnostics and recent logs, with secrets removed.")
             .control(copy)
     }
 

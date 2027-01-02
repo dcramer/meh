@@ -266,9 +266,9 @@ acts! {
     TryConnector: |it, index| format!("check {}", named(index, it.connector)),
         same by it.connector;
     TryExport: |it, index| "send a test";
-    TurnAway: |it, index| "turn that device away",
+    TurnAway: |it, index| "decline that device",
         same by it.device;
-    TypeCode: |it, index| "let that device in";
+    TypeCode: |it, index| "approve that device";
     UpdateAutomation: |it, index| "update that automation",
         makes old GetAutomation and ListAutomationRuns,
         answers GetAutomation { automation: it.automation },

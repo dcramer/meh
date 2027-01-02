@@ -28,7 +28,7 @@ pub enum ThreadValidationError {
     GoalActionMustBeAlone(GoalAction),
     #[error("this thread has expired, so it can only be read")]
     Expired,
-    #[error("that message never came")]
+    #[error("that message was never received")]
     NoMessage,
     #[error("{}", too_late_message(*.0))]
     TooLate(StaleReason),

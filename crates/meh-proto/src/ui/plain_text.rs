@@ -144,7 +144,7 @@ impl View {
                 lines([title.clone(), text.clone(), button])
             }
             Self::Html(its) => its.text.clone(),
-            Self::Unknown => "Something this version of meh doesn't know".to_owned(),
+            Self::Unknown => "Unsupported content in this version of meh".to_owned(),
         }
     }
 }
@@ -436,7 +436,7 @@ mod tests {
     #[test]
     fn what_a_newer_meh_draws_says_so() {
         let newer = words(json!({"view": "hologram"}));
-        assert!(newer.contains("doesn't know"));
+        assert!(newer.contains("Unsupported content"));
     }
 
     #[test]

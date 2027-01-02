@@ -78,7 +78,7 @@ const drawTopic = (board: Board, topic: Topic, here: Here) => {
     null,
     ui.column(
       ui.text(titleOf(topic)),
-      topic.awaitsYou ? ui.quiet("Waits for you") : waits && ui.quiet(waits.replace(/^w/, "W")),
+      topic.awaitsYou ? ui.quiet("Waiting for you") : waits && ui.quiet(waits.replace(/^w/, "W")),
       missing > 0 && ui.quiet(missing === 1 ? "1 earlier message isn't shown." : `${missing} earlier messages aren't shown.`),
       ui.rows(topic.messages.map(({ name, text, at }) => ({ title: who(board, name), detail: ago(at), body: text }))),
       ui.buttons(topic.awaitsYou && !isForOthers(topic, here) && answer(here, topic), ui.link("Open in browser", `${board.url}#t${topic.id}`)),
@@ -91,7 +91,7 @@ const drawAgent = (board: Board, { name, topic, isGuest, doing, at }: Agent) => 
   return ui.under(
     null,
     ui.column(
-      ui.text(doing || "Hasn't said what it does"),
+      ui.text(doing || "No status yet"),
       ui.quiet(listed([who(board, name), isGuest && "guest", topic ? `#${topic}` : name.slice(name.indexOf(":") + 1), ago(at)])),
       ...section("Threads", topics.map((topic) => aTopic(board, topic))),
     ),
@@ -110,7 +110,7 @@ const drawBoard = (board: Board, here: Here) => {
     ...section(
       "Working now",
       board.agents.map(({ name, isGuest, doing, at }) => ({
-        title: one(doing) || "Hasn't said what it does",
+        title: one(doing) || "No status yet",
         detail: listed([who(board, name), isGuest && "guest", ago(at)]),
         open: { agent: name },
       })),
@@ -126,9 +126,9 @@ const aTopic = (board: Board, topic: Topic): Row<At> => {
 };
 
 const drawRefusal = ({ refused, repository, installUrl }: Refusal) => {
-  if (refused === "too_often") return ui.nothing("Too many looks at once", "Wait a minute, then open this again.");
+  if (refused === "too_often") return ui.nothing("Too many requests", "Wait a minute, then open this again.");
   if (refused === "not_accepted") return ui.nothing("You're invited to this board", `Open ${repository} on dibs in your browser and choose Join.`);
-  if (refused !== "not_installed") return ui.nothing("GitHub doesn't answer", "dibs asks GitHub who may see a project. Open this again in a minute.");
+  if (refused !== "not_installed") return ui.nothing("GitHub isn't responding", "dibs asks GitHub who may see a project. Open this again in a minute.");
   return ui.column(
     ui.nothing(`No board for ${repository}`, "It isn't on dibs yet, or you can't push to it on GitHub. An admin of the project can add it. In a fork, the board is at the original project."),
     ui.buttons(ui.link("Add a project", installUrl)),
@@ -145,11 +145,11 @@ export default extension({
     async render(thread, at?: Json) {
       const board = thread.resources?.board;
       if (board?.data === undefined) {
-        const why = board?.failed ?? "Update meh on the gateway to see it.";
+        const why = board?.failed ?? "Update meh on the gateway to view this board.";
         return NOT_THERE.test(why) ? ui.nothing("Your dibs server is too old", "Update it to see its board here. Your agents can still use it.") : ui.nothing("Can't show the board", why);
       }
       if ((board.data as Refusal | null)?.refused) return drawRefusal(board.data as Refusal);
-      if (!isBoard(board.data)) return ui.nothing("This isn't dibs", "The server answered with something else. Check it under Settings > Extensions.");
+      if (!isBoard(board.data)) return ui.nothing("Not a dibs server", "The server returned an unexpected response. Check it under Settings > Extensions.");
       const its: Board = board.data;
       const { thread: id, agent: name } = (at ?? {}) as { thread?: number; agent?: string };
       const opened = its.threads.find((topic) => topic.id === id && topic.messages.length > 0);
@@ -162,7 +162,7 @@ export default extension({
     actions: {
       answer(thread, about) {
         const { thread: id, repository } = (about ?? {}) as Asked;
-        if (!Number.isSafeInteger(id) || !repository || repository !== thread.github?.repository) throw new Error("That thread isn't there any more");
+        if (!Number.isSafeInteger(id) || !repository || repository !== thread.github?.repository) throw new Error("This thread no longer exists");
         return thread.send(`Read channel t${id} on the dibs board of ${repository}, and answer it there.`);
       },
     },

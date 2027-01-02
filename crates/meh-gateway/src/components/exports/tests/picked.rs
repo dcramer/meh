@@ -209,7 +209,7 @@ async fn it_takes_only_a_public_dsn_at_one_of_the_accounts_hosts() {
     desk.acme.says(SHOP, 200, None, json!([]));
     assert!(desk.why_not(SHOP).await.contains("no public DSN"));
     desk.acme.says(SHOP, 403, None, "");
-    assert_eq!(desk.why_not(SHOP).await, "acme.dev answered 403");
+    assert_eq!(desk.why_not(SHOP).await, "acme.dev returned HTTP 403");
     let elsewhere = desk.why_not("https://evil.dev/keys").await;
     assert!(elsewhere.contains("isn't one of the hosts"), "{elsewhere}");
 
@@ -425,7 +425,7 @@ async fn the_last_of_two_choices_counts_and_none_from_a_sign_in_thats_over() {
     desk.acme.signs_in().await;
     desk.acme.answers_again();
     let why = meh_testing::soon(late).await.unwrap().unwrap_err();
-    assert!(why.to_string().contains("changed meanwhile"), "{why}");
+    assert!(why.to_string().contains("has changed"), "{why}");
     assert_eq!(desk.destination(), None);
 }
 
@@ -435,7 +435,7 @@ async fn a_choice_after_a_change_counts_unless_somebody_chose_since_that_click()
     desk.that_writes();
     let click = ClickId::made_at(1);
     let unknown = desk.picking_after(click, SHOP).await.unwrap_err();
-    assert!(unknown.to_string().contains("changed meanwhile"));
+    assert!(unknown.to_string().contains("has changed"));
     desk.writes(click).await;
     for _ in 0..2 {
         desk.picking_after(click, DESK).await.unwrap();
@@ -511,7 +511,7 @@ async fn an_update_of_the_extension_ends_what_a_click_of_the_older_one_began() {
     let click = ClickId::made_at(1);
     desk.writes(click).await;
     updates("export default { second: true };");
-    let changed = "that changed meanwhile. Look again";
+    let changed = "that has changed. Review it and try again";
     let picked = desk.picking_after(click, DESK).await.unwrap_err();
     assert_eq!(picked.to_string(), changed);
     for all in [true, false] {

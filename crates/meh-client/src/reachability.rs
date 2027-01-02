@@ -3,7 +3,8 @@ use meh_link::{
 };
 use meh_proto::id::DeviceId;
 
-pub const ISNT_ON_A_NETWORK: &str = "It isn't on a network. Put it on yours, or on Tailscale.";
+pub const ISNT_ON_A_NETWORK: &str =
+    "It isn't connected to a network. Connect it to yours, or use Tailscale.";
 pub const TAILSCALE: &str = "https://tailscale.com/download";
 
 pub fn nobody_answers_at(tried: &[String]) -> String {

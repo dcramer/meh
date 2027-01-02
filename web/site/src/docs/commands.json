@@ -2,7 +2,7 @@
   "commands": [
     {
       "name": "device list",
-      "about": "List them, with what they are and what they run",
+      "about": "List devices, their types, and what they run",
       "args": [],
       "flags": [
         {
@@ -14,7 +14,7 @@
     },
     {
       "name": "device block",
-      "about": "Block one until you unblock it. Also an app, phone or script",
+      "about": "Block a device, app, phone, or script until unblocked",
       "args": [
         {
           "name": "device",
@@ -27,7 +27,7 @@
     },
     {
       "name": "device unblock",
-      "about": "Let a blocked one back in",
+      "about": "Unblock a device",
       "args": [
         {
           "name": "device",
@@ -40,7 +40,7 @@
     },
     {
       "name": "device remove",
-      "about": "Cut one off from your gateway. Also an app, phone or script",
+      "about": "Remove a device, app, phone, or script from your gateway",
       "args": [
         {
           "name": "device",
@@ -200,11 +200,11 @@
         {
           "long": "--listen",
           "value_name": "address",
-          "help": "Listen on this address only, not on the local network and VPNs it finds. auto finds them again"
+          "help": "Listen on this address only, instead of auto-detected local network and VPN addresses. Use auto to restore detection"
         },
         {
           "long": "--leave",
-          "help": "First leave the gateway this device belongs to, if that doesn't answer"
+          "help": "First leave the current gateway if it doesn't respond"
         }
       ]
     },
@@ -270,7 +270,7 @@
     },
     {
       "name": "help",
-      "about": "Say more about a command",
+      "about": "Show help for a command",
       "args": [
         {
           "name": "topic",

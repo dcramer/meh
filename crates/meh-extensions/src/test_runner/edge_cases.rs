@@ -246,7 +246,7 @@ impl TestRunner {
             let mut going = Going { host, names, run };
             going
                 .goes_on()
-                .unwrap_or_else(|| Err("It never finished.".to_owned()))
+                .unwrap_or_else(|| Err("The extension never finished.".to_owned()))
                 .err()
                 .map(|why| going.names.back(&why))
         };

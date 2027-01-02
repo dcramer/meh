@@ -512,7 +512,7 @@ async fn thread_screens_combine_sandbox_and_host_extensions() {
     drop(used);
     assert!(it.host.was_asked("use_screen") && !it.liar.was_asked("use_screen"));
     let looked = runtime.look_at_screen(it.its, "phone", "a").await;
-    assert!(looked.unwrap_err().contains("older meh"));
+    assert!(looked.unwrap_err().contains("older version of meh"));
     assert!(it.host.was_asked("look_at_screen") && !it.liar.was_asked("look_at_screen"));
 }
 

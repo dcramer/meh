@@ -199,7 +199,7 @@ async fn it_gets_only_what_it_said_it_may() {
     let why = draw(&it).await.unwrap_err();
     assert_eq!(
         why,
-        "toy didn't say in plugin.json that it does that: scopes.changes"
+        "toy didn't declare this capability in plugin.json: scopes.changes"
     );
 }
 
@@ -218,10 +218,7 @@ async fn drawing_opens_no_page_and_no_terminal() {
 #[tokio::test]
 async fn an_endless_loop_is_stopped_and_it_works_again() {
     let it = toy("draws += 1; if (!at) for (;;); return ui.text(`${draws}`);");
-    assert_eq!(
-        draw(&it).await,
-        Err("It took too long, so meh stopped it.".into())
-    );
+    assert_eq!(draw(&it).await, Err("Stopped: it timed out.".into()));
     let at = json!({"fine": true});
     let again = it.panel(&thread(), at, nothing).await;
     assert_eq!(again.map(|it| it.view), Ok(text("1")));
@@ -230,10 +227,7 @@ async fn an_endless_loop_is_stopped_and_it_works_again() {
 #[tokio::test]
 async fn an_endless_loop_that_waits_is_stopped_too() {
     let it = toy("for (;;) await thread.changes().catch(() => {});");
-    assert_eq!(
-        draw(&it).await,
-        Err("It asked for too much, so meh stopped it.".into())
-    );
+    assert_eq!(draw(&it).await, Err("Stopped: too many requests.".into()));
 }
 
 #[tokio::test]
@@ -241,10 +235,7 @@ async fn an_answer_gives_it_no_more_time() {
     let it = toy(
         "for (let all = 0; all < 40; all += 1) { await thread.changes().catch(() => {}); for (let one = 0; one < 1e6; one += 1); }\nreturn ui.text(\"Done\");",
     );
-    assert_eq!(
-        draw(&it).await,
-        Err("It took too long, so meh stopped it.".into())
-    );
+    assert_eq!(draw(&it).await, Err("Stopped: it timed out.".into()));
 }
 
 #[tokio::test]
@@ -278,7 +269,7 @@ async fn it_cant_take_all_memory() {
 async fn it_cant_ask_without_end() {
     let it = toy("for (;;) thread.read(\"a\".repeat(1 << 20));");
     let why = draw(&it).await.unwrap_err();
-    assert_ne!(why, "It took too long, so meh stopped it.");
+    assert_ne!(why, "Stopped: it timed out.");
 }
 
 #[tokio::test]
@@ -290,7 +281,10 @@ async fn a_mistake_names_its_line() {
 #[tokio::test]
 async fn what_never_ends_is_an_error() {
     let it = toy("await new Promise(() => {});");
-    assert_eq!(draw(&it).await, Err("It never finished.".into()));
+    assert_eq!(
+        draw(&it).await,
+        Err("The extension didn't return a result.".into())
+    );
 }
 
 fn that_shows(read: &Value) -> Extension {
@@ -439,7 +433,10 @@ async fn a_page_knows_its_project_and_lists_threads_only_if_it_may() {
         "page: { render: async (project) => ui.text(`${(await project.threads()).length}`) }";
     assert_eq!(draw(json!({"threads": true}), lists).await, Ok(text("0")));
     let why = draw(json!({}), lists).await.unwrap_err();
-    assert!(why.contains("didn't say in plugin.json"), "{why}");
+    assert!(
+        why.contains("declare this capability in plugin.json"),
+        "{why}"
+    );
 }
 
 #[tokio::test]
@@ -1085,7 +1082,10 @@ async fn only_a_click_in_settings_says_where_threads_go_and_only_if_it_may() {
 
     let may_not = with_settings(false, code);
     let why = clicks(&may_not, None).await.unwrap_err();
-    assert!(why.contains("didn't say in plugin.json"), "{why}");
+    assert!(
+        why.contains("declare this capability in plugin.json"),
+        "{why}"
+    );
     assert!(asked.take().is_empty());
 }
 
@@ -1151,7 +1151,10 @@ async fn a_click_posts_once_and_hears_what_the_service_says() {
 
     let may_not = settings_that(json!({}), code);
     let why = clicks(&may_not, "once", 201).await.unwrap_err();
-    assert!(why.contains("didn't say in plugin.json"), "{why}");
+    assert!(
+        why.contains("declare this capability in plugin.json"),
+        "{why}"
+    );
     assert!(asked.take().is_empty());
 }
 

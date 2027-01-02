@@ -161,11 +161,11 @@ pub(super) async fn look(gateway: Gateway, key: KeyId) -> Did {
         (status, json) = ask(&http, &limits.place, &secret).await?;
     }
     if !status.is_success() {
-        return Err(refused(format!("{name} answered {}", status.as_u16())).into());
+        return Err(refused(format!("{name} returned an error ({})", status.as_u16())).into());
     }
     let readings = read(limits, &json, now_ms());
     if readings.is_empty() {
-        return Err(refused(format!("{name} didn't say what's left")).into());
+        return Err(refused(format!("{name} didn't report remaining usage")).into());
     }
     gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::Soon, |step| {

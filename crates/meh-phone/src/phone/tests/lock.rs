@@ -46,7 +46,7 @@ fn what_waits_for_you_is_answered_if_the_phone_leaves_its_gateway_first() {
     bench.actor.finished(Done::Forgot(None));
     let heard = bench.heard().into_iter();
     let replies: Vec<_> = heard.filter(|said| said["heard"] == "reply").collect();
-    let left = json!("This phone left its gateway");
+    let left = json!("This device was unpaired from its gateway");
     assert_eq!(replies.len(), 2);
     assert!(replies.iter().all(|said| said["error"] == left));
     assert!(bench.actor.lock.waits.is_empty());

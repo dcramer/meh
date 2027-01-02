@@ -102,7 +102,7 @@ pub fn fine<T>(reply: T) -> Result<T, RpcError> {
 
 pub fn read<R: RpcRequest>(answer: Value) -> Result<R::Reply, RpcError> {
     serde_json::from_value(answer)
-        .map_err(|error| format!("that device answered something else: {error}").into())
+        .map_err(|error| format!("that device returned an unexpected response: {error}").into())
 }
 
 pub mod sent {

@@ -180,7 +180,7 @@ impl AgentSocket {
                 .map_or_else(Response::Error, Response::Ok);
         };
         let Some(thread) = self.keys.lock().unwrap().get(&key).copied() else {
-            return Response::Error("that thread's key isn't valid any more".to_owned());
+            return Response::Error("that thread's key isn't valid anymore".to_owned());
         };
         let Some(agent) = agent else {
             return Response::Error(format!("mehd has no method called {method}"));
@@ -223,7 +223,7 @@ pub fn request_on(
     line.push('\n');
     let lost = |error: io::Error| match error.kind() {
         io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => {
-            CliError::timed_out("mehd runs, but it doesn't answer").hint("meh restart")
+            CliError::timed_out("mehd is running but isn't responding").hint("meh restart")
         }
         _ => CliError::unreachable(format!("lost the connection to mehd: {error}")),
     };
@@ -235,7 +235,7 @@ pub fn request_on(
     match serde_json::from_str(&response) {
         Ok(Response::Ok(value)) => Ok(value),
         Ok(Response::Error(error)) => Err(error.into()),
-        Err(_) => Err(CliError::unreachable("mehd stopped before it answered")),
+        Err(_) => Err(CliError::unreachable("mehd stopped before it responded")),
     }
 }
 

@@ -174,7 +174,7 @@ impl LocalDevice {
                 Ok(Outgoing::in_memory(served.name, served.mime, served.bytes))
             }
             VideoSource::Attached { blob } => {
-                let gone = || RpcError::new(RpcErrorKind::Gone, "that file is gone");
+                let gone = || RpcError::new(RpcErrorKind::Gone, "that file no longer exists");
                 let (mime, bytes) = self.worker().blob(thread, blob)?.ok_or_else(gone)?;
                 let size = bytes.len() as u64;
                 let mark = icons::sum_of(&bytes);
@@ -201,7 +201,7 @@ impl LocalDevice {
                 Ok(opened.await.map_err(error_string)?.map_err(error_string)?)
             }
             Wanted::Attached { thread, blob } => {
-                let gone = || RpcError::new(RpcErrorKind::Gone, "that file is gone");
+                let gone = || RpcError::new(RpcErrorKind::Gone, "that file no longer exists");
                 let (mime, bytes) = self.worker().blob(thread, blob)?.ok_or_else(gone)?;
                 Ok(Outgoing::in_memory(blob.to_string(), mime, bytes))
             }
@@ -217,7 +217,7 @@ impl LocalDevice {
                 parcel,
                 file,
             } => {
-                let gone = || RpcError::new(RpcErrorKind::Gone, "it isn't being sent any more");
+                let gone = || RpcError::new(RpcErrorKind::Gone, "it isn't being sent anymore");
                 let (its, file) = self.offered_file(thread, parcel, file).ok_or_else(gone)?;
                 Ok(Outgoing {
                     name: its.name,

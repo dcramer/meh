@@ -631,7 +631,7 @@ impl Shell {
             }
             let accounts = accounts.unwrap_or_else(|error| {
                 let why = shell.hub.read(cx).why(&error);
-                shell.failed("Couldn't look for your accounts", &why, cx);
+                shell.failed("Couldn't check for signed-in accounts", &why, cx);
                 vec![]
             });
             let agents = shell.new_agents(worker);
@@ -1049,7 +1049,9 @@ impl Shell {
                         Some(ErrorReason::HasAnotherGateway {
                             gateway,
                             answers: true,
-                        }) => format!("It still belongs to {gateway}. Remove it there first."),
+                        }) => format!(
+                            "This device still belongs to {gateway}. Remove it there first."
+                        ),
                         _ => error.to_string(),
                     };
                     shell.setup_failed(words, cx);
@@ -1121,7 +1123,7 @@ impl Shell {
             }
             let nobody = nobody_answers_at(&unreachable);
             Err(format!(
-                "{nobody} If its address changed, put the new one in the link. A firewall there has to let port {port} in."
+                "{nobody} If its address changed, update the link. Its firewall must allow port {port}."
             ))
         };
         let pairing = runtime.spawn(async move {
@@ -1575,7 +1577,7 @@ impl Shell {
             Presence::Failed | Presence::Absent => return None,
         }
         let Some(found) = &agents.found else {
-            return Some("Looking for who's signed in".into());
+            return Some("Checking signed-in accounts".into());
         };
         let mine = found.iter().filter(|account| account.harness == harness);
         let mine: Vec<_> = mine

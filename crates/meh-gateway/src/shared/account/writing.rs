@@ -73,7 +73,7 @@ async fn sends(
     match read {
         Ok(Some(json)) => Sent::Answered(status, json),
         _ if !status.is_success() => Sent::Answered(status, Value::Null),
-        Ok(None) => Sent::Lost(format!("{host} answered with something else")),
+        Ok(None) => Sent::Lost(format!("{host} returned an unexpected response")),
         Err(why) => Sent::Lost(why.to_string()),
     }
 }

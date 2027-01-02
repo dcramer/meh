@@ -249,7 +249,7 @@ fn check_queue_capacity(
     let refused = |why: &str| Err(RpcError::from(why).into());
     if is_queue_full(thread_messages, MAX_PER_THREAD, is_agent) {
         return refused(
-            "too many messages wait for this thread already. Try again once it has them",
+            "too many messages are already waiting for this thread. Try again once they're delivered",
         );
     }
     if is_queue_full(all_messages, MAX_TOTAL, is_agent) {

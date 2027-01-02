@@ -147,7 +147,7 @@ mod tests {
             flag: Flag {
                 title: "The skill triage was changed".into(),
                 of: Some("acme/skills".into()),
-                did: Some("Put back".into()),
+                did: Some("Restored".into()),
                 icon: Icon::Files,
                 on: DeviceId::made_at(77),
                 thread: None,
@@ -173,17 +173,17 @@ mod tests {
         let mut is = changed(3);
         is.flag.thread = Some(thread);
         let its = line(&is);
-        assert_eq!(its.words.as_deref(), Some("Put back 3 times"));
+        assert_eq!(its.words.as_deref(), Some("Restored 3 times"));
         assert_eq!(its.within.as_deref(), Some("Fix the banner"));
         assert_eq!((its.state, its.can_read), (State::Unread, true));
         assert_eq!(
             its.aloud(),
-            "The skill triage was changed, unread, Put back 3 times, in Fix the banner, 2m"
+            "The skill triage was changed, unread, Restored 3 times, in Fix the banner, 2m"
         );
         let proof = its.security.unwrap().proof;
         let marks: Vec<_> = proof[0].text.iter().map(|its| its.mark).collect();
         assert_eq!(marks, [Mark::Removed, Mark::Added, Mark::Same]);
-        assert_eq!(line(&changed(1)).words.as_deref(), Some("Put back"));
+        assert_eq!(line(&changed(1)).words.as_deref(), Some("Restored"));
         let mut copy = changed(2);
         copy.flag.did = None;
         assert_eq!(line(&copy).words.as_deref(), Some("2 times"));

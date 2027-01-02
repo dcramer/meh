@@ -199,7 +199,7 @@ fn confirm(question: &str, yes: bool) -> Result<bool> {
         return Ok(true);
     }
     if !stdin().is_terminal() {
-        let why = "this needs a yes, and there's no terminal to ask in";
+        let why = "this needs confirmation, and there's no terminal to ask in";
         return Err(CliError::usage(why).hint("the same command with --yes"));
     }
     eprint!("{question}. Continue? [y/N] ");

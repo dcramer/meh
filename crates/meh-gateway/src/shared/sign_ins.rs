@@ -659,7 +659,7 @@ pub async fn finish(
     let Some(finishing) = finishing else {
         return Ok(());
     };
-    let too_slow = |_| refused("that took too long. Start again");
+    let too_slow = |_| refused("that sign-in timed out. Start again");
     Ok(timeout(AT_MOST, finishing.ends())
         .await
         .map_err(too_slow)??)
@@ -721,7 +721,7 @@ fn is_signed_in(step: &mut Step, whose: ToolOwner, began: &Began, session: &Sess
         return Err(signed_out_meanwhile());
     }
     if !place.is_of(session) {
-        return Err(refused("its address was changed meanwhile. Start again"));
+        return Err(refused("its address has changed. Start again"));
     }
     let what = format!("signed in to {}", name(step.settings(), whose)?);
     let since_ms = since_for_the_same_person(step, whose, session).unwrap_or(step.now_ms());

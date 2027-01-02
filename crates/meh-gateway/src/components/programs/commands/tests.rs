@@ -227,7 +227,7 @@ async fn a_gateway_follows_what_you_use_until_a_notice_holds_it_back() {
         let state = &bench.gateway.index().state;
         followed(state).contains_key(GH)
     };
-    assert!(!is_followed(), "nobody signed in");
+    assert!(!is_followed(), "the sign-in wasn't completed");
     bench.is_in_github("dana", 1, now_ms() + HOUR);
     assert!(is_followed());
     assert_eq!(runs(&bench.gateway), None, "the first has to be found too");

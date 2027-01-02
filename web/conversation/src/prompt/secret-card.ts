@@ -21,7 +21,7 @@ export class SecretCard {
   #eye: HTMLButtonElement;
   #note = el("span", { class: "note" });
   #notNow = el("button", { class: "button", onclick: () => this.#tell(null) }, "Not now");
-  #give = el("button", { class: "button main", onclick: () => this.#giveIt() }, el("span", {}, "Give it"), el("span", { class: "ring" }));
+  #give = el("button", { class: "button main", onclick: () => this.#giveIt() }, el("span", {}, "Send"), el("span", { class: "ring" }));
   #isGoing = false;
   #trouble = "";
 
@@ -32,7 +32,7 @@ export class SecretCard {
     this.#send = send;
     this.#eye = iconButton("shown", "Show", () => this.#show(this.#typed.type === "password"));
     this.#typed.type = "password";
-    this.#typed.placeholder = "Paste it here";
+    this.#typed.placeholder = "Paste secret";
     this.#preview.wrap = "off";
     this.#preview.hidden = true;
     const fields: HTMLElement[] = [this.#typed, this.#preview];

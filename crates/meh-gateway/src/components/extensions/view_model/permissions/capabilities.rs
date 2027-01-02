@@ -88,7 +88,7 @@ impl Capability {
             Self::Agent => return permission_line("bot", "An agent"),
             Self::Provider => (
                 "key",
-                "A way to pay",
+                "An API provider",
                 "One key, in any agent that can use it",
             ),
             Self::Plan(agent, site) => {
@@ -154,7 +154,7 @@ mod tests {
             widgets: false,
             hosted_tools: false,
         };
-        let pays = "A way to pay: One key, in any agent that can use it";
+        let pays = "An API provider: One key, in any agent that can use it";
         let mac = "Tools for your agents: The MCP server phone, only on a Mac";
         let more = [
             "Live screens: Watch and use what an agent opens",

@@ -424,7 +424,7 @@ async fn nothing_of_one_look_is_left_for_the_next() {
 async fn what_breaks_in_it_is_said_and_it_may_do_nothing() {
     for (code, why) in [
         ("throw new Error(\"No luck\");", "No luck"),
-        ("for (;;) {}", "too long"),
+        ("for (;;) {}", "timed out"),
         (
             "await thread.send(\"Hi\"); return ui.text(\"Sent\");",
             "only a click",
@@ -465,7 +465,7 @@ async fn a_look_by_one_that_was_removed_meanwhile_is_thrown_away() {
     };
     desk.there.lock().unwrap().while_it_looks_at = Some((|_| true, Box::new(removes)));
     let error = desk.looks().await.unwrap_err().to_string();
-    assert!(error.contains("changed meanwhile"), "{error}");
+    assert!(error.contains("has changed"), "{error}");
     let error = desk.looks().await.unwrap_err().to_string();
     assert!(error.contains("shows nothing here"), "{error}");
 }
@@ -638,7 +638,7 @@ async fn a_page_and_settings_know_the_account_and_nothing_of_the_one_before() {
     acme.answers_again();
     let of_the_one_before = meh_testing::soon(looks).await.unwrap().unwrap_err();
     let why = of_the_one_before.to_string();
-    assert!(why.contains("changed meanwhile"), "{why}");
+    assert!(why.contains("has changed"), "{why}");
 }
 
 #[test]

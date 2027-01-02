@@ -329,7 +329,7 @@ struct KeyModelsList: View {
             } else {
                 HStack(spacing: 12) {
                     if page?.isComing ?? true { ProgressView() }
-                    Text(page?.waits ?? "Getting its models")
+                    Text(page?.waits ?? "Loading models")
                         .font(.control)
                         .foregroundStyle(look.quiet)
                         .fixedSize(horizontal: false, vertical: true)

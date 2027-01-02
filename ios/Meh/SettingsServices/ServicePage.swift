@@ -331,7 +331,7 @@ private struct ServiceToolDetailsView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .outlined(RoundedRectangle(cornerRadius: Rounded.card))
             }
-            if details.isShortened { words("There's more than fits here.") }
+            if details.isShortened { words("Some content isn't shown.") }
         }
         .padding(.bottom, 4)
     }

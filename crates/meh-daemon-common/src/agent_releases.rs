@@ -29,11 +29,11 @@ pub enum ReleaseError {
     Npm(#[from] NpmError),
     #[error(transparent)]
     Google(#[from] GoogleError),
-    #[error("the newest one there is, {0}, is too old")]
+    #[error("the latest version, {0}, is too old")]
     NothingNewer(Version),
-    #[error("the newest one doesn't work with meh yet")]
+    #[error("the latest version isn't supported by meh yet")]
     Held,
-    #[error("the gateway didn't say which one to get")]
+    #[error("the gateway didn't specify a version")]
     Unreadable,
 }
 

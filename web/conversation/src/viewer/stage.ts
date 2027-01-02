@@ -262,7 +262,7 @@ export class Stage {
     this.#larger.disabled = !image || whole * by >= MOST_ZOOM;
     this.#size.disabled = !image || (isAll && whole === 1);
     this.#size.textContent = image ? `${Math.round(whole * by * 100)}%` : "";
-    name(this.#size, isAll ? "Real size" : "Fit");
+    name(this.#size, isAll ? "Actual size" : "Fit");
   }
 
   #wheel(event: WheelEvent) {

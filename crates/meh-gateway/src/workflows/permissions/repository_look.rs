@@ -32,7 +32,7 @@ const ASKED_BEFORE_AN_UPDATE: &str = "meh was updated since it was asked. Ask ag
 const PROJECT_IS_GONE: &str = "the project it was asked in is gone";
 const MAY_BE_ANOTHER: &str = "another repository may have that name now than the one in their extensions, so nothing was added. If it's the right one, they can add it under Settings > Skills, or sign in to GitHub in meh with an account that can see it";
 const MAY_BE_ANOTHER_EXTENSION: &str = "another repository may have that name now than the one in their extensions, so nothing was updated. If it's the right one, they can remove it and add it again under Settings > Extensions";
-const NEEDS_A_SIGN_IN: &str = "It can't be seen without a sign-in, so it's private or it isn't there. meh would use what git on the gateway's computer has, or GitHub's sign-in in meh.";
+const NEEDS_A_SIGN_IN: &str = "This repository isn't publicly visible, so it's private or doesn't exist. meh will use Git credentials on the gateway or your GitHub sign-in.";
 const ISNT_SEEN: &str = "It can't be read from here, neither with git on the gateway's computer nor with GitHub's sign-in in meh, so nothing was added. The name may be wrong or an old one, or an account that can see it has to sign in to GitHub under Settings > Extensions";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,23 +122,23 @@ impl LookForRepository {
             .and_then(|its| settings.target_name(its))
             .unwrap_or_default();
         let its_group = self.skills_group(settings);
-        let title = format!("Look for {repository} with your git sign-in");
-        let declined = format!("You didn't let meh look for {repository}");
+        let title = format!("Check {repository} with your Git sign-in");
+        let declined = format!("Declined checking {repository}");
         let basis = json!(["skills", target_group, its_group]).to_string();
         let Some(group) = its_group else {
             let whose = group_of(target_group.as_ref());
             return Ok(Prompt {
                 title,
-                doing: format!("Looking for {repository}"),
-                done: format!("You let meh look for {repository}"),
+                doing: format!("Checking {repository}"),
+                done: format!("Allowed meh to check {repository}"),
                 declined,
                 question: Question {
-                    title: format!("Look for {repository}?"),
+                    title: format!("Check {repository}?"),
                     text: format!(
-                        "{NEEDS_A_SIGN_IN} If it's there, it joins your skills, for {whose}, all \
-                         off, and the agent learns their names."
+                        "{NEEDS_A_SIGN_IN} If found, it's added to your skills for {whose} with \
+                         all skills off, and the agent can see their names."
                     ),
-                    button: "Look".to_owned(),
+                    button: "Check".to_owned(),
                     ..Question::default()
                 },
                 basis,
@@ -153,16 +153,16 @@ impl LookForRepository {
         let (whose, project) = (group_of(group), on_one_line(&target_name));
         Ok(Prompt {
             title,
-            doing: format!("Saying that you have {repository}"),
-            done: format!("You said that you have {repository}"),
+            doing: format!("Confirming you have {repository}"),
+            done: format!("Confirmed you have {repository}"),
             declined,
             question: Question {
-                title: format!("Say that you have {repository}?"),
+                title: format!("Confirm you have {repository}?"),
                 text: format!(
-                    "You have it already, for {whose}. {project}, where this was asked, doesn't \
-                     get its skills. Nothing changes: the agent only learns that you have it."
+                    "You already have this repository for {whose}. {project} doesn't get its skills. \
+                     Nothing changes, and the agent is only told that you have it."
                 ),
-                button: "Say it".to_owned(),
+                button: "Confirm".to_owned(),
                 ..Question::default()
             },
             basis,
@@ -258,17 +258,17 @@ impl GuardedAction for LookForRepository {
             format!(" Its skills are listed too {}, all off.", its.whose())
         });
         Ok(Ok(Prompt {
-            title: format!("Look for {repository} with your git sign-in"),
-            doing: format!("Looking for {repository}"),
-            done: format!("You let meh look for {repository}"),
-            declined: format!("You didn't let meh look for {repository}"),
+            title: format!("Check {repository} with your Git sign-in"),
+            doing: format!("Checking {repository}"),
+            done: format!("Allowed meh to check {repository}"),
+            declined: format!("Declined checking {repository}"),
             question: Question {
-                title: format!("Look for {repository}?"),
+                title: format!("Check {repository}?"),
                 text: format!(
-                    "{NEEDS_A_SIGN_IN} If it's there, it joins your repositories, and the agent learns which \
-                     extensions it has.{skills}"
+                    "{NEEDS_A_SIGN_IN} If found, it's added to your repositories, and the agent can see \
+                     which extensions it has.{skills}"
                 ),
-                button: "Look".to_owned(),
+                button: "Check".to_owned(),
                 ..Question::default()
             },
             basis: json!(listing).to_string(),

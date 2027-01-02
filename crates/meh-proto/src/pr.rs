@@ -464,7 +464,7 @@ impl PrDetail {
         match self.failed_checks().as_slice() {
             [] => {
                 let cancelled = cancelled_of(&self.checks).join(", ");
-                format!("Checks were cancelled on #{number}: {cancelled}.")
+                format!("Checks were canceled on #{number}: {cancelled}.")
             }
             failed => format!("Checks failed on #{number}: {}.", failed.join(", ")),
         }
@@ -582,7 +582,7 @@ impl PrDetail {
             let author = &review.author;
             news.push(match review.verdict {
                 Verdict::Approved => format!("{author} approved #{number}."),
-                Verdict::ChangesRequested => format!("{author} asked for changes on #{number}."),
+                Verdict::ChangesRequested => format!("{author} requested changes on #{number}."),
                 Verdict::Commented if review.body.is_empty() => continue,
                 Verdict::Commented => format!("{author} commented on #{number}."),
             });
@@ -801,7 +801,7 @@ mod tests {
         let mut new = pr();
         new.checks = vec![cancelled("build")];
         let news = new.news(Some(&pr()));
-        assert_eq!(news, ["Checks were cancelled on #482: build."]);
+        assert_eq!(news, ["Checks were canceled on #482: build."]);
         assert_eq!(new.says_whats_wrong(), [""; 0]);
         let mut before = new.clone();
         before.checks.push(check("test", CheckState::Running));

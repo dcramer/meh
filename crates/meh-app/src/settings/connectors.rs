@@ -527,7 +527,7 @@ impl Shell {
         };
         self.confirm_removal(
             format!("Remove {name}?"),
-            "Agents lose its tools, and your gateway forgets its key or sign-in.",
+            "Agents will lose access to its tools. Your gateway deletes its key or sign-in.",
             vec![],
             "Remove connector",
             then(move |shell, window, cx| {
@@ -547,11 +547,8 @@ impl Shell {
             return;
         };
         let (title, usual) = match server {
-            McpServer::Command { .. } => (
-                "Which environment variable? Something like LINEAR_API_KEY.",
-                "",
-            ),
-            McpServer::Http { .. } => ("Which header does the key go in?", "Authorization"),
+            McpServer::Command { .. } => ("Environment variable name, such as LINEAR_API_KEY.", ""),
+            McpServer::Http { .. } => ("HTTP header name for this key", "Authorization"),
         };
         self.ask_for(
             title,
@@ -572,7 +569,7 @@ impl Shell {
     ) {
         self.ask_for_secret(
             format!(
-                "What's {}? Your gateway keeps it for every device that needs it.",
+                "Enter the value for {}. Your gateway stores it for all your devices.",
                 servers::quoted(&name)
             ),
             move |_, value, _, _| {

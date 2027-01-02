@@ -188,7 +188,7 @@ async function handleBridgeRequest(raw) {
     const kb = Math.max(1, Math.round(bytes.byteLength / 1024));
     const ok = await confirmAction(
       "Download file?",
-      `This shared artifact wants to save "${name}" (${kb} KB, ${mime}) to your computer.`,
+      `Save "${name}" (${kb} KB, ${mime}) from this shared artifact?`,
       "Download",
     );
     if (!ok) return replyPort(id, false, "cancelled");
@@ -288,7 +288,7 @@ async function sendReport(report) {
     const res = await fetch("/api/report", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(report) });
     return res.ok ? null : (await res.json()).error;
   } catch {
-    return "Couldn’t send it. Try again.";
+    return "Couldn’t send report. Try again.";
   }
 }
 

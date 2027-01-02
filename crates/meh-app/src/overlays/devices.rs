@@ -352,14 +352,14 @@ mod tests {
     fn tooltip_trims_trailing_periods_and_empty_parts() {
         let about = join_about([
             "atlas".to_owned(),
-            "It'll try again within a day.".to_owned(),
+            "meh will try again within a day.".to_owned(),
             String::new(),
             "2 of 16 agents running".to_owned(),
             "42% CPU".to_owned(),
         ]);
         assert_eq!(
             about,
-            "atlas · It'll try again within a day · 2 of 16 agents running · 42% CPU"
+            "atlas · meh will try again within a day · 2 of 16 agents running · 42% CPU"
         );
     }
 

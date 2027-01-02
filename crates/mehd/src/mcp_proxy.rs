@@ -62,7 +62,7 @@ pub mod skills;
 mod structured_output;
 mod tool_arguments;
 
-const LOOK_IN_SETTINGS: &str = ". What it printed is in Settings, under Connectors";
+const LOOK_IN_SETTINGS: &str = ". What it printed is in Settings > Connectors";
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_PAGE_BYTES: usize = 8 * 1024 * 1024;
 

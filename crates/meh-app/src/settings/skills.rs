@@ -439,11 +439,11 @@ impl Shell {
         let rows = found.map(|skill| self.skill_line(it, skill, false, cx));
         let rows = rows.collect();
         let empty = match it.is.skills.is_empty() {
-            true => "None that agents could use",
-            false => "No skill is called that",
+            true => "No compatible skills found",
+            false => "No matching skills",
         };
         let more = it.is.has_more.then(|| {
-            let more = ui::quiet("And more, which meh left out", cx);
+            let more = ui::quiet("Some items aren't shown", cx);
             more.px(px(16.)).pt(px(10.)).into_any_element()
         });
         SwitchList::new("Skills", it.is.how_many_on(), total)

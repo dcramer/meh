@@ -1302,7 +1302,7 @@ async fn a_tried_server_starts_only_once_somebody_at_the_app_agreed_to_exactly_t
             .contains("this device can't agree to that")
     );
     let why = trial.agrees_as(&remote.app, "0f".into()).await;
-    assert!(why.unwrap_err().contains("it changed while you looked"));
+    assert!(why.unwrap_err().contains("has changed"));
     assert!(!trial.has_agreed() && trial.who().await.is_err());
     assert!(!ran.exists());
 

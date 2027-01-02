@@ -910,7 +910,7 @@
           "can_rename": true,
           "can_manage": true,
           "removal": {
-            "says": "It's cut off right away.",
+            "says": "It will disconnect immediately.",
             "commands": [
               "meh setup uninstall"
             ]

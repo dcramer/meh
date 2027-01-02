@@ -39,7 +39,7 @@ impl Shell {
         offers.retain(|it| is_match(&search, it));
         found.retain(|it| is_match(&search, it));
         others.retain(|it| search.finds(&it.name, &[Some(it.leads_to.as_str())]));
-        let about = format!("Something new you add here is only for {name}.");
+        let about = format!("New connectors you add here are only used in {name}.");
         let shell = cx.weak_entity();
         let head = Head::new(TITLE)
             .below(self.at, &shell, cx)

@@ -389,7 +389,7 @@ fn a_drawing_behind_many_local_pages_is_still_found() {
             |said: &Value| [&said["things"], &said["rows"]].map(|its| its[0]["name"].clone());
         let said = its.until(|said| {
             let kind = said["heard"].as_str().unwrap_or_default();
-            assert_ne!(said["says"], "Nothing to look at yet.", "{said}");
+            assert_ne!(said["says"], "Nothing here yet.", "{said}");
             ["overview", "things"].contains(&kind) && rows(said).contains(&json!("2"))
         });
         assert_eq!(said["all"], Value::Null);
@@ -737,7 +737,7 @@ fn an_empty_thread_and_an_older_gateway_say_so() {
     its.says
         .will_say_to(PANELS, Ok(json!({"tabs": [], "as_of": "1"})));
     let said = its.list_with(is_early);
-    assert_eq!(said["says"], "Nothing to look at yet.");
+    assert_eq!(said["says"], "Nothing here yet.");
 
     its.has(None);
     let why = sentence(&needs_a_newer_mehd("atlas"));
@@ -908,7 +908,7 @@ fn a_list_with_anything_in_it_isnt_called_empty() {
         its.says
             .will_say_to(PANELS, Ok(json!({"tabs": [], "as_of": "1"})));
     };
-    let is_empty = |said: &Value| said["says"] == "Nothing to look at yet.";
+    let is_empty = |said: &Value| said["says"] == "Nothing here yet.";
     let mut its = listing();
     has_nothing(&mut its);
     its.list_with(is_empty);
@@ -980,7 +980,7 @@ fn away_from_the_gateway_the_list_shows_what_it_kept() {
     let why = |said: &Value| said["heard"] == "things" && !said["says"].is_null();
     assert_eq!(
         its.until(why)["says"],
-        "Can't reach atlas. They'll show once it's back."
+        "Can't reach atlas. Items will appear once it's back online."
     );
 }
 

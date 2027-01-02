@@ -102,7 +102,7 @@ fn last_window_closed(cx: &mut App) {
     cx.show_system_notification(SystemNotification {
         tag: "tray".into(),
         title: "meh is still running".into(),
-        body: "It's in the tray. Quit it there if you meant it.".into(),
+        body: "To quit, use the tray icon.".into(),
         actions: vec![],
     });
 }

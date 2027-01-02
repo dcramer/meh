@@ -40,13 +40,13 @@ impl Screen {
         let sees_all = ui::icon_toggle(
             "screen-whole",
             "scan",
-            "See it all",
+            "Fit to screen",
             sees_it_all(&self.its, self.sight.keeps),
             holes,
             cx,
         )
         .on_click(cx.listener(|screen, _, window, cx| screen.keeps(Keeps::All, window, cx)));
-        let takes = "Add a picture to your message";
+        let takes = "Add an image to your message";
         let takes = ui::icon_button("screen-picture", "camera", takes, holes, cx).on_click(
             cx.listener(|screen, _, _, cx| {
                 if let Some(picture) = screen.picture() {

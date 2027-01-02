@@ -160,7 +160,7 @@ async fn a_connector_that_isnt_used_in_this_project_doesnt_exist_for_the_agent()
     service.is_used_in(LegacyScope::Project(ProjectId::made_at(7)).into());
     let (_, heard) = library.hears(id).await;
     assert!(
-        heard.contains("isn't used in this project any more"),
+        heard.contains("isn't used in this project anymore"),
         "{heard}"
     );
     let nobody = Library::unlisted(&["ship"]).await;
@@ -179,7 +179,7 @@ async fn a_connector_that_isnt_used_in_this_project_doesnt_exist_for_the_agent()
 #[tokio::test]
 async fn a_connector_that_changes_or_goes_ends_the_request() {
     for (is_gone, says) in [
-        (true, "isn't used in this project any more"),
+        (true, "isn't used in this project anymore"),
         (false, "its sign-in or its key changed since"),
     ] {
         let service = Service::new().await;

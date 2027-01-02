@@ -76,7 +76,7 @@ async fn repos_come_along_to_a_new_folder_for_clones() {
 
     std::fs::create_dir_all(new.join("repo/notes")).unwrap();
     let why = repos.clones_to(&new, true).await.unwrap_err().to_string();
-    assert!(why.contains("something at that path already"), "{why}");
+    assert!(why.contains("that path already exists"), "{why}");
     repos.is_shown_at(&old.join("repo"), None).await;
     std::fs::remove_dir_all(new.join("repo")).unwrap();
 

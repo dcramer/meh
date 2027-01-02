@@ -994,7 +994,7 @@ fn a_refused_setting_is_undone_with_why_and_the_next_one_still_goes() {
     else {
         panic!("{:?}", driven.said);
     };
-    assert_eq!(problem.what, "Couldn't change that");
+    assert_eq!(problem.what, "Couldn't save setting");
     assert!(!problem.why.is_empty());
     let name = its_name(&atlas, &driven.board.index);
     assert_eq!(name.as_deref(), Some("api"));
@@ -1073,7 +1073,7 @@ fn a_setting_thats_too_large_is_undone_and_the_next_one_still_goes() {
     });
     driven.board.change(Change::AutomaticUpdates { on: false });
     let why = why_it_was_undone(&mut driven);
-    assert_eq!(why, "64 KB is the most it can be");
+    assert_eq!(why, "Maximum size is 64 KB");
     driven.until("the next one goes", |_| atlas.index().state.no_updates);
 }
 
@@ -1320,7 +1320,7 @@ fn an_app_in_doubt_gets_a_new_key_only_if_that_one_is_trusted() {
     let link = moved_away(&atlas, &DeviceKey::generate());
     let before = atlas.index().state.devices;
     let refused = atlas.reconnects(&link, vec![atlas.address()]).unwrap_err();
-    assert!(refused.contains("in the app on desktop."), "{refused}");
+    assert!(refused.contains("in meh on desktop."), "{refused}");
     assert_eq!(atlas.index().state.devices, before, "the new device left");
 
     atlas.only_app_leaves();

@@ -65,10 +65,10 @@ const LOOKING_AGAIN: Duration = Duration::from_secs(5);
 const ELICIT_WITHIN: Duration = Duration::from_secs(60 * 60);
 const RESOURCE_READ_WITHIN: Duration = Duration::from_secs(10);
 const LISTED_WITHIN: Duration = Duration::from_secs(10);
-const ANOTHER_SIGN_IN: &str = "somebody signed in to it again. Try again";
-pub(super) const NOBODY_LOOKED: &str = "nobody has looked at its tools yet";
-const ANOTHER_VERSION: &str = "its connector has another version now";
-const NOT_SAID: &str = "its connector didn't say if it still has that skill";
+const ANOTHER_SIGN_IN: &str = "someone signed in to it again. Try again";
+pub(super) const NOBODY_LOOKED: &str = "its tools haven't been checked yet";
+const ANOTHER_VERSION: &str = "its connector has a different version now";
+const NOT_SAID: &str = "its connector didn't confirm that it still has that skill";
 const NOT_THERE: &str = "it was removed or changed since this agent started";
 
 #[derive(Clone, Debug, Default, PartialEq)]

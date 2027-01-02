@@ -131,16 +131,16 @@ impl BuildStatus {
             (of, _) => of.to_string(),
         };
         match self.approval.as_deref() {
-            Some([]) => return format!("{of} waits for an approval."),
+            Some([]) => return format!("{of} is waiting for approval."),
             Some(environments) => {
-                return format!("{of} waits for an approval: {}.", environments.join(", "));
+                return format!("{of} is waiting for approval: {}.", environments.join(", "));
             }
             None => {}
         }
         let [failed, cancelled] = [failed_of, cancelled_of].map(|named| named(&self.checks));
         match (self.state(), &self.of) {
             (Checks::Failing, _) if failed.is_empty() && !cancelled.is_empty() => {
-                format!("{of} was cancelled: {}.", cancelled.join(", "))
+                format!("{of} was canceled: {}.", cancelled.join(", "))
             }
             (Checks::Failing, _) if failed.is_empty() => format!("{of} failed."),
             (Checks::Failing, _) => format!("{of} failed: {}.", failed.join(", ")),
@@ -152,7 +152,7 @@ impl BuildStatus {
             }
             (Checks::Pending, _) => format!("{of} is still running."),
             (Checks::None, _) => match self.ended {
-                Some(BuildOutcome::Cancelled) => format!("{of} was cancelled."),
+                Some(BuildOutcome::Cancelled) => format!("{of} was canceled."),
                 Some(BuildOutcome::NotFound) => format!("GitHub can't find {of}."),
                 _ => format!("{of} has no checks."),
             },
@@ -229,7 +229,7 @@ mod tests {
         );
         assert_eq!(
             says(&run, Some(BuildOutcome::Cancelled), &[("test", Passed)]),
-            is(Checks::None, "Release was cancelled.")
+            is(Checks::None, "Release was canceled.")
         );
         assert_eq!(
             says(&run, Some(BuildOutcome::Passed), &[("test", Passed)]),
@@ -253,11 +253,11 @@ mod tests {
         for (approval, said) in [
             (
                 serde_json::json!(["release", "site"]),
-                "Release v0.3.0 waits for an approval: release, site.",
+                "Release v0.3.0 is waiting for approval: release, site.",
             ),
             (
                 serde_json::json!([]),
-                "Release v0.3.0 waits for an approval.",
+                "Release v0.3.0 is waiting for approval.",
             ),
         ] {
             let built = its(approval);

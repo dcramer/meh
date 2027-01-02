@@ -24,7 +24,7 @@ use tokio::sync::watch;
 const TOKEN_LIFE: Duration = Duration::from_secs(10 * 60);
 const MOST_TOKENS: usize = 16;
 const TURNED_OFF: &str =
-    "this device doesn't have permission. Enable it in Settings → Devices on another device";
+    "this device doesn't have permission. Turn it on in Settings > Devices on another device";
 const NAMES_NO_SCOPE: &str = "nobody may do that, since it doesn't say who may";
 const TICKET_LIFE: Duration = Duration::from_secs(10 * 60);
 
@@ -515,7 +515,7 @@ pub fn not_itself(caller: DeviceId, device: DeviceId) -> Result<()> {
     if caller != device {
         return Ok(());
     }
-    let why = "a device can't do that to itself. Do it on another one of yours";
+    let why = "a device can't do that to itself. Use another device";
     Err(GatewayError::Worker(why.into()))
 }
 

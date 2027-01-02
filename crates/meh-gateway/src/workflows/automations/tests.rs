@@ -288,7 +288,7 @@ fn two_desktop_conflicting_edits_revise_validation_and_format_guard() {
     ))
     .unwrap_err();
     assert!(
-        err_b.to_string().contains("not for the same ones"),
+        err_b.to_string().contains("with different choices"),
         "{err_b}"
     );
 
@@ -305,7 +305,7 @@ fn two_desktop_conflicting_edits_revise_validation_and_format_guard() {
     ))
     .unwrap_err();
     assert!(
-        err_none.to_string().contains("not for the same ones"),
+        err_none.to_string().contains("with different choices"),
         "{err_none}"
     );
 

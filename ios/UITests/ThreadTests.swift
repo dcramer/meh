@@ -183,7 +183,7 @@ final class ThreadTests: PhoneTests {
         field.tap()
         let keyboard = phone.shown(phone.keyboard, "the keyboard, once you tap the field")
         field.typeText("made-up-value")
-        let give = phone.shown(phone.app.webViews.buttons["Give it"].firstMatch, "Give it, above the keyboard")
+        let give = phone.shown(phone.app.webViews.buttons["Send"].firstMatch, "Send, above the keyboard")
         XCTAssertTrue(give.isEnabled, "Give it waits for a value")
         XCTAssertTrue(field.isHittable, "the field is out of sight while you type")
         XCTAssertLessThanOrEqual(field.frame.maxY, keyboard.frame.minY, "the keyboard covers the field")

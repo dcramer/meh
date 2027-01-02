@@ -24,7 +24,7 @@ impl Offer {
         let now = self.choice.effort.as_deref();
         let now = now.map_or_else(|| "its default".to_owned(), in_words);
         Some(format!(
-            "{} has no {lost} effort, so it's on {now}.",
+            "{} doesn't support {lost} effort. Switched to {now}.",
             self.model.name
         ))
     }
@@ -280,7 +280,7 @@ pub(crate) mod tests {
         ];
         let menu = menu(all, &chosen("opus", Some("max")));
         let said: Vec<_> = menu.front.iter().map(Offer::effort_changed).collect();
-        let lost = "Sonnet has no max effort, so it's on high.".to_owned();
+        let lost = "Sonnet doesn't support max effort. Switched to high.".to_owned();
         assert_eq!(said, [None, Some(lost), None, None]);
         let choices: Vec<_> = menu.front.into_iter().map(|its| its.choice).collect();
         let expected = [
@@ -298,7 +298,7 @@ pub(crate) mod tests {
         let menu = menu(all, &chosen("sonnet", Some("xhigh")));
         assert_eq!(
             menu.front[0].effort_changed().as_deref(),
-            Some("Opus has no extra high effort, so it's on its default.")
+            Some("Opus doesn't support extra high effort. Switched to its default.")
         );
     }
 

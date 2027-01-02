@@ -27,8 +27,8 @@ impl Runs {
 fn about(channel: Channel) -> &'static str {
     match channel {
         Channel::Stable => "Releases only.",
-        Channel::Nightly => "A new build each night. It's newer, and it may break.",
-        Channel::Dev => "Only builds of your own.",
+        Channel::Nightly => "A new build every night. It may be unstable.",
+        Channel::Dev => "Only your own builds.",
     }
 }
 

@@ -145,7 +145,7 @@ pub fn notice(index: &Index, space: SpaceId, start: &Start, now: u64) -> Option<
     if waits {
         let on = name(index, device);
         return Some(format!(
-            "{on} is offline. Your message goes out once it's back."
+            "{on} is offline. Your message will be sent when it reconnects."
         ));
     }
     let about = about_its_agent(index, device, profile, refused.is_some(), gets_its_key);

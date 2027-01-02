@@ -51,14 +51,14 @@ pub(super) async fn set_export(gateway: Gateway, caller: Caller, asked: SetExpor
             match typed.filter(|key| !key.is_empty()) {
                 Some(key) if header.is_some() => {
                     if HeaderValue::from_str(key).is_err() {
-                        return refuses("That key has something in it that can't be sent.");
+                        return refuses("This key contains characters that can't be sent.");
                     }
                     let given = Some(Given::ByYou);
                     step.secrets()
                         .set(&SecretId::Export, key.to_owned(), given)?;
                     step.log("set the key it sends threads with".to_owned());
                 }
-                Some(_) => return refuses("Say which header that key goes in."),
+                Some(_) => return refuses("Enter the header name for this key."),
                 None if header.is_some() => {
                     let goes_to = |export: &Option<meh_link::shared::Export>| {
                         export.as_ref().and_then(|export| export.to.host())
@@ -66,7 +66,7 @@ pub(super) async fn set_export(gateway: Gateway, caller: Caller, asked: SetExpor
                     let is_the_same = goes_to(&had) == goes_to(&is);
                     let name = SecretId::Export.to_string();
                     if !is_the_same || !step.has_secret(&name) {
-                        return refuses("Paste the key that goes in that header.");
+                        return refuses("Enter the key for this header.");
                     }
                 }
                 None => {}
@@ -192,7 +192,7 @@ pub(super) async fn try_export(gateway: Gateway, _: Caller, _: TryExport) -> Res
         let (Trouble::ForNow { why, .. } | Trouble::WithThis(why)) = trouble;
         GatewayError::Worker(why.into())
     };
-    let nowhere = || RpcError::new(RpcErrorKind::Gone, "Say where threads go first.");
+    let nowhere = || RpcError::new(RpcErrorKind::Gone, "Choose where to send threads first.");
     let sender = sender.ok_or_else(nowhere)?.map_err(said)?;
     let mut packer = Packer::new(sender.dialect, &device);
     let full = packer.takes(a_test(now_ms(), user_id, user_name));

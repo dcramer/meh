@@ -61,7 +61,7 @@ const savedState = async (page: Page, { x, y }: Point) => {
 };
 const box = (id: string) => `.box[data-id="${id}"]`;
 const detailsText = (page: Page) => page.tab.inFrame<string>(`const it = document.querySelector("#details"); return it.hidden ? "" : it.innerText`);
-const goToRunning = (page: Page) => page.tab.clickInFrame('[aria-label^="Go to what runs"]');
+const goToRunning = (page: Page) => page.tab.clickInFrame('[aria-label^="Go to active threads"]');
 
 test("what came of a thread is beside it, nothing is on top of another, and only what's near is drawn", async () => {
   const many = Array.from({ length: 120 }, (_, index) => activity(index, index % 11 ? Math.floor(index / 4) : undefined));
@@ -143,11 +143,11 @@ test("keys move it, and one goes back to what runs", async () => {
 
 test("it can show only what runs, and how things were earlier", async () => {
   const page = await open();
-  await page.tab.clickInFrame('[aria-label="Only what runs"]');
+  await page.tab.clickInFrame('[aria-label="Only active threads"]');
   await page.tab.untilInFrame(`return !document.querySelector('${box(`${API}/1`)}')`);
   const ids = (await boxes(page)).map(({ id }) => id);
   assert.deepEqual(new Set(ids), new Set([MAIN, API, `${API}/2`, `${API}/h1`, PAGE]));
-  await page.tab.clickInFrame('[aria-label="Only what runs"]');
+  await page.tab.clickInFrame('[aria-label="Only active threads"]');
   await page.tab.clickInFrame("#time");
   await page.tab.untilInFrame("return document.querySelector('#time').getAttribute('aria-valuenow') === '50'");
   await page.tab.untilInFrame(`return document.querySelector('${box(`${API}/1`)}') && !document.querySelector('${box(`${API}/2`)}')`);

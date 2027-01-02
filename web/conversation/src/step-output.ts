@@ -118,7 +118,7 @@ export function drawStepBody(step: Step, whole: Step | null, id: string, seq: nu
   return [
     shown,
     missing && el("p", {}, missing),
-    code !== null && words.testResult(step) && el("p", {}, `It ended with ${words.withCode(code)}.`),
+    code !== null && words.testResult(step) && el("p", {}, `Exited with ${words.withCode(code)}.`),
     ...values,
     ...links,
   ].filter((node): node is HTMLElement => !!node);

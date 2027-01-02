@@ -25,7 +25,7 @@ pub enum CantMake {
     TooManyPixels(u64),
     #[error("a side is {0} pixels")]
     TooLong(u32),
-    #[error("it takes {0} MB to open")]
+    #[error("it needs {0} MB of memory to open")]
     TooMuchMemory(u64),
     #[error("it isn't a picture that can be opened")]
     Unknown,

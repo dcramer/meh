@@ -203,7 +203,7 @@ export class AppFrame extends Framed {
         const said = messageText(params);
         if (!said) return failed;
         const asked = ["Send this as your message? “", el("span", { class: "address" }, said), "”"];
-        if (!(await this.#confirm(asked, "Send it", "Don't send"))) return failed;
+        if (!(await this.#confirm(asked, "Send", "Don't send"))) return failed;
         return this.#forward(method, { role: "user", content: [{ type: "text", text: said }] });
       }
       case "tools/call":
@@ -219,7 +219,7 @@ export class AppFrame extends Framed {
     const body = at && (await read(at.at));
     if (at && !body) {
       if (this.isAwaited) this.fails();
-      return { error: "That file isn't here." };
+      return { error: "File not found." };
     }
     const answers = (its: { text: string } | { blob: string | ArrayBuffer }, moves: Transferable[] = []): Reply => ({
       result: { contents: [{ uri, mimeType: mime, ...its }] },

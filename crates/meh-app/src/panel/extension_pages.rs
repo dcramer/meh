@@ -703,7 +703,7 @@ impl Shell {
             clicked.is_some() && clicked.map(|it| &it.from) == now.as_ref().map(|it| &it.from);
         if !is_it {
             self.fields.its_view.has_ended();
-            self.failed("Couldn't do that", "That changed meanwhile", cx);
+            self.failed("Couldn't do that", "This page changed. Try again", cx);
         }
         is_it
     }
@@ -967,7 +967,7 @@ impl Shell {
                     shell.look_in_its_view(at.clone(), window, cx);
                 }
             }));
-        Row::new("Couldn't load this")
+        Row::new("Couldn't load page")
             .detail(sentence(&why))
             .refused(true)
             .show_some(back)
@@ -1052,7 +1052,10 @@ mod tests {
         its.awaits();
         assert!(its.takes(shows("acme", Fresh::Coming)));
         assert_eq!(its.view(), Some(&text("acme")));
-        assert!(!its.takes(shows("acme", Fresh::Coming)), "nothing new");
+        assert!(
+            !its.takes(shows("acme", Fresh::Coming)),
+            "no new permissions"
+        );
         assert!(its.is_awaited && !its.waits(), "it may have changed since");
         assert!(its.takes(shows("acme", failed())));
         assert_eq!(its.view(), Some(&text("acme")));
@@ -1091,7 +1094,10 @@ mod tests {
         let up = its.up();
         assert!(up.is_some());
         let is = Fresh::Now;
-        assert!(!its.takes(Shows::Here { answer: same, is }), "nothing new");
+        assert!(
+            !its.takes(Shows::Here { answer: same, is }),
+            "no new permissions"
+        );
         assert!(its.takes(shows("two", Fresh::Now)));
         assert_eq!((its.view(), its.up()), (Some(&text("two")), up));
     }

@@ -42,12 +42,12 @@ const PROJECT_IS_GONE: &str = "the project it was asked in is gone";
 const IS_ANOTHER: &str = "another repository may have that name now";
 const ANOTHER_ACCOUNT: &str = "it was read with another account than the one that's signed in now, so nobody knows if this \
      one may have it";
-const ISNT_LISTED: &str = "that repository isn't in their skills any more";
-const CONNECTOR_IS_GONE: &str = "that connector isn't used in this project any more";
+const ISNT_LISTED: &str = "that repository isn't in their skills anymore";
+const CONNECTOR_IS_GONE: &str = "that connector isn't used in this project anymore";
 const CONNECTOR_CHANGED: &str = "that connector, its sign-in or its key changed since";
 const MAY_BE_ANOTHER: &str = "another repository may have that name now than the one in their extensions. If it's the right one, they can add it under Settings > Skills";
 const CANT_TELL_YET: &str = "GitHub can't say right now if that's the repository in their extensions. Ask again later, an hour at most";
-const HAS_NO_FILES: &str = "its files aren't there any more. Ask for it again";
+const HAS_NO_FILES: &str = "its files aren't there anymore. Ask for it again";
 const MOST_NAMED: usize = 5;
 const SHORT_COMMIT: usize = 7;
 
@@ -522,18 +522,18 @@ impl AddSkills {
         let names = joined(&names);
         let text = match now.is_another {
             true => format!(
-                "You have a repository called {from} already, for {group}, but this may be \
-                 another one. {project}, where this was asked, doesn't use it."
+                "You already have a repository called {from} for {group}, but this may be a \
+                 different one. {project} doesn't use it."
             ),
             false => format!(
-                "You have {from} already, for {group}, and {names} {is} turned on there. \
-                 {project}, where this was asked, doesn't get {them}."
+                "You already have {from} for {group}, and {names} {is} turned on there. {project} \
+                 doesn't get {them}."
             ),
         };
         Question {
-            title: format!("Say that you have {from}?"),
-            text: format!("{text} Nothing changes: the agent only learns that you have it."),
-            button: "Say it".to_owned(),
+            title: format!("Confirm you have {from}?"),
+            text: format!("{text} Nothing changes, and the agent is only told that you have it."),
+            button: "Confirm".to_owned(),
             source: self.repository.as_ref().map(RequestedRepository::shown),
             ..Question::default()
         }
@@ -561,8 +561,8 @@ impl AddSkills {
                     ("They're", "them")
                 };
                 format!(
-                    "You have {from} already, for {group}. {they} turned on there, and {project}, \
-                     where this was asked, doesn't get {them}."
+                    "You already have {from} for {group}. {they} turned on there, but {project} \
+                     doesn't get {them}."
                 )
             }
         };
@@ -572,8 +572,8 @@ impl AddSkills {
         };
         let on = now.states.len() - now.to_turn_on.len();
         let others = (on > 0).then(|| match on {
-            1 => " The other one it asked for is on there already.".to_owned(),
-            _ => format!(" The other {on} it asked for are on there already."),
+            1 => " The other requested skill is already turned on there.".to_owned(),
+            _ => format!(" The other {on} requested skills are already turned on there."),
         });
         format!("{first}{} {versions}", others.unwrap_or_default())
     }
@@ -726,8 +726,8 @@ impl GuardedAction for AddSkills {
         };
         let (doing, done) = match names.is_empty() {
             true => (
-                format!("Saying that you have {from}"),
-                format!("You said that you have {from}"),
+                format!("Confirming you have {from}"),
+                format!("Confirmed you have {from}"),
             ),
             false => (
                 format!("Turning on {what}"),

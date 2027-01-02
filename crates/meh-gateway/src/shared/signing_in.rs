@@ -1,7 +1,7 @@
 use meh_link::oauth_callback::PATH;
 use serde_json::{Value, json};
 
-pub const NOT_OPEN: &str = "that sign-in isn't open any more. Start again";
+pub const NOT_OPEN: &str = "that sign-in is no longer active. Start again";
 
 pub fn comes_back_to_this_device(redirect: &str) -> bool {
     let port = redirect.strip_prefix("http://127.0.0.1:");

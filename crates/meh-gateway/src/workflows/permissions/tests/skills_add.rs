@@ -360,9 +360,9 @@ async fn only_what_was_in_the_question_can_be_left_out_and_never_all_of_it() {
     let hash_of_a_part = library.office.question(part).unwrap().hash;
     let id = library.asked("1", &["a", "b"]).await;
     for (leaves_out, says) in [
-        (&["c"] as &[_], "isn't in this question"),
-        (&["a", "nothing"], "isn't in this question"),
-        (&["a", "b"], "leaves everything out"),
+        (&["c"] as &[_], "isn't in this request"),
+        (&["a", "nothing"], "isn't in this request"),
+        (&["a", "b"], "everything is excluded"),
     ] {
         let why = library.why_not(id, leaves_out);
         assert!(why.contains(says), "{why}");
@@ -485,7 +485,7 @@ async fn without_room_for_all_none_is_on() {
     library.office.works();
     library.says_yes(id, &[]);
     let trouble = library.waits_again(id).await;
-    assert!(trouble.contains("1 GB of skills"), "{trouble}");
+    assert!(trouble.contains("the 1 GB limit"), "{trouble}");
     assert_eq!(library.on(), ["large"]);
     assert_eq!(library.files(), 2);
 }
@@ -566,7 +566,7 @@ async fn nothing_is_prepared_while_the_question_would_be_another() {
     let look = Look::new(gateway.clone());
     let why = AddSkills::prepare(&look, &approval()).await.map(drop);
     let why = why.unwrap_err().to_string();
-    assert!(why.contains("changed since you said yes"), "{why}");
+    assert!(why.contains("changed after you approved it"), "{why}");
     let turned = skills::tests::turns(gateway, &library.from, "a", None);
     turned.await.unwrap();
     let (approval, ready) = (approval(), AddSkills::prepare(&look, &approval()).await);
@@ -591,7 +591,7 @@ async fn an_answer_to_the_question_before_a_failure_doesnt_pass_for_the_one_afte
     library.hears(id).await;
     let late = library.says_yes_without(id, &first, &[]);
     let why = late.unwrap_err().to_string();
-    assert!(why.contains("not for the same ones"), "{why}");
+    assert!(why.contains("with different choices"), "{why}");
     let repeated = library.says_yes_without(id, &first, &["b"]);
     assert_eq!(repeated.unwrap(), None);
     assert_eq!(library.on(), ["a"]);
@@ -612,7 +612,7 @@ async fn a_second_yes_to_other_skills_hears_that_it_doesnt_count() {
         for other in [&[][..], &["a"]] {
             let why = library.says_yes_without(id, &looked, other);
             let why = why.unwrap_err().to_string();
-            assert!(why.contains("not for the same ones"), "{why}");
+            assert!(why.contains("with different choices"), "{why}");
         }
     }
     assert_eq!(library.on(), ["a"]);
@@ -723,8 +723,8 @@ async fn skills_of_another_group_go_on_there_and_the_agent_hears_it_cant_load_th
     let text = library.office.question(id).unwrap().question.text;
     assert!(
         text.starts_with(
-            "You have Acme/skills already, for projects in Work. It's turned on there, and shop, \
-             where this was asked, doesn't get it."
+            "You already have Acme/skills for projects in Work. It's turned on there, but shop \
+             doesn't get it."
         ),
         "{text}"
     );

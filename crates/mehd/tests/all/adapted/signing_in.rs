@@ -387,7 +387,7 @@ async fn a_sign_in_stays_with_the_extension_and_the_agent_it_began_for() {
     *adapter = format!("{adapter}\n").into();
     device.knows_of(&newer, acme(), None).await;
     let refused = device.types(2, "dana").await.unwrap_err();
-    assert_eq!(refused, "Acme was updated meanwhile. Sign in again");
+    assert_eq!(refused, "Acme was updated in the meantime. Sign in again");
 
     let key = Account::key("sk-1234");
     device.knows_of(&newer, Harness::IN_MEH[0], Some(key)).await;

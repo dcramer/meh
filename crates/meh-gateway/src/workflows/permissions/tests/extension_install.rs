@@ -503,7 +503,7 @@ async fn a_private_repository_takes_a_yes_to_look_and_a_yes_to_install() {
     let with = || json!({"extension": "toy", "repository": PUBLIC});
     let look = shop.asked("1", with()).await;
     let title = shop.office.question(look).unwrap().question.title;
-    assert_eq!(title, "Look for acme/tools?");
+    assert_eq!(title, "Check acme/tools?");
     assert!(!shop.sign_in_was_used());
     let heard = shop.says_yes_and_hears(look).await;
     assert!(heard.contains("Its extensions: toy."), "{heard}");
@@ -679,7 +679,7 @@ async fn one_thats_used_only_elsewhere_is_asked_for_as_if_it_was_new() {
     let changed = Files::new()
         .with_tools("toy")
         .file("extensions/toy/new.mjs", "");
-    for (at, text) in ["You have it already", "look at what changed first"]
+    for (at, text) in ["It's already installed", "review the changes first"]
         .iter()
         .enumerate()
     {
@@ -743,7 +743,7 @@ async fn a_question_about_what_they_have_doesnt_say_a_repository_is_added() {
     });
     let id = shop.asked_for_toy("2").await;
     let question = shop.office.question(id).unwrap().question;
-    assert!(question.text.contains("You have it already"));
+    assert!(question.text.contains("It's already installed"));
     let detail = question.source.unwrap().detail;
     assert!(!detail.contains("Also adds"), "{detail}");
     shop.says_yes_and_hears(id).await;
@@ -819,7 +819,7 @@ async fn an_approved_look_allows_the_sign_in_for_that_name_only() {
     shop.repository.is_renamed("Corp/secret");
     shop.looks_again();
     let why = shop.trouble(JobKind::ExtensionRepositories).await;
-    assert!(why.contains("leads to Corp/secret now"), "{why}");
+    assert!(why.contains("now redirects to Corp/secret"), "{why}");
     assert!(!shop.repository.was_signed_for("corp/secret"));
     shop.adds_in_settings().await;
     shop.is_read(JobKind::ExtensionRepositories).await;

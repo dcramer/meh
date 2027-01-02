@@ -117,5 +117,5 @@ async fn must_be_trusted(paired: &Paired, key: &DeviceKey) -> Result<(), String>
     }
     let apps = index.state.device_names(index.may_answer.iter().copied());
     let next = how_to_settle(&apps, &paired.gateway_name);
-    Err(format!("there's still a question about this app. {next}"))
+    Err(format!("this app is still waiting for approval. {next}"))
 }

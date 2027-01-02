@@ -283,7 +283,7 @@ private fun NotifyRow(gateway: Gateway) {
                         style = Type.sans(Size.control, FontWeight.SemiBold), color = look.text
                     )
                     Text(
-                        "Turn them on in system settings to hear from meh.",
+                        "Turn them on in system settings to get notified.",
                         style = Type.control, color = look.quiet
                     )
                 }
@@ -316,7 +316,7 @@ private fun NotifyRow(gateway: Gateway) {
                             style = Type.sans(Size.control, FontWeight.SemiBold), color = look.text
                         )
                         Text(
-                            "You'll always hear when one needs you.",
+                            "You'll always be notified when a thread needs you.",
                             style = Type.control, color = look.quiet
                         )
                     }
@@ -403,9 +403,9 @@ private fun Settings(gateway: Gateway, device: String, showSidebar: (() -> Unit)
         }) {
             Text(
                 when (gateway.standing) {
-                    is Standing.Offline -> "It forgets $name, which can't be reached, so remove this $device there too."
-                    is Standing.Suspended -> "It forgets $name. This $device is blocked, so remove it there too."
-                    else -> "It forgets $name, and the gateway forgets it."
+                    is Standing.Offline -> "This $device will disconnect, but $name can't be reached. Remove this $device there too."
+                    is Standing.Suspended -> "This $device will disconnect from $name. It's blocked, so remove it there too."
+                    else -> "This $device will disconnect from $name. You can pair it again later."
                 },
                 style = Type.reading, color = look.quiet
             )

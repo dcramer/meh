@@ -260,10 +260,10 @@ impl Actor {
             let bytes = asked.await;
             meh_telemetry::blocking(move || {
                 let said = bytes
-                    .map_err(|error| ("Couldn't copy that".to_owned(), paired::words(&error)))
+                    .map_err(|error| ("Couldn't copy item".to_owned(), paired::words(&error)))
                     .and_then(|bytes| {
                         copied(&block, bytes, &handed)
-                            .map_err(|error| ("Couldn't copy that".to_owned(), error.to_string()))
+                            .map_err(|error| ("Couldn't copy item".to_owned(), error.to_string()))
                     });
                 let _ = done.send(Done::Copied(generation, said));
             });
@@ -284,10 +284,10 @@ impl Actor {
             let bytes = asked.await;
             meh_telemetry::blocking(move || {
                 let said = bytes
-                    .map_err(|error| ("Couldn't copy that".to_owned(), paired::words(&error)))
+                    .map_err(|error| ("Couldn't copy item".to_owned(), paired::words(&error)))
                     .and_then(|bytes| {
                         copied(&block, bytes, &handed)
-                            .map_err(|error| ("Couldn't copy that".to_owned(), error.to_string()))
+                            .map_err(|error| ("Couldn't copy item".to_owned(), error.to_string()))
                     });
                 let _ = done.send(Done::Copied(generation, said));
             });

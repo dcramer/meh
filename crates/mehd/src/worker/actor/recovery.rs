@@ -140,7 +140,7 @@ impl Actor {
             let error = error.unwrap_or_else(|| {
                 let what = match by {
                     CutOff::Agent => "The agent stopped unexpectedly",
-                    CutOff::Meh | CutOff::Unknown => "This was running when meh restarted",
+                    CutOff::Meh | CutOff::Unknown => "This thread was running when meh restarted",
                 };
                 what.to_owned()
             });
@@ -220,7 +220,9 @@ impl Actor {
             change.and(self.pause_or_finish_stop(&mut local, by, Duration::ZERO));
         } else if was_working {
             let error = error.trim_end_matches('.');
-            let error = format!("{error}. It keeps being cut off, so now it waits for you.");
+            let error = format!(
+                "{error}. This thread was interrupted repeatedly. Send a message to continue."
+            );
             change
                 .items
                 .extend(self.resume_items_for_session(&local, by));

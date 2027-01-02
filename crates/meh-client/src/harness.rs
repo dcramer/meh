@@ -11,7 +11,7 @@ pub struct SeenElsewhere {
 pub const CHATGPT: SeenElsewhere = SeenElsewhere {
     on: "ChatGPT",
     page: "https://chatgpt.com/settings/usage",
-    about: "OpenAI doesn't say how much is left of a plan your gateway is signed in to.",
+    about: "OpenAI doesn't report remaining usage for a plan your gateway is signed in to.",
 };
 
 pub fn limits_seen_elsewhere(account: &Account) -> Option<&'static SeenElsewhere> {

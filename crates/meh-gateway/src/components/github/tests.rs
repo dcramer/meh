@@ -552,7 +552,11 @@ async fn one_look_is_for_all_threads_and_each_device_hears_what_changed_once() {
         &two,
         vec![(c, with(2, Some(Awaited::Checks { pr: None })))],
     );
-    assert_eq!(github.asked(), Vec::<Vec<u64>>::new(), "nobody signed in");
+    assert_eq!(
+        github.asked(),
+        Vec::<Vec<u64>>::new(),
+        "the sign-in wasn't completed"
+    );
     is_signed_in(&bench, now_ms() + 8 * HOUR);
     for number in [1, 2] {
         is_shown(&bench, number, "it was so").await;
@@ -807,7 +811,7 @@ async fn nobody_waits_for_a_gateway_that_moved() {
     bench.gateway.freeze("desk").unwrap();
     let refused = get(&bench.gateway, &id(1), Duration::ZERO).await;
     let why = refused.unwrap_err().to_string();
-    assert!(why.contains("desk is taking over"), "{why}");
+    assert!(why.contains("moving to desk"), "{why}");
     assert_eq!(github.asked().len(), 0);
 }
 

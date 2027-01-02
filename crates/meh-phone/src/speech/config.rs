@@ -28,9 +28,9 @@ impl Pick {
 
     fn about(self) -> &'static str {
         match self {
-            Self::Off => "Takes the Talk button away.",
+            Self::Off => "Hides the Talk button.",
             Self::Apple => "Comes with iOS.",
-            Self::Nemotron => "Gets more code words right.",
+            Self::Nemotron => "More accurate with code and technical terms.",
         }
     }
 }
@@ -95,7 +95,7 @@ impl Fetch {
 
     fn line(&self) -> String {
         match self {
-            Self::Waits => "Waits for Wi-Fi.".into(),
+            Self::Waits => "Waiting for Wi-Fi".into(),
             Self::Getting(percent) => format!("Downloading, {percent}%"),
             Self::Preparing => "Getting ready".into(),
             Self::Failed(why) => formatting::sentence(why),

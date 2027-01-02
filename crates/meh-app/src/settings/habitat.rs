@@ -7,7 +7,7 @@ use gpui_kit::*;
 use meh_link::{api::settings::Change, habitat::HabitatKind};
 use meh_proto::id::{DeviceId, ProjectId};
 
-const AS_THE_REST: &str = "Same as the rest";
+const AS_THE_REST: &str = "Use default";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HabitatOf {
@@ -51,7 +51,7 @@ impl Shell {
         let picked = self.picked_habitat(of, cx);
         let cant = self.lacks_what_a_sandbox_needs(of, cx);
         let detail = match (of, picked) {
-            _ if cant => "It isn't on GitHub, which a sandbox needs.",
+            _ if cant => "This project isn't on GitHub, which sandboxes require.",
             (HabitatOf::Everything, Some(HabitatKind::Sandbox)) => {
                 "Where new threads run. Chats stay in a worktree."
             }

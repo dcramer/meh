@@ -2198,7 +2198,7 @@ async fn refresh_file_updates_open_markdown_image_and_gallery_with_fresh_blob_id
                 .unwrap()
                 .get(&asked.link)
                 .cloned()
-                .ok_or_else(|| ClientError::GaveUp("that file is gone".into()))?;
+                .ok_or_else(|| ClientError::GaveUp("that file no longer exists".into()))?;
             let size = entry.bytes.len() as u64;
             let same = !asked.mark.is_empty() && asked.mark == entry.mark && asked.from <= size;
             let from = if same { asked.from } else { 0 };

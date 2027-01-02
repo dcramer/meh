@@ -263,7 +263,7 @@ async fn a_refused_sign_in_gives_its_reason_and_not_an_address_only_meh_knows() 
     let repo = remote.checkout(FAILS);
     remote.gateway.closes();
     let why = fetch(&repo, Some(&remote.proxy)).unwrap_err().to_string();
-    let ends = "\nmeh's GitHub sign-in couldn't get in either: nobody gets in";
+    let ends = "\nmeh's GitHub sign-in also failed to authenticate: nobody gets in";
     assert_eq!(why, format!("{NO_SIGN_IN}{ends}"));
     let alone = format!(
         "fatal: unable to access '{}/acme/api.git/': down",

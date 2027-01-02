@@ -20,6 +20,6 @@ export const model: Component<Files> = {
     };
     const given = previewIn(block);
     const of = given ?? (from && block);
-    return frames.show(new AppFrame(its, speaks, of && { of, isTheFile: !given, opens: "Turn in 3D", icon: "turns" }));
+    return frames.show(new AppFrame(its, speaks, of && { of, isTheFile: !given, opens: "View in 3D", icon: "turns" }));
   },
 };

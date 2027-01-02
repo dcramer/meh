@@ -161,7 +161,7 @@ fn what_that_means(problem: CliError, home: &Home, config: &Config) -> CliError 
     }
     let why = home.last_failure().map(|why| format!("Last time: {why}"));
     let until_then = match &config.role {
-        Role::Worker { .. } => "Until it runs, threads here stand still.",
+        Role::Worker { .. } => "Threads on this device are paused until it runs.",
         _ => "Until it runs, your apps and other devices can't connect.",
     };
     let details = why.into_iter().chain([until_then.to_owned()]);
@@ -182,7 +182,7 @@ async fn ask_the_gateway(is_connected: bool, out: Out) -> Option<Reach> {
         Err(why) => {
             if is_connected && knows_the_rest {
                 out.say(format!(
-                    "Couldn't ask your gateway about your other devices: {}",
+                    "Couldn't fetch your other devices from your gateway: {}",
                     why.text
                 ));
             }

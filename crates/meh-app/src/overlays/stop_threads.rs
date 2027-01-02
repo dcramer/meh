@@ -244,9 +244,9 @@ impl StopThreads {
         } else {
             let heading = self.heading().expect("threads are listed");
             let loss = match threads.len() {
-                1 => "Stopping ends the turn. Files it changed stay as they are.",
-                2 => "Stopping ends both turns. Files they changed stay as they are.",
-                _ => "Stopping ends their turns. Files they changed stay as they are.",
+                1 => "Stopping ends the turn. Modified files stay as they are.",
+                2 => "Stopping ends both turns. Modified files stay as they are.",
+                _ => "Stopping ends all turns. Modified files stay as they are.",
             };
             let rows = threads.iter().map(|listed| row(listed, index, cx));
             content = content

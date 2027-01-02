@@ -33,7 +33,7 @@ impl Silence {
     fn about(&self, shell: &str) -> String {
         may_miss(&match self {
             Self::CouldNotStart => format!("{shell} couldn't start"),
-            Self::Ended => format!("{shell} ended before it said its PATH"),
+            Self::Ended => format!("{shell} exited before printing its PATH"),
             Self::TookTooLong => {
                 format!("{shell} didn't start within {} s", LIMIT.as_secs())
             }

@@ -80,7 +80,7 @@ const LOOKS_AT_WHAT_WAITS_EVERY: Duration = Duration::from_secs(1);
 
 pub use fetched_threads::Brought;
 
-const UNSAVED: &str = "Couldn't save what you're writing";
+const UNSAVED: &str = "Couldn't save your draft";
 
 pub struct Stores {
     pub drafts: Drafts,
@@ -1033,7 +1033,7 @@ impl ClientState {
 
     fn cant_reach(&self) -> String {
         let gateway = self.gateway_name();
-        format!("Can't reach {gateway}. They'll show once it's back.")
+        format!("Can't reach {gateway}. Items will appear once it's back online.")
     }
 
     pub fn has_no_list_yet(&self) -> Option<String> {
@@ -1696,7 +1696,7 @@ impl ClientState {
             now_ms(),
         );
         if let Err(error) = put_back {
-            let what = "Couldn't change that message";
+            let what = "Couldn't edit message";
             self.notice(Notice::Problem(Problem::once(what, error)));
             return None;
         }
@@ -1744,7 +1744,10 @@ impl ClientState {
                     Gone::Thread => ("Couldn't send your message", "its thread was deleted"),
                     Gone::Project => ("Couldn't start your thread", "its project was removed"),
                     Gone::Space => ("Couldn't send your message", "its space was deleted"),
-                    Gone::Gateway => ("Couldn't send your message", "it was for another gateway"),
+                    Gone::Gateway => (
+                        "Couldn't send your message",
+                        "it belongs to another gateway",
+                    ),
                 };
                 self.notice(Notice::Problem(Problem::once(what, why)));
             }
@@ -1762,7 +1765,7 @@ impl ClientState {
         self.lets_drafts_go();
         self.tells_unsaved_drafts();
         if let Some(error) = self.outbox.couldnt_keep() {
-            let what = "Couldn't keep your message on this device";
+            let what = "Couldn't save your message on this device";
             self.notice(Notice::Problem(Problem::once(what, error)));
         }
         self.show_unstarted();

@@ -12,8 +12,8 @@ use meh_link::{
 use meh_proto::{id::DeviceId, thread::ThreadTarget};
 use std::collections::BTreeSet;
 
-const SKILL_NOT_ASSIGNED: &str = "this device doesn't use that skill any more";
-const SKILL_UNAVAILABLE: &str = "the gateway couldn't get that skill from where it's from";
+const SKILL_NOT_ASSIGNED: &str = "this device doesn't use that skill anymore";
+const SKILL_UNAVAILABLE: &str = "the gateway couldn't download that skill";
 
 pub(super) fn project_uses_source(
     settings: &Settings,

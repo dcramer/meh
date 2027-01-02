@@ -19,7 +19,7 @@ use meh_link::{
 use meh_proto::id::{ArtifactId, DeviceId, SpaceId, ThreadId};
 use std::{collections::BTreeSet, time::Duration};
 
-const STARTED_MORE: &str = "it has started another thread since you looked";
+const STARTED_MORE: &str = "it has since started another thread";
 const HAS_ARTIFACTS: &str = "this space owns artifacts; choose whether to delete or move them";
 const DELETES_WITHIN: Duration = Duration::from_secs(2 * 60);
 

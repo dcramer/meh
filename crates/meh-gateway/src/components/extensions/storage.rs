@@ -21,8 +21,8 @@ use meh_link::{
 use meh_proto::extension::{GitSource, Origin, Package, is_own, own_id};
 use std::collections::BTreeSet;
 
-pub(super) const CHANGED: &str = "that changed since it was shown. Look again";
-const HAS_ANOTHER: &str = "you have another one with that name. Remove it first";
+pub(super) const CHANGED: &str = "that has changed. Review it and try again";
+const HAS_ANOTHER: &str = "another extension has that name. Remove it first";
 
 pub(super) fn refused(why: &str) -> GatewayError {
     GatewayError::Worker(why.into())
@@ -198,7 +198,8 @@ pub(super) fn add(step: &mut Step, asked: AddExtension) -> Result<ApprovalOutcom
     let state = step.mine::<State>();
     let mut offered = catalog::now(state, step.settings(), Version::own()).into_iter();
     let offer = offered.find(|(offer, _)| offer.id == extension);
-    let (offer, yours) = offer.ok_or_else(|| refused("that isn't offered any more. Look again"))?;
+    let (offer, yours) =
+        offer.ok_or_else(|| refused("that's no longer available. Refresh and try again"))?;
     if offer.mark != mark {
         return match agrees_to {
             Some(_) => Ok(ApprovalOutcome::Stale),

@@ -3,7 +3,7 @@ use clap::{Parser, Subcommand};
 use meh_link::{pairing::Code, release::VERSION};
 use std::{net::IpAddr, str::FromStr};
 
-const LISTEN: &str = "Listen on this address only, not on the local network and VPNs it finds. auto finds them again";
+const LISTEN: &str = "Listen on this address only, instead of auto-detected local network and VPN addresses. Use auto to restore detection";
 const FINDS_THEM: &str = "auto";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,7 +50,7 @@ impl Listen {
 pub struct Cli {
     #[command(subcommand)]
     pub command: Option<Command>,
-    #[arg(help = "Answer in JSON", long, global = true)]
+    #[arg(help = "Output JSON", long, global = true)]
     pub json: bool,
 }
 
@@ -129,31 +129,31 @@ pub enum Command {
         limit: u32,
     },
 
-    #[command(about = "Set this device up, or take meh off it")]
+    #[command(about = "Set up this device, or remove meh from it")]
     Setup {
         #[command(subcommand)]
         what: Option<Setup>,
     },
 
-    #[command(about = "Say more about a command")]
+    #[command(about = "Show help for a command")]
     Help { topic: Vec<String> },
 }
 
 #[derive(Subcommand)]
 pub enum Device {
-    #[command(about = "List them, with what they are and what they run")]
+    #[command(about = "List devices, their types, and what they run")]
     List {
         #[arg(help = "Only ones with this tag", long)]
         tag: Option<String>,
     },
     #[command(
         alias = "suspend",
-        about = "Block one until you unblock it. Also an app, phone or script"
+        about = "Block a device, app, phone, or script until unblocked"
     )]
     Block { device: String },
-    #[command(alias = "resume", about = "Let a blocked one back in")]
+    #[command(alias = "resume", about = "Unblock a device")]
     Unblock { device: String },
-    #[command(about = "Cut one off from your gateway. Also an app, phone or script")]
+    #[command(about = "Remove a device, app, phone, or script from your gateway")]
     Remove {
         device: String,
         #[arg(help = "Don't ask first", long)]
@@ -181,10 +181,7 @@ pub enum Setup {
             value_name = "ADDRESS"
         )]
         listen: Vec<Listen>,
-        #[arg(
-            help = "First leave the gateway this device belongs to, if that doesn't answer",
-            long
-        )]
+        #[arg(help = "First leave the current gateway if it doesn't respond", long)]
         leave: bool,
     },
     #[command(about = "Join a gateway, so threads can run on this device too")]

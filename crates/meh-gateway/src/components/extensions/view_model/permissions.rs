@@ -358,7 +358,7 @@ impl Permission {
             Self::Command(name, _) => {
                 let line =
                     permission_line("terminal", format!("Give your agents the {name} command"));
-                append_detail(line, "It can do anything your sign-in can")
+                append_detail(line, "It has the same access as your account")
             }
             Self::ExportsThreads(host) => permission_line(
                 "send",
@@ -587,7 +587,7 @@ mod tests {
             commands,
             ..RequestedPermissions::default()
         };
-        let row = "Give your agents the acme command: It can do anything your sign-in can";
+        let row = "Give your agents the acme command: It has the same access as your account";
         let previous = build(command("1.2.3"));
         assert_eq!(
             format_all(&previous),

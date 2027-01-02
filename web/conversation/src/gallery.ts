@@ -154,7 +154,7 @@ export class Tiles {
 
   #clearedTile(hidesMore: boolean, from: string): Tile {
     if (!hidesMore) return { el: el("div", { class: "tile cleared" }, icon("noPicture")), view: null, from };
-    const tile = el("button", { class: "tile cleared", label: "Look at the others", onclick: (event: MouseEvent) => {
+    const tile = el("button", { class: "tile cleared", label: "View remaining images", onclick: (event: MouseEvent) => {
       const first = this.#pictures.slice(MOST_TILES).find(({ block }) => !isPictureCleared(block));
       if (!first) return;
       const at = this.here.indexOf(first);
@@ -176,7 +176,7 @@ export class Tiles {
     };
     const resized = () => redraw(() => this.update(this.#pictures));
     const view = new PictureView(picture.block, { alt: name, path: picture.path, waits: true, found, resized });
-    const tile = el("button", { class: "tile", label: name ? `Look at ${name}` : "Look at this image", onclick: (event: MouseEvent) => {
+    const tile = el("button", { class: "tile", label: name ? `View ${name}` : "View image", onclick: (event: MouseEvent) => {
       const pictures = this.here;
       const at = pictures.findIndex((one) => one.key === picture.key);
       if (this.#context.hasPanel && isNewTab(event)) {

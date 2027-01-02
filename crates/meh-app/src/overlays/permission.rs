@@ -467,9 +467,9 @@ impl Shell {
                 let owner_name = automations::owner_name(&self.hub.read(cx).index, auto_q.owner);
                 let kicker = match &auto_q.kind {
                     AutomationQuestionKind::Update { .. } => {
-                        format!("{owner_name} wants to update an automation")
+                        format!("{owner_name} requested an automation update")
                     }
-                    _ => format!("{owner_name} wants to schedule an automation"),
+                    _ => format!("{owner_name} requested a new automation"),
                 };
                 let hub = self.hub.clone();
                 let auto_box = auto_q.clone();

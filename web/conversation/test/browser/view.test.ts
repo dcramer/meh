@@ -139,8 +139,8 @@ test("what a page asks for gets its answer", async () => {
   await page.tab.clickInFrame("#action");
   await page.tab.until("return posted.filter((it) => it.message?.includes('run_action')).length === 2");
   const { id } = (await page.pageRequests()).at(-1) as { id: number };
-  await page.send({ type: "rejected", id, reason: "It wasn't confirmed" });
-  await page.untilNoted("action: It wasn't confirmed");
+  await page.send({ type: "rejected", id, reason: "Not confirmed" });
+  await page.untilNoted("action: Not confirmed");
 });
 
 test("new data and colors come without a reload, and its state is there", async () => {

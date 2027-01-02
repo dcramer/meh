@@ -39,7 +39,7 @@ impl Outside {
         let asks = listed.and_then(|it| it.summary.question);
         let question = answer.question.filter(|it| asks == Some(*it));
         let question =
-            question.ok_or("Nothing is waiting for that answer, so it's in the composer")?;
+            question.ok_or("This question is closed. Your answer was saved as a draft")?;
         let asked = AnswerQuestion {
             thread,
             question,
@@ -50,7 +50,7 @@ impl Outside {
             of: is_in_the_composer.then_some(Of::Thread(thread)),
         };
         if !board.answer(asked, Some(typed)) {
-            return Err("Another answer is on its way, so this one is in the composer");
+            return Err("Another answer is being sent. This one was saved as a draft");
         }
         self.going.extend(answer.id.map(|id| (question, id)));
         Ok(())

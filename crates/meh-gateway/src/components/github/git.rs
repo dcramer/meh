@@ -182,7 +182,7 @@ async fn sends(github: &GitHub, token: &Hidden, request: GitRequest) -> Sent<Res
         StatusCode::UNAUTHORIZED => text_response(StatusCode::FORBIDDEN, NOT_LET_IN),
         status if status.is_redirection() => text_response(
             StatusCode::BAD_GATEWAY,
-            "GitHub says that repository moved. Change its address in git",
+            "That repository moved on GitHub. Update its remote URL in Git",
         ),
         _ => forward_response(reply),
     })

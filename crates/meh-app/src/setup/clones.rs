@@ -147,7 +147,7 @@ impl Shell {
             (Some(folders), _) => {
                 let found = folders.found.iter().map(|folder| {
                     let has = formatting::count(folder.repositories as u64, "repo");
-                    (folder.path.clone(), format!("{has} there now"))
+                    (folder.path.clone(), format!("{has} found"))
                 });
                 let own = (!folders.own.is_empty())
                     .then(|| (folders.own.clone(), "meh's own folder".to_owned()));
@@ -163,8 +163,9 @@ impl Shell {
             }
         }
         content.extend(self.offer_to_move_clones(worker, &typed, moves, cx));
-        let words =
-            format!("For projects {name} doesn't have yet. It makes the folder if it isn't there.");
+        let words = format!(
+            "Used for projects that aren't on {name} yet. The folder is created if it doesn't exist."
+        );
         content.push(text(words, cx).into_any_element());
         let save = self.next_button("Save", !typed.is_empty(), cx);
         content.push(self.foot(None, vec![save], cx));
@@ -263,7 +264,7 @@ impl Shell {
                 ))
             });
             let change = ui::button(("change-folder", at), "Change", Weight::Plain, cx)
-                .named(format!("Change its folder on {name}"))
+                .named(format!("Change project folder on {name}"))
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     shell.choose_folder(project, worker, folder.shown.clone(), window, cx)
                 }));
@@ -328,14 +329,17 @@ impl Shell {
     ) -> (String, Vec<AnyElement>) {
         let hub = self.hub.read(cx);
         let its = meh_client::project_name(&hub.index, project);
-        let title = format!("Where should {its} be on {}?", hub.device_name(worker));
+        let title = format!(
+            "Where should {its} be stored on {}?",
+            hub.device_name(worker)
+        );
         let there = hub.index.workers.get(&worker);
         let now = there.and_then(|info| info.projects.folders.get(&project));
         let typed = setup.field.read(cx).value().trim().to_owned();
         let is_new = !typed.is_empty() && now.is_none_or(|now| now.shown != typed);
         let detail = match moves {
-            true => "Its threads go along",
-            false => "Its threads stay with the old one",
+            true => "Its threads move too",
+            false => "Its threads stay in the old folder",
         };
         let label = "Move the repo there".to_owned();
         let save = self.next_button("Save", is_new, cx);

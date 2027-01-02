@@ -316,7 +316,7 @@ impl Closed {
     }
 }
 
-pub const NOT_CLOSED: &str = "This system can't close it off from the network";
+pub const NOT_CLOSED: &str = "This system can't block the page's network access";
 
 pub fn frame_origin() -> String {
     format!("{}/", origin("meh-app", "frame"))

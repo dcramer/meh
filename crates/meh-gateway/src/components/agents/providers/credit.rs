@@ -102,7 +102,7 @@ async fn left(
     if !status.is_success() {
         return Err((
             status,
-            refused(format!("{name} answered {}", status.as_u16())),
+            refused(format!("{name} returned an error ({})", status.as_u16())),
         ));
     }
     Ok(json.pointer(&credit.left).and_then(in_cents))

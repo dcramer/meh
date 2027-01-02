@@ -746,7 +746,7 @@ pub async fn ask_once(
             "turn/completed" => {
                 let error = params["turn"]["error"]["message"].as_str();
                 return said.ok_or_else(|| {
-                    SessionError::Refused(error.unwrap_or("Codex didn't answer").to_owned())
+                    SessionError::Refused(error.unwrap_or("Codex didn't respond").to_owned())
                 });
             }
             _ => {}

@@ -284,7 +284,7 @@ fn read_chunk_verified(
     file.read_exact_at(&mut buf, offset)?;
     match file_stamp(file) == expected {
         true => Ok(buf.into()),
-        false => Err(io::Error::other("it changed on the way")),
+        false => Err(io::Error::other("it changed during the transfer")),
     }
 }
 

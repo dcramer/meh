@@ -164,7 +164,7 @@ impl ExtensionViewModel {
             match self.newest_command(id.as_str(), &name) {
                 Some(version) => Gets {
                     line,
-                    says: format!("{version} is out"),
+                    says: format!("{version} is available"),
                     button: self.if_admin(update_command_button(name)),
                 },
                 None => Gets {
@@ -231,8 +231,8 @@ fn usage_scope_label(state: &State, id: ExtensionId) -> &'static str {
 
 fn command_capability_note(id: ExtensionId) -> &'static str {
     match id.as_str() {
-        GITHUB => "Agents read, change and merge as you, in every repository you can",
-        _ => "It can do anything your sign-in can",
+        GITHUB => "Agents have the same access to your repositories as you, including merging",
+        _ => "It has the same access as your account",
     }
 }
 
@@ -247,9 +247,9 @@ fn command_description(index: &Index, id: ExtensionId, name: &str) -> String {
     let note = command_capability_note(id);
     match own.len() {
         0 => note.to_owned(),
-        1 => format!("{note}. {} uses its own", own[0]),
+        1 => format!("{note}. {} uses its own version", own[0]),
         _ => format!(
-            "{note}. {} use their own",
+            "{note}. {} use their own versions",
             formatting::some(&own, MAX_NAMED_DEVICES)
         ),
     }
@@ -263,7 +263,7 @@ fn command_scope_label(
 ) -> String {
     match state.whose_command(name) {
         Some(other) if other != id => {
-            format!("{} brings it", state.extension_name(other.as_str()))
+            format!("Provided by {}", state.extension_name(other.as_str()))
         }
         _ if service.sign_in_prompt.is_some() => String::new(),
         _ => usage_scope_label(state, id).to_owned(),
@@ -281,14 +281,16 @@ fn removal_warning(index: &Index, id: ExtensionId, now_ms: u64) -> String {
         _ if kept.is_some_and(|entry| entry.source.is_some()) => {
             "This removes it from all your devices, with its sign-in, notes and settings."
         }
-        _ if !is_offered => "It goes for good, with its notes, from all your devices.",
+        _ if !is_offered => {
+            "This permanently deletes the extension and its notes from all your devices."
+        }
         Some(ExtensionKind::Agent) if stops.is_some() => "Your profiles stay.",
         Some(ExtensionKind::Agent) => "Your profiles stay, and you can add it back.",
         Some(ExtensionKind::Provider) => "Your keys stay, and you can add it back.",
         _ if index.state.accounts.contains_key(&id) => {
-            "This signs you out and forgets its settings. You can add it back."
+            "This signs you out and deletes its settings. You can add it back."
         }
-        _ => "This forgets its settings. You can add it back.",
+        _ => "This deletes its settings. You can add it back.",
     };
     let all = stops.as_deref().into_iter().chain([consequence]);
     all.collect::<Vec<_>>().join(" ")
@@ -323,9 +325,9 @@ mod tests {
         install("codex", meh_bundle::manifest("codex"), Some("1.0.0"));
         install("own:mine", "{}", None);
         install("own:web", "{}", Some("1.0.0"));
-        assert!(warn(&index, "own:mine").contains("for good"));
+        assert!(warn(&index, "own:mine").contains("permanently"));
         assert!(warn(&index, "codex").starts_with("Your profiles stay"));
-        let back = "This forgets its settings. You can add it back.";
+        let back = "This deletes its settings. You can add it back.";
         assert_eq!(warn(&index, "own:web"), back);
         let web = "own:web".parse().unwrap();
         index.state.accounts.insert(web, Default::default());
@@ -421,7 +423,7 @@ mod tests {
         assert_eq!(label(&index, id), "");
         let later = install_acme(&mut index, "own:a", 2, None);
         set_way_in(&mut index, later, WayIn::NotSignedIn);
-        assert_eq!(label(&index, later), "OWN:B brings it");
+        assert_eq!(label(&index, later), "Provided by OWN:B");
         index.state.extensions_off.insert("own:b".to_owned());
         assert_eq!(label(&index, later), "", "it's its own now");
     }
@@ -445,17 +447,18 @@ mod tests {
             index.workers.insert(id, info);
         };
         let [sentry, github] = ["sentry", GITHUB].map(|id| id.parse().unwrap());
-        let default_note = "It can do anything your sign-in can";
+        let default_note = "It has the same access as your account";
         assert_eq!(command_description(&index, sentry, "sentry"), default_note);
         add_device(&mut index, 1, "atlas");
         assert_eq!(
             command_description(&index, sentry, "sentry"),
-            format!("{default_note}. atlas uses its own")
+            format!("{default_note}. atlas uses its own version")
         );
-        let github_note = "Agents read, change and merge as you, in every repository you can";
+        let github_note =
+            "Agents have the same access to your repositories as you, including merging";
         assert_eq!(command_description(&index, github, "gh"), github_note);
         add_device(&mut index, 2, "gpu-01");
-        let both = format!("{default_note}. atlas and gpu-01 use their own");
+        let both = format!("{default_note}. atlas and gpu-01 use their own versions");
         assert_eq!(command_description(&index, sentry, "sentry"), both);
     }
 }

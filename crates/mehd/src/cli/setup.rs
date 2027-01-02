@@ -110,7 +110,7 @@ async fn leave_if_lost(home: &Home, config: &mut Config, leave: bool) -> Result<
         return Err(lost(name));
     }
     let question = format!(
-        "This device belongs to {name}, which doesn't answer. Leave it? Its threads stay on this device"
+        "This device belongs to {name}, which isn't responding. Leave it? Its threads stay on this device"
     );
     if !confirm(&question, leave)? {
         return Err(belongs_to(name, false));
@@ -142,7 +142,7 @@ fn cant_reach(tried: &[String]) -> CliError {
 
 fn why_not(tried: &[String], is_on_a_vpn: bool, is_mac: bool) -> String {
     if tried.iter().all(|address| listen::is_itself(address)) {
-        return "That gateway only answers on its own device. Put both on the same network or VPN."
+        return "That gateway only accepts local connections. Put both devices on the same network or VPN."
             .to_owned();
     }
     let otherwise = match is_on_a_vpn {
@@ -199,7 +199,7 @@ async fn show_gateway(home: &Home, config: &Config, code: Option<Code>, out: Out
     let name = &config.name;
     if is_alone {
         out.say(format!("{name} is a gateway now, but only an app on this device can connect. It isn't on a private network"));
-        out.say("To let others in, put it on a VPN such as Tailscale or WireGuard, then run: meh setup code");
+        out.say("To allow other devices to connect, put it on a VPN such as Tailscale or WireGuard, then run: meh setup code");
         out.say("To use a public address anyway, run: meh setup gateway --listen <address>");
         out.say(format!(
             "\nFor an app on this device, paste this link into it:\n\n  {link}\n"
@@ -372,7 +372,7 @@ fn reset(home: &Home, yes: bool, out: Out) -> Result<()> {
         out.say("meh: done. To make this device your gateway again, with the settings it had, run: meh setup gateway");
         out.say("Joining another gateway deletes those settings");
     } else {
-        out.say("meh: done. Remove this device in the app too, under Settings, Devices");
+        out.say("meh: done. Remove this device in the app too, under Settings > Devices");
     }
     out.data(&json!({"left": name}));
     Ok(())
@@ -406,7 +406,7 @@ fn uninstall(home: &Home, yes: bool, delete_threads: bool, out: Out) -> Result<(
     out.say(format!("meh: removed. {kept} are still in {folder}"));
     if let Role::Worker { paired, .. } = &role {
         out.say(format!(
-            "If {} still lists this device, remove it in the app, under Settings, Devices",
+            "If {} still lists this device, remove it in the app, under Settings > Devices",
             paired.gateway_name
         ));
     }
@@ -440,12 +440,12 @@ fn before_leaving(name: &str, role: &Role, now: u64) -> String {
 
 fn who_it_cuts_off(role: &Role, now: u64) -> Option<String> {
     match role {
-        Role::Gateway { .. } => Some("It's your gateway, so your clients and other devices can't connect without it. To keep them connected, first make another device the gateway, under Settings, Devices in the app".to_owned()),
+        Role::Gateway { .. } => Some("It's your gateway, so your clients and other devices can't connect without it. To keep them connected, first make another device the gateway, under Settings > Devices in the app".to_owned()),
         Role::Worker {
             paired,
             hosted: Some(hosted),
         } if now < hosted.until_ms => Some(format!(
-            "It was your gateway before {}, and still tells your devices where to go. Any that haven't connected since then have to be added again",
+            "This device was your gateway before {} and still redirects other devices. Any that haven't connected since then will need to be added again",
             paired.gateway_name
         )),
         _ => None,
@@ -546,6 +546,6 @@ mod tests {
         let named = at(&["maximus:7433"]);
         assert!(why_not(&named, false, false).contains("same network"));
         let itself = at(&["127.0.0.1:7433"]);
-        assert!(why_not(&itself, false, false).contains("only answers on its own device"));
+        assert!(why_not(&itself, false, false).contains("only accepts local connections"));
     }
 }

@@ -53,7 +53,7 @@ fun TalkButton(
     }
     val name = when {
         talk == null -> "Talk"
-        talk.isOver -> "Writing it down"
+        talk.isOver -> "Transcribing"
         else -> "Stop listening"
     }
     val talkSize = LocalTalkSize.current
@@ -65,7 +65,7 @@ fun TalkButton(
                     role = Role.Button
                     contentDescription = name
                     if (speech.state == "getting") stateDescription = "Downloading, ${speech.percent}%"
-                    onClick(if (talk == null) "listen. Hold it to send when you let go" else null) {
+                    onClick(if (talk == null) "listen. Hold to record, release to send" else null) {
                         tap()
                         true
                     }
@@ -144,8 +144,8 @@ fun OfferSpeech(speech: Speech, dismiss: () -> Unit) {
     val device = deviceKind()
     LaunchedEffect(speech.state) { if (speech.state == "here") dismiss() }
     val (title, about) = when (speech.state) {
-        "waits" -> "Speech to text waits for Wi-Fi" to "It's ${speech.size}."
-        "getting" -> "Downloading speech to text, ${speech.percent}%" to "It goes on while meh is open."
+        "waits" -> "Speech to text is waiting for Wi-Fi" to "It's ${speech.size}."
+        "getting" -> "Downloading speech to text, ${speech.percent}%" to "The download continues while meh is open."
         "failed" -> "Couldn't download speech to text" to speech.why
         else -> "Talk instead of typing" to
             "meh downloads a model, ${speech.size}, and runs it on this $device. Your voice never leaves it."

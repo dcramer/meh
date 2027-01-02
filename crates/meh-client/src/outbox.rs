@@ -1614,7 +1614,7 @@ pub fn why_cant_write_to(index: &Index, thread: ThreadId) -> Option<String> {
     }
     let waits_on_the_gateway = index.starting.contains_key(&thread);
     let is_too_early = is_starting(listed) && !waits_on_the_gateway;
-    is_too_early.then(|| "This thread hasn't started yet. Give it a second".to_owned())
+    is_too_early.then(|| "This thread hasn't started yet. Try again in a moment".to_owned())
 }
 
 fn empty_space(

@@ -263,7 +263,7 @@ impl GuardedAction for ExtensionToolAction {
         }
 
         let Some(listed) = view.index().threads.get(&self.thread) else {
-            return Ok(Err(Moot::Gone("that thread is gone".to_owned())));
+            return Ok(Err(Moot::Gone("that thread no longer exists".to_owned())));
         };
         if listed.summary.archived.is_some() {
             return Ok(Err(Moot::Gone("that thread is archived".to_owned())));

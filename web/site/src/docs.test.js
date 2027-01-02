@@ -98,6 +98,7 @@ test("the splash pages link to the pages the App Store asks for", () => {
 const once = {
   setup: "bring-a-device-back remove-meh",
   plugins: "",
+  trouble: "it-keeps-being-cut-off-so-now-it-waits-for-you couldnt-get-into-atlas",
   localhost: "",
   browser: "how-it-works one-for-each-thread what-to-look-out-for",
   "ios-simulator": "how-it-works you-dont-have-to-be-at-the-mac one-for-each-thread what-to-look-out-for",

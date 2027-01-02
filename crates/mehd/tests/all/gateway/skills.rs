@@ -318,7 +318,7 @@ async fn a_thread_anywhere_has_the_skills_that_were_approved_and_changes_wait() 
     };
     assert_eq!(app.ask(file("more/how.md")).await.unwrap().text, "How.");
     let missing = refusal(app.ask(whole("nope")).await);
-    assert!(missing.contains("doesn't have that skill"), "{missing}");
+    assert!(missing.contains("no longer has that skill"), "{missing}");
 
     turns(&remote, &["ship"], &[]).await;
     has_in_time(&remote.local_device, thread, "ship", |ship| {
@@ -358,7 +358,7 @@ async fn a_thread_anywhere_has_the_skills_that_were_approved_and_changes_wait() 
         panic!("once: {found:?}");
     };
     assert_eq!(is.flag.thread, Some(thread));
-    assert_eq!(is.flag.did.as_deref(), Some("Put back"));
+    assert_eq!(is.flag.did.as_deref(), Some("Restored"));
     let [its] = &is.flag.evidence[..] else {
         panic!("one file: {is:?}");
     };
@@ -584,7 +584,7 @@ async fn reads_the_guide(remote: &Remote) {
     };
     assert_eq!(remote.app.ask(file(&sum)).await.unwrap().text, "look");
     let older = remote.app.ask(file(&"0".repeat(16))).await.unwrap_err();
-    assert!(older.to_string().contains("changed just now"), "{older}");
+    assert!(older.to_string().contains("just changed"), "{older}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

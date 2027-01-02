@@ -292,7 +292,7 @@ async fn stop_ends_a_turn_its_tasks_and_what_it_left_running() {
         bench.times(thread, is_it)
     };
     assert_eq!(says("Stopped this in the background: Run the tests."), 1);
-    assert_eq!(says("Stopped what it left running: sleep 600."), 1);
+    assert_eq!(says("Stopped leftover background processes: sleep 600."), 1);
 
     bench.say_as_a_person(thread, "two").await;
     bench.started().await;

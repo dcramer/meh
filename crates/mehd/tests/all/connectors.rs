@@ -380,7 +380,7 @@ async fn a_command_that_sends_too_many_values_starts_again_when_its_needed() {
     agent.probe_then_greet();
     let many = agent.ask("tools/call", json!({"name": "find", "arguments": {}}));
     let why = many["error"]["message"].as_str().unwrap();
-    assert!(why.contains("more than 250,000 values"), "{why}");
+    assert!(why.contains("over the limit of 250,000 values"), "{why}");
     let grown = agent.ask("tools/call", json!({"name": "grow", "arguments": {}}));
     assert!(grown["result"].is_object(), "{grown}");
 }

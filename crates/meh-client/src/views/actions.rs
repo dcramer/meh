@@ -26,8 +26,8 @@ use std::{
 };
 
 const GOES_FOR: Duration = Duration::from_secs(10 * 60);
-const CHANGED: &str = "it changed meanwhile. Look at it again";
-const IN_PART: &str = "Not all of that worked";
+const CHANGED: &str = "it changed in the meantime. Review it and try again";
+const IN_PART: &str = "Some changes failed";
 
 impl Repeats for ClickInPanel {}
 impl Repeats for ClickInArtifact {}

@@ -45,7 +45,7 @@ const OPEN: Duration = Duration::from_secs(5 * 60);
 const CLOSED: Duration = Duration::from_secs(60 * 60);
 const LONGEST_LOOK: Duration = Duration::from_secs(15 * 60);
 const PROJECT_IS_GONE: &str = "the project it was asked in is gone";
-pub(super) const ISNT_THERE: &str = "that isn't in its repository any more. Look again";
+pub(super) const ISNT_THERE: &str = "that's no longer in its repository. Refresh and try again";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

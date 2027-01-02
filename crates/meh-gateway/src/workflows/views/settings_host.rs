@@ -17,7 +17,7 @@ use meh_proto::{extension::ExtensionId, id::ClickId};
 use serde_json::{Value, json};
 use std::sync::Mutex;
 
-const STOPPED: &str = "it was stopped before anyone knew";
+const STOPPED: &str = "it was stopped before the result was confirmed";
 
 type Said<T> = std::result::Result<T, String>;
 

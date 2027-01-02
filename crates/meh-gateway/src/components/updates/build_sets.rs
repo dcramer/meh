@@ -277,7 +277,7 @@ pub fn say(error: impl ToString) -> GatewayError {
 fn no_longer_needed() -> GatewayError {
     RpcError::new(
         RpcErrorKind::Gone,
-        "the gateway doesn't need that one any more",
+        "the gateway doesn't need that one anymore",
     )
     .into()
 }
@@ -340,22 +340,19 @@ fn why_not(view: &View, set: &ReleaseManifest) -> std::result::Result<(), RpcErr
     }
     let is_bringing = state.sets.bringing.as_ref();
     if is_bringing.is_some_and(|it| it.goes_on() && it.held.set != *set) {
-        return Err(
-            "your gateway is getting another build right now. Try again in a minute".into(),
-        );
+        return Err("your gateway is installing another build. Try again in a minute".into());
     }
     let own = view.index().workers.get(&view.own());
     let running = own.and_then(|own| Some((&own.update, own.update.build.as_ref()?)));
-    let (its, running) = running.ok_or_else(|| {
-        not_yet("your gateway doesn't say what it runs yet. Try again in a minute")
-    })?;
+    let (its, running) = running
+        .ok_or_else(|| not_yet("your gateway's version isn't known yet. Try again in a minute"))?;
     if !state.is_proven || its.is_restarting || its.is_proving || its.is_installing() {
         return Err(not_yet(
             "your gateway is still trying another build. Try again in a few minutes",
         ));
     }
     let sum = set.sum_of(&running.file);
-    let sum = sum.ok_or_else(|| format!("it has nothing for your gateway, {}", running.file))?;
+    let sum = sum.ok_or_else(|| format!("it has no build for your gateway, {}", running.file))?;
     if running.cant_be_replaced && sum != running.sum {
         return Err(meh_daemon_common::update::CANT_REPLACE.into());
     }
@@ -383,7 +380,7 @@ pub async fn offer(gateway: Gateway, caller: Caller, offer: OfferBuilds) -> Resu
     let offered = |build: &Build| is_a_mehd(build) && set.has(build) && is_whole(build);
     let is_brought = |file: &str| builds.iter().any(|build| build.file == file);
     if !builds.iter().all(offered) || !set.mehds().all(is_brought) {
-        return Err(say("its files aren't the ones in its list. Build it again"));
+        return Err(say("its files don't match the manifest. Build it again"));
     }
     let wants = gateway.with(|core| {
         core.view().beyond_doubt(caller.device())?;

@@ -66,7 +66,7 @@ fn whose_key(index: &Index, profile: ProfileId) -> Option<String> {
 
 pub fn key_refused(index: &Index, profile: ProfileId) -> Option<String> {
     let whose = whose_key(index, profile)?;
-    Some(format!("{whose} didn't accept its key"))
+    Some(format!("{whose} rejected this API key"))
 }
 
 pub fn has_key(account: &Account) -> bool {
@@ -104,7 +104,7 @@ pub fn is_set_up(profile: ProfileId, found: &[SignedInAccount]) -> bool {
 pub fn not_set_up(index: &Index, its: &Profile, on: DeviceId) -> String {
     let (agent, on) = (its.harness.name(), index.state.device_name(on));
     let way = formatting::account(&index.state, its.harness, &its.account);
-    format!("{agent} on {on} isn't set up for {way}. Do that there, then try again.")
+    format!("{agent} on {on} isn't set up for {way}. Set it up on that device, then try again.")
 }
 
 pub fn lacks(

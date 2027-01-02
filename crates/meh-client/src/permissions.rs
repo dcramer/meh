@@ -25,7 +25,7 @@ pub const NEEDS_A_NEWER_APP: &str = "Update meh to review this.";
 pub const APPROVE_ELSEWHERE: &str = "Approve this on a device with permission.";
 pub const SIGN_IN_ELSEWHERE: &str = "Sign in on a device with permission.";
 pub const ADD_KEY_ELSEWHERE: &str = "Add a key on a device with permission.";
-pub const IS_ANSWERED: &str = "This request is no longer waiting.";
+pub const IS_ANSWERED: &str = "This request is no longer pending.";
 pub const HAS_CHANGED: &str = "This request changed while it was open. Review it again.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -403,8 +403,8 @@ pub fn automation_summary(
 ) -> (String, Vec<(&'static str, String)>) {
     let owner = automations::owner_name(index, asked.owner);
     let kicker = match &asked.kind {
-        AutomationQuestionKind::Update { .. } => format!("{owner} wants to update an automation"),
-        _ => format!("{owner} wants to schedule an automation"),
+        AutomationQuestionKind::Update { .. } => format!("{owner} requested an automation update"),
+        _ => format!("{owner} requested a new automation"),
     };
     let tz = asked.envelope.timezone.as_str();
     let mut facts = vec![

@@ -152,12 +152,12 @@ fn about(path: &Answer) -> Check {
 
 fn about_its_start(starts: Starts) -> Check {
     let wrong = match starts {
-        Starts::ByItself => return (true, "it starts by itself".to_owned()),
+        Starts::ByItself => return (true, "it starts automatically".to_owned()),
         Starts::UntilLogout { command } => {
             format!("it stops when you log out. To keep it running, run: {command}")
         }
         Starts::TurnedOff { command } => {
-            format!("its service is turned off, so it won't start by itself. Run: {command}")
+            format!("its service is turned off, so it won't start automatically. Run: {command}")
         }
         Starts::NotSetUp => "meh has no service here, so unless you made your own, it won't start \
                              by itself. Run: meh start"
@@ -174,7 +174,7 @@ fn about_its_start(starts: Starts) -> Check {
                 "systemd"
             };
             format!(
-                "{manager} doesn't answer, so meh can't tell if it starts by itself. Try again: \
+                "{manager} isn't responding, so meh can't check if it starts automatically. Try again: \
                  meh doctor"
             )
         }
@@ -193,7 +193,7 @@ pub fn why_not_connected(status: &Value, config: &Config) -> Option<CliError> {
         let text = format!("not connected to {gateway}");
         return Some(CliError::unreachable(text).detail(format!("{CHECK_ITS_THERE}.")));
     };
-    let said = CliError::refused(format!("{gateway} says {}", refused.message));
+    let said = CliError::refused(format!("{gateway} returned: {}", refused.message));
     Some(match refused.way_back() {
         Some(back) => said.hint(back),
         None => said,
@@ -221,7 +221,7 @@ pub async fn check(home: &Home) -> Vec<Check> {
         }
         Role::Joining { address } => checks.push((
             false,
-            format!("it never finished joining {address}. Run: meh setup join {address}"),
+            format!("it didn't finish joining {address}. Run: meh setup join {address}"),
         )),
         Role::Gateway { .. } => checks.push((true, format!("{} is a gateway", config.name))),
         Role::Worker { paired, .. } => {
@@ -402,7 +402,7 @@ mod tests {
         assert_eq!(exit, ExitCode::Refused);
         assert_eq!(
             said,
-            "its gateway says you were removed. Run: meh setup reset, and then meh setup join <address>"
+            "its gateway returned: you were removed. Run: meh setup reset, and then meh setup join <address>"
         );
     }
 

@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 pub struct PullRequest;
 
 const SEVERAL: &str = "Pull requests";
-const WHICH: &str = "this thread has several pull requests now. Look again, then choose one";
+const WHICH: &str = "this thread now has several pull requests. Refresh, then choose one";
 const OPEN: &str = "Commit what's left, then open a pull request with meh's pr_open tool.";
 
 #[derive(Default, Deserialize)]
@@ -121,7 +121,7 @@ impl Panel for PullRequest {
             let view = overview(&context).await;
             match view {
                 Err(why) if has_done_it => Ok(show(View::nothing_since(
-                    "That worked, but this can't be shown now",
+                    "Action succeeded, but the pull request couldn't be loaded",
                     format_sentence(&why.words),
                 ))),
                 shown => shown,
@@ -175,7 +175,7 @@ fn steps(pr: &PrDetail) -> Vec<Button> {
         }
         PrStatus::Open => [to_merge(pr), None],
         PrStatus::MergesItself => [Some(to_not_merge(pr, "Turn off auto-merge")), None],
-        PrStatus::Queued => [Some(to_not_merge(pr, "Take out of the queue")), None],
+        PrStatus::Queued => [Some(to_not_merge(pr, "Remove from merge queue")), None],
         PrStatus::Ready => [to_merge(pr).map(Button::primary), None],
         PrStatus::Behind => {
             let update = Button::new("Update branch", does(pr, PrChange::UpdateBranch));
@@ -200,7 +200,7 @@ fn to_merge(pr: &PrDetail) -> Option<Button> {
     };
     let but = match pr.status() {
         PrStatus::ChecksFail if pr.has_failed() => "A check failed. ",
-        PrStatus::ChecksFail => "Checks were cancelled. ",
+        PrStatus::ChecksFail => "Checks were canceled. ",
         _ => "",
     };
     let (label, question) = match pr.merging.has_queue {
@@ -269,7 +269,7 @@ async fn perform(context: &Context<'_>, asked: Asked) -> Result<(), RpcError> {
         Action::Tell(Tell::Fix { ref comment }) => {
             let pr = known()?;
             let found = pr.comments.iter().find(|its| its.id == *comment);
-            fix(&pr, found.ok_or("that comment is gone")?)
+            fix(&pr, found.ok_or("that comment no longer exists")?)
         }
         Action::Tell(Tell::FixIt) => fix_it(&known()?).ok_or("there's nothing left to fix")?,
     };
@@ -302,7 +302,7 @@ fn which_checks_failed(pr: &PrDetail) -> String {
     let list = failed.map(|check| {
         let url = check.url.as_deref().unwrap_or("no link");
         let how = if check.was_cancelled {
-            " (cancelled)"
+            " (canceled)"
         } else {
             ""
         };
@@ -311,7 +311,7 @@ fn which_checks_failed(pr: &PrDetail) -> String {
     let list = list.collect::<Vec<_>>().join("\n");
     let how = match pr.has_failed() {
         true => "failed",
-        false => "were cancelled",
+        false => "were canceled",
     };
     let number = pr.number;
     format!("These checks {how} on #{number}:\n{list}\n\nFind out why.")
@@ -448,7 +448,7 @@ fn archives(after_ms: Option<u64>) -> Option<String> {
         hours if hours % 24 == 0 => pluralize(hours / 24, "day"),
         hours => pluralize(hours, "hour"),
     };
-    Some(format!("Archives {after} after"))
+    Some(format!("Archives {after} afterward"))
 }
 
 fn headline(pr: &PrDetail) -> String {
@@ -456,7 +456,7 @@ fn headline(pr: &PrDetail) -> String {
     match status {
         PrStatus::Conflicts => format!("Conflicts with {}", pr.goes_into()),
         PrStatus::ChecksFail => match pr.failed_checks().as_slice() {
-            [] => "Checks were cancelled".into(),
+            [] => "Checks were canceled".into(),
             [name] => format!("{name} failed"),
             failed => format!("{} failed", pluralize(failed.len() as u64, "check")),
         },
@@ -541,7 +541,7 @@ fn about_the_checks(pr: &PrDetail) -> Gate {
             format!("{} of {all} passed", passed.len()),
         ),
         (cancelled, ..) if pr.failed_checks().is_empty() => {
-            (Standing::Failed, format!("{cancelled} of {all} cancelled"))
+            (Standing::Failed, format!("{cancelled} of {all} canceled"))
         }
         _ => {
             let failed = pr.failed_checks().len();
@@ -580,13 +580,13 @@ fn about_the_reviews(pr: &PrDetail) -> Gate {
         _ if pr.changes_requested => {
             let who = by(Verdict::ChangesRequested);
             let who = who.unwrap_or_else(|| "Somebody".to_owned());
-            (Standing::Failed, format!("{who} asked for changes"))
+            (Standing::Failed, format!("{who} requested changes"))
         }
         Some(who) if pr.merging.needs_review => {
             (Standing::Waits, format!("{who} approved, needs another"))
         }
         Some(who) => (Standing::Passed, format!("{who} approved")),
-        None if pr.merging.needs_review => (Standing::Waits, "Waiting for one".to_owned()),
+        None if pr.merging.needs_review => (Standing::Waits, "Waiting for review".to_owned()),
         None => (Standing::Nothing, "None yet".to_owned()),
     };
     Gate::new("Review", stands, says)
@@ -612,7 +612,7 @@ fn about_the_branch(pr: &PrDetail) -> Gate {
 fn said_in_review(review: &Review) -> Option<Said> {
     let about = match review.verdict {
         Verdict::Approved => "approved",
-        Verdict::ChangesRequested => "asked for changes",
+        Verdict::ChangesRequested => "requested changes",
         Verdict::Commented => "",
     };
     (!review.body.is_empty()).then(|| Said {
@@ -768,14 +768,14 @@ mod tests {
                 PrState::Merged,
                 Some(hour),
                 Standing::Passed,
-                "Merged: Archives 1 hour after",
+                "Merged: Archives 1 hour afterward",
             ),
             (PrState::Merged, None, Standing::Passed, "Merged: Into main"),
             (
                 PrState::Closed,
                 Some(3 * 24 * hour),
                 Standing::Nothing,
-                "Closed: Archives 3 days after",
+                "Closed: Archives 3 days afterward",
             ),
             (
                 PrState::Closed,
@@ -940,7 +940,7 @@ mod tests {
         assert_eq!(
             said,
             [
-                ("r1", "asked for changes", false),
+                ("r1", "requested changes", false),
                 ("c1", "a.rs:52", true),
                 ("c3", "", true)
             ]
@@ -959,11 +959,11 @@ mod tests {
         let tests = (Passed, "1 passed");
         let none = (Nothing, "None yet");
         let clean = (Passed, "No conflicts with main");
-        let waits = (Waits, "Waiting for one");
+        let waits = (Waits, "Waiting for review");
         for (pr, status, [checks, reviews, branch], note, offers) in [
             (with(|it| it.mergeable = Mergeable::Conflicts), "Conflicts with main", [tests, none, (Failed, "Conflicts with main")], "", &[FIX][..]),
             (with(|it| it.checks[0].state = CheckState::Failed), "test failed", [(Failed, "1 of 1 failed"), none, clean], "", &[FIX, MERGE]),
-            (with(|it| { it.changes_requested = true; review(it, Verdict::ChangesRequested); }), "Changes requested", [tests, (Failed, "maria asked for changes"), clean], "", &[FIX, MERGE]),
+            (with(|it| { it.changes_requested = true; review(it, Verdict::ChangesRequested); }), "Changes requested", [tests, (Failed, "maria requested changes"), clean], "", &[FIX, MERGE]),
             (with(|it| (it.merging.has_queue, it.merging.dropped) = (true, Some(Dropped::ChecksFailed))), "Dropped from the merge queue", [tests, none, (Failed, "Dropped from the merge queue")], "Its checks failed there.", &[FIX, "Add to merge queue"]),
             (with(|it| it.state = PrState::Draft), "Draft", [tests, none, clean], "", &["*Mark ready for review"]),
             (with(|it| { runs(it); can_wait(it); }), "Checks are running", [(Running, "0 of 1 passed"), none, clean], "", &["Merge when ready"]),
@@ -974,7 +974,7 @@ mod tests {
             (with(|it| it.mergeable = Mergeable::Unknown), "Open", [tests, none, (Running, "Comparing with main")], "", &["Merge"]),
             (with(|it| { runs(it); it.merging.set_by = Some("maria".into()); }), "Merges when checks pass", [(Running, "0 of 1 passed"), none, clean], "maria turned on auto-merge", &["Turn off auto-merge"]),
             (with(|it| (it.merging.set_by, it.merging.needs_review) = (Some("maria".into()), true)), "Merges once it's approved", [tests, waits, clean], "maria turned on auto-merge", &["Turn off auto-merge"]),
-            (with(|it| it.merging.queued = queued(2)), "2nd in the merge queue", [tests, none, clean], "2nd in the merge queue", &["Take out of the queue"]),
+            (with(|it| it.merging.queued = queued(2)), "2nd in the merge queue", [tests, none, clean], "2nd in the merge queue", &["Remove from merge queue"]),
             (with(|it| review(it, Verdict::Approved)), "Ready to merge", [tests, (Passed, "maria approved"), clean], "", &["*Merge"]),
             (with(|it| it.merging.has_queue = true), "Ready for the merge queue", [tests, none, clean], "", &["*Add to merge queue"]),
             (with(|it| it.merging.is_behind = true), "Behind main", [tests, none, (Nothing, "Behind main")], "", &["*Update branch"]),
@@ -1000,7 +1000,7 @@ mod tests {
         let runs = with(|it| it.checks[0].state = CheckState::Running);
         assert_eq!(label(&runs, false), None, "merging now is for the brave");
         let waits = with(|it| it.merging.queued = queued(1));
-        let out = Some("Take out of the queue".to_owned());
+        let out = Some("Remove from merge queue".to_owned());
         assert_eq!(label(&waits, false), out);
     }
 
@@ -1038,9 +1038,9 @@ mod tests {
         for check in &mut pr.checks {
             check.was_cancelled = check.state == CheckState::Failed;
         }
-        assert_eq!(glance(&pr).more, "Checks were cancelled");
-        assert_eq!(about_the_checks(&pr).says, "2 of 3 cancelled");
-        assert!(asks(&pr).starts_with("These checks were cancelled on #1:"));
+        assert_eq!(glance(&pr).more, "Checks were canceled");
+        assert_eq!(about_the_checks(&pr).says, "2 of 3 canceled");
+        assert!(asks(&pr).starts_with("These checks were canceled on #1:"));
         pr.state = PrState::Merged;
         assert_eq!(glance(&pr), Glance::new("#1", "Merged"));
     }

@@ -161,9 +161,7 @@ pub enum MigrateError {
     },
     #[error("bringing {0} up to date would leave rows that point at nothing")]
     Dangling(String),
-    #[error(
-        "the disk is too full to bring {name} up to date: it needs {megabytes} MB of free space"
-    )]
+    #[error("the disk is too full to update {name}: it needs {megabytes} MB of free space")]
     NoRoom { name: String, megabytes: u64 },
     #[error(transparent)]
     Sqlite(#[from] rusqlite::Error),
@@ -368,7 +366,7 @@ mod tests {
         let error = can_grow(&folder.db(), "lists.db", 1 << 60).unwrap_err();
         assert_eq!(
             error.to_string(),
-            "the disk is too full to bring lists.db up to date: it needs 4035225266124 MB of free space"
+            "the disk is too full to update lists.db: it needs 4035225266124 MB of free space"
         );
         can_grow(&folder.db(), "lists.db", 1).unwrap();
         folder.migrate(&[LISTS]).unwrap();

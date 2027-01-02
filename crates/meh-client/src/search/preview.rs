@@ -112,8 +112,8 @@ pub fn preview(index: &Index, place: Place, looking: &Looking, now: u64) -> Prev
         Place::Settings(page) => of_page(index, page),
         Place::NewChat => says("A thread without a project."),
         Place::NewSpace => says("A thread with its own brief, memory and files."),
-        Place::AddProject => says("One you already have."),
-        Place::NewProject => says("An empty one, from just a name."),
+        Place::AddProject => says("Add an existing repository or folder."),
+        Place::NewProject => says("Create an empty project."),
         Place::Artifact(id) => {
             let facts = index.artifacts.get(&id).map(|summary| {
                 vec![
@@ -231,9 +231,9 @@ fn of_page(index: &Index, page: Page) -> Preview {
     };
     let list: Vec<_> = match page {
         Page::General => return says("The theme, notifications and telemetry."),
-        Page::Extensions => return says("Your agents, and what else is on."),
+        Page::Extensions => return says("Agents and other extensions."),
         Page::Advanced => {
-            return says("How much is kept on disk, how far agents go, and exports.");
+            return says("Storage, agent limits and exports.");
         }
         Page::Devices => {
             let devices = index.workers.keys();
@@ -286,8 +286,8 @@ fn of_page(index: &Index, page: Page) -> Preview {
         Page::Devices => "The computers your threads run on.",
         Page::Profiles => "The accounts your agents use.",
         Page::Projects => "The code your threads work on.",
-        Page::Connectors => "What your agents may use, such as an issue tracker.",
-        _ => "Instructions from your repositories, for every agent.",
+        Page::Connectors => "Tools for your agents, such as an issue tracker.",
+        _ => "Shared instructions for all your agents.",
     };
     match list.is_empty() {
         true => says(nothing_yet),

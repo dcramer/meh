@@ -124,7 +124,7 @@ impl TerminalView {
                         match this.terminal.is_none() {
                             true => this.trouble = Some(sentence(&why)),
                             false => cx.emit(CardEvent::Toast {
-                                title: "Couldn't do that".to_owned(),
+                                title: "Couldn't open terminal".to_owned(),
                                 body: why,
                             }),
                         }

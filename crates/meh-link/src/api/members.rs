@@ -275,7 +275,7 @@ impl Setting for SettleQuestion {
         if let Some(since_ms) = device.concerns.get(&self.question)
             && is_another(*since_ms, self.since_ms)
         {
-            return Err(CantSet::because("there's a new question about it since"));
+            return Err(CantSet::because("there's a newer request about it"));
         }
         device.concerns.remove(&self.question);
         Ok(())

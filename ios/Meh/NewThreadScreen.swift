@@ -37,7 +37,7 @@ struct NewThreadScreen: View {
             title
             VStack(spacing: 0) {
                 if gateway.projects.isEmpty {
-                    Text("There are no projects yet. Add one on your computer, under Settings, then Projects.")
+                    Text("There are no projects yet. Add one on your computer, in Settings > Projects.")
                         .font(.reading)
                         .foregroundStyle(look.quiet)
                         .fixedSize(horizontal: false, vertical: true)

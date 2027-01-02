@@ -2128,7 +2128,7 @@ impl Shell {
             cx,
             move |shell, bytes, window, cx| match bytes {
                 Ok(bytes) => then(shell, its, bytes, window, cx),
-                Err(why) => shell.failed("Couldn't get that", &why, cx),
+                Err(why) => shell.failed("Couldn't load this content", &why, cx),
             },
         );
     }
@@ -2140,7 +2140,7 @@ impl Shell {
             Clip::Picture { mime, bytes } => {
                 let Some(format) = ImageFormat::from_mime_type(&mime) else {
                     let why = format!("meh can't copy {mime}. Save it instead");
-                    return self.failed("Couldn't copy that picture", &why, cx);
+                    return self.failed("Couldn't copy image", &why, cx);
                 };
                 ClipboardItem::new_image(&Image::from_bytes(format, bytes))
             }
@@ -2341,7 +2341,7 @@ impl Shell {
             (Some(why), _) => format!("The conversation can't be shown: {why}."),
             (_, Waiting::Offline) => {
                 format!(
-                    "{name} is offline, and this conversation lives there. It'll open once {name} is back."
+                    "This conversation is stored on {name}, which is offline. It opens once {name} is back online."
                 )
             }
             (_, Waiting::Gone) => "This thread was deleted.".into(),
@@ -2352,7 +2352,7 @@ impl Shell {
             (_, Waiting::Loading) if matches!(hub.status, Status::Offline(_)) => {
                 let gateway = hub.gateway_name();
                 format!(
-                    "This conversation isn't on this device yet. It'll open once {gateway} is back."
+                    "This conversation hasn't been downloaded yet. It opens once {gateway} is back online."
                 )
             }
             _ => String::new(),
@@ -2393,29 +2393,27 @@ impl Shell {
         let words = match &hub.start_failed {
             Some(error) => {
                 format!(
-                    "It didn't start on this {own}: {}.",
+                    "Your gateway couldn't start on this {own}: {}.",
                     error.trim_end_matches('.')
                 )
             }
             None if hub.hosted_here => {
-                format!("It runs on this {own}, and it may have stopped.")
+                format!("Your gateway runs on this {own} and may have stopped.")
             }
-            None => format!(
-                "{} This app reconnects as soon as it's back.",
-                sentence(why)
-            ),
+            None => format!("{} This app will reconnect automatically.", sentence(why)),
         };
         let waiting = match hub.waiting() {
             0 => None,
             1 => Some("A message is waiting to be sent.".to_owned()),
             many => Some(format!("{many} messages are waiting to be sent.")),
         };
-        let start =
-            hub.hosted_here.then(|| {
-                ui::button("start-gateway", "Start it", Weight::Main, cx).on_click(cx.listener(
-                    |shell, _, _, cx| shell.hub.update(cx, |hub, cx| hub.start_gateway(cx)),
-                ))
-            });
+        let start = hub.hosted_here.then(|| {
+            ui::button("start-gateway", "Start gateway", Weight::Main, cx).on_click(
+                cx.listener(|shell, _, _, cx| {
+                    shell.hub.update(cx, |hub, cx| hub.start_gateway(cx))
+                }),
+            )
+        });
         let title = heading(format!("Can't reach {}", hub.gateway_name()));
         let can_have_moved = !hub.hosted_here && hub.link.is_some();
         let change = can_have_moved.then(|| {
@@ -2614,7 +2612,9 @@ impl Shell {
             Status::Connecting if hub.starting => "Starting meh on this device.".into(),
             Status::Connecting => format!("Connecting to {}.", hub.gateway_name()),
             Status::Offline(why) => return self.render_unreachable(&why.clone(), cx),
-            Status::Refused(why) => format!("{} won't let this app in: {why}.", hub.gateway_name()),
+            Status::Refused(why) => {
+                format!("{} refused the connection: {why}.", hub.gateway_name())
+            }
             Status::Suspended => {
                 let back = how_to_resume(&hub.gateway_name());
                 format!("This computer is blocked. {back}")

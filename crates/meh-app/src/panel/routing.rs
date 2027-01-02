@@ -224,7 +224,7 @@ impl Shell {
             all.filter(|(id, its)| !state.shows(id) && its.opens.as_deref() == Some(what));
         let removed: Vec<_> = removed.map(|(_, its)| its.name.clone()).collect();
         for name in removed {
-            let how = "Add it in Settings, under Extensions.";
+            let how = "Add it in Settings > Extensions.";
             self.failed(format!("{name} was removed"), how, cx);
         }
     }

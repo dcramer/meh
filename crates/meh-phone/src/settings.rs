@@ -96,10 +96,10 @@ pub fn set_skill_request(
     expected_sum: Option<&str>,
 ) -> Result<SetSkills, String> {
     let Some(found) = client_skills::source(index, source) else {
-        return Err("That isn't there any more.".into());
+        return Err("This skill is no longer available.".into());
     };
     let Some(skill) = found.is.skill(skill_id) else {
-        return Err("That isn't there any more.".into());
+        return Err("This skill is no longer available.".into());
     };
     if skill.review.is_some() {
         return Err("That skill needs a review first.".into());

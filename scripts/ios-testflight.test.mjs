@@ -63,7 +63,7 @@ test('running it again changes only what differs, and asks for no second review'
 test('notes that Apple refuses do not keep a build from the testers', async () => {
   const { asked, store } = apple({ states: [['VALID', 'BETA_APPROVED']], dislikes: /^A nightly\.$/ });
   assert.match(await offer(store, about), /can install it/);
-  assert.match(asked[1][1].attributes.whatsNew, /it may break/);
+  assert.match(asked[1][1].attributes.whatsNew, /may be unstable/);
   assert.ok(did(asked).includes(GIVE));
   const release = apple({ states: [['VALID', 'BETA_APPROVED']], dislikes: /^A nightly/ });
   await offer(release.store, { ...about, channel: 'stable' });

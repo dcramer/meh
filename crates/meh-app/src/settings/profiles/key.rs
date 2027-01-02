@@ -177,7 +177,7 @@ impl Shell {
         let Some(provider) = profile.account.provider().map(str::to_owned) else {
             return;
         };
-        let title = format!("Replace the key of {}", profile.name);
+        let title = format!("Replace key for {}", profile.name);
         let group = profile.group.clone();
         self.ask_for_secret(
             title,

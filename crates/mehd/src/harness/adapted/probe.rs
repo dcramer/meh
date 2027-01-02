@@ -61,11 +61,11 @@ impl Probe {
         let name = &self.adapter.name;
         let asked = serde_json::to_value(asked).expect("the protocol is plain JSON");
         let reply = tokio::time::timeout(WITHIN, self.peer.request(method, asked)).await;
-        match reply.map_err(|_| format!("{name} took too long to answer"))? {
+        match reply.map_err(|_| format!("{name} took too long to respond"))? {
             Err(error) => Ok(Err(error)),
-            Ok(reply) => serde_json::from_value(reply)
-                .map(Ok)
-                .map_err(|error| format!("{name}'s adapter answered something odd: {error}")),
+            Ok(reply) => serde_json::from_value(reply).map(Ok).map_err(|error| {
+                format!("{name}'s adapter returned an unexpected response: {error}")
+            }),
         }
     }
 

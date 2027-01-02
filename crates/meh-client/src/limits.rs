@@ -38,7 +38,7 @@ pub fn limits(index: &Index, id: ProfileId, past: &[Reading], now: u64) -> Limit
     let its = index.profile(id, now);
     let latest = &its.meters;
     let about = if index.state.pays_per_use(profile) {
-        "Billed for what you use, with no limit of its own.".to_owned()
+        "Billed by usage, with no set limit.".to_owned()
     } else if let Some(elsewhere) = harness::limits_seen_elsewhere(&profile.account) {
         elsewhere.about.to_owned()
     } else {
@@ -48,9 +48,9 @@ pub fn limits(index: &Index, id: ProfileId, past: &[Reading], now: u64) -> Limit
         };
         match latest.iter().map(|its| its.reading.as_of_ms).max() {
             None if profile.account.provider().is_some() => {
-                "Its limits aren't known yet.".to_owned()
+                "Limits aren't available yet.".to_owned()
             }
-            None => "Its limits show here after its first reply.".to_owned(),
+            None => "Limits appear after the first reply.".to_owned(),
             Some(as_of) => format!("As of {}. {elsewhere}", ago(as_of, now))
                 .trim_end()
                 .to_owned(),
@@ -246,10 +246,10 @@ pub fn notice(name: &str, room: &Room, others: bool, now: u64) -> Option<String>
     let until = when(*until_ms, now);
     Some(if others {
         format!(
-            "{name} is out of usage until {until}. Send it anyway and it'll wait, or pick another profile."
+            "{name} is out of usage until {until}. Your message will be sent then, or pick another profile."
         )
     } else {
-        format!("{name} is out of usage until {until}. Send it anyway and it'll wait.")
+        format!("{name} is out of usage until {until}. Your message will be sent then.")
     })
 }
 
@@ -504,7 +504,7 @@ mod tests {
         bench.index.state.profiles.insert(id, profile);
         assert_eq!(
             limits(&bench.index, id, &[], NOW).about,
-            "Its limits show here after its first reply."
+            "Limits appear after the first reply."
         );
         let latest = reading("claude", "5-hour", 9.0, NOW - 2 * MINUTE, NOW + HOUR);
         bench.index.quotas.insert(id, vec![latest]);
@@ -522,12 +522,12 @@ mod tests {
         assert_eq!(
             notice("Work", &out, true, NOW).unwrap(),
             format!(
-                "Work is out of usage until {until}. Send it anyway and it'll wait, or pick another profile."
+                "Work is out of usage until {until}. Your message will be sent then, or pick another profile."
             )
         );
         assert_eq!(
             notice("Work", &out, false, NOW).unwrap(),
-            format!("Work is out of usage until {until}. Send it anyway and it'll wait.")
+            format!("Work is out of usage until {until}. Your message will be sent then.")
         );
         let little = Room::Left {
             percent: 3.0,

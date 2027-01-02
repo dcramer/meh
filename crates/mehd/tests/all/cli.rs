@@ -179,7 +179,7 @@ async fn on_a_worker_only_its_gateway_or_a_client_looks_after_your_devices() {
         assert_eq!(refused.code, 3, "{line}: {}", refused.out);
         assert_eq!(
             refused.problem,
-            "error: this device only runs threads, so it can't look after your devices\n  \
+            "error: this device only runs threads, so it can't manage your devices\n  \
              Try: the same command on atlas, your gateway\n"
         );
     }
@@ -445,7 +445,7 @@ async fn meh_alone_says_what_it_knows_although_something_is_off() {
     );
     assert_eq!(
         stopped.problem,
-        "error: mehd isn't running on this device\n  Until it runs, threads here stand still.\n  \
+        "error: mehd isn't running on this device\n  Threads on this device are paused until it runs.\n  \
          Try: meh start, or meh doctor to find out why\n"
     );
     let is_away = |said: &Said| said.out.contains("\ngpu-01 has been offline since ");
@@ -495,11 +495,11 @@ async fn a_worker_thats_cut_off_says_so_and_how_to_come_back() {
     let suspended = until(3).await;
     assert_eq!(
         suspended.problem,
-        "error: atlas says this device is blocked. Unblock it on another computer\n"
+        "error: atlas returned: this device is blocked. Unblock it on another computer\n"
     );
     let doctor = run("meh doctor").out;
     assert!(
-        doctor.contains("✗ atlas says this device is blocked"),
+        doctor.contains("✗ atlas returned: this device is blocked"),
         "{doctor}"
     );
 
@@ -533,7 +533,7 @@ async fn only_a_person_at_a_terminal_is_asked() {
     assert!(said.problem.contains("--yes"), "{}", said.problem);
     let said = place.type_in_a_terminal("meh device remove robot", &[], "n\n");
     assert!(
-        said.contains("Remove robot? It's cut off right away. Continue? [y/N]"),
+        said.contains("Remove robot? It will disconnect immediately. Continue? [y/N]"),
         "{said}"
     );
     assert!(said.contains("Nothing changed."), "{said}");

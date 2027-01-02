@@ -272,7 +272,7 @@ impl FilesView {
             Ok("") => {
                 self.markdown = None;
                 self.text_selection = None;
-                ui::quiet("There's nothing in it", cx).into_any_element()
+                ui::quiet("This file is empty", cx).into_any_element()
             }
             Ok(text) if !text.contains('\0') && reply_menu::is_markdown_path(&self.path) => {
                 self.text_selection = None;
@@ -444,7 +444,7 @@ impl FilesView {
                 self.markdown = None;
                 self.text_selection = None;
                 let size = formatting::bytes(bytes.len() as u64);
-                ui::quiet(format!("It can't be shown here. It's {size}."), cx).into_any_element()
+                ui::quiet(format!("No preview available ({size})."), cx).into_any_element()
             }
         }
     }
@@ -462,7 +462,7 @@ impl FilesView {
             Some(Shows::Here { answer, .. }) => match &**answer {
                 SpaceFiles::Folder { entries } if entries.is_empty() => {
                     self.clear_picture(cx);
-                    let nothing = "Nothing is in it yet. Its agent keeps its files here.";
+                    let nothing = "No files yet";
                     lines.push(layout::aligned_note(ui::quiet(nothing, cx)));
                 }
                 SpaceFiles::Folder { entries } => {
@@ -566,17 +566,17 @@ mod tests {
         let failed = || Fresh::Failed("The gateway is offline.".into());
         assert_eq!(
             files_note(&index, space, true, failed()).as_deref(),
-            Some("atlas is offline. Its files show once it's back.")
+            Some("atlas is offline. Files will be available when it reconnects.")
         );
         assert_eq!(
             files_note(&index, space, false, failed()).as_deref(),
             Some("The gateway is offline.")
         );
         index.workers.entry(owner).or_default().online = true;
-        let missing = Fresh::Failed("That file is gone.".into());
+        let missing = Fresh::Failed("That file no longer exists.".into());
         assert_eq!(
             files_note(&index, space, true, missing).as_deref(),
-            Some("That file is gone.")
+            Some("That file no longer exists.")
         );
     }
 

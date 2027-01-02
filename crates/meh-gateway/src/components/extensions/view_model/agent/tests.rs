@@ -178,8 +178,8 @@ fn each_device_says_how_far_it_is() {
         [
             "atlas: Installing",
             "forge: Ready",
-            "gpu: Installs when it's back",
-            "mac: Couldn't reach npm. It keeps trying (Try again)",
+            "gpu: Installs when it's back online",
+            "mac: Couldn't reach npm. Retrying (Try again)",
             "nas: Couldn't reach npm",
             old,
         ]
@@ -201,7 +201,7 @@ fn each_device_says_how_far_it_is() {
     group.at(6).agents.installing = Some(vec![]);
     let old = group.at(6);
     (old.online, old.update.is_restarting) = (false, true);
-    assert_eq!(group.devices(), all("old: Installs when it's back"));
+    assert_eq!(group.devices(), all("old: Installs when it's back online"));
     group.at(6).online = true;
     group.at(6).agents.knows_wanted = true;
     assert_eq!(group.devices(), all("old: Installing"));

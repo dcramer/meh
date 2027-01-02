@@ -361,7 +361,12 @@ async fn a_new_account_becomes_a_profile_once_however_often_its_finished() {
         }
     );
     let refused = office.finishes("else", id, None).await.unwrap();
-    assert!(refused.unwrap_err().to_string().contains("isn't open"));
+    assert!(
+        refused
+            .unwrap_err()
+            .to_string()
+            .contains("no longer active")
+    );
 
     let shown = office.bench.gateway.with(|core| {
         let view = core.view();

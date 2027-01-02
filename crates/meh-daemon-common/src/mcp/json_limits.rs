@@ -1,9 +1,9 @@
 use std::slice::Iter;
 
 pub const MOST: usize = 250_000;
-pub const TOO_MANY: &str = "it sent more than 250,000 values at once, which meh doesn't take";
+pub const TOO_MANY: &str = "its response was over the limit of 250,000 values";
 const DEEPEST: usize = 127;
-const TOO_DEEP: &str = "it sent values nested more than 127 deep, which meh doesn't take";
+const TOO_DEEP: &str = "its response was nested more than 127 levels deep";
 const READ_AS_JSON_ITSELF: &str = "$serde_json::private::RawValue";
 const RESERVED: &str = "it sent $serde_json::private::RawValue, which meh doesn't take";
 const LONGEST_ESCAPE: usize = r"\u0000".len();

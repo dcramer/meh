@@ -64,7 +64,7 @@ impl AgentFailure {
             true => "is too old",
             false => "isn't installed yet",
         };
-        format!("{agent} {what}: {}. It keeps trying", self.why)
+        format!("{agent} {what}: {}. Retrying", self.why)
     }
 }
 

@@ -38,7 +38,7 @@ pub(super) const KEPT: &str = "signing_in";
 const MOST_OPEN: usize = 8;
 const MOST_ANSWERS_KEPT: usize = 16;
 const CLOSES_AFTER: Duration = Duration::from_secs(35 * 60);
-const ISNT_OPEN: &str = "that sign-in isn't open any more";
+const ISNT_OPEN: &str = "that sign-in is no longer active";
 
 pub(super) type Begun = BTreeMap<u64, Arc<OnceCell<Result<Began, String>>>>;
 

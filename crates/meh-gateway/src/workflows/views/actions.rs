@@ -40,8 +40,8 @@ use std::{
 use tracing::Instrument as _;
 
 const LONGEST_NAME: usize = 64;
-const TOO_MANY_ACTIONS: &str = "It ran too many actions. Try again in a minute";
-const NOBODY_KNOWS: &str = "meh stopped before it knew whether that worked";
+const TOO_MANY_ACTIONS: &str = "Too many actions. Try again in a minute";
+const NOBODY_KNOWS: &str = "meh stopped before it could confirm the change";
 
 fn action(its: Value) -> std::result::Result<Action, Did> {
     Action::of(its).map_err(|why| Did::Refused { why })

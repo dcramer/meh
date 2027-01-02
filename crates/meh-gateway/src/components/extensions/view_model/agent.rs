@@ -86,7 +86,7 @@ impl ExtensionViewModel {
             .flatten();
         Some(match (Presence::of(info, agent), failure, missing) {
             (Presence::Here, _, _) => (status_text(Tone::Done, "Ready"), DeviceAction::None),
-            _ if !index.device(device).is_there() => note("Installs when it's back"),
+            _ if !index.device(device).is_there() => note("Installs when it's back online"),
             (Presence::Absent, _, Some(missing)) => {
                 let status = match &missing.found_version {
                     Some(version) => {
@@ -104,17 +104,14 @@ impl ExtensionViewModel {
                 let why = sentence(&failure.why);
                 let (why, action) = match failure.is_given {
                     true => (why.trim_end_matches('.').to_owned(), DeviceAction::None),
-                    false => (
-                        format!("{why} It keeps trying"),
-                        DeviceAction::Install(agent),
-                    ),
+                    false => (format!("{why} Retrying"), DeviceAction::Install(agent)),
                 };
                 (status_text(Tone::Failed, why), action)
             }
             (Presence::Coming, _, _) => working(INSTALLING),
             _ if info.agents.knows_wanted => working(INSTALLING),
             _ if is_updating() => working("Updating meh first"),
-            _ if !index.device(device).is_online() => note("Installs when it's back"),
+            _ if !index.device(device).is_online() => note("Installs when it's back online"),
             _ => (
                 status_text(Tone::NeedsYou, "Needs a newer meh"),
                 DeviceAction::None,

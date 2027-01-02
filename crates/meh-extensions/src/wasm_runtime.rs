@@ -25,7 +25,7 @@ const MOST_SAID: usize = 4 << 20;
 const MOST_ASKED: usize = 256;
 pub const DEFAULT_FUEL: u64 = 1_000_000_000;
 
-const TOO_LONG: &str = "It took too long, so meh stopped it.";
+const TOO_LONG: &str = "Stopped: it timed out.";
 
 type Trouble = wasmtime::Error;
 
@@ -376,7 +376,7 @@ impl WasmSandbox {
         }
         ran.map_err(|error| match error.downcast_ref() {
             Some(Trap::OutOfFuel | Trap::Interrupt) => TOO_LONG.to_owned(),
-            Some(_) => "It broke, so meh stopped it. It may have run out of memory.".to_owned(),
+            Some(_) => "The extension crashed. It may have run out of memory.".to_owned(),
             None => error.to_string(),
         })
     }
@@ -417,7 +417,7 @@ fn memory(caller: &mut Caller<'_, Inside>) -> Result<Memory, Trouble> {
 fn words(caller: &mut Caller<'_, Inside>, at: u32, length: u32) -> Result<String, Trouble> {
     let length = length as usize;
     if length > MOST_SAID {
-        return Err(Trouble::msg("It said more than 4 MB at once."));
+        return Err(Trouble::msg("The response is larger than 4 MB."));
     }
     let at = at as usize;
     let bytes = memory(caller)?.data(&caller).get(at..at + length);
@@ -436,7 +436,7 @@ fn link(engine: &Engine) -> Result<Linker<Inside>, Trouble> {
             let asked = &mut caller.data_mut().asked;
             let so_far: usize = asked.iter().map(|asked| asked.words.len()).sum();
             if asked.len() == MOST_ASKED || so_far + words.len() > MOST_SAID {
-                return Err(Trouble::msg("It asked for too much at once."));
+                return Err(Trouble::msg("Too many requests at once."));
             }
             asked.push(HostCall { id, words });
             Ok(())
@@ -471,7 +471,7 @@ fn link(engine: &Engine) -> Result<Linker<Inside>, Trouble> {
         move |caller: Caller<'_, Inside>, at: u32, length: u32| {
             const MOST_CHANCE: u32 = 256;
             if length > MOST_CHANCE {
-                return Err(Trouble::msg("that's too much chance at once"));
+                return Err(Trouble::msg("it requested too much random data at once"));
             }
             let bytes: Vec<u8> = (0..length).map(|_| rand::random()).collect();
             fill(caller, at, &bytes)
@@ -504,7 +504,7 @@ fn link(engine: &Engine) -> Result<Linker<Inside>, Trouble> {
         BAD_FILE
     })?;
     linker.func_wrap(system, "proc_exit", |_: i32| -> Result<(), Trouble> {
-        Err(Trouble::msg("It stopped itself."))
+        Err(Trouble::msg("The extension exited."))
     })?;
     Ok(linker)
 }

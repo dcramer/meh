@@ -54,11 +54,12 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-pub const CHANGED_SINCE_THE_YES: &str = "something it depends on changed since you said yes";
+pub const CHANGED_SINCE_THE_YES: &str = "something it depends on changed after you approved it";
 const NOTHING_TO_LEAVE_OUT: &str = "nothing of this can be left out";
-const LEAVES_ALL_OUT: &str = "that leaves everything out. Say no instead";
-const ISNT_IN_IT: &str = "what you left out isn't in this question";
-const TOO_OLD_TO_SHOW: &str = "this app can't show all of it. Update meh to answer";
+const LEAVES_ALL_OUT: &str = "everything is excluded. Deny the request instead";
+const ISNT_IN_IT: &str = "what you excluded isn't in this request";
+const TOO_OLD_TO_SHOW: &str =
+    "this version of meh can't show the full request. Update meh to answer";
 const CANT_REVISE: &str = "this request cannot be edited during approval";
 
 pub trait GuardedAction: Serialize + DeserializeOwned + Send + Sync + 'static {

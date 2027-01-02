@@ -689,7 +689,7 @@ async fn a_subthread_deleted_on_another_device_was_stopped() {
 async fn a_subthread_is_never_marked_unread() {
     let its = Family::new().await;
     let is_unread = || its.worker().summary(its.child).unwrap().unread.is_some();
-    let why = "maria asked for changes on #65.".to_owned();
+    let why = "maria requested changes on #65.".to_owned();
     its.worker().unread_because(its.child, why).await.unwrap();
     its.ends().await;
     its.simulation.settles().await;

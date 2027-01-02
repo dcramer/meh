@@ -287,7 +287,7 @@ pub fn fails_once(at: Option<&Value>) -> bool {
 
 pub fn fails(index: &Index) -> Looked {
     Looked {
-        is: Saw::Failed("Sentry had too many questions at once. Wait a minute".to_owned()),
+        is: Saw::Failed("Sentry rate limit reached. Try again in a minute".to_owned()),
         around: Around::default(),
         from: super::from(index, super::OVER_TIME),
         as_of: String::new(),

@@ -199,7 +199,7 @@ describe("signing in", () => {
     gitHub.isDown = true;
     const page = await comesBack();
     expect(page.status).toBe(502);
-    expect(await page.text()).toContain("GitHub didn’t answer");
+    expect(await page.text()).toContain("GitHub didn’t respond");
   });
 
   it("refuses a GitHub account younger than 7 days", async () => {

@@ -88,20 +88,20 @@ pub enum GatewayError {
     Offline(String),
     #[error(
         "meh is already set up on this device, as {0}. If that's no longer true, remove {0} in the \
-         app first, under Settings, Devices"
+         app first, under Settings > Devices"
     )]
     SetUpAlready(String),
     #[error("no such thread")]
     NoThread,
-    #[error("the gateway doesn't know that request. It may need an update")]
+    #[error("the gateway doesn't support that request. It may need an update")]
     UnknownRequest,
     #[error("the gateway can't read that request: {0}")]
     Unreadable(String),
-    #[error("that's more than the gateway takes at once")]
+    #[error("that request is too large for the gateway")]
     TooLarge,
     #[error("this app is too old for the gateway. Update meh")]
     TooOld,
-    #[error("{0} is taking over as your gateway. Give it a minute")]
+    #[error("your gateway is moving to {0}. Try again in a minute")]
     Moving(String),
     #[error("{} is your gateway now", .0.name)]
     Moved(Box<Moved>),
@@ -111,11 +111,11 @@ pub enum GatewayError {
     Removed,
     #[error(transparent)]
     CantSet(#[from] CantSet),
-    #[error("the gateway has too much to do for this device right now. Try again in a moment")]
+    #[error("the gateway is busy. Try again in a moment")]
     Busy,
-    #[error("{0} took too long to answer")]
+    #[error("{0} took too long to respond")]
     TooSlow(String),
-    #[error("{0} went offline before it answered. It may still have done it")]
+    #[error("{0} went offline before it responded. The change may still have been made")]
     CutOff(String),
     #[error(transparent)]
     Worker(#[from] RpcError),

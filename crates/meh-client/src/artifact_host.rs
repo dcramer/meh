@@ -34,9 +34,9 @@ use std::{
 };
 
 const MAX_RELOADS: u8 = 1;
-const KEEPS_CRASHING: &str = "It keeps crashing";
-const KEEPS_LEAVING: &str = "It went to another address, so meh closed it";
-const TOO_MANY_PENDING: &str = "It already waits for too much";
+const KEEPS_CRASHING: &str = "This artifact keeps crashing";
+const KEEPS_LEAVING: &str = "This artifact navigated to another URL, so meh closed it";
+const TOO_MANY_PENDING: &str = "Too many pending requests";
 const NOT_SHOWN: &str = "The artifact isn't shown";
 const COVERED: &str = "Something is open over the artifact";
 const BLOCKED_DURING_EVAL: &str = "Disabled while agent inspection is running";

@@ -176,7 +176,10 @@ async fn new_words_that_come_too_late_are_kept_and_said_to_be() {
         index.held_messages[&home.start.id][0].not_sent.clone()
     };
     let why = meh_testing::until(why_not, Option::is_some).await;
-    assert_eq!(why.as_deref(), Some("It got this before you changed it."));
+    assert_eq!(
+        why.as_deref(),
+        Some("The agent received this message before you edited it.")
+    );
     assert_eq!(home.held(), ["Better"]);
 }
 

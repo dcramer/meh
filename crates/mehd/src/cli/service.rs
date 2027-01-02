@@ -106,7 +106,7 @@ pub async fn wait_for(home: &Home) -> Result<Value> {
     let why = home.last_failure().or_else(|| {
         Some(match home.holder()? {
             Holder::Starting => "it's still starting".to_owned(),
-            Holder::Runs => "one runs here already, but it doesn't answer".to_owned(),
+            Holder::Runs => "it's already running here, but isn't responding".to_owned(),
         })
     });
     let why = why.map(|why| why.trim_end_matches('.').to_owned());
@@ -159,7 +159,7 @@ mod tests {
         let problem = wait_for(&home).await.unwrap_err();
         assert_eq!(
             problem.text,
-            "mehd didn't start: one runs here already, but it doesn't answer"
+            "mehd didn't start: it's already running here, but isn't responding"
         );
         drop(claimed);
         let problem = wait_for(&home).await.unwrap_err();

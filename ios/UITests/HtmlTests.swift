@@ -92,10 +92,10 @@ final class HtmlTests: PhoneTests {
         phone.see(question, "the question")
         phone.shoot("html-asks")
         phone.tap("Cancel")
-        phone.see(phone.page(saying: "It wasn't confirmed"), "what the page heard of a no")
+        phone.see(phone.page(saying: "Not confirmed"), "what the page heard of a no")
         asks.tap()
         phone.tap("Continue")
-        phone.gone(phone.page(saying: "It wasn't confirmed"), "the no, once it's done")
+        phone.gone(phone.page(saying: "Not confirmed"), "the no, once it's done")
         phone.gone(question, "the question")
 
         button("Only what's working", in: phone).tap()
@@ -108,7 +108,7 @@ final class HtmlTests: PhoneTests {
     func testAQuestionOfAPageIsANoUnlessYouContinue() {
         let phone = opensPanel("Checks")
         let (run, question) = (button("Run the action", in: phone), phone.app.staticTexts["Run it?"].firstMatch)
-        for (number, name, says) in [(1, "Continue", "done"), (2, "Cancel", "It wasn't confirmed"), (3, "Continue", "done")] {
+        for (number, name, says) in [(1, "Continue", "done"), (2, "Cancel", "Not confirmed"), (3, "Continue", "done")] {
             phone.shown(run, "the action's button").tap()
             phone.tap(name)
             phone.see(phone.page(saying: "Action \(number): \(says)"), "the answer to \(name)")

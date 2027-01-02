@@ -326,12 +326,12 @@ async fn finishing_twice_says_that_it_worked_and_uses_the_code_once() {
     assert_eq!(office.service.seen.lock().unwrap().codes, 1);
     let other = format!("{back}&other=1");
     let refused = office.finishes(&other).await.unwrap().unwrap_err();
-    assert!(refused.to_string().contains("isn't open any more"));
+    assert!(refused.to_string().contains("no longer active"));
     assert_eq!(office.lent().as_deref(), Some("access-1"));
 
     office.signs_out().await;
     let refused = office.finishes(&back).await.unwrap().unwrap_err();
-    assert!(refused.to_string().contains("isn't open any more"));
+    assert!(refused.to_string().contains("no longer active"));
 }
 
 #[tokio::test]
@@ -808,7 +808,7 @@ async fn one_that_shares_what_meh_published_with_another_is_only_forgotten_here(
     };
     office.holds(published(1));
     office.holds_as(&its_other, published(2));
-    assert!(office.signs_out().await, "it may still be live");
+    assert!(office.signs_out().await, "it may still be active");
     assert_eq!(office.service.seen.lock().unwrap().revoked.len(), 0);
 
     let caller = office.caller();

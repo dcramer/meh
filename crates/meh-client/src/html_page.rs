@@ -41,22 +41,22 @@ use std::{
 };
 
 pub const CONTINUE: &str = "Continue";
-pub const PAGE_IS_GONE: &str = "That page isn't open any more";
+pub const PAGE_IS_GONE: &str = "This page is no longer open";
 pub const PAGE_IS_COVERED: &str = "Something is open over the page";
-pub const GATEWAY_IS_AWAY: &str = "The gateway is away";
+pub const GATEWAY_IS_AWAY: &str = "The gateway is offline";
 const MAX_SAVED_STATES: usize = 64;
 const MAX_RELOADS: u8 = 1;
 const PRIVILEGED_BURST_LIMIT: usize = 8;
 const PRIVILEGED_BURST_WINDOW: Duration = Duration::from_secs(5);
-const KEEPS_CRASHING: &str = "It keeps crashing";
-const KEEPS_LEAVING: &str = "It went to another address, so meh closed it";
-const INVALID_THREAD: &str = "There's no such thread";
-const INVALID_LINK: &str = "That isn't an address meh opens";
+const KEEPS_CRASHING: &str = "The page keeps crashing";
+const KEEPS_LEAVING: &str = "The page navigated to another URL, so meh closed it";
+const INVALID_THREAD: &str = "Thread not found";
+const INVALID_LINK: &str = "meh can't open this URL";
 const EMPTY_PROMPT: &str = "the prompt can't be empty";
-const TOO_MANY_PENDING: &str = "It already waits for too much";
+const TOO_MANY_PENDING: &str = "Too many pending requests";
 const NOT_SHOWN: &str = "The page isn't shown";
-const NOT_CONFIRMED: &str = "It wasn't confirmed";
-const ABANDONED: &str = "Nobody is there to do it any more";
+const NOT_CONFIRMED: &str = "Not confirmed";
+const ABANDONED: &str = "This request was canceled";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PageLocation {

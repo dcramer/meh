@@ -67,12 +67,12 @@ pub async fn ask(
         .current_dir(std::env::temp_dir());
     let asked = answer_within(WITHIN, asked)
         .await
-        .ok_or("Antigravity took too long to say its limits")?
+        .ok_or("Antigravity took too long to report its limits")?
         .map_err(|e| format!("couldn't start Antigravity: {e}"))?;
     if !asked.status.success() {
         let why = String::from_utf8_lossy(&asked.stderr);
         let why = why.lines().next().unwrap_or("it didn't say why");
-        return Err(format!("Antigravity didn't say its limits: {why}"));
+        return Err(format!("Antigravity didn't report its limits: {why}"));
     }
     read(&asked.stdout, meh_harness::now_ms())
 }
@@ -199,7 +199,7 @@ mod tests {
         write_stub_script(&folder, "agy", "echo 'Error: Please sign in.' >&2; exit 1");
         assert_eq!(
             ask().await.unwrap_err(),
-            "Antigravity didn't say its limits: Error: Please sign in."
+            "Antigravity didn't report its limits: Error: Please sign in."
         );
     }
 }

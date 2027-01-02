@@ -237,7 +237,7 @@ pub fn sections(now: &SystemLimits) -> [Section; 5] {
                     [
                         "archived-limit",
                         "Size limit for archived threads",
-                        "Over it, the least recently used expire early.",
+                        "Over this limit, the least recently used threads expire early.",
                     ],
                     LimitChange::ArchivedBytes(now.archived_bytes),
                     Sized::Archived
@@ -301,7 +301,7 @@ pub fn sections(now: &SystemLimits) -> [Section; 5] {
                     [
                         "parcel-size",
                         "Files between devices",
-                        "The most an agent can send with one message.",
+                        "The maximum an agent can send with one message.",
                     ],
                     LimitChange::ParcelBytes(now.parcel_bytes),
                     Sized::Parcel.among(&PARCEL, Some(now.parcel_bytes)),
@@ -314,7 +314,7 @@ pub fn sections(now: &SystemLimits) -> [Section; 5] {
                 [
                     "app-cache",
                     "App cache limit",
-                    "Threads and pictures you've seen open at once.",
+                    "Recently viewed threads and images open instantly.",
                 ],
                 LimitChange::AppCacheBytes(now.app_cache_bytes),
                 Sized::AppCache.among(&APP_CACHE, Some(now.app_cache_bytes)),
@@ -384,7 +384,7 @@ fn asks_to_delete(limit: LimitChange, threads: Option<usize>) -> Option<Asks> {
     let them = counted.as_deref().unwrap_or("them");
     (threads != Some(0)).then(|| Asks {
         title: format!("Delete threads {}?", said(limit)),
-        text: format!("{which} and {conversations} will be deleted for good."),
+        text: format!("{which} and {conversations} will be permanently deleted."),
         button: format!("Delete {them}"),
     })
 }
@@ -407,7 +407,7 @@ fn asks_to_expire(limit: LimitChange, threads: Option<usize>) -> Option<Asks> {
     (threads != Some(0)).then(|| Asks {
         title,
         text: format!(
-            "{which} You can still read {them}, but not continue {them}. {their} attachments, output and uncommitted changes are deleted for good."
+            "{which} You can still read {them}, but not continue {them}. {their} attachments, output and uncommitted changes are permanently deleted."
         ),
         button: format!("Expire {}", counted.as_deref().unwrap_or("them")),
     })
@@ -614,7 +614,7 @@ mod tests {
         assert_eq!(asks.title, "Expire threads 7 days after archiving?");
         assert_eq!(
             asks.text,
-            "14 threads will expire. You can still read them, but not continue them. Their attachments, output and uncommitted changes are deleted for good."
+            "14 threads will expire. You can still read them, but not continue them. Their attachments, output and uncommitted changes are permanently deleted."
         );
         assert_eq!(asks.button, "Expire 14 threads");
         let one = asks_to_expire(days, Some(1)).unwrap();
@@ -639,13 +639,14 @@ mod tests {
         let asks = |threads| asks_to_go(days, threads);
         let some = asks(Some(12)).unwrap();
         assert_eq!(some.title, "Delete threads 90 days after expiring?");
-        let text = "12 threads and their conversations will be deleted for good.";
+        let text = "12 threads and their conversations will be permanently deleted.";
         assert_eq!((&*some.text, &*some.button), (text, "Delete 12 threads"));
         let one = asks(Some(1)).unwrap();
-        let text = "1 thread and its conversation will be deleted for good.";
+        let text = "1 thread and its conversation will be permanently deleted.";
         assert_eq!((&*one.text, &*one.button), (text, "Delete 1 thread"));
         let unknown = asks(None).unwrap();
-        let text = "Threads expired longer ago and their conversations will be deleted for good.";
+        let text =
+            "Threads expired longer ago and their conversations will be permanently deleted.";
         assert_eq!((&*unknown.text, &*unknown.button), (text, "Delete them"));
         assert_eq!(asks(Some(0)), None);
     }

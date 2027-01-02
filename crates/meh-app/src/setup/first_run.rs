@@ -239,7 +239,7 @@ impl Shell {
         let name = hub.gateway_name();
         vec![
             heading(format!("Connecting to {name}")).into_any_element(),
-            busy("Waiting for it to answer", cx),
+            busy("Waiting for a response", cx),
         ]
     }
 
@@ -332,9 +332,9 @@ impl Shell {
             );
         } else if let Some(gateway) = &setup.leaving {
             let what = match self.is_connected(cx) {
-                true => format!("You decide next if what's on {gateway} moves there too."),
+                true => format!("Next, choose whether to move what's on {gateway} there."),
                 false => format!(
-                    "Settings, API keys and sign-ins stay on {gateway}. Threads on your other devices come along once those devices join."
+                    "Settings, API keys and sign-ins stay on {gateway}. Threads on your other devices appear once those devices join."
                 ),
             };
             content.insert(1, text(what, cx).into_any_element());
@@ -403,9 +403,9 @@ impl Shell {
         let (title, detail) = match setup.belongs_to(&pick) {
             Some(gateway) => (
                 name,
-                format!("Leaves {}. Threads here stay here.", gateway.name),
+                format!("Leaves {}. Threads on this device are kept.", gateway.name),
             ),
-            None if has_a_gateway => (name, "Has meh already. This app connects to it.".into()),
+            None if has_a_gateway => (name, "Already runs meh. This app connects to it.".into()),
             None if wsl::is_here() && !is_only => (name, "They stop when this PC sleeps".into()),
             None => (name, "They stop when it sleeps".into()),
         };
@@ -421,7 +421,7 @@ impl Shell {
             }
             _ if is_picked && setup.waiting => {
                 let doing = match has_a_gateway {
-                    true => "Has meh already. Connecting to it",
+                    true => "Already runs meh. Connecting to it",
                     false => "Setting it up",
                 };
                 plain_row(id, title, doing, cx).child(ui::spinner(&look))
@@ -462,7 +462,7 @@ impl Shell {
             return content;
         }
         let (title, name) = match whose {
-            Whose::Own => ("Connect to your meh", "Link or SSH name"),
+            Whose::Own => ("Connect to your gateway", "Link or SSH name"),
             Whose::New => ("Set up a server", "SSH name"),
             Whose::Either => ("Connect to another device", "Link or SSH name"),
         };
@@ -485,7 +485,7 @@ impl Shell {
                     self.command_box("meh setup code".into(), cx),
                 ),
                 Whose::New | Whose::Either => (
-                    "Run this on it, in any terminal",
+                    "Run this command in any terminal on that device",
                     self.install_command(|it| it.gateway_command(code), cx),
                 ),
             };
@@ -514,7 +514,7 @@ impl Shell {
             _ => field(name, &setup.field, cx),
         });
         if lacks_code {
-            content.push(field("And the code that goes with it", &setup.second, cx));
+            content.push(field("Pairing code", &setup.second, cx));
         }
         content.extend(
             setup
@@ -627,7 +627,7 @@ impl Shell {
             None => Some("Waiting for a device"),
             Some(_) => listed.looking.map(|its| match its {
                 LookIn::Device => "Looking for git repos",
-                LookIn::GitHub => "Asking GitHub for your repos",
+                LookIn::GitHub => "Loading your GitHub repositories",
             }),
         };
         let waiting = setup.waiting;

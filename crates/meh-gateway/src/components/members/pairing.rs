@@ -114,7 +114,7 @@ pub fn finish(step: &mut Step, tried: Tried, asked: FinishPairing) -> Result<Pai
         return Err(GatewayError::SetUpAlready(name));
     }
     if only.is_some_and(|only| only != device.kind) {
-        let why = "that code lets in another kind of device. Get a new one from the app";
+        let why = "that code is for a different kind of device. Get a new one from the app";
         return Err(GatewayError::Worker(why.into()));
     }
     let may_answer = may_answer(step.settings());

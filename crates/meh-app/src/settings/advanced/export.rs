@@ -122,7 +122,7 @@ fn says(needs: Needs, chosen: To, now: Option<&GoesTo>, trouble: Option<&str>) -
         GoesTo::Extension { its, .. } => its.label.clone(),
     });
     let is_in_sight = chosen == To::now(now) && !matches!(needs, Needs::SignIn(_));
-    let still = place.map(|place| format!("Threads still go to {place}."));
+    let still = place.map(|place| format!("Threads are still sent to {place}."));
     let still = still.filter(|_| !is_in_sight);
     match (still, trouble.map(sentence)) {
         (Some(still), Some(why)) => format!("{still} {why}"),
@@ -351,7 +351,7 @@ impl Shell {
                 "export-address",
                 "Address",
                 "http://localhost:4318",
-                "Or a DSN, for a Sentry of your own.",
+                "Or a DSN for a self-hosted Sentry instance.",
             ),
             Typed::Header => (
                 "export-header",
@@ -446,9 +446,7 @@ impl Shell {
         let button = ui::button("test-export", "Send a test", Weight::Plain, cx)
             .unavailable(sending, Weight::Plain, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.tests_export(window, cx)));
-        Row::new("Check that it works")
-            .detail(words)
-            .control(button)
+        Row::new("Test connection").detail(words).control(button)
     }
 
     fn tests_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -465,7 +463,10 @@ impl Shell {
             if matches!(test, Some(TestReport::Sending)) {
                 *test = answer.map(|answer| {
                     TestReport::Done(match answer {
-                        Ok(_) => format!("Arrived at {}.", formatting::clock(meh_client::now_ms())),
+                        Ok(_) => format!(
+                            "Test received at {}.",
+                            formatting::clock(meh_client::now_ms())
+                        ),
                         Err(why) => sentence(&why.words()),
                     })
                 });
@@ -646,10 +647,10 @@ mod tests {
         assert_eq!(say(its, false, None), nothing);
         assert_eq!(say(its, true, None), nothing);
         assert_eq!(say(To::OpenTelemetry, false, None), nothing);
-        let to_the_collector = "Threads still go to collector.lan.";
+        let to_the_collector = "Threads are still sent to collector.lan.";
         assert_eq!(say(its, false, Some(&collector)), to_the_collector);
         assert_eq!(say(its, true, Some(&collector)), to_the_collector);
-        let still = "Threads still go to acme/shop.";
+        let still = "Threads are still sent to acme/shop.";
         assert_eq!(say(To::OpenTelemetry, true, Some(&shop)), still);
         assert_eq!(say(its, false, Some(&shop)), still, "its sign-in expired");
         assert_eq!(say(its, true, Some(&shop)), WHAT_IS_SENT);
@@ -667,7 +668,7 @@ mod tests {
         let here = says(Needs::ItsSettings(acme()), its, Some(&shop), why);
         assert_eq!(here, sentence);
         let elsewhere = says(Needs::Address, To::OpenTelemetry, Some(&shop), why);
-        let still = "Threads still go to acme/shop.";
+        let still = "Threads are still sent to acme/shop.";
         assert_eq!(elsewhere, format!("{still} {sentence}"));
     }
 

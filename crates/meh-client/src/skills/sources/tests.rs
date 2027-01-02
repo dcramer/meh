@@ -164,36 +164,36 @@ fn why_it_needs_you_is_said_in_the_list_and_in_the_bell() {
         (
             off,
             again(),
-            "ship is off, since it changed",
-            "2 skills need another look",
-            "ship from Linear needs another look",
+            "ship isn't turned on: it changed",
+            "2 skills need another review",
+            "ship from Linear needs another review",
         ),
         (
             on,
             again(),
-            "ship couldn't be updated, since it changed",
-            "2 skills need another look",
-            "ship from Linear needs another look",
+            "ship couldn't be updated: it changed",
+            "2 skills need another review",
+            "ship from Linear needs another review",
         ),
         (
             off,
             wanted(),
-            "An agent wants ship",
-            "Agents want 2 skills",
-            "An agent wants ship from Linear",
+            "An agent requested ship",
+            "Agents requested 2 skills",
+            "An agent requested ship from Linear",
         ),
         (
             on,
             Review::HasChanged,
-            "ship has a new version. The old one is still on",
-            "2 skills have new versions. The old ones are still on",
+            "ship has a new version. The current version is still on",
+            "2 skills have new versions. The current versions are still on",
             "ship from Linear has a new version",
         ),
         (
             off,
             Review::IsNew,
-            "ship is new, and not on yet",
-            "2 skills are new, and not on yet",
+            "ship is new and not turned on",
+            "2 skills are new and not turned on",
             "ship from Linear is new",
         ),
     ] {
@@ -247,10 +247,10 @@ fn a_skill_says_what_its_doing() {
         ..its.clone()
     };
     for (skill, words) in [
-        (held_up(&coming), "Waiting, since it's off"),
-        (held_up(&updating), "Its new version waits, since it's off"),
-        (updating, "Downloading its new version"),
-        (gone, "Its author took it out. Yours is still on"),
+        (held_up(&coming), "Waiting: it's off"),
+        (held_up(&updating), "Update pending: it's off"),
+        (updating, "Downloading update"),
+        (gone, "Removed from the source. Your copy is still on"),
         (coming, "Downloading"),
     ] {
         assert_eq!(says(&skill).as_deref(), Some(words));

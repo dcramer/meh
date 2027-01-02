@@ -416,8 +416,8 @@ fn failed(
              for it, add it again under {where_to_add}"
         ),
         LookError::Moved(to) => format!(
-            "{listed} leads to {to} now, and you allowed your sign-in only for {listed}. If \
-             that's right, add {listed} again under {where_to_add}"
+            "{listed} now redirects to {to}, and your sign-in is only allowed for {listed}. If \
+             that's expected, add {listed} again under {where_to_add}"
         ),
         LookError::Error(error) => return error.into(),
         LookError::AnotherRepository(name) => format!("another repository is called {name} now"),

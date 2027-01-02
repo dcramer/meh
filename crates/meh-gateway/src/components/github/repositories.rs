@@ -140,7 +140,7 @@ async fn page(github: &GitHub, after: Option<&str>) -> Asked<Value> {
     let mut viewer = said["viewer"].take();
     if !viewer.is_object() {
         let why = errors.first().and_then(|error| error["message"].as_str());
-        let why = why.unwrap_or("GitHub didn't say what's yours");
+        let why = why.unwrap_or("GitHub didn't return your repositories");
         return Err(Error::Refused(why.to_owned()));
     }
     Ok(viewer["repositories"].take())

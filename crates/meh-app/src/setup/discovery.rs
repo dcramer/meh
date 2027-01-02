@@ -207,7 +207,7 @@ impl Shell {
         let mut content = match (asks, &nearby[..]) {
             (Asks::Nothing, _) => {
                 return vec![
-                    heading("Looking for your meh").into_any_element(),
+                    heading("Looking for your gateway").into_any_element(),
                     busy("On your network", cx),
                 ];
             }

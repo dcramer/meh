@@ -23,9 +23,8 @@ pub fn what_turning_off_stops(index: &Index, change: &Change, now: u64) -> Optio
     let stops = would_stop(index, change, now);
     let threads = formatting::count(stops as u64, "working thread");
     let once = match change {
-        Change::RemoveExtension { .. } => "you add it back",
-        _ => "it's on again",
+        Change::RemoveExtension { .. } => "you add the extension back",
+        _ => "you turn it back on",
     };
-    (stops > 0)
-        .then(|| format!("{threads} will stop. Nothing is lost, and you can go on once {once}."))
+    (stops > 0).then(|| format!("{threads} will stop. You can resume them once {once}."))
 }

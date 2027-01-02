@@ -257,7 +257,7 @@ impl Actor {
                 let same_gateway =
                     paired::kept_in(&self.home).is_some_and(|was| was.is_same_gateway(&paired));
                 if let Err(error) = key.replace(&paired::key_file(&self.home)) {
-                    return self.reply(id, Err(format!("Couldn't keep this phone's key: {error}")));
+                    return self.reply(id, Err(format!("Couldn't save this phone's key: {error}")));
                 }
                 if !same_gateway {
                     self.forget_gateway();

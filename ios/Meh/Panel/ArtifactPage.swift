@@ -635,7 +635,7 @@ struct ArtifactPage: View {
         .sheet(isPresented: $showDeleteConfirm) {
             ConfirmAction(
                 title: "Delete “\(title)”?", button: "Delete artifact",
-                says: "This artifact, its version history, and saved data are gone for good.", removes: true,
+                says: "This artifact, its version history and its saved data will be permanently deleted.", removes: true,
                 confirm: { gateway.artifact.delete(artifactId) })
         }
         .sheet(isPresented: $showRename) {

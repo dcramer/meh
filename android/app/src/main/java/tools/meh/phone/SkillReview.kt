@@ -46,7 +46,7 @@ fun SkillReview(gateway: Gateway, skill: JSONObject, dismiss: () -> Unit, isOn: 
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 val shown = read
-                if (shown != null) Shown(shown) else if (trouble == null) Waiting("Getting the skill")
+                if (shown != null) Shown(shown) else if (trouble == null) Waiting("Loading skill")
                 trouble?.let { FailedLine(it) }
             }
             Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

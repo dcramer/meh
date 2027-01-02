@@ -174,7 +174,7 @@ async fn a_threads_calls_say_whether_a_connector_works() {
     finds().await.unwrap_err();
     bench.until_it(worker, has_failed).await;
     let said = bench.on(worker).problem.as_deref();
-    assert_eq!(said, Some("it answered with an error, 503"));
+    assert_eq!(said, Some("it returned an error (503)"));
 
     tracker.seen.lock().unwrap().is_down = false;
     tracker.seen.lock().unwrap().repeats_the_token = true;

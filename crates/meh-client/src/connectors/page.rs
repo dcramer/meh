@@ -11,7 +11,7 @@ use meh_link::{
 };
 use meh_proto::id::DeviceId;
 
-const NOT_LET_IN: &str = "It says you aren't allowed in";
+const NOT_LET_IN: &str = "Access denied";
 const LONGEST_SCOPE: usize = 60;
 const SCOPES_IN_SIGHT: usize = 12;
 

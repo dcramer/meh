@@ -161,7 +161,7 @@ pub async fn read_thread_details(
     };
     let versions = versions(&gateway, &caller.clone().into(), &extension, of).await?;
     let given = versions.into_iter().find(|(its, _)| its.from == from);
-    let (given, of) = given.ok_or_else(|| refused("that changed meanwhile. Look again"))?;
+    let (given, of) = given.ok_or_else(|| refused("that has changed. Review it and try again"))?;
     if given.tried.is_some() {
         return Err(refused(ONLY_WHEN_INSTALLED));
     }
@@ -171,12 +171,12 @@ pub async fn read_thread_details(
         let scopes = installed.and_then(|its| scopes_in(&its.manifest).ok());
         if !scopes.as_ref().is_some_and(|scopes| scopes.html) {
             return Err(refused(
-                "it didn't say in plugin.json that it does that: scopes.html",
+                "it didn't declare this capability in plugin.json: scopes.html",
             ));
         }
         if !scopes.is_some_and(|scopes| scopes.thread_activity) {
             return Err(refused(
-                "it didn't say in plugin.json that it does that: scopes.thread_activity",
+                "it didn't declare this capability in plugin.json: scopes.thread_activity",
             ));
         }
         let is_visible = visible_threads(view.index(), of).contains(&thread);

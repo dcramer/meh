@@ -641,7 +641,7 @@ impl Render for AutomationsView {
                     .pt(px(20.))
                     .child(heading("Automations"))
                     .child(ui::quiet(
-                        "Automations are turned off. Turn them on in Settings → Advanced.",
+                        "Automations are turned off. Turn them on in Settings > Advanced.",
                         cx,
                     )),
             );

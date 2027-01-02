@@ -81,7 +81,13 @@ impl Shell {
         let cover = self.cover(&shown, window, cx);
         let mut found = shown.found;
         let has_none = found.is_empty();
-        let search = self.search_for(SEARCH, "Search what was found", found.len(), window, cx);
+        let search = self.search_for(
+            SEARCH,
+            "Search discovered connectors",
+            found.len(),
+            window,
+            cx,
+        );
         found.retain(|it| is_match(&search, it));
         let where_it_goes = self.where_it_goes(cx).filter(|_| !has_none);
         let head = Head::new(TITLE).below(self.at, &cx.weak_entity(), cx);
@@ -98,7 +104,7 @@ impl Shell {
             content.push(group(added));
         }
         if has_none {
-            let all = || ui::quiet("That's all of them.", cx).into_any_element();
+            let all = || ui::quiet("You've added all of them.", cx).into_any_element();
             content.push(self.why_no_offers(cx).unwrap_or_else(all));
         } else if found.is_empty() {
             content.push(ui::nothing_found(cx));

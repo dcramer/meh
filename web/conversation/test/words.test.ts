@@ -50,7 +50,7 @@ test("a command that's still going is in the present tense, until it's cut off",
 
 test("failures are said in words, and a command's exit code as it is", () => {
   assert.equal(line("run", "cargo build", { status: "failed" }), "Ran `cargo build`. It failed.");
-  assert.equal(line("run", "ls x", { status: "failed", brief: { exit_code: 2 } }), "Ran `ls x`. It ended with exit code\u00a02.");
+  assert.equal(line("run", "ls x", { status: "failed", brief: { exit_code: 2 } }), "Ran `ls x`. Exited with exit code\u00a02.");
 });
 
 test("a command starts at its program, and has all that fits", () => {

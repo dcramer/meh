@@ -317,7 +317,7 @@ fn why_away(error: &ClientError) -> String {
             "It may be off or asleep. Check your network or VPN".into()
         }
         ClientError::WrongGateway { address } => {
-            format!("A different gateway answers at {address}")
+            format!("A different gateway responded at {address}")
         }
         other => other.to_string(),
     }
@@ -962,7 +962,10 @@ mod tests {
         let nobody = why_away(&ClientError::Unreachable { address: address() });
         assert_eq!(nobody, "It may be off or asleep. Check your network or VPN");
         let stranger = why_away(&ClientError::WrongGateway { address: address() });
-        assert_eq!(stranger, "A different gateway answers at 192.168.1.24:7433");
+        assert_eq!(
+            stranger,
+            "A different gateway responded at 192.168.1.24:7433"
+        );
     }
 
     #[test]

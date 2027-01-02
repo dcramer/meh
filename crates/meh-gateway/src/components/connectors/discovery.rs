@@ -119,7 +119,7 @@ pub(super) fn known(offer: &str, place: Option<&str>) -> Result<Option<(&'static
     if !offer.starts_with(KNOWN) {
         return Ok(None);
     }
-    let gone = || GatewayError::Worker("that isn't offered any more. Look again".into());
+    let gone = || GatewayError::Worker("that's no longer available. Refresh and try again".into());
     for it in &ALL {
         let mut sites = it.sites().iter();
         let is_named = |site: &&Site| match place {
@@ -409,7 +409,7 @@ pub(super) async fn take(
     has_agreed: bool,
 ) -> Result<Taken> {
     let changed = || {
-        let why = "that changed since it was shown. Look again";
+        let why = "that has changed. Review it and try again";
         GatewayError::Worker(why.into())
     };
     let of = offer.strip_prefix(FOUND);
@@ -420,7 +420,7 @@ pub(super) async fn take(
     let found = all.find(|it| it.offer.id == offer);
     let found = found.ok_or_else(changed)?;
     if found.offer.ask_first.is_some() && !has_agreed {
-        let why = "nobody agreed to what that runs. Its offer says what that is";
+        let why = "the command it runs hasn't been approved";
         return Err(GatewayError::Worker(why.into()));
     }
     let keys = match found.offer.has_a_key {

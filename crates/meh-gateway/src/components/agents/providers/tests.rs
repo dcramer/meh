@@ -256,7 +256,7 @@ async fn one_key_is_there_for_each_agent_that_can_use_it() {
     let office = Office::new().await;
     let id = ProfileId::made_at(1);
     let refused = office.adds(id, "sk-wrong").await.unwrap_err();
-    assert_eq!(refused.to_string(), "OpenRouter doesn't take that key");
+    assert_eq!(refused.to_string(), "OpenRouter rejected this API key");
     assert!(office.settings().keys.is_empty());
 
     assert_eq!(office.adds(id, &format!(" {KEY}\n")).await.unwrap(), id);
@@ -368,7 +368,10 @@ async fn the_last_list_stays_when_the_provider_cant_say() {
         lists.values_mut().for_each(|list| list.as_of_ms = 0);
     });
     let after = office.models().await;
-    assert_eq!(after.trouble.as_deref(), Some("OpenRouter answered 502"));
+    assert_eq!(
+        after.trouble.as_deref(),
+        Some("OpenRouter returned an error (502)")
+    );
     assert_eq!(after.families, before.families);
 }
 
@@ -450,14 +453,14 @@ async fn a_key_whose_check_took_long_never_undoes_what_changed_meanwhile() {
     };
     let first = async || adds(KEY).await;
     let refused = office.adds_slowly(id, "sk-or-slow-9c1d", first).await;
-    assert!(refused.contains("changed meanwhile"), "{refused}");
+    assert!(refused.contains("has changed"), "{refused}");
 
     let key = office.key();
     let holds = || office.bench.holds(&SecretId::Provider { key });
     assert_eq!(holds().as_deref(), Some(KEY));
     let newer = async || adds("sk-or-newer-77aa").await;
     let refused = office.adds_slowly(id, "sk-or-slow-9c1d", newer).await;
-    assert!(refused.contains("changed meanwhile"), "{refused}");
+    assert!(refused.contains("has changed"), "{refused}");
     assert_eq!(holds().as_deref(), Some("sk-or-newer-77aa"));
 
     let there_and_back = async || {
@@ -466,7 +469,7 @@ async fn a_key_whose_check_took_long_never_undoes_what_changed_meanwhile() {
     };
     let refused = office.adds_slowly(id, "sk-or-slow-9c1d", there_and_back);
     let refused = refused.await;
-    assert!(refused.contains("changed meanwhile"), "{refused}");
+    assert!(refused.contains("has changed"), "{refused}");
     assert_eq!(holds().as_deref(), Some("sk-or-newer-77aa"));
 
     let is_off = async || {
@@ -555,7 +558,7 @@ async fn a_provider_that_cant_say_whats_left_isnt_asked_again_at_once() {
     *office.pretend.is_down.lock().unwrap() = true;
     for _ in 0..2 {
         let refused = office.credit().await.unwrap_err().to_string();
-        assert_eq!(refused, "OpenRouter answered 502");
+        assert_eq!(refused, "OpenRouter returned an error (502)");
     }
     assert_eq!(office.times_asked_for_credit(), before + 1);
 }
@@ -660,7 +663,7 @@ async fn what_a_provider_says_is_left_replaces_all_it_said_before() {
 
     *office.pretend.unsaid.lock().unwrap() = vec!["rolling", "weekly", "monthly"];
     let said = soon(limits::look(gateway.clone(), key)).await.unwrap_err();
-    assert_eq!(said.why.words, "OpenCode Go didn't say what's left");
+    assert_eq!(said.why.words, "OpenCode Go didn't report remaining usage");
     assert_eq!(windows(), ["5-hour", "month"]);
 }
 
@@ -1029,7 +1032,12 @@ async fn a_name_is_one_line_and_not_too_long() {
     let id = ProfileId::made_at(1);
     let long = "a".repeat(5000);
     let refused = office.adds_for(id, KEY, Some(&long), []).await;
-    assert!(refused.unwrap_err().to_string().contains("letters at most"));
+    assert!(
+        refused
+            .unwrap_err()
+            .to_string()
+            .contains("characters or fewer")
+    );
     assert!(office.settings().keys.is_empty());
     office
         .adds_for(id, KEY, Some("Work\nkey"), [])

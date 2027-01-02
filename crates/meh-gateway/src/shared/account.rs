@@ -34,7 +34,7 @@ pub fn refused(why: impl Into<String>) -> GatewayError {
 }
 
 pub fn changed_meanwhile() -> GatewayError {
-    refused("that changed meanwhile. Look again")
+    refused("that has changed. Review it and try again")
 }
 
 pub fn that_is_on(settings: &Settings, id: ExtensionId) -> Result<Ours> {
@@ -217,7 +217,7 @@ async fn page(
     let next = pages::next(answer.headers(), at);
     let bytes = whole(answer, host, room, LARGEST_ANSWER).await?;
     let json = serde_json::from_slice(&bytes);
-    let mut json = json.map_err(|_| refused(format!("{host} answered with something else")))?;
+    let mut json = json.map_err(|_| refused(format!("{host} returned an unexpected response")))?;
     hidden.leave(&mut json);
     gateway.with(|core| asking(&core.view(), (id, drawn_for), Asks::ToRead, at).map(drop))?;
     Ok(Page {
@@ -256,6 +256,6 @@ pub async fn read_one_page(
     let page = page.map_err(|_| refused(format!("{host} took too long")))??;
     match page.status {
         200..300 => Ok(page.json),
-        status => Err(refused(format!("{host} answered {status}"))),
+        status => Err(refused(format!("{host} returned HTTP {status}"))),
     }
 }

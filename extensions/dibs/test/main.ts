@@ -128,8 +128,8 @@ test("says what to do when there's no board to show", async () => {
   matches(await render.panel(refused("not_installed")), /can't push to it/);
   matches(await render.panel(refused("not_accepted")), /choose Join/);
   matches(await render.panel(refused("too_often")), /Wait a minute/);
-  matches(await render.panel(refused("github_unavailable")), /GitHub doesn't answer/);
+  matches(await render.panel(refused("github_unavailable")), /GitHub isn't responding/);
   matches(await render.panel(failed("Resource not found")), /too old/);
   matches(await render.panel(failed("It took too long")), /It took too long/);
-  matches(await render.panel(beside([])), /This isn't dibs/);
+  matches(await render.panel(beside([])), /Not a dibs server/);
 });

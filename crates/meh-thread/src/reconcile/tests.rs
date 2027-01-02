@@ -331,7 +331,7 @@ fn checks_of_a_commit_before_the_push_are_no_news() {
     for (now, news) in [
         (failed(), None),
         (passed(), None),
-        (asks(failed()), Some("jo asked for changes on #1.")),
+        (asks(failed()), Some("jo requested changes on #1.")),
         (merged(), Some("#1 was merged.")),
     ] {
         let decided = decided(&[], &[], &running(), hears_outdated(now.clone()), SOON);

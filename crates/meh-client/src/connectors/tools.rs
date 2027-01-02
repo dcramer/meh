@@ -82,8 +82,8 @@ impl Tools {
     pub fn how_many_can_change(&self) -> Option<String> {
         match self.that_can_change() {
             0 => None,
-            1 => Some("1 says it can change things".to_owned()),
-            its => Some(format!("{its} say they can change things")),
+            1 => Some("1 listed as changing data".to_owned()),
+            its => Some(format!("{its} listed as changing data")),
         }
     }
 
@@ -175,10 +175,12 @@ impl Tool {
 impl Details {
     pub fn says(&self, server: &str) -> String {
         match self.claims {
-            Claim::OnlyReads => format!("{server} says it only reads."),
-            Claim::OnlyAdds => format!("{server} says it only adds."),
-            Claim::Destructive => format!("{server} says it can overwrite or delete."),
-            Claim::Nothing => format!("{server} doesn't say if it changes anything."),
+            Claim::OnlyReads => format!("{server} lists this tool as read-only."),
+            Claim::OnlyAdds => format!("{server} lists this tool as only adding data."),
+            Claim::Destructive => {
+                format!("{server} lists this tool as able to overwrite or delete data.")
+            }
+            Claim::Nothing => format!("{server} doesn't specify whether this tool changes data."),
         }
     }
 }
@@ -242,7 +244,10 @@ mod tests {
             choices: "op en, closed".into(),
         };
         assert_eq!(details.takes, [taken]);
-        assert_eq!(details.says("Sentry"), "Sentry says it only reads.");
+        assert_eq!(
+            details.says("Sentry"),
+            "Sentry lists this tool as read-only."
+        );
         assert_eq!(Taken::from(Parameter::default()).is, "");
     }
 
@@ -260,8 +265,11 @@ mod tests {
         let tags: Vec<_> = mixed.all.iter().map(Tool::tag).collect();
         assert_eq!(tags, [None, Some("Adds"), Some("Destructive")]);
         let says = |at: usize| mixed.all[at].details.as_ref().unwrap().says("Sentry");
-        assert_eq!(says(1), "Sentry says it only adds.");
-        assert_eq!(says(2), "Sentry says it can overwrite or delete.");
+        assert_eq!(says(1), "Sentry lists this tool as only adding data.");
+        assert_eq!(
+            says(2),
+            "Sentry lists this tool as able to overwrite or delete data."
+        );
     }
 
     #[test]

@@ -69,7 +69,7 @@ pub fn standing(index: &Index, of: Harness, now: u64) -> Option<Standing> {
     };
     Some(Standing {
         title: match known.filter(|_| !behind.is_empty()) {
-            Some(newest) => format!("{newest} is out"),
+            Some(newest) => format!("{newest} is available"),
             None => ours,
         },
         checked: newest
@@ -85,7 +85,7 @@ fn checked(newest: &NewestAgent, is_newest: bool, now: u64) -> String {
     match (&newest.trouble, newest.as_of_ms) {
         (Some(why), 0) => format!("Couldn't check: {why}"),
         (Some(why), _) => format!("Couldn't check: {why}. Last checked {at}"),
-        (None, _) if is_newest => format!("The newest. Checked {at}"),
+        (None, _) if is_newest => format!("Up to date. Checked {at}"),
         (None, _) => format!("Checked {at}"),
     }
 }
@@ -96,8 +96,8 @@ fn behind_on(index: &Index, device: DeviceId, its: &AgentState, now: u64) -> Opt
         (AgentUpdate::IsGiven, ProgramSource::User) => {
             "Uses the copy installed on this device".to_owned()
         }
-        (AgentUpdate::IsGiven, _) => "Runs the one MEH_AGENTS points at".to_owned(),
-        (AgentUpdate::WhenItsBack, _) => "Updates when it's back".to_owned(),
+        (AgentUpdate::IsGiven, _) => "Uses the binary set by MEH_AGENTS".to_owned(),
+        (AgentUpdate::WhenItsBack, _) => "Updates when it's back online".to_owned(),
         (AgentUpdate::IsAway, _) => "Offline".to_owned(),
         (
             AgentUpdate::Failed {
@@ -105,7 +105,7 @@ fn behind_on(index: &Index, device: DeviceId, its: &AgentState, now: u64) -> Opt
                 tries_again: true,
             },
             _,
-        ) => format!("{}. It keeps trying", capital(why)),
+        ) => format!("{}. Retrying", capital(why)),
         (AgentUpdate::Failed { why, .. }, _) => capital(why),
         (AgentUpdate::Waits { by_ms }, _) => format!(
             "Updates once no turn is running, or by {}",
@@ -257,7 +257,7 @@ mod tests {
         bench.newest("2.1.353", None);
         let expected = Standing {
             title: "2.1.353".into(),
-            checked: "The newest. Checked 12 minutes ago".into(),
+            checked: "Up to date. Checked 12 minutes ago".into(),
             act: Some(Act::Check),
             behind: vec![],
         };
@@ -278,7 +278,7 @@ mod tests {
         bench.has(second, "2.1.354", None);
         bench.has(first, "2.1.353", None);
         let standing = bench.standing();
-        assert_eq!(standing.title, "2.1.354 is out");
+        assert_eq!(standing.title, "2.1.354 is available");
         assert_eq!(
             (standing.checked.as_str(), standing.act),
             ("Checked 12 minutes ago", Some(Act::Update))
@@ -290,7 +290,10 @@ mod tests {
         );
         assert_eq!(bench.waits_for(), ["Updates soon"]);
         let shown = mark(&bench.index, OF, NOW).unwrap();
-        assert_eq!(shown, (Shows::Waiting, "Claude Code 2.1.354 is out".into()));
+        assert_eq!(
+            shown,
+            (Shows::Waiting, "Claude Code 2.1.354 is available".into())
+        );
 
         bench.has(first, "2.1.353", next(None, None));
         assert_eq!(bench.waits_for(), ["Downloading"]);
@@ -301,11 +304,11 @@ mod tests {
             [format!("Updates once no turn is running, or by {by}")]
         );
         bench.has(first, "2.1.353", next(None, Some("no network")));
-        assert_eq!(bench.waits_for(), ["No network. It keeps trying"]);
+        assert_eq!(bench.waits_for(), ["No network. Retrying"]);
         assert_eq!(mark(&bench.index, OF, NOW).unwrap().0, Shows::Ready);
 
         bench.at(first).online = false;
-        assert_eq!(bench.waits_for(), ["Updates when it's back"]);
+        assert_eq!(bench.waits_for(), ["Updates when it's back online"]);
         assert_eq!(
             bench.standing().act,
             Some(Act::Check),
@@ -345,7 +348,7 @@ mod tests {
         bench.has(first, "2.1.353", None);
         let its = bench.at(first).agents.versions.get_mut(OF.name()).unwrap();
         its.is_given = true;
-        assert_eq!(bench.waits_for(), ["Runs the one MEH_AGENTS points at"]);
+        assert_eq!(bench.waits_for(), ["Uses the binary set by MEH_AGENTS"]);
         assert_eq!(bench.standing().act, Some(Act::Check));
         assert_eq!(mark(&bench.index, OF, NOW), None);
 

@@ -369,7 +369,7 @@ async fn rejects_compressed_upstream_responses() {
     harness
         .acme
         .says_with(THINGS, 200, encoded("gzip"), "packed");
-    let why = "acme.dev answered in a form meh can't check";
+    let why = "acme.dev returned an unexpected response";
     assert_eq!(harness.get(THINGS).await, (502, why.to_owned()));
     harness
         .acme

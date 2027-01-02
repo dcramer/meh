@@ -69,9 +69,9 @@ fun PairScreen(gateway: Gateway, onBack: (() -> Unit)? = null) {
     var trouble by remember { mutableStateOf<String?>(null) }
     val removed = gateway.standing is Standing.Removed || gateway.isRemoved
     val how = if (pasting) {
-        "On your computer, open Settings, then Devices, then Add device. Choose Phone, copy the link and paste it here."
+        "On your computer, open Settings > Devices > Add device. Choose Phone, copy the link and paste it here."
     } else {
-        "On your computer, open Settings, then Devices, then Add device, and choose Phone. Point the camera at the code it shows."
+        "On your computer, open Settings > Devices > Add device, and choose Phone. Point the camera at the code it shows."
     }
 
     fun pair(asked: String) {
@@ -163,7 +163,7 @@ fun PairScreen(gateway: Gateway, onBack: (() -> Unit)? = null) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon("lock", modifier = Modifier.padding(top = 1.dp))
                 Text(
-                    "Whoever opens meh on this $device can then run things on your devices.",
+                    "This $device will be able to run commands on your devices.",
                     style = Type.control, color = look.text
                 )
             }

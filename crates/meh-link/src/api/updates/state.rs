@@ -191,12 +191,12 @@ impl Updating {
             Failing::RolledBack => why,
             Failing::DidntWork => format!("{version} didn't work. {why}"),
             Failing::NotSent => format!("{version} couldn't be sent. {}", sentence(&why)),
-            Failing::NotInstalled | Failing::Unknown => format!("{version} is out. {why}"),
+            Failing::NotInstalled | Failing::Unknown => format!("{version} is available. {why}"),
         };
         Some(match (how, again) {
             (_, None | Some(Again::At { .. })) => said,
-            (Failing::RolledBack, _) => format!("{said} It'll try again within a day."),
-            _ => format!("{said}. It'll try again within a day."),
+            (Failing::RolledBack, _) => format!("{said} meh will try again within a day."),
+            _ => format!("{said}. meh will try again within a day."),
         })
     }
 

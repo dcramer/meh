@@ -33,7 +33,7 @@ const MOST_FILES: usize = 500;
 const MOST_HEADINGS: usize = 12;
 const LONGEST_HEADING: usize = 60;
 const LARGEST_FILE: u64 = 1024 * 1024;
-const NOT_THERE: &str = "the repository doesn't have that any more";
+const NOT_THERE: &str = "that's no longer in the repository";
 const TOO_LARGE: &str = "it's too large to show";
 
 pub fn guide(folder: &Path, sum: String, is_all_for_agents: bool) -> ProjectGuide {

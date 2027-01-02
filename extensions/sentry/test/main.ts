@@ -1533,14 +1533,14 @@ test("each state says what it is", async () => {
   assert.ok(texts(await render.page(at("warehouse"))).includes("No clear patterns in the last 30 days."));
   const emails = await render.page(at("emails"));
   assert.ok(texts(emails).includes("Too little to compare yet."));
-  assert.equal((await render.page(at("landing-page"))).text, "Nothing yet\nIt counts threads sent since you signed in.");
-  await assert.rejects(render.page(at("gateway")), /Sentry had too many questions at once. Wait a minute/);
+  assert.equal((await render.page(at("landing-page"))).text, "Nothing yet\nCounts threads sent since you signed in.");
+  await assert.rejects(render.page(at("gateway")), /Sentry rate limit reached. Try again in a minute/);
   await assert.rejects(render.page(at("payments")), /us.sentry.io answered 503/);
   assert.equal((await render.page(at("not-there"))).text, "Nothing to show\nYour sign-in can't see acme/not-there");
   const { account } = at("calculator");
   for (const draws of [render.page, render.settings]) {
     const odd = await draws({ account: { ...account, responses: () => ({ json: {} }) } });
-    assert.match(odd.text, /Sentry answered with something meh doesn't know/);
+    assert.match(odd.text, /Sentry returned an unexpected response/);
   }
   const refused = await render.settings({ account: { responses: () => ({ status: 403 }) } });
   assert.equal(refused.text, "Your sign-in can't see your organizations. Sign out and in again.");
@@ -1550,7 +1550,7 @@ test("it asks nothing when signed out or unconfigured, and works without user_id
   const sends_to = sendsTo("calculator");
   const states = [
     ["Not signed in", { signed_in: false, sends_to }],
-    ["Your threads don't go to Sentry", { user_id: "1" }],
+    ["Threads aren't sent to Sentry", { user_id: "1" }],
   ] as const;
   for (const [title, account] of states) {
     const { data, requests } = await render.page({ account });
@@ -1584,7 +1584,7 @@ const answers = (made: MockResponse = {}) => (url: string): MockResponse | undef
 const WEBSITE = { region: US, organization: "acme", project: "7", slug: "website" };
 const PROJECT = "Project for your threads";
 const NEW = "New project for threads";
-const WHO_READS = "Best one just for this. Whoever can open it can read your threads.";
+const WHO_READS = "Use a separate project. Anyone with access to it can read your threads.";
 const quiet = (page: Rendered) => children(page).filter(({ view }) => view === "quiet").map(({ text }) => text);
 const set = (label?: string, value: Json = WEBSITE) => render.settings({ account: { responses: answers(), ...(label && { sends_to: { label, value } }) } });
 
@@ -1623,7 +1623,7 @@ test("the settings show the project you picked wherever you look", async () => {
 test("the settings say where threads still go once the sign-in expired", async () => {
   assert.equal((await render.settings({ account: { signed_in: false } })).text, "Sign in to choose where your threads are sent.");
   const expired = await render.settings({ account: { signed_in: false, sends_to: { label: "acme/website", value: WEBSITE } } });
-  assert.equal(expired.text, "Your threads still go to acme/website. Sign in to change that.");
+  assert.equal(expired.text, "Your threads are still sent to acme/website. Sign in to change that.");
 });
 
 test("the settings offer a new project, and say who can read it until one is picked", async () => {
@@ -3833,7 +3833,7 @@ test("investigations rejects malformed list items, empty detail payloads, and co
       at: { view: "detail", org: "acme", status: "active", id: badId },
     });
     assert.equal(nothingOf(dt)?.title, "Nothing to show");
-    assert.match(nothingOf(dt)?.text ?? "", /something meh doesn't know/);
+    assert.match(nothingOf(dt)?.text ?? "", /Sentry returned an unexpected response/);
     assert.equal(await testCache.get(`inv_dt2|acme|${badId}`), undefined, "malformed detail must not be cached");
   }
 

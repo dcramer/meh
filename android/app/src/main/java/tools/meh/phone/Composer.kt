@@ -118,7 +118,7 @@ fun Composer(
                 if (!speech.isOff) {
                     when {
                         isTyping -> RoundButton("mic", "Talk", action = ::talk)
-                        isTalking -> RoundButton("x", "Throw away", isOverX, speech::throwAway)
+                        isTalking -> RoundButton("x", "Discard", isOverX, speech::throwAway)
                         else -> RoundButton("keyboard", "Type", action = ::type)
                     }
                     Spacer(Modifier.width(besideTalk))

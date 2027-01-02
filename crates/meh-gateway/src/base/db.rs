@@ -13,7 +13,7 @@ pub enum StoreError {
     Unreadable(String),
     #[error(transparent)]
     Io(#[from] std::io::Error),
-    #[error("a newer meh saved that. Update your gateway first")]
+    #[error("that was saved by a newer version of meh. Update your gateway first")]
     Newer,
     #[error("a key or a sign-in can be 16 KB at most")]
     TooLong,

@@ -461,7 +461,7 @@ fn what_ended_another_way_is_an_entry_of_its_own() {
         .iter()
         .map(|is| (is.flag.did.as_deref(), is.times))
         .collect();
-    assert_eq!(said, [(Some("Put back"), 2), (None, 1)]);
+    assert_eq!(said, [(Some("Restored"), 2), (None, 1)]);
 }
 
 #[test]
@@ -621,7 +621,7 @@ fn only_what_can_be_shown_is_kept_and_never_too_much_of_it() {
     text.insert("new.sh".into(), vec!["+ secret".into()]);
     (*thread, *was_put_back) = (Some(ThreadId::made_at(9)), true);
     let its = finds(&bench, atlas, 6, what).remove(0).flag;
-    assert_eq!(its.did.as_deref(), Some("Put back"));
+    assert_eq!(its.did.as_deref(), Some("Restored"));
     assert_eq!(its.thread, None, "that device doesn't run such a thread");
     let file = &its.evidence[0];
     assert!(file.name.starts_with("a b") && file.name.len() == 200);

@@ -61,13 +61,13 @@ pub enum Unfit {
     Same,
     #[error("it's older than what this device runs")]
     Older,
-    #[error("{} isn't on offer any more", name(.0))]
+    #[error("{} isn't on offer anymore", name(.0))]
     NotOffered(String),
     #[error("this device only takes signed releases")]
     Unsigned,
     #[error("it's not from the channel your gateway is on")]
     OtherChannel,
-    #[error("it doesn't say which version it is")]
+    #[error("it has no version number")]
     Unreadable,
     #[error("it's too big to be meh")]
     TooBig,
@@ -255,7 +255,9 @@ impl StreamUnpacker {
             let status = self
                 .decompress
                 .decompress(input, &mut self.buffer, FlushDecompress::None)
-                .map_err(|_| "it was damaged on the way. Send it again".to_owned())?;
+                .map_err(|_| {
+                    "the file was damaged during the transfer. Send it again".to_owned()
+                })?;
             let consumed = (self.decompress.total_in() - before_in) as usize;
             let produced = (self.decompress.total_out() - before_out) as usize;
             input = &input[consumed..];
@@ -274,7 +276,7 @@ impl StreamUnpacker {
                 break;
             }
             if consumed == 0 && produced == 0 {
-                return Err("it was damaged on the way. Send it again".to_owned());
+                return Err("the file was damaged during the transfer. Send it again".to_owned());
             }
         }
         Ok(())
@@ -289,7 +291,9 @@ impl StreamUnpacker {
             let status = self
                 .decompress
                 .decompress(&[], &mut self.buffer, FlushDecompress::Finish)
-                .map_err(|_| "it was damaged on the way. Send it again".to_owned())?;
+                .map_err(|_| {
+                    "the file was damaged during the transfer. Send it again".to_owned()
+                })?;
             let produced = (self.decompress.total_out() - before_out) as usize;
             if produced > 0 {
                 self.decompressed = self.decompressed.saturating_add(produced as u64);
@@ -301,12 +305,12 @@ impl StreamUnpacker {
             if status == Status::StreamEnd {
                 self.finished = true;
             } else if produced == 0 {
-                return Err("a part of it got lost. Send it again".to_owned());
+                return Err("part of the file was lost. Send it again".to_owned());
             }
         }
         match self.decompressed == self.expected_size {
             true => Ok(()),
-            false => Err("a part of it got lost. Send it again".to_owned()),
+            false => Err("part of the file was lost. Send it again".to_owned()),
         }
     }
 }

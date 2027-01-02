@@ -690,7 +690,7 @@ test("a step opens to the end of what it printed, and all of it is a click away"
   const lines = () => tab.run<string[]>("return document.querySelector('.output .code').textContent.split('\\n')");
   const some = await lines();
   assert.deepEqual([some[0], some.length, some.at(-1)], ["$ bun test", 21, `test/build.test.ts: Cannot find module "sharp"`]);
-  assert.equal(await tab.run("return document.querySelector('.output').parentElement.querySelector('.said').textContent"), "Ran bun testIt ended with exit code\u00a01.");
+  assert.equal(await tab.run("return document.querySelector('.output').parentElement.querySelector('.said').textContent"), "Ran bun testExited with exit code\u00a01.");
   await tab.run(`${button("Show all 61 lines")}.click(); ${frame}`);
   assert.equal((await lines()).length, 62);
 });
@@ -1097,7 +1097,7 @@ test("new words stay on screen until they're taken, and come back when they aren
   await tell({ kind: "delivered", messages: ["q1", "q2", "q3"] });
   assert.equal(await tab.run("return document.querySelector('.tray').hidden"), true, "nothing shows until it's known");
   await settle(tab, "taken");
-  assert.match(await tab.run("return document.querySelector('.tray').innerText"), /Too late, the agent already took this one\./);
+  assert.match(await tab.run("return document.querySelector('.tray').innerText"), /The agent already received the original message\./);
   assert.equal(await tab.run(`return ${field}.value`), "Better");
 });
 
@@ -1153,7 +1153,7 @@ test("what you were writing isn't lost when the agent takes the message first", 
   const { tab, scene } = await host.open("queue");
   await tab.run(`${button("Edit")}.click(); document.activeElement.value = "Half a thought"`);
   await teller(tab, scene)({ kind: "delivered", messages: ["q1", "q2", "q3"] });
-  assert.match(await tab.run("return document.querySelector('.tray').innerText"), /Too late, the agent already took this one\./);
+  assert.match(await tab.run("return document.querySelector('.tray').innerText"), /The agent already received the original message\./);
   await tab.run("meh.hear({ tell: 'dismiss' }); document.querySelector('.tray textarea').focus()");
   await tab.key("Escape");
   await tab.run(`${button("Copy and close")}.click()`);
@@ -1481,7 +1481,7 @@ test("a thread whose device is offline says so, until its turn starts", async ()
   const hold = (held: object | null, thread = scene.thread) => tab.run(`meh.hear({ tell: "held", thread: ${JSON.stringify(thread)}, held: ${JSON.stringify(held)} }); ${frame}`);
   const shown = () => tab.run<{ isShown: boolean; said: string }>(`
     return { isShown: !${line}.hidden, said: ${line}.innerText.replace(/\\s+/g, " ") };`);
-  assert.deepEqual(await shown(), { isShown: true, said: "linux-02 is offline This starts when it's back." });
+  assert.deepEqual(await shown(), { isShown: true, said: "linux-02 is offline Starts when the device is back online." });
   await hold(null, "another");
   assert.equal((await shown()).isShown, false, "that's about another thread");
   await hold({ by: "away", device: "linux-02" });
@@ -1565,7 +1565,7 @@ test("the closed line has the newest pictures as soon as the agent opens them, a
   for (let i = 0; i < 4; i++) await tell({ kind: "step", id: `look${i}`, action: "read", subject: `${i}.png`, status: "done", result: [shot(i)] });
   await tab.run("window.third = document.querySelectorAll('.fold .tile')[2]");
   for (let i = 4; i < 6; i++) await tell({ kind: "step", id: `look${i}`, action: "read", subject: `${i}.png`, status: "done", result: [shot(i)] });
-  assert.deepEqual(await line(), [[3, 4, 5, 6].map((n) => `Look at settings-${n}.png`), "+2"]);
+  assert.deepEqual(await line(), [[3, 4, 5, 6].map((n) => `View settings-${n}.png`), "+2"]);
   assert.equal(await height(), before);
   assert.deepEqual(await tab.run("return [...document.querySelectorAll('.fold .tile')].map((tile) => tile.offsetWidth)"), [33, 33, 33, 33]);
   assert.equal(await tab.run("return third === document.querySelector('.fold .tile')"), true, "the ones that stay aren't drawn again");
@@ -3302,7 +3302,7 @@ test("what a step printed is asked for when it opens, once, and can be asked for
   await tab.run(`${unfold} ${frame}`);
   assert.deepEqual(await wanted(), []);
   await tab.run(`window.kept = steps; window.steps = {}; ${step}.click(); ${frame}`);
-  assert.match(await output(), /^\$ bun test.*Couldn't load this\. Try again$/s);
+  assert.match(await output(), /^\$ bun test.*Couldn't load content\. Try again$/s);
   await tab.run(`window.steps = kept; ${button("Try again")}.click(); ${frame}`);
   assert.match(await output(), /Cannot find module "sharp"/);
   await tab.run(`${step}.click(); ${frame} ${step}.click(); ${frame}`);

@@ -469,7 +469,7 @@ impl Translator {
                         "{}. Trying again.",
                         error["message"]
                             .as_str()
-                            .unwrap_or("Codex had a problem")
+                            .unwrap_or("Codex encountered an error")
                             .trim_end_matches('.')
                     ),
                 };
@@ -718,7 +718,7 @@ impl Translator {
             _ if paused.is_some() => TurnEnd::Interrupted,
             _ => {
                 let said = error["message"].as_str();
-                let error = said.unwrap_or("Codex stopped without saying why");
+                let error = said.unwrap_or("Codex stopped unexpectedly");
                 TurnEnd::Failed {
                     error: error.to_owned(),
                 }

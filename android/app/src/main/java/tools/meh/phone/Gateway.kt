@@ -280,7 +280,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         if (phone == 0L) {
             lock.failed()
             standing = Standing.Unpaired
-            startError = "This phone couldn't start its connection."
+            startError = "This device couldn't connect."
         } else if (mock != null && shot != "pair") {
             demo(mock, instant = shot != null)
         }
@@ -560,7 +560,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     fun glass(does: JSONObject): JSONObject? = Native.glass(phone, does.toString())?.let { JSONObject(it) }
 
     suspend fun request(request: JSONObject): Any? = withContext(Dispatchers.Main.immediate) {
-        check(phone != 0L) { "This phone couldn't start its connection." }
+        check(phone != 0L) { "This device couldn't connect." }
         val id = ++asked
         val reply = CompletableDeferred<Any?>()
         replies[id] = reply
@@ -638,14 +638,14 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                val why = error.message ?: "Couldn't do that."
+                val why = error.message ?: "Action failed."
                 if (failed != null) failed(why) else toast("failed", why)
             }
         }
     }
 
     suspend fun send(key: String, ask: JSONObject): Any? {
-        check(!isArriving(key)) { "Still attaching a file. Give it a second." }
+        check(!isArriving(key)) { "Still attaching a file. Try again in a moment." }
         keepDrafts()
         val files = attached[key].orEmpty().map { it.str("id") }
         return request(ask.put("text", drafts[key].orEmpty()).put("files", JSONArray(files)))

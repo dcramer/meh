@@ -85,10 +85,10 @@ run() {
     keep)
       if ! running; then
         if [ ! -x "$mehd" ]; then
-          echo "mehd isn't in WSL any more" >&2
+          echo "mehd isn't in WSL anymore" >&2
           exit 1
         elif ! is_set_up; then
-          echo "meh isn't set up in WSL any more" >&2
+          echo "meh isn't set up in WSL anymore" >&2
           exit 1
         fi
         "$meh" start --json > /dev/null || exit 1

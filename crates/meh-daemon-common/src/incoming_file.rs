@@ -87,7 +87,7 @@ impl IncomingFile {
 
     pub fn write_chunk(&mut self, offset: u64, bytes: &[u8]) -> Result<bool, String> {
         if !self.is_next_chunk(offset, bytes) {
-            return Err("a part of it got lost. Send it again".to_owned());
+            return Err("part of the file was lost. Send it again".to_owned());
         }
         self.file
             .write_all(bytes)
@@ -101,7 +101,7 @@ impl IncomingFile {
         self.file.sync_all().map_err(|e| describe_write_error(&e))?;
         match hex(self.hash) == self.sum {
             true => Ok(()),
-            false => Err("it was damaged on the way. Send it again".to_owned()),
+            false => Err("the file was damaged during the transfer. Send it again".to_owned()),
         }
     }
 }

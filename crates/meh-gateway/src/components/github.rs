@@ -35,9 +35,9 @@ pub use pulls::{
 pub use repositories::{get_repositories, listed};
 pub use requests::routes;
 
-const NO_ANSWER: &str = "GitHub was asked, but nothing about that came back";
+const NO_ANSWER: &str = "GitHub returned no data for this request";
 const MOST_LOOKS: usize = 5;
-const TOO_SLOW: &str = "GitHub took too long to answer. Try again in a minute";
+const TOO_SLOW: &str = "GitHub took too long to respond. Try again in a minute";
 const LONGEST_WAIT: Duration = Duration::from_secs(2 * 60);
 const LONGEST_LOOK: Duration = Duration::from_secs(10 * 60);
 

@@ -348,10 +348,10 @@ impl LocalDevice {
         }
         let _changing = self.0.trials.changing.lock().await;
         let trying = self.worker().summary(thread).map_err(error_string)?.trying;
-        let trying = trying.ok_or("nobody is trying it any more")?;
+        let trying = trying.ok_or("nobody is trying it anymore")?;
         let package = self.package_in(thread, &trying.folder).await?;
         if package.mark() != mark {
-            return Err("it changed while you looked. Look again".to_owned());
+            return Err("it has changed. Review it again".to_owned());
         }
         package.can_be_yours()?;
         let agreed = Agreed::to(package)?;

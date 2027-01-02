@@ -36,7 +36,7 @@ pub enum FetchError {
     Unreachable(String),
     #[error("couldn't download {url}: {error}")]
     Download { url: String, error: String },
-    #[error("{0} is too big to be what it should be")]
+    #[error("{0} is larger than expected")]
     TooBig(String),
     #[error("{0} doesn't match its checksum, so it wasn't used")]
     Checksum(String),
@@ -52,7 +52,7 @@ pub enum ReleaseError {
     Signature,
     #[error("the release has nothing for {0}")]
     System(String),
-    #[error("the release doesn't say what it is")]
+    #[error("the release has no version information")]
     Unreadable,
 }
 

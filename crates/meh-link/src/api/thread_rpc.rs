@@ -265,7 +265,7 @@ impl ThreadCommand {
             Self::LeaveEdit { .. } => "left a queued message as it was in",
             Self::SendPaused { .. } => "sent a paused message in",
             Self::Move { .. } => "moved a queued message in",
-            Self::CancelWait { .. } => "cancelled a wait in",
+            Self::CancelWait { .. } => "canceled a wait in",
             Self::EditGoal { .. } => "changed the goal of",
             Self::ResumeGoal { .. } => "resumed the goal of",
             Self::ClearGoal { .. } => "cleared the goal of",

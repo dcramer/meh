@@ -565,11 +565,11 @@ async fn an_expired_token_is_renewed_first_and_one_that_cant_be_asks_for_a_sign_
 
     office.holds_a_session(now_ms() - 1, None);
     let refused = why(office.calls("find").await);
-    assert_eq!(refused, "sign in to Tracker in Settings, under Connectors");
+    assert_eq!(refused, "sign in to Tracker in Settings > Connectors");
     office.holds_a_session(now_ms() + HOUR_MS, None);
     office.service.seen.lock().unwrap().turns_away = true;
     let refused = why(office.calls("find").await);
-    assert!(refused.contains("you aren't allowed in"), "{refused}");
+    assert!(refused.contains("denied access"), "{refused}");
     assert_eq!(office.told().problem, None, "it's about the sign-in");
     assert!(office.shown().can.contains(&Act::SignIn));
 }
@@ -597,7 +597,7 @@ async fn a_refused_token_is_renewed_for_the_next_call_which_greets_again() {
     office.holds_a_session(now_ms() + HOUR_MS, Some("refresh-old"));
     office.service.seen.lock().unwrap().refuses = Some("Bearer access-old");
     let refused = why(office.calls("find").await);
-    assert!(refused.contains("you aren't allowed in"), "{refused}");
+    assert!(refused.contains("denied access"), "{refused}");
     office.calls("find").await.unwrap();
     let seen = office.service.seen.lock().unwrap();
     let sent = ["Bearer access-old", "Bearer access-new"];
@@ -630,7 +630,7 @@ async fn an_account_that_may_not_do_something_isnt_asked_to_sign_in_again() {
     office.holds_a_session(now_ms() + HOUR_MS, Some("refresh-old"));
     office.service.seen.lock().unwrap().forbids = true;
     let refused = why(office.calls("find").await);
-    assert_eq!(refused, "it says your account isn't allowed to do that");
+    assert_eq!(refused, "your account doesn't have permission to do that");
     let told = office.told();
     assert_eq!((told.problem, told.was_refused), (Some(refused), false));
     assert!(!office.shown().can.contains(&Act::SignIn));

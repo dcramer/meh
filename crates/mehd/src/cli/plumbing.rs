@@ -147,7 +147,7 @@ async fn what_gateway_runs(include_fleet: bool) -> Result<String> {
         Some((kind.name(), info.update.number()?))
     });
     let (kind, number) =
-        runs.ok_or("your gateway doesn't say what it runs yet. Try again in a minute")?;
+        runs.ok_or("your gateway's version isn't known yet. Try again in a minute")?;
     let channel = reach.index.state.followed_channel();
     if !include_fleet {
         return Ok(format!("{kind} {channel} {number}"));

@@ -197,7 +197,7 @@ impl Way {
                 }
             }
         };
-        let late = |_| CliError::unreachable("the gateway doesn't answer").hint("meh doctor");
+        let late = |_| CliError::unreachable("the gateway didn't respond").hint("meh doctor");
         let (client, index) = tokio::time::timeout(REACH, reaching)
             .await
             .map_err(late)??;
@@ -210,7 +210,7 @@ impl Way {
 }
 
 fn only_runs_threads(gateway: &str) -> CliError {
-    CliError::refused("this device only runs threads, so it can't look after your devices")
+    CliError::refused("this device only runs threads, so it can't manage your devices")
         .hint(format!("the same command on {gateway}, your gateway"))
 }
 
@@ -405,7 +405,7 @@ mod tests {
                 ExitCode::Refused,
             ),
             (
-                refused(ErrorCode::TooSlow, "gpu-01 took too long to answer"),
+                refused(ErrorCode::TooSlow, "gpu-01 took too long to respond"),
                 ExitCode::TimedOut,
             ),
             (

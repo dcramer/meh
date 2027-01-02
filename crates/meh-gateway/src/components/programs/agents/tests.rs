@@ -252,7 +252,7 @@ async fn a_device_gets_the_file_of_the_version_on_offer_before_anyone_has_a_prof
     let needs_newer = asks("0.200.0").await.unwrap();
     assert_eq!(needs_newer, "0.200.0", "the hold is for an older meh");
     let too_old = asks("0.201.0").await.unwrap_err();
-    assert_eq!(too_old, "the newest one there is, 0.200.0, is too old");
+    assert_eq!(too_old, "the latest version, 0.200.0, is too old");
     let odd = file(&bench.gateway, wants(CODEX, "../x", "0.150.0")).await;
     assert_eq!(odd.unwrap_err().to_string(), "meh has no agents for ../x");
 }
@@ -453,7 +453,10 @@ async fn antigravity_isnt_offered_while_its_held_back() {
     tokio::spawn(bench.gateway.clone().works());
     let asked = wants(of, "linux-x64", &most.to_string());
     let held = file(&bench.gateway, asked).await.unwrap_err();
-    assert_eq!(held.to_string(), "the newest one doesn't work with meh yet");
+    assert_eq!(
+        held.to_string(),
+        "the latest version isn't supported by meh yet"
+    );
 }
 
 #[tokio::test]

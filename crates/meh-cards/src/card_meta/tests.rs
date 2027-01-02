@@ -48,7 +48,7 @@ fn a_card_has_a_name_and_addresses() {
     }
     let without = said(json!({"name": "a", "file": "a://b", "original": "a".repeat(2049)}));
     let original = without.unwrap().unwrap().original;
-    assert_eq!(original, Some(Err("its original isn't an address".into())));
+    assert_eq!(original, Some(Err("its original isn't a valid URL".into())));
 }
 
 #[test]

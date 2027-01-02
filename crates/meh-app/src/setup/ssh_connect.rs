@@ -300,7 +300,7 @@ impl Shell {
             Ok(Reached::Joined(device)) => {
                 if let Some(reaching) = self.reaching() {
                     reaching.past.push("Set it up".into());
-                    reaching.words = "Waiting for it to connect";
+                    reaching.words = "Waiting for device to connect";
                     self.wait_for(device, cx);
                     self.hub.update(cx, |_, cx| cx.notify());
                 }
@@ -372,7 +372,7 @@ impl Shell {
             } => (
                 format!("{host} has another gateway"),
                 format!(
-                    "It belongs to {other}{}. It can leave that one and join {gateway}. Its threads stay on {host}, but {other} can't reach them any more. A thread running there stops.",
+                    "It belongs to {other}{}. It can leave {other} and join {gateway}. Its threads stay on {host}, but {other} loses access to them. Running threads will stop.",
                     if answers {
                         ""
                     } else {
@@ -387,7 +387,7 @@ impl Shell {
                     false => Next::TryAgain,
                 };
                 let title = match next {
-                    Next::Command => format!("Couldn't get into {host}"),
+                    Next::Command => format!("Couldn't connect to {host}"),
                     _ => format!("Couldn't set up {host}"),
                 };
                 let said = error.to_string().replace("ssh ", "SSH ");
@@ -445,7 +445,7 @@ impl Shell {
             Kind::Secret => {
                 let trouble = reaching
                     .was_wrong
-                    .then(|| trouble_line("That wasn't right. Try again.", cx));
+                    .then(|| trouble_line("Wrong password or passphrase. Try again.", cx));
                 let label = question.label();
                 let input = ui::input(&reaching.answer).aria_label(label.clone());
                 let more = ui::button("answer", "Continue", Weight::Main, cx)
@@ -457,7 +457,7 @@ impl Shell {
                     .child(ui::label(label, cx))
                     .child(ui_inspector::field("Password", input))
                     .children(trouble);
-                let words = "meh doesn't save it. After this, it's only needed if you set this one up again.";
+                let words = "meh doesn't save your password. It's only needed again if you set up this device again.";
                 let content = vec![
                     column.into_any_element(),
                     text(words, cx).into_any_element(),
@@ -518,15 +518,15 @@ impl Shell {
 impl Reaching {
     fn now_does(&mut self, doing: Doing) {
         let (past, now) = match doing {
-            Doing::Sending(_) => ("Signed in", "Copying meh over"),
-            Doing::SettingUp { was_sent: true } => ("Copied meh over", "Setting it up"),
+            Doing::Sending(_) => ("Signed in", "Copying meh"),
+            Doing::SettingUp { was_sent: true } => ("Copied meh", "Setting it up"),
             Doing::SettingUp { was_sent: false } => ("Signed in", "Setting it up"),
         };
         if let Doing::Sending(what) = &doing {
             self.sent = Some(what.clone());
         }
         self.past.push(match (&self.sent, past) {
-            (Some(what), "Copied meh over") => format!("Copied meh over, for {what}"),
+            (Some(what), "Copied meh") => format!("Copied meh for {what}"),
             _ => past.to_owned(),
         });
         self.words = now;

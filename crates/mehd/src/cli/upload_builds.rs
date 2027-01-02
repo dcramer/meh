@@ -128,7 +128,7 @@ async fn give(reach: &Reach, build: &Build, from: &Path) -> Result<()> {
         let taken = reach.ask(part).await?;
         repeats += u32::from(taken.at <= at);
         if repeats > MOST_REPEATS {
-            return Err("your gateway didn't take all of it. Try again".into());
+            return Err("the upload to your gateway was incomplete. Try again".into());
         }
         at = taken.at;
     }
@@ -152,7 +152,9 @@ fn brought(from: &Path) -> Result<Brought> {
     let own = SignedManifest::own(text.clone());
     let missing = set.mehds().find(|file| !from.join(file).is_file());
     if let Some(file) = missing {
-        return Err(cant(format!("{file} is in its list, but not there")));
+        return Err(cant(format!(
+            "{file} is listed in the manifest, but missing"
+        )));
     }
     let builds: Vec<_> = set
         .mehds()
@@ -163,7 +165,10 @@ fn brought(from: &Path) -> Result<Brought> {
     }
     for build in &builds {
         if sum_of(&from.join(&build.file))? != build.sum {
-            return Err(cant(format!("{} isn't the one in its list", build.file)));
+            return Err(cant(format!(
+                "{} doesn't match the checksum in the manifest",
+                build.file
+            )));
         }
     }
     Ok(Brought { text, set, builds })
@@ -176,7 +181,7 @@ fn kind(info: &WorkerInfo) -> &str {
 
 fn only_releases(name: &str, info: &WorkerInfo) -> String {
     let its = version_name(&info.update.release);
-    format!("{name} runs {its}, which only takes releases. Update it there once")
+    format!("{name} runs {its}, which only accepts releases. Update it there once")
 }
 
 struct Following<'a> {
@@ -235,15 +240,15 @@ impl Following<'_> {
             let name = name_of(*id);
             let running = info.update.build.as_ref();
             let said = if !index.device(*id).is_there() {
-                format!("{name} is off, and gets it once it's back.")
+                format!("{name} is offline and will be updated when it reconnects.")
             } else if running.is_none() {
                 continue;
             } else if info.update.has_settled_on(self.set) {
                 format!("{name} runs {shown}.")
             } else if let Some(why) = updates::why_not(index, *id) {
-                format!("{name} keeps what it has. {why}.")
+                format!("{name} wasn't updated. {why}.")
             } else if let Some(why) = self.why_it_failed(index, *id) {
-                format!("{name} doesn't have it. {why}")
+                format!("{name} wasn't updated. {why}")
             } else {
                 continue;
             };

@@ -277,7 +277,7 @@ async fn an_offer_is_added_as_it_was_shown_and_only_once() {
 
     its.offers(toy(&json!({"say": true, "read": true}), "2"));
     let changed = its.adds(&shown.mark).await.unwrap_err();
-    assert!(changed.to_string().contains("changed since"), "{changed}");
+    assert!(changed.to_string().contains("has changed"), "{changed}");
     assert_eq!((its.kept(), its.packages()), (None, vec![]));
 
     its.offers(package.clone());
@@ -300,7 +300,12 @@ async fn what_isnt_offered_or_kept_isnt_there() {
     let extension = "own:other".to_owned();
     let mark = "1".to_owned();
     let other = its.asks(ExtensionFrom::Offer { extension, mark }).await;
-    assert!(other.unwrap_err().to_string().contains("isn't offered"));
+    assert!(
+        other
+            .unwrap_err()
+            .to_string()
+            .contains("no longer available")
+    );
     assert_eq!(its.files(&its.offered().mark), None);
 }
 
@@ -504,7 +509,7 @@ async fn one_of_your_own_is_never_replaced_by_an_offer() {
     assert_eq!(offer.yours, Yours::Own);
     assert!(!its.is_due());
     let refused = its.adds(&offer.mark).await.unwrap_err();
-    assert!(refused.to_string().contains("with that name"), "{refused}");
+    assert!(refused.to_string().contains("has that name"), "{refused}");
     assert_eq!(its.mark(), mine.mark());
 }
 
@@ -1035,7 +1040,7 @@ async fn what_ships_with_meh_is_on_from_the_start_and_comes_back_after_its_remov
     gateway.set(project(api, "api")).unwrap();
     let state = gateway.index().state;
     let served = meh_daemon_common::mcp_servers::servers_for(&state, api, vec![], None);
-    assert!(served.is_empty(), "nobody signed in");
+    assert!(served.is_empty(), "the sign-in wasn't completed");
 
     let laptop = Laptop::joins(gateway);
     let caller = gateway.lets_in(laptop.id, &[Scope::Admin]).unwrap();
@@ -1330,6 +1335,6 @@ async fn keeping_a_tried_extension_without_agrees_to_never_replaces_mehs() {
         })
         .await
         .unwrap_err();
-    assert!(refused.to_string().contains("with that name"), "{refused}");
+    assert!(refused.to_string().contains("has that name"), "{refused}");
     assert_eq!(its.mark(), offer.mark);
 }

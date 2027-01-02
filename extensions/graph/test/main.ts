@@ -104,7 +104,7 @@ test("a project shows whole families where something goes on", async () => {
   assert.deepEqual(threadsOf(page), [[checkout, undefined], [api, checkout], [cart, checkout], [prices, checkout], [webhooks, checkout], [docs, api], [packages, archived]]);
   assert.match(page.text, /^Build the checkout, running\n {2}Cart API, running\n {4}Write the docs, waiting\n {2}Cart page, needs you\n/);
   for (const quiet of [[threads[6]!], []]) {
-    assert.equal((await render.page({ project: { threads: quiet } })).text, "Nothing going on");
+    assert.equal((await render.page({ project: { threads: quiet } })).text, "No activity");
   }
 });
 

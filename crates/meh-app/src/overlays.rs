@@ -1286,7 +1286,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.ask_for(title, "", "Save it", run, window, cx);
+        self.ask_for(title, "", "Save", run, window, cx);
         if let Some(Overlay::Dialog(Dialog { field, .. })) = &self.over
             && let Some(field) = field
         {

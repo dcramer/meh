@@ -76,7 +76,7 @@ use std::{
 };
 use tokio::sync::Semaphore;
 
-const TOO_LATE: &str = "that device is gone";
+const TOO_LATE: &str = "that device was removed";
 const BROKEN: &str = "the disk is full";
 const WITHOUT_TOOLS: &str = "Without tools";
 

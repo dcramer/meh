@@ -78,7 +78,7 @@ where
                         Err(_) => Err(refused("it took too long, so meh stopped it")),
                     }
                 }
-                _ = no_longer => Err(refused("nobody waits for it any more")),
+                _ = no_longer => Err(refused("nobody waits for it anymore")),
             }
         })
     };
@@ -444,7 +444,7 @@ async fn looks_at(
     gateway.with(|core| {
         let mut view = core.view();
         if !given.is_still(&view, of) {
-            return Err(refused("that changed meanwhile. Look again"));
+            return Err(refused("that has changed. Review it and try again"));
         }
         views::knows(&mut view, &as_of, rests_on);
         Ok(())

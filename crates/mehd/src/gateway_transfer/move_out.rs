@@ -75,7 +75,7 @@ pub async fn move_out(
     let number = number.or_else(|| BuildNumber::of(&release));
     if number.is_some_and(|number| number < BuildNumber::own()) {
         return Err(refusal(format!(
-            "{} runs an older meh than {own}. Update it first",
+            "{} runs an older version of meh than {own}. Update it first",
             new.name
         )));
     }
@@ -83,7 +83,7 @@ pub async fn move_out(
     let not_called_off = Config::load(&home)?.calls_off;
     if not_called_off.iter().any(|it| it.gateway == new.gateway) {
         return Err(refusal(format!(
-            "{} hasn't heard yet that the last move was called off. Try again in a minute",
+            "{} hasn't confirmed yet that the last move was canceled. Try again in a minute",
             new.name
         )));
     }
@@ -320,7 +320,7 @@ pub fn settle(gateway: &Gateway, device: DeviceId, stays: bool) -> Result<(), Ga
             request_restart(Duration::from_millis(500));
         }
         (false, true) => {}
-        (false, false) => return Err(refusal("there's nothing to call off".into())),
+        (false, false) => return Err(refusal("there's no move to cancel".into())),
     }
     Ok(())
 }

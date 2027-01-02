@@ -87,7 +87,7 @@ pub fn tag(text: &str) -> Result<String, String> {
         return Err("A tag can have letters, numbers, dashes and dots.".to_owned());
     }
     if tag.chars().count() > LONGEST {
-        return Err(format!("A tag can have {LONGEST} letters at most."));
+        return Err(format!("A tag must be {LONGEST} characters or fewer."));
     }
     if tag == "anywhere" {
         return Err("Every device counts as anywhere already.".to_owned());
@@ -314,7 +314,7 @@ fn can_have_chat(index: &Index, id: DeviceId, chat: ChatId) -> Result<(), String
         false => {
             let device = index.state.devices.get(&id);
             let device = device.map_or("that device", |device| &device.name);
-            Err(format!("{device} has to update before it can have chats"))
+            Err(format!("{device} has to update before it can run chats"))
         }
     }
 }
@@ -500,7 +500,7 @@ fn why_none_has(index: &Index, tag: &str) -> String {
     let mut ids = index.workers.keys();
     if let Some(id) = ids.find(|id| may_fit_soon(index, &on, **id)) {
         let device = index.state.device_name(*id);
-        return format!("{device} is still looking for its GPU");
+        return format!("{device} is still detecting its GPU");
     }
     let nothing = format!("No device is tagged {tag}");
     let Some(extension) = tags_which(tag) else {
@@ -892,7 +892,7 @@ fn choose_among(
             can_have(index, first, target).unwrap_err()
         } else if target.is_chat() {
             format!(
-                "{} has to update before it can have chats",
+                "{} has to update before it can run chats",
                 kind_of(on, "Every")
             )
         } else {
@@ -1303,9 +1303,7 @@ pub fn group(state: &State, typed: &str) -> Result<String, String> {
         return Err("Type a name, such as Work or Personal.".to_owned());
     }
     if typed.chars().count() > LONGEST {
-        return Err(format!(
-            "A group's name can have {LONGEST} letters at most."
-        ));
+        return Err(format!("Group name must be {LONGEST} characters or fewer."));
     }
     let is_it = |group: &String| group.to_lowercase() == typed.to_lowercase();
     Ok(groups(state).into_iter().find(is_it).unwrap_or(typed))
@@ -1640,7 +1638,7 @@ mod tests {
         looks(&mut bench, true);
         let later = picks(&bench, "gpu").unwrap_err();
         assert!(later.may_be_later());
-        assert_eq!(later.words, "near is still looking for its GPU");
+        assert_eq!(later.words, "near is still detecting its GPU");
         assert!(!picks(&bench, "big").unwrap_err().may_be_later());
         bench.device(far).tags.insert("gpu".into());
         assert_eq!(picks(&bench, "gpu"), Ok(far), "it needn't wait");

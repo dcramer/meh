@@ -31,8 +31,8 @@ use std::collections::BTreeSet;
 
 const MOVED_ON: &str = "There's a newer message.";
 const ASKED: &str = "There's a question first.";
-const BEHIND: &str = "The one before it wasn't sent.";
-const ALONE: &str = "The one before it was removed.";
+const BEHIND: &str = "An earlier message wasn't sent.";
+const ALONE: &str = "An earlier message was removed.";
 
 pub(super) struct Queue {
     pub(super) home: Home,
@@ -546,7 +546,10 @@ async fn new_words_the_agent_didnt_get_stay_and_hold_up_what_follows() {
     queue.answers(sent.order).await;
     let change = queue.comes().await;
     queue.refuses(change.order, RpcErrorKind::Taken).await;
-    let whys = ["It got this before you changed it.", BEHIND];
+    let whys = [
+        "The agent received this message before you edited it.",
+        BEHIND,
+    ];
     assert_eq!(queue.why_not(), whys.map(|why| Some(why.to_owned())));
     queue.nothing_comes().await;
 
@@ -636,7 +639,7 @@ async fn a_removed_devices_messages_dont_go_unless_someone_sends_them_again() {
     queue.writes(laptop, 11, "Second", None).await;
     queue.writes(phone, 12, "Third", None).await;
     queue.sets(RemoveDevice { device: phone });
-    let removed = "The device it's from was removed.";
+    let removed = "The device that sent this message was removed.";
     let whys = [removed, BEHIND, removed].map(|why| Some(why.to_owned()));
     assert_eq!(queue.why_not(), whys);
     queue.comes_back_at(5);
@@ -928,7 +931,7 @@ async fn an_agents_message_waits_for_its_device_to_be_let_back_in() {
     queue.nothing_comes().await;
     assert_eq!(queue.why_not(), [None]);
     queue.sets(RemoveDevice { device: far });
-    let removed = "The device it's from was removed.";
+    let removed = "The device that sent this message was removed.";
     assert_eq!(queue.why_not(), [Some(removed.to_owned())]);
     queue.nothing_comes().await;
 }

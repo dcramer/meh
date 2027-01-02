@@ -156,7 +156,7 @@ impl LocalDevice {
                     let name = state.devices.get(&self.0.own).map(|own| own.name.as_str());
                     let name = name.unwrap_or("this device");
                     return Err(format!(
-                        "{name} doesn't run threads any more. You can change that in Settings, under Devices"
+                        "{name} doesn't run threads anymore. You can change that in Settings > Devices"
                     )
                     .into());
                 }

@@ -126,7 +126,7 @@ test("one that stalls or fails can be tried again", async () => {
   const asked = await said(tab, "bringMedia");
   assert.deepEqual(asked.map(({ again }) => again), [false, true]);
   await comes(tab, { is: "failed" });
-  assert.match(await line(tab), /^Couldn't load this\. Try again$/);
+  assert.match(await line(tab), /^Couldn't load content\. Try again$/);
   await tab.mouse(".viewer-line .link");
   await comes(tab, { is: "here" });
   await tab.run(atRest);

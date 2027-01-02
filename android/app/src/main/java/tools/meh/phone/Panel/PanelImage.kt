@@ -49,7 +49,7 @@ fun PanelPicture(on: OnPanel, node: JSONObject, modifier: Modifier) {
             throw error
         } catch (error: Exception) {
             picture = null
-            trouble = error.message ?: "Couldn't open that."
+            trouble = error.message ?: "Couldn't open image."
             on.gateway.panelReady = true
         }
     }
@@ -90,7 +90,7 @@ private fun PanelImage(
     val loaded = image
     when {
         loaded != null -> ZoomableImage(loaded, title, modifier)
-        failed -> Box(Modifier.padding(16.dp)) { FailedLine("Couldn't read that picture.") }
+        failed -> Box(Modifier.padding(16.dp)) { FailedLine("Couldn't load image.") }
         else -> PictureLoading(modifier, ratio)
     }
 }

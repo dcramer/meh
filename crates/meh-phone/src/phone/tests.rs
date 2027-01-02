@@ -1416,7 +1416,7 @@ fn a_file_shows_or_comes_to_the_phone_to_be_saved() {
     assert_eq!(looks(1, "notes.md")["view"], "code");
     assert_eq!(
         looks(2, "mehd-linux-x64")["text"],
-        "Can't show this one here."
+        "Can't preview this file here."
     );
     assert_eq!(looks(3, "banner.jpg")["view"], "picture");
     let shown = &asks(5, "picture", "banner.jpg")["ok"];
@@ -1951,13 +1951,13 @@ fn toasts_support_close_envelope_session_guards_and_covered_outbox_failures() {
     bench.actor.shut_out.set(None);
     bench.actor.finished(Done::Copied(
         old_op,
-        Err(("Couldn't copy that".into(), "stale".into())),
+        Err(("Couldn't copy item".into(), "stale".into())),
     ));
     assert!(!bench.heard().iter().any(|said| said["heard"] == "toasts"));
 
     bench.actor.finished(Done::Copied(
         bench.actor.operation_generation,
-        Err(("Couldn't copy that".into(), "current".into())),
+        Err(("Couldn't copy item".into(), "current".into())),
     ));
     let current = bench.heard();
     let toast = current
@@ -2036,7 +2036,7 @@ fn speech_words_change_at_once_sort_and_report_invalid_ones() {
         .iter()
         .find(|said| said["heard"] == "reply")
         .expect("a reply");
-    assert_eq!(refused["error"], "Cramer is already there.");
+    assert_eq!(refused["error"], "Cramer is already in the list.");
 
     bench.ask(json!({"ask": "set_heard_as", "word": "cramer", "heard": "Kramer", "on": false}));
     bench.ask(json!({"ask": "set_word", "word": "Sentry", "on": false}));

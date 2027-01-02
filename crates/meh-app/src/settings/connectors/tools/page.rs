@@ -99,7 +99,7 @@ impl Shell {
         });
 
         let about = tools.are_of(&page);
-        let about = about.then(|| format!("As {} describes them", it.name));
+        let about = about.then(|| format!("Descriptions from {}", it.name));
         let head = Head::new("Tools")
             .below(self.at, &cx.weak_entity(), cx)
             .within(&it.name, At::of(id), &cx.weak_entity(), cx)

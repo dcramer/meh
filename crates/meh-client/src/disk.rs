@@ -63,41 +63,37 @@ pub fn breakdown(index: &Index, report: &LoadReport) -> Breakdown {
     }
     let extensions = extensions.into_iter().map(|(id, bytes)| {
         let name = index.state.extension_name(id);
-        Part::new(&name, bytes, &format!("What {name} keeps for threads"))
+        Part::new(&name, bytes, &format!("{name} data for threads"))
     });
     let mut parts = vec![
-        Part::new("Worktrees", worktrees, "What threads work in"),
-        Part::new("Files", files, "What was sent to threads"),
+        Part::new("Worktrees", worktrees, "Git worktrees for threads"),
+        Part::new("Files", files, "Attachments"),
         Part::new(
             "Conversations",
             own.conversations_bytes.saturating_sub(own.output_bytes),
             "Messages and steps",
         ),
-        Part::new(
-            "Output",
-            own.output_bytes,
-            "What steps returned, and pictures",
-        ),
+        Part::new("Output", own.output_bytes, "Tool output and images"),
         Part::new(
             "Agent sessions",
             own.sessions_bytes,
-            "What agents keep per thread",
+            "Session data for each thread",
         ),
-        Part::new("Agents", own.agents_bytes, "The agents that meh installed"),
+        Part::new("Agents", own.agents_bytes, "Agents installed by meh"),
         Part::new(
             "Accounts",
             own.accounts_bytes.saturating_sub(own.sessions_bytes),
-            "What agents keep per account",
+            "Account data for each agent",
         ),
         Part::new(
             "Repositories",
             own.repositories_bytes,
-            "Clones that worktrees are made from",
+            "Git clones used to create worktrees",
         ),
         Part::new(
             "Updates",
             own.updates_bytes,
-            "Downloads, and versions to go back to",
+            "Downloads and previous versions",
         ),
     ];
     parts.extend(extensions);
@@ -118,7 +114,7 @@ fn other(folded: &[Part], in_all: u64) -> Option<Part> {
     let rest = in_all - folded.iter().map(|part| part.bytes).sum::<u64>();
     let mut holds: Vec<_> = folded.iter().map(Part::says).collect();
     if rest >= WORTH_SAYING {
-        holds.push(format!("{} of small things", bytes(rest)));
+        holds.push(format!("{} of other files", bytes(rest)));
     }
     let is_worth_it = in_all >= WORTH_SAYING;
     is_worth_it.then(|| Part::new("Other", in_all, &all(&holds)))
@@ -281,7 +277,7 @@ mod tests {
             .parts
             .pop()
             .unwrap();
-        let holds = "Updates 3.0 GB, Accounts 2.0 GB, Conversations 1.0 GB, B 1.0 GB and 500 MB of small things";
+        let holds = "Updates 3.0 GB, Accounts 2.0 GB, Conversations 1.0 GB, B 1.0 GB and 500 MB of other files";
         assert_eq!(other.holds, holds);
 
         assert_eq!(told(&LoadReport::default()), ["Used by meh 0 bytes"]);

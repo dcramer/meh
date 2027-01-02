@@ -587,7 +587,10 @@ pub fn can_set_a_goal(index: &Index, listed: &Listed) -> bool {
 pub fn prompt(index: &Index, listed: &Listed) -> String {
     let (summary, status) = (&listed.summary, &listed.status);
     if let Some(until) = status.your_message_goes_out_ms {
-        return format!("Reply. It'll go out at {}", formatting::clock(until));
+        return format!(
+            "Reply. Your message will be sent at {}",
+            formatting::clock(until)
+        );
     }
     let Some(profile) = index.state.profiles.get(&summary.profile) else {
         return "Reply".to_owned();
@@ -712,7 +715,7 @@ pub fn what_removing_does(index: &Index, id: ProfileId) -> String {
             format!(" It's your last profile for {of}, so meh removes its copy of {that} too.")
         }
     };
-    format!("Threads that use it{within} can't go any further.{agent}")
+    format!("Threads that use this profile{within} will stop working.{agent}")
 }
 
 pub fn what_stays(account: &Account) -> &'static str {
@@ -1294,7 +1297,10 @@ mod tests {
         let profiles = std::mem::take(&mut bench.index.state.profiles);
         let mut start = Start::usual(&bench.index, project, None);
         assert_eq!(start.profile, None);
-        assert!(!start.complete(&bench.index, project, None), "nothing new");
+        assert!(
+            !start.complete(&bench.index, project, None),
+            "no new permissions"
+        );
         let on = start.on.clone();
 
         bench.index.state.profiles = profiles;
@@ -1837,7 +1843,7 @@ mod tests {
         offers(&mut bench, other, vec![model("some")]);
         let its = bench.index.state.keys.get_mut(&key).unwrap();
         its.models.insert("some".into());
-        assert_eq!(says(&bench), "No model for Claude Code is on");
+        assert_eq!(says(&bench), "No models turned on for Claude Code");
         let mut moved = guessed.clone();
         assert!(moved.complete(&bench.index, project, None));
         assert_eq!(moved.profile, Some(other));

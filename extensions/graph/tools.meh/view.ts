@@ -177,12 +177,12 @@ const stateAt = (activity: ThreadActivity): BoxState => {
 
 const waitingText = ({ waiting_on, resumes_ms }: ThreadActivity) => {
   for (const it of waiting_on) {
-    if (it.kind === "checks") return "Waits for its checks";
-    if (it.kind === "review") return "Waits for a review";
-    if (it.kind === "other") return `Waits for ${it.text}`;
+    if (it.kind === "checks") return "Waiting for checks";
+    if (it.kind === "review") return "Waiting for review";
+    if (it.kind === "other") return `Waiting for ${it.text}`;
     if (it.kind !== "threads") continue;
     const titles = it.threads.map((thread) => threadsById.get(thread)?.title ?? "another thread");
-    if (!titles.length) return "Waits for other threads";
+    if (!titles.length) return "Waiting for other threads";
     return `Waits for ${titles.length <= 3 ? joinList(titles) : `${titles.slice(0, 2).join(", ")} and ${titles.length - 2} more`}`;
   }
   if (resumes_ms !== undefined) return `Until ${formatTime(resumes_ms)}`;
@@ -232,7 +232,7 @@ const groupBox = (activity: ThreadActivity, group: ActivityGroup, parent: number
   const summary = state === "running" && selectedTime !== undefined ? "" : groupSummary(group, isQuiet(state));
   const isToday = selectedTime === undefined || !isUnfinished;
   const name = group.title ?? groupTitle(group);
-  const title = name || step || "Started a helper";
+  const title = name || step || "Started a subagent";
   return {
     id: `${activity.thread}/${group.id}`,
     parent,
@@ -826,9 +826,9 @@ const update = () => {
 };
 
 const TOOLS: [IconName, string, () => void][] = [
-  ["list-filter", "Only what runs", () => ((activeOnly = !activeOnly), showRunning())],
-  ["locate-fixed", "Go to what runs (J)", () => showRunning()],
-  ["maximize", "See it all (0)", () => showAll()],
+  ["list-filter", "Only active threads", () => ((activeOnly = !activeOnly), showRunning())],
+  ["locate-fixed", "Go to active threads (J)", () => showRunning()],
+  ["maximize", "Fit to view (0)", () => showAll()],
 ];
 const showRunning = () => {
   [follow, selectedTime] = ["running", undefined];

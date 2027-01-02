@@ -38,7 +38,7 @@ impl Shell {
                 shell.show_menu_of("agent-limit", at, lines, window, cx);
             }));
         Row::new("Agent limit")
-            .detail("Agents over it wait their turn.")
+            .detail("Additional agents wait in a queue.")
             .control(pick)
             .render(cx)
     }

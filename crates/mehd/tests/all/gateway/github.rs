@@ -625,7 +625,7 @@ async fn you_sign_in_to_github_once_at_the_gateway() {
         redirect: redirect.to_owned(),
     };
     let refused = app.ask(to("http://evil.example/auth/callback")).await;
-    assert!(refusal(refused).contains("isn't an address"));
+    assert!(refusal(refused).contains("redirect address isn't supported"));
     let asked = begin(&github, app).await;
     let sent = [
         "client_id",
@@ -637,15 +637,15 @@ async fn you_sign_in_to_github_once_at_the_gateway() {
     assert_eq!(sent, ["meh-app", BACK, "repo workflow", "S256"]);
     for (is_ours, answer, why) in [
         (false, "code=the-code", "another sign-in"),
-        (true, "error=access_denied", "you said no"),
-        (true, "code=old", "too long"),
+        (true, "error=access_denied", "you declined"),
+        (true, "code=old", "timed out"),
     ] {
         let state = begin(&github, app).await["state"].clone();
         let state = if is_ours { state } else { "made-up".into() };
         let said = refusal(finish(app, &state, answer).await);
         assert!(said.contains(why), "{said}");
         let again = refusal(finish(app, &state, "code=the-code").await);
-        assert!(again.contains("isn't open any more"), "{again}");
+        assert!(again.contains("no longer active"), "{again}");
         assert!(gateway.github_token().is_none());
     }
 
@@ -894,7 +894,7 @@ async fn a_pull_request_goes_through_the_gateway_from_start_to_end() {
         github.change(482, json!({"headRefOid": commit(pushed)}));
         let click = json!({"do": does, "seen": commit(seen)});
         let why = refusal(remote.clicks(thread, click).await);
-        assert!(why.contains("commits changed"), "{does}: {why}");
+        assert!(why.contains("commits have changed"), "{does}: {why}");
     }
     assert_eq!(github.told(), before, "GitHub isn't asked");
     let on_the_newest = |does| remote.clicks(thread, json!({"do": does, "seen": commit("d")}));

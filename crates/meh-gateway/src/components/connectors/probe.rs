@@ -243,7 +243,7 @@ async fn look_on_devices(gateway: &Gateway, by: DeviceId, connector: ConnectorId
         looking.spawn(looks.in_current_span());
     }
     let looked = looking.join_all().await;
-    let nobody = GatewayError::Worker("no device that could use it is online".into());
+    let nobody = GatewayError::Worker("no device that can use it is online".into());
     let looked = looked.into_iter().reduce(|first, other| first.or(other));
     looked.unwrap_or(Err(nobody))
 }

@@ -12,7 +12,7 @@ use tokio::time::Instant;
 
 pub(in crate::worker) const READ_ACK_TIMEOUT: Duration = Duration::from_secs(30);
 
-const NEVER_READ_IT: &str = "The agent never read what it was told";
+const NEVER_READ_IT: &str = "The agent didn't receive the message";
 
 pub(super) type ProbeResult = Result<Known, String>;
 

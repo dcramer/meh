@@ -759,21 +759,21 @@ impl Change {
             Self::Settings(Wanted::RemoveExport(_)) => {
                 return "Couldn't stop sending threads".into();
             }
-            Self::Settings(_) => return "Couldn't change that".into(),
+            Self::Settings(_) => return "Couldn't save setting".into(),
             Self::ClearNotifications(_) => {
-                return "Couldn't clear your notifications".into();
+                return "Couldn't clear notifications".into();
             }
             Self::SeeNotifications(_) | Self::ReadNotifications(_) => {
-                return "Couldn't mark those as read".into();
+                return "Couldn't mark notifications as read".into();
             }
-            Self::PutOff(_) => return "Couldn't put that off".into(),
-            Self::NoteOpened(_) => return "Couldn't remember which panels you open".into(),
+            Self::PutOff(_) => return "Couldn't snooze notification".into(),
+            Self::NoteOpened(_) => return "Couldn't save your recent panels".into(),
             Self::MoveSidebarItem(asked) => {
                 let name = asked.item.object().name(index);
                 let name = name.map_or("that".into(), |name| format!("“{name}”"));
                 return format!("Couldn't move {name}");
             }
-            Self::DeclinePermission { .. } => return "Couldn't say no to that".into(),
+            Self::DeclinePermission { .. } => return "Couldn't decline request".into(),
         };
         let listed = index.threads.get(&told.thread());
         let it = listed.map_or_else(
@@ -796,18 +796,18 @@ impl Change {
             ToThread::MarkUnread(_) => format!("mark {it} as unread"),
             ToThread::ChooseModel(_) => format!("change the model of {it}"),
             ToThread::KeepThread(_) => format!("keep {it}"),
-            ToThread::KeepNote(_) => format!("keep that in {it}"),
-            ToThread::LetTrialRun(_) => "let it run its program".into(),
+            ToThread::KeepNote(_) => format!("save that in {it}"),
+            ToThread::LetTrialRun(_) => "allow its program to run".into(),
             ToThread::StopTrial(_) => format!("stop trying the extension in {it}"),
             ToThread::StopThread(_) => format!("stop {it}"),
             ToThread::InterruptThread(_) => "send that now".into(),
-            ToThread::EditMessage(_) => "change that message".into(),
+            ToThread::EditMessage(_) => "edit that message".into(),
             ToThread::RemoveMessage(_) => "remove that message".into(),
             ToThread::BeginEdit(_) => "pause that message".into(),
-            ToThread::LeaveEdit(_) => "put that message back".into(),
+            ToThread::LeaveEdit(_) => "restore that message".into(),
             ToThread::SendPaused(_) => "send that message".into(),
             ToThread::MoveMessage(_) => "move that message".into(),
-            ToThread::CancelWait(_) => "stop that wait".into(),
+            ToThread::CancelWait(_) => "cancel that wait".into(),
             ToThread::EditGoal(_) => format!("change the goal of {it}"),
             ToThread::ResumeGoal(_) => format!("resume the goal of {it}"),
             ToThread::ClearGoal(_) => format!("clear the goal of {it}"),
@@ -819,7 +819,7 @@ impl Change {
                 SuggestionAct::Here => "send that".into(),
                 SuggestionAct::Dismiss => "dismiss that".into(),
             },
-            ToThread::DontResume(_) => format!("leave {it} stopped"),
+            ToThread::DontResume(_) => format!("keep {it} stopped"),
         };
         format!("Couldn't {did}")
     }
@@ -1042,7 +1042,7 @@ mod tests {
         let refused = app.shown.add(decline(), NOW).unwrap();
         let shown = &app.shown.permissions[&permission];
         assert_eq!(shown.state, PermissionState::Declined);
-        assert_eq!(shown.says, "", "it needs nothing any more");
+        assert_eq!(shown.says, "", "it needs nothing anymore");
         assert_eq!(asks(&app), (false, false, false));
         assert!(app.shown.forget(refused));
         assert_eq!(asks(&app), (true, true, true));
@@ -1497,6 +1497,6 @@ mod tests {
             }
             .into(),
         );
-        assert_eq!(stopped, "Couldn't leave “Fix the race” stopped");
+        assert_eq!(stopped, "Couldn't keep “Fix the race” stopped");
     }
 }

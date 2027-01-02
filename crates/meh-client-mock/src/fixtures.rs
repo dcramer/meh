@@ -1651,7 +1651,7 @@ fn flags([gateway, studio]: [DeviceId; 2], thread: Option<ThreadId>, now: u64) -
     };
     let skill = Flag {
         of: Some("acme/skills".into()),
-        did: Some("Put back".into()),
+        did: Some("Restored".into()),
         thread,
         evidence: vec![
             file("scripts/collect.sh", "Changed", &changed),
@@ -1670,7 +1670,7 @@ fn flags([gateway, studio]: [DeviceId; 2], thread: Option<ThreadId>, now: u64) -
     let key = Flag {
         did: Some("Suspended".into()),
         evidence: places(now.saturating_sub(DAY * 9)),
-        ..flag("forge's key was in two places", Icon::Key, gateway)
+        ..flag("forge had a duplicate key", Icon::Key, gateway)
     };
     let all = [
         (skill, 35, 3, false),

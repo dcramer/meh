@@ -7,7 +7,7 @@ use meh_link::{
 };
 use meh_proto::{id::ProfileId, profile::Harness};
 
-const NOT_OPEN: &str = "That sign-in isn't open any more. Start again.";
+const NOT_OPEN: &str = "This sign-in is no longer active. Start again.";
 
 #[derive(Debug)]
 pub struct AgentSignIn {
@@ -78,7 +78,7 @@ impl AgentSignIn {
         let who = site.map_or_else(|| self.harness.name().to_owned(), |site| site.name);
         match self.is() {
             AgentSignInIs::Open { codes_refused, .. } if *codes_refused > 0 => {
-                Some(format!("{who} refused that code."))
+                Some(format!("{who} rejected that code."))
             }
             _ => None,
         }
@@ -173,7 +173,7 @@ mod tests {
         assert!(its.moves_on(&index) && its.takes_a_code());
         assert_eq!(
             its.refused_the_code(&index.state).unwrap(),
-            "Claude refused that code."
+            "Claude rejected that code."
         );
     }
 

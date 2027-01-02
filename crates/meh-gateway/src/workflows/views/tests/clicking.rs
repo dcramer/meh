@@ -118,7 +118,7 @@ async fn a_page_that_never_stops_running_actions_is_stopped() {
         assert_eq!(clicked.unwrap().did, Did::DID_NOTHING);
     }
     let clicked = desk.clicks(desk.phone, &desk.click("looks", 31)).await;
-    assert!(refused(clicked).contains("too many actions"));
+    assert!(refused(clicked).contains("Too many actions"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

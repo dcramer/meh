@@ -83,7 +83,7 @@ impl GoalOnPage {
         let is_stopped = summary.waits_for_you == Some(WaitsForYou::YouStoppedIt);
         let note = match &goal.stuck {
             Some(stuck) => Some(stuck.words()),
-            None => is_stopped.then_some("Goes on after your next message"),
+            None => is_stopped.then_some("Resumes after your next message"),
         };
         Self {
             id: goal.id,

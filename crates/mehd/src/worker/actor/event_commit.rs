@@ -277,7 +277,7 @@ impl Actor {
         }
         let name = self.shared.name.lock().unwrap().clone();
         let error = format!(
-            "The disk on {name} is full. Make some room there, then send a message to carry on."
+            "The disk on {name} is full. Free up space there, then send a message to continue."
         );
         let mut local = self.next_local();
         local.hold.set(WaitsForYou::NoRoom);
@@ -394,7 +394,7 @@ pub(super) fn stopped(usage: UsageTotals) -> EventKind {
 
 pub(super) fn didnt_get(name: &str, why: &str) -> EventKind {
     EventKind::note(format!(
-        "The agent didn't get \"{name}\". {}",
+        "The agent didn't receive \"{name}\". {}",
         format_sentence(why)
     ))
 }

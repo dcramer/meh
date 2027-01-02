@@ -74,7 +74,7 @@ internal fun ReachabilitySheet(gateway: Gateway, dismiss: () -> Unit) {
                     gateway.gatewayAddress?.let { DetailRow("Address", it, mono = true) }
                     gateway.lastHeardMs?.let {
                         val ago = DateUtils.getRelativeTimeSpanString(it, System.currentTimeMillis(), DateUtils.SECOND_IN_MILLIS)
-                        DetailRow("Last heard", ago.toString())
+                        DetailRow("Last connected", ago.toString())
                     }
                     val waiting = gateway.outboxWaiting
                     if (waiting > 0) DetailRow("Waiting", if (waiting == 1) "1 message" else "$waiting messages")

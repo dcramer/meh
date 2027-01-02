@@ -17,7 +17,7 @@ pub fn current(index: &Index) -> Option<Note> {
     let (thread, listed) = threads.find(|(_, listed)| is_stale(listed))?;
     let thread = *thread;
     let text = format!(
-        "“{}” has changes but no pull request, and hasn't moved in a week.",
+        "“{}” has changes, no pull request, and no activity in a week.",
         listed.summary.title
     );
     Some(Note { text, thread })

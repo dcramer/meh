@@ -711,7 +711,7 @@ impl Render for AutomationDetailView {
             return div()
                 .p(px(16.))
                 .child(ui::quiet(
-                    "Automations are turned off in Settings → Advanced.",
+                    "Automations are turned off in Settings > Advanced.",
                     cx,
                 ))
                 .into_any_element();

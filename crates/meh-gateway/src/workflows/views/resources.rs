@@ -14,9 +14,9 @@ const LONGEST_FAILURE: usize = 300;
 fn parsed(answer: &Value) -> Result<Value, String> {
     let content = answer["contents"].as_array().and_then(|all| all.first());
     let text = content.and_then(|its| its["text"].as_str());
-    let text = text.ok_or("it answered without text")?;
+    let text = text.ok_or("it returned no text")?;
     if text.len() > LARGEST {
-        return Err("it answered with too much".to_owned());
+        return Err("its response was too large".to_owned());
     }
     let mime = content.and_then(|its| its["mimeType"].as_str());
     let mime = mime
@@ -25,7 +25,7 @@ fn parsed(answer: &Value) -> Result<Value, String> {
         .next()
         .unwrap_or_default();
     match mime == "application/json" || mime.ends_with("+json") {
-        true => serde_json::from_str(text).map_err(|_| "it answered with broken JSON".to_owned()),
+        true => serde_json::from_str(text).map_err(|_| "it returned invalid JSON".to_owned()),
         false => Ok(text.into()),
     }
 }

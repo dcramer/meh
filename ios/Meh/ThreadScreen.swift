@@ -105,7 +105,7 @@ struct ThreadScreen: View {
             HStack(spacing: 0) {
                 let isNew = gateway.looks.hasSomethingNew(in: thread)
                 IconButton(
-                    icon: "layout-grid", name: "Overview", says: isNew ? "Overview, something new" : nil, isOn: showsPanel,
+                    icon: "layout-grid", name: "Overview", says: isNew ? "Overview, new" : nil, isOn: showsPanel,
                     hasNews: isNew, action: turnPanel)
                 IconButton(icon: "ellipsis", name: "More", isOn: card.isOpen) { card.open(thread) }
                     .opensCard(card, isBeside: false)
@@ -329,7 +329,7 @@ private struct UsageLine: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(Press())
-        .accessibilityHint("Opens its limits")
+        .accessibilityHint("Opens usage limits")
         .named("Usage")
     }
 }
@@ -358,7 +358,7 @@ private struct StartsWithLine: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(Press())
-        .accessibilityHint("Changes its profile and model")
+        .accessibilityHint("Changes profile and model")
         .named("Profile and model")
     }
 }

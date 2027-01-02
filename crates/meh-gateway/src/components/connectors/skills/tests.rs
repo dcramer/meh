@@ -168,7 +168,7 @@ async fn a_skill_is_off_until_somebody_says_yes_to_exactly_what_it_is() {
     shop.files.put("skill://refunds/run.sh", "echo hi");
     shop.looks().await;
     let refused = shop.turns(Some(&its.sum)).await.unwrap_err();
-    assert!(refused.to_string().contains("changed just now"));
+    assert!(refused.to_string().contains("just changed"));
     assert_eq!(shop.is(), (SkillIsNow::Off, None), "it never was on");
 
     shop.turns_on().await;
@@ -191,7 +191,7 @@ async fn one_that_changed_stays_as_it_was_until_somebody_says_yes_to_the_new_one
     shop.looks().await;
     assert_eq!(shop.is(), WAITS);
     let refused = shop.turns(Some(&its.sum)).await.unwrap_err();
-    assert!(refused.to_string().contains("changed just now"));
+    assert!(refused.to_string().contains("just changed"));
     let since = shop.source().unwrap().waits_since_ms;
     shop.looks().await;
     let still = shop.source().unwrap().waits_since_ms;

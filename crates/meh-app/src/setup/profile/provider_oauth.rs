@@ -367,7 +367,7 @@ impl Shell {
                     flow.resets();
                 }
                 if let Some(setup) = &mut self.setup {
-                    setup.trouble = Some("That sign-in isn't open any more".to_owned());
+                    setup.trouble = Some("This sign-in is no longer active".to_owned());
                 }
                 cx.notify();
             }
@@ -449,7 +449,7 @@ impl Shell {
     ) -> Vec<AnyElement> {
         if flow.starting {
             return vec![
-                busy("Getting the page to sign in on", cx),
+                busy("Loading the sign-in page", cx),
                 self.foot(None, vec![], cx),
             ];
         }
@@ -478,7 +478,7 @@ impl Shell {
                     if let Some(code) = &flow.code {
                         content.push(self.command_box(code.clone(), cx));
                     }
-                    content.push(busy("Waiting for you to finish there", cx));
+                    content.push(busy("Waiting for you to sign in", cx));
                     let left = flow.url.clone().map(|url| open_again(url, cx));
                     content.push(self.foot(left, vec![], cx));
                     return content;

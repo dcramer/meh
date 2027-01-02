@@ -12,7 +12,7 @@ main() {
     arm64 | aarch64) chip=arm64 shown=ARM ;;
     *) fail "there's no mehd for $(uname -m)" ;;
   esac
-  [ "$(id -u)" != 0 ] || fail 'run this as yourself, not root. Agents get the same rights as the user they run as'
+  [ "$(id -u)" != 0 ] || fail 'run this as yourself, not root. Agents have the same permissions as the user they run as'
   command -v git > /dev/null || fail 'this needs git. Install it, then run this again'
 
   bin=$HOME/.local/bin

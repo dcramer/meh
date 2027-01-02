@@ -134,7 +134,7 @@ export const withCode = (code: number) => `exit code\u00a0${code}`;
 
 function failure(step: Step): string {
   const code = exitCode(step);
-  return code === null ? "It failed." : `It ended with ${withCode(code)}.`;
+  return code === null ? "It failed." : `Exited with ${withCode(code)}.`;
 }
 
 export function output(step: Step): string {
@@ -499,7 +499,7 @@ export function held(held: Held): { what: string; next: string } {
     case "agent_off":
       return { what: held.words, next: "" };
     case "away":
-      return { what: `${held.device} is offline`, next: "This starts when it's back." };
+      return { what: `${held.device} is offline`, next: "Starts when the device is back online." };
     case "limit":
       return { what: `${held.device} is at its limit of ${count(held.most, "agent")}`, next: turnInLine(held.ahead) };
   }

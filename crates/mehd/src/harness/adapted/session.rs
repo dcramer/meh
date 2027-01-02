@@ -171,7 +171,7 @@ impl State {
                 Ok(outputs) => return outputs,
                 Err(why) => format!("{name}'s adapter {why}"),
             },
-            Err(error) => format!("{name}'s adapter said something odd: {error}"),
+            Err(error) => format!("{name}'s adapter returned an unexpected response: {error}"),
         };
         tracing::warn!("{error}");
         match method {
@@ -507,7 +507,9 @@ impl Session {
         let (peer, incoming) = rpc::connect_within(LARGEST, |_| Ok(()), reader, writer, None);
         let answer = peer.request(wire::START, params(start)).await?;
         let started: wire::Started = serde_json::from_value(answer).map_err(|error| {
-            NoStart::Because(format!("{name}'s adapter answered something odd: {error}"))
+            NoStart::Because(format!(
+                "{name}'s adapter returned an unexpected response: {error}"
+            ))
         })?;
         paid.is_by_its_profile(started.who)?;
         let has_limits = paid.by.is_some();
@@ -533,11 +535,15 @@ impl Session {
         let name = &self.paid.adapter.name;
         let answer = self.peer.request(wire::WHO, json!({}));
         let answer = timeout(SAYS_WHO_WITHIN, answer).await.map_err(|_| {
-            NotSent::Refused(format!("{name}'s adapter didn't say who's signed in"))
+            NotSent::Refused(format!(
+                "{name}'s adapter didn't return the signed-in account"
+            ))
         })?;
         let its: wire::IsIn =
             serde_json::from_value(answer.map_err(not_sent)?).map_err(|error| {
-                NotSent::Refused(format!("{name}'s adapter answered something odd: {error}"))
+                NotSent::Refused(format!(
+                    "{name}'s adapter returned an unexpected response: {error}"
+                ))
             })?;
         self.paid
             .is_by_its_profile(its.who)

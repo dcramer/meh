@@ -309,7 +309,7 @@ pub struct Framed {
     pub html: Vec<u8>,
 }
 
-const NOT_HERE: &str = "There's no such page here";
+const NOT_HERE: &str = "Page not found";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NotShown {
@@ -3392,7 +3392,7 @@ impl<V: View> Conversation<V> {
             return Err("This thread is still loading. Try again in a moment".into());
         };
         if board.answers().is_going(question) {
-            return Err("Your answer is on its way".into());
+            return Err("Sending your answer".into());
         }
         self.tell(&WebviewMessage::Reply { text });
         Ok(())

@@ -148,12 +148,12 @@ pub async fn open(link: &Link, linked: Linked) -> Result<Opened, ClientError> {
         Found::Answer(place) => serde_json::from_value::<Option<Place>>(place),
         Found::Failed(why) => return Err(ClientError::GaveUp(why)),
         Found::Gone => {
-            let why = "its worktree isn't on that device any more";
+            let why = "the worktree is no longer on that device";
             return Err(ClientError::GaveUp(why.into()));
         }
     };
     let place = place.map_err(|error| ClientError::Unreadable(error.to_string()))?;
-    let gone = || ClientError::GaveUp("that file is gone".into());
+    let gone = || ClientError::GaveUp("that file no longer exists".into());
     Ok(opened(place.ok_or_else(gone)?))
 }
 

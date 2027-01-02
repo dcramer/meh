@@ -249,10 +249,10 @@ impl ServerConfig {
 
     pub fn settings(&self) -> &'static str {
         match self.source {
-            ServerSource::Connector(_) => "Settings, under Connectors",
+            ServerSource::Connector(_) => "Settings > Connectors",
             ServerSource::Extension { .. }
             | ServerSource::Service { .. }
-            | ServerSource::ExtensionTools { .. } => "Settings, under Extensions",
+            | ServerSource::ExtensionTools { .. } => "Settings > Extensions",
         }
     }
 

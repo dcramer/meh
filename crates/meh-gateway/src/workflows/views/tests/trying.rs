@@ -305,7 +305,7 @@ async fn keeping_one_keeps_exactly_what_was_seen_and_ends_the_trial() {
     let seen = desk.is_tried().await.is.unwrap().mark;
     desk.writes(&shows("Two"));
     let why = desk.keeps_it(seen).await.unwrap_err().to_string();
-    assert!(why.contains("changed while you looked"), "{why}");
+    assert!(why.contains("has changed"), "{why}");
     let had = desk.gateway.index().state.extensions[TOY].mark.clone();
     assert_eq!(had, shows("Kept").mark());
     desk.keeps_it(shows("Two").mark()).await.unwrap();
@@ -325,7 +325,7 @@ async fn whats_yours_changed_meanwhile_is_asked_about_again_and_a_second_yes_kee
     let kept = || desk.gateway.index().state.extensions[TOY].mark.clone();
     desk.gateway.keeps(TOY, shows("Another app's"));
     let another = desk.presses(&first).await.unwrap().unwrap();
-    assert_eq!(another.why, "it changed while you looked. Look again");
+    assert_eq!(another.why, "it has changed. Review it again");
     assert_eq!(kept(), shows("Another app's").mark());
     assert_eq!(desk.presses(&another.now).await.unwrap(), None);
     assert_eq!(kept(), shows("One").mark());
@@ -344,7 +344,7 @@ async fn files_that_changed_meanwhile_have_to_be_drawn_before_you_can_keep_them(
     for newer in [shows("Two"), broken()] {
         desk.writes(&newer);
         let why = desk.presses(&first).await.unwrap_err().to_string();
-        assert!(why.contains("changed while you looked"), "{why}");
+        assert!(why.contains("has changed"), "{why}");
     }
     let kept = desk.gateway.index().state.extensions[TOY].mark.clone();
     assert_eq!(kept, shows("Kept").mark());
@@ -390,7 +390,7 @@ async fn only_an_admin_is_offered_to_let_a_program_run() {
     desk.tries(&package);
     let tried = desk.is_tried().await;
     let question = tried.lets_run.unwrap().asks.unwrap();
-    assert_eq!(question.title, "Let Toy run its program?");
+    assert_eq!(question.title, "Allow Toy to run its program?");
     assert_eq!(question.extensions[0].runs.as_deref(), Some("node a.mjs"));
     assert!(tried.keep.is_some());
 
@@ -516,7 +516,10 @@ async fn an_agent_hears_of_each_part_and_only_then_its_tests_run() {
     assert_eq!(found(&tried.report), all);
     desk.writes(&Package::new("{", ""));
     let tried = tries().await;
-    assert_eq!(found(&tried.report), [named("It didn't run", false)]);
+    assert_eq!(
+        found(&tried.report),
+        [named("Couldn't run the extension", false)]
+    );
 }
 
 #[test]

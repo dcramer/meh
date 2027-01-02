@@ -195,9 +195,9 @@ impl Shell {
         let refused = refused.map(|(_, why)| sentence(why));
         let about = match (server.host == server.usual, server.signs_in) {
             (true, true) => {
-                "Or the address of your own. You sign in again when it changes.".to_owned()
+                "Or your own server URL. Changing it requires signing in again.".to_owned()
             }
-            (true, false) => "Or the address of your own.".to_owned(),
+            (true, false) => "Or your own server URL.".to_owned(),
             (false, _) => format!("Clear it to use {} again.", server.usual),
         };
         let row = Row::new("Server")

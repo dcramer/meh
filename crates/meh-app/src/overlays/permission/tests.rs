@@ -890,7 +890,7 @@ fn an_end_while_you_read_one_brings_the_list_back() {
             its.does(cx, |shell, window, cx| {
                 assert!(list(shell).unwrap().confirmation.is_over());
                 shell.reads_one_requested("triage", window, cx);
-                assert!(list(shell).is_some(), "there's nothing to read any more");
+                assert!(list(shell).is_some(), "there's nothing to read anymore");
                 shell.ticks_requested("triage", cx);
                 assert!(leaves_out(shell).is_empty());
             });

@@ -61,7 +61,7 @@ impl Upstream {
     async fn open_tcp_stream(&self, host: &str, port: u16) -> Result<TcpStream, String> {
         let uri: Uri = format!("https://{host}:{port}")
             .parse()
-            .map_err(|_| "that isn't an address".to_owned())?;
+            .map_err(|_| "that isn't a valid URL".to_owned())?;
         let Some(proxy) = self.proxy_matcher.intercept(&uri) else {
             let target = (host.trim_matches(['[', ']']), port);
             return TcpStream::connect(target)

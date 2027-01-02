@@ -732,7 +732,7 @@ impl Client {
         if body.as_ref().is_some_and(|body| body.len() > E::MOST) {
             return Err(ClientError::Refused {
                 code: ErrorCode::TooLarge,
-                message: format!("{} KB is the most it can be", E::MOST / 1024),
+                message: format!("Maximum size is {} KB", E::MOST / 1024),
             });
         }
         let asks = Asks {

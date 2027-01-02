@@ -597,7 +597,7 @@ async fn a_connector_that_needs_a_sign_in_is_in_the_bell_and_its_agent_knows_but
         assert_eq!(bench.tools(thread, server).await, ["instructions"]);
     }
     let refused = |name: &str, what: &str| {
-        format!("{name}: it says you aren't allowed in. {what} in Settings, under Connectors.")
+        format!("{name}: it denied access. {what} in Settings > Connectors.")
     };
     let notes: BTreeSet<_> = bench.notes_in(thread).into_iter().collect();
     assert_eq!(
@@ -655,7 +655,7 @@ async fn one_that_refuses_a_call_keeps_the_tools_that_work_without_a_sign_in() {
     let calls = async |tool: &str| bench.calls(thread, "mild", tool).await;
     service.refuses.lock().unwrap().push("find".to_owned());
     let refused = calls("find").await.unwrap_err();
-    let why = "it says you aren't allowed in. Sign in or add a key in Settings, under Connectors";
+    let why = "it denied access. Sign in or add a key in Settings > Connectors";
     assert_eq!(refused, why);
     let connector = id.into();
     let tried = bench.remote.app.ask(TryConnector { connector }).await;

@@ -369,7 +369,7 @@ impl Shell {
             .children(rows);
         let goes_on = tone == Some(Tone::Working);
         let goes_on = goes_on.then(|| {
-            ui::quiet("You can close this. It goes on by itself.", cx)
+            ui::quiet("You can close this. Setup continues in the background.", cx)
                 .flex_none()
                 .into_any_element()
         });

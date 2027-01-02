@@ -12,7 +12,7 @@ use meh_link::api::{
 use meh_proto::id::ProjectId;
 use std::path::PathBuf;
 
-const CHANGED_SINCE: &str = "it changed just now. Look at it again";
+const CHANGED_SINCE: &str = "it just changed. Review it again";
 
 struct Laid {
     folder: PathBuf,

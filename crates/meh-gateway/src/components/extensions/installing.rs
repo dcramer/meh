@@ -36,11 +36,11 @@ use meh_proto::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-const ISNT_OFFERED: &str = "meh doesn't offer that any more";
+const ISNT_OFFERED: &str = "meh no longer offers that";
 const CANT_BE_USED: &str = "this meh can't use it. It may need an update";
 const IS_ANOTHER: &str = "another repository may have that name now";
 const NOT_USED_THERE: &str = "The one you have isn't used in the project this was asked in. This doesn't change that. You can, under Settings > Extensions.";
-const HAVE_IT: &str = "you have it already";
+const HAVE_IT: &str = "it's already installed";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

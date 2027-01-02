@@ -117,7 +117,7 @@ fn the_sheet_follows_the_one_sign_in_to_an_agent() {
     assert_eq!(stages(&mut bench)[0]["stage"], "checking");
     bench.actor.told(news(open(1)));
     let said = stages(&mut bench);
-    let refused = "Claude refused that code. Open the page again to get a new one.";
+    let refused = "Claude rejected that code. Open the page again to get a new code.";
     assert_eq!(said[0]["refused"], refused);
 
     bench.actor.told(news(AgentSignInIs::Done { profile }));
@@ -287,7 +287,7 @@ fn a_gateway_restart_fails_an_open_provider_oauth_sign_in() {
     }));
     let failed = stages(&mut bench);
     assert_eq!(failed[0]["stage"], "failed");
-    assert_eq!(failed[0]["why"], "That sign-in isn't open any more");
+    assert_eq!(failed[0]["why"], "This sign-in is no longer active");
 }
 
 fn a_service(is_admin: bool) -> (Bench, meh_link::shared::ToolOwner) {
@@ -589,19 +589,19 @@ fn a_provider_that_comes_back_to_the_phone_is_finished_without_the_sheet() {
     let waiting = provider_stages(&bench);
     assert!(waiting.iter().all(|said| said["url"] == AUTHORIZE));
 
-    let refused = not_done("that sign-in isn't open any more", Some(ErrorCode::Refused));
+    let refused = not_done("that sign-in is no longer active", Some(ErrorCode::Refused));
     bench
         .actor
         .finished(Done::ProviderFinished(42, Some(Err(refused))));
     let failed = provider_stages(&bench);
     assert_eq!(failed[0]["stage"], "failed");
-    assert_eq!(failed[0]["why"], "that sign-in isn't open any more");
+    assert_eq!(failed[0]["why"], "that sign-in is no longer active");
 
     bench.ask(json!({"ask": "finish_provider_sign_in", "back": back}));
     let heard = bench.heard();
     let reply = heard.iter().find(|said| said["heard"] == "reply");
     let reply = reply.expect("a reply");
-    assert_eq!(reply["error"], "That sign-in isn't open any more");
+    assert_eq!(reply["error"], "This sign-in is no longer active");
 }
 
 #[test]

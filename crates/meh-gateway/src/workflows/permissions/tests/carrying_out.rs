@@ -397,7 +397,7 @@ async fn a_damaged_request_is_over_and_blocks_nothing() {
         (over.permission, over.outcome.end),
         (id, PermissionEnd::Over)
     );
-    assert!(over.outcome.for_the_agent.contains("can't read it"));
+    assert!(over.outcome.for_the_agent.contains("can no longer read it"));
     office.has_noted(order, true);
     office.until(id, None).await;
     assert_eq!(office.name(), "gpu-2");

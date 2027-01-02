@@ -33,7 +33,7 @@ pub fn read(
         },
         Some(Who::SignedIn(its)) if !as_it_is => {
             if !is_all_plain(&its) {
-                return odd("said something odd about who's signed in");
+                return odd("returned an invalid account");
             }
             let is_nameless = its.email.is_none() && its.organization.is_none();
             if is_nameless && !by.one_a_device && !by.in_a_sandbox {

@@ -445,7 +445,7 @@ fun Sidebar(
                     if (query.isEmpty()) Text("Jump to anything", color = look.quiet, style = Type.threadTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     drawField()
                 }
-                if (showClear) IconButton("x", "Stop looking", action = ::stop)
+                if (showClear) IconButton("x", "Close search", action = ::stop)
             }
             if (!looking) {
                 BellCircle(gateway, trail.place == Place.Notifications, barHeight) {

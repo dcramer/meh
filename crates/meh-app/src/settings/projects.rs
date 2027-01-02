@@ -178,11 +178,14 @@ fn what_goes_with_it(mut connectors: Vec<String>) -> String {
     connectors.sort_by_key(|name| name.to_lowercase());
     let also = match connectors.len() {
         0 => String::new(),
-        1 => format!(" Its connector {} goes too.", connectors[0]),
-        _ => format!(" Its connectors {} go too.", formatting::all(&connectors)),
+        1 => format!(" Its connector {} is removed too.", connectors[0]),
+        _ => format!(
+            " Its connectors {} are removed too.",
+            formatting::all(&connectors)
+        ),
     };
     format!(
-        "It's gone from meh on every device.{also} Its folders and its threads' branches stay put."
+        "This removes the project from all devices.{also} Its folders and its threads' branches are kept."
     )
 }
 
@@ -198,8 +201,8 @@ mod tests {
             what_goes_with_it(names.collect())
         };
         assert!(!says(&[]).contains("connector"));
-        assert!(says(&["Sentry"]).contains("Its connector Sentry goes too."));
+        assert!(says(&["Sentry"]).contains("Its connector Sentry is removed too."));
         let several = says(&["Sentry", "linear"]);
-        assert!(several.contains("Its connectors linear and Sentry go too."));
+        assert!(several.contains("Its connectors linear and Sentry are removed too."));
     }
 }

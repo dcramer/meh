@@ -1418,7 +1418,12 @@ impl Shell {
             return None;
         }
         let look = look(cx);
-        let zone = self.render_drop_zone("side-drop-zone", "columns-2", "Move beside chat", &look);
+        let zone = self.render_drop_zone(
+            "side-drop-zone",
+            "columns-2",
+            "Move beside conversation",
+            &look,
+        );
         Some(
             zone.right_0()
                 .w(px(self.widths(window).right_pane()))

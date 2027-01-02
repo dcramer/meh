@@ -225,7 +225,9 @@ fn read_probe(probed: Result<Value, Trouble>) -> Probed {
                 [] => "in another version".to_owned(),
                 _ => versions.join(" and "),
             };
-            Probed::Refused(format!("it only speaks MCP {versions}, which meh doesn't").into())
+            Probed::Refused(
+                format!("it only supports MCP {versions}, which meh doesn't support").into(),
+            )
         }
     }
 }
@@ -351,7 +353,7 @@ impl Speaks {
         let mut headers = HeaderMap::new();
         if let Some(version) = &self.version {
             let version = HeaderValue::try_from(version);
-            let version = version.map_err(|_| "its version of MCP isn't one")?;
+            let version = version.map_err(|_| "its MCP version is invalid")?;
             headers.insert("MCP-Protocol-Version", version);
         }
         Ok(headers)
@@ -403,13 +405,10 @@ impl Speaks {
                     [] => "to be asked again".to_owned(),
                     _ => wanted.join(" and "),
                 };
-                return Err(format!(
-                    "it wants something before it goes on, which meh doesn't support: {wanted}"
-                )
-                .into());
+                return Err(format!("it requires input that meh doesn't support: {wanted}").into());
             }
             Some(kind) => {
-                return Err(format!("its result is of a kind meh doesn't know: {kind}").into());
+                return Err(format!("it returned an unsupported result type: {kind}").into());
             }
         }
         if let Some(meta) = all.get_mut("_meta").and_then(Value::as_object_mut) {

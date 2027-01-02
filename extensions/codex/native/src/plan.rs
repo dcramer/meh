@@ -203,12 +203,12 @@ async fn its_own(codex: &Path, home: &Path, path: Option<&str>) -> Result<Value,
         .envs(path.map(|path| ("PATH", path)))
         .env("CODEX_HOME", home);
     let own = answer_within(ANSWERS_WITHIN, asks).await;
-    let own = own.ok_or("Codex took too long to say which models it knows")?;
+    let own = own.ok_or("Codex took too long to list its models")?;
     let own = own.map_err(|e| format!("couldn't start Codex: {e}"))?;
     let listed = serde_json::from_slice(&own.stdout).unwrap_or_default();
     match is_valid_catalog(&listed) {
         true => Ok(listed),
-        false => Err("Codex didn't say which models it knows".to_owned()),
+        false => Err("Codex didn't list its models".to_owned()),
     }
 }
 
@@ -352,7 +352,7 @@ async fn list(api: &str, token: &[String], version: &str) -> Result<Value, Strin
     let status = reply.status();
     if !status.is_success() {
         return Err(format!(
-            "OpenAI wouldn't say which models your plan has: {status}"
+            "Couldn't get your plan's models from OpenAI: {status}"
         ));
     }
     let text = reply.text().await.unwrap_or_default();

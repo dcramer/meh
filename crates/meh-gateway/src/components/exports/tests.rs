@@ -347,9 +347,9 @@ async fn a_turn_that_couldnt_be_sent_waits_and_one_thats_refused_doesnt() {
     assert!(matches!(failed.then, Then::NotBefore(_)), "{failed:?}");
     for (says, why, waits) in [
         (StatusCode::UNAUTHORIZED, "didn't accept the key", 1),
-        (StatusCode::NOT_FOUND, "takes no traces", 1),
-        (StatusCode::BAD_GATEWAY, "said 502", 1),
-        (StatusCode::BAD_REQUEST, "refused a turn", 0),
+        (StatusCode::NOT_FOUND, "doesn't accept traces", 1),
+        (StatusCode::BAD_GATEWAY, "502", 1),
+        (StatusCode::BAD_REQUEST, "rejected a turn", 0),
     ] {
         receiver.says(Some((says, "x")));
         let failed = office.sends().await.unwrap_err();
@@ -417,7 +417,7 @@ async fn one_thats_refused_never_leaves_another_behind() {
     asked.await;
     gateway.unlink(office.worker.id, office.worker.link);
     let failed = meh_testing::soon(sending).await.unwrap().unwrap_err();
-    assert!(failed.why.words.contains("refused a turn"), "{failed:?}");
+    assert!(failed.why.words.contains("rejected a turn"), "{failed:?}");
     assert!(matches!(failed.then, Then::Next(Next::At(_))), "{failed:?}");
     assert_eq!(office.waiting(), 1);
 }
@@ -432,7 +432,10 @@ async fn a_test_goes_the_same_way_and_says_what_went_wrong() {
         let tried = super::requests::try_export(gateway.clone(), you(), TryExport {});
         tried.await.map_err(|error| error.to_string())
     };
-    assert_eq!(tries().await.unwrap_err(), "Say where threads go first.");
+    assert_eq!(
+        tries().await.unwrap_err(),
+        "Choose where to send threads first."
+    );
     office.sets(collector(&at, None), None).unwrap();
     tries().await.unwrap();
     let took = receiver.took();
@@ -450,7 +453,7 @@ async fn a_test_goes_the_same_way_and_says_what_went_wrong() {
         .sets(with_a_key, Some("Acme key-of-acme team=7"))
         .unwrap();
     receiver.says(Some((StatusCode::BAD_REQUEST, "x")));
-    let why = "127.0.0.1 refused a turn: 400 no team has ••• here";
+    let why = "127.0.0.1 rejected a turn: 400 no team has ••• here";
     assert_eq!(tries().await.unwrap_err(), why);
     let removes = super::requests::remove_export(gateway.clone(), you(), RemoveExport::default());
     at_once(removes).unwrap();

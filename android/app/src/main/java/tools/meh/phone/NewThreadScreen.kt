@@ -165,7 +165,7 @@ private fun NewThread(
         Column(Modifier.widthIn(max = ReadingColumn.reading + column.margin * 2).fillMaxWidth()) {
             if (projects.isEmpty()) {
                 Text(
-                    "There are no projects yet. Add one on your computer, under Settings, then Projects.",
+                    "There are no projects yet. Add one on your computer, in Settings > Projects.",
                     Modifier.padding(column.margin), style = Type.reading, color = look.quiet
                 )
             } else {

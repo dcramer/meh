@@ -42,11 +42,11 @@ struct SettingsScreen: View {
         let name = gateway.gatewayName ?? "your gateway"
         switch gateway.standing {
         case .offline:
-            return "It forgets \(name), which can't be reached, so remove this \(Platform.device) there too."
+            return "This \(Platform.device) will disconnect, but \(name) can't be reached. Remove this \(Platform.device) there too."
         case .suspended:
-            return "It forgets \(name). This \(Platform.device) is blocked, so remove it there too."
+            return "This \(Platform.device) will disconnect from \(name). It's blocked, so remove it there too."
         default:
-            return "It forgets \(name), and the gateway forgets it."
+            return "This \(Platform.device) will disconnect from \(name). You can pair it again later."
         }
     }
 
@@ -511,7 +511,7 @@ private struct NotifyRow: View {
                             Text("Notifications are off")
                                 .font(.sans(Size.control, .semibold))
                                 .foregroundStyle(look.text)
-                            Text("Turn them on in system settings to hear from meh.")
+                            Text("Turn them on in system settings to get notified.")
                                 .font(.control)
                                 .foregroundStyle(look.quiet)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -539,7 +539,7 @@ private struct NotifyRow: View {
                                 .font(.sans(Size.control, .semibold))
                                 .foregroundStyle(look.text)
                                 .fixedSize(horizontal: false, vertical: true)
-                            Text("You'll always hear when one needs you.")
+                            Text("You'll always be notified when a thread needs you.")
                                 .font(.control)
                                 .foregroundStyle(look.quiet)
                                 .fixedSize(horizontal: false, vertical: true)

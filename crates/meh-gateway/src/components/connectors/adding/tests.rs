@@ -233,7 +233,7 @@ async fn nothing_is_added_that_nobody_was_shown() {
     let adding = office.asks_to_add(offered(&offer));
     office.says_what_is_there(&shown).await;
     let refused = meh_testing::soon(adding).await.unwrap();
-    assert!(why(refused).starts_with("nobody agreed to what that runs"));
+    assert!(why(refused).starts_with("the command it runs hasn't been approved"));
 
     let mut from_a_repository = board("board --safe");
     from_a_repository.from = FoundServer::IN_REPOSITORY.into();
@@ -251,7 +251,7 @@ async fn nothing_is_added_that_nobody_was_shown() {
         let adding = office.asks_to_add(agreed.clone());
         office.says_what_is_there(&now).await;
         let refused = meh_testing::soon(adding).await.unwrap();
-        let changed = "that changed since it was shown. Look again";
+        let changed = "that has changed. Review it and try again";
         assert_eq!(why(refused), changed);
     }
     assert!(office.atlas.wasnt_asked(gives));
@@ -325,7 +325,7 @@ async fn it_is_only_tried_on_a_device_that_could_use_it() {
     let gateway = office.bench.gateway.clone();
     let trouble = async || gateway.index().connectors[&id].trouble.clone();
     let trouble = meh_testing::until(trouble, |all| !all.is_empty()).await;
-    assert_eq!(trouble[0].what, "no device that could use it is online");
+    assert_eq!(trouble[0].what, "no device that can use it is online");
     assert!(office.atlas.wasnt_asked(tries));
 
     office.bench.gateway.set(is_for("Work")).unwrap();
@@ -367,7 +367,7 @@ async fn a_known_one_says_what_it_needs_next_and_is_added_once() {
         ..asked.clone()
     };
     let refused = office.adds(another.clone()).await;
-    assert_eq!(why(refused), "you have that one already");
+    assert_eq!(why(refused), "it's already added");
     let from = typed(LINEAR).from;
     let again = AddConnector { from, ..another };
     office.adds(again.clone()).await.unwrap();

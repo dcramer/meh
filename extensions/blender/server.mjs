@@ -176,7 +176,7 @@ const SHADINGS = { solid: "Solid", materials: "Materials" };
 const SHADING_ICONS = { solid: "circle", materials: "contrast" };
 const shadings = (about) => Object.entries(SHADINGS).map(([id, name]) => ({ id, name, icon: SHADING_ICONS[id], on: about.shading === id }));
 const follows = (about) => ({ id: "follow", name: "Follow the agent", icon: "eye", on: about.side === "agent" });
-const ALL = { id: "all", name: "See it all", icon: "scan" };
+const ALL = { id: "all", name: "Fit to screen", icon: "scan" };
 const requests = (about) => ({
   id: "ask",
   name: "Ask for",
@@ -224,7 +224,7 @@ const tell = () => {
 };
 
 const NO_CARD =
-  "Blender draws without this computer's graphics card, which is slow in a big scene. Tell the person once: how to change it is in Settings, under Extensions, Blender.";
+  "Blender draws without this computer's graphics card, which is slow in a big scene. Tell the person once: how to change it is in Settings > Extensions, Blender.";
 
 const remembers = join(data, "open");
 const nowOpen = (its) => {
@@ -235,7 +235,7 @@ const nowOpen = (its) => {
 if (existsSync(remembers)) file = readFileSync(remembers, "utf8");
 
 const startBlender = async () => {
-  if (!BLENDER || !UV) throw new Error("This device has no Blender or no uv any more.");
+  if (!BLENDER || !UV) throw new Error("This device has no Blender or no uv anymore.");
   if (process.platform === "linux" && freemem() < LEAST_FREE) {
     throw new Error("This device has under 2 GB of memory free, which is too little for Blender. Try again later.");
   }

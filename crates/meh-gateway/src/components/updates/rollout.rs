@@ -528,7 +528,7 @@ impl<'a> Fleet<'a> {
     }
 
     pub fn ask(&self, id: DeviceId) -> Result<Asking, String> {
-        let info = self.info(id).ok_or("that device is gone")?;
+        let info = self.info(id).ok_or("that device was removed")?;
         let hands = |version: Version, after| {
             Ok(Asking::Hand {
                 version: version.to_string(),

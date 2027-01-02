@@ -821,7 +821,7 @@ mod tests {
             )
         };
         let (is_known, older) = kept(MIN_API - 1);
-        assert!(is_known.unwrap_err().contains("older meh"));
+        assert!(is_known.unwrap_err().contains("older version of meh"));
         assert!(older.is_for_an_older_meh() && !older.is_known_to(API));
         assert_eq!(older.name().as_deref(), Some("Toy"));
         assert_eq!(kept(MIN_API).0, Ok(()));

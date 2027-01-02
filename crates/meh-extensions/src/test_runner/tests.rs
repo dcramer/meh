@@ -112,7 +112,7 @@ fn a_test_waits_for_what_it_tries() {
         assert!(why.contains("put await before each"), "{body}: {why}");
     }
     let why = once(&it, "await new Promise(() => {});").unwrap_err();
-    assert_eq!(why, "It never finished.");
+    assert_eq!(why, "The extension never finished.");
 }
 
 #[test]
@@ -296,7 +296,7 @@ await (await render.settings({{ account: {{ responses: answers }} }})).click(\"M
 await render.page({ account: { responses: answers } });";
     let said = once(&it, too_large).unwrap_err();
     assert!(
-        said.starts_with("acme.dev answered with more than 2 MB"),
+        said.starts_with("acme.dev returned more than 2 MB"),
         "{said}"
     );
     let odd = with_an_account();
@@ -308,7 +308,7 @@ await render.page({ account: { responses: answers } });";
         ..odd
     };
     for (url, why) in [
-        ("acme", "acme isn't an address"),
+        ("acme", "acme isn't a valid URL"),
         (
             "https://me@acme.dev/list",
             "acme.dev isn't one of the hosts",
@@ -411,7 +411,7 @@ await assert.rejects(async () => assert.ok(false, new RangeError(\"mine\")), Ran
 #[test]
 fn an_endless_loop_ends_at_its_time_also_in_the_interpreter_of_a_mac() {
     let within = Duration::from_millis(300);
-    let too_long = Some("It took too long, so meh stopped it.".to_owned());
+    let too_long = Some("Stopped: it timed out.".to_owned());
     let endless = WasmSandbox::with_only_its_time("for (;;);", within);
     assert_eq!(endless.err(), too_long);
     #[cfg(has_the_interpreter)]
@@ -431,10 +431,10 @@ test(\"fine\", () => {});";
         "render: (thread) => { while (thread.title === \"loops\"); return ui.text(\"\"); }",
     );
     let said: Vec<_> = runs(&it, test).into_iter().map(|ran| ran.failed).collect();
-    let too_long = "It took too long, so meh stopped it.";
+    let too_long = "Stopped: it timed out.";
     assert_eq!(said[0].as_deref(), Some(too_long));
     assert!(said[1].as_ref().unwrap().contains("memory"), "{said:?}");
-    let in_the_panel = "It took too long, so meh stopped it (test/main.ts:4)";
+    let in_the_panel = "Stopped: it timed out (test/main.ts:4)";
     assert_eq!(said[2].as_deref(), Some(in_the_panel));
     assert_eq!(said[3], None);
 }
@@ -459,10 +459,10 @@ test(\"is fine\", () => {});";
     .unwrap();
     let all = runner.tests().unwrap().into_iter().map(|ran| ran.failed);
     let all: Vec<_> = all.map(Option::unwrap).collect();
-    assert!(all[0].starts_with("It took too long"), "{all:?}");
+    assert!(all[0].starts_with("Stopped: it timed out"), "{all:?}");
     assert!(all[1].starts_with("It wasn't run"), "{all:?}");
     let late = TestRunner::within(Budget::new(DEFAULT_FUEL, Duration::ZERO), &it, Some(test));
-    assert_eq!(late.err().unwrap(), "It took too long, so meh stopped it.");
+    assert_eq!(late.err().unwrap(), "Stopped: it timed out.");
 }
 
 fn reported(package: &Package, test: Option<&str>) -> Vec<(String, bool, String)> {
@@ -642,7 +642,7 @@ fn a_kit_that_cant_load_says_why_instead_of_nothing() {
         let [(what, false, says)] = &said[..] else {
             panic!("{said:?}")
         };
-        assert!(what == "Its tests" && says.contains("too long"), "{says}");
+        assert!(what == "Its tests" && says.contains("timed out"), "{says}");
     }
     let main = "throw new Error(\"no\");\nexport default extension({});";
     let broken = toy(json!({"panel": named()}), main);

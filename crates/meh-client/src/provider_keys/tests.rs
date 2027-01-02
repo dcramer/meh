@@ -333,7 +333,13 @@ fn models_that_are_on_can_be_turned_off_when_nothing_is_listed() {
         is: Fresh::Now,
     };
     let none = waits_for_models(&state, key, &listed(None));
-    assert_eq!(none, Some(("Its agents can't run any".to_owned(), false)));
+    assert_eq!(
+        none,
+        Some((
+            "No models available for this provider's agents".to_owned(),
+            false
+        ))
+    );
     let models = ["gone".to_owned()].into();
     let on = true;
     let change = Change::KeyModels { key, models, on };

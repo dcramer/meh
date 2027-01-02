@@ -55,7 +55,7 @@ async fn run_command(program: &str, args: &[&str]) -> Result<String, String> {
     command.args(args).env_clear().env("HOME", EMPTY_HOME);
     let output = answer_within(CMD_TIMEOUT, command).await;
     let output = output
-        .ok_or_else(|| format!("{program} doesn't answer"))?
+        .ok_or_else(|| format!("{program} didn't respond"))?
         .map_err(err_string)?;
     match output.status.success() {
         true => String::from_utf8(output.stdout).map_err(err_string),

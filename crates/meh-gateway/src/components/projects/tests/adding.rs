@@ -103,7 +103,7 @@ async fn a_device_that_doesnt_answer_holds_up_no_other_folder() {
 
     tokio::time::pause();
     let error = stuck.await.unwrap().unwrap_err();
-    assert_eq!(error.to_string(), "gpu-2 took too long to answer");
+    assert_eq!(error.to_string(), "gpu-2 took too long to respond");
     office.worker.answers(office.gateway(), first, &seen(None));
     assert_eq!(office.projects().len(), 1);
 }

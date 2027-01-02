@@ -7,7 +7,7 @@ use meh_link::{
 };
 use meh_proto::id::SpaceId;
 
-const CHANGED: &str = "the brief changed since you opened it. Look at it again first";
+const CHANGED: &str = "the brief has changed. Review it first";
 
 fn brief_of(view: &View, space: SpaceId) -> Result<SpaceBrief> {
     let its = spaces::find(view, space)?;

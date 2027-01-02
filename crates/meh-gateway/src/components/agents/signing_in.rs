@@ -51,10 +51,10 @@ const BEGINS_AGAIN: usize = 3;
 const LONGEST_SENT: usize = 4 * 1024;
 const LONGEST_WHY: usize = 300;
 const CHUNKS_HELD: usize = 64;
-const NOBODY: &str = "nobody signed in";
-const TOOK_TOO_LONG: &str = "it took too long. Start again";
-const STOPPED: &str = "the gateway stopped it. Start again";
-const ENDED: &str = "somebody ended it";
+const NOBODY: &str = "the sign-in wasn't completed";
+const TOOK_TOO_LONG: &str = "it timed out. Start again";
+const STOPPED: &str = "the gateway canceled it. Start again";
+const ENDED: &str = "someone canceled it";
 
 pub type MarkOn = fn(&View, &str, u32) -> Option<String>;
 

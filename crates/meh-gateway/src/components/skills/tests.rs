@@ -279,7 +279,7 @@ async fn a_new_version_waits_and_what_was_approved_stays_live() {
     assert!(gets(gateway, worker, &first.sum).await);
     assert!(!gets(gateway, worker, &second.sum).await);
     let stale = turns(gateway, &home.from, "ship", Some(&first.sum)).await;
-    assert!(stale.unwrap_err().to_string().contains("changed just now"));
+    assert!(stale.unwrap_err().to_string().contains("just changed"));
 
     let again = home.bench.opened_again();
     assert_eq!(home.shown_on(&again), home.shown(), "also after a restart");
@@ -317,7 +317,7 @@ async fn a_file_is_only_shown_of_the_version_someone_looks_at() {
     home.push(&[("ship", "2")]);
     home.looks().await.unwrap();
     let older = file(&its.sum, "SKILL.md").await.unwrap_err();
-    assert!(older.contains("changed just now"), "{older}");
+    assert!(older.contains("just changed"), "{older}");
 }
 
 #[tokio::test]

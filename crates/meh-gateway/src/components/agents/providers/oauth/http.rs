@@ -153,7 +153,7 @@ pub(super) async fn fetch_identity(
     };
     let subject = pick_id(&identity.subject)?.ok_or_else(|| {
         refused(format!(
-            "{provider_name} didn't say which account signed in"
+            "{provider_name} didn't return an account identifier"
         ))
     })?;
     let account_id = match identity.account.as_deref() {

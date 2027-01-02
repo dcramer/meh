@@ -88,7 +88,7 @@ struct Composer: View {
         } else if isTyping {
             RoundButton(icon: "mic", name: "Talk", action: talk)
         } else if isTalking {
-            RoundButton(icon: "x", name: "Throw away", isMain: isOverX, action: speech.throwAway)
+            RoundButton(icon: "x", name: "Discard", isMain: isOverX, action: speech.throwAway)
         } else {
             RoundButton(icon: "keyboard", name: "Type", action: type)
         }

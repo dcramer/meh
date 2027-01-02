@@ -595,16 +595,16 @@ impl NotSent {
 
     pub fn why(&self) -> String {
         match self {
-            Self::LeftOver => "An older version of meh didn't send it.".into(),
+            Self::LeftOver => "An older version of meh didn't send this message.".into(),
             Self::Archived => "This thread was archived.".into(),
             Self::Asked => "There's a question first.".into(),
             Self::MovedOn => "There's a newer message.".into(),
-            Self::Taken => "It got this before you changed it.".into(),
-            Self::Held => "The one before it wasn't sent.".into(),
-            Self::Alone => "The one before it was removed.".into(),
-            Self::WriterRemoved => "The device it's from was removed.".into(),
+            Self::Taken => "The agent received this message before you edited it.".into(),
+            Self::Held => "An earlier message wasn't sent.".into(),
+            Self::Alone => "An earlier message was removed.".into(),
+            Self::WriterRemoved => "The device that sent this message was removed.".into(),
             Self::Refused(why) => sentence(why),
-            Self::Unknown => "It couldn't be sent.".into(),
+            Self::Unknown => "This message couldn't be sent.".into(),
         }
     }
 }

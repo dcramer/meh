@@ -222,7 +222,7 @@ fn one_in_doubt_and_the_gateway_itself_are_told_so() {
     settings.device(app).concerns = [(TrustAlert::Joined, 1)].into();
     let alone = why(access.beyond_doubt(&settings.0, app));
     assert!(alone.contains("this device itself"), "{alone}");
-    assert!(!alone.contains("Answer it"), "nobody can: {alone}");
+    assert!(!alone.contains("Review this alert"), "nobody can: {alone}");
     let phone = settings.joins(DeviceKind::Phone);
     settings.device(phone).name = "pocket".into();
     assert_eq!(why(access.beyond_doubt(&settings.0, app)), alone);
@@ -231,7 +231,7 @@ fn one_in_doubt_and_the_gateway_itself_are_told_so() {
         settings.device(other).name = name.into();
     }
     let doubted = why(access.beyond_doubt(&settings.0, app));
-    for step in ["in the app on desktop or laptop.", "remove with each name"] {
+    for step in ["in meh on desktop or laptop.", "remove with each name"] {
         assert!(doubted.contains(step), "{doubted}");
     }
     let gone = DeviceId::made_at(1);

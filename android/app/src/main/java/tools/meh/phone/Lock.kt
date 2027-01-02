@@ -158,7 +158,7 @@ class PhoneLock(private val gateway: Gateway) {
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (error: Exception) {
-                trouble = error.message ?: "Couldn't keep that."
+                trouble = error.message ?: "Couldn't save setting."
             }
         }
     }

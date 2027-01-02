@@ -330,7 +330,7 @@ impl Mock {
             PutSpaceBrief::NAME => {
                 let asked: PutSpaceBrief = parse(body)?;
                 if world.brief(asked.space)?.content_hash != asked.expected_hash {
-                    let why = "the brief changed since you opened it. Look at it again first";
+                    let why = "the brief has changed. Review it first";
                     return Err(refused(ErrorCode::MovedOn, why));
                 }
                 world.spaces.briefs.insert(asked.space, asked.text);
@@ -491,7 +491,7 @@ fn delete_space_mock(
     let expected = expected_children.as_ref();
     let is_expected = |id| expected.is_none_or(|all| all.contains(id));
     if delete_children && !below.iter().all(is_expected) {
-        let why = "it has started another thread since you looked";
+        let why = "it has since started another thread";
         return Err(refused(ErrorCode::MovedOn, why));
     }
     let (_, affected) = meh_client::artifact_store::affected_artifacts_for_space(

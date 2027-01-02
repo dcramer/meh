@@ -25,9 +25,7 @@ const HTTP_PROXIES: [&str; 4] = ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_p
 
 #[derive(Debug, thiserror::Error)]
 pub enum Unreached {
-    #[error(
-        "this device reaches the internet through a proxy, so meh can't check where that leads"
-    )]
+    #[error("this device uses a proxy, so meh can't check that address")]
     BehindAProxy,
     #[error(transparent)]
     Names(#[from] dns_guard::ConnectError),
@@ -86,7 +84,7 @@ fn the_proxy(env: impl Fn(&str) -> Option<OsString>) -> Option<OsString> {
 
 #[derive(Debug, thiserror::Error)]
 enum NotReady {
-    #[error("the proxy this computer names isn't one meh can use")]
+    #[error("this computer's proxy isn't supported")]
     AnotherKindOfProxy,
     #[error("{0}")]
     Failed(reqwest::Error),

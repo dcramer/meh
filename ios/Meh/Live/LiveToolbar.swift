@@ -34,8 +34,8 @@ struct Dock: View {
             } else if glass.canFollow {
                 IconButton(icon: "locate-fixed", name: "Follow the agent", isOn: glass.follows) { picture.does("follows") }
             }
-            IconButton(icon: "scan", name: "See it all", isOn: glass.seesAll) { picture.does("sees_all") }
-            IconButton(icon: "camera", name: "Add a picture to your message", action: takesPicture)
+            IconButton(icon: "scan", name: "Fit to screen", isOn: glass.seesAll) { picture.does("sees_all") }
+            IconButton(icon: "camera", name: "Add an image to your message", action: takesPicture)
         }
         .padding(.horizontal, 6)
         .frame(height: 60)

@@ -134,7 +134,7 @@ struct Left {
 fn takes(left: &mut u64, many: u64) -> Result<(), CantMake> {
     *left = left
         .checked_sub(many)
-        .ok_or(CantMake::Model("it takes too long to draw"))?;
+        .ok_or(CantMake::Model("it takes too long to render"))?;
     Ok(())
 }
 
@@ -159,7 +159,7 @@ fn parts<'a>(glb: &'a Glb, pose: &'a Pose, left: &mut Left) -> Result<Vec<Part<'
                     let many = glb.model.skins.get(skin).map_or(0, |its| its.joints.len());
                     takes(&mut left.joints, many as u64)?;
                     let joints = pose.joints(glb, skin);
-                    Some(joints.ok_or(CantMake::Model("its skin is broken"))?)
+                    Some(joints.ok_or(CantMake::Model("its skin data is damaged"))?)
                 }
                 None => None,
             };
@@ -494,7 +494,7 @@ fn draw(
     canvas: &mut Canvas,
     left: &mut Left,
 ) -> Result<(), CantMake> {
-    let broken = || CantMake::Model("a part of it is broken");
+    let broken = || CantMake::Model("part of the file is damaged");
     let mode = part.its.mode.unwrap_or(TRIANGLES);
     if ![TRIANGLES, STRIP, FAN].contains(&mode) {
         return Ok(());
@@ -602,7 +602,8 @@ pub fn render_preview(bytes: &[u8]) -> Result<RgbaBuffer, CantMake> {
     let (rests, begins) = (posed(When::AtRest)?, posed(When::ItBegins)?);
     let at_rest = parts(&glb, &rests, &mut left)?;
     for part in &at_rest {
-        let corners = Corners::of(&glb, part).ok_or(CantMake::Model("a part of it is broken"))?;
+        let corners =
+            Corners::of(&glb, part).ok_or(CantMake::Model("part of the file is damaged"))?;
         takes(&mut left.corners, corners.work())?;
         let its = corners.bounds();
         bounds.holds(its.least);

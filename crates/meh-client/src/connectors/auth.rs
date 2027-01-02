@@ -9,7 +9,7 @@ use meh_link::{
 use std::collections::BTreeSet;
 
 const SIGNED_OUT: &str = "Signed out";
-const CANT_RENEW: &str = "This build of meh can't renew it";
+const CANT_RENEW: &str = "This build of meh can't renew the sign-in";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
@@ -131,7 +131,7 @@ pub(super) fn way_in(
         api::WayIn::WantsKey { name, shown_as } => {
             return WayIn {
                 about: servers::quoted(shown_as),
-                ..WayIn::asks("No key yet", Act::SetKey(name.clone()))
+                ..WayIn::asks("No key", Act::SetKey(name.clone()))
             };
         }
         api::WayIn::NotSignedIn | api::WayIn::SignedOut if cant_sign_in(account) => {
@@ -165,7 +165,7 @@ fn may_still_be_live(connector: &Connector, account: Option<&AccountSummary>) ->
     let account_at = account.map(|account| account.at.clone());
     let host = account_at.or_else(|| servers::host_alone(&connector.server));
     let place = host.unwrap_or_else(|| connector.name.clone());
-    format!("Its access at {place} may still be live")
+    format!("Access at {place} may still be active")
 }
 
 fn session_acts(state: &ConnectorState) -> Vec<Act> {
@@ -185,7 +185,7 @@ fn expired(state: &ConnectorState, account: Option<&AccountSummary>, who: Option
             false => who.unwrap_or_default().to_owned(),
         },
         needs_you: true,
-        ..WayIn::says("Its sign-in expired", session_acts(state))
+        ..WayIn::says("Sign-in expired", session_acts(state))
     }
 }
 
@@ -341,7 +341,7 @@ mod tests {
         };
         for way_in in [session, api::WayIn::Expired { who }] {
             let way = shown(remote(false), &can(way_in, &both));
-            assert_eq!(said(&way), ("Its sign-in expired", "dana@acme.dev"));
+            assert_eq!(said(&way), ("Sign-in expired", "dana@acme.dev"));
             assert_eq!(way.acts, [Act::SignInAgain, Act::SignOut]);
             assert!(way.needs_you && way.in_a_list.is_none());
         }
@@ -353,7 +353,7 @@ mod tests {
             may_still_be_live: true,
             ..is(way_in)
         };
-        let about = "Its access at mcp.linear.app may still be live";
+        let about = "Access at mcp.linear.app may still be active";
         let way = shown(remote(false), &open(api::WayIn::SignedOut));
         assert_eq!(said(&way), (SIGNED_OUT, about));
         assert_eq!((way.needs_you, way.in_a_list), (false, Some(SIGNED_OUT)));
@@ -426,7 +426,7 @@ mod tests {
     fn a_key_thats_missing_is_asked_for() {
         let [name, shown_as] = ["KEY"; 2].map(str::to_owned);
         let missing = shown(command(), &is(api::WayIn::WantsKey { name, shown_as }));
-        assert_eq!(said(&missing), ("No key yet", "KEY"));
+        assert_eq!(said(&missing), ("No key", "KEY"));
         assert_eq!(missing.acts, [Act::SetKey("KEY".into())]);
         assert!(missing.needs_you && missing.in_a_list.is_none());
     }

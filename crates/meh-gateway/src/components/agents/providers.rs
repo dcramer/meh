@@ -54,6 +54,7 @@ use std::{
 use tokio::time::timeout;
 use url::Url;
 
+const KEY_REJECTED: &str = "rejected this API key";
 const DAILY: Duration = Duration::from_secs(24 * 60 * 60);
 const EVERY: Every = Every::always(DAILY);
 const FRESH_MS: u64 = 10 * 60 * 1000;
@@ -124,7 +125,7 @@ fn asking(view: &View, key: KeyId) -> Result<Asking> {
     let secret = if is_oauth {
         oauth::current_access(view, key)
             .map(|(access, _)| access)
-            .ok_or_else(|| refused(format!("{name} wants you to sign in again")))?
+            .ok_or_else(|| refused(format!("{name} requires you to sign in again")))?
     } else {
         view.secrets()
             .get(&SecretId::Provider { key })
@@ -168,7 +169,7 @@ async fn ask(http: &ScopedHttpClient, place: &Place, secret: &str) -> Result<(St
         let mut room = LARGEST;
         let bytes = whole(answer, host, &mut room, LARGEST).await?;
         let json = serde_json::from_slice(&bytes);
-        let json = json.map_err(|_| refused(format!("{host} answered with something else")))?;
+        let json = json.map_err(|_| refused(format!("{host} returned an unexpected response")))?;
         Ok((status, json))
     };
     let answer = timeout(LONGEST, asked).await;
@@ -184,10 +185,13 @@ async fn takes(
     let (status, _) = ask(http, &provider.check, secret).await?;
     match status {
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-            Err(refused(format!("{name} doesn't take that key")))
+            Err(refused(format!("{name} {KEY_REJECTED}")))
         }
         status if status.is_success() => Ok(()),
-        status => Err(refused(format!("{name} answered {}", status.as_u16()))),
+        status => Err(refused(format!(
+            "{name} returned an error ({})",
+            status.as_u16()
+        ))),
     }
 }
 
@@ -427,7 +431,7 @@ async fn lists_with_status(
     if !status.is_success() {
         return Err((
             status,
-            refused(format!("{name} answered {}", status.as_u16())),
+            refused(format!("{name} returned an error ({})", status.as_u16())),
         ));
     }
     let as_of_ms = now_ms();

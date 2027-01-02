@@ -698,9 +698,9 @@ fn an_empty_space_has_files_you_can_look_through_but_not_change() {
         (&json!("code"), &Value::Null)
     );
     for (path, title) in [
-        ("empty", "Nothing is in it yet"),
-        ("blob", "It can't be shown here"),
-        ("log", "It can't be shown here"),
+        ("empty", "No files yet"),
+        ("blob", "No preview available"),
+        ("log", "No preview available"),
     ] {
         let said = its.looks("Research", FILES, Some(path));
         assert!(said["view"].to_string().contains(title), "{path}: {said}");
@@ -716,7 +716,7 @@ fn files_on_a_device_thats_offline_name_that_device() {
     let owner = its.index.threads[&pantry].worker;
     let device = its.index.state.device_name(owner);
     let away = its.looks("Pantry", FILES, None);
-    let why = format!("{device} is offline. Its files show once it's back.");
+    let why = format!("{device} is offline. Files will be available when it reconnects.");
     assert_eq!(away["trouble"], meh_client::formatting::sentence(&why));
 
     its.heard.clear();
@@ -1840,7 +1840,7 @@ fn blank_and_comment_only_markdown_files_render_empty_file_state() {
         let said = its.looks("Research", FILES, Some(path));
         assert_eq!(said["view"]["view"], "nothing", "{path}: {said}");
         assert!(
-            said["view"].to_string().contains("There's nothing in it"),
+            said["view"].to_string().contains("This file is empty"),
             "{path}: {said}"
         );
     }
@@ -1961,7 +1961,7 @@ fn space_form_surfaces_offline_device_errors_for_none_sole_and_multi_devices() {
         "{err}"
     );
     assert!(!err.contains("Pick another device"), "{err}");
-    assert!(!err.contains("Give it a name"), "{err}");
+    assert!(!err.contains("Enter a name"), "{err}");
     assert!(
         !offline["runs_directly_on"]
             .as_str()
