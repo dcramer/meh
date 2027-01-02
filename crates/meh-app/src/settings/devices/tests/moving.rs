@@ -1536,7 +1536,7 @@ fn cancelling_aborts_pending_blocker_reads() {
             let at = its.button_at(cx, "Stop and move");
             its.finish_reading(cx);
             its.mock(cx)
-                .delay_move_blockers(Some(Duration::from_millis(500)));
+                .delay_move_blockers(Some(Duration::from_hours(1)));
             its.mouse_down(cx, at);
             its.mouse_up(cx, at);
             until(cx, "the pre-stop check started", |cx| {
@@ -1544,10 +1544,14 @@ fn cancelling_aborts_pending_blocker_reads() {
                 (mock.blocker_attempts() > attempts).then_some(())
             })
             .await;
+            assert_eq!(its.mock(cx).delayed_requests(), 1);
             its.dismiss(cx);
             draws(2, window, cx).await;
             assert!(!its.is_open(cx));
-            its.wait(cx, Duration::from_millis(600)).await;
+            until(cx, "the read to end", |cx| {
+                (mock_of(cx).delayed_requests() == 0).then_some(())
+            })
+            .await;
             assert_eq!(
                 its.mock(cx).blocker_requests().len(),
                 asked,
@@ -1578,7 +1582,7 @@ fn cancelling_aborts_all_pending_stops() {
             let attempts = its.mock(cx).stop_attempts();
             let at = its.button_at(cx, "Stop and move");
             its.finish_reading(cx);
-            its.mock(cx).delay_stop(Some(Duration::from_millis(500)));
+            its.mock(cx).delay_stop(Some(Duration::from_hours(1)));
             its.mouse_down(cx, at);
             its.mouse_up(cx, at);
             until(cx, "both stops are pending", |cx| {
@@ -1589,7 +1593,10 @@ fn cancelling_aborts_all_pending_stops() {
             its.dismiss(cx);
             draws(2, window, cx).await;
             assert!(!its.is_open(cx));
-            its.wait(cx, Duration::from_millis(600)).await;
+            until(cx, "both stops to end", |cx| {
+                (mock_of(cx).delayed_requests() == 0).then_some(())
+            })
+            .await;
             assert!(
                 its.mock(cx).stop_requests().is_empty(),
                 "neither pending stop goes out after Cancel"

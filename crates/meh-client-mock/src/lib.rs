@@ -159,6 +159,7 @@ struct World {
     hidden_blockers: BTreeMap<ThreadId, DeviceId>,
     move_blockers_takes: Option<Duration>,
     move_blockers_attempts: usize,
+    delayed_requests: usize,
     move_gateway_takes: Option<Duration>,
     stop_takes: Option<Duration>,
     stop_attempts: usize,
@@ -201,6 +202,7 @@ impl World {
             hidden_blockers: BTreeMap::new(),
             move_blockers_takes: None,
             move_blockers_attempts: 0,
+            delayed_requests: 0,
             move_gateway_takes: None,
             stop_takes: None,
             stop_attempts: 0,
@@ -347,6 +349,21 @@ impl World {
 #[derive(Clone)]
 pub struct Mock(Arc<Inner>);
 
+struct DelayedRequest(Mock);
+
+impl DelayedRequest {
+    fn new(mock: &Mock) -> Self {
+        mock.lock().delayed_requests += 1;
+        Self(mock.clone())
+    }
+}
+
+impl Drop for DelayedRequest {
+    fn drop(&mut self) {
+        self.0.lock().delayed_requests -= 1;
+    }
+}
+
 struct Inner {
     paired: Paired,
     pacing: Pacing,
@@ -466,6 +483,10 @@ impl Mock {
 
     pub fn blocker_attempts(&self) -> usize {
         self.lock().move_blockers_attempts
+    }
+
+    pub fn delayed_requests(&self) -> usize {
+        self.lock().delayed_requests
     }
 
     pub fn fail_move_blockers(&self, why: Option<&str>) {
@@ -1911,10 +1932,10 @@ impl Fake for Mock {
             let takes = self.lock().move_blockers_takes;
             if let Some(takes) = takes {
                 self.lock().move_blockers_attempts += 1;
-                let mock = self.clone();
+                let delayed = DelayedRequest::new(self);
                 return Box::pin(async move {
                     tokio::time::sleep(takes).await;
-                    mock.handle_ask(name, body)
+                    delayed.0.handle_ask(name, body)
                 });
             }
         }
@@ -1932,10 +1953,10 @@ impl Fake for Mock {
             let takes = self.lock().stop_takes;
             if let Some(takes) = takes {
                 self.lock().stop_attempts += 1;
-                let mock = self.clone();
+                let delayed = DelayedRequest::new(self);
                 return Box::pin(async move {
                     tokio::time::sleep(takes).await;
-                    mock.handle_thread_ask(name, body)
+                    delayed.0.handle_thread_ask(name, body)
                 });
             }
         }
