@@ -1279,6 +1279,7 @@ It needs at least a `panel`, a `page`, `pages`, `settings`, `server.screens` or 
 | `panel` | The `name` and `icon` of its [panel](#panels) |
 | `panel.opens` | `"file"` or `"change"`, if its panel should open when one is clicked elsewhere in the app. `at` is then `{ file: "src/a.ts" }` or `{ change: "src/a.ts" }`. A link to a line also gives its `line`: `{ file: "src/a.ts", line: 41 }`. Files and Changes come first while they're on |
 | `resources` | What its panel [reads from its server](#a-panel-of-your-server). Needs a `panel` and an `account` |
+| `webhook_relay` | `true`, if the service specified by `account` forwards webhooks to your gateway, as [meh-webhook-relay](https://github.com/dcramer/meh/tree/main/meh-webhook-relay) does. Set `account.resource` and include the resource's host in `hosts`. Requires `"api": 23` |
 | `page` | The `name` and `icon` of its [page](#pages) |
 | `page.of` | `"account"`, for [a page of an account](#a-page-of-an-account). Otherwise it's of a project |
 | `pages` | Up to 8 additional named pages (`"api": 19`), each with `name`, optional `icon`, and optional `of` (`"project"` or `"account"`) |
@@ -1328,6 +1329,7 @@ Some parts get a row by themselves:
 | `settings.writes` | Make changes at acme.dev from its settings |
 | `resources` | Tell mcp.acme.dev which GitHub repository a thread is in |
 | `thread_events` | Send events from mcp.acme.dev to your open threads |
+| `webhook_relay` | Receive webhooks through hooks.acme.dev. hooks.acme.dev can read the contents of each webhook |
 
 There's no scope for `main.ts` sending without a click, using the network, reading a whole conversation, starting a program or seeing a sign-in. A meh that
 doesn't know a scope doesn't load the extension, and says which one it is.

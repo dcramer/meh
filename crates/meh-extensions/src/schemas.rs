@@ -286,6 +286,22 @@ fn whole() -> Value {
     })
 }
 
+fn with_null(its: &Value, at: &str) -> Value {
+    let mut all = its.clone();
+    *all.pointer_mut(at).unwrap() = Value::Null;
+    manifest(&all)
+}
+
+fn webhook_relay() -> Value {
+    json!({
+        "api": API, "name": "Acme Hooks", "webhook_relay": true, "hosts": ["hooks.acme.dev"],
+        "account": {
+            "authorize": "https://acme.dev/authorize", "token": "https://acme.dev/token", "client": "meh",
+            "resource": "https://hooks.acme.dev", "hosts": {"hooks.acme.dev": "Bearer"},
+        },
+    })
+}
+
 #[test]
 fn a_schema_and_the_gateway_take_and_refuse_the_same_manifests() {
     let schema = now(PLUGIN);
@@ -307,6 +323,7 @@ fn a_schema_and_the_gateway_take_and_refuse_the_same_manifests() {
                 "resource": "https://share.acme.dev", "hosts": {"share.acme.dev": "Bearer"},
             },
         }),
+        webhook_relay(),
     ];
     let same = |at: &str, to: Value| changed(&whole, at, to);
     fine.extend([
@@ -465,6 +482,18 @@ fn a_schema_and_the_gateway_take_and_refuse_the_same_manifests() {
         manifest(&json!({"api": API, "name": "Toy", "tools": [{"name": "status", "description": " ", "approval": "none"}]})),
         manifest(&json!({"api": API, "name": "Toy", "tools": [{"name": "status", "description": "Check status", "approval": "none", "input_schema": {"type": "string"}}]})),
         changed(&fine[1], "/description", Value::Null),
+        manifest(&changed(&webhook_relay(), "/webhook_relay", json!("yes"))),
+        manifest(&changed(&webhook_relay(), "/api", json!(22))),
+        manifest(&changed(&webhook_relay(), "/account", Value::Null)),
+        manifest(&changed(&webhook_relay(), "/account/resource", Value::Null)),
+        manifest(&changed(&webhook_relay(), "/hosts", json!([]))),
+        manifest(&changed(
+            &webhook_relay(),
+            "/account/resource",
+            json!("https://hooks.acme.dev/api"),
+        )),
+        with_null(&webhook_relay(), "/account"),
+        with_null(&webhook_relay(), "/account/resource"),
         since_nothing(&whole),
         json!({"name": "acme", "description": "Acme"}),
         json!({"name": "acme", "description": "Acme", "extensions": {}}),
@@ -499,6 +528,11 @@ fn what_the_schema_cant_say_or_leaves_out_is_only_this() {
             json!({"GIT_CONFIG_COUNT": "1"}),
         ),
         manifest(&json!({"api": API, "name": "Its mcp.json may have tools"})),
+        manifest(&changed(
+            &webhook_relay(),
+            "/hosts",
+            json!(["other.acme.dev"]),
+        )),
         manifest(
             &json!({"api": API, "name": "Its mcp.json may use it", "panel": {},
             "account": changed(&whole["account"], "/commands", Value::Null)}),

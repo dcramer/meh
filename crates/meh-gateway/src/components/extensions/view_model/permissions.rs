@@ -73,6 +73,7 @@ pub struct RequestedPermissions {
     writes_settings: bool,
     shares_repository_with: Option<String>,
     thread_events: Option<ThreadEventAccess>,
+    webhook_relay: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -120,6 +121,7 @@ impl RequestedPermissions {
                 .then(|| kept.service.as_ref().map(|its| its.host().to_owned()))
                 .flatten(),
             thread_events,
+            webhook_relay: ours.webhook_relay_host().map(str::to_owned),
             provider: ours
                 .provider
                 .map(|provider| ProviderHosts::from_provider(provider, &name)),
@@ -198,6 +200,7 @@ enum Permission {
     WritesSettings(String),
     SharesRepository(String),
     ThreadEvents(ThreadEventAccess),
+    ReceivesWebhooks(String),
     Program(ProgramSpec),
     ReadAll,
     ReadPaths(Vec<String>),
@@ -234,6 +237,7 @@ impl Permission {
             writes_settings,
             shares_repository_with,
             thread_events,
+            webhook_relay,
         } = requested;
         let Scopes {
             read,
@@ -284,6 +288,7 @@ impl Permission {
         all.extend(account_site(*writes_settings).map(Self::WritesSettings));
         all.extend(shares_repository_with.clone().map(Self::SharesRepository));
         all.extend(thread_events.clone().map(Self::ThreadEvents));
+        all.extend(webhook_relay.clone().map(Self::ReceivesWebhooks));
         all.extend(program.clone().map(Self::Program));
         all.extend(read_permission);
         all.extend(changes.then_some(Self::Changes));
@@ -414,6 +419,13 @@ impl Permission {
                 };
                 let detail = format!("An event can start an agent turn. meh {shares}");
                 append_detail(permission_line("network", text), detail)
+            }
+            Self::ReceivesWebhooks(host) => {
+                let line = permission_line("network", format!("Receive webhooks through {host}"));
+                append_detail(
+                    line,
+                    format!("{host} can read the contents of each webhook"),
+                )
             }
             Self::Program(ProgramSpec {
                 runs_on_host,
@@ -730,6 +742,27 @@ mod tests {
     }
 
     #[test]
+    fn a_webhook_relay_is_asked_for_and_new_in_an_update() {
+        let from = |host: &str, is_relay: bool| {
+            let account = json!({
+                "authorize": "https://acme.dev/a", "token": "https://acme.dev/t", "client": "meh",
+                "resource": format!("https://{host}"), "hosts": {host: "Bearer"},
+            });
+            let ours = json!({"api": API, "name": "Toy", "account": account, "hosts": [host],
+                "webhook_relay": is_relay});
+            let manifest = json!({"name": "toy", "extensions": {"tools.meh": ours}});
+            let kept = InstalledExtension::without_files(&Package::new(manifest.to_string(), ""));
+            RequestedPermissions::from_kept("own:toy", &kept).unwrap()
+        };
+        let [without, relay] = [false, true].map(|is_relay| from("hooks.acme.dev", is_relay));
+        assert!(without.is_within(&relay) && !relay.is_within(&without));
+        assert!(!from("evil.dev", true).is_within(&relay));
+        let row = "Receive webhooks through hooks.acme.dev: hooks.acme.dev can read the contents of each webhook";
+        assert!(format_all(&relay).iter().any(|it| it == row));
+        assert!(!format_all(&without).iter().any(|it| it == row));
+    }
+
+    #[test]
     fn permissions_and_capabilities_use_valid_icons() {
         assert!(format_scopes(&Scopes::default(), None).is_empty());
         let scopes = Scopes {
@@ -784,6 +817,7 @@ mod tests {
                 learns_repository: true,
                 learns_branch: true,
             }),
+            webhook_relay: Some("hooks.acme.dev".to_owned()),
         });
         for item in asked.brings.iter().chain(&asked.may) {
             assert!(ICONS.contains(&item.icon.as_str()), "{}", item.icon);

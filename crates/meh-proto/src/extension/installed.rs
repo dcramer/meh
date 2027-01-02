@@ -1,8 +1,8 @@
 use super::{
     API, Account, Agent, Api, Commands, MIN_API, MIN_PEER_API, Options, Ours, Package, PageSource,
     Provider, Runs, SINCE_ARTIFACT_FOLDERS, SINCE_ARTIFACTS, SINCE_DISCOVER, SINCE_PAGES,
-    SINCE_RESOURCES, SINCE_SELF_HOSTABLE, SINCE_THREAD_EVENTS, SINCE_WHOLE_FOLDERS, SINCE_WIDGETS,
-    Service, ToFetch,
+    SINCE_RESOURCES, SINCE_SELF_HOSTABLE, SINCE_THREAD_EVENTS, SINCE_WEBHOOK_RELAY,
+    SINCE_WHOLE_FOLDERS, SINCE_WIDGETS, Service, ToFetch,
     manifest::{Manifest, as_written, first_that_says, is_too_old, its_provider_says},
     ours_in,
 };
@@ -108,6 +108,9 @@ fn leaves_out_what_is_newer(
     }
     if api < SINCE_DISCOVER {
         leaves_out("agent", "discover");
+    }
+    if api < SINCE_WEBHOOK_RELAY {
+        all.remove("webhook_relay");
     }
     if api < SINCE_SELF_HOSTABLE {
         all.remove("self_hostable");

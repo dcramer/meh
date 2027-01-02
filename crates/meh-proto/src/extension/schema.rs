@@ -1,6 +1,6 @@
 use super::{
     API, MAX_PAGES, MAX_WIDGET_TOOL_NAME, MAX_WIDGETS, SINCE_ARTIFACTS, SINCE_PAGES,
-    SINCE_RESOURCES, SINCE_THREAD_EVENTS, SINCE_WIDGETS, Said, command,
+    SINCE_RESOURCES, SINCE_THREAD_EVENTS, SINCE_WEBHOOK_RELAY, SINCE_WIDGETS, Said, command,
     resources::{LONGEST_URI, MAX_RESOURCES},
     thread_events::{
         LONGEST_ARGUMENT, LONGEST_ARGUMENT_NAME, LONGEST_EVENT_NAME, MAX_ARGUMENTS,
@@ -106,6 +106,13 @@ pub fn schema() -> Value {
         has("api", json!({"minimum": SINCE_RESOURCES}))]});
     let has_thread_events = has("thread_events", json!({"type": "array", "minItems": 1}));
     let needs_thread_events_api = has("api", json!({"minimum": SINCE_THREAD_EVENTS}));
+    let is_a_webhook_relay = has("webhook_relay", json!({"const": true}));
+    let origin = json!({"type": "string", "pattern": format!("^https://{}$", host())});
+    let needs_a_resource = json!({"allOf": [
+        has("account", json!({"allOf": [there.clone(), has("resource", origin)]})),
+        has("hosts", json!({"type": "array", "minItems": 1})),
+        has("api", json!({"minimum": SINCE_WEBHOOK_RELAY})),
+    ]});
     also(
         &mut all,
         "/definitions/Ours",
@@ -120,6 +127,7 @@ pub fn schema() -> Value {
             needs(has_artifact_tool, has_artifacts_scope),
             needs(has_resources, needs_panel_and_account),
             needs(has_thread_events, needs_thread_events_api),
+            needs(is_a_webhook_relay, needs_a_resource),
         ]}),
     );
     let word = json!({"type": "string", "pattern": WORD});

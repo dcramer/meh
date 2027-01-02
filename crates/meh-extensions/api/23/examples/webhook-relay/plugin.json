@@ -1,0 +1,27 @@
+{
+  "name": "webhook-relay",
+  "description": "A service that passes webhooks on to your gateway",
+  "extensions": {
+    "tools.meh": {
+      "api": 23,
+      "name": "Webhook relay",
+      "icon": "globe",
+      "webhook_relay": true,
+      "hosts": ["hooks.acme.dev"],
+      "account": {
+        "authorize": "https://acme.dev/authorize",
+        "token": "https://acme.dev/token",
+        "revoke": "https://acme.dev/revoke",
+        "client": "meh",
+        "resource": "https://hooks.acme.dev",
+        "who": {
+          "url": "https://hooks.acme.dev/api/me",
+          "pointer": "/login"
+        },
+        "hosts": {
+          "hooks.acme.dev": "Bearer"
+        }
+      }
+    }
+  }
+}
