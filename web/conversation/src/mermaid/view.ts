@@ -46,7 +46,7 @@ function errorLabelOf(kind: MermaidErrorKind): string {
 }
 
 export function mermaidBlock(text: string, send: Send, options: MermaidBlockOptions): HTMLElement {
-  const { folds, context, isWhole = false, inCard = false, surface = "deep" } = options;
+  const { folds, context, isWhole = false, inCard = false, surface = "ink" } = options;
   let current = { text, title: options.title };
   let isCodePicked = false;
   let rendered: Extract<MermaidRenderResult, { svg: string }> | null = null;

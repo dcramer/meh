@@ -266,7 +266,7 @@ test("opened .md and standalone .mmd files render in BlockViewer and close an op
 test("diagrams are engraved: one ink, a hatched shadow, and only the colours their author chose", async () => {
   const { tab } = await host.open("mermaidKinds", { runsPages: false, theme: "meh_dark" });
   await tab.until("return document.querySelectorAll('.is-mermaid').length > 0 && [...document.querySelectorAll('.is-mermaid .mermaid-img')].every((img) => img.naturalWidth > 0)");
-  const { text, deep, quiet, raise } = looks.meh_dark.colours;
+  const { text, ink: page, quiet, raise } = looks.meh_dark.colours;
   const drawn = await tab.run<string[]>("return [...document.querySelectorAll('.is-mermaid .mermaid-img')].map((img) => decodeURIComponent(img.src.slice(img.src.indexOf(',') + 1)))");
   assert.equal(drawn.length, 12);
   for (const svg of drawn) {
@@ -280,7 +280,7 @@ test("diagrams are engraved: one ink, a hatched shadow, and only the colours the
   const inkOfHatch = (node: string) => new RegExp(`id="${/url\(#([^)]+)\)/.exec(node)![1]}"[^>]*><path [^>]*stroke="([^"]+)"`).exec(flow)![1];
   for (const [id, ink, shadow] of [["W", text, quiet], ["G", "#f96", "#f96"], ["X", "#1f6feb", "#1f6feb"]] as const) {
     const node = nodeOf(id);
-    assert.ok(node.includes(`stroke="${ink}"`) && node.includes(`fill="${deep}"`), `${id}: ${node}`);
+    assert.ok(node.includes(`stroke="${ink}"`) && node.includes(`fill="${page}"`), `${id}: ${node}`);
     assert.equal(inkOfHatch(node), shadow, id);
   }
   assert.match(flow, /class="edge [^>]*><path [^>]*stroke="#e5534b"/);

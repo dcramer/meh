@@ -1,4 +1,4 @@
-import type { Send } from "../markdown-view.ts";
+import type { Folds, Send } from "../markdown-view.ts";
 import type { MermaidContext } from "../mermaid/view.ts";
 import type { BesideBlock, Block, BlockRef } from "../proto.ts";
 import type { Frames } from "./iframe-registry.ts";
@@ -18,6 +18,7 @@ export interface Its {
   most: Most;
   send: Send;
   frames: Frames;
+  folds?: Folds;
   mermaid?: MermaidContext;
   line?: HTMLElement;
   more?: HTMLButtonElement;

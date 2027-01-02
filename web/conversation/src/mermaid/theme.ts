@@ -17,7 +17,7 @@ function pick(look: Look, key: string, fallback: string): string {
   return look.colours[key] || fallback;
 }
 
-export function themeVariablesOf(look: Look, surface: MermaidSurface = "deep"): Record<string, string | boolean | Record<string, string>> {
+export function themeVariablesOf(look: Look, surface: MermaidSurface = "ink"): Record<string, string | boolean | Record<string, string>> {
   const series = look.isDark ? SERIES.dark : SERIES.light;
   const ink = pick(look, "ink", look.isDark ? "#191a1d" : "#ffffff");
   const text = pick(look, "text", look.isDark ? "#f1efeb" : "#1b1c1e");
@@ -139,7 +139,7 @@ export function themeVariablesOf(look: Look, surface: MermaidSurface = "deep"): 
   };
 }
 
-export function inksOf(look: Look, surface: MermaidSurface = "deep"): Inks {
+export function inksOf(look: Look, surface: MermaidSurface = "ink"): Inks {
   const variables = themeVariablesOf(look, surface);
   const colour = (name: string) => String(variables[name]).toLowerCase();
   return {

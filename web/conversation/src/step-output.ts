@@ -1,6 +1,6 @@
 import { IN_THREAD } from "./cards/component.ts";
 import { drawValue } from "./cards/data.ts";
-import { cut } from "./cards/text-loader.ts";
+import { drawChanges } from "./cards/diff.ts";
 import { el, isNewTab } from "./dom.ts";
 import type { ViewContext } from "./item-view.ts";
 import { linked } from "./links.ts";
@@ -96,9 +96,8 @@ export function drawOutput(command: string, text: string, id: string, { send, op
 }
 
 function drawDiff(text: string): HTMLElement {
-  const some = cut(text, IN_THREAD);
-  const box = diff(some);
-  return some === text ? box : showsPart(box, () => box.replaceWith(diff(text)));
+  const box = drawChanges(text, IN_THREAD);
+  return box.dataset.cut ? showsPart(box, () => box.replaceWith(diff(text))) : box;
 }
 
 export function drawStepBody(step: Step, whole: Step | null, id: string, seq: number, context: ViewContext): HTMLElement[] {

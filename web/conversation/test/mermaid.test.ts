@@ -46,11 +46,11 @@ test("every meh theme maps to valid Mermaid base themeVariables and honors surfa
     assert.equal(vars.primaryTextColor, look.colours.text, name);
     assert.equal(vars.nodeTextColor, look.colours.text, name);
     assert.equal(vars.lineColor, look.colours.faint, name);
-    assert.equal(vars.edgeLabelBackground, look.colours.deep, name);
+    assert.equal(vars.edgeLabelBackground, look.colours.ink, name);
     const bubbleVars = themeVariablesOf(look, "raise_3");
     assert.equal(bubbleVars.edgeLabelBackground, look.colours.raise_3, name);
     const sig = themeSignatureOf(look);
-    assert.ok(sig.startsWith(look.isDark ? "d:deep:" : "l:deep:"), name);
+    assert.ok(sig.startsWith(look.isDark ? "d:ink:" : "l:ink:"), name);
     assert.notEqual(sig, themeSignatureOf(look, "raise_3"));
     signatures.add(sig);
   }

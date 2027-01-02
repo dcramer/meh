@@ -9,6 +9,7 @@ import { open as opens } from "./motion.ts";
 import { offsetOf, settledIn } from "./stable-blocks.ts";
 import { whose } from "./remote-host.ts";
 import { openLink } from "./links.ts";
+import type { MermaidSurface } from "./mermaid/signature.ts";
 import { type MermaidContext, mermaidBlock } from "./mermaid/view.ts";
 
 export type Send = (call: Call) => void;
@@ -63,7 +64,7 @@ export class MarkdownView {
     blocks.forEach((block, i) => {
       if (this.#raw[first + i] === block.raw) return;
       this.#raw[first + i] = block.raw;
-      const node = drawBlock(block, this.#send, within(this.#folds, first + i), "ltr", this.#resolveFile, this.#mermaid, this.#options.plain);
+      const node = drawBlock(block, this.#send, within(this.#folds, first + i), "ltr", this.#resolveFile, this.#mermaid, this.#options.plain ? "raise_3" : this.#options.surface);
       if (this.#options.sourceLines) node.dataset.line = String(lineOffset + block.line + 1);
       const old = this.el.children[first + i];
       if (!old) this.el.append(node);
@@ -78,12 +79,12 @@ export class MarkdownView {
 
 const within = (folds: Folds, at: number | string): Folds => ({ ...folds, key: `${folds.key} ${at}` });
 
-const drawBlocks = (blocks: Md[], send: Send, folds: Folds, around: Way, resolveFile?: ResolveFile, mermaid?: MermaidContext, plain?: boolean) =>
-  blocks.map((block, i) => drawBlock(block, send, within(folds, i), around, resolveFile, mermaid, plain));
+const drawBlocks = (blocks: Md[], send: Send, folds: Folds, around: Way, resolveFile?: ResolveFile, mermaid?: MermaidContext, surface?: MermaidSurface) =>
+  blocks.map((block, i) => drawBlock(block, send, within(folds, i), around, resolveFile, mermaid, surface));
 
-function drawBlock(block: Md, send: Send, folds: Folds, around: Way = "ltr", resolveFile?: ResolveFile, mermaid?: MermaidContext, plain?: boolean): HTMLElement {
+function drawBlock(block: Md, send: Send, folds: Folds, around: Way = "ltr", resolveFile?: ResolveFile, mermaid?: MermaidContext, surface?: MermaidSurface): HTMLElement {
   const way = wayOf(block) ?? around;
-  return turned(drawTurned(block, send, folds, way, resolveFile, mermaid, plain), way, around);
+  return turned(drawTurned(block, send, folds, way, resolveFile, mermaid, surface), way, around);
 }
 
 function turned<E extends HTMLElement>(node: E, way: Way, around: Way): E {
@@ -91,7 +92,7 @@ function turned<E extends HTMLElement>(node: E, way: Way, around: Way): E {
   return node;
 }
 
-function drawTurned(block: Md, send: Send, folds: Folds, way: Way, resolveFile?: ResolveFile, mermaid?: MermaidContext, plain?: boolean): HTMLElement {
+function drawTurned(block: Md, send: Send, folds: Folds, way: Way, resolveFile?: ResolveFile, mermaid?: MermaidContext, surface?: MermaidSurface): HTMLElement {
   switch (block.is) {
     case "p":
       return el("p", {}, ...drawInline(block.of, send, resolveFile));
@@ -99,13 +100,13 @@ function drawTurned(block: Md, send: Send, folds: Folds, way: Way, resolveFile?:
       return el(`h${Math.min(block.level + 1, 6)}` as "h2", {}, ...drawInline(block.of, send, resolveFile));
     case "code":
       if (mermaid && block.closed && block.lang.toLowerCase() === "mermaid" && block.text.trim()) {
-        return mermaidBlock(block.text, send, { title: block.title, folds, context: mermaid, surface: plain ? "raise_3" : "deep" });
+        return mermaidBlock(block.text, send, { title: block.title, folds, context: mermaid, surface });
       }
       return codeBlock(block.text, block.lang, send, block.title, folds);
     case "quote":
-      return el("blockquote", {}, ...drawBlocks(block.of, send, folds, way, resolveFile, mermaid, plain));
+      return el("blockquote", {}, ...drawBlocks(block.of, send, folds, way, resolveFile, mermaid, surface));
     case "fold":
-      return fold(turned(el("span", {}, ...drawInline(block.head, send, resolveFile)), wayOf(block.head) ?? way, way), drawBlocks(block.of, send, folds, way, resolveFile, mermaid, plain), block.open, folds);
+      return fold(turned(el("span", {}, ...drawInline(block.head, send, resolveFile)), wayOf(block.head) ?? way, way), drawBlocks(block.of, send, folds, way, resolveFile, mermaid, surface), block.open, folds);
     case "rule":
       return el("hr");
     case "list": {
@@ -116,7 +117,7 @@ function drawTurned(block: Md, send: Send, folds: Folds, way: Way, resolveFile?:
         if (digits > DIGITS_IN_INDENT) list.style.paddingInlineStart = `calc(var(--indent) + ${(digits - DIGITS_IN_INDENT) * 0.7}ch)`;
       }
       for (const [i, item] of block.items.entries()) {
-        const li = el("li", {}, ...drawBlocks(item.of, send, within(folds, i), way, resolveFile, mermaid, plain));
+        const li = el("li", {}, ...drawBlocks(item.of, send, within(folds, i), way, resolveFile, mermaid, surface));
         if (item.done !== null) {
           const mark = el("span", { class: "mark", label: item.done ? "Done" : "Not done" }, icon(item.done ? "done" : "pending"));
           mark.setAttribute("role", "img");
@@ -167,6 +168,8 @@ const lettersOf = (nodes: Inline[]): string => nodes.map((node) => ("text" in no
 const longestWord = (text: string) => Math.max(...text.replace(AS_WIDE_AS_TWO, " xx ").split(/[\s-]/).map((word) => word.length));
 
 const openers = new WeakMap<Element, () => void>();
+
+export const onOpenAround = (folded: Element, open: () => void) => void openers.set(folded, open);
 
 function fold(head: HTMLElement, inside: Node[], isOpenAtFirst: boolean, { key, opened, keep }: Folds): HTMLElement {
   const changed = `fold ${key}`;
@@ -286,7 +289,7 @@ function drawCodeContent(text: string, lang: string): HTMLElement {
 
 function drawCodeTitle(lang: string, title?: string): HTMLElement {
   if (lang && title) {
-    return el("span", { class: "code-title" }, el("span", { class: "code-lang" }, lang), el("span", { class: "code-sep" }, "·"), el("span", { class: "code-file", title }, title));
+    return el("span", { class: "code-title" }, el("span", { class: "code-file", title }, title), el("span", { class: "code-lang" }, lang));
   }
   if (title) return el("span", { class: "code-title" }, el("span", { class: "code-file", title }, title));
   return el("span", { class: "code-lang" }, lang);
@@ -328,7 +331,7 @@ export function codeBlock(text: string, lang: string, send: Send, title?: string
     head = el("div", { class: "code-head" }, drawCodeTitle(lang, title), el("span", { class: "code-acts" }, ...(preview?.acts ?? []), wrap, copy));
   }
   const foldKey = folds ? `code ${folds.key}` : "";
-  const foldButton = el("button", { class: "code-fold", hidden: true });
+  const foldButton = el("button", { class: "card-fold", hidden: true });
   const syncFold = (lines: number) => {
     const canFold = !!folds && lines > FOLD_CODE_LINES;
     const isFolded = canFold && !folds!.opened.has(foldKey);

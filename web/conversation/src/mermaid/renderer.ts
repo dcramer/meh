@@ -81,7 +81,7 @@ export class MermaidRenderer {
     window.addEventListener("message", (event) => this.#onMessage(event));
   }
 
-  peek(source: string, surface: MermaidSurface = "deep"): MermaidRenderResult | undefined {
+  peek(source: string, surface: MermaidSurface = "ink"): MermaidRenderResult | undefined {
     if (encoder.encode(source).length > MAX_SOURCE_BYTES) {
       return { errorKind: "too_large", error: "Diagram is too large to draw." };
     }
@@ -93,7 +93,7 @@ export class MermaidRenderer {
     return cached.result;
   }
 
-  render(source: string, surface: MermaidSurface = "deep"): Promise<MermaidRenderResult> {
+  render(source: string, surface: MermaidSurface = "ink"): Promise<MermaidRenderResult> {
     if (encoder.encode(source).length > MAX_SOURCE_BYTES) {
       return Promise.resolve({ errorKind: "too_large", error: "Diagram is too large to draw." });
     }

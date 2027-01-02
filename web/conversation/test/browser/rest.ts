@@ -113,7 +113,7 @@ function watch(longestSoon: number, isStuck: number) {
   };
   const everyStep = async () => {
     let all = 0;
-    for (const frame of frames()) all += loaded.has(frame) ? await stepsIn(frame) : 0;
+    for (const frame of frames()) all += frame.isConnected && loaded.has(frame) ? await stepsIn(frame) : 0;
     return all + steps;
   };
   const moving = new Set<Animation>();

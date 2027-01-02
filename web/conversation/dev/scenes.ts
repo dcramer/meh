@@ -50,6 +50,22 @@ export const names: Names = {
   models: { [PROFILE]: { "claude-opus-5-5": "Opus", "claude-sonnet-5-5": "Sonnet" } },
 };
 
+const SPEC_MD = `# Each connector is its own MCP server in the agent, already signed in: a spec
+
+> **Proposed.** Nothing is built. It changes one decision of #266, "One server in the agent, called \`connectors\`". The rest of #266 stays: the gateway keeps the keys and calls the services.
+
+## Why
+
+An agent gets all connectors as one MCP server, \`meh_connectors\`, which \`mehd\` merges from every connector that is on. Tool names carry a prefix, and the agent can't tell where one service ends and the next one starts.
+
+- A server's own instructions are lost in the merged text
+- One slow service holds up the tools of all the others
+- Turning one off changes the whole list
+
+## How
+
+Each connector is a server of its own, and \`mehd\` signs it in.
+`;
 const CHART = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="260" viewBox="0 0 640 260"><rect width="640" height="260" fill="#fff"/><g fill="none" stroke="#dcdad5"><path d="M50 40h560M50 100h560M50 160h560"/></g><path d="M50 60 130 72 210 58 290 80 370 190 450 198 530 201 610 200" fill="none" stroke="#1b7a99" stroke-width="3"/><g font-family="sans-serif" font-size="13" fill="#5e5c57"><text x="50" y="24">Token refreshes per second</text><text x="50" y="240">before</text><text x="560" y="240">after</text></g></svg>`;
 
 const FOLDED = `It works. The second build keeps up with live speech, and **Ctrl** isn't taken by anything else.
@@ -1176,6 +1192,30 @@ export function scenes(now: number): Record<string, Scene> {
       [35, { kind: "turn_finished", outcome: "finished", usage }],
     ] as Line[], now),
 
+    cards: scene("Everything shown as a card", [
+      [60, { kind: "user_message", id: "m1", device: DESK, content: [...text("Here's the log and a picture from staging. Write up what you found."), file("staging-export.zip", 4_400_000)] }],
+      [60, { kind: "turn_started" }],
+      [59, { kind: "agent_message", id: "a1", content: text("The spec is ready to read.") }],
+      [58, { kind: "shown", by: "show", content: [{ type: "resource", uri: "meh://shown/connector-servers-spec.md", mime: "text/markdown", data: { text: SPEC_MD } }] }],
+      [57, { kind: "agent_message", id: "a2", content: text("The numbers behind it, and the log they come from.") }],
+      [56, { kind: "shown", by: "show", content: [
+        { type: "resource", uri: "file:///repo/bench.csv", mime: "text/csv", data: { text: "host,p50 ms,p99 ms,build\natlas,1.02,1.31,0.5.0\nbuild-02,1.04,1.90,0.5.0\nlinux-02,1.10,1.44,0.4.9\n" } },
+        { type: "resource", uri: "file:///repo/refresh.log", mime: "text/plain", data: { blob: { id: "blob-log", bytes: 38_000 } } },
+        { type: "resource", uri: "file:///repo/refresh.diff", mime: "text/x-diff", data: { text: "@@ -41,2 +41,2 @@\n-let tok = fetch_new(account).await?;\n+let tok = self.inflight.get_or_spawn(key).await?;\n tok.save(&store)\n" } },
+      ] }],
+      [55, { kind: "shown", by: "show", content: [chart("Median by burst size", { type: "bar", labels: ["1", "8", "16", "32", "64"], series: [{ name: "Before", values: [1.1, 4.2, 9.8, 21, 43] }, { name: "After", values: [1.0, 1.1, 1.1, 1.2, 1.4] }] })] }],
+      [54, { kind: "shown", by: "show", content: [page("One refresh for a burst", DIAGRAM)] }],
+      [53, { kind: "shown", by: "show", content: [model("pawn.glb", { blob: { id: "blob-pawn", bytes: 44_040 } })] }],
+      [52, { kind: "agent_message", id: "a3", content: text("This is the change itself:\n\n```rust src/auth/refresh.rs\nlet tok = self.inflight.get_or_spawn(key).await?;\ntok.save(&store)\n```\n\nAnd the rest, to open when you need it.") }],
+      [51, { kind: "shown", by: "show", content: [
+        { type: "resource", uri: "meh://shown/voiceover.wav", mime: "audio/wav", data: { blob: { id: "audio-demo-theme", bytes: 480_000, text: false } } },
+        { type: "resource", uri: "file:///repo/build.tar.gz", mime: "application/gzip", data: { blob: { id: "blob-layers", bytes: 60_000_000, text: false } } },
+        { type: "resource_link", uri: "https://example.com/report.pdf", name: "Load test report", mime: "application/pdf" },
+      ] }],
+      [50, { kind: "shown", by: "artifact", content: [{ type: "resource_link", uri: "meh://artifact/01ARTPROPOSAL0000000000001", name: "Connector map", mime: "Updated · v4 · Rework the sign-in step" }] }],
+      [49, { kind: "shown", by: "bench-tools", content: [app(BENCH_APP)] }],
+      [48, { kind: "turn_finished", outcome: "finished", usage }],
+    ] as Line[], now),
     artifacts: scene("Wide-Event Store proposal", [
       [40, { kind: "user_message", id: "m1", device: DESK, content: text("Draft the interactive proposal artifact and polish the layout.") }],
       [40, { kind: "turn_started" }],

@@ -1,4 +1,4 @@
-import { cardThatOpens } from "./cards/card.ts";
+import { cardThatOpens, openingIcon } from "./cards/card.ts";
 import { el, patch } from "./dom.ts";
 import { TALLEST_IN_WORK_PX, Tiles } from "./gallery.ts";
 import { type ItemView, type ViewContext, row } from "./item-view.ts";
@@ -13,8 +13,7 @@ export class ScreenView implements ItemView {
   #pictured = "";
   #title = el("span", { class: "name" });
   #facts = el("span", { class: "facts" });
-  #button: HTMLElement;
-  #openButton: HTMLButtonElement;
+  #button: HTMLButtonElement;
   #said = el("p", { class: "used" });
   #closed: HTMLElement;
 
@@ -22,8 +21,8 @@ export class ScreenView implements ItemView {
     this.#item = item;
     this.#tiles = new Tiles(context, undefined, TALLEST_IN_WORK_PX);
     const open = (inTab?: boolean) => context.send({ call: "openScreen", screen: { by: this.#item.by, id: this.#item.id }, ...(inTab && { inTab: true }) });
-    this.#button = cardThatOpens({ icon: "opens", act: open, canTab: true }, context.hasPanel, item.title, this.#thumb, el("span", { class: "about" }, this.#title, this.#facts));
-    this.#openButton = this.#button instanceof HTMLButtonElement ? this.#button : this.#button.querySelector<HTMLButtonElement>(".card-open")!;
+    const about = el("span", { class: "about" }, this.#title, this.#facts);
+    this.#button = cardThatOpens({ icon: openingIcon(context), act: open, canTab: true }, context.hasPanel, this.#thumb, about);
     this.#button.classList.add("screen");
     this.#closed = el("div", { class: "gallery" }, this.#said, this.#tiles.el, this.#tiles.line);
     this.el = row(item, this.#button, this.#closed);
@@ -49,7 +48,7 @@ export class ScreenView implements ItemView {
       this.#thumb.replaceChildren(new PictureView(picture.block, { waits: true }).el);
     }
     this.#title.textContent = title;
-    this.#openButton.setAttribute("aria-label", [title, "Live", about].filter(Boolean).join(", "));
+    this.#button.setAttribute("aria-label", [title, "Live", about].filter(Boolean).join(", "));
     patch(this.#facts, [el("span", { class: "dot is-open" }), "Live", ...(about ? [` · ${about}`] : [])]);
   }
 }

@@ -229,6 +229,7 @@ export class Tab {
   }
 
   async fingersInFrame(on: string, from: Point[], to: Point[]) {
+    await this.run(`document.querySelector(${JSON.stringify(on)}).scrollIntoView({ block: "center" })`);
     const { x, y } = await this.#middle(on);
     const begins = { x: x + from[0]!.x, y: y + from[0]!.y };
     await this.inFrame("window.wasTouched = false; addEventListener('pointerdown', () => (window.wasTouched = true), true)");

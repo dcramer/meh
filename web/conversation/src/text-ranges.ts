@@ -1,5 +1,5 @@
 const INLINE = new Set(["A", "ABBR", "B", "BUTTON", "CODE", "DEL", "EM", "I", "INS", "KBD", "MARK", "S", "SPAN", "STRONG", "SUB", "SUP", "U"]);
-const NOT_SAID = ".took, .mark, .code-head, .code-fold, .stamp, .from, .reply-quote, .sets-goal, svg, button:not(.step-line, .words button, .md button)";
+const NOT_SAID = ".took, .mark, .code-head, .card-head, .card-fold, .stamp, .from, .reply-quote, .sets-goal, svg, button:not(.step-line, .words button, .md button)";
 
 type Unit = { node: Text | HTMLBRElement; start: number; end: number };
 

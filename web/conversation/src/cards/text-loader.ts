@@ -35,7 +35,11 @@ function decode(base64: string): string {
   }
 }
 
-export function cut(text: string, most: Most): string {
+export function drawFirstLines(whole: string, most: Most, draw: (text: string) => HTMLElement): HTMLElement {
+  const text = whole.replace(/\n$/, "");
   const lines = text.split("\n", most.lines + 1);
-  return lines.length > most.lines ? `${lines.slice(0, most.lines).join("\n")}\n…` : text;
+  if (lines.length <= most.lines) return draw(text);
+  const node = draw(lines.slice(0, most.lines).join("\n"));
+  node.dataset.cut = `These are the first ${most.lines} lines.`;
+  return node;
 }

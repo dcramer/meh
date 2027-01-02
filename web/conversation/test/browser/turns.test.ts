@@ -221,10 +221,10 @@ test("everything you read starts on one edge or behind a mark that does, and car
     await tab.run(`${more} ${frame}`);
     const found = await tab.run<{ texts: Record<string, number>; grounds: Record<string, number[]>; buttons: number[] }>(`${TEXT_EDGE}
       const texts = {}, grounds = {};
-      for (const node of seen(".agent .md > p:not(:has(> code)), .act, .did > .steps > li > .step-line, .entry.line > :last-child, .agent .codebox, .card figcaption, .app figcaption")) {
-        if (node.textContent.trim()) texts[node.className + " " + node.textContent.trim().slice(0, 30)] = first(node) - (node.closest(".inside, .line:has(> .mark)") ? 22 : 0) - (node.closest(".codebox, .card, .app") ? 12 : 0);
+      for (const node of seen(".agent .md > p:not(:has(> code)), .act, .did > .steps > li > .step-line, .entry.line > :last-child, .agent .codebox, .card-head")) {
+        if (node.textContent.trim()) texts[node.className + " " + node.textContent.trim().slice(0, 30)] = first(node) - (node.closest(".inside, .line:has(> .mark)") ? 22 : 0) - (node.closest(".codebox, .card") ? 12 : 0) - (node.matches(".card-head") ? 22 : 0);
       }
-      for (const node of seen(".agent .codebox, .card, .app, .plan, .made > .thing, .did > .steps > li > .output > .code")) {
+      for (const node of seen(".agent .codebox, .card, .plan, .made > .thing, .did > .steps > li > .output > .code")) {
         const { left, right } = node.getBoundingClientRect();
         grounds[node.className] = [Math.round(edge.left - left) + (node.closest(".inside") ? 22 : 0), Math.round(right - edge.right)];
       }
@@ -1521,7 +1521,7 @@ test("a thread whose agent was removed says so, and adds it back unless that is 
 test("a page the agent shows says where it is, and opens beside the conversation", async () => {
   const { tab } = await host.open("pages");
   const cards = await tab.run<string[]>("return [...document.querySelectorAll('.card-button')].map((card) => card.innerText.replace(/\\s+/g, ' ').trim())");
-  assert.deepEqual(cards, ["Docs localhost:5173/docs", "localhost:5174"]);
+  assert.deepEqual(cards, ["Docs localhost:5173/docs", "localhost:5174 Link"]);
   await tab.run("for (const card of document.querySelectorAll('.card-button')) card.click()");
   const opened = (await calls(tab)).map((call) => call.call === "openPanel" && [call.name, call.detail]);
   assert.deepEqual(opened, [["page", "http://localhost:5173/docs/"], ["page", "http://localhost:5174/"]]);
@@ -2330,7 +2330,7 @@ test("refined backticks, syntax highlighting, fence filenames, tall code folds, 
     const theadStrong = last.querySelector('thead th strong');
     const preCode = last.querySelector('pre code');
     const scroll = last.querySelector('.code-scroll');
-    const foldBtn = last.querySelector('.code-fold');
+    const foldBtn = last.querySelector('.card-fold');
     const foldedBefore = scroll.classList.contains('is-folded');
     const foldLabelBefore = foldBtn.textContent;
     foldBtn.click();
@@ -4009,8 +4009,6 @@ test("a video card shows a poster and duration inline, plays inline with a quali
   assert.equal(before.duration, "0:30");
   assert.equal(before.hasPlay, true);
   assert.deepEqual(before.actions, [
-    "Open telescope_trailer_30s.mp4 in split",
-    "Open telescope_trailer_30s.mp4 expanded",
     "Save telescope_trailer_30s.mp4",
   ]);
 
@@ -4084,8 +4082,6 @@ test("an audio card streams metadata, toggles speed and mute, opens whole, and c
   assert.equal(before.rate, "1×");
   assert.equal(before.seekDisabled, false);
   assert.deepEqual(before.actions, [
-    "Open theme_song.wav in split",
-    "Open theme_song.wav expanded",
     "Save theme_song.wav",
   ]);
 
@@ -4219,14 +4215,14 @@ test("an audio card streams metadata, toggles speed and mute, opens whole, and c
   await clearedTab.close();
 });
 
-test("artifact cards collapse per turn, omit opened cards, clamp long notes, and stay still on hover", async () => {
+test("artifact cards collapse per turn, omit opened cards, clamp long notes, and open beside or expanded", async () => {
   const { tab, scene } = await host.open("artifacts", { width: 760, height: 900 });
   const readCards = () =>
     tab.run<{ name: string; detail: string; title: string }[]>(
       `return [...document.querySelectorAll('.artifact-card')].map((card) => ({
         name: card.querySelector('.name').textContent,
         detail: card.querySelector('.by').textContent,
-        title: (card.querySelector('.card-open') ?? card).title,
+        title: card.title,
       }))`,
     );
 
@@ -4253,43 +4249,6 @@ test("artifact cards collapse per turn, omit opened cards, clamp long notes, and
   assert.deepEqual(await readCards(), expected);
   await tab.run(`meh.hear({ tell: "viewMode", view: "transcript" }); ${frame}`);
 
-  const measure = (index: number) =>
-    tab.run<{
-      card: { x: number; y: number; width: number; height: number };
-      about: { x: number; y: number; width: number; height: number };
-      name: { x: number; y: number; width: number; height: number };
-      detail: { x: number; y: number; width: number; height: number };
-      tailVisible: boolean;
-      actsVisible: boolean;
-    }>(
-      `const card = document.querySelectorAll('.artifact-card')[${index}];
-       const box = (el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; };
-       return {
-         card: box(card),
-         about: box(card.querySelector('.about')),
-         name: box(card.querySelector('.name')),
-         detail: box(card.querySelector('.by')),
-         tailVisible: getComputedStyle(card.querySelector('.card-tail')).visibility === 'visible',
-         actsVisible: getComputedStyle(card.querySelector('.card-acts')).visibility === 'visible',
-       };`,
-    );
-
-  for (let i = 0; i < expected.length; i++) {
-    const before = await measure(i);
-    assert.equal(before.tailVisible, true, `card ${i} tail visible at rest`);
-    assert.equal(before.actsVisible, false, `card ${i} actions hidden at rest`);
-    const selector = `.turn:nth-of-type(${i === 0 ? 1 : 2}) .artifact-card`;
-    await tab.run(`document.querySelectorAll('.artifact-card')[${i}].dataset.probe = 'hover-${i}'`);
-    await tab.pointAt(`[data-probe="hover-${i}"]`);
-    const after = await measure(i);
-    assert.equal(after.tailVisible, false, `card ${i} tail hidden on hover (${selector})`);
-    assert.equal(after.actsVisible, true, `card ${i} actions visible on hover (${selector})`);
-    assert.deepEqual(after.card, before.card, `card ${i} box did not shift on hover`);
-    assert.deepEqual(after.about, before.about, `card ${i} about box did not shift on hover`);
-    assert.deepEqual(after.name, before.name, `card ${i} title did not shift on hover`);
-    assert.deepEqual(after.detail, before.detail, `card ${i} detail did not shift on hover`);
-  }
-
   const heights = await tab.run<{ longNoteHeight: number; longTitleHeight: number; overflow: number }>(
     `const cards = [...document.querySelectorAll('.artifact-card')];
      return {
@@ -4303,7 +4262,7 @@ test("artifact cards collapse per turn, omit opened cards, clamp long notes, and
   assert.equal(heights.overflow, 0);
 
   await tab.run(`document.querySelectorAll('.artifact-card')[0].click()`);
-  await tab.run(`document.querySelectorAll('.artifact-card')[2].querySelectorAll('.card-acts > button')[1].click()`);
+  await tab.run(`document.querySelectorAll('.artifact-card')[2].dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }))`);
   const opened = (await calls(tab))
     .filter((call): call is Extract<typeof call, { call: "openPanel" }> => call.call === "openPanel")
     .map(({ name, detail, inTab }) => ({ name, detail, ...(inTab && { inTab }) }));
@@ -4351,19 +4310,19 @@ test("artifact cards collapse per turn, omit opened cards, clamp long notes, and
   await tab.run(
     `meh.hear({ tell: "names", names: { devices: {}, profiles: {}, models: {}, artifacts: { "01ARTLIVE00000000000000003": "Live Metrics Renamed" } } }); ${frame}`,
   );
-  const renamedCheck = await tab.run<{ sameNode: boolean; name: string; aria: string | null }>(
+  const renamedCheck = await tab.run<{ sameNode: boolean; name: string; title: string }>(
     `const cards = [...document.querySelectorAll('.artifact-card')];
      const live = cards[3];
      return {
        sameNode: live === window.__liveCard,
        name: live.querySelector('.name')?.textContent ?? '',
-       aria: live.querySelector('.card-open')?.getAttribute('aria-label') ?? null,
+       title: live.title,
      };`,
   );
   assert.deepEqual(renamedCheck, {
     sameNode: true,
     name: "Live Metrics Renamed",
-    aria: "Live Metrics Renamed",
+    title: "Live Metrics Renamed\nCreated · Artifact · v2",
   });
 
   await tab.size(280, 900);
@@ -4375,18 +4334,16 @@ test("artifact cards collapse per turn, omit opened cards, clamp long notes, and
   await tab.close();
 
   const { tab: mobile } = await host.open("artifacts", { width: 280, height: 900, platform: "mobile" });
-  const mobileCards = await mobile.run<{ isButton: boolean; hasActs: boolean; title: string; overflow: number }>(
+  const mobileCards = await mobile.run<{ isButton: boolean; title: string; overflow: number }>(
     `const cards = [...document.querySelectorAll('.artifact-card')];
      return {
        isButton: cards.every((card) => card.tagName === 'BUTTON'),
-       hasActs: cards.some((card) => !!card.querySelector('.card-acts')),
        title: cards[0].title,
        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
      };`,
   );
   assert.deepEqual(mobileCards, {
     isButton: true,
-    hasActs: false,
     title: "Wide-Event Store for Agents (Proposal v13)\nCreated · Space Artifact · v3",
     overflow: 0,
   });

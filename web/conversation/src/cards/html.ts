@@ -2,6 +2,7 @@ import { el, isNewTab } from "../dom.ts";
 import type { FrameOf } from "../proto.ts";
 import { FrameAnnotator } from "../replies/frame-pick.ts";
 import { sourceFromIts } from "../replies/targets.ts";
+import { showFold } from "./card-fold.ts";
 import type { Component, Files, Its } from "./component.ts";
 import { type Need, TALLEST_IN_THREAD, Framed, fileOf } from "./iframe-card.ts";
 import { keyOf } from "./iframe-registry.ts";
@@ -85,10 +86,7 @@ class HtmlFrame extends Framed {
       this.frame.inert = isCut;
       this.frame.style.height = isCut || !its ? `${tall}px` : "";
     }
-    if (more) {
-      more.hidden = !isTall || platform !== "desktop";
-      more.textContent = isCut ? "Show all" : "Show less";
-    }
+    if (more) showFold(more, isTall && platform === "desktop", isCut);
     return isCut ? most : tall;
   }
 

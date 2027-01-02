@@ -4,7 +4,7 @@ import type { Asking } from "./prompt.ts";
 import type { Asks, WholeSteps } from "./request-cache.ts";
 import type { ArtifactMessageOrigin, Block, BlockRef, ConversationView, GalleryItem, Names, PullRequest, Sender } from "./proto.ts";
 import { type ArtifactLinkBlock, artifactIdOf, isArtifactCardBlock } from "./artifact-card.ts";
-import { cardThatOpens, drawCard } from "./cards/card.ts";
+import { cardThatOpens, drawCard, openingIcon } from "./cards/card.ts";
 import { type IconName, el, icon, patch, setIcon } from "./dom.ts";
 import { drawFiles } from "./files.ts";
 import { type Item, type ItemOf, type Picture, isTimer, needsFix } from "./items.ts";
@@ -193,12 +193,9 @@ function pageCard(block: Extract<Block, { type: "resource_link" }>, ref: BlockRe
 }
 
 class ArtifactCardControls {
-  readonly el: HTMLElement;
+  readonly el: HTMLButtonElement;
   #name = el("span", { class: "name" });
   #detail = el("span", { class: "by" });
-  #openBtn: HTMLButtonElement;
-  #sideBtn: HTMLButtonElement | null;
-  #tabBtn: HTMLButtonElement | null;
   #context: ViewContext;
   #block: ArtifactLinkBlock;
   #id = "";
@@ -206,22 +203,12 @@ class ArtifactCardControls {
   constructor(block: ArtifactLinkBlock, context: ViewContext) {
     this.#context = context;
     this.#block = block;
-    const about = el("span", { class: "about" }, this.#name, this.#detail);
     const act = (inTab?: boolean) => {
       context.send({ call: "openPanel", name: "artifact", detail: this.#id, ...(inTab && { inTab: true }) });
     };
-    this.el = cardThatOpens(
-      { icon: "opens", act, canTab: true },
-      context.hasPanel,
-      block.name || "Artifact",
-      el("span", { class: "mark" }, icon("artifact")),
-      about,
-    );
+    const about = el("span", { class: "about" }, this.#name, this.#detail);
+    this.el = cardThatOpens({ icon: openingIcon(context), act, canTab: true }, context.hasPanel, "artifact", about);
     this.el.classList.add("artifact-card");
-    this.#openBtn = this.el instanceof HTMLButtonElement ? this.el : this.el.querySelector<HTMLButtonElement>(".card-open")!;
-    const acts = this.el.querySelectorAll<HTMLButtonElement>(".card-acts > button");
-    this.#sideBtn = acts[0] ?? null;
-    this.#tabBtn = acts[1] ?? null;
     this.update(block);
   }
 
@@ -230,21 +217,9 @@ class ArtifactCardControls {
     this.#id = artifactIdOf(block);
     const name = this.#context.names.artifacts?.[this.#id] || block.name || "Artifact";
     const detail = block.mime || "Artifact";
-    const tip = detail ? `${name}\n${detail}` : name;
     this.#name.textContent = name;
     this.#detail.textContent = detail;
-    this.#openBtn.title = tip;
-    if (this.#openBtn !== this.el) this.#openBtn.setAttribute("aria-label", name);
-    if (this.#sideBtn) {
-      const label = `Open ${name} in split`;
-      this.#sideBtn.title = label;
-      this.#sideBtn.setAttribute("aria-label", label);
-    }
-    if (this.#tabBtn) {
-      const label = `Open ${name} expanded`;
-      this.#tabBtn.title = label;
-      this.#tabBtn.setAttribute("aria-label", label);
-    }
+    this.el.title = `${name}\n${detail}`;
   }
 
   rename() {

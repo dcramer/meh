@@ -121,6 +121,19 @@ test("a match in a diagram shows its code", async () => {
   assert.deepEqual(tab.errors, []);
 });
 
+test("a match in folded code unfolds it", async () => {
+  const { tab, scene } = await host.open("finished", { edit: (s) => { s.events = []; s.summary.seq = 0; } });
+  const lines = Array.from({ length: 120 }, (_, i) => (i === 90 ? "needle" : `line ${i}`)).join("\n");
+  await teller(tab, scene)({ kind: "agent_message", id: "code", content: text("```text\n" + lines + "\n```") });
+  assert.equal(await tab.run(`return !!document.querySelector(".code-scroll.is-folded")`), true);
+  await begin(tab);
+  await answers(tab, [{ seq: 1, count: 1 }], { through: 1 });
+  const { says, here, isSeen } = await sees(tab);
+  assert.deepEqual({ says, here, isSeen }, { says: "1 of 1", here: "needle", isSeen: true });
+  assert.equal(await tab.run(`return !!document.querySelector(".code-scroll.is-folded")`), false);
+  assert.deepEqual(tab.errors, []);
+});
+
 const opens = (kinds: EventKind[], more: object = {}) => host.open("long", {
   edit: (scene) => {
     const events = kinds.map((kind, i) => ({ seq: i + 1, at_ms: NOW + i, ...kind }) as Event);

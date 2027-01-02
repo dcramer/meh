@@ -213,8 +213,140 @@ test("a phone opens every card it can draw full screen, and not a file it can on
   } });
   await tab.run(atRest);
   assert.equal(await tab.run("return document.querySelectorAll('.card').length"), content.length);
-  await tab.run("document.querySelectorAll('.card .actions [title^=Open]').forEach((button) => button.click())");
+  await tab.run("document.querySelectorAll('.card-open').forEach((button) => button.click())");
   const opened = (await said(tab, "openPanel")).map((call) => call.call === "openPanel" && [call.name, call.detail.split("/")[1]]);
   assert.deepEqual(opened, content.slice(0, -1).map((_, index) => ["attachment", `${index}`]));
   assert.deepEqual(tab.errors, []);
+});
+
+const byName = (name: string) => `[...document.querySelectorAll(".card, .card-button")].find((card) => card.querySelector(".name")?.textContent === ${JSON.stringify(name)})`;
+
+for (const platform of ["desktop", "mobile"] as const) {
+  test(`every card starts with the same row on ${platform}`, async () => {
+    const { tab } = await host.open("cards", { platform, width: platform === "mobile" ? 390 : 760, height: 6000 });
+    await tab.run(atRest);
+    const heads = await tab.run<{ name: string; height: number; mark: number; name_at: number; actions: string[]; last: string }[]>(`
+      return [...document.querySelectorAll(".card-head, .card-button:not(.artifact-card)")].map((head) => {
+        const { height } = head.getBoundingClientRect();
+        const { left } = head.closest(".card, .card-button").getBoundingClientRect();
+        const at = (part) => Math.round(head.querySelector(part).getBoundingClientRect().left - left);
+        const first = head.matches(".card-head") ? head.parentElement.firstElementChild === head : true;
+        return {
+          name: head.querySelector(".name").textContent, height: first ? Math.round(height) : 0, mark: at(".mark"), name_at: at(".name"),
+          actions: [...head.querySelectorAll(".actions button")].map((button) => button.getAttribute("aria-label").split(" ")[0]),
+          last: head.lastElementChild.tagName.toLowerCase(),
+        };
+      })`);
+    assert.ok(heads.length >= 10);
+    const [{ mark, name_at, height }] = heads as [(typeof heads)[0]];
+    for (const head of heads) {
+      assert.deepEqual([head.mark, head.name_at], [mark, name_at], head.name);
+      assert.ok(Math.abs(head.height - height) <= 2, `${head.name} is ${head.height}, not ${height}`);
+      assert.ok(["", "Copy", "Save", "Copy Save"].includes(head.actions.join(" ")), `${head.name}: ${head.actions}`);
+    }
+    await tab.run(`${byName("connector-servers-spec.md")}.querySelector(".card-open").click()`);
+    await tab.run(`${byName("connector-servers-spec.md")}.querySelector(".card-open").dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }))`);
+    const opened = (await said(tab, "openPanel")).map((call) => call.call === "openPanel" && !!call.inTab);
+    assert.deepEqual(opened, [false, platform === "desktop"]);
+    assert.deepEqual(tab.errors, []);
+  });
+}
+
+test("a long document folds in the thread, opens without moving what's above, and stays open when it's drawn again", async () => {
+  const { tab } = await host.open("cards", { width: 760, height: 900 });
+  await tab.run(atRest);
+  const spec = byName("connector-servers-spec.md");
+  const lays = () => tab.run<{ height: number; label: string; scrolls: boolean; isFolded: boolean }>(`
+    const clip = ${spec}.querySelector(".card-clip"), button = ${spec}.querySelector(".card-fold");
+    return { height: clip.clientHeight, label: button.hidden ? "" : button.textContent, scrolls: clip.scrollHeight > clip.clientHeight && getComputedStyle(clip).overflowY !== "hidden", isFolded: clip.matches(".is-folded") }`);
+  const before = await lays();
+  assert.deepEqual(before, { height: 260, label: "Show all", scrolls: false, isFolded: true });
+  await tab.run(`${spec}.scrollIntoView({ block: "center" }); ${atRest}`);
+  const top = () => tab.run<number>(`return Math.round(${spec}.getBoundingClientRect().top)`);
+  const at = await top();
+  await tab.run(`${spec}.querySelector(".card-fold").click(); ${atRest}`);
+  const open = await lays();
+  assert.equal(open.label, "Show less");
+  assert.ok(open.height > 320, `${open.height}`);
+  assert.equal(await top(), at);
+  for (const view of ["summary", "transcript"]) await tab.run(`meh.hear({ tell: "viewMode", view: "${view}" }); ${atRest}`);
+  assert.equal((await lays()).label, "Show less", "it's still open once it's drawn again");
+  await tab.run(`${spec}.querySelector(".card-fold").scrollIntoView({ block: "center" }); ${atRest}`);
+  const buttonAt = () => tab.run<number>(`return Math.round(${spec}.querySelector(".card-fold").getBoundingClientRect().top)`);
+  const less = await buttonAt();
+  await tab.run(`${spec}.querySelector(".card-fold").click(); ${atRest}`);
+  assert.deepEqual(await lays(), before);
+  assert.equal(await buttonAt(), less, "what was pressed stays under the pointer");
+  assert.equal(await tab.run(`return ${byName("bench.csv")}.querySelector(".card-fold").hidden`), true, "a short one has nothing to unfold");
+  assert.deepEqual(tab.errors, []);
+});
+
+test("search and the keyboard open what a card folds away", async () => {
+  const words = `${"A line that says nothing much.\n\n".repeat(30)}The refresh token is shared.\n\n\`\`\`rust\nlet tok = 1;\ntok.save();\n\`\`\``;
+  const open = () => host.open("board", { width: 760, height: 900, edit: (scene) => {
+    scene.events = scene.events.flatMap((event): Scene["events"] => (event.kind !== "shown" ? [event] : event.content[0]!.type === "app" ? [{ ...event, content: [{ type: "resource", uri: "file:///repo/long.md", mime: "text/markdown", data: { text: words } }] }] : []));
+  } });
+  const isFolded = `return document.querySelector(".card-clip").matches(".is-folded")`;
+  const { tab: found, scene } = await open();
+  await found.run(atRest);
+  assert.equal(await found.run(isFolded), true);
+  const { seq } = scene.events.find((event) => event.kind === "shown")!;
+  for (const view of ["summary", "transcript"]) await found.run(`meh.hear({ tell: "viewMode", view: "${view}" });`);
+  await found.run(`meh.hear({ tell: "find", seq: ${seq}, words: ["refresh", "token"] }); ${atRest}`);
+  assert.equal(await found.run(isFolded), false);
+  const { tab: typed } = await open();
+  await typed.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  await typed.run(atRest);
+  await typed.run(`document.querySelector(".card-clip .code-wrap").focus({ focusVisible: true }); ${atRest}`);
+  assert.equal(await typed.run(isFolded), false);
+});
+
+test("a long file says it's only its first lines, and that note is no line of it", async () => {
+  const lines = (count: number) => Array.from({ length: count }, (_, i) => `line ${i + 1}`).join("\n") + "\n";
+  const file = (name: string, mime: string, text: string): Block => ({ type: "resource", uri: `file:///repo/${name}`, mime, data: { text } });
+  const { tab } = await host.open("board", { width: 760, height: 900, edit: (scene) => {
+    const content = [file("200.log", "text/plain", lines(200)), file("201.log", "text/plain", lines(201)), file("201.diff", "text/x-diff", lines(201)), file("blank-last.diff", "text/x-diff", `${lines(200)}\n`)];
+    scene.events = scene.events.flatMap((event): Scene["events"] => (event.kind !== "shown" ? [event] : event.content[0]!.type === "app" ? [{ ...event, content }] : []));
+  } });
+  await tab.run(atRest);
+  const cut = await tab.run<[string | null, string][]>(`return [...document.querySelectorAll(".card .code")].map((code) => [code.dataset.cut ?? null, code.textContent.trim().slice(-8)])`);
+  const note = "These are the first 200 lines.";
+  assert.deepEqual(cut, [[null, "line 200"], [note, "line 200"], [note, "line 200"], [note, "line 200"]]);
+});
+
+test("a card's name has room on a narrow phone, also in your own message", async () => {
+  const { tab } = await host.open("board", { platform: "mobile", width: 280, height: 2000, edit: (scene) => {
+    const pasted: Block = { type: "resource", uri: "file:///pasted.txt", mime: "text/plain", data: { text: "one\ntwo" } };
+    scene.events = scene.events.map((event): Scene["events"][number] => (event.kind === "user_message" ? { ...event, content: [...event.content, pasted] } : event));
+  } });
+  await tab.run(atRest);
+  const shown = await tab.run<[string, number][]>(`return [...document.querySelectorAll(".card .name, .card .by:not(.is-kind)")].filter((part) => part.checkVisibility()).map((part) => [part.textContent, Math.min(part.scrollWidth, 60) - part.clientWidth])`);
+  assert.ok(shown.some(([name]) => name === "pasted.txt"));
+  assert.deepEqual(shown.filter(([, missing]) => missing > 1), []);
+});
+
+test("what you open inside a card stays open, and where it is", async () => {
+  const code = Array.from({ length: 60 }, (_, i) => `let line_${i + 1} = ${i + 1};`).join("\n");
+  const points = Array.from({ length: 36 }, (_, i) => i + 1);
+  const content: Block[] = [
+    { type: "resource", uri: "file:///repo/long.md", mime: "text/markdown", data: { text: `\`\`\`rust\n${code}\n\`\`\`\n\n${"More to read.\n\n".repeat(30)}` } },
+    { type: "resource", uri: "file:///repo/load.json", mime: "application/vnd.meh.chart+json", data: { text: JSON.stringify({ type: "line", labels: points.map(String), series: [{ name: "p50", values: points }] }) } },
+  ];
+  const { tab } = await host.open("board", { width: 760, height: 900, edit: (scene) => {
+    scene.events = scene.events.flatMap((event): Scene["events"] => (event.kind !== "shown" ? [event] : event.content[0]!.type === "app" ? [{ ...event, content }] : []));
+  } });
+  await tab.run(atRest);
+  const inner = ".card .codebox > .card-fold";
+  await tab.run(`document.querySelector(".card > .card-fold").click(); document.querySelector("${inner}").click(); ${atRest}`);
+  for (const view of ["summary", "transcript"]) await tab.run(`meh.hear({ tell: "viewMode", view: "${view}" }); ${atRest}`);
+  const label = () => tab.run<string>(`return document.querySelector("${inner}").textContent`);
+  assert.equal(await label(), "Show less");
+  const at = () => tab.run<number>(`return Math.round(document.querySelector("${inner}").getBoundingClientRect().top)`);
+  await tab.run(`document.querySelector("${inner}").scrollIntoView({ block: "center" }); ${atRest}`);
+  const before = await at();
+  await tab.run(`document.querySelector("${inner}").click(); ${atRest}`);
+  assert.deepEqual([await label(), await at()], ["Show all 60 lines", before]);
+  const chart = `document.querySelector(".chart").closest(".card")`;
+  await tab.run(`[...${chart}.querySelectorAll("button")].find((button) => button.textContent === "Show numbers").click(); ${atRest}`);
+  assert.deepEqual(await tab.run(`return [${chart}.querySelector(".card-clip").matches(".is-folded"), ${chart}.querySelector(".card-fold").textContent]`), [false, "Show less"]);
 });

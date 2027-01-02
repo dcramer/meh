@@ -652,7 +652,7 @@ test("a heading in a page an agent made has the page's own colour", async () => 
   assert.ok(result.kbdBorder > 0);
 });
 
-const lays = `const card = [...document.querySelectorAll(".card")].at(-1), stage = card.querySelector(".stage"), frame = card.querySelector("iframe"), more = card.querySelector(".link");
+const lays = `const card = [...document.querySelectorAll(".card")].at(-1), stage = card.querySelector(".stage"), frame = card.querySelector("iframe"), more = card.querySelector(".card-fold");
   return frame && { stage: stage.clientHeight, page: frame.clientHeight, inert: frame.inert, more: more.hidden ? "" : more.textContent }`;
 type Lays = { stage: number; page: number; inert: boolean; more: string };
 const isLaidOut = `return ${stageHeight} !== 240 && [...document.querySelectorAll("iframe")].at(-1)?.clientHeight > 400`;
@@ -664,7 +664,7 @@ test("a small page works in the thread, and a tall one is cut until you ask for 
   assert.deepEqual(await tab.run("const f = document.querySelector('iframe'); return [f.inert, f.clientHeight === f.closest('.stage').clientHeight, document.querySelector('.cover').hidden]"), [false, true, true]);
   const cut = await tab.run<Lays>(lays);
   assert.deepEqual([cut.stage, cut.inert, cut.more], [320, true, "Show all"]);
-  const show = () => tab.run(`[...document.querySelectorAll(".card .link")].at(-1).click(); ${atRest}`);
+  const show = () => tab.run(`[...document.querySelectorAll(".card-fold")].at(-1).click(); ${atRest}`);
   await show();
   assert.deepEqual(await tab.run<Lays>(lays), { stage: cut.page, page: cut.page, inert: false, more: "Show less" });
   await show();
@@ -681,7 +681,7 @@ test("a phone cuts a page lower, and opens all of it in the panel", async () => 
   assert.equal(await tab.run("return document.documentElement.scrollWidth"), 390);
   const cut = await tab.run<Lays>(lays);
   assert.deepEqual([cut.stage, cut.more], [240, ""]);
-  for (const opens of [".asks-about", ".cover:not([hidden])", ".card [title^=Open]"]) {
+  for (const opens of [".asks-about", ".cover:not([hidden])", ".card-open"]) {
     await tab.run(`[...document.querySelectorAll(${JSON.stringify(opens)})].at(-1).click()`);
   }
   const opened = (await calls(tab)).flatMap((call) => (call.call === "openPanel" ? [[call.name, call.detail]] : []));
@@ -730,6 +730,7 @@ test("a finger that goes down over a model scrolls, and one that goes across tur
   await tab.until(`return document.querySelector('.scroll').scrollTop < ${from} - 20`);
   assert.equal(await tab.inFrame(drawing), first);
   await tab.run(atRest);
+  await tab.run(`document.querySelector(".scroll").scrollTop = 0; ${atRest}`);
   await tab.fingersInFrame(".stage", [{ x: -60, y: 0 }], [{ x: 60, y: 0 }]);
   await tab.untilInFrame(drawsOtherThan(first));
 });

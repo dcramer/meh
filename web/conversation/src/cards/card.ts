@@ -4,16 +4,19 @@ import { copyButton, type Send } from "../markdown-view.ts";
 import { target } from "../markdown.ts";
 import { blobUrl, drawCleared, isCleared, wentWithThread } from "../media-store.ts";
 import { shownPathOf } from "../items.ts";
+import type { Folds } from "../markdown-view.ts";
 import type { BesideBlock, Block, BlockRef, Data, GalleryItem } from "../proto.ts";
 import { sourceFromIts } from "../replies/targets.ts";
 import { registerCardTarget } from "../replies/text.ts";
 import { app } from "./app.ts";
+import { type Opening, cardHead, cardMark, kindIcon, kindWords } from "./card-head.ts";
+import { foldButton, folded } from "./card-fold.ts";
 import { chart } from "./chart.ts";
 import { code } from "./code.ts";
 import { type Component, IN_THREAD, type Its, WHOLE } from "./component.ts";
 import { data } from "./data.ts";
 import { diff } from "./diff.ts";
-import type { Frames } from "./iframe-registry.ts";
+import { type Frames, keyOf } from "./iframe-registry.ts";
 import { html } from "./html.ts";
 import { type Kind, isCopied, kindOf } from "./mime.ts";
 import { mermaidCard } from "./mermaid.ts";
@@ -26,6 +29,7 @@ import { video } from "./video.ts";
 import type { MermaidContext } from "../mermaid/view.ts";
 
 const ONLY_ITS_NAME: Component = { draws: () => null };
+const FOLDS: ReadonlySet<Kind> = new Set(["prose", "mermaid", "table", "chart", "diff", "data", "code"]);
 
 const COMPONENTS: Record<Kind, Component> = {
   picture, model, html, app, sound, video, prose, mermaid: mermaidCard, table, chart, diff, data, code,
@@ -39,11 +43,10 @@ export interface Panel {
   openGallery(items: GalleryItem[], at: number, inTab?: boolean): void;
 }
 
-export interface CardContext extends Panel {
+export interface CardContext extends Panel, Omit<Folds, "key"> {
   send: Send;
   frames: Frames;
   mermaid?: MermaidContext;
-  keep(node: Element, change: () => void): void;
 }
 
 type Draws = Pick<CardContext, "send" | "frames" | "mermaid">;
@@ -57,49 +60,47 @@ export function drawCard(
   openItself?: Omit<Opens, "icon">,
   beside?: readonly BesideBlock[],
 ): HTMLElement {
+  if (isGone(block)) return clearedCard(block);
   if (block.type === "app" && !block.card) return appCard(block, ref, context);
-  const { send, frames, mermaid } = context;
+  const { send, frames, opened, keep, mermaid } = context;
   const name = nameOf(block);
-  const about = el("span", { class: "about" }, el("span", { class: "name" }, name), by.length > 0 && el("span", { class: "by" }, ...by));
+  const kind = kindOf(block);
+  const from = by.length ? el("span", { class: "by" }, ...by) : el("span", { class: "by is-kind" }, kindWords(block));
+  const about = el("span", { class: "about" }, el("span", { class: "name" }, name), from);
   const opens: Opens | null = openItself
-    ? (context.hasPanel ? { icon: "opens", ...openItself } : null)
+    ? (context.hasPanel ? { icon: openingIcon(context), ...openItself } : null)
     : canOpen(block, context)
       ? openingOf(block, ref, context)
       : null;
-  const isLink = block.type === "resource_link";
-  if (isGone(block)) return clearedCard(block);
-  if (isLink && opens) {
-    const card = cardThatOpens(opens, context.hasPanel, name, about);
-    const tip = [name, about.querySelector(".by")?.textContent].filter(Boolean).join("\n");
-    (card instanceof HTMLButtonElement ? card : card.querySelector<HTMLButtonElement>(".card-open")!).title = tip;
+  if (block.type === "resource_link" && opens) {
+    const card = cardThatOpens(opens, context.hasPanel, kindIcon(block), about);
+    card.title = [name, by.length ? from.textContent : ""].filter(Boolean).join("\n");
     return card;
   }
-  const { has, draws } = COMPONENTS[kindOf(block)];
-  const [hasLine, hasMore] = [has?.(block) === "line", has?.(block) === "more"];
-  const more = hasMore ? el("button", { class: "link", hidden: true, onclick: () => context.keep(card, () => frames.unfold(ref)) }) : undefined;
+  const { has, draws } = COMPONENTS[kind];
+  const hasLine = has?.(block) === "line";
+  const unfold = () => keep(frames.unfolded.has(keyOf(ref)) ? more! : card, () => frames.unfold(ref));
+  const more: HTMLButtonElement | undefined = has?.(block) === "more" ? foldButton(unfold) : undefined;
   const line = hasLine ? el("span", { class: "media-line" }) : undefined;
   const path = shownPathOf(block);
-  const its: Its = { ref, name, ...(path && { path }), ...(beside?.length && { beside }), isWhole: false, most: IN_THREAD, send, frames, mermaid, line, more, cleared: () => card.replaceWith(clearedCard(block)) };
+  const folds: Folds = { key: `card ${keyOf(ref)}`, opened, keep };
+  const its: Its = { ref, name, ...(path && { path }), ...(beside?.length && { beside }), isWhole: false, most: IN_THREAD, send, frames, folds, mermaid, line, more, cleared: () => card.replaceWith(clearedCard(block)) };
   const preview = draws(block, its);
-  const openButtons = opens ? openActionButtons(opens, name, context.hasPanel) : [];
+  const shown = FOLDS.has(kind) && preview instanceof HTMLElement ? folded(preview, folds) : [preview, more];
   const card = el(
     "figure",
     { class: "card", label: name },
-    preview,
-    el(
-      "figcaption",
-      {},
+    cardHead({
+      mark: kindIcon(block),
       about,
       line,
-      el(
-        "span",
-        { class: "actions" },
-        more,
-        ...openButtons,
+      actions: [
         isCopied(block) && copyButton(() => send({ call: "copyBlock", block: ref }), `Copy ${name}`),
         isSaved(block) && iconButton("save", `Save ${name}`, () => send({ call: "saveBlock", block: ref })),
-      ),
-    ),
+      ],
+      opening: opens && openingFor(opens, name, context.hasPanel),
+    }),
+    ...shown,
   );
   const source = sourceFromIts(its);
   if (source) registerCardTarget(card, source);
@@ -107,20 +108,17 @@ export function drawCard(
 }
 
 function appCard(block: App, ref: BlockRef, context: CardContext): HTMLElement {
-  if (isGone(block)) return clearedCard(block);
-  const { send, frames } = context;
+  const { send, frames, hasPanel } = context;
   const name = nameOf(block);
   const from = `App from ${block.server}`;
-  const opens = openingOf(block, ref, context);
   const card = el(
     "figure",
-    { class: "app", label: from },
-    el(
-      "figcaption",
-      {},
-      el("span", { class: "about" }, el("span", { class: "name" }, name), el("span", {}, from)),
-      el("span", { class: "actions" }, ...openActionButtons(opens, name, context.hasPanel)),
-    ),
+    { class: "card app", label: from },
+    cardHead({
+      mark: kindIcon(block),
+      about: el("span", { class: "about" }, el("span", { class: "name" }, name), el("span", { class: "by" }, from)),
+      opening: openingFor(openingOf(block, ref, context), name, hasPanel),
+    }),
     app.draws(block, { ref, name, isWhole: false, most: IN_THREAD, send, frames, cleared: () => card.replaceWith(clearedCard(block)) }),
   );
   const source = sourceFromIts({ ref, name });
@@ -163,44 +161,23 @@ const clearedCard = (block: Block) => drawCleared(nameOf(block), kindOf(block) =
 
 export type Opens = { icon: IconName; act: (inTab?: boolean, event?: MouseEvent) => void; url?: string; canTab?: boolean };
 
-function openActionButtons(opens: Opens, name: string, hasPanel: boolean): HTMLButtonElement[] {
-  if (hasPanel && opens.canTab) {
-    return [
-      iconButton("panel", `Open ${name} in split`, (event) => opens.act(isNewTab(event), event)),
-      iconButton("tab", `Open ${name} expanded`, () => opens.act(true)),
-    ];
-  }
-  return [iconButton(opens.icon, `Open ${name}`, (event) => opens.act(hasPanel && !!opens.canTab && isNewTab(event), event))];
-}
+const inNewTab = ({ canTab }: Opens, hasPanel: boolean, event: MouseEvent) => hasPanel && !!canTab && isNewTab(event);
 
-export function cardThatOpens({ icon: shows, act, url, canTab }: Opens, hasPanel: boolean, label: string, ...what: Node[]): HTMLElement {
-  if (!hasPanel || !canTab) {
-    const card = el("button", { class: "card-button", onclick: (event) => act(hasPanel && !!canTab && isNewTab(event), event) }, ...what, icon(shows));
-    if (url) card.dataset.url = url;
-    return card;
-  }
-  const open = el("button", { class: "card-open", label });
-  const side = iconButton("panel", `Open ${label} in split`, (event) => act(isNewTab(event), event));
-  const tab = iconButton("tab", `Open ${label} expanded`, () => act(true));
+const openingFor = (opens: Opens, name: string, hasPanel: boolean): Opening => ({
+  icon: opens.icon,
+  label: `Open ${name}`,
+  act: (event) => opens.act(inNewTab(opens, hasPanel, event), event),
+});
+
+export function cardThatOpens(opens: Opens, hasPanel: boolean, mark: IconName | Node, about: HTMLElement): HTMLButtonElement {
   const card = el(
-    "div",
-    {
-      class: "card-button has-acts",
-      onclick: (event: MouseEvent) => {
-        if ((event.target as Element | null)?.closest(".card-acts")) return;
-        act(isNewTab(event), event);
-      },
-    },
-    open,
-    ...what,
-    el(
-      "span",
-      { class: "card-end" },
-      el("span", { class: "card-tail" }, icon(shows)),
-      el("span", { class: "actions card-acts" }, side, tab),
-    ),
+    "button",
+    { class: "card-button", onclick: (event) => opens.act(inNewTab(opens, hasPanel, event), event) },
+    typeof mark === "string" ? cardMark(mark) : mark,
+    about,
+    icon(opens.icon),
   );
-  if (url) card.dataset.url = url;
+  if (opens.url) card.dataset.url = opens.url;
   return card;
 }
 
@@ -218,13 +195,13 @@ function openingOf(block: Block, ref: BlockRef, context: CardContext): Opens {
   if (to && "url" in to) return { icon: "outside", act: (_inTab, event) => openLink(to.url, send, event), url: to.url };
   if (to) {
     return {
-      icon: "opens",
+      icon: openingIcon(context),
       canTab: true,
       act: (inTab) => send({ call: "openPanel", name: "file", detail: to.path, ...(inTab && { inTab: true }) }),
     };
   }
   return {
-    icon: block.type === "resource_link" ? "opens" : openingIcon(context),
+    icon: openingIcon(context),
     canTab: true,
     act: (inTab) => openWhole(ref, inTab),
   };

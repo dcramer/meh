@@ -3,14 +3,15 @@ import { mermaidBlock } from "../mermaid/view.ts";
 import { sourceFromIts } from "../replies/targets.ts";
 import { registerCardTarget, registerCodeTarget } from "../replies/text.ts";
 import type { Component, Files } from "./component.ts";
-import { cut, fromWords } from "./text-loader.ts";
+import { drawCode } from "./code.ts";
+import { fromWords } from "./text-loader.ts";
 
 export const mermaidCard: Component<Files> = {
   draws: (block, its) => {
     const source = sourceFromIts(its);
     return fromWords(block, its, (text) => {
       if (!its.mermaid || !text.trim()) {
-        const pre = el("pre", { class: "code" }, cut(text, its.most));
+        const pre = drawCode(text, its.most);
         if (source) registerCodeTarget(pre, source);
         return pre;
       }

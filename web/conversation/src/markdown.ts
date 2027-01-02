@@ -1,3 +1,4 @@
+import type { MermaidSurface } from "./mermaid/signature.ts";
 export type Inline =
   | { is: "text"; text: string }
   | { is: "code"; text: string }
@@ -25,6 +26,7 @@ export interface Options {
   linkFiles?: boolean;
   linkCodePaths?: boolean;
   sourceLines?: boolean;
+  surface?: MermaidSurface;
 }
 
 const DEEPEST = 12;

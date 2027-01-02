@@ -7,7 +7,7 @@ import { NOW, hostForTests } from "./host.ts";
 import { atRest } from "./rest.ts";
 import { stretched } from "./stretched.ts";
 
-const TALL_ENOUGH_FOR_ALL_OF_IT = 6000;
+const TALL_ENOUGH_FOR_ALL_OF_IT = 12_000;
 const WIDTHS = { desktop: [320, 520, 521, 1000], mobile: [280, 390, 744] };
 const OPEN_EVERYTHING = `document.querySelectorAll("button[aria-expanded=false]:enabled").forEach((button) => button.click())`;
 
