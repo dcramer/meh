@@ -1,11 +1,15 @@
+mod budget;
 mod css;
 mod html;
 mod js;
 mod shim;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use budget::InlineBudget;
 use flate2::{Compression, write::GzEncoder};
-use meh_proto::artifact::{ArtifactSummary, INDEX_HTML, guess_mime, validate_rel_path};
+use meh_proto::artifact::{
+    ArtifactSummary, INDEX_HTML, guess_mime, is_private_file, validate_rel_path,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -15,6 +19,7 @@ use std::{
 };
 
 pub const MAX_STANDALONE_HTML_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_EXPORTED_HTML_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_GZIPPED_BUNDLE_BYTES: usize = 3_500_000;
 pub(crate) const VIRTUAL_ORIGIN: &str = "https://meh-artifact.invalid";
 pub(crate) const MODULE_PREFIX: &str = "meh-mod/";
@@ -30,6 +35,22 @@ impl BundleTarget {
         match self {
             Self::Export => "export",
             Self::Public => "public",
+        }
+    }
+
+    fn too_large(self) -> String {
+        let verb = match self {
+            Self::Export => "export",
+            Self::Public => "publish",
+        };
+        let limit = self.max_html_bytes() / (1024 * 1024);
+        format!("This artifact is too large to {verb}. The limit is {limit} MiB.")
+    }
+
+    fn max_html_bytes(self) -> usize {
+        match self {
+            Self::Export => MAX_EXPORTED_HTML_BYTES,
+            Self::Public => MAX_STANDALONE_HTML_BYTES,
         }
     }
 }
@@ -52,9 +73,14 @@ pub struct BundledArtifact {
 
 pub fn bundle_standalone(opts: &BundleOptions<'_>) -> Result<BundledArtifact, String> {
     let mut normalized: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let mut left_out: Vec<String> = Vec::new();
     for (path, bytes) in opts.files {
         let clean = validate_rel_path(path)?;
-        normalized.insert(clean, bytes.clone());
+        if is_private_file(&clean) {
+            left_out.push(clean);
+        } else {
+            normalized.insert(clean, bytes.clone());
+        }
     }
 
     let raw_index = normalized
@@ -62,7 +88,13 @@ pub fn bundle_standalone(opts: &BundleOptions<'_>) -> Result<BundledArtifact, St
         .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
         .unwrap_or_else(|| "<!doctype html><html><head></head><body></body></html>".to_owned());
 
-    let warnings = detect_live_api_warnings(&normalized);
+    let mut warnings = detect_live_api_warnings(&normalized);
+    if !left_out.is_empty() {
+        warnings.push(format!(
+            "Leaves out hidden files and source maps: {}.",
+            left_out.join(", ")
+        ));
+    }
 
     let mut module_paths: BTreeSet<String> = BTreeSet::new();
     for path in normalized.keys() {
@@ -71,12 +103,14 @@ pub fn bundle_standalone(opts: &BundleOptions<'_>) -> Result<BundledArtifact, St
         }
     }
 
+    let max_bytes = opts.target.max_html_bytes();
+    let budget = InlineBudget::new(max_bytes);
     let mut import_map: BTreeMap<String, String> = BTreeMap::new();
     let mut rewritten_modules: BTreeMap<String, String> = BTreeMap::new();
     for path in &module_paths {
         if let Some(bytes) = normalized.get(path) {
             let source = String::from_utf8_lossy(bytes);
-            let rewritten = js::rewrite_module(&source, path, &normalized);
+            let rewritten = js::rewrite_module(&source, path, &normalized, &budget);
             let data_url = data_uri("text/javascript;charset=utf-8", rewritten.as_bytes());
             import_map.insert(format!("{MODULE_PREFIX}{path}"), data_url);
             rewritten_modules.insert(path.clone(), rewritten);
@@ -108,8 +142,12 @@ pub fn bundle_standalone(opts: &BundleOptions<'_>) -> Result<BundledArtifact, St
         &raw_index,
         &normalized,
         &rewritten_modules,
+        &budget,
         &mut used_module_imports,
     );
+    if budget.is_exceeded() {
+        return Err(opts.target.too_large());
+    }
 
     let import_map_tag = if used_module_imports && !import_map.is_empty() {
         let map_json = serde_json::json!({ "imports": import_map });
@@ -129,10 +167,8 @@ pub fn bundle_standalone(opts: &BundleOptions<'_>) -> Result<BundledArtifact, St
 
     let html = html::inject_into_head(&body_html, &shim_snippet);
     let bytes = html.len();
-    if opts.target == BundleTarget::Public && bytes > MAX_STANDALONE_HTML_BYTES {
-        return Err(format!(
-            "bundled artifact is {bytes} bytes, exceeding the {MAX_STANDALONE_HTML_BYTES}-byte limit"
-        ));
+    if bytes > max_bytes {
+        return Err(opts.target.too_large());
     }
 
     let sha256 = sha256_hex(html.as_bytes());
@@ -379,6 +415,7 @@ mod tests {
             std::str::from_utf8(&files["src/app.js"]).unwrap(),
             "src/app.js",
             &files,
+            &InlineBudget::new(MAX_STANDALONE_HTML_BYTES),
         );
         assert!(rewritten_app.contains("from \"meh-mod/src/util.js\""));
         assert!(rewritten_app.contains("\"https://meh-artifact.invalid/src/app.js\""));
@@ -449,5 +486,129 @@ mod tests {
             target: BundleTarget::Export,
         });
         assert!(exported.is_ok());
+    }
+
+    #[test]
+    fn hidden_files_and_source_maps_never_leave() {
+        let files = BTreeMap::from([
+            (
+                INDEX_HTML.to_owned(),
+                b"<script src='app.js'></script><img src='.env'>".to_vec(),
+            ),
+            ("app.js".to_owned(), b"fetch('data/ok.json')".to_vec()),
+            ("data/ok.json".to_owned(), b"1".to_vec()),
+            ("data/level1.map".to_owned(), b"5".to_vec()),
+            (".env".to_owned(), b"KEY=1".to_vec()),
+            ("data/.cache/notes.json".to_owned(), b"2".to_vec()),
+            (".hidden.js".to_owned(), b"3".to_vec()),
+            ("app.js.MAP".to_owned(), b"4".to_vec()),
+        ]);
+        for target in [BundleTarget::Public, BundleTarget::Export] {
+            let BundledArtifact { html, warnings, .. } = bundle_standalone(&BundleOptions {
+                summary: &sample_summary(),
+                files: &files,
+                include_state: None,
+                target,
+            })
+            .unwrap();
+            assert_eq!(
+                warnings,
+                [
+                    "Leaves out hidden files and source maps: .env, .hidden.js, app.js.MAP, data/.cache/notes.json."
+                ]
+            );
+            assert!(html.contains("\"data/ok.json\""));
+            assert!(html.contains("\"data/level1.map\""));
+            assert!(html.contains("<img src='.env'>"));
+            for private in [
+                "S0VZPTE=",
+                "\".env\"",
+                "notes.json",
+                "hidden.js",
+                "app.js.MAP",
+            ] {
+                assert!(!html.contains(private), "{private}");
+            }
+        }
+    }
+
+    #[test]
+    fn files_repeated_too_often_are_refused_early() {
+        let mut css: BTreeMap<String, Vec<u8>> = (0..7)
+            .map(|level| {
+                let import = format!("@import './{}.css';", level + 1);
+                (format!("{level}.css"), import.repeat(1000).into_bytes())
+            })
+            .collect();
+        css.insert("7.css".to_owned(), b"a{color:red}".to_vec());
+        css.insert(
+            INDEX_HTML.to_owned(),
+            b"<link rel=stylesheet href='0.css'>".to_vec(),
+        );
+        let image = |html: &str| {
+            BTreeMap::from([
+                (INDEX_HTML.to_owned(), html.repeat(50_000).into_bytes()),
+                ("a.png".to_owned(), vec![0; 1024 * 1024]),
+            ])
+        };
+        let scripts = BTreeMap::from([
+            (
+                INDEX_HTML.to_owned(),
+                b"<script src='a.js'></script>".repeat(50_000),
+            ),
+            ("a.js".to_owned(), vec![b' '; 1024 * 1024]),
+        ]);
+        let modules = BTreeMap::from([(
+            format!("{}app.js", "a/".repeat(2000)),
+            b"import.meta.url;".repeat(50_000),
+        )]);
+        for (name, files, target) in [
+            ("css", css, BundleTarget::Public),
+            ("images", image("<img src='a.png'>"), BundleTarget::Public),
+            (
+                "css urls",
+                image("<style>a{background:url(a.png)}</style>"),
+                BundleTarget::Public,
+            ),
+            ("scripts", scripts, BundleTarget::Public),
+            ("modules", modules, BundleTarget::Public),
+            (
+                "an export",
+                image("<img src='a.png'>"),
+                BundleTarget::Export,
+            ),
+        ] {
+            let bundled = bundle_standalone(&BundleOptions {
+                summary: &sample_summary(),
+                files: &files,
+                include_state: None,
+                target,
+            });
+            assert_eq!(bundled.err(), Some(target.too_large()), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_stylesheet_imported_twice_keeps_both_places() {
+        let files = BTreeMap::from([
+            (
+                INDEX_HTML.to_owned(),
+                b"<style>@import 'a.css'; @import 'b.css'; @import 'a.css';</style>".to_vec(),
+            ),
+            ("a.css".to_owned(), b"p{color:red}".to_vec()),
+            ("b.css".to_owned(), b"p{color:blue}".to_vec()),
+        ]);
+        let bundled = bundle_standalone(&BundleOptions {
+            summary: &sample_summary(),
+            files: &files,
+            include_state: None,
+            target: BundleTarget::Public,
+        })
+        .unwrap();
+        assert!(
+            bundled
+                .html
+                .contains("p{color:red} p{color:blue} p{color:red}")
+        );
     }
 }

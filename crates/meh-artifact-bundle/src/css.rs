@@ -1,4 +1,4 @@
-use crate::{data_uri, resolve_relative_path};
+use crate::{budget::InlineBudget, resolve_relative_path};
 use meh_proto::artifact::guess_mime;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -8,10 +8,11 @@ pub(crate) fn rewrite_css(
     css: &str,
     from_file: &str,
     manifest: &BTreeMap<String, Vec<u8>>,
+    budget: &InlineBudget,
 ) -> String {
     let mut visited = BTreeSet::new();
     visited.insert(from_file.to_owned());
-    let rewritten = rewrite_css_inner(css, from_file, manifest, &mut visited, 0);
+    let rewritten = rewrite_css_inner(css, from_file, manifest, budget, &mut visited, 0);
     escape_style_close(&rewritten)
 }
 
@@ -19,6 +20,7 @@ fn rewrite_css_inner(
     css: &str,
     from_file: &str,
     manifest: &BTreeMap<String, Vec<u8>>,
+    budget: &InlineBudget,
     visited: &mut BTreeSet<String>,
     depth: usize,
 ) -> String {
@@ -27,7 +29,7 @@ fn rewrite_css_inner(
     let mut out = String::with_capacity(len);
     let mut i = 0;
 
-    while i < len {
+    while i < len && !budget.is_exceeded() {
         if bytes[i] == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
             let start = i;
             i += 2;
@@ -52,7 +54,7 @@ fn rewrite_css_inner(
             && css[i..i + 7].eq_ignore_ascii_case("@import")
             && (i + 7 == len || !bytes[i + 7].is_ascii_alphanumeric())
             && let Some((inlined, next_i)) =
-                try_inline_import(css, i, from_file, manifest, visited, depth)
+                try_inline_import(css, i, from_file, manifest, budget, visited, depth)
         {
             out.push_str(&inlined);
             i = next_i;
@@ -63,7 +65,7 @@ fn rewrite_css_inner(
             && css[i..].len() >= 4
             && css[i..i + 4].eq_ignore_ascii_case("url(")
             && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
-            && let Some((replacement, next_i)) = try_inline_url(css, i, from_file, manifest)
+            && let Some((replacement, next_i)) = try_inline_url(css, i, from_file, manifest, budget)
         {
             out.push_str(&replacement);
             i = next_i;
@@ -83,6 +85,7 @@ fn try_inline_import(
     start: usize,
     from_file: &str,
     manifest: &BTreeMap<String, Vec<u8>>,
+    budget: &InlineBudget,
     visited: &mut BTreeSet<String>,
     depth: usize,
 ) -> Option<(String, usize)> {
@@ -116,10 +119,15 @@ fn try_inline_import(
     if !visited.insert(resolved.clone()) {
         return Some((String::new(), j + 1));
     }
+    if !budget.spend(target_bytes.len()) {
+        visited.remove(&resolved);
+        return None;
+    }
     let nested = rewrite_css_inner(
         &String::from_utf8_lossy(target_bytes),
         &resolved,
         manifest,
+        budget,
         visited,
         depth + 1,
     );
@@ -132,12 +140,13 @@ fn try_inline_url(
     start: usize,
     from_file: &str,
     manifest: &BTreeMap<String, Vec<u8>>,
+    budget: &InlineBudget,
 ) -> Option<(String, usize)> {
     let (raw_path, end) = parse_url_arg(css, start)?;
     let resolved = resolve_relative_path(from_file, &raw_path)?;
     let target_bytes = manifest.get(&resolved)?;
     let mime = guess_mime(&resolved);
-    let uri = data_uri(mime, target_bytes);
+    let uri = budget.data_uri(mime, target_bytes)?;
     Some((format!("url(\"{uri}\")"), end))
 }
 

@@ -5,7 +5,10 @@ use crate::space_folder::{
 };
 use meh_daemon_common::{files::ONLY_YOU, formatting::error_string, home::Home};
 use meh_proto::{
-    artifact::{ArtifactManifest, MAX_BUNDLE_BYTES, MAX_FILES_PER_VERSION, validate_rel_path},
+    artifact::{
+        ArtifactManifest, MAX_BUNDLE_BYTES, MAX_FILES_PER_VERSION, is_private_file,
+        validate_rel_path,
+    },
     id::{ArtifactId, SpaceId, ThreadId},
 };
 use rustix::fs::FileType;
@@ -165,6 +168,11 @@ fn prune_extra_entries(
         } else {
             format!("{prefix}/{name}")
         };
+        if is_private_file(&rel) && !is_unfinished(&name) && !is_or_holds(wanted_files.iter(), &rel)
+        {
+            has_kept = true;
+            continue;
+        }
         match ftype {
             FileType::RegularFile => {
                 if wanted_files.contains(&rel) {
@@ -174,13 +182,7 @@ fn prune_extra_entries(
                 }
             }
             FileType::Directory => {
-                let prefix_slash = format!("{rel}/");
-                let has_wanted_descendant = wanted_files
-                    .iter()
-                    .any(|wanted| wanted.starts_with(&prefix_slash));
-                if !has_wanted_descendant {
-                    folder.remove(&name).map_err(not_removed)?;
-                } else if let Ok(child) = folder.folder(&name) {
+                if let Ok(child) = folder.folder(&name) {
                     if prune_extra_entries(&child, &rel, wanted_files, depth + 1)? {
                         has_kept = true;
                     } else {
@@ -199,14 +201,16 @@ fn prune_extra_entries(
 pub fn read_editable_bundle(
     home: &Home,
     target: EditableTarget,
+    saved: &ArtifactManifest,
 ) -> Result<BTreeMap<String, Vec<u8>>, String> {
-    read_existing_bundle(home, target)?
+    read_existing_bundle(home, target, saved)?
         .ok_or_else(|| "artifact folder is missing or empty".to_owned())
 }
 
 pub fn read_existing_bundle(
     home: &Home,
     target: EditableTarget,
+    saved: &ArtifactManifest,
 ) -> Result<Option<BTreeMap<String, Vec<u8>>>, String> {
     let Some(root) = open_existing_target(home, target)? else {
         return Ok(None);
@@ -218,6 +222,7 @@ pub fn read_existing_bundle(
         &root,
         "",
         0,
+        saved,
         &mut seen_entries,
         &mut total_bytes,
         &mut files,
@@ -225,10 +230,18 @@ pub fn read_existing_bundle(
     Ok((!files.is_empty()).then_some(files))
 }
 
+fn is_or_holds<'a>(mut files: impl Iterator<Item = &'a String>, rel: &str) -> bool {
+    files.any(|path| {
+        path.strip_prefix(rel)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    })
+}
+
 fn walk_bundle_dir(
     folder: &Folder,
     prefix: &str,
     depth: usize,
+    saved: &ArtifactManifest,
     seen_entries: &mut usize,
     total_bytes: &mut usize,
     out: &mut BTreeMap<String, Vec<u8>>,
@@ -245,21 +258,32 @@ fn walk_bundle_dir(
         if is_unfinished(&name) {
             continue;
         }
-        *seen_entries += 1;
-        if *seen_entries > MAX_WALK_ENTRIES {
-            return Err("artifact folder has too many entries".to_owned());
-        }
         let rel = if prefix.is_empty() {
             name.clone()
         } else {
             format!("{prefix}/{name}")
         };
+        if is_private_file(&rel) && !is_or_holds(saved.keys(), &rel) {
+            continue;
+        }
+        *seen_entries += 1;
+        if *seen_entries > MAX_WALK_ENTRIES {
+            return Err("artifact folder has too many entries".to_owned());
+        }
         match ftype {
             FileType::Directory => {
                 let child = folder
                     .folder(&name)
                     .map_err(|e| format!("unsafe directory {rel}: {e}"))?;
-                walk_bundle_dir(&child, &rel, depth + 1, seen_entries, total_bytes, out)?;
+                walk_bundle_dir(
+                    &child,
+                    &rel,
+                    depth + 1,
+                    saved,
+                    seen_entries,
+                    total_bytes,
+                    out,
+                )?;
             }
             FileType::RegularFile => {
                 let clean = validate_rel_path(&rel)?;

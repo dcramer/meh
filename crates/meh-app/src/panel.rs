@@ -1681,11 +1681,14 @@ impl Shell {
             vec![],
             "Export…",
             then(move |shell, window, cx| {
-                let html = meh_client::artifact_store::export_artifact_html(
+                let html = match meh_client::artifact_store::export_artifact_html(
                     &summary,
                     &files,
                     opt.is_on().then_some(&state),
-                );
+                ) {
+                    Ok(html) => html,
+                    Err(why) => return shell.cant(why, cx),
+                };
                 let home = std::env::home_dir().unwrap_or_default();
                 let downloads = home.join("Downloads");
                 let starts_in = if downloads.is_dir() { downloads } else { home };

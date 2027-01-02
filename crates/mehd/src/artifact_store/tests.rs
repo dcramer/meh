@@ -164,12 +164,13 @@ fn worker_store_atomic_cas_state_receipts_and_from_folder_sync() {
     let secret = dir.join("secret.txt");
     fs::write(&secret, "secret").unwrap();
     std::os::unix::fs::symlink(&secret, editable_path.join("link.txt")).unwrap();
-    let err = editable::read_editable_bundle(&home, target).unwrap_err();
+    let err = editable::read_editable_bundle(&home, target, &ArtifactManifest::new()).unwrap_err();
     assert!(err.contains("symlinks"), "{err}");
     fs::remove_file(editable_path.join("link.txt")).unwrap();
 
     fs::hard_link(&secret, editable_path.join("hard.txt")).unwrap();
-    let hard_err = editable::read_editable_bundle(&home, target).unwrap_err();
+    let hard_err =
+        editable::read_editable_bundle(&home, target, &ArtifactManifest::new()).unwrap_err();
     assert!(hard_err.contains("unsafe"), "{hard_err}");
     fs::remove_file(editable_path.join("hard.txt")).unwrap();
 
@@ -180,7 +181,8 @@ fn worker_store_atomic_cas_state_receipts_and_from_folder_sync() {
     let backup_root = dir.join("backup-thread-root");
     fs::rename(&thread_root, &backup_root).unwrap();
     std::os::unix::fs::symlink(&outside_dir, &thread_root).unwrap();
-    let ancestor_err = editable::read_editable_bundle(&home, target).unwrap_err();
+    let ancestor_err =
+        editable::read_editable_bundle(&home, target, &ArtifactManifest::new()).unwrap_err();
     assert!(
         ancestor_err.contains("unsafe"),
         "ancestor symlink must be rejected: {ancestor_err}"
@@ -319,6 +321,7 @@ fn read_editable_bundle_rejects_oversized_file_upfront() {
             space: None,
             artifact: aid,
         },
+        &ArtifactManifest::new(),
     )
     .unwrap_err();
     assert!(
@@ -440,6 +443,59 @@ fn a_folder_that_cant_be_saved_says_so_and_stays() {
     assert_eq!(html, "<h1>by hand</h1>");
     fs::remove_file(link).unwrap();
     assert!(kept.saves().unwrap().is_some());
+}
+
+#[test]
+fn hidden_files_in_the_folder_stay_there_unless_they_were_added_on_purpose() {
+    let kept = Kept::new();
+    let folder = kept.folder_of(kept.owner);
+    let paths = || {
+        let db = Connection::open(kept.home().worker_artifacts_db()).unwrap();
+        let latest = load_version_row(&db, kept.artifact, kept.version()).unwrap();
+        latest.files.into_keys().collect::<Vec<_>>()
+    };
+    let edit = |version, put: &[(&str, &[u8])], from_folder| EditArtifactRequest {
+        thread: kept.owner,
+        artifact: kept.artifact,
+        expected_version: version,
+        expected_state_rev: None,
+        file: None,
+        edits: Vec::new(),
+        put_files: put
+            .iter()
+            .map(|(path, bytes)| ((*path).to_owned(), Bytes(bytes.to_vec())))
+            .collect(),
+        replace_files: false,
+        from_folder,
+        delete_files: Vec::new(),
+        state_ops: Vec::new(),
+        next_state_schema_version: None,
+        note: None,
+        save_checkpoint: false,
+    };
+
+    fs::create_dir(folder.join(".git")).unwrap();
+    fs::write(folder.join(".git/config"), "x").unwrap();
+    fs::write(folder.join(".env"), "KEY=1").unwrap();
+    fs::write(folder.join("app.js.map"), "{}").unwrap();
+    fs::create_dir(folder.join("assets")).unwrap();
+    fs::write(folder.join("assets/.env"), "KEY=2").unwrap();
+    assert!(kept.saves().unwrap().is_none());
+
+    fs::write(folder.join("app.js"), "1").unwrap();
+    kept.store.edit(false, &edit(1, &[], true), 1600).unwrap();
+    assert_eq!(paths(), ["app.js", INDEX_HTML]);
+    assert_eq!(fs::read_to_string(folder.join(".env")).unwrap(), "KEY=1");
+    assert!(folder.join(".git/config").exists());
+    assert!(folder.join("assets/.env").exists());
+
+    kept.store
+        .edit(false, &edit(2, &[(".data/a.json", b"1")], false), 1700)
+        .unwrap();
+    assert!(kept.saves().unwrap().is_none());
+    fs::write(folder.join(".data/a.json"), "2").unwrap();
+    assert!(kept.saves().unwrap().is_some());
+    assert_eq!(paths(), [".data/a.json", "app.js", INDEX_HTML]);
 }
 
 fn by_hand(home: &Home, change: &str) {

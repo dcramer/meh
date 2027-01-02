@@ -36,7 +36,7 @@ pub fn definition(meta: Option<Map<String, Value>>) -> Value {
             },
             "source_path": {
                 "type": "string",
-                "description": "Workspace file or directory path to snapshot into the artifact bundle (mutually exclusive with html and files)",
+                "description": "Workspace file or directory path to snapshot into the artifact bundle (mutually exclusive with html and files). Folder imports exclude hidden files and source maps",
             },
             "icon": {
                 "type": "string",

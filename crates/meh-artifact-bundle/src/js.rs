@@ -1,4 +1,6 @@
-use crate::{MODULE_PREFIX, VIRTUAL_ORIGIN, is_js_path, resolve_relative_path};
+use crate::{
+    MODULE_PREFIX, VIRTUAL_ORIGIN, budget::InlineBudget, is_js_path, resolve_relative_path,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 const LIVE_METHODS: &[&str] = &[
@@ -36,11 +38,17 @@ pub(crate) fn rewrite_module(
     source: &str,
     from_file: &str,
     manifest: &BTreeMap<String, Vec<u8>>,
+    budget: &InlineBudget,
 ) -> String {
     let tokens = tokenize(source);
     let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    let mut replace = |start, end, text: String| {
+        if budget.spend(text.len()) {
+            edits.push((start, end, text));
+        }
+    };
     let mut i = 0;
-    while i < tokens.len() {
+    while i < tokens.len() && !budget.is_exceeded() {
         let word = &source[tokens[i].start..tokens[i].end];
 
         if tokens[i].kind == TokKind::Ident
@@ -53,7 +61,7 @@ pub(crate) fn rewrite_module(
         {
             let synthetic = serde_json::to_string(&format!("{VIRTUAL_ORIGIN}/{from_file}"))
                 .unwrap_or_else(|_| format!("\"{VIRTUAL_ORIGIN}/{from_file}\""));
-            edits.push((tokens[i].start, tokens[i + 4].end, synthetic));
+            replace(tokens[i].start, tokens[i + 4].end, synthetic);
             i += 5;
             continue;
         }
@@ -66,7 +74,7 @@ pub(crate) fn rewrite_module(
         {
             let spec_tok = &tokens[i + 2];
             if let Some(rewritten) = rewrite_specifier(source, spec_tok, from_file, manifest) {
-                edits.push((spec_tok.start, spec_tok.end, rewritten));
+                replace(spec_tok.start, spec_tok.end, rewritten);
             }
             i += 3;
             continue;
@@ -79,7 +87,7 @@ pub(crate) fn rewrite_module(
         {
             let spec_tok = &tokens[i + 1];
             if let Some(rewritten) = rewrite_specifier(source, spec_tok, from_file, manifest) {
-                edits.push((spec_tok.start, spec_tok.end, rewritten));
+                replace(spec_tok.start, spec_tok.end, rewritten);
             }
             i += 2;
             continue;
@@ -112,7 +120,7 @@ pub(crate) fn rewrite_module(
                     if let Some(rewritten) =
                         rewrite_specifier(source, spec_tok, from_file, manifest)
                     {
-                        edits.push((spec_tok.start, spec_tok.end, rewritten));
+                        replace(spec_tok.start, spec_tok.end, rewritten);
                     }
                     i = j + 2;
                     break;

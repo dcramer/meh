@@ -1059,11 +1059,14 @@ impl Actor {
                 .unwrap_or_else(|| json!({}));
             (files, state)
         };
-        let html = meh_client::artifact_store::export_artifact_html(
+        let html = match meh_client::artifact_store::export_artifact_html(
             &summary,
             &files,
             include_state.then_some(&state),
-        );
+        ) {
+            Ok(html) => html,
+            Err(why) => return self.toast_cant(&why),
+        };
         let safe_name: String = summary
             .name
             .chars()

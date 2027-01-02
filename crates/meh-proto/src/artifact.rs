@@ -262,6 +262,15 @@ pub fn validate_rel_path(path: &str) -> Result<String, String> {
     Ok(parts.join("/"))
 }
 
+pub fn is_private_file(path: &str) -> bool {
+    let lower = path.trim().to_ascii_lowercase();
+    let is_source_map = lower
+        .strip_suffix(".map")
+        .and_then(|source| source.rsplit_once('.'))
+        .is_some_and(|(_, ext)| matches!(ext, "js" | "mjs" | "cjs" | "css" | "ts" | "wasm"));
+    is_source_map || lower.split('/').any(|segment| segment.starts_with('.'))
+}
+
 pub fn guess_mime(path: &str) -> &'static str {
     let ext = path
         .rsplit_once('.')

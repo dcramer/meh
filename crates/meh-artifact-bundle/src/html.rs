@@ -1,4 +1,4 @@
-use crate::{MODULE_PREFIX, css, data_uri, is_js_path, js, resolve_relative_path};
+use crate::{MODULE_PREFIX, budget::InlineBudget, css, is_js_path, js, resolve_relative_path};
 use meh_proto::artifact::{INDEX_HTML, guess_mime};
 use std::collections::BTreeMap;
 
@@ -44,6 +44,7 @@ pub(crate) fn rewrite_document(
     html: &str,
     manifest: &BTreeMap<String, Vec<u8>>,
     rewritten_modules: &BTreeMap<String, String>,
+    budget: &InlineBudget,
     used_module_imports: &mut bool,
 ) -> String {
     let bytes = html.as_bytes();
@@ -51,7 +52,7 @@ pub(crate) fn rewrite_document(
     let mut out = String::with_capacity(len);
     let mut i = 0;
 
-    while i < len {
+    while i < len && !budget.is_exceeded() {
         if bytes[i] != b'<' {
             let ch = html[i..].chars().next().unwrap();
             out.push(ch);
@@ -82,9 +83,14 @@ pub(crate) fn rewrite_document(
                 && let Some(href_val) = href
                 && let Some(resolved) = resolve_relative_path(INDEX_HTML, href_val)
                 && let Some(css_bytes) = manifest.get(&resolved)
+                && budget.spend(css_bytes.len())
             {
-                let inlined =
-                    css::rewrite_css(&String::from_utf8_lossy(css_bytes), &resolved, manifest);
+                let inlined = css::rewrite_css(
+                    &String::from_utf8_lossy(css_bytes),
+                    &resolved,
+                    manifest,
+                    budget,
+                );
                 out.push_str("<style>");
                 out.push_str(&inlined);
                 out.push_str("</style>");
@@ -92,7 +98,7 @@ pub(crate) fn rewrite_document(
                 continue;
             }
             if let Some(rewritten) =
-                rewrite_tag_url_attrs(html, i, tag_end, &attrs, &["href"], manifest)
+                rewrite_tag_url_attrs(html, i, tag_end, &attrs, &["href"], manifest, budget)
             {
                 out.push_str(&rewritten);
                 i = tag_end;
@@ -106,7 +112,7 @@ pub(crate) fn rewrite_document(
         {
             out.push_str(&html[i..tag_end]);
             let body = &html[tag_end..body_end];
-            out.push_str(&css::rewrite_css(body, INDEX_HTML, manifest));
+            out.push_str(&css::rewrite_css(body, INDEX_HTML, manifest, budget));
             out.push_str(&html[body_end..close_end]);
             i = close_end;
             continue;
@@ -131,7 +137,10 @@ pub(crate) fn rewrite_document(
                     i = close_end;
                     continue;
                 }
-                let uri = data_uri("text/javascript;charset=utf-8", file_bytes);
+                let Some(uri) = budget.data_uri("text/javascript;charset=utf-8", file_bytes) else {
+                    i = close_end;
+                    continue;
+                };
                 let mut tag = String::new();
                 tag.push_str(&html[i..src_attr.val_start]);
                 tag.push('"');
@@ -146,7 +155,7 @@ pub(crate) fn rewrite_document(
 
             if is_module {
                 let body = &html[tag_end..body_end];
-                let rewritten = js::rewrite_module(body, INDEX_HTML, manifest);
+                let rewritten = js::rewrite_module(body, INDEX_HTML, manifest, budget);
                 if rewritten.contains(MODULE_PREFIX) {
                     *used_module_imports = true;
                 }
@@ -170,7 +179,7 @@ pub(crate) fn rewrite_document(
         };
         if !url_attrs.is_empty()
             && let Some(rewritten) =
-                rewrite_tag_url_attrs(html, i, tag_end, &attrs, url_attrs, manifest)
+                rewrite_tag_url_attrs(html, i, tag_end, &attrs, url_attrs, manifest, budget)
         {
             out.push_str(&rewritten);
             i = tag_end;
@@ -234,6 +243,7 @@ fn rewrite_tag_url_attrs(
     attrs: &[Attr],
     target_names: &[&str],
     manifest: &BTreeMap<String, Vec<u8>>,
+    budget: &InlineBudget,
 ) -> Option<String> {
     let mut replacements: Vec<(usize, usize, String)> = Vec::new();
     for attr in attrs {
@@ -252,7 +262,7 @@ fn rewrite_tag_url_attrs(
         let Some(bytes) = manifest.get(&resolved) else {
             continue;
         };
-        let uri = data_uri(guess_mime(&resolved), bytes);
+        let uri = budget.data_uri(guess_mime(&resolved), bytes)?;
         replacements.push((attr.val_start, attr.val_end, format!("\"{uri}\"")));
     }
     if replacements.is_empty() {
@@ -369,20 +379,25 @@ fn parse_open_tag(html: &str, start: usize) -> Option<(String, Vec<Attr>, usize,
 }
 
 fn find_close_tag(html: &str, from: usize, tag: &str) -> Option<(usize, usize)> {
-    let lower = html.to_ascii_lowercase();
-    let needle = format!("</{}", tag.to_ascii_lowercase());
     let bytes = html.as_bytes();
     let mut pos = from;
-    while let Some(rel) = lower[pos..].find(&needle) {
+    while let Some(rel) = html[pos..].find("</") {
         let abs = pos + rel;
-        let after = abs + needle.len();
+        let name_start = abs + 2;
+        let after = name_start + tag.len();
+        let is_named = bytes
+            .get(name_start..after)
+            .is_some_and(|name| name.eq_ignore_ascii_case(tag.as_bytes()));
         let boundary = bytes
             .get(after)
             .is_some_and(|b| b.is_ascii_whitespace() || *b == b'/' || *b == b'>');
-        if boundary && let Some(gt) = html[after..].find('>') {
+        if is_named
+            && boundary
+            && let Some(gt) = html[after..].find('>')
+        {
             return Some((abs, after + gt + 1));
         }
-        pos = after;
+        pos = name_start;
     }
     None
 }

@@ -459,7 +459,7 @@ pub fn export_artifact_html(
     summary: &ArtifactSummary,
     files: &BTreeMap<String, Vec<u8>>,
     include_state: Option<&Value>,
-) -> String {
+) -> Result<String, String> {
     meh_artifact_bundle::bundle_standalone(&meh_artifact_bundle::BundleOptions {
         summary,
         files,
@@ -467,12 +467,6 @@ pub fn export_artifact_html(
         target: meh_artifact_bundle::BundleTarget::Export,
     })
     .map(|bundled| bundled.html)
-    .unwrap_or_else(|_| {
-        files
-            .get(meh_proto::artifact::INDEX_HTML)
-            .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
-            .unwrap_or_else(|| "<!doctype html><html><body></body></html>".to_owned())
-    })
 }
 
 pub fn format_diagnostics_prompt(
@@ -2680,13 +2674,13 @@ mod tests {
             b"console.log(window.meh.state.value);".to_vec(),
         );
 
-        let without_state = export_artifact_html(&summary, &files, None);
+        let without_state = export_artifact_html(&summary, &files, None).unwrap();
         assert!(without_state.contains("<style>body { color: red; }</style>"));
         assert!(without_state.contains("data:text/javascript;charset=utf-8;base64,"));
         assert!(without_state.contains("\"state\":{}"));
 
         let state = json!({"secret": "</script><b>ok</b>"});
-        let with_state = export_artifact_html(&summary, &files, Some(&state));
+        let with_state = export_artifact_html(&summary, &files, Some(&state)).unwrap();
         assert!(!with_state.contains("</script><b>"));
         assert!(with_state.contains("\\u003c/script\\u003e"));
     }

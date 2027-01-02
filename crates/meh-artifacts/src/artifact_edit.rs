@@ -57,12 +57,12 @@ pub fn definition(meta: Option<Map<String, Value>>) -> Value {
             },
             "source_path": {
                 "type": "string",
-                "description": "Optional workspace file or folder to snapshot into put_files",
+                "description": "Optional workspace file or folder to snapshot into put_files. Folder imports exclude hidden files and source maps",
             },
             "from_folder": {
                 "type": "boolean",
                 "default": false,
-                "description": "Commit the current files from this artifact's local editable folder on disk as the new bundle",
+                "description": "Commit the current files from this artifact's local editable folder on disk as the new bundle. New hidden files and source maps are left out",
             },
             "delete_files": {
                 "type": "array",

@@ -25,7 +25,7 @@ use meh_link::{
 use meh_proto::{
     artifact::{
         ArtifactDiagnostic, ArtifactSummary, INDEX_HTML, MAX_BUNDLE_BYTES, MAX_FILES_PER_VERSION,
-        StateMutation, StateMutationOutcome, validate_rel_path,
+        StateMutation, StateMutationOutcome, is_private_file, validate_rel_path,
     },
     id::{ArtifactId, MessageId, ThreadId},
     thread::ThreadTarget,
@@ -506,6 +506,9 @@ fn snapshot_exported_path(root: &Path) -> Result<BTreeMap<String, Bytes>, String
             } else {
                 format!("{prefix}/{raw_name}")
             };
+            if is_private_file(&rel) {
+                continue;
+            }
             if file_type.is_symlink() {
                 return Err(format!(
                     "symlinks are not allowed in artifact bundles: {rel}"
@@ -593,6 +596,30 @@ mod tests {
         std::os::unix::fs::symlink(&bundle, &root_link).unwrap();
         let root_err = snapshot_exported_path(&root_link).unwrap_err();
         assert!(root_err.contains("symlinks are not allowed"), "{root_err}");
+    }
+
+    #[test]
+    fn snapshot_leaves_out_hidden_files_and_source_maps() {
+        let dir = TestDir::new();
+        let bundle = dir.join("app");
+        fs::create_dir_all(bundle.join(".git")).unwrap();
+        fs::create_dir_all(bundle.join("lib")).unwrap();
+        for path in [
+            "index.html",
+            "lib/app.js",
+            ".env",
+            " .env.local",
+            ".git/config",
+            "lib/.secret.json",
+            "lib/app.js.map",
+        ] {
+            fs::write(bundle.join(path), "x").unwrap();
+        }
+        let files = snapshot_exported_path(&bundle).unwrap();
+        assert_eq!(
+            files.keys().collect::<Vec<_>>(),
+            vec!["index.html", "lib/app.js"]
+        );
     }
 
     #[test]

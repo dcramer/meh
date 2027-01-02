@@ -474,7 +474,8 @@ impl WorkerArtifactStore {
                 return Err(bad("sandboxed threads cannot commit from host folders"));
             }
             let raw_folder =
-                editable::read_editable_bundle(&self.home, editable_target).map_err(bad)?;
+                editable::read_editable_bundle(&self.home, editable_target, &prev_files)
+                    .map_err(bad)?;
             let mut by_bytes = BTreeMap::new();
             for (path, bytes) in raw_folder {
                 by_bytes.insert(path, Bytes(bytes));
@@ -1468,7 +1469,7 @@ impl WorkerArtifactStore {
             space,
             artifact,
         };
-        let in_folder = editable::read_existing_bundle(&self.home, folder)
+        let in_folder = editable::read_existing_bundle(&self.home, folder, &latest.files)
             .map_err(|why| bad(format!("its folder can't be saved: {why}")))?;
         if let Some(before) = &written {
             let before = before.as_ref().map(|its| &its.files);
