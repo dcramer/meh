@@ -13,6 +13,7 @@ import * as publicArtifacts from './public_artifacts.mjs';
 import * as radius from './radius.mjs';
 import * as sentry from './sentry.mjs';
 import { answers } from './tickets.mjs';
+import * as webhookRelay from './webhook_relay.mjs';
 
 const LIST = resolve(import.meta.dirname, '../../crates/meh-gateway/src/components/connectors/presets.rs');
 const PROVIDERS = [openrouter, opencodeGo, radius];
@@ -76,7 +77,7 @@ export const ODD = {
   variables: { command: 'tickets', env: Object.fromEntries(many(150, (at) => [`VARIABLE_${at}`, '1'])) },
 };
 
-export const hosts = () => [...new Set([dibs.host, eventsHost, publicArtifacts.SIGN_IN, publicArtifacts.host, SENTRY, TAKES_A_TOKEN, ...sentry.hosts(), ...PROVIDERS.flatMap((it) => it.hosts()), ...[...fs.readFileSync(LIST, 'utf8').matchAll(/"https:\/\/((?:mcp|api)\.[^/"]+)/g)].map(([, host]) => host)])];
+export const hosts = () => [...new Set([dibs.host, eventsHost, webhookRelay.host, publicArtifacts.SIGN_IN, publicArtifacts.host, SENTRY, TAKES_A_TOKEN, ...sentry.hosts(), ...PROVIDERS.flatMap((it) => it.hosts()), ...[...fs.readFileSync(LIST, 'utf8').matchAll(/"https:\/\/((?:mcp|api)\.[^/"]+)/g)].map(([, host]) => host)])];
 
 export function certify(folder) {
   const at = (name) => join(folder, name);
@@ -102,13 +103,16 @@ const isLetIn = (host, key = '') => {
   return host === TAKES_A_TOKEN ? /^Bearer (github_pat|ghp)_/.test(key) : key === 'Bearer pretend';
 };
 
-export const events = pretendEvents();
+let started;
+const relay = () => (started ??= webhookRelay.startRelay());
+export const events = pretendEvents(async (url, headers, body) => (await relay()).send(url, headers, body));
 
 async function answer(request, response) {
   const host = request.headers.host;
   const here = `https://${host}`;
   const { pathname, searchParams } = new URL(request.url, here);
   if (icons.sites().includes(host)) return icons.answer(host, pathname, response);
+  if (host === webhookRelay.host) return (await relay()).respond(request, response);
   const say = (it, status = 200) => response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(it));
   const parts = [];
   for await (const part of request) parts.push(part);
@@ -158,7 +162,8 @@ async function answer(request, response) {
   if (pathname === '/token') {
     if (host === SIGNS_OUT_SOON && body.includes('grant_type=refresh_token')) return say({ error: 'invalid_grant' }, 400);
     const expires_in = host === SIGNS_OUT_SOON ? 5 : 3600;
-    return say({ access_token: 'pretend', refresh_token: 'pretend', expires_in, scope: MAY[host], ...(host !== SENTRY && { id_token: WHO }) });
+    const granted = host === publicArtifacts.SIGN_IN && (await (await relay()).grants(new URLSearchParams(body)));
+    return say({ access_token: granted || 'pretend', refresh_token: 'pretend', expires_in, scope: MAY[host], ...(host !== SENTRY && { id_token: WHO }) });
   }
   if (pathname === '/pretend/authorize' || ([dibs.host, publicArtifacts.SIGN_IN].includes(host) && pathname === '/authorize')) return response.writeHead(302, { location: sendBack(host, searchParams) }).end();
   if (host === dibs.host && request.method === 'GET') {

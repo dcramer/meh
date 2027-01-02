@@ -65,6 +65,8 @@ Steps, in order:
                            what happens at https://events.acme.example/mcp, a connector you can add by
                            its address. Needs --connectors. events:help says what else it can do
                            node scripts/look/events.mjs 8123 is that server alone
+                           comment.added only comes by webhook. That needs the extension in
+                           scripts/look/webhook_relay, signed in. Its relay is the real one, in this process
   reopen                   close the app and open it again
 Names are what's written there, or what a picture does. The start of one is enough, and
 "Remove#2" is the second of several. "Copy in plan.png" is the one in that tab of the side

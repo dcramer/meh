@@ -1,0 +1,25 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "acme-webhook-relay",
+  "description": "Receive webhooks from services that can't connect to your gateway",
+  "extensions": {
+    "tools.meh": {
+      "api": 23,
+      "name": "Webhook Relay",
+      "icon": "globe",
+      "webhook_relay": true,
+      "account": {
+        "authorize": "https://id.meh.tools/authorize",
+        "token": "https://id.meh.tools/token",
+        "client": "meh",
+        "resource": "https://hooks.acme.example",
+        "hosts": {
+          "hooks.acme.example": "Bearer"
+        }
+      },
+      "hosts": [
+        "hooks.acme.example"
+      ]
+    }
+  }
+}
