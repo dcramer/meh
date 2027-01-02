@@ -9,7 +9,7 @@ use meh_link::{
 use meh_proto::{
     extension::{
         Account, Agent, Command, Commands, InstalledExtension, Provider, Reads, RequiredProgram,
-        Scopes, name_of, ours_in,
+        Scopes, ThreadEvent, name_of, ours_in,
     },
     formatting,
     profile::{AuthMethods, Harness, OAuthSite},
@@ -72,6 +72,14 @@ pub struct RequestedPermissions {
     exports_threads: bool,
     writes_settings: bool,
     shares_repository_with: Option<String>,
+    thread_events: Option<ThreadEventAccess>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ThreadEventAccess {
+    host: String,
+    learns_repository: bool,
+    learns_branch: bool,
 }
 
 impl RequestedPermissions {
@@ -90,6 +98,14 @@ impl RequestedPermissions {
             requires: ours.server.requires.clone(),
         });
         let name = kept.name().unwrap_or_else(|| name_of(id).to_owned());
+        let service = kept.service.as_ref().map(|its| its.host().to_owned());
+        let events = &ours.thread_events;
+        let thread_events = service.filter(|_| !events.is_empty());
+        let thread_events = thread_events.map(|host| ThreadEventAccess {
+            host,
+            learns_repository: events.iter().any(ThreadEvent::uses_repository),
+            learns_branch: events.iter().any(ThreadEvent::uses_branch),
+        });
         let panel_opens = ours.panel.as_ref().and_then(|panel| panel.opens.clone());
         Some(Self {
             capabilities: capabilities
@@ -103,6 +119,7 @@ impl RequestedPermissions {
             shares_repository_with: (!ours.resources.is_empty())
                 .then(|| kept.service.as_ref().map(|its| its.host().to_owned()))
                 .flatten(),
+            thread_events,
             provider: ours
                 .provider
                 .map(|provider| ProviderHosts::from_provider(provider, &name)),
@@ -180,6 +197,7 @@ enum Permission {
     ExportsThreads(String),
     WritesSettings(String),
     SharesRepository(String),
+    ThreadEvents(ThreadEventAccess),
     Program(ProgramSpec),
     ReadAll,
     ReadPaths(Vec<String>),
@@ -215,6 +233,7 @@ impl Permission {
             exports_threads,
             writes_settings,
             shares_repository_with,
+            thread_events,
         } = requested;
         let Scopes {
             read,
@@ -264,6 +283,7 @@ impl Permission {
         all.extend(account_site(*exports_threads).map(Self::ExportsThreads));
         all.extend(account_site(*writes_settings).map(Self::WritesSettings));
         all.extend(shares_repository_with.clone().map(Self::SharesRepository));
+        all.extend(thread_events.clone().map(Self::ThreadEvents));
         all.extend(program.clone().map(Self::Program));
         all.extend(read_permission);
         all.extend(changes.then_some(Self::Changes));
@@ -296,6 +316,10 @@ impl Permission {
                         .requires
                         .iter()
                         .all(|req| current.requires.contains(req))
+            }
+            (Self::ThreadEvents(next), Self::ThreadEvents(current)) => {
+                (!next.learns_repository || current.learns_repository)
+                    && (!next.learns_branch || current.learns_branch)
             }
             (Self::ReadPaths(_), Self::ReadPaths(_) | Self::ReadAll)
             | (Self::SharesRepository(_), Self::SharesRepository(_)) => true,
@@ -372,6 +396,25 @@ impl Permission {
                 "link",
                 format!("Tell {host} which GitHub repository a thread is in"),
             ),
+            Self::ThreadEvents(ThreadEventAccess {
+                host,
+                learns_repository,
+                learns_branch,
+            }) => {
+                let text = format!("Send events from {host} to your open threads");
+                let learns = match (*learns_repository, *learns_branch) {
+                    (true, true) => Some("GitHub repository and branch"),
+                    (true, false) => Some("GitHub repository"),
+                    (false, true) => Some("branch"),
+                    (false, false) => None,
+                };
+                let shares = match learns {
+                    Some(what) => format!("shares each thread's {what} with {host}"),
+                    None => format!("notifies {host} when a thread is open"),
+                };
+                let detail = format!("An event can start an agent turn. meh {shares}");
+                append_detail(permission_line("network", text), detail)
+            }
             Self::Program(ProgramSpec {
                 runs_on_host,
                 checks,
@@ -663,6 +706,30 @@ mod tests {
     }
 
     #[test]
+    fn sending_events_to_threads_is_asked_for_and_new_in_an_update() {
+        let from = |thread_events: Value| {
+            let ours = json!({"api": API, "name": "Toy", "thread_events": thread_events});
+            let manifest = json!({"name": "toy", "extensions": {"tools.meh": ours}});
+            let server =
+                json!({"mcpServers": {"toy": {"type": "http", "url": "https://acme.dev/mcp"}}});
+            let mut package = Package::new(manifest.to_string(), "");
+            let server = server.to_string().into();
+            package.files.insert("mcp.json".to_owned(), server);
+            let kept = InstalledExtension::without_files(&package);
+            RequestedPermissions::from_kept("own:toy", &kept).unwrap()
+        };
+        let none = from(json!([]));
+        let plain = from(json!([{"event": "ticket.created"}]));
+        let both = json!({"repository": "{repository}", "branch": "{branch}"});
+        let both = from(json!([{"event": "ticket.created", "arguments": both}]));
+        assert!(none.is_within(&plain) && plain.is_within(&both));
+        assert!(!plain.is_within(&none) && !both.is_within(&plain));
+        let row = "Send events from acme.dev to your open threads";
+        assert!(format_all(&both).iter().any(|it| it.starts_with(row)));
+        assert!(!format_all(&none).iter().any(|it| it.starts_with(row)));
+    }
+
+    #[test]
     fn permissions_and_capabilities_use_valid_icons() {
         assert!(format_scopes(&Scopes::default(), None).is_empty());
         let scopes = Scopes {
@@ -712,6 +779,11 @@ mod tests {
             exports_threads: true,
             writes_settings: true,
             shares_repository_with: Some("mcp.acme.dev".to_owned()),
+            thread_events: Some(ThreadEventAccess {
+                host: "mcp.acme.dev".to_owned(),
+                learns_repository: true,
+                learns_branch: true,
+            }),
         });
         for item in asked.brings.iter().chain(&asked.may) {
             assert!(ICONS.contains(&item.icon.as_str()), "{}", item.icon);

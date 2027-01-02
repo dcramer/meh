@@ -12,7 +12,7 @@ import Status from "../../../../drawings/Status.astro";
 
 Much of what meh does comes from extensions, including the coding agents. An extension can add panels, pages, live screens, MCP
 tools, CLI commands, accounts, agents, or model providers. By design, an extension never changes how an agent runs: it has no say in a prompt, a message, or a
-tool call.
+tool call. Its server can send [events](/docs/extensions/building/#events-for-every-thread) to your open threads if you allow it, and those can start a turn.
 
 ## What comes with meh
 

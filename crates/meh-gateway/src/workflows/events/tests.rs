@@ -1,9 +1,11 @@
+mod automatic;
+
 use super::{delivery, polling::poll, *};
 use crate::{
     Gateway, Keep, While,
     base::{secrets::SecretId, work::Next},
     components::events::{self, Book},
-    test_harness::{Adds, Bench, Worker, allow, connector, hello, project, summary},
+    test_harness::{Adds, Bench, Worker, allow, connector, hello, internet_of, project, summary},
 };
 use meh_link::{
     api::{
@@ -37,10 +39,10 @@ struct Office {
 
 impl Office {
     async fn new() -> Self {
-        let bench = Bench::new();
+        let server = EventServer::start().await;
+        let bench = Bench::on(internet_of(server.router()).await);
         let gateway = bench.gateway.clone();
         let worker = Worker::joins(&gateway, 2);
-        let server = EventServer::start().await;
         let projects = [1, 2].map(ProjectId::made_at);
         for (id, name) in projects.into_iter().zip(["api", "web"]) {
             gateway.set(project(id, name)).unwrap();
@@ -219,22 +221,33 @@ fn heard(outcome: &EventOutcome) -> Vec<&str> {
 }
 
 #[tokio::test]
-async fn threads_that_wait_for_the_same_share_one_subscription() {
+async fn each_thread_has_its_own_subscription_to_the_same_event() {
     let office = Office::new().await;
     let first = office.asked(0, json!({"project": "web", "n": 1.0}));
+    let again = office.asked(0, json!({"n": 1, "project": "web"}));
     let second = office.asked(1, json!({"n": 1, "project": "web"}));
     let first = office.asks(first).await.unwrap();
     assert_eq!(first.connector, "Tracker");
+    let again = office.asks(again).await.unwrap();
+    assert_eq!(first.subscription, again.subscription);
     let second = office.asks(second).await.unwrap();
-    assert_eq!(first.subscription, second.subscription);
-    assert_eq!(office.server.polls().len(), 1);
-    let other = office
-        .asks(office.asked(0, json!({"project": "api"})))
-        .await;
-    assert_ne!(other.unwrap().subscription, first.subscription);
+    assert_ne!(first.subscription, second.subscription);
+    let polls = office.server.polls();
+    let baggage: Vec<_> = polls
+        .iter()
+        .map(|its| its.baggage.clone().unwrap())
+        .collect();
+    assert_eq!(baggage.len(), 2);
+    assert!(
+        baggage
+            .iter()
+            .all(|its| its.starts_with("gen_ai.conversation.id="))
+    );
+    assert_ne!(baggage[0], baggage[1]);
     office.server.fire(CREATED, json!({"project": "web"}));
-    office.polls(first.subscription).await;
+    office.polls(second.subscription).await;
     assert_eq!(heard(&office.outcome(1)), ["e1"]);
+    assert!(office.outcome(0).is_empty());
 }
 
 #[tokio::test]
@@ -482,10 +495,11 @@ async fn a_cursor_the_server_doesnt_know_is_dropped_and_told() {
 async fn only_who_may_still_use_the_connector_gets_its_events() {
     let office = Office::new().await;
     let id = office.waits(0).await;
-    office.waits(1).await;
+    let other = office.waits(1).await;
     office.is_used_in(LegacyScope::Project(office.projects[1]));
     office.server.fire(CREATED, json!({}));
     office.polls(id).await;
+    office.polls(other).await;
     assert!(office.outcome(0).ended.is_some() && office.outcome(0).events.is_empty());
     assert_eq!(heard(&office.outcome(1)), ["e1"]);
 }

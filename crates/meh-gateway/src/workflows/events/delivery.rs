@@ -1,8 +1,9 @@
-use super::polling;
+use super::{automatic, polling};
 use crate::{
     Core, Gateway, GatewayError, Result, View,
-    base::work::{Did, Next},
+    base::work::{Did, Failed, Next},
     components::{
+        connectors,
         events::{self, State},
         threads::{is_thread_missing, schedule_job_after_hello},
     },
@@ -67,13 +68,14 @@ pub fn device_is_back(view: &mut View, device: DeviceId) {
 }
 
 pub fn threads_changed(core: &mut Core, all: &[Turned]) -> Result<()> {
+    automatic::threads_changed(core, all)?;
     for its in all {
         let (thread, waits) = (its.thread, event_waits(&its.now.summary));
-        let has_listener = events::of(&core.view()).has_thread(thread);
-        if has_listener {
+        let has_waits = events::of(&core.view()).has_waits(thread);
+        if has_waits {
             polling::edit(core, |book| book.show(thread, &waits, now_ms()))?;
         }
-        if has_listener || !waits.is_empty() {
+        if has_waits || !waits.is_empty() {
             schedule(&mut core.view(), thread);
         }
     }
@@ -84,6 +86,41 @@ struct Delivery {
     device: DeviceId,
     wait: WaitId,
     outcome: EventOutcome,
+}
+
+struct AutomaticDelivery {
+    device: DeviceId,
+    subscription: EventSubscriptionId,
+    is_withdrawn: bool,
+    command: thread_rpc::EventsArrived,
+}
+
+fn next_automatic_delivery(
+    core: &mut Core,
+    thread: ThreadId,
+    sent: &BTreeSet<EventSubscriptionId>,
+) -> Option<AutomaticDelivery> {
+    let view = core.view();
+    let listed = view.index().threads.get(&thread)?;
+    let (book, state) = (events::of(&view), &view.index().state);
+    let (subscription, outcome) = book.undelivered_automatic(thread, sent)?;
+    let its = &book.subscriptions[&subscription];
+    let listed_events = connectors::events_in(&view, listed.target).into_iter();
+    let event = listed_events
+        .filter(|event| event.whose == its.owner && event.event.name == its.name)
+        .map(|event| event.event.display_name())
+        .next();
+    Some(AutomaticDelivery {
+        device: listed.worker,
+        subscription,
+        is_withdrawn: outcome.ended.is_some(),
+        command: thread_rpc::EventsArrived {
+            subscription,
+            connector: state.tool_owner_name(its.owner),
+            event: event.unwrap_or_else(|| its.name.clone()),
+            outcome,
+        },
+    })
 }
 
 fn online_ms(view: &View, device: DeviceId) -> Option<u64> {
@@ -152,8 +189,46 @@ fn cant_take_it(error: &GatewayError) -> bool {
         || is_thread_missing(error)
 }
 
+fn tells(core: &mut Core, thread: ThreadId, id: EventSubscriptionId) -> Result<()> {
+    polling::edit(core, |book| book.tells(thread, id))
+}
+
+async fn deliver_automatic(
+    gateway: &Gateway,
+    thread: ThreadId,
+) -> std::result::Result<Option<Next>, Failed> {
+    let mut sent = BTreeSet::new();
+    while let Some(its) = gateway.with(|core| next_automatic_delivery(core, thread, &sent)) {
+        let what: GatewayRequest = gateway_rpc::Thread::new(thread, its.command).into();
+        if !its.is_withdrawn {
+            sent.insert(its.subscription);
+            gateway.with(|core| tells(core, thread, its.subscription))?;
+        }
+        let reached = gateway.reaches(None, its.device, what, ANSWERS_WITHIN);
+        let receipt = match reached.await {
+            Reached::Not => return Ok(Some(Next::Never)),
+            Reached::Lost => return Ok(Some(Next::At(now_ms() + ASKS_AGAIN_MS))),
+            Reached::Answered(Err(error)) if cant_take_it(&error) => {
+                return Ok(Some(Next::Never));
+            }
+            Reached::Answered(Err(error)) => return Err(error.into()),
+            Reached::Answered(Ok(receipt)) => read::<thread_rpc::EventsArrived>(receipt)?,
+        };
+        gateway.with(|core| {
+            polling::edit(core, |book| {
+                let taken = receipt.taken.as_ref();
+                book.settle_automatic(thread, its.subscription, its.is_withdrawn, taken);
+            })?;
+            polling::schedule(&mut core.view(), its.subscription);
+            Ok::<_, GatewayError>(())
+        })?;
+    }
+    Ok(None)
+}
+
 pub(super) async fn deliver(gateway: Gateway, thread: ThreadId) -> Did {
     let mut sent = BTreeSet::new();
+    gateway.with(|core| drop_orphans(core, thread))?;
     while let Some(its) = gateway.with(|core| next_delivery(core, thread, &sent))? {
         let Delivery {
             device,
@@ -174,6 +249,9 @@ pub(super) async fn deliver(gateway: Gateway, thread: ThreadId) -> Did {
             return Ok(Next::At(now_ms() + ASKS_AGAIN_MS));
         }
         gateway.with(|core| settle(core, thread, wait, &receipt))?;
+    }
+    if let Some(next) = deliver_automatic(&gateway, thread).await? {
+        return Ok(next);
     }
     Ok(gateway.with(|core| drop_orphans(core, thread))?)
 }

@@ -28,6 +28,9 @@ const UNDELIVERED_FOR_MS: u64 = 24 * HOUR_MS;
 const LONGEST_WAIT_MS: u64 = 25 * HOUR_MS;
 const MOST_RECENT: usize = 1000;
 const MOST_ACTIVE: usize = 50;
+const USUAL_AUTOMATIC_INTERVAL_MS: u64 = MINUTE_MS;
+pub const MOST_AUTOMATIC: usize = 500;
+const WITHDRAWN: &str = "the extension is off";
 const LARGEST_EVENT: usize = 16 * 1024;
 const LARGEST_OUTCOME: usize = 36 * 1024;
 const LARGEST_CURSOR: usize = 8 * 1024;
@@ -39,6 +42,7 @@ pub const MOST_EVENTS: u32 = 100;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Subscription {
     pub owner: ToolOwner,
+    pub thread: Option<ThreadId>,
     pub name: String,
     pub arguments: Value,
     pub progress: Progress,
@@ -80,6 +84,12 @@ pub struct Listener {
     #[serde(flatten)]
     pub membership: Membership,
     pub waits: Vec<EventWait>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_automatic: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub was_told: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_withdrawn: bool,
     pub over_ms: Option<u64>,
     pub outcome: EventOutcome,
 }
@@ -94,6 +104,7 @@ pub struct Book {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Subscribed {
     pub owner: ToolOwner,
+    pub thread: Option<ThreadId>,
     pub name: String,
     pub arguments: Value,
 }
@@ -101,6 +112,7 @@ pub struct Subscribed {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Poll {
     pub owner: ToolOwner,
+    pub thread: Option<ThreadId>,
     pub name: String,
     pub arguments: Value,
     pub account: String,
@@ -114,6 +126,17 @@ pub struct Arrived {
     pub sent_cursor: bool,
     pub has_dropped_cursor: bool,
     pub page: PollResult,
+}
+
+impl Subscription {
+    pub fn asked(&self) -> Subscribed {
+        Subscribed {
+            owner: self.owner,
+            thread: self.thread,
+            name: self.name.clone(),
+            arguments: self.arguments.clone(),
+        }
+    }
 }
 
 impl EventWait {
@@ -181,7 +204,22 @@ impl Listener {
         self.waits.retain(|wait| !is_over(wait));
         if self.waits.len() < before && self.waits.is_empty() {
             self.over_ms = Some(now_ms);
+            if self.is_automatic {
+                self.outcome.ended = None;
+            }
         }
+    }
+
+    fn has_events(&self) -> bool {
+        !self.outcome.events.is_empty() || self.outcome.omitted > 0
+    }
+
+    fn listens_automatically(&self) -> bool {
+        self.is_automatic && !self.has_events() && self.outcome.ended.is_none()
+    }
+
+    fn is_listening(&self, now_ms: u64) -> bool {
+        self.listens_automatically() || self.is_waiting(now_ms)
     }
 
     fn is_waiting(&self, now_ms: u64) -> bool {
@@ -189,10 +227,11 @@ impl Listener {
         self.outcome.is_empty() && waits.any(|wait| now_ms < wait.until_ms + GRACE_MS)
     }
 
-    fn forgotten_ms(&self) -> u64 {
+    fn forgotten_ms(&self) -> Option<u64> {
         match self.waits.iter().map(|wait| wait.until_ms).max() {
-            Some(until_ms) => until_ms + UNDELIVERED_FOR_MS,
-            None => self.over_ms.unwrap_or(self.membership.joined_ms) + UNUSED_FOR_MS,
+            Some(until_ms) => Some(until_ms + UNDELIVERED_FOR_MS),
+            None if self.is_automatic || self.is_withdrawn => None,
+            None => Some(self.over_ms.unwrap_or(self.membership.joined_ms) + UNUSED_FOR_MS),
         }
     }
 }
@@ -220,7 +259,10 @@ impl Book {
     pub fn find(&self, asked: &Subscribed) -> Option<EventSubscriptionId> {
         let mut all = self.subscriptions.iter();
         let found = all.find(|(_, its)| {
-            its.owner == asked.owner && its.name == asked.name && its.arguments == asked.arguments
+            its.owner == asked.owner
+                && its.thread == asked.thread
+                && its.name == asked.name
+                && its.arguments == asked.arguments
         });
         found.map(|(id, _)| *id)
     }
@@ -298,8 +340,96 @@ impl Book {
         }
     }
 
+    pub fn undelivered_automatic(
+        &self,
+        thread: ThreadId,
+        sent: &BTreeSet<EventSubscriptionId>,
+    ) -> Option<(EventSubscriptionId, EventOutcome)> {
+        let mut all = self.listeners.iter();
+        let found = all.find(|((id, its), listener)| {
+            let has_news = listener.is_withdrawn || listener.is_automatic && listener.has_events();
+            *its == thread && listener.waits.is_empty() && has_news && !sent.contains(id)
+        });
+        found.map(|((id, _), listener)| match listener.is_withdrawn {
+            true => {
+                let ended = Some(WITHDRAWN.to_owned());
+                let outcome = EventOutcome {
+                    ended,
+                    ..EventOutcome::default()
+                };
+                (*id, outcome)
+            }
+            false => (*id, listener.outcome.clone()),
+        })
+    }
+
+    pub fn tells(&mut self, thread: ThreadId, id: EventSubscriptionId) {
+        if let Some(listener) = self.listeners.get_mut(&(id, thread)) {
+            listener.was_told = true;
+        }
+    }
+
+    pub fn settle_automatic(
+        &mut self,
+        thread: ThreadId,
+        id: EventSubscriptionId,
+        was_withdrawn: bool,
+        taken: Option<&TakenOutcome>,
+    ) {
+        if let Some(listener) = self.listeners.get_mut(&(id, thread)) {
+            if was_withdrawn {
+                (listener.is_withdrawn, listener.was_told) = (false, false);
+                return;
+            }
+            match taken {
+                Some(taken) => listener.outcome.remove(taken),
+                None => listener.outcome = EventOutcome::default(),
+            }
+        }
+    }
+
+    pub fn withdrawn_threads(&self) -> BTreeSet<ThreadId> {
+        let all = self.listeners.iter().filter(|(_, its)| its.is_withdrawn);
+        all.map(|((_, thread), _)| *thread).collect()
+    }
+
+    pub fn undelivered_threads(&self) -> BTreeSet<ThreadId> {
+        let all = self.listeners.iter();
+        let its = all.filter(|(_, its)| its.is_automatic && its.has_events());
+        its.map(|((_, thread), _)| *thread).collect()
+    }
+
+    pub fn overdue_automatic(
+        &self,
+        now_ms: u64,
+        may_poll: impl Fn(EventSubscriptionId, ToolOwner) -> bool,
+    ) -> Option<EventSubscriptionId> {
+        let all = self.listeners.iter();
+        let automatic = all.filter(|(_, its)| its.waits.is_empty() && its.listens_automatically());
+        let subscriptions = automatic.filter_map(|((id, _), _)| {
+            let its = self.subscriptions.get(id)?;
+            let is_due = its.progress.next_ms <= now_ms && may_poll(*id, its.owner);
+            is_due.then_some((its.progress.next_ms, *id))
+        });
+        subscriptions.min().map(|(_, id)| id)
+    }
+
+    pub fn is_at(&self, id: EventSubscriptionId, cursor: Option<&String>) -> bool {
+        let its = self.subscriptions.get(&id);
+        its.is_some_and(|its| its.progress.cursor.as_ref() == cursor)
+    }
+
+    pub fn has_failed(&self, id: EventSubscriptionId) -> bool {
+        let its = self.subscriptions.get(&id);
+        its.is_some_and(|its| its.progress.failures > 0)
+    }
+
     pub fn has_thread(&self, thread: ThreadId) -> bool {
         self.listeners.keys().any(|(_, its)| *its == thread)
+    }
+
+    pub fn has_waits(&self, thread: ThreadId) -> bool {
+        self.of_thread(thread).any(|its| !its.waits.is_empty())
     }
 
     fn listeners_of(&self, id: EventSubscriptionId) -> impl Iterator<Item = (ThreadId, &Listener)> {
@@ -324,13 +454,22 @@ impl Book {
     }
 
     pub fn is_active(&self, id: EventSubscriptionId, now_ms: u64) -> bool {
-        self.listeners_of(id).any(|(_, its)| its.is_waiting(now_ms))
+        self.listeners_of(id)
+            .any(|(_, its)| its.is_listening(now_ms))
             || self.automations_of(id).next().is_some()
+    }
+
+    pub fn is_requested(&self, id: EventSubscriptionId, now_ms: u64) -> bool {
+        self.has_waiting(id, now_ms, |_| true) || self.automations_of(id).next().is_some()
+    }
+
+    pub fn is_automatic(&self, id: EventSubscriptionId) -> bool {
+        self.listeners_of(id).any(|(_, its)| its.is_automatic)
     }
 
     pub fn is_full(&self, now_ms: u64) -> bool {
         let all = self.subscriptions.keys();
-        all.filter(|id| self.is_active(**id, now_ms)).count() >= MOST_ACTIVE
+        all.filter(|id| self.is_requested(**id, now_ms)).count() >= MOST_ACTIVE
     }
 
     pub fn has_waiting(
@@ -349,7 +488,7 @@ impl Book {
             return Some(its.progress.next_ms);
         }
         let all = self.listeners_of(id);
-        all.map(|(_, its)| its.forgotten_ms()).min()
+        all.filter_map(|(_, its)| its.forgotten_ms()).min()
     }
 
     fn open(&mut self, asked: Subscribed, now_ms: u64) -> EventSubscriptionId {
@@ -357,6 +496,7 @@ impl Book {
             let id = EventSubscriptionId::made_at(now_ms);
             let subscription = Subscription {
                 owner: asked.owner,
+                thread: asked.thread,
                 name: asked.name,
                 arguments: asked.arguments,
                 progress: Progress::default(),
@@ -388,12 +528,52 @@ impl Book {
 
     pub fn leave(&mut self, automation: AutomationId) -> Option<Subscribed> {
         let (id, _) = self.automations.remove(&automation)?;
-        let its = self.subscriptions.get(&id)?;
-        Some(Subscribed {
-            owner: its.owner,
-            name: its.name.clone(),
-            arguments: its.arguments.clone(),
-        })
+        self.subscriptions.get(&id).map(Subscription::asked)
+    }
+
+    pub fn listen(&mut self, asked: Subscribed, thread: ThreadId, now_ms: u64) {
+        let id = self.open(asked, now_ms);
+        let listener = self.listeners.entry((id, thread)).or_default();
+        if listener.is_automatic {
+            return;
+        }
+        listener.is_automatic = true;
+        if listener.waits.is_empty() {
+            listener.membership = Membership::joins_at(now_ms);
+            listener.outcome = EventOutcome::default();
+        }
+    }
+
+    pub fn stop_listening(
+        &mut self,
+        thread: ThreadId,
+        goes_on: impl Fn(&Subscribed) -> bool,
+        withdraws: impl Fn(ToolOwner) -> bool,
+    ) {
+        let subscriptions = &self.subscriptions;
+        self.listeners.retain(|(id, its), listener| {
+            if *its != thread || !listener.is_automatic {
+                return true;
+            }
+            let Some(its) = subscriptions.get(id) else {
+                return false;
+            };
+            if goes_on(&its.asked()) {
+                return true;
+            }
+            listener.is_automatic = false;
+            listener.is_withdrawn |= listener.was_told && withdraws(its.owner);
+            if listener.waits.is_empty() {
+                listener.membership = Membership::default();
+                listener.outcome = EventOutcome::default();
+            }
+            listener.is_withdrawn || !listener.waits.is_empty()
+        });
+    }
+
+    pub fn automatic_threads(&self) -> BTreeSet<ThreadId> {
+        let all = self.listeners.iter().filter(|(_, its)| its.is_automatic);
+        all.map(|((_, thread), _)| *thread).collect()
     }
 
     pub fn subscribe(
@@ -407,6 +587,9 @@ impl Book {
         let listener = self.listeners.entry((id, thread)).or_default();
         if listener.membership.joined_ms == 0 || listener.outcome.ended.take().is_some() {
             listener.membership = Membership::joins_at(now_ms);
+        }
+        if listener.is_automatic && listener.waits.is_empty() && !listener.has_events() {
+            listener.outcome = EventOutcome::default();
         }
         listener.over_ms = None;
         if listener.waits.iter().all(|its| its.id != wait.id) {
@@ -424,6 +607,7 @@ impl Book {
         let is_another = its.progress.polled_ms.is_some() && its.progress.account != account;
         Some(Poll {
             owner: its.owner,
+            thread: its.thread,
             name: its.name.clone(),
             arguments: its.arguments.clone(),
             has_dropped_cursor: is_another,
@@ -439,6 +623,10 @@ impl Book {
         now_ms: u64,
         has_access: impl Fn(ThreadId) -> bool,
     ) -> Vec<(AutomationId, EventOutcome)> {
+        let usual_ms = match self.is_requested(id, now_ms) {
+            true => SHORTEST_INTERVAL_MS,
+            false => USUAL_AUTOMATIC_INTERVAL_MS,
+        };
         let Some(subscription) = self.subscriptions.get_mut(&id) else {
             return vec![];
         };
@@ -471,7 +659,7 @@ impl Book {
             1.. => NEXT_PAGE_MS,
             0 => page
                 .next_poll_ms
-                .unwrap_or_default()
+                .unwrap_or(usual_ms)
                 .clamp(SHORTEST_INTERVAL_MS, LONGEST_INTERVAL_MS),
         };
         *progress = Progress {
@@ -529,6 +717,10 @@ impl Book {
         progress.next_ms = now_ms + wait_ms;
     }
 
+    pub fn rest(&mut self, id: EventSubscriptionId, now_ms: u64) {
+        self.fail(id, Some(LONGEST_RETRY_AFTER_MS), now_ms);
+    }
+
     pub fn fail_as_not_found(&mut self, id: EventSubscriptionId, now_ms: u64) -> bool {
         self.fail(id, None, now_ms);
         let subscription = self.subscriptions.get_mut(&id);
@@ -537,7 +729,8 @@ impl Book {
 
     pub fn end(&mut self, id: EventSubscriptionId, why: &str, is_over: impl Fn(ThreadId) -> bool) {
         for (thread, listener) in self.listeners_of_mut(id) {
-            if is_over(thread) && listener.outcome.ended.is_none() {
+            let waits = !listener.waits.is_empty() || !listener.is_automatic;
+            if waits && is_over(thread) && listener.outcome.ended.is_none() {
                 listener.outcome.ended = Some(why.to_owned());
             }
         }
@@ -550,7 +743,12 @@ impl Book {
     pub fn forget_unused(&mut self, now_ms: u64) {
         self.listeners.retain(|_, its| {
             let is_told = its.waits.is_empty() && its.outcome.says_only_that_it_ended();
-            !is_told && now_ms < its.forgotten_ms()
+            let is_forgotten = its.forgotten_ms().is_some_and(|at| now_ms >= at);
+            let goes_on = its.is_automatic || its.is_withdrawn;
+            if goes_on && is_forgotten {
+                its.drop_waits(now_ms, |_| true);
+            }
+            goes_on || !is_told && !is_forgotten
         });
         let threads = self.listeners.keys().map(|(id, _)| *id);
         let automations = self.automations.values().map(|(id, _)| *id);

@@ -26,6 +26,7 @@ pub struct ReceivedPoll {
     pub arguments: Value,
     pub cursor: Option<String>,
     pub authorization: Option<String>,
+    pub baggage: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -128,11 +129,15 @@ impl EventServer {
                 kept_from: 0,
             })),
         };
-        let router = Router::new()
-            .route("/mcp", post(answer).delete(async || StatusCode::NO_CONTENT))
-            .with_state(server.clone());
+        let router = server.router();
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         server
+    }
+
+    pub fn router(&self) -> Router {
+        Router::new()
+            .route("/mcp", post(answer).delete(async || StatusCode::NO_CONTENT))
+            .with_state(self.clone())
     }
 
     pub fn url(&self) -> String {
@@ -320,6 +325,7 @@ async fn answer(
                 arguments: params["arguments"].clone(),
                 cursor: params["cursor"].as_str().map(str::to_owned),
                 authorization: header(&headers, AUTHORIZATION.as_str()).map(str::to_owned),
+                baggage: params["_meta"]["baggage"].as_str().map(str::to_owned),
             });
             if let Some(failure) = &state.fails_polls {
                 return failure.response(id);

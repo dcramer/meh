@@ -1,8 +1,8 @@
 mod book;
 mod store;
 
-pub use book::{Arrived, Book, EventWait, MOST_EVENTS, Poll, Subscribed};
-pub use store::{AUTOMATION_TABLES, TABLES};
+pub use book::{Arrived, Book, EventWait, MOST_AUTOMATIC, MOST_EVENTS, Poll, Subscribed};
+pub use store::{AUTOMATION_TABLES, TABLES, THREAD_SUBSCRIPTIONS};
 
 use crate::{Result, Step, View, base::Tx};
 use meh_link::shared::ToolOwner;
@@ -10,12 +10,20 @@ use meh_proto::id::{DeviceId, EventSubscriptionId, ThreadId};
 use std::collections::BTreeMap;
 
 const MOST_POLLS_OF_ONE_OWNER: usize = 2;
+const MOST_AUTOMATIC_POLLS: usize = 2;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Polling {
+    owner: ToolOwner,
+    until_ms: u64,
+    is_automatic: bool,
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
     book: Book,
-    polling: BTreeMap<EventSubscriptionId, (ToolOwner, u64)>,
-    rate_limited_until: BTreeMap<ToolOwner, u64>,
+    polling: BTreeMap<EventSubscriptionId, Polling>,
+    rate_limited_until: BTreeMap<(ToolOwner, bool), u64>,
     online_since: BTreeMap<DeviceId, u64>,
 }
 
@@ -32,29 +40,69 @@ impl State {
         self.online_since.get(&device).copied()
     }
 
-    pub fn has_room(&self, owner: ToolOwner, now_ms: u64) -> bool {
-        let polling = self.polling.values();
-        let of_it = polling.filter(|(its, until_ms)| *its == owner && *until_ms > now_ms);
-        of_it.count() < MOST_POLLS_OF_ONE_OWNER
+    pub fn has_room(&self, owner: ToolOwner, is_automatic: bool, now_ms: u64) -> bool {
+        let is_there = |id: &EventSubscriptionId| self.book.subscriptions.contains_key(id);
+        let polling = self.polling.iter().filter(|(id, _)| is_there(id));
+        let polling = polling.map(|(_, its)| its);
+        let polling = polling.filter(|its| its.until_ms > now_ms);
+        let of_owner = polling.clone().filter(|its| its.owner == owner).count();
+        let automatic = polling.filter(|its| its.is_automatic).count();
+        match is_automatic {
+            true => of_owner + 1 < MOST_POLLS_OF_ONE_OWNER && automatic < MOST_AUTOMATIC_POLLS,
+            false => of_owner < MOST_POLLS_OF_ONE_OWNER,
+        }
     }
 
-    pub fn begin_poll(&mut self, id: EventSubscriptionId, owner: ToolOwner, until_ms: u64) {
-        self.polling.insert(id, (owner, until_ms));
+    pub fn begin_poll(
+        &mut self,
+        id: EventSubscriptionId,
+        owner: ToolOwner,
+        is_automatic: bool,
+        until_ms: u64,
+    ) {
+        let polling = Polling {
+            owner,
+            until_ms,
+            is_automatic,
+        };
+        let subscriptions = &self.book.subscriptions;
+        self.polling.retain(|id, _| subscriptions.contains_key(id));
+        self.polling.insert(id, polling);
+    }
+
+    pub fn began_as_automatic(&self, id: EventSubscriptionId) -> bool {
+        self.polling.get(&id).is_some_and(|its| its.is_automatic)
+    }
+
+    pub fn overdue_automatic(
+        &self,
+        after: EventSubscriptionId,
+        now_ms: u64,
+    ) -> Option<EventSubscriptionId> {
+        self.book.overdue_automatic(now_ms, |id, owner| {
+            id != after
+                && !self.polling.contains_key(&id)
+                && self.has_room(owner, true, now_ms)
+                && self.limited_until(owner, true) <= now_ms
+        })
     }
 
     pub fn end_poll(&mut self, id: EventSubscriptionId) {
         self.polling.remove(&id);
     }
 
-    pub fn limited_until(&self, owner: ToolOwner) -> u64 {
-        self.rate_limited_until
-            .get(&owner)
-            .copied()
-            .unwrap_or_default()
+    pub fn limited_until(&self, owner: ToolOwner, is_automatic: bool) -> u64 {
+        let until = |of| self.rate_limited_until.get(&(owner, of)).copied();
+        let requested_ms = until(false).unwrap_or_default();
+        match is_automatic {
+            true => requested_ms.max(until(true).unwrap_or_default()),
+            false => requested_ms,
+        }
     }
 
-    pub fn limit(&mut self, owner: ToolOwner, until_ms: u64) {
-        let until = self.rate_limited_until.entry(owner).or_default();
+    pub fn limit(&mut self, owner: ToolOwner, is_automatic: bool, until_ms: u64) {
+        let until = self.rate_limited_until.entry((owner, is_automatic));
+        let until = until.or_default();
         *until = (*until).max(until_ms);
     }
 }

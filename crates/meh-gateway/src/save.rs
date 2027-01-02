@@ -745,7 +745,7 @@ impl Core {
             }
         }
         if are_event_automations {
-            crate::workflows::events::schedule_automations(&mut self.view());
+            crate::workflows::events::schedule_subscriptions(&mut self.view());
         }
         if are_new_settings || are_new_spaces {
             sync::settings(&mut self.view());

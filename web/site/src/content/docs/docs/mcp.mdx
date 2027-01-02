@@ -76,8 +76,9 @@ have it yet. An agent can wait for such an event with its [`wait` tool](/docs/ag
 it once the event comes. An automation can start from one in place of a schedule. Automations are behind a toggle under
 **Experimental** in Advanced settings.
 
-The gateway asks the service for new events, so they arrive even when every worker and app is off. It asks once for all threads and
-automations that want the same event, every 30 seconds unless the service wants to be asked less often. An event can therefore
+The gateway asks the service for new events, so they arrive even when every worker and app is off. It asks for each thread by itself and
+once for all automations that want the same event, every 30 seconds unless the service wants to be asked less often. For events that
+an [extension](/docs/extensions/building/#events-for-every-thread) names for every thread, that's once a minute. An event can therefore
 take a minute or more to arrive. If a worker is offline, the event waits on the gateway until it's back.
 
 After the gateway was off, it goes on where it stopped if the service keeps its past events. If the service can't say what was
