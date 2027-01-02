@@ -9,6 +9,7 @@ use meh_link::{
     },
     shared::ToolOwner,
 };
+use serde_json::Value;
 
 pub const LATE_THRESHOLD_MS: u64 = 2 * 60 * 1000;
 pub const SHORT_INTERVAL_CUTOFF_MS: u64 = 6 * 60 * 60 * 1000;
@@ -467,9 +468,6 @@ pub fn evaluate_miss_policy(
     scheduled_for_ms: u64,
     now_ms: u64,
 ) -> Result<MissDecision, String> {
-    if schedule.is_event() {
-        return Ok(MissDecision::RunNow);
-    }
     let tz = parse_timezone(&envelope.timezone)?;
     if !within_all_active_hours(
         effective_active_hours,
@@ -569,6 +567,10 @@ pub fn schedule_cadence_floor_ms(
     }
 }
 
+fn has_arguments(arguments: &Value) -> bool {
+    arguments.as_object().is_some_and(|all| !all.is_empty())
+}
+
 pub fn describe_schedule(
     schedule: &AutomationSchedule,
     owner_name: impl Fn(ToolOwner) -> String,
@@ -593,7 +595,10 @@ pub fn describe_schedule(
             arguments,
         } => {
             let owner = owner_name(*whose);
-            format!("when `{name}` happens in {owner}, with {arguments}")
+            match has_arguments(arguments) {
+                true => format!("when `{name}` happens in {owner}, with {arguments}"),
+                false => format!("when `{name}` happens in {owner}"),
+            }
         }
         AutomationSchedule::Unknown => "unknown".to_owned(),
     }
