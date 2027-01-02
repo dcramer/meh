@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import test from 'node:test';
-import { andWhatUsesThem, changedBy, compilesAndroid, cratesHere, extensionsToTest, folderOf, formatCommand, inTree, LINT, lintedForAMac, linksForAMac, quickCheckSpecs, rulesCommand, scriptTestsFor, touchesAHarness, whatAMacLinks } from './checks.mjs';
+import { andWhatUsesThem, changedBy, compilesAndroid, cratesHere, extensionsToTest, folderOf, formatCommand, inTree, LINT, lintedForAMac, linksForAMac, partsOf, quickCheckSpecs, rulesCommand, scriptTestsFor, touchesAHarness, whatAMacLinks } from './checks.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const crates = cratesHere();
@@ -119,6 +119,14 @@ test('the Windows app is linted when a crate it is built from changed', () => {
   const tree = 'meh-app v0.1.0 (/one/crates/meh-app)\nmeh-link v0.1.0 (/one/crates/meh-link)\nserde v1.0.0\nmeh-link v0.1.0 (/one/crates/meh-link) (*)';
   assert.deepEqual(inTree(tree, ['mehd', 'meh-link', 'meh-app']), ['meh-link', 'meh-app']);
   assert.deepEqual(inTree(tree, ['mehd', 'meh-phone', 'meh']), []);
+});
+
+test('the app is tested apart from the rest, which a release builds without it, and only what a change can affect', () => {
+  const tree = 'meh-app v0.1.0 (/one/crates/meh-app)\nmeh-link v0.1.0 (/one/crates/meh-link)\nserde v1.0.0';
+  assert.deepEqual(partsOf(['mehd'], tree), ['rest']);
+  assert.deepEqual(partsOf(['meh-app'], tree), ['app']);
+  assert.deepEqual(partsOf(['meh-link'], tree), ['rest', 'app']);
+  assert.match(readFileSync(join(root, 'scripts/release-check.sh'), 'utf8'), / scripts\/nextest\.sh rest$/m);
 });
 
 test('what a Mac runs is linted for one, but for what only a Mac can build', () => {

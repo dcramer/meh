@@ -8,7 +8,14 @@ fail() { echo "$*" >&2; exit 1; }
 [ "${usage_staged:-}${usage_clean:-}" != truetrue ] || fail '--clean is about the last commit, and --staged about what is not in one yet. Take one of them'
 if [ -n "${usage_name:-}" ]; then
   [ -z "${usage_staged:-}${usage_clean:-}" ] || fail 'give a name, --staged or --clean, not two of them'
-  exec cargo nextest run --locked --workspace "$usage_name"
+  none_found=4
+  rest=0
+  scripts/nextest.sh rest "$usage_name" || rest=$?
+  case $rest in 0 | "$none_found") ;; *) exit $rest ;; esac
+  app=0
+  scripts/nextest.sh app "$usage_name" || app=$?
+  [ $app != $none_found ] || exit $rest
+  exit $app
 fi
 case "$*" in '' | --staged) ;; *) fail 'mise test --help says what it takes' ;; esac
 [ "${usage_clean:-}" != true ] || exec scripts/clean-clone.sh

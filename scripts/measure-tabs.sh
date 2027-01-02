@@ -7,8 +7,8 @@ traced=$(mktemp)
 trap 'rm -f "$traced"' EXIT
 tests=${1:-}
 if [ -z "$tests" ]; then
-  cargo test --locked --workspace --release --test all --no-run
-  tests=$(cargo test --locked --workspace --release --test all --no-run --message-format json 2> /dev/null |
+  cargo test --locked --workspace --exclude meh-app --exclude meh-app-web --release --test all --no-run
+  tests=$(cargo test --locked --workspace --exclude meh-app --exclude meh-app-web --release --test all --no-run --message-format json 2> /dev/null |
     node -e 'require("readline").createInterface({ input: process.stdin }).on("line", (line) => { const it = JSON.parse(line); if (it.executable && it.target.name === "all" && it.package_id.includes("mehd")) console.log(it.executable); })')
 fi
 cd crates/mehd

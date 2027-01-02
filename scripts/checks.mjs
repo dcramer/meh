@@ -15,7 +15,7 @@ const PAGES = 'meh-pages';
 const BUILT_INTO_NOTHING = [
   /^(\.agents|\.claude|\.githooks|\.github|android|brand|docs|ios|meh-identity|meh-public-artifacts|release-notes|rules|web\/site)\//,
   /^extensions\/[^/]+\/test\//,
-  /^scripts\/(?!agents-for-tests|commands-for-tests|checks|keep-log|room-for-tests|group-for-tests|one-test|skipped|staged)/,
+  /^scripts\/(?!agents-for-tests|commands-for-tests|checks|keep-log|nextest|room-for-tests|group-for-tests|one-test|skipped|staged)/,
   /^[^/]+\.md$/,
   /^(\.gitignore|LICENSE|deny\.toml|sgconfig\.yml)$/,
 ];
@@ -306,7 +306,7 @@ const succeeds = (program, ...args) => {
 
 const has = (program) => succeeds('sh', '-c', 'command -v "$1"', 'sh', program);
 
-const NEXTEST = ['cargo', 'nextest', 'run', '--locked', '--workspace', '--all-targets'];
+const nextest = (part, ...args) => ['scripts/nextest.sh', part, '--all-targets', ...args];
 
 export const LINT = 'cargo clippy --locked --workspace --all-targets';
 const WINDOWS = ['--locked', '-p', APP, '--target', 'x86_64-pc-windows-gnu'];
@@ -341,10 +341,21 @@ async function lintForAMac(crates) {
   await run('clippy for a Mac', lint, { ...REFUSES_WARNINGS, CARGO_ZIGBUILD_ZIG_PATH: zig });
 }
 
-async function buildTests(crates) {
+const APPS = [APP, 'meh-app-web'];
+export const partsOf = (crates, appTree) => [
+  ...([...crates].some((name) => !APPS.includes(name)) ? ['rest'] : []),
+  ...(inTree(appTree, [...crates]).length ? ['app'] : []),
+];
+
+const appTree = () => run('what the app is built from', ['cargo', 'tree', '--locked', '-p', APP, '-e', 'normal,build,dev', '--prefix', 'none']);
+
+async function buildTests(crates, parts) {
   await run('clippy', LINT.split(' '), REFUSES_WARNINGS);
+  const builds = async () => {
+    for (const part of parts) await run(`tests of the ${part} built`, nextest(part, '--no-run'));
+  };
   await together([
-    run('tests built', [...NEXTEST, '--no-run']),
+    builds(),
     lintForWindows(crates),
     lintForAMac(crates),
   ]);
@@ -380,12 +391,12 @@ async function linkForAMac(changes) {
 const AT_ONCE = Math.max(1, Math.floor(availableParallelism() / 2));
 const COSTS_OR_MEASURES = '/(^|::)real(_github)?::|::how_fast$/';
 
-async function testRust(chosen) {
+async function testRust(parts, chosen) {
   const list = resolve(root, 'target/skipped-tests');
   mkdirSync(dirname(list), { recursive: true });
   rmSync(list, { force: true });
   try {
-    await run('Rust tests', [...NEXTEST, '--test-threads', `${AT_ONCE}`, ...chosen], { MEH_TESTS_SKIPPED_GO_IN: list });
+    for (const part of parts) await run(`Rust tests of the ${part}`, nextest(part, '--no-tests', 'pass', '--test-threads', `${AT_ONCE}`, ...chosen), { MEH_TESTS_SKIPPED_GO_IN: list });
   } finally {
     tellSkipped(list);
   }
@@ -393,14 +404,15 @@ async function testRust(chosen) {
 
 async function check(changes, isStillThat = () => {}) {
   const { crates, browser } = changedBy(changes, cratesHere());
+  const parts = crates.size ? partsOf(crates, await appTree()) : [];
   const android = compilesAndroid(changes);
   const mac = process.platform === 'linux' && linksForAMac(changes);
   const harnesses = process.platform === 'linux' && touchesAHarness(changes);
-  await together([...(crates.size ? [buildTests(crates)] : []), ...(android ? [compileAndroid()] : []), ...(harnesses ? [run('the real agents', ['scripts/agents-for-tests.sh'])] : []), ...(mac ? [linkForAMac(changes)] : []), ...quickChecks(changes)]);
+  await together([...(crates.size ? [buildTests(crates, parts)] : []), ...(android ? [compileAndroid()] : []), ...(harnesses ? [run('the real agents', ['scripts/agents-for-tests.sh'])] : []), ...(mac ? [linkForAMac(changes)] : []), ...quickChecks(changes)]);
   isStillThat();
   const which = andWhatUsesThem(crates);
   const chosen = harnesses ? ['--run-ignored', 'all', '-E', `(${which}) - test(${COSTS_OR_MEASURES})`] : ['-E', which];
-  const tests = crates.size ? [() => testRust(chosen)] : [];
+  const tests = crates.size ? [() => testRust(parts, chosen)] : [];
   for (const name of extensionsToTest(changes, harnesses)) tests.push(() => testExtension(name));
   if (browser && succeeds(CHROME, '--version')) tests.push(() => run('conversation in a browser', ['npm', '--prefix', 'web/conversation', 'run', 'test:browser']));
   else if (browser) console.log('skipped the browser tests, which need a Chrome that starts. CHROME can say where it is');

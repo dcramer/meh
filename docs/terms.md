@@ -99,7 +99,7 @@ The tests in `mehd/tests/all/harness` run the real programs with a pretend model
 
 ```bash
 mise x -- scripts/agents-for-tests.sh
-mise x -- cargo nextest run --locked --workspace --run-ignored only -E 'package(mehd) & binary(all) & test(/^harness::/) - test(/real::/)'
+mise x -- scripts/nextest.sh rest --run-ignored only -E 'package(mehd) & binary(all) & test(/^harness::/) - test(/real::/)'
 ```
 
 Nothing runs the real Antigravity: `tests/data/antigravity.mjs` stands in for it. `harness::real::` uses the user's accounts

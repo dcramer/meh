@@ -13,7 +13,7 @@ Mac that others share.
 
 | What changed | Verify with |
 | --- | --- |
-| Rust in `crates/meh-phone` | `mise x -- cargo nextest run --locked --workspace -E 'package(meh-phone)'` |
+| Rust in `crates/meh-phone` | `mise x -- scripts/nextest.sh rest -E 'package(meh-phone)'` |
 | How a screen looks or reads | `mise ios shot` in `dark` and `light`, and wide with `--size 890x626` if the layout adapts |
 | `ios/Platform`, `ios/project.yml`, `#if`, or what's imported from Rust | `mise ios build` and `mise ios build --phone`, and the screen it affects |
 | How one feature behaves | Its test: `mise ios uitest ThreadTests/testAThreadIsRenamedPinnedAndArchived` |
