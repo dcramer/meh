@@ -1991,7 +1991,7 @@ pub(crate) mod tests {
     };
     use serde_json::json;
 
-    const NOBODY_LISTENS: &str = "https://127.0.0.1:9/";
+    const NOBODY_LISTENS: &str = "127.0.0.1:9";
 
     fn link() -> Link {
         let certificate = GatewayCertificate::generate().unwrap().fingerprint();

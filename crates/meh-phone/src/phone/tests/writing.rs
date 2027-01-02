@@ -59,6 +59,8 @@ fn words_stay_on_disk_when_the_message_couldnt_be_kept() {
     assert_eq!(bench.typed(&thread.to_string()), None);
     let kept = bench.on_disk(&thread.to_string());
     assert_eq!(kept.as_deref(), Some("One"));
+    let message = bench.actor.board.unsent(thread)[0].id;
+    bench.isnt_going(message);
     let mut trouble = None;
     for _ in 0..5 {
         bench.happens();

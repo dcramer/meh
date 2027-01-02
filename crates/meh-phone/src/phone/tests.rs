@@ -165,7 +165,7 @@ struct Bench {
     _runtime: tokio::runtime::Runtime,
 }
 
-const NOBODY_LISTENS: &str = "https://127.0.0.1:9/";
+const NOBODY_LISTENS: &str = "127.0.0.1:9";
 
 fn just_paired() -> Bench {
     let home = meh_testing::TestDir::new();
