@@ -41,6 +41,10 @@ test('events that happen after the first poll arrive once, in pages', async (t) 
   does('repeat');
   const again = (await poll({ cursor: rest.cursor })).result;
   assert.equal(again.events[0].eventId, rest.events[0].eventId);
+  does('page 50');
+  assert.equal(does('burst 25 ticket.created {"n":3}'), 'fired 25, the last is e29');
+  assert.equal((await poll({ cursor: again.cursor })).result.events.length, 25);
+  assert.throws(() => does('burst ticket.created'), /a number/);
 });
 
 test('it can lose events, change them and fail', async (t) => {
