@@ -1,34 +1,47 @@
 use super::{
     super::{
+        actions::CreateAutomationAction,
         dispatch::{run_now, tick_one},
-        worker_api::{check_create, report_run_for_agent},
+        requests::update_automation,
+        worker_api::{check_create, propose_create_for_agent, report_run_for_agent},
     },
     every_hour, run_of,
 };
 use crate::{
-    Gateway, Keep, While,
+    Core, Gateway, Keep, While,
     base::{secrets::SecretId, work::Next},
     components::{automations, events as subscriptions},
     now_ms,
-    test_harness::{Adds, Bench, Worker, connector, hello, project},
-    workflows::events,
+    shared::{
+        access::Caller,
+        permissions::{self, GuardedAction as _},
+    },
+    test_harness::{Adds, Bench, Worker, connector, hello, joins, project, summary},
+    workflows::{
+        events,
+        permissions::{approve_permission, get_permission},
+    },
 };
 use meh_link::{
     api::{
-        GatewayRequest, StartThread, WorkerInfo,
+        GatewayRequest, Scope, StartThread, WorkerInfo,
         automations::{
-            AutomationDetail, AutomationReportInput, AutomationReportOutcome, AutomationSchedule,
-            CreateAutomationInput, MAX_EVENT_RUNS_PER_DAY, PausedReason, RunLifecycle, RunStatus,
+            AutomationApprovalEdit, AutomationDetail, AutomationReportInput,
+            AutomationReportOutcome, AutomationRun, AutomationSchedule, CreateAutomationInput,
+            MAX_EVENT_RUNS_PER_DAY, PausedReason, RunLifecycle, RunStatus, UpdateAutomation,
+            UpdateAutomationPatch,
         },
+        permissions::{ApprovePermission, GetPermission},
         settings::Change,
     },
+    pairing::DeviceKind,
     rpc::RpcError,
     shared::{LegacyScope, McpServer, Profile, ProjectScope, limits::LimitChange},
 };
 use meh_proto::{
     content::Block,
     event::EventOutcome,
-    id::{AutomationId, ProfileId, ProjectId, ThreadId},
+    id::{AutomationId, AutomationRunId, ProfileId, ProjectId, ThreadId},
     profile::{Account, Harness},
 };
 use meh_testing::EventServer;
@@ -153,6 +166,49 @@ impl Desk {
     fn book(&self) -> subscriptions::Book {
         self.gateway
             .with(|core| subscriptions::of(&core.view()).clone())
+    }
+
+    fn has_run_all_day(&self) {
+        let detail = self.its();
+        for _ in 0..MAX_EVENT_RUNS_PER_DAY {
+            let run = AutomationRun {
+                id: AutomationRunId::made_at(now_ms() - MINUTE_MS),
+                ..run_of(&detail, ThreadId::made_at(now_ms()), RunLifecycle::Running)
+            };
+            self.save(|step| {
+                automations::reserve_run(step, &run, &detail)?;
+                let quiet = RunStatus::Quiet;
+                automations::finish_run(step, run.id, quiet, None, None, now_ms(), &detail)?;
+                Ok(())
+            });
+        }
+    }
+
+    fn person(&self) -> Caller {
+        let app = joins(&self.gateway, 11, "laptop", DeviceKind::App);
+        let scopes = [Scope::Admin, Scope::Manage, Scope::Operate, Scope::Read];
+        self.gateway.lets_in(app, &scopes).unwrap()
+    }
+
+    async fn person_changes(&self, patch: UpdateAutomationPatch) {
+        let asked = UpdateAutomation {
+            automation: self.automation,
+            patch,
+        };
+        let changed = update_automation(self.gateway.clone(), self.person(), asked);
+        changed.await.unwrap();
+        self.follow();
+        self.polls().await;
+    }
+
+    fn input(&self, event: &str) -> CreateAutomationInput {
+        let input = json!({
+            "owner": {"project": self.project},
+            "name": "Triage",
+            "prompt": "Triage it",
+            "schedule": {"kind": "event", "whose": connector(), "name": event},
+        });
+        serde_json::from_value(input).unwrap()
     }
 
     async fn polls(&self) {
@@ -360,34 +416,115 @@ async fn turning_automations_off_stops_listening() {
 
 #[tokio::test]
 async fn too_many_runs_in_a_day_pause_it_until_a_person_resumes_it() {
-    let mut desk = Desk::with_automation().await;
-    let detail = desk.its();
-    for _ in 0..MAX_EVENT_RUNS_PER_DAY {
-        let run = run_of(&detail, ThreadId::made_at(now_ms()), RunLifecycle::Running);
-        desk.save(|step| {
-            automations::reserve_run(step, &run, &detail)?;
-            let quiet = RunStatus::Quiet;
-            automations::finish_run(step, run.id, quiet, None, None, now_ms(), &detail)?;
-            Ok(())
-        });
+    for paused_by_its_run in [false, true] {
+        let mut desk = Desk::with_automation().await;
+        desk.has_run_all_day();
+        if paused_by_its_run {
+            desk.changes(|its| {
+                its.definition.enabled = false;
+                its.definition.paused_reason = Some(PausedReason::Agent);
+            });
+        } else {
+            desk.happens(json!({})).await;
+            desk.ticks().await;
+            let why = desk.its().definition.paused_reason;
+            assert_eq!(why, Some(PausedReason::TooManyRuns));
+        }
+        assert_eq!(desk.waiting(), EventOutcome::default());
+        let resumes = UpdateAutomationPatch {
+            enabled: Some(true),
+            ..UpdateAutomationPatch::default()
+        };
+        desk.person_changes(resumes).await;
+        desk.happens(json!({"title": "Printer"})).await;
+        let (_, start) = desk.starts().await;
+        assert!(prompt(&start).contains("Printer"), "it counts anew");
     }
-    desk.happens(json!({})).await;
-    desk.ticks().await;
-    let its = desk.its();
-    assert_eq!(
-        its.definition.paused_reason,
-        Some(PausedReason::TooManyRuns)
-    );
-    assert_eq!(desk.waiting(), EventOutcome::default());
-    let paused_ms = its.progress.updated_at_ms;
-    meh_testing::until(async || now_ms(), |now| *now > paused_ms).await;
-    desk.changes(|its| {
-        its.definition.enabled = true;
-        its.definition.paused_reason = None;
-    });
+}
+
+#[tokio::test]
+async fn runs_on_a_schedule_dont_count_once_an_event_starts_it() {
+    let mut desk = Desk::new().await;
+    let on_event = desk.its_start();
+    let mut hourly = on_event.clone();
+    hourly.definition.schedule = AutomationSchedule::Interval {
+        every_ms: 60 * MINUTE_MS,
+    };
+    desk.save(|step| automations::insert_automation(step, &hourly));
+    desk.has_run_all_day();
+    let patch = UpdateAutomationPatch {
+        schedule: Some(on_event.definition.schedule),
+        ..UpdateAutomationPatch::default()
+    };
+    desk.person_changes(patch).await;
     desk.happens(json!({"title": "Printer"})).await;
     let (_, start) = desk.starts().await;
-    assert!(prompt(&start).contains("Printer"), "it counts anew");
+    assert!(prompt(&start).contains("Printer"));
+}
+
+#[tokio::test]
+async fn a_refused_run_gives_nothing_back_to_an_automation_that_changed() {
+    let changes: [fn(&mut AutomationDetail); 2] = [
+        |its| its.definition.enabled = false,
+        |its| {
+            its.definition.schedule = AutomationSchedule::Event {
+                whose: connector().into(),
+                name: CREATED.into(),
+                arguments: json!({"project": "web"}),
+            }
+        },
+    ];
+    for change in changes {
+        let mut desk = Desk::with_automation().await;
+        desk.happens(json!({})).await;
+        let (order, _) = desk.starts().await;
+        desk.changes(change);
+        desk.worker
+            .refuses(&desk.gateway, order, RpcError::from("no room"));
+        desk.runs(|its| its.progress.last_status == Some(RunStatus::Failed))
+            .await;
+        assert_eq!(desk.waiting(), EventOutcome::default());
+    }
+}
+
+#[tokio::test]
+async fn an_event_chosen_while_approving_is_checked_too() {
+    let desk = Desk::new().await;
+    let thread = ThreadId::made_at(30);
+    let info = desk.gateway.index().workers[&desk.worker.id].clone();
+    let its = summary(ProfileId::made_at(21));
+    let listed = (desk.project, its);
+    desk.worker
+        .reports(&desk.gateway, hello(info, [(thread, listed)]));
+    let asks = |core: &mut Core| {
+        propose_create_for_agent(core, thread, "call".into(), desk.input(CREATED))
+    };
+    let permission = desk.gateway.with(asks).unwrap().permission.unwrap();
+    let person = desk.person();
+    let asked = GetPermission { permission };
+    let question = get_permission(desk.gateway.clone(), person.clone(), asked);
+    let question = question.await.unwrap();
+    assert!(!question.question.text.contains("null"));
+    let edit = AutomationApprovalEdit {
+        schedule: Some(desk.input("ticket.burned").schedule),
+        ..AutomationApprovalEdit::default()
+    };
+    let approves = ApprovePermission {
+        permission,
+        hash: question.hash,
+        format: question.format,
+        leaves_out: Default::default(),
+        automation: Some(Box::new(edit)),
+    };
+    approve_permission(desk.gateway.clone(), person, approves)
+        .await
+        .unwrap();
+    let approved = desk
+        .gateway
+        .with(|core| permissions::approved::<CreateAutomationAction>(&core.view(), permission));
+    let look = permissions::Look::new(desk.gateway.clone());
+    let why = CreateAutomationAction::prepare(&look, &approved.unwrap().unwrap()).await;
+    assert!(why.unwrap_err().to_string().contains("no event called"));
 }
 
 #[tokio::test]
@@ -445,18 +582,7 @@ async fn run_now_of(gateway: Gateway, id: AutomationId) {
 #[tokio::test]
 async fn only_an_event_that_can_come_is_accepted() {
     let desk = Desk::new().await;
-    let asked = |name: &str| {
-        let definition = json!({
-            "owner": {"project": desk.project},
-            "name": "Triage",
-            "prompt": "Triage it",
-            "schedule": {
-                "kind": "event", "whose": connector(), "name": name,
-            },
-        });
-        serde_json::from_value::<CreateAutomationInput>(definition)
-    };
-    let asked = |name: &str| asked(name).unwrap();
+    let asked = |name: &str| desk.input(name);
     check_create(&desk.gateway, &asked(CREATED)).await.unwrap();
     let why = check_create(&desk.gateway, &asked("ticket.burned")).await;
     assert!(why.unwrap_err().to_string().contains("no event called"));

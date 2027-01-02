@@ -197,7 +197,7 @@ fn has_run_too_often(
     now: u64,
 ) -> Result<Option<Vec<ThreadId>>> {
     let since_ms = now.saturating_sub(EVENT_RUNS_COUNT_FOR_MS);
-    let since_ms = since_ms.max(detail.progress.resumed_at_ms.unwrap_or_default());
+    let since_ms = since_ms.max(detail.progress.runs_count_from_ms.unwrap_or_default());
     let most = MAX_EVENT_RUNS_PER_DAY;
     let runs = view.read(|db| automations::runs_since(db, detail.id, since_ms, most))?;
     let threads = || runs.iter().filter_map(|(_, thread)| *thread).collect();

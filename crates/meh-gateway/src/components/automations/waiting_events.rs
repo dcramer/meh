@@ -135,7 +135,7 @@ pub(super) fn forget_events_of_run(step: &mut Step, run: &AutomationRun) -> Resu
     forget(step, run.automation_id, &run.id.to_string())
 }
 
-pub(super) fn forget_waiting_events(step: &mut Step, automation: AutomationId) -> Result<()> {
+fn forget_waiting_events(step: &mut Step, automation: AutomationId) -> Result<()> {
     forget(step, automation, UNCLAIMED)
 }
 
@@ -147,9 +147,9 @@ pub(super) fn forget_all_events(step: &mut Step, automation: AutomationId) -> Re
     Ok(())
 }
 
-pub fn forget_all_waiting_events(step: &mut Step) -> Result<()> {
+pub fn forget_events_of_all(step: &mut Step) -> Result<()> {
     step.tx()
-        .execute("DELETE FROM automation_events WHERE run = ?1", [UNCLAIMED])
+        .execute("DELETE FROM automation_events", [])
         .map_err(StoreError::from)?;
     Ok(())
 }

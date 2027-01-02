@@ -21,7 +21,6 @@ pub const MAX_CONSECUTIVE_FAILURES: u32 = 3;
 pub const MAX_EVENT_NAME_BYTES: usize = 256;
 pub const MAX_EVENT_ARGUMENTS_BYTES: usize = 8 * 1024;
 pub const MAX_EVENTS_PER_RUN: usize = 20;
-pub const MAX_EVENT_BYTES: usize = 16 * 1024;
 pub const MAX_EVENTS_BYTES_PER_RUN: usize = 64 * 1024;
 pub const MAX_EVENT_RUNS_PER_DAY: usize = 48;
 
@@ -292,7 +291,7 @@ pub struct AutomationProgress {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state_json: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub resumed_at_ms: Option<u64>,
+    pub runs_count_from_ms: Option<u64>,
     pub created_at_ms: u64,
     pub updated_at_ms: u64,
 }

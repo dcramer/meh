@@ -2140,7 +2140,7 @@ mod tests {
             let its = automations::load_one(&store.durable, automation).unwrap();
             let its = its.expect("it's still there");
             assert_eq!(
-                (its.next_run_ms, its.progress.resumed_at_ms),
+                (its.next_run_ms, its.progress.runs_count_from_ms),
                 (Some(5), None)
             );
             let waiting = automations::waiting_events(&store.durable, automation);
