@@ -5,6 +5,7 @@ use super::{
 use crate::{
     GatewayError, Result, Step, View,
     base::stored_values::{ValueKind, set},
+    now_ms,
     shared::threads::Turned,
 };
 use meh_link::api::{GatewayRequest, Listed, ThreadCommand, gateway_rpc};
@@ -26,6 +27,11 @@ pub struct Wanted {
 }
 
 impl Wanted {
+    pub fn since_now(archived: Option<Archived>, known: Option<Self>) -> Self {
+        let at_ms = now_ms().max(known.map_or(0, |known| known.at_ms + 1));
+        Self { archived, at_ms }
+    }
+
     pub fn is_due(&self, summary: &Summary) -> bool {
         let is_open = summary.archived.is_none();
         match self.archived {
@@ -105,6 +111,15 @@ pub fn wants(step: &mut Step, thread: ThreadId, wanted: Wanted) -> Result<Option
         before: Some(before),
         now,
     }))
+}
+
+pub fn wants_now(
+    step: &mut Step,
+    thread: ThreadId,
+    archived: Option<Archived>,
+) -> Result<Option<Turned>> {
+    let known = step.mine::<State>().listing.wanted.get(&thread).copied();
+    wants(step, thread, Wanted::since_now(archived, known))
 }
 
 pub fn has_done(step: &mut Step, thread: ThreadId, wanted: Wanted) -> Result<()> {

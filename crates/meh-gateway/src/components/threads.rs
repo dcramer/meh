@@ -22,7 +22,7 @@ pub use answers::{
     answer_is_over, answer_was_refused, has_answers, hold_answer, is_as_said, may_go,
     waiting_answers, was_last_said,
 };
-pub use archiving::{Wanted, has_done, is_wanted, wanted_on, wants};
+pub use archiving::{Wanted, has_done, is_wanted, wanted_on, wants, wants_now};
 pub use changing::{
     Changed, changes, changes_after, changes_on, did_change, forget_notes, is_taken_back,
     is_too_late, still_changes, waits_with,

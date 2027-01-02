@@ -6,8 +6,8 @@ use crate::{
         cleanup::tidies,
         reports::has_measured,
         threads::{
-            archive_thread, delete_threads, expire_threads, mark_unread, restore_thread, searches,
-            start_thread,
+            archive_thread, delete_threads, does_whats_clicked, expire_threads, mark_unread,
+            restore_thread, searches, start_thread,
         },
     },
 };
@@ -103,6 +103,43 @@ impl Home {
 
     pub(super) fn is_listed(&self, thread: ThreadId) -> bool {
         self.gateway.index().threads.contains_key(&thread)
+    }
+
+    fn clock_goes_back(&self, thread: ThreadId) -> u64 {
+        self.gateway.with(|core| {
+            let wanted = threads::is_wanted(&core.view(), thread).unwrap();
+            let other = wanted.archived.is_none().then_some(Archived::ByHand);
+            let at_ms = wanted.at_ms + 60_000;
+            let later = threads::Wanted { at_ms, ..wanted };
+            for asked in [
+                threads::Wanted {
+                    archived: other,
+                    at_ms,
+                },
+                later,
+            ] {
+                core.save(crate::While::ItsTheGateway, crate::Keep::ForSure, |step| {
+                    threads::wants(step, thread, asked)
+                })
+                .unwrap();
+            }
+            assert_eq!(threads::is_wanted(&core.view(), thread), Some(later));
+            at_ms
+        })
+    }
+
+    fn asked_at(&self, thread: ThreadId) -> u64 {
+        let wanted = |core: &mut Core| threads::is_wanted(&core.view(), thread);
+        self.gateway.with(wanted).unwrap().at_ms
+    }
+
+    fn clicks_what_sends(&self, thread: ThreadId) {
+        let text = "Look again".to_owned();
+        let said = vec![meh_extensions::Say::Send { text }];
+        let caller = self.someone();
+        self.gateway
+            .with(|core| does_whats_clicked(core, &caller, (thread, "review"), said, |_, _| Ok(())))
+            .unwrap();
     }
 
     pub(super) fn is_waiting_to_hear(&self, thread: ThreadId) -> bool {
@@ -395,6 +432,30 @@ async fn restoring_wins_from_an_archive_its_device_may_have_heard() {
     let waits = async || home.is_waiting_to_hear(thread);
     meh_testing::until(waits, |waits| !waits).await;
     assert_eq!(home.archived(thread), None);
+}
+
+#[tokio::test]
+async fn whats_asked_last_wins_also_once_the_clock_went_back() {
+    for how in ["restores", "writes", "clicks"] {
+        let home = Home::new();
+        home.lists();
+        home.works();
+        let thread = home.start.id;
+        home.is_off();
+        home.archives().await.unwrap();
+        let before = home.clock_goes_back(thread);
+        match how {
+            "restores" => home.restores(thread).await.unwrap(),
+            "writes" => home.writes(None).await.unwrap(),
+            _ => home.clicks_what_sends(thread),
+        }
+        assert_eq!(home.archived(thread), None, "{how}");
+        assert!(home.asked_at(thread) > before, "{how}");
+        let before = home.clock_goes_back(thread);
+        home.archives().await.unwrap();
+        assert_eq!(home.archived(thread), Some(Archived::ByHand));
+        assert!(home.asked_at(thread) > before, "{how}");
+    }
 }
 
 #[tokio::test]

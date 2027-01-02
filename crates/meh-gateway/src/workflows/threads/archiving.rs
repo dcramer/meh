@@ -3,7 +3,7 @@ use crate::{
     Core, Gateway, GatewayError, Keep, Result, Step, View, While,
     base::work::Did,
     components::threads::{self, Wanted},
-    log_error, now_ms,
+    log_error,
     shared::{
         access::Caller,
         api::{isnt_expired, tells, where_it_runs},
@@ -36,15 +36,16 @@ pub async fn archive_thread(
     if gateway.with(|core| takes_back_a_start(core, &caller, thread))? {
         return Ok(PutAway::default());
     }
-    let archived = since_now(Some(Archived::ByHand));
-    let (device, wanted) = gateway.with(|core| {
+    let (device, archived, wanted) = gateway.with(|core| {
         let device = where_it_runs(&core.view(), thread)?;
         let along = reopened_below(core, thread, device).into_iter();
-        let along = along.map(|id| (id, since_now(Some(Archived::WithParent))));
+        let view = core.view();
+        let along = along.map(|id| (id, since_now(&view, id, Some(Archived::WithParent))));
         let along: Vec<_> = along.collect();
+        let archived = since_now(&view, thread, Some(Archived::ByHand));
         let wanted = instead_of_what_waits(core, thread, archived)?;
         wants(core, While::ItsTheGateway, along)?;
-        Result::Ok((device, wanted))
+        Result::Ok((device, archived, wanted))
     })?;
     let (what, within) = archived.order(thread);
     let told = tells(&gateway, &caller, device, what, within).await;
@@ -104,9 +105,8 @@ fn takes_back_a_start(core: &mut Core, caller: &Caller, thread: ThreadId) -> Res
     }
 }
 
-fn since_now(archived: Option<Archived>) -> Wanted {
-    let at_ms = now_ms();
-    Wanted { archived, at_ms }
+fn since_now(view: &View, thread: ThreadId, archived: Option<Archived>) -> Wanted {
+    Wanted::since_now(archived, threads::is_wanted(view, thread))
 }
 
 pub(super) fn is_a_space(threads: &Threads, thread: ThreadId) -> bool {
@@ -213,7 +213,7 @@ pub fn archives_along(core: &mut Core, among: &BTreeSet<ThreadId>) {
 pub fn comes_back_along(step: &mut Step, thread: ThreadId) -> Result<Option<Turned>> {
     let listed = step.index().threads.get(&thread);
     match listed.is_some_and(|its| its.summary.archived.is_some()) {
-        true => threads::wants(step, thread, since_now(None)),
+        true => threads::wants_now(step, thread, None),
         false => Ok(None),
     }
 }
@@ -233,7 +233,8 @@ pub fn comes_back_for(
             Err(RpcError::from(ThreadValidationError::TooLate(StaleReason::Archived)).into())
         }
         None if is_archived && (is_wanted_so || has_to_wait) => {
-            wants(core, While::ItsTheGateway, vec![(thread, since_now(None))])
+            let open = Wanted::since_now(None, wanted);
+            wants(core, While::ItsTheGateway, vec![(thread, open)])
         }
         _ => Ok(()),
     }
@@ -253,12 +254,13 @@ async fn restores(
     thread: ThreadId,
     device: DeviceId,
 ) -> Result<()> {
-    let open = since_now(None);
-    let wanted = gateway.with(|core| {
-        if !core.view().is_linked(device) {
-            return Ok(None);
+    let (open, wanted) = gateway.with(|core| {
+        let view = core.view();
+        let open = since_now(&view, thread, None);
+        if !view.is_linked(device) {
+            return Ok((open, None));
         }
-        instead_of_what_waits(core, thread, open)
+        Result::Ok((open, instead_of_what_waits(core, thread, open)?))
     })?;
     let (what, within) = open.order(thread);
     let told = tells(gateway, caller, device, what, within).await;
