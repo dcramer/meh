@@ -6,6 +6,10 @@ command = { command-line = "scripts/room-for-tests.sh", relative-to = "workspace
 [scripts.setup.group]
 command = { command-line = "scripts/group-for-tests.sh", relative-to = "workspace-root" }
 
+# macOS scans a new program when it first starts. That takes 5 s or more for a debug mehd, out of the 10 s a runner has to start
+[scripts.setup.first-start]
+command = { command-line = "scripts/first-start-for-tests.sh", relative-to = "workspace-root" }
+
 [scripts.wrapper.one-test]
 command = { command-line = "scripts/one-test.sh 2000 20", relative-to = "workspace-root" }
 
@@ -23,6 +27,11 @@ platform = { host = "cfg(unix)" }
 filter = "all()"
 setup = ["room", "group"]
 run-wrapper = "one-test"
+
+[[profile.default.scripts]]
+platform = { host = 'cfg(target_os = "macos")' }
+filter = "package(mehd) & binary(all)"
+setup = "first-start"
 
 [[profile.default.overrides]]
 filter = 'binary(all) & test(/^harness::claude::(only|headers|an)_|^harness::hearing::/)'
