@@ -174,9 +174,19 @@ impl Its {
 
     async fn clicks_while(&self, activations: &[bool], window: AnyWindowHandle, cx: &mut AsyncApp) {
         let position = self.button(self.shows.button(), cx);
-        let button = MouseButton::Left;
+        self.is_pressed_at(position, activations, window, cx).await;
+        self.is_released_at(position, cx).await;
+    }
+
+    async fn is_pressed_at(
+        &self,
+        position: Point<Pixels>,
+        activations: &[bool],
+        window: AnyWindowHandle,
+        cx: &mut AsyncApp,
+    ) {
         let down = MouseDownEvent {
-            button,
+            button: MouseButton::Left,
             position,
             click_count: 1,
             ..MouseDownEvent::default()
@@ -189,8 +199,11 @@ impl Its {
             });
             draws(2, window, cx).await;
         }
+    }
+
+    async fn is_released_at(&self, position: Point<Pixels>, cx: &mut AsyncApp) {
         let up = MouseUpEvent {
-            button,
+            button: MouseButton::Left,
             position,
             click_count: 1,
             ..MouseUpEvent::default()
@@ -434,7 +447,10 @@ fn the_click_that_brings_the_window_back_says_yes(name: &str, shows: Shows) {
         its.is_reading_it(cx);
         its.does(cx, |shell, _, _| shell.follow_activation(false));
         its.has_read_it(cx);
-        its.clicks_while(&[true], window, cx).await;
+        let button = its.button(its.shows.button(), cx);
+        its.is_pressed_at(button, &[true], window, cx).await;
+        its.has_read_it(cx);
+        its.is_released_at(button, cx).await;
         let waits = Some(PermissionStage::Waiting);
         assert_eq!(stage(cx), waits, "it wasn't read before");
         assert!(

@@ -707,7 +707,7 @@ impl Shell {
         }));
         let is_ready = dialog.is_ready(cx);
         let turn = its.agree(does.to_owned()).map(|does| {
-            ui::button("turn-skill-on", does, Weight::Main, cx)
+            ui::button(("turn-skill-on", its.revision), does, Weight::Main, cx)
                 .unavailable(!is_ready, Weight::Main, cx)
                 .children(ui::working(its.waits, cx))
                 .on_click(cx.listener(|shell, click, window, cx| {
