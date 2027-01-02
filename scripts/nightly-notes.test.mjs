@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { write } from './nightly-notes.mjs';
 import { commits } from './nightly-notes/commits.mjs';
+import { contributors, identities } from './nightly-notes/contributors.mjs';
 
 let repo;
 const git = (...args) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args], { cwd: repo, encoding: 'utf8' }).trim();
@@ -91,6 +92,40 @@ test('a busy day stays short, and says how much it leaves out', () => {
   const { page } = notes(from);
   assert.equal(page.match(/^- /gm).length, 12);
   assert.match(page, /\n\nAnd 3 more\.\n\n/);
+});
+
+test('a stable release thanks who helped from outside the team, each once, and a nightly nobody', () => {
+  const from = since();
+  const by = (name, email, ...others) => {
+    writeFileSync(join(repo, 'who.txt'), `${(number += 1)}`);
+    git('add', '-A');
+    const trailers = others.map((other) => `Co-Authored-By: ${other}`).join('\n');
+    git('-c', `user.name=${name}`, '-c', `user.email=${email}`, 'commit', '-qm', `fix(app): By ${name}\n\n${trailers}`);
+  };
+  by('Team', 'team@example.com', 'Ada <Ada@example.com>', 'Claude <noreply@anthropic.com>');
+  by('Team', 'team@example.com', 'Ada <ada@example.com>', 'Helper <helper@agents.example>');
+  by('Ada', 'ada@home.example');
+  by('Bo', '12+bo@users.noreply.github.com', 'Bo <12+bo@users.noreply.github.com>');
+  by('Team', 'old@example.com', 'C @d [x](y) <c@example.com>');
+
+  const people = identities(git('rev-parse', from), repo);
+  assert.deepEqual(people.map(({ email, commits: its }) => `${email} ${its}`), ['team@example.com 2', 'ada@example.com 2', 'old@example.com 1', 'c@example.com 1', '12+bo@users.noreply.github.com 1', 'ada@home.example 1', 'helper@agents.example 1']);
+
+  const logins = { 'team@example.com': 'team', 'ada@example.com': 'ada-l', '12+bo@users.noreply.github.com': 'bo', 'helper@agents.example': 'helper-bot' };
+  const ask = (what, ...args) => {
+    if (what !== 'graphql') return [{ login: 'team' }];
+    assert.ok(!args.some((arg) => arg.includes('@')), 'no address is sent');
+    const nodes = Object.entries(logins).map(([email, login]) => ({ email, user: { login } }));
+    return { data: { repository: { c0: { authors: { nodes: [...nodes, { email: 'c@example.com', user: null }] } }, c1: null } } };
+  };
+  const thanked = contributors(people, ask);
+  const page = (tag) => write(commits(from, repo), from, tag, null, thanked).page;
+  const line = '\n\n**Thank you** to @ada-l, C @\u200bd \\[x\\](y) and @bo for helping to make this release.\n\n[Everything since';
+  assert.ok(page('v0.4.1').includes(line), page('v0.4.1'));
+  assert.doesNotMatch(page('v0.4.1-dev.9'), /Thank you/);
+  assert.doesNotMatch(notes(from).phone, /Thank you/);
+  assert.doesNotMatch(write(commits(from, repo), from, 'v0.4.1').page, /Thank you/);
+  assert.deepEqual(contributors([], () => assert.fail('nobody to ask about')), []);
 });
 
 test('without a version to go on from there are no notes', () => {

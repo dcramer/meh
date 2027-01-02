@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { commits } from './nightly-notes/commits.mjs';
+import { contributors, identities } from './nightly-notes/contributors.mjs';
 
 const PARTS = { new: 'New', changed: 'Changed for you', fixed: 'Fixed' };
 const MOST_LINES = 12;
@@ -71,13 +72,31 @@ function phone(lines) {
   return parts.map(([part, name]) => `${name}\n\n${shown[part].map((line) => `- ${[line.lead, line.text].filter(Boolean).join(' ').replaceAll('`', '')}`).join('\n')}`).join('\n\n');
 }
 
-export function write({ from, found }, since, tag, answer) {
+const isNightly = (tag) => tag.includes('-dev.');
+const inWords = new Intl.ListFormat('en-GB');
+
+function thanks(people) {
+  const names = people.map(({ login, name }) => (login ? `@${login}` : forGitHub(name)));
+  return names.length ? `**Thank you** to ${inWords.format(names)} for helping to make this release.` : '';
+}
+
+function whoHelped(from) {
+  try {
+    return contributors(identities(from));
+  } catch (error) {
+    console.log(`::warning::The notes thank nobody, since GitHub didn't say who helped${error.status ? ` (gh ended with ${error.status})` : ''}`);
+    return [];
+  }
+}
+
+export function write({ from, found }, since, tag, answer, people = []) {
   const last = since.slice(1);
   const written = fromAnswer(answer, found);
   const lines = written ?? fromTitles(found);
   const all = [
-    tag.includes('-dev.') ? `What's new since ${last}. Nobody has tried this one by hand, so it may break.` : `What's new since ${last}. meh is still in beta.`,
+    isNightly(tag) ? `What's new since ${last}. Nobody has tried this one by hand, so it may break.` : `What's new since ${last}. meh is still in beta.`,
     page(lines) || (found.length ? '' : "There's nothing in it that you'd notice."),
+    isNightly(tag) ? '' : thanks(people),
     `[Everything since ${last}](https://github.com/dcramer/meh/compare/${from}...${tag})`,
   ]
     .filter(Boolean)
@@ -88,7 +107,9 @@ export function write({ from, found }, since, tag, answer) {
 if (process.argv[1] === import.meta.filename) {
   try {
     const [since, tag, to, from] = process.argv.slice(2);
-    const notes = write(commits(since), since, tag, from && existsSync(from) && readFileSync(from, 'utf8'));
+    const all = commits(since);
+    const answer = from && existsSync(from) && readFileSync(from, 'utf8');
+    const notes = write(all, since, tag, answer, isNightly(tag) ? [] : whoHelped(all.from));
     if (notes.isDropped) console.log("::warning::The notes are only a list of titles: too little of the model's answer can be used");
     writeFileSync(to, notes.page);
     const end = randomUUID();
