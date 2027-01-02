@@ -343,6 +343,14 @@ impl Index {
             listed.permission = open;
         }
     }
+
+    pub fn sync_space_titles(&mut self) {
+        for space in self.spaces.values() {
+            if let Some(listed) = self.threads.get_mut(&space.thread_id) {
+                listed.summary.title.clone_from(&space.name);
+            }
+        }
+    }
 }
 
 pub type NewestAgents = BTreeMap<String, NewestAgent>;
@@ -675,6 +683,7 @@ impl Index {
                 for thread in whose.collect::<BTreeSet<_>>() {
                     self.has_permission_of(thread);
                 }
+                self.sync_space_titles();
             }
             News::State {
                 state,
@@ -696,13 +705,22 @@ impl Index {
                 let profiles = &self.state.profiles;
                 self.quotas.retain(|id, _| profiles.contains_key(id));
             }
-            News::Thread { thread, listed } => {
+            News::Thread { thread, mut listed } => {
+                let space = self.spaces.values().find(|its| its.thread_id == thread);
+                if let Some(space) = space {
+                    listed.summary.title.clone_from(&space.name);
+                }
                 self.threads.insert(thread, *listed);
                 self.has_permission_of(thread);
             }
             News::Space { space, summary } => {
                 match summary {
-                    Some(summary) => drop(self.spaces.insert(space, *summary)),
+                    Some(summary) => {
+                        if let Some(listed) = self.threads.get_mut(&summary.thread_id) {
+                            listed.summary.title.clone_from(&summary.name);
+                        }
+                        self.spaces.insert(space, *summary);
+                    }
                     None => drop(self.spaces.remove(&space)),
                 }
                 self.state.spaces = spaces::refs(&self.spaces);
@@ -1629,6 +1647,60 @@ mod tests {
         assert_eq!(newer.unwrap().waits_for_you, Some(WaitsForYou::Unknown));
         let archived = serde_json::to_string(&PutAway::default()).unwrap();
         assert_eq!(archived, "{}");
+    }
+
+    #[test]
+    fn a_spaces_thread_is_always_titled_like_the_space() {
+        let (space, thread, other) = (
+            SpaceId::made_at(1),
+            ThreadId::made_at(2),
+            ThreadId::made_at(3),
+        );
+        let device = DeviceId::made_at(1);
+        let named = |name: &str| -> SpaceSummary {
+            let its = serde_json::json!({
+                "thread_id": thread, "owner_device_id": device, "name": name,
+            });
+            serde_json::from_value(its).unwrap()
+        };
+        let listed = |title: &str| {
+            let summary = meh_testing::thread_summary(title, ProfileId::made_at(1), 1);
+            Listed::new(device, space, summary)
+        };
+        let title = |index: &Index| index.threads[&thread].summary.title.clone();
+        let says_space = |name: &str| News::Space {
+            space,
+            summary: Some(Box::new(named(name))),
+        };
+        let says_thread = |thread, title: &str| News::Thread {
+            thread,
+            listed: Box::new(listed(title)),
+        };
+
+        let all = Index {
+            spaces: [(space, named("Lab"))].into(),
+            threads: [(thread, listed("Home")), (other, listed("Notes"))].into(),
+            ..Index::default()
+        };
+        let mut index = Index::default();
+        index.apply(News::All {
+            index: Box::new(all),
+        });
+        assert_eq!(title(&index), "Lab", "its device hasn't renamed it yet");
+        assert_eq!(index.threads[&other].summary.title, "Notes");
+
+        index.apply(says_space("Studio"));
+        assert_eq!(title(&index), "Studio");
+        index.apply(says_thread(thread, "Lab"));
+        assert_eq!(title(&index), "Studio", "its device is behind");
+        index.apply(says_thread(other, "Notes for today"));
+        assert_eq!(index.threads[&other].summary.title, "Notes for today");
+
+        index.apply(News::ThreadGone { thread });
+        index.apply(says_space("Office"));
+        assert!(!index.threads.contains_key(&thread));
+        index.apply(says_thread(thread, "Lab"));
+        assert_eq!(title(&index), "Office");
     }
 
     #[test]

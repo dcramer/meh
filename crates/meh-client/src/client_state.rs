@@ -857,7 +857,8 @@ impl ClientState {
         let kept = cached_index::get(&self.local).filter(|_| self.heard_ms == 0);
         if let Some((heard_ms, index)) = kept {
             self.heard_ms = heard_ms;
-            self.index.beneath(|known| *known = index);
+            let index = Box::new(index);
+            self.index.beneath(|known| known.apply(News::All { index }));
             self.received_settings();
             self.show_unstarted();
             self.queue.shows_again(&mut self.index);

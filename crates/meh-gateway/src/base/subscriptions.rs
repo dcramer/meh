@@ -28,13 +28,14 @@ impl Subscriptions {
     pub fn new(index: Index) -> Self {
         let (updates, _) = broadcast::channel(BROADCAST_CAPACITY);
         let states = Some(DerivedStates::said_by_the_gateway(&index, now_ms()));
-        let index = Index {
+        let mut index = Index {
             states,
             holds_messages: true,
             knows_extensions: API,
             knows_chats: true,
             ..index
         };
+        index.sync_space_titles();
         Self {
             listed: ListedThreads::new(&index, now_ms()),
             index,
@@ -134,10 +135,11 @@ impl Subscriptions {
             .listed
             .update_thread(thread, previous, listed.as_deref());
         let was_listed = self.listed.contains(thread);
-        self.index.apply(match listed.clone() {
+        self.index.apply(match listed {
             Some(listed) => News::Thread { thread, listed },
             None => News::ThreadGone { thread },
         });
+        let listed = self.index.threads.get(&thread).cloned().map(Box::new);
         if moved {
             self.notify_access_changed();
         }
@@ -253,7 +255,7 @@ mod tests {
         system_load::SystemLoad,
     };
     use meh_proto::{
-        id::ProfileId,
+        id::{ProfileId, SpaceId},
         profile::{Account, Harness},
         quota::Reading,
     };
@@ -281,6 +283,37 @@ mod tests {
         std::iter::from_fn(|| updates.try_recv().ok())
             .map(|(_, news)| news)
             .collect()
+    }
+
+    #[test]
+    fn an_app_that_takes_titles_as_they_come_hears_the_spaces_name() {
+        let (space, thread, device) = (
+            SpaceId::made_at(1),
+            ThreadId::made_at(2),
+            DeviceId::made_at(3),
+        );
+        let its = serde_json::json!({
+            "thread_id": thread, "owner_device_id": device, "name": "Lab",
+        });
+        let summary = Some(serde_json::from_value(its).unwrap());
+        let listed = || {
+            let summary = meh_testing::thread_summary("Home", ProfileId::made_at(1), now_ms());
+            Box::new(Listed::new(device, space, summary))
+        };
+        let mut subscriptions = Subscriptions::new(Index::default());
+        let mut updates = subscriptions.subscribe();
+        subscriptions.publish(News::Space { space, summary });
+        for _ in 0..2 {
+            let listed = listed();
+            subscriptions.publish(News::Thread { thread, listed });
+        }
+        let titles = drain_news(&mut updates)
+            .into_iter()
+            .filter_map(|news| match news {
+                News::Thread { listed, .. } => Some(listed.summary.title),
+                _ => None,
+            });
+        assert_eq!(titles.collect::<Vec<_>>(), ["Lab"; 2]);
     }
 
     #[test]
