@@ -28,6 +28,16 @@ pub struct ProfileEnv {
     trouble: Option<String>,
 }
 
+impl ProfileEnv {
+    pub(crate) fn is_focused(&self, window: &Window, cx: &App) -> bool {
+        [&self.name, &self.value].into_iter().any(|field| {
+            field
+                .as_ref()
+                .is_some_and(|field| field.read(cx).focus_handle(cx).is_focused(window))
+        })
+    }
+}
+
 impl Shell {
     pub(super) fn render_profile_env(
         &mut self,

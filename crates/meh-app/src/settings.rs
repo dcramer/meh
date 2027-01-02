@@ -139,6 +139,30 @@ impl Fields {
             held.just_saved.get().then_some(Standing::Saved)
         }
     }
+
+    #[cfg(test)]
+    pub(crate) fn held_field(&self, key: &str) -> Option<Entity<InputState>> {
+        self.held.get(key).map(|held| held.field.clone())
+    }
+
+    pub fn cancel_focused_input(&mut self, window: &mut Window, cx: &mut App) -> bool {
+        for held in self.held.values() {
+            if held.field.read(cx).focus_handle(cx).is_focused(window) {
+                let saved = held.last_saved.borrow().clone();
+                if held.field.read(cx).value() != saved {
+                    held.field
+                        .update(cx, |field, cx| field.set_value(saved, window, cx));
+                }
+                return true;
+            }
+        }
+        self.adds_word.is_focused(window, cx)
+            || self.profile_env.is_focused(window, cx)
+            || self
+                .in_view
+                .values()
+                .any(|field| field.read(cx).focus_handle(cx).is_focused(window))
+    }
 }
 
 impl AppState {

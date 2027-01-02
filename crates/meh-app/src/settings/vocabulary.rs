@@ -25,6 +25,14 @@ pub struct Adds {
     trouble: Option<String>,
 }
 
+impl Adds {
+    pub(super) fn is_focused(&self, window: &Window, cx: &App) -> bool {
+        self.field
+            .as_ref()
+            .is_some_and(|field| field.read(cx).focus_handle(cx).is_focused(window))
+    }
+}
+
 impl Shell {
     pub fn words_row(&self, cx: &mut Context<Self>) -> Row {
         let has = match self.hub.read(cx).index.state.words.len() {

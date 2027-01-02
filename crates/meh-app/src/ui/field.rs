@@ -28,7 +28,11 @@ pub fn search_state<T: 'static>(
     cx: &mut Context<T>,
 ) -> Entity<InputState> {
     let placeholder = placeholder.into();
-    let field = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+    let field = cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder(placeholder)
+            .clean_on_escape()
+    });
     cx.subscribe(&field, |_, _, event, cx| {
         if matches!(event, InputEvent::Change) {
             cx.notify();

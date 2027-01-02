@@ -42,8 +42,11 @@ pub struct LicenseList {
 impl LicenseList {
     pub fn new(shell: WeakEntity<Shell>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let count = formatting::count(LICENSES.packages.len() as u64, "package");
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(format!("Search {count}")));
+        let search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(format!("Search {count}"))
+                .clean_on_escape()
+        });
         cx.subscribe(&search, |list, _, event, cx| {
             if matches!(event, InputEvent::Change) {
                 list.show_found(cx);
@@ -64,6 +67,11 @@ impl LicenseList {
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.search.update(cx, |field, cx| field.focus(window, cx));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn search_field(&self) -> Entity<InputState> {
+        self.search.clone()
     }
 
     fn show_found(&mut self, cx: &mut Context<Self>) {

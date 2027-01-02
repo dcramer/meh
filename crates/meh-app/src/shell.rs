@@ -182,7 +182,7 @@ impl At {
             .is_some_and(|listed| meh_client::spaces::is_hidden(index, listed.target))
     }
 
-    fn is_in(self, index: &Index) -> bool {
+    pub(crate) fn is_in(self, index: &Index) -> bool {
         let state = &index.state;
         match self {
             Self::Thread(thread) => index.threads.contains_key(&thread),
