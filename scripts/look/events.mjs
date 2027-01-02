@@ -9,6 +9,7 @@ const HANDSHAKE = '2025-06-18';
 const CODES = { version: -32022, headers: -32020, method: -32601, arguments: -32602, gone: -32023, changed: -32026 };
 
 const USAGE = `fire ticket.created {"project":"web","title":"Broken"}    an event happens, with that data
+burst 25 ticket.created {"project":"web"}   it happens that many times at once
 repeat                   the last one is sent again, with the same ID
 forget                   drop the log, so an older cursor gets truncated
 page 2                   events in one answer. The rest follows with hasMore
@@ -56,6 +57,12 @@ export function pretendEvents() {
       const its = { name: called(name).name, data: data ? JSON.parse(data) : {}, eventId: `e${++made}`, timestamp: new Date().toISOString() };
       log.push(its);
       return `fired ${its.eventId}`;
+    },
+    burst(words) {
+      const [, times, what] = words.match(/^(\S+)\s+(.+)$/s) ?? [];
+      if (!what) throw new Error('burst takes a number, then what fire takes');
+      for (let left = count(times); left > 0; left--) commands.fire(what);
+      return `fired ${times}, the last is e${made}`;
     },
     repeat() {
       const last = log.at(-1);
