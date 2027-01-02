@@ -59,9 +59,13 @@ impl RowTransitions {
         let row = self.join(&key, false, row, cx);
         let lifted = Rc::new(Cell::new(false));
         let plate = {
-            let lifted = lifted.clone();
+            let (covers, lifted) = (lifted.clone(), lifted.clone());
             canvas(
-                |_, _, _| (),
+                move |bounds, window, _| {
+                    if covers.get() {
+                        keep_clicks_from_below(bounds, window);
+                    }
+                },
                 move |bounds, (), window, _| {
                     if lifted.get() {
                         window.paint_quad(fill(bounds, behind).corner_radii(px(6.)));
@@ -85,6 +89,14 @@ impl RowTransitions {
     pub fn dropped(&self, key: impl Into<SharedString>, pointer: Point<Pixels>) {
         let mut kept = self.0.borrow_mut();
         kept.dropped = Some((key.into(), pointer.y.into(), Instant::now()));
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn is_moving(&self, cx: &App) -> bool {
+        let (now, length) = (Instant::now(), motion::paced(motion::USUAL, cx));
+        let kept = self.0.borrow();
+        let mut since = kept.rows.values().flat_map(|its| [its.moved, its.lifted]);
+        since.any(|since| is_going(since, now, length))
     }
 
     fn join(&self, key: &SharedString, label: bool, element: Div, cx: &App) -> AnyElement {
@@ -208,6 +220,10 @@ fn moved(order: &[(usize, &Name)]) -> Vec<usize> {
     (0..order.len()).filter(|at| !stays.contains(at)).collect()
 }
 
+fn keep_clicks_from_below(bounds: Bounds<Pixels>, window: &mut Window) {
+    window.insert_hitbox(bounds, HitboxBehavior::BlockMouseExceptScroll);
+}
+
 pub struct Moving {
     key: SharedString,
     child: Option<AnyElement>,
@@ -267,6 +283,7 @@ impl Element for Moving {
         window.request_animation_frame();
         let away = point(px(0.), px(away));
         if !lifted {
+            keep_clicks_from_below(bounds + away, window);
             window.with_element_offset(away, |window| child.prepaint(window, cx));
         } else if let Some(child) = self.child.take() {
             self.lifted.set(true);

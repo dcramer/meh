@@ -1,6 +1,6 @@
 use super::row_id;
 use crate::{
-    linux::mock_shell::{draws, runs_in_a_window, until},
+    linux::mock_shell::{draws, runs_in_a_window, stops_motion, until},
     overlays::Then,
     shell::Shell,
     tab_drag::DropTarget,
@@ -255,7 +255,7 @@ impl Its<'_> {
 
 fn runs(name: &str, test: impl AsyncFnOnce(&mut Its) + 'static) {
     runs_in_a_window(name, Scenario::Spaces, async |shell, window, cx| {
-        cx.update(|cx| cx.set_reduce_motion(true));
+        cx.update(stops_motion);
         let mut its = Its { shell, window, cx };
         for thread in its.rows(Group::Pinned) {
             its.does(|shell, _, cx| shell.pin(thread, false, cx));
