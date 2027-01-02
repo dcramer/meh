@@ -2447,6 +2447,21 @@ test("search expands folded code and highlights across syntax tokens, nested bol
   assert.equal(info.selectionKept, "alpha");
 });
 
+test("showing all of long code leaves what you read in place, and showing less the button", async () => {
+  const lines = Array.from({ length: 60 }, (_, i) => `let line_${i + 1} = ${i + 1};`).join("\n");
+  const { tab } = await host.open("finished", { height: 700, edit: says(`\`\`\`rust\n${lines}\n\`\`\`\n\n${"More to read.\n\n".repeat(30)}`) });
+  await tab.run(`${atRest} document.querySelector(".code-scroll.is-folded").scrollIntoView({ block: "center" }); ${atRest}`);
+  const top = (what: string) => tab.run<number>(`return Math.round(document.querySelector(".codebox:has(> .card-fold:not([hidden])) ${what}").getBoundingClientRect().top)`);
+  const press = `document.querySelector(".codebox > .card-fold:not([hidden])").click(); ${atRest}`;
+  const code = await top("pre");
+  await tab.run(press);
+  assert.equal(await top("pre"), code);
+  await tab.run(`document.querySelector(".codebox > .card-fold:not([hidden])").scrollIntoView({ block: "center" }); ${atRest}`);
+  const button = await top("> .card-fold");
+  await tab.run(press);
+  assert.equal(await top("> .card-fold"), button);
+});
+
 test("expanding long command output keeps the last line in view and focuses the pre", async () => {
   const { tab } = await host.open("finished", {
     edit: (scene) => {

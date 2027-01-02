@@ -353,7 +353,7 @@ export function codeBlock(text: string, lang: string, send: Send, title?: string
   });
   foldButton.onclick = () => {
     if (!folds) return;
-    folds.keep(foldButton, toggleFold);
+    folds.keep(scroll.matches(".is-folded") ? scroll : foldButton, toggleFold);
   };
   const box: HTMLElement = el("div", { class: hasHead ? "codebox has-head" : "codebox" }, head, scroll, foldButton, !hasHead && copy);
   codes.set(box, text);
