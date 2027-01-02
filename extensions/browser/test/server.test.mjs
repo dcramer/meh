@@ -393,6 +393,8 @@ const tests = ({ name, path }) => {
     return pointed;
   };
 
+  const inputsHandled = () => pointsAt(-5);
+
   test("you can point at something, and the page doesn't notice", async () => {
     const page = await open("points");
     assert.equal(onScreen().find(({ id }) => id === page).points, true);
@@ -539,6 +541,7 @@ const tests = ({ name, path }) => {
   test("a page is a video for who takes one, and pictures for others", async () => {
     const id = await open("film");
     use({ do: "unwatch" });
+    await inputsHandled();
     await lists((all) => all.find((it) => it.id === id)?.video);
     const film = (from) => said.slice(from).filter((it) => it.video && it.screen === id);
     const start = said.length;
