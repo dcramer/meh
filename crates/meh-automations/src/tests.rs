@@ -622,6 +622,12 @@ fn cron_jitter_dst_active_hours_miss_policy_and_expired_once() {
         .unwrap(),
         None
     );
+    let (ran, at_ms) = (outside, outside + DAILY_CATCHUP_WINDOW_MS);
+    let once = AutomationSchedule::Once { at_ms };
+    for (last, next) in [(ran, Some(at_ms)), (at_ms, None)] {
+        let planned = compute_next_run_ms(&once, None, &env_hourly, Some(last), last);
+        assert_eq!(planned.unwrap(), next, "runs from before don't count");
+    }
 }
 
 struct StubHost {
