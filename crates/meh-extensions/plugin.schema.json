@@ -846,6 +846,68 @@
               "api"
             ]
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "webhook_relay": {
+                "const": true
+              }
+            },
+            "required": [
+              "webhook_relay"
+            ]
+          },
+          "then": {
+            "allOf": [
+              {
+                "properties": {
+                  "account": {
+                    "allOf": [
+                      {
+                        "type": "object"
+                      },
+                      {
+                        "properties": {
+                          "resource": {
+                            "pattern": "^https://(?![^/]*\\.(localhost|local|internal|arpa)(/|$))([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "resource"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "account"
+                ]
+              },
+              {
+                "properties": {
+                  "hosts": {
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "hosts"
+                ]
+              },
+              {
+                "properties": {
+                  "api": {
+                    "minimum": 23
+                  }
+                },
+                "required": [
+                  "api"
+                ]
+              }
+            ]
+          }
         }
       ],
       "properties": {
@@ -1003,6 +1065,10 @@
           },
           "maxItems": 32,
           "type": "array"
+        },
+        "webhook_relay": {
+          "default": false,
+          "type": "boolean"
         },
         "widgets": {
           "default": [],

@@ -116,6 +116,7 @@ const SINCE_RESOURCES: u32 = 21;
 pub const SINCE_PROVIDER_OAUTH: u32 = 21;
 pub const SINCE_ACCOUNT_RESOURCES: u32 = 22;
 const SINCE_THREAD_EVENTS: u32 = 23;
+const SINCE_WEBHOOK_RELAY: u32 = 23;
 pub const MAX_WIDGETS: usize = 32;
 pub const MAX_WIDGET_TOOL_NAME: usize = 128;
 pub const MAX_ARTIFACT_FOLDERS: usize = 16;
@@ -137,6 +138,7 @@ pub struct Ours {
     pub resources: Resources,
     pub thread_events: Vec<ThreadEvent>,
     pub options: Options,
+    pub webhook_relay: bool,
     pub self_hostable: bool,
     pub opt_in: bool,
     pub server: AroundServer,
@@ -183,6 +185,8 @@ struct Said {
     thread_events: Vec<ThreadEvent>,
     #[serde(default)]
     options: Options,
+    #[serde(default)]
+    webhook_relay: bool,
     #[cfg_attr(feature = "schema", schemars(skip))]
     #[serde(default)]
     self_hostable: bool,
@@ -251,6 +255,7 @@ impl TryFrom<Value> for Ours {
             resources,
             thread_events,
             options,
+            webhook_relay,
             self_hostable,
             opt_in,
             mut server,
@@ -304,6 +309,7 @@ impl TryFrom<Value> for Ours {
             resources,
             thread_events,
             options,
+            webhook_relay,
             self_hostable,
             opt_in,
             server,
@@ -367,6 +373,10 @@ impl Ours {
 
     pub fn reads_its_account(&self) -> bool {
         self.settings.is_some() || self.has_any_account_page()
+    }
+
+    pub fn webhook_relay_host(&self) -> Option<&str> {
+        self.resource_host().filter(|_| self.webhook_relay)
     }
 
     pub fn resource_host(&self) -> Option<&str> {
@@ -477,6 +487,7 @@ impl Ours {
                 newest_command.unwrap_or_default(),
             ),
             (!self.options.is_empty(), "options", SINCE_OPTIONS),
+            (self.webhook_relay, "webhook_relay", SINCE_WEBHOOK_RELAY),
             (self.self_hostable, "self_hostable", SINCE_SELF_HOSTABLE),
             (self.opt_in, "opt_in", SINCE_SELF_HOSTABLE),
             (self.artifact.is_some(), "artifact", SINCE_ARTIFACTS),
@@ -541,6 +552,11 @@ impl Ours {
         }
         if !self.resources.is_empty() && (self.panel.is_none() || !has_an_account) {
             return Err(format!("{MANIFEST}: resources need a panel and an account"));
+        }
+        if self.webhook_relay && self.webhook_relay_host().is_none() {
+            return Err(format!(
+                "{MANIFEST}: webhook_relay requires account.resource. Include the resource's host in hosts"
+            ));
         }
         if self.pages.len() > MAX_PAGES {
             return Err(format!(
@@ -715,6 +731,48 @@ mod tests {
         nobody["account"]["client"] = json!("");
         let why = with_a_server(&nobody, at).is_all_known().unwrap_err();
         assert!(why.contains("client is empty"), "{why}");
+    }
+
+    #[test]
+    fn a_webhook_relay_is_the_service_its_account_is_for() {
+        let account = json!({"authorize": "https://acme.dev/a", "token": "https://acme.dev/t",
+            "client": "1", "resource": "https://hooks.dev", "hosts": {"hooks.dev": "Bearer"}});
+        let whole = json!({"api": API, "name": "Acme", "webhook_relay": true,
+            "hosts": ["hooks.dev"], "account": account});
+        let with = |field: &str, to: Value| {
+            let mut its = whole.clone();
+            its[field] = to;
+            Package::new(json!({"extensions": {"tools.meh": its}}).to_string(), "")
+        };
+        let it = with("api", json!(API));
+        assert_eq!(it.can_be_yours(), Ok(()));
+        let ours = ours_in(&it.manifest).unwrap();
+        assert_eq!(
+            (ours.webhook_relay_host(), ours.needs_code()),
+            (Some("hooks.dev"), false)
+        );
+        let off = ours_in(&with("webhook_relay", json!(false)).manifest).unwrap();
+        assert_eq!(off.webhook_relay_host(), None);
+
+        let older = with("api", json!(SINCE_WEBHOOK_RELAY - 1));
+        let why = older.is_all_known().unwrap_err();
+        assert!(why.contains("webhook_relay need \"api\": 23"), "{why}");
+        for (field, to) in [
+            ("account", self::account()),
+            ("account", Value::Null),
+            ("hosts", json!(["other.dev"])),
+            ("hosts", json!([])),
+        ] {
+            let why = with(field, to.clone()).is_all_known().unwrap_err();
+            assert!(
+                why.contains("webhook_relay requires"),
+                "{field} {to}: {why}"
+            );
+        }
+
+        let kept = InstalledExtension::without_files(&it).with_files_of(&it);
+        let known = kept.as_known_to(SINCE_WEBHOOK_RELAY - 1).unwrap();
+        assert!(!ours_in(&known.manifest).unwrap().webhook_relay);
     }
 
     #[test]
