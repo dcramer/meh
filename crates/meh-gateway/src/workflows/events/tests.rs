@@ -4,7 +4,10 @@ use super::{delivery, polling::poll, *};
 use crate::{
     Gateway, Keep, While,
     base::{secrets::SecretId, work::Next},
-    components::events::{self, Book},
+    components::{
+        connectors,
+        events::{self, Book},
+    },
     test_harness::{Adds, Bench, Worker, allow, connector, hello, internet_of, project, summary},
 };
 use meh_link::{
@@ -278,7 +281,16 @@ async fn what_cant_be_received_is_said_at_once_and_leaves_nothing() {
     let why = refused(|asked| asked.event = "ticket.lost".into()).await;
     assert!(why.contains("no event called ticket.lost"), "{why}");
     let why = refused(|asked| asked.event = "ticket.closed".into()).await;
-    assert!(why.contains("web address"), "{why}");
+    assert!(why.contains("webhook relay extension"), "{why}");
+    office.server.set(|its| {
+        let mut pushed = polled_event("ticket.moved");
+        pushed["delivery"] = json!(["push"]);
+        its.events.push(pushed);
+    });
+    let listed = connectors::list_events_again(&office.gateway, connector().into());
+    listed.await.unwrap();
+    let why = refused(|asked| asked.event = "ticket.moved".into()).await;
+    assert!(why.contains("delivery method that meh supports"), "{why}");
     let why = refused(|asked| asked.arguments = json!([1])).await;
     assert!(why.contains("object"), "{why}");
     let why = refused(|asked| asked.arguments = json!({"a": "b".repeat(9000)})).await;

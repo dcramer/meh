@@ -4,7 +4,7 @@ use crate::{
     shared::{access::Caller, sign_ins},
 };
 use axum::{
-    Json,
+    Json, Router,
     body::to_bytes,
     extract::Request,
     http::{HeaderMap, Method, StatusCode},
@@ -26,6 +26,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 use tokio::sync::Semaphore;
+use tower_service::Service as _;
 
 const ID: &str = "own:acme";
 pub const SERVER: &str = "https://acme.dev/mcp";
@@ -65,6 +66,7 @@ struct Service {
     known: Arc<Mutex<Known>>,
     lets: Arc<Semaphore>,
     relay: WebhookRelay,
+    tickets: Arc<Mutex<Option<Router>>>,
 }
 
 fn sent(headers: &HeaderMap, name: &str) -> Option<String> {
@@ -76,6 +78,11 @@ impl Service {
     async fn answers(self, to: String, request: Request) -> Response {
         if to.starts_with("hooks.acme.dev/") {
             return self.relay.answers(request).await;
+        }
+        if to.starts_with("tickets.acme.dev/") {
+            let router = self.tickets.lock().unwrap().clone();
+            let answered = router.unwrap().call(request).await;
+            return answered.unwrap_or_else(|never| match never {});
         }
         let query = request.uri().query().map(|its| format!("?{its}"));
         let url = format!("https://{to}{}", query.unwrap_or_default());
@@ -197,6 +204,7 @@ impl Acme {
             known: Arc::new(Mutex::new(known)),
             lets: Arc::new(Semaphore::new(1)),
             relay: WebhookRelay::at("https://hooks.acme.dev"),
+            tickets: Arc::default(),
         };
         let answers = service.clone();
         let internet = on_the_internet(move |to, request| answers.clone().answers(to, request));
@@ -214,6 +222,10 @@ impl Acme {
 
     pub fn relay(&self) -> WebhookRelay {
         self.service.relay.clone()
+    }
+
+    pub fn serves_tickets(&self, router: Router) {
+        *self.service.tickets.lock().unwrap() = Some(router);
     }
 
     pub fn caller(&self) -> Caller {

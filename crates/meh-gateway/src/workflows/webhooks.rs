@@ -1,4 +1,6 @@
 mod stream;
+#[cfg(test)]
+mod tests;
 
 use crate::{
     Core, Gateway, Keep, Result, View, While,

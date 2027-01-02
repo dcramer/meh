@@ -25,7 +25,7 @@ use super::{
         sign_ins, space_clients, streams,
     },
     store::Store,
-    workflows::{reconcile, sync, threads::starts_what_waits},
+    workflows::{events::schedule_unsubscribes, reconcile, sync, threads::starts_what_waits},
 };
 use crate::now_ms;
 use meh_daemon_common::blocking_mutex::block_in_place;
@@ -774,6 +774,7 @@ impl Core {
             threads::tells_of_others(&mut self.view());
         }
         todos::follow(&mut self.view(), now_ms());
+        schedule_unsubscribes(&mut self.view());
     }
 
     fn show_settings(&mut self) {

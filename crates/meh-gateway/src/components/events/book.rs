@@ -1,3 +1,4 @@
+use super::EndedWebhook;
 use jiff::Timestamp;
 use meh_daemon_common::mcp::events::{EventOccurrence, PollResult};
 use meh_link::{
@@ -19,6 +20,7 @@ const SHORTEST_INTERVAL_MS: u64 = 30 * SECOND_MS;
 const LONGEST_INTERVAL_MS: u64 = HOUR_MS;
 const LONGEST_BACKOFF_MS: u64 = 10 * MINUTE_MS;
 const LONGEST_RETRY_AFTER_MS: u64 = HOUR_MS;
+pub const LEASE_MS: u64 = HOUR_MS;
 const NEXT_PAGE_MS: u64 = SECOND_MS;
 const CLOCKS_DIFFER_MS: u64 = MINUTE_MS;
 const LATE_AFTER_MS: u64 = 2 * MINUTE_MS;
@@ -37,6 +39,7 @@ const LARGEST_CURSOR: usize = 8 * 1024;
 const LONGEST_ID: usize = 256;
 const LONGEST_TIMESTAMP: usize = 64;
 const MOST_PAGES: u32 = 10;
+const MOST_FIRST_REFUSALS: u32 = 5;
 pub const MOST_EVENTS: u32 = 100;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -60,6 +63,24 @@ pub struct Progress {
     pub was_not_found: bool,
     pub pages: u32,
     pub recent: VecDeque<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub webhook: Option<Webhook>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Webhook {
+    pub url: Option<String>,
+    pub expires_ms: Option<u64>,
+    pub is_to_replay: bool,
+    pub missed_since_ms: Option<u64>,
+    pub failing_since_ms: Option<u64>,
+    pub leased_cursor: Option<String>,
+    pub was_accepted: bool,
+    pub refusals: u32,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub was_unavailable: bool,
+    pub messages: VecDeque<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -118,6 +139,22 @@ pub struct Poll {
     pub account: String,
     pub cursor: Option<String>,
     pub has_dropped_cursor: bool,
+    pub ends_url: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Leased {
+    pub url: String,
+    pub expires_ms: Option<u64>,
+    pub failing_since_ms: Option<u64>,
+    pub couldnt_replay: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WebhookNews {
+    pub message: String,
+    pub event: Option<EventOccurrence>,
+    pub cursor: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -126,6 +163,18 @@ pub struct Arrived {
     pub sent_cursor: bool,
     pub has_dropped_cursor: bool,
     pub page: PollResult,
+    pub lease: Option<Leased>,
+}
+
+impl Poll {
+    pub fn asked(&self) -> Subscribed {
+        Subscribed {
+            owner: self.owner,
+            thread: self.thread,
+            name: self.name.clone(),
+            arguments: self.arguments.clone(),
+        }
+    }
 }
 
 impl Subscription {
@@ -152,6 +201,7 @@ struct News {
     missed_since_ms: Option<u64>,
     is_first: bool,
     has_more: bool,
+    is_gap: bool,
 }
 
 impl Membership {
@@ -179,7 +229,8 @@ impl Membership {
     ) {
         let is_first = news.is_first && !self.has_caught_up;
         let missed_since_ms = news.missed_since_ms.or(is_first.then_some(self.joined_ms));
-        if let Some(since_ms) = missed_since_ms.filter(|_| self.was_listening(now_ms)) {
+        let is_told = news.is_gap || self.was_listening(now_ms);
+        if let Some(since_ms) = missed_since_ms.filter(|_| is_told) {
             let since_ms = since_ms.max(self.joined_ms);
             let missed = &mut outcome.missed_since_ms;
             *missed = Some(missed.map_or(since_ms, |its| its.min(since_ms)));
@@ -239,6 +290,85 @@ impl Listener {
 fn fits_a_wait(outcome: &EventOutcome, event: &ReceivedEvent) -> bool {
     let size = |its: &ReceivedEvent| its.id.len() + its.timestamp.len() + its.data.len();
     outcome.events.iter().map(size).sum::<usize>() + size(event) <= LARGEST_OUTCOME
+}
+
+fn keep_newest(all: &mut VecDeque<String>) {
+    let extra = all.len().saturating_sub(MOST_RECENT);
+    all.drain(..extra);
+}
+
+impl Webhook {
+    fn new_failure_ms(&self, lease: &Leased) -> Option<u64> {
+        let failing_ms = lease.failing_since_ms;
+        failing_ms.filter(|_| failing_ms != self.failing_since_ms)
+    }
+}
+
+impl Progress {
+    fn take_new(
+        &mut self,
+        events: impl IntoIterator<Item = EventOccurrence>,
+    ) -> Vec<(Option<u64>, ReceivedEvent)> {
+        let mut new = vec![];
+        for event in events {
+            let (occurred_ms, event) = received(event);
+            if !self.recent.contains(&event.id) {
+                self.recent.push_back(event.id.clone());
+                new.push((occurred_ms, event));
+            }
+        }
+        keep_newest(&mut self.recent);
+        new
+    }
+
+    fn missed_since_ms(&self, arrived: &Arrived, now_ms: u64) -> Option<u64> {
+        let is_truncated = arrived.page.truncated && arrived.sent_cursor;
+        if arrived.has_dropped_cursor || is_truncated {
+            return self.polled_ms;
+        }
+        let Some(lease) = &arrived.lease else {
+            let is_late = now_ms > self.expected_ms + LATE_AFTER_MS && !arrived.sent_cursor;
+            return self.polled_ms.filter(|_| is_late);
+        };
+        let webhook = self.webhook.as_ref()?;
+        if arrived.sent_cursor {
+            let since_ms = webhook.missed_since_ms.or(self.polled_ms);
+            return since_ms.filter(|_| lease.couldnt_replay);
+        }
+        let lapsed_ms = webhook.expires_ms.filter(|at| now_ms > *at);
+        let all = [
+            webhook.missed_since_ms,
+            lapsed_ms,
+            webhook.new_failure_ms(lease),
+        ];
+        all.into_iter().flatten().min()
+    }
+
+    fn leased(&self, lease: Leased, sent_cursor: bool, now_ms: u64) -> (Webhook, u64) {
+        let before = self.webhook.clone().unwrap_or_default();
+        let has_failed = before.new_failure_ms(&lease).is_some();
+        let is_to_replay = sent_cursor && !before.is_to_replay && has_failed;
+        let left_ms = lease
+            .expires_ms
+            .map_or(LEASE_MS, |at| at.saturating_sub(now_ms));
+        let renews_in_ms = match is_to_replay || lease.couldnt_replay {
+            true => SHORTEST_INTERVAL_MS,
+            false => (left_ms / 2).clamp(SHORTEST_INTERVAL_MS, LEASE_MS / 2),
+        };
+        let webhook = Webhook {
+            url: Some(lease.url),
+            expires_ms: lease.expires_ms,
+            is_to_replay,
+            missed_since_ms: None,
+            failing_since_ms: lease.failing_since_ms,
+            leased_cursor: before.leased_cursor,
+            was_accepted: true,
+            refusals: 0,
+            was_unavailable: false,
+            messages: before.messages,
+        };
+        (webhook, renews_in_ms)
+    }
 }
 
 fn received(event: EventOccurrence) -> (Option<u64>, ReceivedEvent) {
@@ -414,14 +544,20 @@ impl Book {
         subscriptions.min().map(|(_, id)| id)
     }
 
-    pub fn is_at(&self, id: EventSubscriptionId, cursor: Option<&String>) -> bool {
+    pub fn is_unchanged_since(&self, id: EventSubscriptionId, poll: &Poll) -> bool {
         let its = self.subscriptions.get(&id);
-        its.is_some_and(|its| its.progress.cursor.as_ref() == cursor)
+        its.is_some_and(|its| match poll.has_dropped_cursor {
+            true => its.progress.account != poll.account,
+            false => its.progress.cursor == poll.cursor,
+        })
     }
 
     pub fn has_failed(&self, id: EventSubscriptionId) -> bool {
         let its = self.subscriptions.get(&id);
-        its.is_some_and(|its| its.progress.failures > 0)
+        its.is_some_and(|its| {
+            let webhook = its.progress.webhook.as_ref();
+            its.progress.failures > 0 || webhook.is_some_and(|its| its.was_unavailable)
+        })
     }
 
     pub fn has_thread(&self, thread: ThreadId) -> bool {
@@ -513,6 +649,10 @@ impl Book {
         if !was_active && progress.cursor.is_none() {
             progress.polled_ms = progress.polled_ms.map(|_| now_ms);
             progress.expected_ms = now_ms;
+            if let Some(webhook) = &mut progress.webhook {
+                webhook.missed_since_ms = None;
+                webhook.expires_ms = webhook.expires_ms.filter(|at| *at > now_ms);
+            }
         }
         id
     }
@@ -601,10 +741,19 @@ impl Book {
         id
     }
 
-    pub fn poll(&self, id: EventSubscriptionId, account: String) -> Option<Poll> {
+    pub fn poll(
+        &self,
+        id: EventSubscriptionId,
+        account: String,
+        url: Option<&str>,
+    ) -> Option<Poll> {
         let its = self.subscriptions.get(&id)?;
         let cursor = its.progress.cursor.clone();
         let is_another = its.progress.polled_ms.is_some() && its.progress.account != account;
+        let webhook = its.progress.webhook.as_ref();
+        let replays = webhook.is_some_and(|its| its.is_to_replay) && cursor.is_some();
+        let ends_url = webhook.and_then(|its| its.url.clone());
+        let ends_url = ends_url.filter(|its| replays || Some(its.as_str()) != url);
         Some(Poll {
             owner: its.owner,
             thread: its.thread,
@@ -613,6 +762,7 @@ impl Book {
             has_dropped_cursor: is_another,
             cursor: cursor.filter(|_| !is_another),
             account,
+            ends_url,
         })
     }
 
@@ -630,40 +780,49 @@ impl Book {
         let Some(subscription) = self.subscriptions.get_mut(&id) else {
             return vec![];
         };
-        let (progress, page) = (&mut subscription.progress, arrived.page);
-        let is_late = !arrived.sent_cursor && now_ms > progress.expected_ms + LATE_AFTER_MS;
-        let may_have_missed =
-            arrived.has_dropped_cursor || is_late || page.truncated && arrived.sent_cursor;
-        let missed_since_ms = progress.polled_ms.filter(|_| may_have_missed);
-        let is_first = progress.polled_ms.is_none() && !arrived.sent_cursor;
+        let progress = &mut subscription.progress;
+        let missed_since_ms = progress.missed_since_ms(&arrived, now_ms);
+        let Arrived {
+            account,
+            sent_cursor,
+            page,
+            lease,
+            ..
+        } = arrived;
+        let is_first = progress.polled_ms.is_none() && !sent_cursor;
         let most = MOST_EVENTS as usize;
         let unread = page.events.len().saturating_sub(most) as u64;
-        let mut new = vec![];
-        for event in page.events.into_iter().take(most) {
-            let (occurred_ms, event) = received(event);
-            if !progress.recent.contains(&event.id) {
-                progress.recent.push_back(event.id.clone());
-                new.push((occurred_ms, event));
-            }
-        }
+        let new = progress.take_new(page.events.into_iter().take(most));
         let cursor = page.cursor.filter(|its| its.len() <= LARGEST_CURSOR);
-        let extra = progress.recent.len().saturating_sub(MOST_RECENT);
-        progress.recent.drain(..extra);
         let has_moved = !new.is_empty() || progress.cursor != cursor;
         let has_more = page.has_more && has_moved && cursor.is_some();
         let pages = match has_more && progress.pages + 1 < MOST_PAGES {
             true => progress.pages + 1,
             false => 0,
         };
-        let interval_ms = match pages {
-            1.. => NEXT_PAGE_MS,
-            0 => page
-                .next_poll_ms
-                .unwrap_or(usual_ms)
-                .clamp(SHORTEST_INTERVAL_MS, LONGEST_INTERVAL_MS),
+        let is_polled = lease.is_none();
+        let (mut webhook, interval_ms) = match lease {
+            Some(lease) => {
+                let (webhook, renews_in_ms) = progress.leased(lease, sent_cursor, now_ms);
+                (Some(webhook), renews_in_ms)
+            }
+            None if pages > 0 => (None, NEXT_PAGE_MS),
+            None => {
+                let asked_ms = page.next_poll_ms.unwrap_or(usual_ms);
+                (
+                    None,
+                    asked_ms.clamp(SHORTEST_INTERVAL_MS, LONGEST_INTERVAL_MS),
+                )
+            }
         };
+        let replays_from = webhook.as_ref().filter(|its| its.is_to_replay);
+        let replays_from = replays_from.and_then(|its| its.leased_cursor.clone());
+        let cursor = replays_from.or(cursor);
+        if let Some(webhook) = &mut webhook {
+            webhook.leased_cursor.clone_from(&cursor);
+        }
         *progress = Progress {
-            account: arrived.account,
+            account,
             cursor,
             pages,
             polled_ms: Some(now_ms),
@@ -672,14 +831,26 @@ impl Book {
             failures: 0,
             was_not_found: false,
             recent: std::mem::take(&mut progress.recent),
+            webhook,
         };
         let news = News {
             events: new,
             unread,
             missed_since_ms,
             is_first,
-            has_more,
+            has_more: has_more || !is_polled,
+            is_gap: !is_polled && missed_since_ms.is_some(),
         };
+        self.distribute(id, &news, now_ms, has_access)
+    }
+
+    fn distribute(
+        &mut self,
+        id: EventSubscriptionId,
+        news: &News,
+        now_ms: u64,
+        has_access: impl Fn(ThreadId) -> bool,
+    ) -> Vec<(AutomationId, EventOutcome)> {
         for (thread, listener) in self.listeners_of_mut(id) {
             if has_access(thread) {
                 let Listener {
@@ -687,14 +858,14 @@ impl Book {
                     outcome,
                     ..
                 } = listener;
-                membership.receives(&news, outcome, now_ms, fits_a_wait);
+                membership.receives(news, outcome, now_ms, fits_a_wait);
             }
         }
         let mut received = vec![];
         for (automation, (subscription, membership)) in &mut self.automations {
             if *subscription == id {
                 let mut outcome = EventOutcome::default();
-                membership.receives(&news, &mut outcome, now_ms, |_, _| true);
+                membership.receives(news, &mut outcome, now_ms, |_, _| true);
                 received.push((*automation, outcome));
             }
         }
@@ -702,7 +873,105 @@ impl Book {
         received
     }
 
-    pub fn fail(&mut self, id: EventSubscriptionId, retry_after_ms: Option<u64>, now_ms: u64) {
+    pub fn receive_webhook(
+        &mut self,
+        id: EventSubscriptionId,
+        its: WebhookNews,
+        now_ms: u64,
+        has_access: impl Fn(ThreadId) -> bool,
+    ) -> Vec<(AutomationId, EventOutcome)> {
+        let Some(subscription) = self.subscriptions.get_mut(&id) else {
+            return vec![];
+        };
+        let progress = &mut subscription.progress;
+        let Some(webhook) = &mut progress.webhook else {
+            return vec![];
+        };
+        if webhook.messages.contains(&its.message) {
+            return vec![];
+        }
+        webhook.messages.push_back(its.message);
+        keep_newest(&mut webhook.messages);
+        let is_to_replay = webhook.is_to_replay;
+        let is_gap = its.event.is_none();
+        let cursor = its.cursor.filter(|its| its.len() <= LARGEST_CURSOR);
+        if cursor.is_some() && !is_to_replay {
+            progress.cursor = cursor;
+        }
+        let news = News {
+            events: progress.take_new(its.event),
+            unread: 0,
+            missed_since_ms: progress.polled_ms.filter(|_| is_gap),
+            is_first: false,
+            has_more: true,
+            is_gap,
+        };
+        self.distribute(id, &news, now_ms, has_access)
+    }
+
+    pub fn has_reconnected(&mut self, offline_since_ms: Option<u64>, now_ms: u64) {
+        for subscription in self.subscriptions.values_mut() {
+            let progress = &mut subscription.progress;
+            let Some(webhook) = progress.webhook.as_mut() else {
+                continue;
+            };
+            progress.next_ms = now_ms;
+            let Some(polled_ms) = progress.polled_ms else {
+                continue;
+            };
+            let since_ms = offline_since_ms.unwrap_or(polled_ms);
+            webhook.is_to_replay |= progress.cursor.is_some();
+            let before_ms = webhook.missed_since_ms.unwrap_or(since_ms);
+            webhook.missed_since_ms = Some(since_ms.min(before_ms));
+        }
+    }
+
+    pub fn webhook_url(&self, id: EventSubscriptionId) -> Option<&str> {
+        self.webhook_of(id)?.url.as_deref()
+    }
+
+    pub fn webhook_of(&self, id: EventSubscriptionId) -> Option<&Webhook> {
+        self.subscriptions.get(&id)?.progress.webhook.as_ref()
+    }
+
+    pub fn is_by_webhook(&self, id: EventSubscriptionId) -> bool {
+        self.webhook_of(id).is_some()
+    }
+
+    pub fn webhooks_without(
+        &self,
+        now: &Self,
+        parent: impl Fn(ThreadId) -> Option<ThreadId>,
+    ) -> Vec<EndedWebhook> {
+        let all = self.subscriptions.iter();
+        let ended = all.filter(|(id, _)| !now.is_by_webhook(**id));
+        let ended = ended.filter_map(|(id, its)| {
+            Some(EndedWebhook {
+                subscribed: its.asked(),
+                parent: its.thread.and_then(&parent),
+                url: self.webhook_url(*id)?.to_owned(),
+            })
+        });
+        ended.collect()
+    }
+
+    pub fn deliver_by(&mut self, id: EventSubscriptionId, is_webhook: bool, now_ms: u64) {
+        if let Some(its) = self.subscriptions.get_mut(&id) {
+            its.progress.webhook = is_webhook.then(Webhook::default);
+            (its.progress.next_ms, its.progress.expected_ms) = (now_ms, now_ms);
+        }
+    }
+
+    pub fn is_terminated(&mut self, id: EventSubscriptionId, now_ms: u64) {
+        let its = self.subscriptions.get_mut(&id);
+        if let Some(webhook) = its.and_then(|its| its.progress.webhook.as_mut()) {
+            webhook.url = None;
+            webhook.missed_since_ms = webhook.missed_since_ms.or(Some(now_ms));
+        }
+        self.fail(id, None, now_ms);
+    }
+
+    fn back_off(&mut self, id: EventSubscriptionId, retry_after_ms: Option<u64>, now_ms: u64) {
         let Some(subscription) = self.subscriptions.get_mut(&id) else {
             return;
         };
@@ -717,8 +986,44 @@ impl Book {
         progress.next_ms = now_ms + wait_ms;
     }
 
+    pub fn fail(&mut self, id: EventSubscriptionId, retry_after_ms: Option<u64>, now_ms: u64) {
+        self.back_off(id, retry_after_ms, now_ms);
+        let its = self.subscriptions.get_mut(&id);
+        if let Some(webhook) = its.and_then(|its| its.progress.webhook.as_mut()) {
+            webhook.refusals = 0;
+        }
+    }
+
+    pub fn fail_as_refused(&mut self, id: EventSubscriptionId, now_ms: u64) -> bool {
+        self.back_off(id, None, now_ms);
+        let subscription = self.subscriptions.get_mut(&id);
+        let Some(webhook) = subscription.and_then(|its| its.progress.webhook.as_mut()) else {
+            return false;
+        };
+        webhook.refusals = webhook.refusals.saturating_add(1);
+        !webhook.was_accepted && webhook.refusals >= MOST_FIRST_REFUSALS
+    }
+
     pub fn rest(&mut self, id: EventSubscriptionId, now_ms: u64) {
-        self.fail(id, Some(LONGEST_RETRY_AFTER_MS), now_ms);
+        self.back_off(id, Some(LONGEST_RETRY_AFTER_MS), now_ms);
+    }
+
+    pub fn note_availability(
+        &mut self,
+        id: EventSubscriptionId,
+        was_unavailable: bool,
+        now_ms: u64,
+    ) {
+        let Some(its) = self.subscriptions.get_mut(&id) else {
+            return;
+        };
+        if let Some(webhook) = &mut its.progress.webhook {
+            webhook.was_unavailable = was_unavailable;
+            its.progress.next_ms = match was_unavailable {
+                true => now_ms + LONGEST_RETRY_AFTER_MS,
+                false => now_ms,
+            };
+        }
     }
 
     pub fn fail_as_not_found(&mut self, id: EventSubscriptionId, now_ms: u64) -> bool {

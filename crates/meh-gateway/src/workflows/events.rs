@@ -10,6 +10,7 @@ pub use delivery::{device_is_back, threads_changed};
 #[cfg(any(test, feature = "test"))]
 pub use polling::poll_now;
 pub use subscribing::{list, list_in, subscribe};
+pub use webhooks::schedule_unsubscribes;
 pub(super) use webhooks::{
     note_webhook_outage, receive_webhook, schedule_webhook_renewals, webhook_purposes,
 };

@@ -16,7 +16,11 @@ use crate::{
         access::Caller,
         permissions::{self, GuardedAction as _},
     },
-    test_harness::{Adds, Bench, Worker, connector, hello, joins, project, summary},
+    test_harness::{
+        Adds, Bench, Worker,
+        acme::{self, Acme},
+        connector, hello, joins, project, summary,
+    },
     workflows::{
         events,
         permissions::{approve_permission, get_permission},
@@ -44,7 +48,7 @@ use meh_proto::{
     id::{AutomationId, AutomationRunId, ProfileId, ProjectId, ThreadId},
     profile::{Account, Harness},
 };
-use meh_testing::EventServer;
+use meh_testing::{EventServer, PollFailure, until, webhook_event};
 use serde_json::{Value, json};
 
 const CREATED: &str = "ticket.created";
@@ -61,7 +65,10 @@ struct Desk {
 
 impl Desk {
     async fn new() -> Self {
-        let bench = Bench::new();
+        Self::on(Bench::new()).await
+    }
+
+    async fn on(bench: Bench) -> Self {
         let gateway = bench.gateway.clone();
         let worker = Worker::joins(&gateway, 10);
         let server = EventServer::start().await;
@@ -682,4 +689,42 @@ async fn an_app_lists_the_events_that_can_start_it() {
     let listed = events::list_in(&desk.gateway, desk.project.into()).await;
     assert!(listed.iter().any(|its| its.name == CREATED));
     assert!(listed.iter().all(|its| its.whose == connector().into()));
+}
+
+async fn paused_when_a_webhook_is_refused(code: i64) -> String {
+    let (acme, bench) = Acme::opens().await;
+    acme.keeps(acme::webhook_relay());
+    acme.signs_in().await;
+    let desk = Desk::on(bench).await;
+    desk.server.set(|its| {
+        its.events = vec![webhook_event(CREATED)];
+        its.relay = Some(acme.relay());
+        its.fails_subscribes = Some(PollFailure::rpc(code));
+    });
+    let works = tokio::spawn(desk.gateway.clone().works());
+    desk.save(|step| automations::insert_automation(step, &desk.its_start()));
+    desk.follow();
+    let paused = async || {
+        events::poll_now(&desk.gateway);
+        desk.its().definition.paused_error
+    };
+    let why = until(paused, Option::is_some).await.unwrap();
+    works.abort();
+    why
+}
+
+#[tokio::test]
+async fn a_webhook_that_was_never_accepted_pauses_its_automation_and_says_why() {
+    let why = paused_when_a_webhook_is_refused(-32602).await;
+    assert_eq!(
+        why,
+        "The connector doesn't accept these arguments for the event."
+    );
+    for code in [-32026, -32027] {
+        let why = paused_when_a_webhook_is_refused(code).await;
+        assert_eq!(
+            why,
+            "The connector didn't accept the event subscription: it returned an error (400)."
+        );
+    }
 }

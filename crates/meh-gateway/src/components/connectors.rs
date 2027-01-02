@@ -41,9 +41,9 @@ pub use requested::{add, listed_for_agents, names_a_known_one};
 pub use requests::routes;
 pub use service_proxy::proxy_request;
 pub use serving::{
-    ListedEvent, ask, called, event_account, events_in, is_signed_out, list_events_again,
-    looks_up_a_skill, poll_event, read_resource, runs_there, serves_in, until_its_listed,
-    without_events_listed,
+    ListedEvent, ask, called, event_account, event_of, events_in, is_signed_out, list_events_again,
+    looks_up_a_skill, poll_event, read_resource, runs_there, serves_in, subscribe_to_event,
+    unsubscribe_from_event, until_its_listed, without_events_listed,
 };
 pub use skills::{HasSkills, copy_of_a_skill, everyone, has_skills, secrets};
 pub use state::{cleaned, show_each};
