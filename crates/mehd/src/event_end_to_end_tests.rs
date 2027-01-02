@@ -37,7 +37,6 @@ impl Desk {
             run_id: None,
             after_seq: 0,
             replayed: false,
-            after_attach: false,
         };
         let thread = self.both.office.thread;
         let answer = self.tools.call(thread, context, name.to_owned(), arguments);

@@ -30,7 +30,7 @@ use crate::{
 };
 use definitions::{
     CHAT_INSTRUCTIONS, INSTRUCTIONS, Replay, SPACE_INSTRUCTIONS, Unattended, as_now,
-    definitions_for, tool_named,
+    definitions_for, requires_gateway, tool_named,
 };
 use meh_daemon_common::{
     formatting::{self, error_string},
@@ -1788,9 +1788,8 @@ impl HostCall for Arc<Tools> {
                     );
                 }
             }
-            if context.replayed || context.after_attach {
-                local_device.wait_until_linked().await;
-            }
+            let ready = local_device.until_ready().await;
+            ready.map_err(error_string)?;
             let turn = local_device.worker().traceparent(thread);
             let tool = traced::tool_in(&method, &params);
             let in_process = meh_link::servers::in_process_server(&name);
@@ -1890,8 +1889,10 @@ impl HostCall for Arc<Tools> {
                         "isError": true
                     });
                 }
-                if context.replayed || context.after_attach {
-                    local_device.wait_until_linked().await;
+                if requires_gateway(&name, &arguments)
+                    && let Err(why) = local_device.until_ready().await
+                {
+                    return json!({"content": [in_text(&why.to_string())], "isError": true});
                 }
             }
             let (content, failed) = match tools
@@ -3510,6 +3511,7 @@ mod tests {
     fn server_discover_no_method_probe_is_not_recorded_as_a_failed_span() {
         let folder = meh_testing::TestDir::new();
         let local_device = crate::test_worker::local_device(&folder);
+        local_device.set_ready_for_test();
         let tools = Arc::new(Tools::default());
         tools.connect(local_device);
         let thread = ThreadId::made_at(1);

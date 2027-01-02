@@ -259,7 +259,6 @@ async fn the_tools_for_settings_ask_once_for_each_call() {
             run_id: None,
             after_seq: 0,
             replayed,
-            after_attach: false,
         };
         let answer = soon(tools.call(thread, context, name.to_owned(), arguments)).await;
         let text = answer["content"][0]["text"].as_str().unwrap().to_owned();

@@ -32,6 +32,7 @@ impl LocalDevice {
     pub(super) fn lets_threads_start(&self) {
         if !self.info().is_getting_ready {
             self.0.worker.knows_accounts();
+            self.0.readiness.set_ready();
         }
     }
 

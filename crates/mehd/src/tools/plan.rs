@@ -292,14 +292,14 @@ pub async fn suggest(
     }
     let worker = local_device.worker();
     let its_own = worker.target(thread).map_err(error_string)?;
-    if its_own.space().is_some()
-        && project.is_none()
-        && local_device.state().chat_for(its_own).is_none()
-    {
-        return Err(CliError::refused(
-            "this space has no chat room yet, so pass a project or update the gateway",
-        )
-        .hint("project_list, to see projects"));
+    if its_own.space().is_some() && project.is_none() {
+        local_device.until_ready().await?;
+        if local_device.state().chat_for(its_own).is_none() {
+            return Err(CliError::refused(
+                "this space has no chat room yet, so pass a project or update the gateway",
+            )
+            .hint("project_list, to see projects"));
+        }
     }
     let why = filled(noticed.why.as_deref().unwrap_or_default(), "why")?;
     let open = worker.suggestions(thread).map_err(error_string)?;

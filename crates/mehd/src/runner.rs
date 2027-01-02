@@ -57,7 +57,6 @@ pub struct CallContext {
     pub run_id: Option<RunId>,
     pub after_seq: u64,
     pub replayed: bool,
-    pub after_attach: bool,
 }
 
 pub trait HostCall: Send + Sync {

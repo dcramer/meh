@@ -122,6 +122,7 @@ pub struct Tool {
     pub annotations: Annotations,
     pub unattended: Unattended,
     pub replay: Replay,
+    pub requires: Requires,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,6 +135,13 @@ pub enum Unattended {
 pub enum Replay {
     RunsAgain,
     Refused,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Requires {
+    Nothing,
+    Gateway,
+    GatewayFor(&'static [&'static str]),
 }
 
 pub type Now = fn(Value) -> Result<Value, &'static str>;
@@ -524,6 +532,7 @@ pub const TOOLS: &[Tool] = &[
         annotations: Annotations::NON_DESTRUCTIVE,
         unattended: Unattended::Allowed,
         replay: Replay::RunsAgain,
+        requires: Requires::Nothing,
     },
     Tool {
         name: "thread_suggest",
@@ -566,6 +575,7 @@ pub const TOOLS: &[Tool] = &[
         annotations: Annotations::NON_DESTRUCTIVE,
         unattended: Unattended::Allowed,
         replay: Replay::RunsAgain,
+        requires: Requires::GatewayFor(&["project"]),
     },
     Tool {
         name: "thread_unsuggest",
@@ -577,6 +587,7 @@ pub const TOOLS: &[Tool] = &[
         annotations: Annotations::NON_DESTRUCTIVE_IDEMPOTENT,
         unattended: Unattended::Allowed,
         replay: Replay::RunsAgain,
+        requires: Requires::Nothing,
     },
     Tool {
         name: "thread_start",
@@ -617,6 +628,7 @@ pub const TOOLS: &[Tool] = &[
         annotations: Annotations::MUTATE_OPEN,
         unattended: Unattended::Refused,
         replay: Replay::RunsAgain,
+        requires: Requires::Gateway,
     },
     Tool {
         name: "project_list",
@@ -628,6 +640,7 @@ pub const TOOLS: &[Tool] = &[
         annotations: Annotations::READ_ONLY,
         unattended: Unattended::Allowed,
         replay: Replay::RunsAgain,
+        requires: Requires::Gateway,
     },
     Tool {
         name: "device_list",
@@ -643,6 +656,7 @@ pub const TOOLS: &[Tool] = &[
         annotations: Annotations::READ_ONLY,
         unattended: Unattended::Allowed,
         replay: Replay::RunsAgain,
+        requires: Requires::Gateway,
     },
     Tool {
         name: "profile_list",
@@ -655,6 +669,7 @@ pub const TOOLS: &[Tool] = &[
         annotations: Annotations::READ_ONLY,
         unattended: Unattended::Allowed,
         replay: Replay::RunsAgain,
+        requires: Requires::Gateway,
     },
     Tool {
         name: "thread_send",
@@ -672,6 +687,7 @@ pub const TOOLS: &[Tool] = &[
         annotations: Annotations::MUTATE_OPEN,
         unattended: Unattended::Refused,
         replay: Replay::RunsAgain,
+        requires: Requires::Gateway,
     },
     Tool {
         name: "wait",
@@ -709,6 +725,7 @@ pub const TOOLS: &[Tool] = &[
         annotations: Annotations::NON_DESTRUCTIVE,
         unattended: Unattended::Refused,
         replay: Replay::RunsAgain,
+        requires: Requires::GatewayFor(&["on", "event"]),
     },
     Tool {
         name: "event_list",
@@ -724,6 +741,7 @@ pub const TOOLS: &[Tool] = &[
         annotations: Annotations::READ_ONLY,
         unattended: Unattended::Allowed,
         replay: Replay::RunsAgain,
+        requires: Requires::Gateway,
     },
     Tool {
         name: "thread_read",
@@ -760,6 +778,7 @@ pub const TOOLS: &[Tool] = &[
         annotations: Annotations::NON_DESTRUCTIVE_IDEMPOTENT,
         unattended: Unattended::Allowed,
         replay: Replay::RunsAgain,
+        requires: Requires::Gateway,
     },
     Tool {
         name: "thread_search",
@@ -795,6 +814,7 @@ pub const TOOLS: &[Tool] = &[
         annotations: Annotations::READ_ONLY,
         unattended: Unattended::Allowed,
         replay: Replay::RunsAgain,
+        requires: Requires::Gateway,
     },
     Tool {
         name: "thread_list",
@@ -833,6 +853,7 @@ pub const TOOLS: &[Tool] = &[
         annotations: Annotations::READ_ONLY,
         unattended: Unattended::Allowed,
         replay: Replay::RunsAgain,
+        requires: Requires::Gateway,
     },
     Tool {
         name: "thread_adopt",
@@ -845,6 +866,7 @@ pub const TOOLS: &[Tool] = &[
         annotations: Annotations::MUTATE_IDEMPOTENT,
         unattended: Unattended::Refused,
         replay: Replay::RunsAgain,
+        requires: Requires::Gateway,
     },
     Tool {
         name: "thread_stop",
@@ -856,6 +878,7 @@ pub const TOOLS: &[Tool] = &[
         annotations: Annotations::MUTATE_IDEMPOTENT,
         unattended: Unattended::Allowed,
         replay: Replay::RunsAgain,
+        requires: Requires::Gateway,
     },
     Tool {
         name: "thread_answer",
@@ -876,6 +899,7 @@ pub const TOOLS: &[Tool] = &[
         annotations: Annotations::MUTATE,
         unattended: Unattended::Allowed,
         replay: Replay::RunsAgain,
+        requires: Requires::Gateway,
     },
     Tool {
         name: "thread_update",
@@ -900,6 +924,7 @@ pub const TOOLS: &[Tool] = &[
         annotations: Annotations::MUTATE_IDEMPOTENT,
         unattended: Unattended::Allowed,
         replay: Replay::RunsAgain,
+        requires: Requires::Gateway,
     },
     Tool {
         name: "user_ask",
@@ -925,6 +950,7 @@ pub const TOOLS: &[Tool] = &[
         annotations: Annotations::NON_DESTRUCTIVE,
         unattended: Unattended::Allowed,
         replay: Replay::RunsAgain,
+        requires: Requires::Nothing,
     },
     Tool {
         name: "user_secret",
@@ -956,6 +982,7 @@ pub const TOOLS: &[Tool] = &[
         annotations: Annotations::NON_DESTRUCTIVE,
         unattended: Unattended::Allowed,
         replay: Replay::RunsAgain,
+        requires: Requires::Nothing,
     },
     Tool {
         name: "user_reply",
@@ -968,6 +995,7 @@ pub const TOOLS: &[Tool] = &[
         annotations: Annotations::NON_DESTRUCTIVE,
         unattended: Unattended::Allowed,
         replay: Replay::RunsAgain,
+        requires: Requires::Nothing,
     },
     Tool {
         name: "user_notify",
@@ -979,6 +1007,7 @@ pub const TOOLS: &[Tool] = &[
         annotations: Annotations::NON_DESTRUCTIVE,
         unattended: Unattended::Allowed,
         replay: Replay::RunsAgain,
+        requires: Requires::Nothing,
     },
     Tool {
         name: "goal_update",
@@ -1006,6 +1035,7 @@ pub const TOOLS: &[Tool] = &[
         annotations: Annotations::NON_DESTRUCTIVE_IDEMPOTENT,
         unattended: Unattended::Allowed,
         replay: Replay::RunsAgain,
+        requires: Requires::Nothing,
     },
     Tool {
         name: "html_check",
@@ -1038,6 +1068,7 @@ pub const TOOLS: &[Tool] = &[
         annotations: Annotations::READ_ONLY,
         unattended: Unattended::Allowed,
         replay: Replay::RunsAgain,
+        requires: Requires::Nothing,
     },
     Tool {
         name: "html_show",
@@ -1059,6 +1090,7 @@ pub const TOOLS: &[Tool] = &[
         annotations: Annotations::NON_DESTRUCTIVE,
         unattended: Unattended::Allowed,
         replay: Replay::RunsAgain,
+        requires: Requires::Nothing,
     },
     Tool {
         name: "file_show",
@@ -1076,6 +1108,7 @@ pub const TOOLS: &[Tool] = &[
         annotations: Annotations::NON_DESTRUCTIVE,
         unattended: Unattended::Allowed,
         replay: Replay::RunsAgain,
+        requires: Requires::Nothing,
     },
     Tool {
         name: "page_open",
@@ -1094,6 +1127,7 @@ pub const TOOLS: &[Tool] = &[
         },
         unattended: Unattended::Allowed,
         replay: Replay::RunsAgain,
+        requires: Requires::Nothing,
     },
     Tool {
         name: "panel_list",
@@ -1105,6 +1139,7 @@ pub const TOOLS: &[Tool] = &[
         annotations: Annotations::READ_ONLY,
         unattended: Unattended::Allowed,
         replay: Replay::RunsAgain,
+        requires: Requires::Gateway,
     },
     Tool {
         name: "panel_read",
@@ -1116,6 +1151,7 @@ pub const TOOLS: &[Tool] = &[
         annotations: Annotations::READ_ONLY,
         unattended: Unattended::Allowed,
         replay: Replay::RunsAgain,
+        requires: Requires::Gateway,
     },
     Tool {
         name: "settings_read",
@@ -1132,6 +1168,7 @@ pub const TOOLS: &[Tool] = &[
         annotations: Annotations::READ_ONLY,
         unattended: Unattended::Allowed,
         replay: Replay::RunsAgain,
+        requires: Requires::Gateway,
     },
     Tool {
         name: "settings_change",
@@ -1152,6 +1189,7 @@ pub const TOOLS: &[Tool] = &[
         annotations: Annotations::MUTATE,
         unattended: Unattended::Refused,
         replay: Replay::RunsAgain,
+        requires: Requires::Gateway,
     },
     Tool {
         name: "extension_try",
@@ -1169,6 +1207,7 @@ pub const TOOLS: &[Tool] = &[
         annotations: Annotations::MUTATE,
         unattended: Unattended::Allowed,
         replay: Replay::Refused,
+        requires: Requires::Gateway,
     },
     Tool {
         name: "skill_load",
@@ -1185,6 +1224,7 @@ pub const TOOLS: &[Tool] = &[
         annotations: Annotations::READ_ONLY,
         unattended: Unattended::Allowed,
         replay: Replay::RunsAgain,
+        requires: Requires::Gateway,
     },
     Tool {
         name: "skill_list",
@@ -1206,6 +1246,7 @@ pub const TOOLS: &[Tool] = &[
         annotations: Annotations::READ_ONLY,
         unattended: Unattended::Allowed,
         replay: Replay::RunsAgain,
+        requires: Requires::Gateway,
     },
     Tool {
         name: "pr_open",
@@ -1234,6 +1275,7 @@ pub const TOOLS: &[Tool] = &[
         annotations: Annotations::MUTATE_OPEN,
         unattended: Unattended::Allowed,
         replay: Replay::RunsAgain,
+        requires: Requires::Gateway,
     },
     Tool {
         name: "pr_status",
@@ -1254,6 +1296,7 @@ pub const TOOLS: &[Tool] = &[
         },
         unattended: Unattended::Allowed,
         replay: Replay::RunsAgain,
+        requires: Requires::Gateway,
     },
 ];
 
@@ -1272,6 +1315,24 @@ pub fn tool_named(name: &str) -> Option<&'static Tool> {
     TOOLS
         .iter()
         .find(|tool| tool.name == name || tool.before.iter().any(|before| before.name == name))
+}
+
+pub fn requires_gateway(name: &str, arguments: &Value) -> bool {
+    match tool_named(name).map(|tool| tool.requires) {
+        Some(Requires::Gateway) => true,
+        Some(Requires::GatewayFor(any)) => as_now(name, arguments.clone())
+            .is_ok_and(|(_, arguments)| any.iter().any(|its| is_given(&arguments[*its]))),
+        Some(Requires::Nothing) | None => false,
+    }
+}
+
+fn is_given(argument: &Value) -> bool {
+    match argument {
+        Value::Null => false,
+        Value::String(text) => !text.trim().is_empty(),
+        Value::Array(all) => !all.is_empty(),
+        _ => true,
+    }
 }
 
 pub fn as_now(name: &str, arguments: Value) -> Result<(&str, Value), &'static str> {
@@ -1332,6 +1393,20 @@ fn waits_as_now(mut arguments: Value) -> Value {
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
+
+    #[test]
+    fn a_tool_requires_the_gateway_only_for_what_it_asks_of_it() {
+        let requires = |name, arguments| requires_gateway(name, &arguments);
+        assert!(requires("thread_list", json!({})));
+        assert!(!requires("user_ask", json!({"question": "Which?"})));
+        assert!(!requires("wait", Value::Null));
+        assert!(!requires("wait", json!({"deadline": "5m", "on": []})));
+        assert!(requires("wait", json!({"on": ["checks"]})));
+        assert!(requires("wait", json!({"for": "checks"})), "an older way");
+        assert!(requires("wait", json!({"event": {"connector": "acme"}})));
+        assert!(!requires("thread_suggest", json!({"project": " "})));
+        assert!(requires("thread_suggest", json!({"project": "web"})));
+    }
 
     #[test]
     fn the_site_lists_every_tool_and_no_other() {

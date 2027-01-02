@@ -203,6 +203,9 @@ impl Device {
         self.asks::<()>(1, gateway_rpc::State { state }.into())
             .await
             .unwrap();
+        self.asks::<()>(1, gateway_rpc::Lend::nothing().into())
+            .await
+            .unwrap();
     }
 
     async fn begins(&self, id: u64) -> Result<Began, String> {

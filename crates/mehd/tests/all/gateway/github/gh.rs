@@ -6,8 +6,14 @@ use crate::harness::network::{listen, without_the_internet};
 use axum::http::request::Parts;
 use meh_link::{shared::ToolOwner, tls};
 use meh_proto::extension::ours_in;
-use mehd::commands::{proxy::connect_keepalive, shim};
-use std::{io::Write as _, ops::Deref, path::Path, process::Stdio};
+use mehd::commands::{AskToRun, proxy::connect_keepalive, shim};
+use std::{
+    io::Write as _,
+    ops::Deref,
+    path::Path,
+    process::Stdio,
+    task::{Context, Waker},
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional},
     net::TcpStream,
@@ -604,6 +610,24 @@ async fn a_run_is_cut_off_once_it_may_not_any_more() {
         };
         meh_testing::until(may, |may| *may).await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_asked_for_while_meh_restarts_runs_once_it_is_ready() {
+    let runs = Runs::begins("/usr/bin/true".into()).await;
+    let Commanding { remote, thread, .. } = &runs.its;
+    remote.goes().await;
+    let restarted = remote.net.local_device(remote.worker, "gpu-01");
+    let asked = AskToRun {
+        name: GH.to_owned(),
+        ..AskToRun::default()
+    };
+    let mut run = Box::pin(restarted.run_command(*thread, asked));
+    let early = run.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+    assert!(early.is_pending(), "{early:?}");
+    link_to(&remote.client, &restarted);
+    let run = meh_testing::soon(run).await.unwrap();
+    assert!(run.is_some(), "it's on in this project");
 }
 
 #[tokio::test(flavor = "multi_thread")]

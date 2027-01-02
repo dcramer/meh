@@ -401,6 +401,7 @@ impl LocalDevice {
         thread: ThreadId,
         asked: AskToRun,
     ) -> Result<Option<Run>, String> {
+        self.until_ready().await.map_err(error_string)?;
         let AskToRun { name, around } = asked;
         let target = self.0.worker.target(thread).map_err(error_string)?;
         let is_off = |state: &State| {

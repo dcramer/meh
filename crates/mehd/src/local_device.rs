@@ -33,6 +33,7 @@ mod permission_outcomes;
 mod port_tunnel;
 mod prs;
 mod pushes;
+mod readiness;
 mod remote_lookup;
 mod reporting;
 mod repos;
@@ -86,6 +87,7 @@ use meh_proto::{
     profile::Harness,
 };
 pub use prs::Opened;
+use readiness::GatewayReadiness;
 use remote_lookup::PendingQueries;
 pub use remote_lookup::ProjectThreads;
 use reporting::Reporting;
@@ -127,6 +129,7 @@ struct Inner {
     fixes_itself: watch::Sender<Option<bool>>,
     others: watch::Sender<BTreeMap<ThreadId, gateway_rpc::Others>>,
     reporting: Reporting,
+    readiness: GatewayReadiness,
     pending_queries: PendingQueries,
     heard_prs: tokio::sync::Mutex<prs::AllHeard>,
     agents: Notify,
@@ -286,6 +289,7 @@ impl LocalDevice {
             fixes_itself: watch::Sender::default(),
             others: watch::Sender::default(),
             reporting,
+            readiness: GatewayReadiness::starting(),
             pending_queries: PendingQueries::default(),
             heard_prs: tokio::sync::Mutex::default(),
             agents: Notify::new(),

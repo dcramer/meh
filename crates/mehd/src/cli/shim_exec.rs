@@ -30,7 +30,7 @@ pub fn run(name: String, args: Vec<OsString>) -> Result<()> {
     let its = name.clone();
     let says = std::thread::spawn(move || {
         if told.recv_timeout(IS_SLOW_AFTER) == Err(mpsc::RecvTimeoutError::Timeout) {
-            eprintln!("meh is getting {its}…");
+            eprintln!("Waiting for meh to start {its}…");
         }
     });
     let asked = thread.ask(METHOD, asked);

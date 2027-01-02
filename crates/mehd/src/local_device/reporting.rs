@@ -19,10 +19,9 @@ use std::{
     sync::{Arc, Mutex, Weak},
     time::Duration,
 };
-use tokio::sync::{Notify, broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc};
 
 const BETWEEN_HELLOS: Duration = Duration::from_secs(2);
-const LINKS_WITHIN: Duration = Duration::from_secs(5);
 const MOST_RPCS: usize = 1024;
 const MOST_REPORTS: usize = 1024;
 
@@ -32,7 +31,6 @@ pub(super) struct Reporting {
     reports: broadcast::Sender<Report>,
     watched: Mutex<Vec<Weak<Watched>>>,
     gateways: Mutex<Vec<mpsc::WeakSender<Report>>>,
-    linked: Notify,
     heard: Mutex<Weak<Watched>>,
     refused: Mutex<Option<Refused>>,
 }
@@ -47,7 +45,6 @@ impl Reporting {
             reports,
             watched: Mutex::default(),
             gateways: Mutex::default(),
-            linked: Notify::new(),
             heard: Mutex::default(),
             refused: Mutex::default(),
         }
@@ -119,6 +116,8 @@ impl LocalDevice {
     }
 
     pub fn was_refused(&self, refused: Option<Refused>) {
+        let why = refused.as_ref().map(|its| its.message.clone());
+        self.0.readiness.set_refused(why);
         *self.0.reporting.refused.lock().unwrap() = refused;
     }
 
@@ -141,19 +140,6 @@ impl LocalDevice {
 
     pub fn reaches_gateway(&self) -> bool {
         self.line().is_some()
-    }
-
-    pub async fn wait_until_linked(&self) {
-        let _ = tokio::time::timeout(LINKS_WITHIN, async {
-            loop {
-                let notified = self.0.reporting.linked.notified();
-                if self.reaches_gateway() {
-                    return;
-                }
-                notified.await;
-            }
-        })
-        .await;
     }
 
     fn hello(&self, at_once: Option<usize>) -> Result<Vec<Report>, String> {
@@ -207,7 +193,6 @@ impl LocalDevice {
             gateways.retain(|gateway| gateway.upgrade().is_some());
             gateways.push(rpcs.downgrade());
         }
-        self.0.reporting.linked.notify_waiters();
         log_error(
             "couldn't tell other devices what they missed",
             self.0.worker.try_letters_now(),

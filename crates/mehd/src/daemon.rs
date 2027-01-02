@@ -508,6 +508,7 @@ impl Daemon {
     }
 
     pub async fn detach(&self) {
+        self.local_device.set_stopping();
         self.runners.prepare_detach().await;
         self.local_device.worker().detach().await;
         self.local_device.mcp_proxy().detach().await;
@@ -516,6 +517,7 @@ impl Daemon {
     }
 
     pub async fn stop(&self) {
+        self.local_device.set_stopping();
         self.local_device.worker().stop().await;
         self.local_device
             .mcp_proxy()

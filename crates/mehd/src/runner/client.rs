@@ -53,7 +53,6 @@ use tokio::{
 };
 
 const ATTACH_TIMEOUT: Duration = Duration::from_secs(30);
-const AFTER_ATTACH_LINK_WAIT: Duration = Duration::from_secs(5);
 const SPAWN_TIMEOUT: Duration = Duration::from_secs(10);
 const DETACH_WAIT: Duration = Duration::from_secs(15);
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(5);
@@ -188,7 +187,6 @@ struct RunnersState {
     telemetry_sync: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
     in_flight_host_calls: usize,
     detaching: bool,
-    attached_until: Option<Instant>,
     spawned_pids: Vec<u32>,
     starts_no_more: bool,
 }
@@ -619,9 +617,6 @@ impl Runners {
             if telemetry.is_some() {
                 state.telemetry = telemetry;
             }
-            if !state.runners.is_empty() {
-                state.attached_until = Some(Instant::now() + AFTER_ATTACH_LINK_WAIT);
-            }
             state.runners.values().cloned().collect()
         };
         for runner in runners {
@@ -983,13 +978,7 @@ impl Runners {
                 }
             }
         }
-        let after_attach = {
-            let mut state = self.state.lock().unwrap();
-            state.in_flight_host_calls += 1;
-            state
-                .attached_until
-                .is_some_and(|until| Instant::now() < until)
-        };
+        self.state.lock().unwrap().in_flight_host_calls += 1;
         let _guard = FlightGuard(self);
         let reply = match req {
             HostRequest::Elicit(request) => HostReply::Elicited {
@@ -1009,7 +998,6 @@ impl Runners {
                     run_id: (!run_id.is_empty()).then_some(run_id),
                     after_seq,
                     replayed,
-                    after_attach,
                 };
                 let value = self.host.call(thread, ctx, name, arguments).await;
                 HostReply::Tool { value }
@@ -1029,7 +1017,6 @@ impl Runners {
                     run_id: (!run_id.is_empty()).then_some(run_id),
                     after_seq,
                     replayed,
-                    after_attach,
                 };
                 let result = self
                     .host
