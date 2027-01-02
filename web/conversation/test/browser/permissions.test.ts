@@ -45,7 +45,7 @@ test("each state of a request says only what the gateway said", async () => {
 test("a request keeps the keyboard as it changes, and is said once", async () => {
   const { tab, scene } = await host.open("permission");
   const tell = (rows: PermissionRow[]) => tab.run(`meh.hear({ tell: "permissions", thread: ${JSON.stringify(scene.thread)}, rows: ${JSON.stringify(rows)} }); ${frame}`);
-  const aloud = () => tab.run<string>("return document.querySelector('[role=status]').textContent");
+  const aloud = () => tab.run<string>("return document.querySelector('.aloud[role=status]').textContent");
   assert.equal(await aloud(), "", "what was there isn't news");
   await tab.run("document.querySelector('.permission .main').focus()");
   await tell([{ ...scene.permissions![0]!, trouble: "GitHub didn't answer." }]);
@@ -62,7 +62,7 @@ test("a declined request is said once it says so, and not in another thread", as
   const [row] = scene.permissions!;
   const tell = (now: Partial<PermissionRow>) =>
     tab.run(`meh.hear({ tell: "permissions", thread: ${JSON.stringify(scene.thread)}, rows: ${JSON.stringify([{ ...row!, stage: "declined", says: "", can_review: false, can_decline: false, ...now }])} }); ${frame}`);
-  const aloud = () => tab.run<string>("return document.querySelector('[role=status]').textContent");
+  const aloud = () => tab.run<string>("return document.querySelector('.aloud[role=status]').textContent");
   await tell({});
   assert.equal(await aloud(), "", "its title alone would sound like it's asked again");
   await tell({ title: "You didn't add Postgres" });

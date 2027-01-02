@@ -5,13 +5,15 @@ import { Asks, WholeSteps } from "./request-cache.ts";
 import type { Page, Posted } from "./bridge.ts";
 import { clock, stopClock } from "./clock.ts";
 import { type Panel, drawWhole } from "./cards/card.ts";
+import { Find, type Landed } from "./find.ts";
+import { FindBar } from "./find-bar.ts";
 import { Frames } from "./cards/iframe-registry.ts";
 import { el, icon } from "./dom.ts";
 import { GoingBox } from "./active-work.ts";
 import { HeldLine } from "./paused-banner.ts";
 import { CLEARS_THOUGHT, CLEARS_TROUBLE } from "./live-status.ts";
 import { Log } from "./log.ts";
-import { type Picture } from "./items.ts";
+import { type Picture, withItsOwn } from "./items.ts";
 import type { ViewContext } from "./item-view.ts";
 import { messageNear } from "./message-view.ts";
 import { cancelActiveImageAnnotator, isImageAnnotating, setImageAnnotateChangeListener } from "./replies/image.ts";
@@ -21,6 +23,8 @@ import { AwaitedSignIns } from "./awaited-sign-in-view.ts";
 import { Permissions } from "./permission-view.ts";
 import { onSystemMotion } from "./motion.ts";
 import { openAround } from "./markdown-view.ts";
+import { showDiffHere } from "./step-view.ts";
+import { showWholeParts } from "./step-output.ts";
 import { setComputer } from "./remote-host.ts";
 import { ContextMenu } from "./context-menu.ts";
 import { redrawsWith, setExpired, setThread, triesAgain } from "./media-store.ts";
@@ -249,6 +253,7 @@ const context: ViewContext = {
   openGallery,
   look: (pictures, at, from) => viewer.look(pictures, at, from),
   jumpTo: (seq, words) => {
+    find.yieldTo(seq);
     wanted = { seq, words, isReply: true };
     goToWanted();
   },
@@ -285,11 +290,18 @@ const latest = el("button", { class: "latest", hidden: true, onclick: () => scro
 const fade = el("div", { class: "fade" });
 const box = el("div", { class: "scroll" }, el("div", { class: "fade-top" }), column, fade);
 box.tabIndex = -1;
+const findBar = new FindBar({
+  types: (words) => find.type(words),
+  steps: (older) => find.step(older),
+  closes: closeFind,
+  searchesThreads: (words) => send({ call: "searchThreads", words: words.trim() }),
+  presses: (key) => send({ call: "key", ...key }),
+});
 const stripInner = el("div", { class: "strip-inner" });
 const strip = el("div", { class: "strip", hidden: true }, stripInner);
 const root = document.documentElement;
 const pullToRefresh = new PullToRefresh(box, () => host.platform === "mobile", () => send({ call: "refresh" }));
-document.body.append(box, latest, pullToRefresh.el, tray.el, asking.line, menu.el, aloud.el);
+document.body.append(box, latest, findBar.el, pullToRefresh.el, tray.el, asking.line, menu.el, aloud.el);
 
 const scroll = new Scroll(box, column, conversation.el, {
   first: () => conversation.first(),
@@ -300,6 +312,88 @@ const scroll = new Scroll(box, column, conversation.el, {
   },
   followed: () => showWays(),
 });
+const find = new Find({
+  box,
+  log: conversation.el,
+  lastSeen() {
+    if (scroll.following) return Infinity;
+    const next = conversation.firstBelow(box.getBoundingClientRect().bottom - scroll.covered);
+    return next ? (log.events.findLast((event) => event.at_ms < next.at)?.seq ?? 0) : Infinity;
+  },
+  land(seq, then) {
+    wanted = { seq, words: [], land: then };
+    goToWanted();
+  },
+  leave() {
+    landing = null;
+    if (wanted?.land) wanted = null;
+  },
+  openAround,
+  goTo(node, offset) {
+    scroll.goTo(node, offset);
+    fill();
+    showWays();
+  },
+  room() {
+    const { top, bottom } = box.getBoundingClientRect();
+    return { top: findBar.el.hidden ? top : findBar.el.getBoundingClientRect().bottom, bottom: bottom - scroll.covered };
+  },
+  ask: send,
+  shows(finding) {
+    if (host.platform === "mobile") send({ call: "finding", finding });
+    else findBar.show(finding);
+  },
+});
+
+function closeFind() {
+  const hadFocus = findBar.el.contains(document.activeElement);
+  find.close();
+  findBar.close();
+  findBar.clear();
+  if (hadFocus) box.focus({ preventScroll: true });
+  tellClosable();
+}
+
+const MOST_NESTED_PARTS = 3;
+
+function landOn(spot: Spot, isAway: boolean, isQuestion: boolean): Landed | null {
+  const { item, step: id } = spot;
+  if (!item) return isAway ? { parts: () => [{ node: conversation.reveal(spot) }], showWhole() {}, isAway } : null;
+  const step = item.is === "steps" ? withItsOwn(item.steps).find((one) => one.id === id) : undefined;
+  if (!step) {
+    conversation.reveal(spot);
+    const question = () => (isQuestion && conversation.drawn(item.key)?.querySelector("blockquote.asked")) || null;
+    return {
+      parts: () => partsOf(question() ?? conversation.drawn(item.key), "blockquote.asked"),
+      showWhole() {
+        const asked = question();
+        if (asked) showWholeParts(asked);
+      },
+      isAway,
+    };
+  }
+  showDiffHere(step, opened);
+  conversation.reveal(spot);
+  const row = () => conversation.drawn(item.key)?.querySelector(`[data-step="${CSS.escape(step.id)}"]`) ?? null;
+  const output = () => row()?.querySelector(":scope > .output") ?? null;
+  return {
+    parts() {
+      const [line, printed] = [row()?.querySelector(":scope > .step-line") ?? null, output()];
+      if (step.action === "run" && printed) return [{ node: printed }];
+      const isInLine = step.files?.length === 1 && !!line?.textContent.includes(step.files[0]!.path);
+      return [...partsOf(line), ...partsOf(printed, isInLine ? ".edited" : undefined)];
+    },
+    showWhole() {
+      for (let nested = 0; nested < MOST_NESTED_PARTS; nested++) {
+        const printed = output();
+        if (!printed || !showWholeParts(printed)) return;
+      }
+    },
+    isAway,
+  };
+}
+
+const partsOf = (node: Element | null, skips?: string) => (node ? [{ node, ...(skips && { skips }) }] : []);
 bringsWith(send);
 tellsWhenDrawn((was) => send({ call: "mediaDrawn", ...was }));
 redrawsWith((change) => scroll.resize(change));
@@ -365,6 +459,7 @@ function setStrip(on: boolean) {
       tellPlace(place);
     }
     scroll.paused = true;
+    closeFind();
     menu.close();
     closePicker?.();
     if (viewer.open) viewer.close();
@@ -646,12 +741,13 @@ function dismiss(): boolean {
   } else if (closePicker) closePicker();
   else if (asking.question?.isWarning) asking.question.dontSend();
   else if (tray.isBusy) tray.cancel();
+  else if (!findBar.el.hidden) closeFind();
   else return false;
   return true;
 }
 
 function tellClosable() {
-  const on = menu.isOpen || viewer.open || isImageAnnotating() || !!closePicker || !!asking.question?.isWarning || tray.isBusy;
+  const on = menu.isOpen || viewer.open || isImageAnnotating() || !!closePicker || !!asking.question?.isWarning || tray.isBusy || !findBar.el.hidden;
   if (on === toldClosable) return;
   toldClosable = on;
   send({ call: "closable", on });
@@ -836,7 +932,7 @@ function openAt(place: Place | null | undefined, preservePlace = false) {
   showWays();
 }
 
-let wanted: { seq: number; words: string[]; isAway?: boolean; isReply?: boolean } | null = null;
+let wanted: { seq: number; words: string[]; isAway?: boolean; isReply?: boolean; land?: (landed: Landed | null) => void } | null = null;
 
 let pointedOut: { spot: Spot; words: string[] } | null = null;
 
@@ -868,16 +964,39 @@ function pointAtNothing() {
   pointOut(null);
 }
 
+function giveUp() {
+  const land = wanted?.land;
+  wanted = null;
+  land?.(null);
+}
+
+let landing: object | null = null;
+
+function landWith(land: (landed: Landed | null) => void, event: Event, isAway: boolean) {
+  const landed = (away = isAway) => {
+    const now = turns.spot(event);
+    return now && landOn(now, away, event.kind === "asked");
+  };
+  const mine = (landing = {});
+  const spot = turns.spot(event);
+  const step = spot?.item?.is === "steps" ? withItsOwn(spot.item.steps).find(({ id }) => id === spot.step) : undefined;
+  if (!step?.brief || wholeSteps.get(step.seq)) return land(landed());
+  landed();
+  wholeSteps.bring(step.seq, (came) => {
+    if (landing === mine) land(landed(isAway || !came));
+  });
+}
+
 function goToWanted() {
   if (inStrip) return;
   const event = wanted && log.at(wanted.seq);
   if (!wanted || !event) {
-    if (wanted && wanted.seq <= 0) wanted = null;
+    if (wanted && wanted.seq <= 0) giveUp();
     else if (wanted && wanted.seq < log.first) maybeNeedOlder();
-    else if (wanted && summary && wanted.seq <= summary.seq && log.missingAfter === null) wanted = null;
+    else if (wanted && summary && wanted.seq <= summary.seq && log.missingAfter === null) giveUp();
     return;
   }
-  const { words, isReply } = wanted;
+  const { words, isReply, land, isAway } = wanted;
   if (event.kind === "skipped" && !wanted.isAway) {
     const asked = wanted;
     return wholeTurns.bring(event.seq, (came) => {
@@ -888,6 +1007,7 @@ function goToWanted() {
   }
   wanted = null;
   const spot = turns.spot(event);
+  if (land) return landWith(land, event, !!isAway);
   if (!spot || (isReply && !spot.item)) return;
   pointedOut = { spot, words };
   const target = pointAgain()!;
@@ -920,6 +1040,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     leaveAll();
     wholeStage = null;
     if (id !== thread) {
+      closeFind();
       tray.clear();
       going.clear();
       askHost = null;
@@ -961,6 +1082,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     setAway();
     setExpired(next.has_expired);
     showAll(place);
+    find.again();
     tellMotion();
     tellDrawn(began);
   },
@@ -1089,6 +1211,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     add([event], next, true);
     dropWhatLanded();
     drawNext();
+    find.news(event.seq, event.kind === "message_edited" || event.kind === "message_removed");
   },
   summary({ summary: next }) {
     if (!summary) return;
@@ -1282,8 +1405,27 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     send({ call: "replyTo", replyTo: target });
   },
   find({ seq, words }) {
+    find.yieldTo(seq);
     wanted = { seq, words };
     goToWanted();
+  },
+  openFind() {
+    if (inStrip) return;
+    pointAtNothing();
+    find.open();
+    findBar.open();
+    tellClosable();
+  },
+  findWords({ words }) {
+    if (words === null) return find.close();
+    pointAtNothing();
+    find.type(words);
+  },
+  findStep({ older }) {
+    find.step(older);
+  },
+  matches(told) {
+    find.take(told);
   },
   dismiss,
   secretTold({ request, error }) {

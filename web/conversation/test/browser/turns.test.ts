@@ -3238,7 +3238,7 @@ test("only turns near the window have elements, and what you left comes back as 
 test("a screen reader hears turns end, questions and failures, and no steps", async () => {
   const { tab, scene } = await host.open("running");
   const tell = teller(tab, scene);
-  const aloud = () => tab.run<string>("return document.querySelector('[role=status]').textContent");
+  const aloud = () => tab.run<string>("return document.querySelector('.aloud[role=status]').textContent");
   assert.deepEqual(await tab.run("const log = document.querySelector('.log'); return [log.getAttribute('role'), log.getAttribute('aria-label')]"), ["log", "Conversation"]);
   await tell({ kind: "step", id: "z", action: "read", subject: "z", status: "done" });
   assert.equal(await aloud(), "");

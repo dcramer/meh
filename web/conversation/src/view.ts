@@ -3,6 +3,7 @@ import type { ViewContext } from "./item-view.ts";
 import { arrive } from "./motion.ts";
 import { type Anchor, SMALLEST_WINDOW, type Way } from "./scroll.ts";
 import { TurnView, guess } from "./turn-view.ts";
+import type { Item } from "./items.ts";
 import type { Spot, Turns } from "./turns.ts";
 
 const WINDOWS_DRAWN_AROUND = 1;
@@ -105,6 +106,22 @@ export class Conversation {
     if (at < 0) return null;
     const view = this.#bring(at);
     return view.view(key) ?? view.el;
+  }
+
+  drawn(key: string): HTMLElement | null {
+    const view = this.#at(this.#indexOf(key));
+    return view?.view(key) ?? null;
+  }
+
+  firstBelow(until: number): Item | null {
+    for (const { view } of this.#shown) {
+      for (const node of view.nodes) {
+        if (node.getBoundingClientRect().top < until) continue;
+        const next = view.turn.items.find(({ key }) => key === node.dataset.key);
+        if (next) return next;
+      }
+    }
+    return null;
   }
 
   reveal(spot: Spot): HTMLElement {

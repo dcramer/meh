@@ -11,6 +11,20 @@ import * as words from "./formatters.ts";
 
 const LINES_AT_FIRST = 20;
 
+const wholes = new WeakMap<Element, () => void>();
+
+export function showsPart<E extends HTMLElement>(node: E, showWhole: () => void): E {
+  node.dataset.part = "";
+  wholes.set(node, showWhole);
+  return node;
+}
+
+export function showWholeParts(node: Element): boolean {
+  const parts = [node, ...node.querySelectorAll("[data-part]")].flatMap((part) => wholes.get(part) ?? []);
+  for (const showWhole of parts) showWhole();
+  return parts.length > 0;
+}
+
 const shortLinkName = (block: Extract<Block, { type: "resource_link" }>): string => {
   const name = block.name.trim();
   if (name && !/^(?:file:|\/|~[/\\]|[a-z]:[/\\])/i.test(name)) return name;
@@ -64,7 +78,7 @@ export function drawOutput(command: string, text: string, id: string, { send, op
   const say = (words: string) => [command, words].filter(Boolean).join("\n");
   const box = codeBlock(say(some), "", send);
   if (!long) return box;
-  const more = el("button", { class: "link", onclick: () => {
+  const showAll = () => {
     opened.add(key);
     const all = codeBlock(say(text), "", send);
     const pre = all.querySelector("pre")!;
@@ -72,9 +86,19 @@ export function drawOutput(command: string, text: string, id: string, { send, op
     box.replaceWith(all);
     if (end) pre.scrollTop = pre.scrollHeight;
     more.replaceWith();
-    pre.focus({ preventScroll: true });
-  } }, `Show all ${lines.length} lines`);
-  return el("div", {}, box, more);
+    delete part.dataset.part;
+    wholes.delete(part);
+    return pre;
+  };
+  const more = el("button", { class: "link", onclick: () => showAll().focus({ preventScroll: true }) }, `Show all ${lines.length} lines`);
+  const part = showsPart(el("div", {}, box, more), showAll);
+  return part;
+}
+
+function drawDiff(text: string): HTMLElement {
+  const some = cut(text, IN_THREAD);
+  const box = diff(some);
+  return some === text ? box : showsPart(box, () => box.replaceWith(diff(text)));
 }
 
 export function drawStepBody(step: Step, whole: Step | null, id: string, seq: number, context: ViewContext): HTMLElement[] {
@@ -89,7 +113,7 @@ export function drawStepBody(step: Step, whole: Step | null, id: string, seq: nu
   const missing = whole && words.missing(whole);
   const shown = step.action === "run" ? drawOutput(command, text, id, context)
     : !text ? null
-    : step.action === "edit" && /^@@ /m.test(text) ? diff(cut(text, IN_THREAD))
+    : step.action === "edit" && /^@@ /m.test(text) ? drawDiff(text)
     : drawOutput("", text, id, context);
   return [
     shown,

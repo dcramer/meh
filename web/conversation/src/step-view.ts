@@ -7,7 +7,7 @@ import { type Send } from "./markdown-view.ts";
 import { drawNotNow } from "./media-store.ts";
 import { open as opens } from "./motion.ts";
 import type { Block, Step, Widget } from "./proto.ts";
-import { drawStepBody } from "./step-output.ts";
+import { drawStepBody, showsPart } from "./step-output.ts";
 import { spent } from "./time.ts";
 import { drawWidget } from "./widget.ts";
 import * as words from "./formatters.ts";
@@ -24,6 +24,9 @@ function timeOf(step: PlacedStep, now: number): string {
 }
 
 const openKey = ({ id }: PlacedStep) => `step ${id}`;
+const diffKey = ({ id }: PlacedStep) => `diff ${id}`;
+
+export const showDiffHere = (step: PlacedStep, opened: Set<string>) => opened.add(diffKey(step));
 
 type ShownStep = PlacedStep & { isGroup?: boolean };
 
@@ -42,7 +45,10 @@ export const isOpened = (item: ItemOf<"steps">, opened: Set<string>) => withItsO
 export const close = (item: ItemOf<"steps">, opened: Set<string>) => closeAll(openable(item), opened);
 
 function closeAll(steps: PlacedStep[], opened: Set<string>) {
-  for (const step of withItsOwn(steps)) opened.delete(openKey(step));
+  for (const step of withItsOwn(steps)) {
+    opened.delete(openKey(step));
+    opened.delete(diffKey(step));
+  }
 }
 
 export const openTo = (id: string, item: ItemOf<"steps">, opened: Set<string>) => openAmong(id, openable(item), opened);
@@ -50,7 +56,7 @@ export const openTo = (id: string, item: ItemOf<"steps">, opened: Set<string>) =
 function openAmong(id: string, steps: PlacedStep[], opened: Set<string>): boolean {
   return steps.some((step) => {
     const isOnTheWay = step.id === id || openAmong(id, step.its, opened);
-    if (isOnTheWay && !directEditPath(step)) opened.add(openKey(step));
+    if (isOnTheWay && !opensChanges(step, opened)) opened.add(openKey(step));
     return isOnTheWay;
   });
 }
@@ -160,7 +166,7 @@ class StepRow {
   }
 
   #act(event: MouseEvent) {
-    const path = directEditPath(this.#step);
+    const path = opensChanges(this.#step, this.#context.opened);
     if (path !== null) return openEdited(path, event, this.#context);
     this.#toggle();
   }
@@ -184,7 +190,8 @@ class StepRow {
     patch(this.#said, [...drawParts(what, this.#context.send), ...(end ? [el("span", { class: "end" }, end)] : [])]);
     this.el.className = isGoing(step) ? "now" : step.isGroup ? "group" : "";
     this.#ring.hidden = !isGoing(step);
-    const direct = directEditPath(step);
+    const direct = opensChanges(step, this.#context.opened);
+    this.el.dataset.step = step.id;
     const canExpand = direct === null && (step.its.length > 0 || printsSomething(step));
     const open = canExpand && this.#context.opened.has(openKey(step));
     this.#button.disabled = direct === null && !canExpand;
@@ -258,6 +265,8 @@ class StepRow {
   }
 }
 
+const opensChanges = (step: PlacedStep, opened: Set<string>) => (opened.has(diffKey(step)) ? null : directEditPath(step));
+
 function directEditPath(step: PlacedStep): string | null {
   if (step.action !== "edit" || step.status === "failed" || step.its.length) return null;
   const paths = [...new Set(step.files?.map(({ path }) => path))];
@@ -287,7 +296,8 @@ function drawDetails(
 ): HTMLElement {
   if (widget && !showRaw) {
     const toggle = el("button", { class: "widget-foot-btn", onclick: toggleRaw }, "Original output");
-    return el("div", { class: "output" }, drawWidget(widget, context.send, { expanded: true }), el("div", { class: "widget-step-foot" }, toggle));
+    const drawn = el("div", { class: "output" }, drawWidget(widget, context.send, { expanded: true }), el("div", { class: "widget-step-foot" }, toggle));
+    return showsPart(drawn, toggleRaw);
   }
   const { send } = context;
   const files = (step.files ?? []).map((file) => {

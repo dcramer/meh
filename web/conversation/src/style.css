@@ -35,6 +35,8 @@
 ::selection { background: color-mix(in srgb, var(--news) 35%, transparent); }
 :is(main, section, figure, ul, ol, .scroll, .log, .entry, .permissions, .permission-words, .waits, .stage, .preview, .plot, .plot svg, .wide)::selection { background: transparent; }
 ::highlight(found) { background: color-mix(in srgb, var(--news) 35%, transparent); }
+::highlight(match) { background: color-mix(in srgb, var(--news) 26%, transparent); }
+::highlight(current-match) { background: var(--news); color: var(--ink); }
 
 .arrives { animation: arrive var(--usual) var(--curve) backwards; }
 .opens, .latest, .asking-line, .warning, .viewer[open] { animation: arrive var(--quick) var(--curve) backwards; }
@@ -1037,6 +1039,15 @@ body:has(.tray-sheet:not([hidden])) :is(.scroll, .latest, .asking-line, .tray-re
 @keyframes land { from { z-index: 1; background: var(--raise-3); } to { z-index: 1; } }
 
 .latest { position: fixed; z-index: 3; bottom: calc(16px + var(--inset) + var(--asking) + var(--tray)); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px 0 9px; border: var(--edge); border-radius: var(--corner-popup); background: var(--pop); font-size: var(--control); }
+.find { position: fixed; z-index: 4; top: 8px; right: max(var(--margin), (100vw - var(--reading)) / 2); width: min(440px, 100vw - 2 * var(--margin)); border: var(--edge); border-radius: var(--corner-popup); background: var(--pop); animation: arrive var(--quick) var(--curve) backwards; }
+.find-row { display: flex; align-items: center; gap: 2px; padding: 5px 6px 5px 10px; }
+.find-row > .icon { flex: none; margin-right: 6px; color: var(--quiet); }
+.find-field { flex: 1; min-width: 0; height: 28px; padding: 0; border: 0; outline: none; background: none; color: var(--text); font: inherit; font-size: 14px; }
+.find-field::placeholder { color: var(--quiet); }
+.find-count { flex: none; margin: 0 6px; color: var(--quiet); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.find-everywhere { flex: none; height: 28px; margin: 0 2px; padding: 0 6px; border-radius: var(--corner-control); color: var(--faint); font-size: 12px; white-space: nowrap; }
+.find-everywhere:is(:hover, :focus-visible) { color: var(--text); }
+.find-note { margin: 0; padding: 0 12px 8px 32px; color: var(--quiet); font-size: 12px; line-height: 16px; }
 .pull-to-refresh { position: fixed; z-index: 3; bottom: calc(12px + var(--inset) + var(--asking) + var(--tray)); left: 50%; display: grid; place-items: center; width: 32px; height: 32px; margin-left: -16px; border: var(--edge); border-radius: 50%; background: var(--pop); opacity: var(--pulled); pointer-events: none; }
 .scroll.is-pulled { translate: 0 calc(var(--pulled) * -44px); }
 .scroll.is-pulling { transition: none; }
