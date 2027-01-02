@@ -68,6 +68,31 @@ overrides a group connector, and a group connector overrides one enabled for all
 Badges on tools such as **Destructive** and **Adds** come from the MCP server's own declarations; meh displays what the server
 reports and can't verify it. If a connector also brings [skills](/docs/skills/), agents receive only the ones you turn on.
 
+## When something happens in a connector<a id="events" />
+
+Some MCP servers can say that something happened, such as a new ticket or a finished deploy. They do so with the
+[events extension](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/3415) of MCP, which is new, so few servers
+have it yet. An agent can wait for such an event with its [`wait` tool](/docs/agent-tools/#waiting), which ends its turn and wakes
+it once the event comes. An automation can start from one in place of a schedule. Automations are behind a toggle under
+**Experimental** in Advanced settings.
+
+The gateway asks the service for new events, so they arrive even when every worker and app is off. It asks once for all threads and
+automations that want the same event, every 30 seconds unless the service wants to be asked less often. An event can therefore
+take a minute or more to arrive. If a worker is offline, the event waits on the gateway until it's back.
+
+After the gateway was off, it goes on where it stopped if the service keeps its past events. If the service can't say what was
+missed, the agent is told since when something may be missing, and has to look for itself.
+
+**An automation doesn't run once per event.** It runs every 5 minutes at most, or less often if you choose so, and gets everything
+that happened since its last run together, up to 20 events. After 48 runs in a day it pauses, so a service that goes wrong can't use up
+your plan. When an agent proposes an automation, you approve the event, its filter, and how often it may run.
+
+What an event says comes from outside, and anyone who can write in that service can put words in it. meh marks it as data and not as
+instructions, but an agent can still be misled by it. Give an automation that reads public tickets or comments no more access than
+it needs.
+
+Services that only send events to a public web address don't work yet, because a gateway usually has none.
+
 ## Signing out or removing
 
 **Sign out** keeps the connector configured, clears its local tokens right away, and asks the service to revoke its OAuth
