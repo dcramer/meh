@@ -48,6 +48,20 @@ if [ -n "$with_zig" ]; then
   command -v cargo-zigbuild > /dev/null || fail 'this needs the tools in mise.toml. Put mise x -- before it'
   CARGO_ZIGBUILD_ZIG_PATH=$(command -v zig) || fail 'this needs the tools in mise.toml. Put mise x -- before it'
   export CARGO_ZIGBUILD_ZIG_PATH
+  zig_tools=${XDG_CACHE_HOME:-$HOME/.cache}/meh-dev/zig-tools
+  mkdir -p "$zig_tools"
+  for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+    for tool in ar ranlib; do
+      [ ! -x "$zig_tools/$target-$tool" ] || continue
+      printf '#!/bin/sh\nexec "$CARGO_ZIGBUILD_ZIG_PATH" %s "$@"\n' "$tool" > "$zig_tools/$target-$tool.$$"
+      chmod +x "$zig_tools/$target-$tool.$$"
+      mv "$zig_tools/$target-$tool.$$" "$zig_tools/$target-$tool"
+    done
+  done
+  PATH="$zig_tools:$PATH"
+  export PATH
+  export X86_64_UNKNOWN_LINUX_MUSL_LDFLAGS="${X86_64_UNKNOWN_LINUX_MUSL_LDFLAGS:-}"
+  export AARCH64_UNKNOWN_LINUX_MUSL_LDFLAGS="${AARCH64_UNKNOWN_LINUX_MUSL_LDFLAGS:-}"
 fi
 if [ "$system" != Darwin ]; then
   command -v rcodesign > /dev/null || fail 'this needs the tools in mise.toml. Put mise x -- before it'
