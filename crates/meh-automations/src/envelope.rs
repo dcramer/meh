@@ -334,6 +334,11 @@ pub fn classify_agent_update(
                 }
                 (_, AutomationSchedule::Once { .. }) => {
                     reasons.push("switches schedule to a one-shot run".to_owned());
+                    if patch.min_interval_ms.is_none() {
+                        let timezone = &proposed.envelope.timezone;
+                        proposed.envelope.min_interval_ms =
+                            default_min_interval_ms(schedule, timezone, now_ms)?;
+                    }
                 }
                 _ => {
                     let floor =

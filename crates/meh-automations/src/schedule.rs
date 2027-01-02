@@ -409,7 +409,7 @@ pub fn compute_next_run_ms(
             {
                 return Ok(None);
             }
-            let raw = (*at_ms).max(min_allowed);
+            let raw = (*at_ms).max(min_allowed).max(now_ms);
             let snapped = snap_to_all_active_hours(
                 effective_active_hours,
                 envelope.active_hours.as_ref(),
