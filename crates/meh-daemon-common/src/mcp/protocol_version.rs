@@ -375,8 +375,9 @@ impl Speaks {
         }
         headers.insert("Mcp-Method", header_mapping::encoded(method));
         let subject = match method {
-            "tools/call" | "prompts/get" | events::POLL => params["name"].as_str(),
+            "tools/call" | "prompts/get" => params["name"].as_str(),
             "resources/read" => params["uri"].as_str(),
+            its if events::is_about_an_event(its) => params["name"].as_str(),
             _ => None,
         };
         if let Some(subject) = subject {

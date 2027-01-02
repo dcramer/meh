@@ -10,9 +10,13 @@ mod signer;
 mod stub_bin;
 mod temp_dir;
 mod timeline;
+mod webhook_relay;
 
 pub use blocking_pool::{BlockingPool, with_stalled_blocking_pool};
-pub use event_server::{EventServer, EventServerState, PollFailure, ReceivedPoll, polled_event};
+pub use event_server::{
+    EventServer, EventServerState, PollFailure, ReceivedPoll, ReceivedSubscribe, polled_event,
+    webhook_event,
+};
 pub use fixtures::{PatchSummary, created_event, thread_summary};
 pub use generated_file::generated_file_is_current;
 pub use git_server::{Committed, GitQuery, GitReply, GitServer};
@@ -31,6 +35,9 @@ pub use stub_bin::{run_command, sleep_script};
 pub use temp_dir::{Scoped, TestDir};
 pub use timeline::{Timeline, comes_to_rest, lives_through, quickly};
 use tokio::time::{Instant, advance, pause, resume, sleep, timeout};
+pub use webhook_relay::{
+    ReceivedConnect, RelayFailure, WebhookAnswer, WebhookRelay, webhook_address,
+};
 
 const IS_STUCK: Duration = Duration::from_secs(60);
 const LEAST_BETWEEN_LOOKS: Duration = Duration::from_millis(10);

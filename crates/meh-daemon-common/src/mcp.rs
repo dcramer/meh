@@ -374,7 +374,7 @@ impl Client {
         if answer.as_ref().is_err_and(headers_differ) && !prompted.load(Ordering::Relaxed) {
             match method {
                 "tools/call" => drop(self.list_tools().await?),
-                events::POLL => drop(self.list_events().await?),
+                its if events::is_about_an_event(its) => drop(self.list_events().await?),
                 _ => return answer.map_err(|why| why.for_whoever_asked(&self.hidden)),
             }
             answer = self.ask(method, params, elicitation).await;
@@ -427,7 +427,7 @@ impl Client {
                 let tools = self.tools.lock().unwrap();
                 tools.iter().flatten().find(called).cloned()
             }
-            events::POLL => {
+            its if events::is_about_an_event(its) => {
                 let events = self.events.lock().unwrap();
                 events.iter().find(called).cloned()
             }

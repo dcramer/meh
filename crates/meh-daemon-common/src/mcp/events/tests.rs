@@ -3,7 +3,7 @@ use crate::{
     mcp::{Address, Client, Era, Place, protocol_version::HEADERS_DIFFER},
     rpc,
 };
-use meh_testing::{EventServer, PollFailure, polled_event};
+use meh_testing::{EventServer, PollFailure, polled_event, webhook_event};
 use std::time::Duration;
 
 async fn connects(server: &EventServer) -> Client {
@@ -108,6 +108,7 @@ fn each_refusal_says_if_the_subscription_goes_on() {
             PollError::ContractChanged,
         ),
         (RESOURCE_EXHAUSTED, Cause::Answered, PollError::Temporary),
+        (CALLBACK_FAILED, Cause::Answered, PollError::Temporary),
         (crate::rpc::INTERNAL, Cause::NotLetIn, PollError::Temporary),
         (crate::rpc::INTERNAL, Cause::Down, PollError::Temporary),
     ] {
@@ -245,4 +246,103 @@ async fn a_refused_poll_says_what_to_do_next() {
         .await
         .unwrap_err();
     assert_eq!(why.retry_after, Some(Duration::from_mins(2)));
+}
+
+fn subscribes(cursor: Option<&str>) -> SubscribeRequest {
+    SubscribeRequest {
+        name: "ticket.created".to_owned(),
+        arguments: json!({"project": "web"}),
+        url: "https://hooks.example.com/v1/hooks/one".to_owned(),
+        secret: "whsec_c2VjcmV0".to_owned(),
+        cursor: cursor.map(str::to_owned),
+        ttl_ms: 60_000,
+    }
+}
+
+#[tokio::test]
+async fn an_event_is_subscribed_by_webhook_and_ended_with_its_headers() {
+    let server = EventServer::start().await;
+    let mut event = webhook_event("ticket.created");
+    event["inputSchema"]["properties"]["project"]["x-mcp-header"] = json!("Project");
+    server.set(|its| its.events = vec![event]);
+    let client = connects(&server).await;
+    let listed = client.list_events().await.unwrap();
+    assert!(listed[0].has_webhooks() && !listed[0].can_be_polled());
+    let asked = subscribes(Some("0"));
+    let answer = client.request(SUBSCRIBE, asked.params()).await.unwrap();
+    let lease = Lease::read(&answer).unwrap();
+    assert_eq!(
+        (lease.cursor.as_deref(), lease.is_truncated),
+        (Some("0"), false)
+    );
+    assert!(lease.expires_ms.is_some());
+    let received = server.subscriptions();
+    assert_eq!(received.len(), 1);
+    assert_eq!(
+        (&received[0].url, &received[0].secret, received[0].ttl_ms),
+        (&asked.url, &asked.secret, Some(asked.ttl_ms))
+    );
+    let ended = UnsubscribeRequest {
+        name: asked.name,
+        arguments: asked.arguments,
+        url: asked.url,
+    };
+    client.request(UNSUBSCRIBE, ended.params()).await.unwrap();
+    assert_eq!(server.subscriptions(), []);
+    let again = client.request(UNSUBSCRIBE, ended.params()).await;
+    assert_eq!(again.unwrap_err().code, NOT_FOUND);
+}
+
+#[test]
+fn a_lease_says_how_long_it_lasts() {
+    let read = |answer: Value| Lease::read(&answer).map_err(|why| why.message);
+    let lease = read(
+        json!({"id": "sub_1", "refreshBefore": "1970-01-01T00:00:02Z", "truncated": true,
+        "deliveryStatus": {"active": false, "failedSince": "1970-01-01T00:00:01Z"}}),
+    );
+    let expected = Lease {
+        expires_ms: Some(2000),
+        cursor: None,
+        is_truncated: true,
+        failing_since_ms: Some(1000),
+    };
+    assert_eq!(lease.unwrap(), expected);
+    let endless = read(json!({"id": "sub_1", "refreshBefore": null, "cursor": "c"})).unwrap();
+    assert_eq!(endless.expires_ms, None);
+    for wrong in [json!("soon"), json!(12)] {
+        assert!(read(json!({"id": "sub_1", "refreshBefore": wrong})).is_err());
+    }
+    for without_an_id in [json!({}), json!({"id": 1})] {
+        assert!(read(without_an_id).is_err());
+    }
+}
+
+#[test]
+fn a_webhooks_body_says_what_it_is() {
+    let read = |body: Value| WebhookMessage::read(body.to_string().as_bytes()).unwrap();
+    let event = read(json!({"eventId": "e1", "name": "n", "data": {"n": 1}, "cursor": "c1"}));
+    let WebhookMessage::Event { event, cursor } = event else {
+        panic!("{event:?}")
+    };
+    assert_eq!((&*event.event_id, cursor.as_deref()), ("e1", Some("c1")));
+    let gap = read(json!({"type": "gap", "cursor": "c2"}));
+    assert_eq!(
+        gap,
+        WebhookMessage::Gap {
+            cursor: Some("c2".to_owned())
+        }
+    );
+    let challenge = read(json!({"type": "verification", "challenge": "n1"}));
+    assert_eq!(
+        challenge,
+        WebhookMessage::Verification {
+            challenge: "n1".to_owned()
+        }
+    );
+    let ended = read(json!({"type": "terminated", "error": {"code": FORBIDDEN}}));
+    assert_eq!(ended, WebhookMessage::Terminated);
+    assert_eq!(read(json!({"type": "later"})), WebhookMessage::Unknown);
+    for wrong in ["{", "[]", r#"{"name": "no ID"}"#] {
+        assert!(WebhookMessage::read(wrong.as_bytes()).is_err(), "{wrong}");
+    }
 }
