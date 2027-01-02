@@ -1,9 +1,13 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+
 const USAGE = `node scripts/moderate.mjs who <link>
 node scripts/moderate.mjs remove <link> <reason>
 node scripts/moderate.mjs block <link or account> <reason>
 node scripts/moderate.mjs unblock <link or account>
 
-Needs PUBLISHING_ADMIN_SECRET, and IDENTITY_ADMIN_SECRET to block or unblock.`;
+Needs PUBLISHING_ADMIN_SECRET, and IDENTITY_ADMIN_SECRET to block or unblock, from the environment or the main checkout's .env.`;
 
 const PUBLISHING = process.env.PUBLISHING_URL ?? 'https://mehusercontent.com';
 const IDENTITY = process.env.IDENTITY_URL ?? 'https://id.meh.tools';
@@ -19,7 +23,7 @@ export function parseTarget(text) {
 
 async function post(origin, path, secretName, body, { fetcher, env }) {
   const secret = env[secretName];
-  if (!secret) throw new Error(`Set ${secretName}`);
+  if (!secret) throw new Error(`Set ${secretName}, or put it in the main checkout's .env`);
   const response = await fetcher(`${origin}${path}`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
@@ -42,7 +46,7 @@ export async function moderate([action, target, ...words], { fetcher = fetch, en
 
   if (action === 'who') return { publishing: await publishing('who', asked) };
   if (action === 'remove') return checkDeleted({ publishing: await publishing('remove', { ...asked, reason }) });
-  if (!env.IDENTITY_ADMIN_SECRET) throw new Error('Set IDENTITY_ADMIN_SECRET');
+  if (!env.IDENTITY_ADMIN_SECRET) throw new Error("Set IDENTITY_ADMIN_SECRET, or put it in the main checkout's .env");
 
   const done = { publishing: await publishing(action === 'block' ? 'suspend' : 'unsuspend', { ...asked, reason }) };
   const account = done.publishing.account.id;
@@ -60,8 +64,15 @@ function checkDeleted(done) {
   return done;
 }
 
+function loadSecrets() {
+  const git = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: import.meta.dirname, encoding: 'utf8' }).trim();
+  const file = join(dirname(git), '.env');
+  if (existsSync(file)) process.loadEnvFile(file);
+}
+
 if (import.meta.main) {
   try {
+    loadSecrets();
     console.log(JSON.stringify(await moderate(process.argv.slice(2)), null, 2));
   } catch (error) {
     console.error(error.message);

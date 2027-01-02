@@ -15,14 +15,10 @@ mise x -- node scripts/moderate.mjs block <link or account> <reason>    # ends t
 mise x -- node scripts/moderate.mjs unblock <link or account>           # they can publish again. Their links don't come back
 ```
 
-It needs `PUBLISHING_ADMIN_SECRET`, and `IDENTITY_ADMIN_SECRET` too to block or unblock. The person has both in their password
-manager. Ask for only what you need with meh's `user_secret`, which gives you a file, and let the command read it from there:
-
-```sh
-PUBLISHING_ADMIN_SECRET="$(cat <file>)" mise x -- node scripts/moderate.mjs who <link>
-```
-
-Never print a secret, copy it to another file, or ask for it in the conversation.
+It needs `PUBLISHING_ADMIN_SECRET`, and `IDENTITY_ADMIN_SECRET` too to block or unblock. It reads them from `.env` in the main
+checkout, which Git ignores, also when you run it in a worktree. If it says one is missing, ask the person to put both there from
+their password manager, with `chmod 600`, and name the file: it's beside what `git rev-parse --path-format=absolute --git-common-dir`
+prints. Never print that file, copy it to a worktree, or ask for a secret in the conversation.
 
 ## Before you remove or block
 
