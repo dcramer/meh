@@ -1,5 +1,5 @@
-use super::{delivering::Queue, *};
-use meh_link::api::NotSent;
+use super::{super::send_paused, delivering::Queue, *};
+use meh_link::api::{HeldMessage, NotSent, threads::SendPaused};
 use meh_testing::{comes_to_rest, proptest_config};
 use proptest::{
     collection::vec,
@@ -207,7 +207,30 @@ impl Story {
         }
     }
 
+    fn follows_a_replacement(&mut self, at: usize, reworded: &str) {
+        let is_new = |its: &HeldMessage| {
+            words(&its.content) == reworded && self.mine.iter().all(|mine| mine.id != its.id)
+        };
+        let Some(replacement) = self.queue.held().into_iter().find(is_new) else {
+            return;
+        };
+        let replaced = &mut self.mine[at];
+        replaced.was_too_late = true;
+        let follows = [&replaced.follows[..], &[replaced.id]].concat();
+        self.mine.push(Mine {
+            id: replacement.id,
+            may_say: [reworded.to_owned()].into(),
+            is_written: true,
+            was_removed: None,
+            was_too_late: false,
+            follows,
+        });
+    }
+
     fn went(&mut self, at: usize, does: Does, went: Option<Result<()>>) {
+        if let Does::Rewords(words) = &does {
+            self.follows_a_replacement(at, words);
+        }
         let was_taken = matches!(
             &went,
             Some(Err(GatewayError::Worker(why))) if why.kind == RpcErrorKind::Taken
@@ -311,14 +334,21 @@ impl Story {
         for its in self.queue.held() {
             let mine = self.mine.iter().position(|mine| mine.id == its.id);
             let mine = mine.unwrap();
-            let at = FIRST + mine as u64;
             let done = match its.why {
                 None => continue,
                 Some(NotSent::Taken) => {
                     self.mine[mine].was_too_late = true;
-                    self.queue.removes(at).await
+                    soon(self.queue.home.removes(its.id)).await.unwrap()
                 }
-                Some(_) => self.queue.sends_again(self.queue.laptop(), at).await,
+                Some(_) => {
+                    let home = &self.queue.home;
+                    let asked = SendPaused {
+                        thread: home.start.id,
+                        message: its.id,
+                    };
+                    let by = self.queue.who(self.queue.laptop());
+                    soon(send_paused(home.gateway.clone(), by, asked)).await
+                }
             };
             done.unwrap();
         }
