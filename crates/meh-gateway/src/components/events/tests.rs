@@ -218,9 +218,16 @@ fn an_idle_subscription_without_a_cursor_starts_anew() {
     let mut desk = Desk::new();
     desk.polls(page(None, [event("a", START)]), START);
     desk.is_told(1, START);
-    desk.joins(1, START + 20 * MINUTE);
-    desk.polls(page(None, []), START + 20 * MINUTE);
+    let again = START + 20 * MINUTE;
+    desk.joins(1, again);
+    let mut late = Desk {
+        book: desk.book.clone(),
+        id: desk.id,
+    };
+    desk.polls(page(None, []), again);
     assert_eq!(desk.missed(1), None);
+    late.polls(page(None, []), again + 10 * MINUTE);
+    assert_eq!(late.missed(1), Some(again));
 }
 
 #[test]

@@ -1,5 +1,5 @@
 use super::{
-    actions::{execution_target, validate_definition_against_view},
+    actions::{execution_target, next_run_after_edit, validate_definition_against_view},
     dispatch::{prune_jobs, run_now, wake},
     worker_api::{check_create, check_update},
 };
@@ -137,14 +137,7 @@ pub(super) async fn update_automation(
                 detail.progress.consecutive_failures = 0;
             }
             if timing_changed || detail.next_run_ms.is_none() {
-                detail.next_run_ms = compute_next_run_ms(
-                    &detail.definition.schedule,
-                    detail.definition.active_hours.as_ref(),
-                    &detail.definition.envelope,
-                    detail.progress.last_started_at_ms,
-                    now,
-                )
-                .map_err(RpcError::from)?;
+                detail.next_run_ms = next_run_after_edit(&detail, &before, now)?;
             }
         } else {
             detail.next_run_ms = None;

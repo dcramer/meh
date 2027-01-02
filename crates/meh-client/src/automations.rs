@@ -1,8 +1,11 @@
 use crate::formatting;
 use jiff::{Timestamp, tz::TimeZone};
-use meh_automations::validation::{
-    validate_active_hours, validate_min_interval, validate_name, validate_prompt,
-    validate_schedule, validate_timezone,
+use meh_automations::{
+    schedule::default_min_interval_ms,
+    validation::{
+        validate_active_hours, validate_min_interval, validate_name, validate_prompt,
+        validate_schedule, validate_timezone,
+    },
 };
 use meh_link::{
     api::{
@@ -782,6 +785,7 @@ pub struct AutomationDraft {
     pub report_mode: ReportMode,
     pub enabled: bool,
     pub clear_state: bool,
+    given_interval_ms: Option<u64>,
 }
 
 impl AutomationDraft {
@@ -809,6 +813,7 @@ impl AutomationDraft {
             report_mode: ReportMode::QuietUnlessFindings,
             enabled: true,
             clear_state: false,
+            given_interval_ms: None,
         }
     }
 
@@ -829,6 +834,7 @@ impl AutomationDraft {
             report_mode: q.envelope.report_mode,
             enabled: q.enabled,
             clear_state: false,
+            given_interval_ms: None,
         }
     }
 
@@ -850,6 +856,7 @@ impl AutomationDraft {
             report_mode: d.envelope.report_mode,
             enabled: d.enabled,
             clear_state: false,
+            given_interval_ms: None,
         }
     }
 
@@ -864,8 +871,12 @@ impl AutomationDraft {
             AutomationSchedule::Event { .. } if !was_event => {
                 self.min_interval_ms = 5 * MINUTE_MS;
             }
-            AutomationSchedule::Cron { .. } | AutomationSchedule::Once { .. } if was_event => {
-                self.min_interval_ms = HOUR_MS;
+            AutomationSchedule::Cron { .. } | AutomationSchedule::Once { .. }
+                if was_event || self.given_interval_ms == Some(self.min_interval_ms) =>
+            {
+                let its = default_min_interval_ms(&schedule, &self.timezone, crate::now_ms());
+                self.min_interval_ms = its.unwrap_or(self.min_interval_ms);
+                self.given_interval_ms = Some(self.min_interval_ms);
             }
             _ => (),
         }
@@ -1273,8 +1284,22 @@ mod tests {
         draft.validate().unwrap();
         draft.set_event_arguments("{project");
         draft.validate().unwrap_err();
-        draft.set_schedule(AutomationSchedule::Interval { every_ms: DAY_MS });
-        assert_eq!(draft.min_interval_ms, DAY_MS);
+        let cron = |expr: &str| AutomationSchedule::Cron {
+            expr: expr.to_owned(),
+        };
+        for (typed, pace) in [
+            ("0 * * * *", HOUR_MS),
+            ("*/15 * *", HOUR_MS),
+            ("*/15 * * * *", 15 * MINUTE_MS),
+        ] {
+            draft.set_schedule(cron(typed));
+            assert_eq!(draft.min_interval_ms, pace, "{typed}");
+        }
+        draft.min_interval_ms = 2 * HOUR_MS;
+        draft.set_schedule(cron("*/30 * * * *"));
+        assert_eq!(draft.min_interval_ms, 2 * HOUR_MS, "a person chose it");
+        draft.set_schedule(AutomationSchedule::Interval { every_ms: HOUR_MS });
+        assert_eq!(draft.min_interval_ms, HOUR_MS);
     }
 
     #[test]

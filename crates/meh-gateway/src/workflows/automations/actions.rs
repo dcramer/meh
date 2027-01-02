@@ -130,9 +130,12 @@ pub fn validate_definition_against_view(
         && !connectors::serves_in(state, exec_target, whose)
     {
         let connector = state.tool_owner_name(whose);
-        return Err(
-            RpcError::from(format!("{connector} isn't used where this automation runs")).into(),
-        );
+        let hint = match (owner, def.envelope.target_project) {
+            (ThreadTarget::Space(_), None) => ". Choose the project of this Space that uses it",
+            _ => "",
+        };
+        let why = format!("{connector} isn't used where this automation runs{hint}");
+        return Err(RpcError::from(why).into());
     }
     if let Some(profile_id) = def.envelope.profile {
         if !state.profiles.contains_key(&profile_id) {
@@ -159,9 +162,35 @@ pub fn validate_definition_against_view(
     )
     .map_err(RpcError::from)?;
     if def.enabled && next.is_none() && !def.schedule.is_event() {
-        return Err(RpcError::from("schedule and active hours produce no future run time").into());
+        return Err(RpcError::from(NO_FUTURE_RUN).into());
     }
     Ok(())
+}
+
+const NO_FUTURE_RUN: &str = "schedule and active hours produce no future run time";
+
+pub fn next_run_after_edit(
+    detail: &AutomationDetail,
+    before: &AutomationDefinition,
+    now_ms: u64,
+) -> Result<Option<u64>> {
+    let now = &detail.definition;
+    if !now.enabled {
+        return Ok(None);
+    }
+    let next = compute_next_run_ms(
+        &now.schedule,
+        now.active_hours.as_ref(),
+        &now.envelope,
+        detail.progress.last_started_at_ms,
+        now_ms,
+    )
+    .map_err(RpcError::from)?;
+    let is_planned_anew = !before.enabled || before.schedule != now.schedule;
+    if next.is_none() && is_planned_anew && !now.schedule.is_event() {
+        return Err(RpcError::from(NO_FUTURE_RUN).into());
+    }
+    Ok(next)
 }
 
 pub fn execution_target(
@@ -482,18 +511,7 @@ impl GuardedAction for UpdateAutomationAction {
         automations::count_runs_anew(&mut existing, &before, now);
         existing.definition_rev = existing.definition_rev.saturating_add(1);
         existing.progress.updated_at_ms = now;
-        existing.next_run_ms = if existing.definition.enabled {
-            compute_next_run_ms(
-                &existing.definition.schedule,
-                existing.definition.active_hours.as_ref(),
-                &existing.definition.envelope,
-                existing.progress.last_started_at_ms,
-                now,
-            )
-            .map_err(RpcError::from)?
-        } else {
-            None
-        };
+        existing.next_run_ms = next_run_after_edit(&existing, &before, now)?;
         automations::update_automation(step, &existing)?;
         let summary = format_final_summary(
             &step.index().state,

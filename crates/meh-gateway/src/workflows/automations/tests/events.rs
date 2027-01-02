@@ -507,7 +507,8 @@ async fn a_run_that_never_started_isnt_sent_again_once_its_automation_changed() 
     });
     desk.changes(|its| its.definition.enabled = false);
     desk.ticks().await;
-    assert_eq!(desk.rows(), [RunStatus::Failed]);
+    assert_eq!(desk.rows(), [RunStatus::SkippedOffline]);
+    assert_eq!(desk.its().progress.consecutive_failures, 0);
     assert_eq!(desk.waiting(), EventOutcome::default());
 }
 
@@ -527,6 +528,26 @@ async fn trouble_with_the_event_before_doesnt_pause_the_one_it_has_now() {
     });
     desk.polls().await;
     assert!(desk.its().definition.enabled);
+}
+
+#[tokio::test]
+async fn one_that_ran_cant_wait_for_a_time_that_wont_come() {
+    let desk = Desk::with_automation().await;
+    let ran_ms = now_ms();
+    desk.changes(|its| its.progress.last_started_at_ms = Some(ran_ms));
+    let once = |at_ms| UpdateAutomation {
+        automation: desk.automation,
+        patch: UpdateAutomationPatch {
+            schedule: Some(AutomationSchedule::Once { at_ms }),
+            ..UpdateAutomationPatch::default()
+        },
+    };
+    let person = desk.person();
+    let asks = |at_ms| update_automation(desk.gateway.clone(), person.clone(), once(at_ms));
+    let why = asks(ran_ms - MINUTE_MS).await.unwrap_err();
+    assert!(why.to_string().contains("no future run"));
+    let at_ms = ran_ms + 60 * MINUTE_MS;
+    assert_eq!(asks(at_ms).await.unwrap().next_run_ms, Some(at_ms));
 }
 
 #[tokio::test]
