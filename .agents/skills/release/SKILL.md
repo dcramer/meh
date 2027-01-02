@@ -1,6 +1,6 @@
 ---
 name: release
-description: Run a meh release from the version to the site - build, sign, verify in throwaway VMs, draft and offer it. Also nightlies, signing and notarizing Mac builds, and TestFlight. Use when asked to make, build, verify or publish a release or its installers, check, fix or take back a nightly, ask which channel a build goes to, sign or notarize a Mac build, upload to TestFlight, load meh_secrets.env, or set up a Mac or GitHub for signing.
+description: Run a meh release from the version to the site - build, sign, verify in throwaway VMs, draft and offer it. Also nightlies, signing and notarizing Mac builds, and TestFlight. Use when asked to make, build, verify or publish a release or its installers, write a release's post or draw its image, check, fix or take back a nightly, ask which channel a build goes to, sign or notarize a Mac build, upload to TestFlight, load meh_secrets.env, or set up a Mac or GitHub for signing.
 ---
 
 # Release meh
@@ -49,15 +49,10 @@ Leave the commit and version empty unless they chose them. Never push a tag for 
 - After signing, wait for **ready**. Report failures and [what wasn't tried](#what-this-cant-try).
   For a broken check, follow [the recovery steps](../../../docs/releasing.md#if-it-stops-halfway) to try the same signed files.
 - Ask the person to publish, with the draft link, only once **ready** passes. The model proposes the notes or GitHub uses commit
-  titles. Check claims against the code if asked. The person can change the draft text and publish on GitHub.
+  titles. See that they lead with [the highlights](#highlights), and check claims against the code if asked. The person can change the
+  draft text and publish on GitHub. If you edit it with `gh api`, send `tag_name` along, or the draft loses its tag.
   Remind them publication starts updates and TestFlight for Beta.
-- Once it's on offer, give the person a post for X, ready to paste: the two or three things people would switch or update for, in the
-  tone of the notes, without hashtags or emoji. At most 240 characters with its link,
-  `https://github.com/dcramer/meh/releases/tag/v<version>`. They post it, never you.
-- With the post goes an image of the same highlights. Show it to them with `file_show`, and look at it yourself first:
-  `mise x -- node scripts/release-image.mjs v<version> <file.png> 'dovecote|Spaces|One place for ongoing work' …`. Each highlight is
-  a scene of the site, a name and what it is, in plain words without a joke. Take two or three, and leave out what's about to change.
-  Pick what would make someone try meh. It counts the numbers itself: commits, those titled `fix`, and contributors.
+- Once it's on offer, give the person [a post and its image](#highlights).
 - Check Offer and the separate TestFlight run. Say whether Apple has to review the build before Beta gets it.
   A release made by hand needs the local records to offer it.
 - [Build locally](../../../docs/releasing.md#when-github-cant-build-it) only with permission. Give the person the commands
@@ -80,6 +75,25 @@ look at GitHub to find out.
 - **Say when it's late.** Signing comes about an hour and a half after the start, and **ready** about 25 minutes after the approval.
   If a step takes longer than you told them, or a job fails, tell them then.
 - Other work goes to subthreads or the background, so it never holds up a question.
+
+### Highlights
+
+The notes, the post and the image lead with the same two or three things.
+
+- **Pick what would make someone try meh,** not conveniences. Look for what the last stable release didn't have at all, since titles hide
+  it: 0.5.0 brought Spaces, and its proposed notes only said they're on by default.
+- **Leave out what's about to change,** and what nobody has used with a real account yet. Say so if something is experimental.
+- **Use plain words.** Name the thing, then say what it is. No slogans, jokes, hashtags or emoji.
+- **The post** is for X, ready to paste, with at most 240 characters and this link:
+  `https://github.com/dcramer/meh/releases/tag/v<version>`. They post it, never you.
+- **The image** looks like [0.5.0's](example.png). Only the highlights are yours to choose. The script draws the rest and counts the
+  numbers. Without arguments it lists the scenes: take one whose object fits the idea, as a house full of moons does for Spaces. Look at
+  it, also 390 pixels wide, before you show it with `file_show`.
+
+```sh
+mise x -- node scripts/release-image.mjs v0.5.0 /tmp/meh-0.5.0.png 'dovecote|Spaces|One place for ongoing work' \
+  'wheel|Live artifacts|Interactive pages from agents' 'clockwork|Automations|Scheduled work, experimental'
+```
 
 ## A nightly
 
