@@ -3,8 +3,8 @@ import { gzipSync } from "node:zlib";
 import { exportJWK, generateKeyPair, type JWTPayload, SignJWT } from "jose";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import type { Config } from "../src/config.ts";
-import type { Database } from "../src/database.ts";
-import { ENDED_KEPT_MS, LINK_MS, MOST_LIVE_LINKS, MOST_UPLOADS_AN_HOUR, UNUSED_BLOB_MS } from "../src/publications.ts";
+import { type Database, migrate } from "../src/database.ts";
+import { createSchema, ENDED_KEPT_MS, LINK_MS, MIGRATIONS, MOST_LIVE_LINKS, MOST_UPLOADS_AN_HOUR, UNUSED_BLOB_MS } from "../src/publications.ts";
 import { MOST_REPORTS_A_DAY } from "../src/reports.ts";
 import { type Report, sentryFeedback, parseDsn } from "../src/sentry_feedback.ts";
 import { PublishingService } from "../src/service.ts";
@@ -289,6 +289,33 @@ describe("taking down", () => {
     expect(await publish("dana")).toMatchObject({ status: 201 });
   });
 
+  it("keeps somebody suspended who signs in again as a new account", async () => {
+    const link = await publish("dana");
+    await moderate("suspend", { token: link.json.token, reason: "malware" });
+    const again = await tokenOf("dana", { claims: { sub: "account-new" } });
+    expect(await call("POST", "/api/publish", { token: again, body: page("one") })).toMatchObject({ status: 403, json: { code: "suspended" } });
+    await database.query("UPDATE suspended SET github_id = NULL");
+    await moderate("suspend", { token: link.json.token, reason: "malware" });
+    expect(await call("POST", "/api/publish", { token: again, body: page("one") })).toMatchObject({ status: 403, json: { code: "suspended" } });
+    await moderate("unsuspend", { token: link.json.token });
+    expect(await call("POST", "/api/publish", { token: again, body: page("one") })).toMatchObject({ status: 201 });
+    await moderate("suspend", { token: link.json.token, reason: "malware" });
+    expect(await moderate("who", { account: "account-new" })).toMatchObject({ json: { account: { is_suspended: true } } });
+    expect(await moderate("unsuspend", { account: "account-new" })).toMatchObject({ json: { account: { is_suspended: false } } });
+    expect(await publish("dana")).toMatchObject({ status: 201 });
+  });
+
+  it("keeps somebody suspended by their GitHub account who never published", async () => {
+    const { json } = await publish("dana");
+    const { github_id } = (await moderate("who", { token: json.token })).json.link;
+    await database.query("DELETE FROM publications");
+    await moderate("suspend", { account: "account-old", github_id, reason: "malware" });
+    expect(await publish("dana")).toMatchObject({ status: 403, json: { code: "suspended" } });
+    expect(await publish("robin")).toMatchObject({ status: 201 });
+    await moderate("unsuspend", { account: "account-dana", github_id });
+    expect(await publish("dana")).toMatchObject({ status: 201 });
+  });
+
   it("publishes nothing for someone who's suspended during the upload", async () => {
     store.beforePut = async () => void (await moderate("suspend", { account: "account-dana", reason: "malware" }));
     expect(await publish("dana")).toMatchObject({ status: 403, json: { code: "suspended" } });
@@ -324,6 +351,21 @@ describe("taking down", () => {
     expect(await moderate("suspend", { token: json.token })).toMatchObject({ status: 400 });
     expect(await moderate("remove", { token: "nosuchtokennosuchtoken", reason: "x" })).toMatchObject({ status: 404 });
     expect(await read(json.token)).toBe(shown("one"));
+  });
+});
+
+describe("the database", () => {
+  it("knows the GitHub account of who's suspended already", async () => {
+    const dropAll = () => database.query("DROP TABLE publications, uploads, suspended, reports, publishing_schema_version CASCADE");
+    await dropAll();
+    await migrate(database, 1, "publishing_schema_version", MIGRATIONS.slice(0, 1));
+    await database.query("INSERT INTO publications (token, account, login, github_id, created_at, updated_at, expires_at) VALUES ('t', 'a', 'dana', 4, now(), now(), now())");
+    await database.query("INSERT INTO suspended (account, reason, suspended_at) VALUES ('a', 'spam', now()), ('b', 'spam', now())");
+    await migrate(database, 1, "publishing_schema_version", MIGRATIONS);
+    const rows = await database.query<{ account: string; github_id: unknown }>("SELECT account, github_id FROM suspended ORDER BY account");
+    expect(rows.map(({ account, github_id }) => [account, github_id === null ? null : Number(github_id)])).toEqual([["a", 4], ["b", null]]);
+    await dropAll();
+    await createSchema(database);
   });
 });
 
@@ -380,6 +422,14 @@ describe("blobs", () => {
     now += ENDED_KEPT_MS;
     await cleanUp();
     expect(await moderate("who", { token: json.token })).toMatchObject({ status: 404 });
+  });
+
+  it("has one address for each page, so a cache can't be avoided", async () => {
+    const { token } = (await publish("dana")).json;
+    expect((await call("GET", `/b/${token}.bin`)).status).toBe(200);
+    expect((await call("GET", `/b/${token}.bin?n=1`)).status).toBe(404);
+    expect((await call("GET", `/b/${token}.bin?`)).status).toBe(404);
+    expect((await call("GET", `/b/${token}`)).status).toBe(404);
   });
 
   it("caches only a page that's there", async () => {

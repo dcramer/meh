@@ -46,6 +46,11 @@ CREATE TABLE IF NOT EXISTS reports (
 );
 CREATE INDEX IF NOT EXISTS reports_of_link ON reports (token, created_at);
 `,
+  `
+ALTER TABLE suspended ADD COLUMN github_id bigint;
+UPDATE suspended SET github_id = (SELECT max(github_id) FROM publications WHERE publications.account = suspended.account);
+CREATE INDEX suspended_by_github_id ON suspended (github_id);
+`,
 ];
 const SCHEMA_LOCK = 4_061_102;
 
@@ -134,6 +139,9 @@ async function findByRequest(query: Query, account: string, requestKey: string |
 
 const isSame = (row: Row, upload: Upload): boolean => row.sha256 !== null && upload.sha256.equals(row.sha256);
 
+const IS_SAME_PERSON = `(account = $1 OR github_id = $2::bigint OR github_id IN (
+  SELECT github_id FROM suspended WHERE account = $1 UNION SELECT github_id FROM publications WHERE account = $1))`;
+
 export class Publications {
   readonly #database: Database;
   readonly #store: BlobStore;
@@ -215,13 +223,13 @@ export class Publications {
     );
   }
 
-  async suspend(account: string, reason: string): Promise<number> {
+  async suspend(account: string, reason: string, githubId?: number): Promise<number> {
     const removed = await this.#locked(account, async (query) => {
       await query(
-        `INSERT INTO suspended (account, login, reason, suspended_at)
-         VALUES ($1, (SELECT login FROM publications WHERE account = $1 ORDER BY updated_at DESC LIMIT 1), $2, $3)
-         ON CONFLICT (account) DO NOTHING`,
-        [account, reason, new Date(this.#now())],
+        `INSERT INTO suspended (account, login, github_id, reason, suspended_at)
+         SELECT $1::text, max(login), COALESCE($4::bigint, max(github_id)), $2::text, $3::timestamptz FROM (SELECT login, github_id FROM publications WHERE account = $1 ORDER BY updated_at DESC LIMIT 1) latest
+         ON CONFLICT (account) DO UPDATE SET github_id = COALESCE(EXCLUDED.github_id, suspended.github_id)`,
+        [account, reason, new Date(this.#now()), githubId ?? null],
       );
       const live = await query<{ token: string }>("SELECT token FROM publications WHERE account = $1 AND removed_at IS NULL", [account]);
       await this.#endLinks(
@@ -236,8 +244,8 @@ export class Publications {
     return removed;
   }
 
-  async unsuspend(account: string): Promise<void> {
-    await this.#locked(account, (query) => query("DELETE FROM suspended WHERE account = $1", [account]));
+  async unsuspend(account: string, githubId?: number): Promise<void> {
+    await this.#locked(account, (query) => query(`DELETE FROM suspended WHERE ${IS_SAME_PERSON}`, [account, githubId ?? null]));
   }
 
   async find(token: string): Promise<PublicationRecord | undefined> {
@@ -258,8 +266,8 @@ export class Publications {
     );
   }
 
-  async isSuspended(account: string): Promise<boolean> {
-    return (await this.#database.query("SELECT 1 FROM suspended WHERE account = $1", [account])).length > 0;
+  async isSuspended(account: string, githubId?: number): Promise<boolean> {
+    return (await this.#database.query(`SELECT 1 FROM suspended WHERE ${IS_SAME_PERSON}`, [account, githubId ?? null])).length > 0;
   }
 
   async countLive(account: string, query: Query = this.#database.query): Promise<number> {
@@ -352,8 +360,8 @@ export class Publications {
     throw new Refusal("try_again");
   }
 
-  async #refuseSuspended(query: Query, { account }: Publisher): Promise<void> {
-    if ((await query("SELECT 1 FROM suspended WHERE account = $1", [account])).length) throw new Refusal("suspended");
+  async #refuseSuspended(query: Query, { account, githubId }: Publisher): Promise<void> {
+    if ((await query("SELECT 1 FROM suspended WHERE account = $1 OR github_id = $2", [account, githubId])).length) throw new Refusal("suspended");
   }
 
   async #owned(query: Query, { account }: Publisher, token: string): Promise<Row> {

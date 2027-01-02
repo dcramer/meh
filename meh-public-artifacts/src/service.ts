@@ -106,6 +106,7 @@ export class PublishingService {
 
   async handle(request: Request): Promise<Response> {
     const { pathname } = new URL(request.url);
+    if (request.url.includes("?") && pathname.startsWith("/b/")) return notFound();
     try {
       return await this.#route(request, pathname);
     } catch (error) {
@@ -140,7 +141,7 @@ export class PublishingService {
       case "admin/unsuspend":
         return request.method === "POST" && !token ? this.#moderate(request, name) : notFound();
       default:
-        return area === "b" && isRead && !token ? this.#read(name.replace(/\.bin$/, "")) : notFound();
+        return area === "b" && name.endsWith(".bin") && isRead && !token ? this.#read(name.replace(/\.bin$/, "")) : notFound();
     }
   }
 
@@ -248,7 +249,7 @@ export class PublishingService {
     this.#requireSecret(request, this.#config.adminSecret);
     const asked = parseModeration(await readBody(request, LARGEST_ADMIN_BODY));
     if (!asked) return refused(400, "invalid", "Send a token or an account, and a reason to remove or suspend");
-    const { token, reason } = asked;
+    const { token, reason, githubId } = asked;
     const found = token === undefined ? undefined : await this.#publications.find(token);
     const isLegacy = token !== undefined && !found?.account && (await this.#legacy.isLive(token));
     const account = asked.account ?? found?.account ?? undefined;
@@ -266,11 +267,11 @@ export class PublishingService {
       case "suspend":
         if (!reason) return refused(400, "invalid", "Send a reason");
         if (!account) return refused(409, "no_owner", "This link is from before sign-ins, so nobody is known. Remove it instead");
-        await this.#publications.suspend(account, reason);
+        await this.#publications.suspend(account, reason, githubId);
         break;
       case "unsuspend":
         if (!account) return refused(409, "no_owner", "This link is from before sign-ins, so nobody is known");
-        await this.#publications.unsuspend(account);
+        await this.#publications.unsuspend(account, githubId);
         break;
     }
     return json({
@@ -279,7 +280,7 @@ export class PublishingService {
         ? {
             id: account,
             live_links: await this.#publications.countLive(account),
-            is_suspended: await this.#publications.isSuspended(account),
+            is_suspended: await this.#publications.isSuspended(account, githubId),
             blobs_left: await this.#publications.countUndeletedBlobs(account),
           }
         : null,
@@ -313,14 +314,15 @@ function parseReport(body: Uint8Array): { token: string; message: string; email?
   }
 }
 
-function parseModeration(body: Uint8Array): { token?: string; account?: string; reason?: string } | undefined {
+function parseModeration(body: Uint8Array): { token?: string; account?: string; githubId?: number; reason?: string } | undefined {
   try {
-    const { token, account, reason } = JSON.parse(Buffer.from(body).toString("utf8")) as Record<string, unknown>;
+    const { token, account, github_id: githubId, reason } = JSON.parse(Buffer.from(body).toString("utf8")) as Record<string, unknown>;
     const isToken = typeof token === "string" && isLinkToken(token);
     const isAccount = typeof account === "string" && account.length > 0;
     if (isToken === isAccount) return undefined;
     return {
       ...(isToken ? { token } : { account: account as string }),
+      ...(typeof githubId === "number" && Number.isSafeInteger(githubId) ? { githubId } : {}),
       ...(typeof reason === "string" && reason.trim() ? { reason: reason.trim().slice(0, LONGEST_REASON) } : {}),
     };
   } catch {

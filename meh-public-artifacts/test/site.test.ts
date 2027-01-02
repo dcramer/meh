@@ -31,10 +31,14 @@ afterAll(async () => {
 it("serves a shared page's frame with the headers that isolate it", async () => {
   const viewer = await fetch(`${url}/s/abcdefghijklmnopqrstuv`);
   expect(viewer.status).toBe(200);
-  expect(viewer.headers.get("Content-Security-Policy")).toContain("connect-src 'self';");
+  expect(viewer.headers.get("Content-Security-Policy")).toMatch(/^default-src 'none'; script-src 'self';[^,]*connect-src 'self';[^,]*$/);
   expect(viewer.headers.get("X-Robots-Tag")).toContain("noindex");
   const sandbox = await fetch(`${url}/sandbox.html`);
-  expect(sandbox.headers.get("Content-Security-Policy")).toContain("sandbox allow-scripts allow-forms; default-src 'none'");
+  expect(sandbox.headers.get("Content-Security-Policy")).toMatch(/^sandbox allow-scripts allow-forms; default-src 'none'[^,]*$/);
+  expect(sandbox.headers.get("Connection-Allowlist")).toBe("()");
+  for (const other of ["/sandbox%2Ehtml", "/viewer%2Ehtml", "/viewer.js"]) {
+    expect((await fetch(`${url}${other}`)).headers.get("Content-Security-Policy")).toBe("default-src 'none'; sandbox; frame-ancestors 'none'");
+  }
   expect(await (await fetch(`${url}/config.json`)).json()).toEqual({ sandboxOrigin: "", takesReports: true });
 });
 

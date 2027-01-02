@@ -28,6 +28,7 @@ async function post(origin, path, secretName, body, { fetcher, env }) {
     method: 'POST',
     headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    redirect: 'error',
     signal: AbortSignal.timeout(LONGEST_MS),
   });
   const answer = await response.json().catch(() => ({}));
@@ -48,12 +49,14 @@ export async function moderate([action, target, ...words], { fetcher = fetch, en
   if (action === 'remove') return checkDeleted({ publishing: await publishing('remove', { ...asked, reason }) });
   if (!env.IDENTITY_ADMIN_SECRET) throw new Error("Set IDENTITY_ADMIN_SECRET, or put it in the main checkout's .env");
 
-  const done = { publishing: await publishing(action === 'block' ? 'suspend' : 'unsuspend', { ...asked, reason }) };
+  const setSuspended = (body) => publishing(action === 'block' ? 'suspend' : 'unsuspend', { ...body, reason });
+  const done = { publishing: await setSuspended(asked) };
   const account = done.publishing.account.id;
   try {
     done.identity = await identity(action, { account, reason });
+    done.publishing = await setSuspended({ account, github_id: done.identity.github_id });
   } catch (error) {
-    throw new Error(`Only half done. ${new URL(PUBLISHING).host} did it for ${account}, but: ${error.message}\nRun it again.`);
+    throw new Error(`Only partly done for ${account}: ${error.message}\nRun it again.`);
   }
   return checkDeleted(done);
 }

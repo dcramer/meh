@@ -11,7 +11,7 @@ function services({ identityStatus = 200, blobsLeft = 0 } = {}) {
   const calls = [];
   const fetcher = async (url, { headers, body }) => {
     calls.push([url, headers.Authorization, JSON.parse(body)]);
-    if (url.includes('id.meh.tools')) return Response.json({ blocked: true }, { status: identityStatus });
+    if (url.includes('id.meh.tools')) return Response.json({ blocked: true, github_id: 7 }, { status: identityStatus });
     return Response.json({ account: { id: ACCOUNT, blobs_left: blobsLeft } });
   };
   return { calls, fetcher, env };
@@ -23,17 +23,18 @@ test('a target is a link or an account', () => {
   assert.equal(parseTarget('dana'), undefined);
 });
 
-test('blocking stops publishing first, then the sign-in of the same account', async () => {
+test('blocking stops publishing first, then the sign-in, then publishing with any other account of that person', async () => {
   const { calls, ...options } = services();
   await moderate(['block', LINK, 'sends', 'malware'], options);
   assert.deepEqual(calls, [
     ['https://mehusercontent.com/admin/suspend', 'Bearer p', { token: TOKEN, reason: 'sends malware' }],
     ['https://id.meh.tools/admin/block', 'Bearer i', { account: ACCOUNT, reason: 'sends malware' }],
+    ['https://mehusercontent.com/admin/suspend', 'Bearer p', { account: ACCOUNT, github_id: 7, reason: 'sends malware' }],
   ]);
 });
 
 test('half a block, or a page that stayed in storage, is an error', async () => {
-  await assert.rejects(moderate(['block', LINK, 'x'], services({ identityStatus: 503 })), /Only half done/);
+  await assert.rejects(moderate(['block', LINK, 'x'], services({ identityStatus: 503 })), /Only partly done/);
   await assert.rejects(moderate(['remove', LINK, 'x'], services({ blobsLeft: 2 })), /2 pages couldn't be deleted/);
 });
 

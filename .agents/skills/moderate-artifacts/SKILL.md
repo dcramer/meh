@@ -33,6 +33,6 @@ kept, so write it for someone who reads it in a month, without quoting private d
 
 ## After
 
-A page is gone within a minute. Open its link to check. If the command says it's only half done, or that pages are left in
+A page is gone within a minute. Open its link to check. If the command says it's only partly done, or that pages are left in
 storage, run it again. Then resolve the report in Sentry, with a note of what was done. Don't answer whoever reported it unless the
 person asks.

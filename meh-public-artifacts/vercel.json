@@ -36,6 +36,10 @@
       ]
     },
     {
+      "source": "/((?!s/|viewer\\.html|sandbox\\.html).*)",
+      "headers": [{ "key": "Content-Security-Policy", "value": "default-src 'none'; sandbox; frame-ancestors 'none'" }]
+    },
+    {
       "source": "/(viewer\\.html|s/.*)",
       "headers": [
         {
@@ -51,6 +55,7 @@
           "key": "Content-Security-Policy",
           "value": "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' data: blob:; style-src 'unsafe-inline' data: blob:; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
         },
+        { "key": "Connection-Allowlist", "value": "()" },
         { "key": "X-DNS-Prefetch-Control", "value": "off" }
       ]
     }

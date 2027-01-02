@@ -9,7 +9,7 @@ It needs a **registrable domain of its own**, never a subdomain of another app's
 - `POST /api/publish` takes a gzipped HTML page and answers with a secret link that lasts 30 days. `PUT` and `DELETE /api/publish/<token>` are for its owner only.
 - Each write carries an access token of `id.meh.tools`, signed with ML-DSA-65. The public keys are in `meh-public-artifacts/src/identity_issuer.ts`, so nothing is fetched to check one.
 - Postgres says who owns a link, if it's still there and where its page is. Each upload has its own blob, which is never overwritten or linked to, so a link that's taken down is gone within a minute.
-- `/s/<token>` shows the page in a sandboxed frame without network, with a way to report it. Reports go to Sentry as user feedback, five a day for each link.
+- `/s/<token>` shows the page in a sandboxed frame, with a way to report it. Browsers that support `Connection-Allowlist`, such as Chrome 159, block every connection from the frame. In others, such as Firefox, a page can use WebRTC to learn the visitor's IP address and send out what they type. Reports go to Sentry as user feedback, five a day for each link.
 - `GET /api/cron/cleanup` deletes what nobody links to anymore.
 
 Links from before sign-ins live under `v1/`. They're served until they're 30 days old and can only be taken down. Once the last one has expired, delete `meh-public-artifacts/src/legacy_links.ts`.
