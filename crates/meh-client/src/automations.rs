@@ -947,7 +947,12 @@ impl AutomationDraft {
         if self.active_hours != original.active_hours {
             edit.active_hours = Some(self.active_hours.clone());
         }
-        if edit.schedule.is_some() || self.min_interval_ms != original.envelope.min_interval_ms {
+        if edit
+            .schedule
+            .as_ref()
+            .is_some_and(AutomationSchedule::is_event)
+            || self.min_interval_ms != original.envelope.min_interval_ms
+        {
             edit.min_interval_ms = Some(self.min_interval_ms);
         }
         let trimmed_tz = self.timezone.trim();
@@ -1000,7 +1005,12 @@ impl AutomationDraft {
         if self.active_hours != original.active_hours {
             patch.active_hours = Some(self.active_hours.clone());
         }
-        if patch.schedule.is_some() || self.min_interval_ms != original.envelope.min_interval_ms {
+        if patch
+            .schedule
+            .as_ref()
+            .is_some_and(AutomationSchedule::is_event)
+            || self.min_interval_ms != original.envelope.min_interval_ms
+        {
             patch.min_interval_ms = Some(self.min_interval_ms);
         }
         let trimmed_tz = self.timezone.trim();
@@ -1366,6 +1376,15 @@ mod tests {
         };
         let edit = draft.to_approval_edit(&q).unwrap().unwrap();
         assert_eq!(edit.min_interval_ms, Some(HOUR_MS), "what the form showed");
+
+        draft.schedule = AutomationSchedule::Cron {
+            expr: "*/15 * * * *".to_owned(),
+        };
+        let edit = draft.to_approval_edit(&q).unwrap().unwrap();
+        assert_eq!(
+            edit.min_interval_ms, None,
+            "the gateway takes the schedule's own"
+        );
     }
 
     #[test]

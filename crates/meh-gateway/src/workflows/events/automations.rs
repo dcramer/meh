@@ -73,10 +73,13 @@ fn as_sentence(why: &str) -> String {
 
 pub(super) fn pause(step: &mut Step, all: &[AutomationId], why: &str) -> Result<()> {
     for automation in all {
-        events::edit(step, |book| book.leave(*automation))?;
+        let left = events::edit(step, |book| book.leave(*automation))?;
         let its = automations::load_one(step.tx(), *automation)?;
-        let its = its.filter(|its| its.definition.enabled && its.definition.schedule.is_event());
-        if let Some(its) = its {
+        let listens = |its: &AutomationDetail| {
+            let subscribed = subscribed_by(&its.definition.schedule);
+            its.definition.enabled && left.is_some() && subscribed == left
+        };
+        if let Some(its) = its.filter(listens) {
             let now_ms = step.now_ms();
             automations::pause_with_drift(step, its, now_ms, as_sentence(why))?;
         }
@@ -133,7 +136,7 @@ pub(in crate::workflows) fn follow_automations(core: &mut Core) -> Result<()> {
     }
     core.save(While::ItsTheGateway, Keep::ForSure, |step| {
         if !is_on {
-            automations::forget_events_of_all(step)?;
+            automations::drop_events_of_all(step)?;
         }
         events::edit(step, |its| *its = book)
     })?;

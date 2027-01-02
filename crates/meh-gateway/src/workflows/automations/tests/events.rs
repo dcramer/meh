@@ -456,7 +456,10 @@ async fn runs_on_a_schedule_dont_count_once_an_event_starts_it() {
         schedule: Some(on_event.definition.schedule),
         ..UpdateAutomationPatch::default()
     };
+    desk.changes(|its| its.definition.enabled = false);
     desk.person_changes(patch).await;
+    desk.changes(|its| its.definition.enabled = true);
+    desk.polls().await;
     desk.happens(json!({"title": "Printer"})).await;
     let (_, start) = desk.starts().await;
     assert!(prompt(&start).contains("Printer"));
@@ -485,6 +488,45 @@ async fn a_refused_run_gives_nothing_back_to_an_automation_that_changed() {
             .await;
         assert_eq!(desk.waiting(), EventOutcome::default());
     }
+}
+
+#[tokio::test]
+async fn a_run_that_never_started_isnt_sent_again_once_its_automation_changed() {
+    let desk = Desk::with_automation().await;
+    desk.happens(json!({})).await;
+    let detail = desk.its();
+    let run = AutomationRun {
+        id: AutomationRunId::made_at(now_ms() - 2 * MINUTE_MS),
+        worker_device_id: Some(desk.worker.id),
+        ..run_of(&detail, ThreadId::made_at(1), RunLifecycle::Reserved)
+    };
+    desk.save(|step| {
+        automations::reserve_run(step, &run, &detail)?;
+        assert!(automations::claim_events(step, detail.id, run.id)?);
+        Ok(())
+    });
+    desk.changes(|its| its.definition.enabled = false);
+    desk.ticks().await;
+    assert_eq!(desk.rows(), [RunStatus::Failed]);
+    assert_eq!(desk.waiting(), EventOutcome::default());
+}
+
+#[tokio::test]
+async fn trouble_with_the_event_before_doesnt_pause_the_one_it_has_now() {
+    let desk = Desk::with_automation().await;
+    let mut its = desk.its();
+    its.definition.schedule = AutomationSchedule::Event {
+        whose: connector().into(),
+        name: CREATED.into(),
+        arguments: json!({"project": "web"}),
+    };
+    desk.save(|step| automations::update_automation(step, &its));
+    desk.server.set(|its| {
+        its.events.clear();
+        its.fails_polls = Some(meh_testing::PollFailure::rpc(-32023));
+    });
+    desk.polls().await;
+    assert!(desk.its().definition.enabled);
 }
 
 #[tokio::test]

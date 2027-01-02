@@ -27,6 +27,12 @@ pub struct WaitingEvents {
     pub arrived_ms: u64,
 }
 
+impl WaitingEvents {
+    fn are_dropped(&self) -> bool {
+        self.outcome == EventOutcome::default()
+    }
+}
+
 fn read(db: &Connection, automation: AutomationId, run: &str) -> Stored<Option<WaitingEvents>> {
     let select = "SELECT outcome, arrived_ms FROM automation_events
                   WHERE automation = ?1 AND run = ?2";
@@ -108,7 +114,8 @@ pub fn claim_events(
 }
 
 pub fn return_events(step: &mut Step, run: &AutomationRun) -> Result<()> {
-    let Some(claimed) = events_of_run(step.tx(), run)? else {
+    let claimed = events_of_run(step.tx(), run)?;
+    let Some(claimed) = claimed.filter(|its| !its.are_dropped()) else {
         return Ok(());
     };
     forget_events_of_run(step, run)?;
@@ -121,7 +128,8 @@ pub fn return_events(step: &mut Step, run: &AutomationRun) -> Result<()> {
 }
 
 pub(super) fn may_have_lost_events(step: &mut Step, run: &AutomationRun) -> Result<()> {
-    let Some(claimed) = events_of_run(step.tx(), run)? else {
+    let claimed = events_of_run(step.tx(), run)?;
+    let Some(claimed) = claimed.filter(|its| !its.are_dropped()) else {
         return Ok(());
     };
     let outcome = EventOutcome {
@@ -147,9 +155,27 @@ pub(super) fn forget_all_events(step: &mut Step, automation: AutomationId) -> Re
     Ok(())
 }
 
-pub fn forget_events_of_all(step: &mut Step) -> Result<()> {
+pub(super) fn drop_events(step: &mut Step, automation: AutomationId) -> Result<()> {
+    forget_waiting_events(step, automation)?;
+    let drop = "UPDATE automation_events SET outcome = ?2 WHERE automation = ?1";
+    let none = json(&EventOutcome::default());
     step.tx()
-        .execute("DELETE FROM automation_events", [])
+        .execute(drop, [automation.to_string(), none])
         .map_err(StoreError::from)?;
     Ok(())
+}
+
+pub fn drop_events_of_all(step: &mut Step) -> Result<()> {
+    let none = json(&EventOutcome::default());
+    step.tx()
+        .execute("DELETE FROM automation_events WHERE run = ?1", [UNCLAIMED])
+        .map_err(StoreError::from)?;
+    step.tx()
+        .execute("UPDATE automation_events SET outcome = ?1", [none])
+        .map_err(StoreError::from)?;
+    Ok(())
+}
+
+pub fn has_lost_its_events(db: &Connection, run: &AutomationRun) -> Stored<bool> {
+    Ok(events_of_run(db, run)?.is_some_and(|its| its.are_dropped()))
 }
