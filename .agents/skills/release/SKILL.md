@@ -42,16 +42,37 @@ A fix lands on `main` first, also for a release: both are only built from there.
 Use [the release runbook](../../../docs/releasing.md#a-release). Start Release on `main` only with the person's yes.
 Leave the commit and version empty unless they chose them. Never push a tag for this workflow.
 
-- Give the person the run link and the inspection result. Only they may approve signing on GitHub.
-- After signing, look for **ready**. Report failures and [what wasn't tried](#what-this-cant-try).
+- Before you start it, try the newest `main` with `mise test --clean`. It leaves the app out of the build, as GitHub does, so tests
+  can fail there that pass in `mise test`.
+- [Wait for the run](#while-it-runs), and ask the person to approve signing as soon as it stops for that. It only gets there once the
+  inspection passed. Only they may approve it on GitHub.
+- After signing, wait for **ready**. Report failures and [what wasn't tried](#what-this-cant-try).
   For a broken check, follow [the recovery steps](../../../docs/releasing.md#if-it-stops-halfway) to try the same signed files.
-- Give the person the draft link only once **ready** passes. The model proposes the notes or GitHub uses commit
+- Ask the person to publish, with the draft link, only once **ready** passes. The model proposes the notes or GitHub uses commit
   titles. Check claims against the code if asked. The person can change the draft text and publish on GitHub.
   Remind them publication starts updates and TestFlight for Beta.
 - Check Offer and the separate TestFlight run. Say whether Apple has to review the build before Beta gets it.
   A release made by hand needs the local records to offer it.
 - [Build locally](../../../docs/releasing.md#when-github-cant-build-it) only with permission. Give the person the commands
   for their terminal. Only they run `draft` or sign a notice there. Keep the whole signed folder until the release is offered.
+
+### While it runs
+
+It needs the person twice, to approve signing and to publish the draft. Each time, they hear it from you first. They never have to
+look at GitHub to find out.
+
+- **Wait with `wait` on the run's link,** not with a loop of your own. It wakes you when the run stops for an approval and when it's
+  over. It says nothing when one job fails while others go on, or when a draft is published. So give it a `deadline` of 30 minutes at
+  most, look at the jobs with `gh run view <run>`, and wait again. Without `wait`, look every 20 seconds in the background, and stop at
+  the status `waiting`, a failed job or the end.
+- **When it needs them, `user_ask` is your first step,** with the link and what to click, before you read a log, the inspection or the
+  notes. A normal reply isn't enough. Then end your turn, since they only see the question after that. What you find out later
+  goes in the next message.
+- **Keep waiting after you asked.** They approve or publish on GitHub, often without an answer here. Wait for the run again after the
+  approval, and for Offer and TestFlight after publication.
+- **Say when it's late.** Signing comes about an hour and a half after the start, and **ready** about 25 minutes after the approval.
+  If a step takes longer than you told them, or a job fails, tell them then.
+- Other work goes to subthreads or the background, so it never holds up a question.
 
 ## A nightly
 
