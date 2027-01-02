@@ -101,8 +101,20 @@ const pretendTools = (endpoint) => {
   let letsGo;
   const ask = async (path, method) => (await fetch(`${endpoint}/json/${path}`, { method })).text();
   const { sends, touch } = from(endpoint);
+  const emulatesFocus = (id) =>
+    new Promise((done, failed) => {
+      const socket = new WebSocket(`${endpoint.replace("http", "ws")}/devtools/page/${id}`);
+      socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "Emulation.setFocusEmulationEnabled", params: { enabled: true } }));
+      socket.onmessage = ({ data }) => {
+        const { error } = JSON.parse(data);
+        if (error) failed(new Error(error.message));
+        else done();
+      };
+      socket.onclose = () => failed(new Error("the page closed"));
+    });
   const openLoaded = async (url) => {
     const { id } = JSON.parse(await ask("new?about:blank", "PUT"));
+    await emulatesFocus(id);
     const { errorText } = await sends(id, "Page.navigate", { url });
     if (errorText) throw new Error(`${url}: ${errorText}`);
     return id;
@@ -143,7 +155,7 @@ const pretendTools = (endpoint) => {
       await sends(id, "Runtime.evaluate", { expression });
       return "filled";
     },
-    open: ({ url }) => ask(`new?${url}`, "PUT"),
+    open: async ({ url }) => JSON.stringify({ id: await openLoaded(url) }),
     shut: ({ id }) => ask(`close/${id}`),
     list: () => ask("list"),
     use: ({ url }) => `### Page\n- Page URL: ${url}`,
