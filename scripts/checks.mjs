@@ -13,7 +13,7 @@ const APP = 'meh-app';
 const PAGES = 'meh-pages';
 
 const BUILT_INTO_NOTHING = [
-  /^(\.agents|\.claude|\.githooks|\.github|android|brand|docs|ios|meh-identity|meh-public-artifacts|release-notes|rules|web\/site)\//,
+  /^(\.agents|\.claude|\.githooks|\.github|android|brand|docs|ios|meh-identity|meh-public-artifacts|meh-webhook-relay|release-notes|rules|web\/site)\//,
   /^extensions\/[^/]+\/test\//,
   /^scripts\/(?!agents-for-tests|commands-for-tests|checks|keep-log|nextest|room-for-tests|group-for-tests|one-test|skipped|staged)/,
   /^[^/]+\.md$/,
@@ -224,6 +224,7 @@ const SITE_CHECK = /^(web\/site\/|DESIGN\.md$|brand\/|ios\/(Meh\/Sizes\.swift|pr
 const HOSTED_SERVICES = [
   ['sign-in service', 'meh-identity'],
   ['public artifacts', 'meh-public-artifacts'],
+  ['webhook relay', 'meh-webhook-relay'],
 ];
 const LICENSES_CHECK = /(^|\/)(Cargo\.(toml|lock)|package(-lock)?\.json|Package\.resolved|build\.gradle(\.kts)?|libs\.versions\.toml|.*\.lockfile)$|^ios\/project\.yml$|^crates\/meh-client\/assets\/licenses\.json$|^scripts\/licenses\//;
 const ALL_SCRIPTS_CHECK = /^(scripts\/|agents\/|\.githooks\/|\.github\/|mise\.(toml|lock)$|rust-toolchain\.toml$|Cargo\.(toml|lock)$|rules\/|sgconfig\.yml$|release-notes\/)/;
@@ -259,6 +260,7 @@ export function scriptTestsFor(changes) {
   if (changes.some((file) => /^crates\/meh-extensions\//.test(file))) tests.push('scripts/asserts.test.mjs');
   if (changes.some((file) => /^(ios\/|android\/|crates\/meh-phone\/)/.test(file))) tests.push('scripts/phone-asks.test.mjs');
   if (changes.some((file) => /^(ios\/|android\/|brand\/icons\/)/.test(file))) tests.push('scripts/phone-icons.test.mjs');
+  if (changes.some((file) => /^meh-(public-artifacts|webhook-relay)\//.test(file))) tests.push('scripts/access_token.test.mjs');
   if (changes.some((file) => /^ios\/project\.yml$/.test(file))) tests.push('scripts/mac-release.test.mjs');
   return tests;
 }
