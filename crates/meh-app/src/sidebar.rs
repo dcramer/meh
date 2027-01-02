@@ -58,6 +58,7 @@ const PAST_EDGE: Pixels = px(12.);
 const DRAGGED_OPACITY: f32 = 0.45;
 const SHORTEST_WITH_A_SKY: Pixels = px(560.);
 pub(crate) const NEW_MENU: &str = "new-menu";
+pub(crate) const NEW_MENU_BUTTON: &str = "new-menu-button";
 
 pub(crate) fn artifact_overflow_id(thread: ThreadId) -> SharedString {
     format!("thread-art-more-link-{thread}").into()
@@ -354,6 +355,8 @@ impl SidebarView {
             .h(px(26.))
             .ml(px(-4.))
             .rounded(ui::corner::CONTROL)
+            .relative()
+            .child(self.spots.record(NEW_MENU_BUTTON.into()))
             .tooltip(ui::tip("New…", &self.holes))
             .child(
                 ui::icon("chevron-down")

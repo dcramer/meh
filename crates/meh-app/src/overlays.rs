@@ -13,6 +13,7 @@ use crate::{
     settings::{habitat::HabitatOf, themes},
     setup::Setup,
     shell::{At, Shell},
+    sidebar::{NEW_MENU, NEW_MENU_BUTTON, artifact_overflow_id},
     skill_dialog::SkillDialog,
     theme::{look, menu_row_ground},
     ui::{
@@ -385,6 +386,19 @@ pub struct List {
     thread: Option<ThreadId>,
     models: Vec<Line>,
     pub usage: Option<LiveQuery<EachDayKept>>,
+}
+
+impl Kind {
+    fn toggle(&self) -> Option<SharedString> {
+        match self {
+            Self::Menu {
+                of: Some(NEW_MENU), ..
+            } => Some(NEW_MENU_BUTTON.into()),
+            Self::Devices => Some("devices".into()),
+            Self::ThreadArtifacts { thread, .. } => Some(artifact_overflow_id(*thread)),
+            _ => None,
+        }
+    }
 }
 
 impl List {
@@ -2407,25 +2421,14 @@ impl Shell {
             })
             .child(self.spots.record_borderless("list".into()))
             .on_mouse_down_out(cx.listener(|shell, event: &MouseDownEvent, window, cx| {
-                let (inside, thread_artifacts) = match &shell.over {
-                    Some(Overlay::List(list)) => (
-                        list.inside.is_some(),
-                        match list.kind {
-                            Kind::ThreadArtifacts { thread, .. } => Some(thread),
-                            _ => None,
-                        },
-                    ),
+                let (inside, toggle) = match &shell.over {
+                    Some(Overlay::List(list)) => (list.inside.is_some(), list.kind.toggle()),
                     _ => (false, None),
                 };
                 if shell.is_over_server_field(event.position) {
                     return;
                 }
-                if let Some(thread) = thread_artifacts
-                    && shell.spots.has(
-                        SharedString::from(format!("thread-art-more-link-{thread}")),
-                        event.position,
-                    )
-                {
+                if toggle.is_some_and(|toggle| shell.spots.has(toggle, event.position)) {
                     return;
                 }
                 if !inside || !shell.spots.has("inside", event.position) {

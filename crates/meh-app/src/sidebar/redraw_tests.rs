@@ -1,4 +1,4 @@
-use super::{SidebarEvent, row_id};
+use super::{NEW_MENU_BUTTON, SidebarEvent, row_id};
 use crate::{
     NextThread, ShowKeys,
     linux::mock_shell::{draws, runs_in_a_window, until},
@@ -269,6 +269,35 @@ fn its_menus_stay_above_web_pages() {
         assert!(covered(its), "it opened");
         assert!(!its.redraws(|its| its.does(|_, _, cx| cx.notify())));
         assert!(covered(its), "also when the sidebar isn't drawn again");
+    });
+}
+
+const TOGGLES: &str = "sidebar::redraw_tests::a_second_click_closes_the_menu_a_button_opened";
+
+#[test]
+fn a_second_click_closes_the_menu_a_button_opened() {
+    runs(TOGGLES, async |its| {
+        for button in [NEW_MENU_BUTTON, "devices"] {
+            for is_open in [true, false] {
+                let at = its.does(|shell, _, _| shell.spots.of(button).center());
+                its.gets(PlatformInput::MouseDown(MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: at,
+                    click_count: 1,
+                    ..MouseDownEvent::default()
+                }));
+                its.renders();
+                its.gets(PlatformInput::MouseUp(MouseUpEvent {
+                    button: MouseButton::Left,
+                    position: at,
+                    click_count: 1,
+                    ..MouseUpEvent::default()
+                }));
+                its.renders();
+                let opened = its.does(|shell, _, _| shell.over.is_some());
+                assert_eq!(opened, is_open, "{button}");
+            }
+        }
     });
 }
 
