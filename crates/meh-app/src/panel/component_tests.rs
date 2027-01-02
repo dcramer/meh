@@ -4,22 +4,50 @@ use crate::{
     ui_inspector,
 };
 use gpui_kit::*;
-use meh_client_mock::{Scenario, pages};
+use meh_client_mock::{Page, Scenario, pages};
 use meh_link::api::views::{Looked, Saw};
 use serde_json::{Value, json};
 use std::prelude::v1::test;
 
-const ITS_NAME: &str = "panel::component_tests::every_part_is_drawn_usual_long_empty_and_failed";
+const NAME: &str = "panel::component_tests";
 const EVERY_PART: &str = "own:every-part";
 const LEAST_ROOM: Pixels = px(90.);
 
 #[test]
-fn every_part_is_drawn_usual_long_empty_and_failed() {
-    runs_in_a_window(ITS_NAME, Scenario::Parts, opens_each);
+fn the_first_half_of_the_parts_is_drawn_usual_long_empty_and_failed() {
+    let name = format!("{NAME}::the_first_half_of_the_parts_is_drawn_usual_long_empty_and_failed");
+    let (first, _) = halves();
+    runs_in_a_window(&name, Scenario::Parts, async |shell, window, cx| {
+        opens_each(first, shell, window, cx).await;
+    });
 }
 
-async fn opens_each(shell: Entity<Shell>, window: AnyWindowHandle, cx: &mut AsyncApp) {
-    for page in pages() {
+#[test]
+fn the_other_half_of_the_parts_is_drawn_usual_long_empty_and_failed() {
+    let name = format!("{NAME}::the_other_half_of_the_parts_is_drawn_usual_long_empty_and_failed");
+    let (_, other) = halves();
+    runs_in_a_window(&name, Scenario::Parts, async |shell, window, cx| {
+        opens_each(other, shell, window, cx).await;
+    });
+}
+
+#[test]
+fn a_large_diff_draws_only_whats_seen() {
+    let name = format!("{NAME}::a_large_diff_draws_only_whats_seen");
+    runs_in_a_window(&name, Scenario::Parts, opens_a_large_diff);
+}
+
+fn halves() -> (&'static [Page], &'static [Page]) {
+    pages().split_at(pages().len() / 2)
+}
+
+async fn opens_each(
+    pages: &[Page],
+    shell: Entity<Shell>,
+    window: AnyWindowHandle,
+    cx: &mut AsyncApp,
+) {
+    for page in pages {
         let looked = json!({"view": page.view, "as_of": "", "from": ""});
         let looked: Looked = serde_json::from_value(looked).unwrap();
         let Saw::View(its) = looked.is else {
@@ -59,7 +87,9 @@ async fn opens_each(shell: Entity<Shell>, window: AnyWindowHandle, cx: &mut Asyn
         assert!(beside.len() >= page.in_one_line.len(), "{beside:?}");
         assert!(beside.windows(2).all(|two| two[0] == two[1]), "{beside:?}");
     }
+}
 
+async fn opens_a_large_diff(shell: Entity<Shell>, window: AnyWindowHandle, cx: &mut AsyncApp) {
     ui_inspector::LAST_DRAWN_VIEW.with_borrow_mut(|last| *last = None);
     crate::panel::code::RENDERED_DIFF_LINES.store(0, std::sync::atomic::Ordering::Relaxed);
     window
