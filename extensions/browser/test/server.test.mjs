@@ -471,6 +471,19 @@ const tests = ({ name, path }) => {
     assert.deepEqual(await until(agent, (it) => it?.clicks === 1), { x: 30, y: 55, clicks: 1 });
   });
 
+  test("the pointer of the hidden display is never shown as the agent's", async () => {
+    advance(400);
+    const before = said.length;
+    call("never").catch(() => {});
+    const requestId = last;
+    const page = await open("points");
+    await call("touch", { id: page, y: 55 });
+    const agents = () => said.slice(before).flatMap(({ open = [] }) => open.filter(({ id, agent }) => id === page && agent)).map(({ agent }) => agent);
+    await until(agents, (all) => all.at(-1)?.clicks === 1);
+    server.stdin.write(`${JSON.stringify({ method: "notifications/cancelled", params: { requestId } })}\n`);
+    assert.deepEqual(agents().filter(({ x, y }) => x !== 30 || y !== 55), []);
+  });
+
   test("a call that was given up on isn't the agent at work", async () => {
     const page = await open("points");
     call("never").catch(() => {});
@@ -651,7 +664,7 @@ const tests = ({ name, path }) => {
     await until(() => pointsAt(310), (it) => it.startsWith('link "Far down"'));
   });
 
-  test("it ends once its browser has, so nothing writes in the profile any more", async () => {
+  test("it ends once its browser has, so nothing writes in the profile anymore", async () => {
     const browser = Number(readlinkSync(join(folder, "profile", "SingletonLock")).split("-").at(-1));
     process.kill(browser, 0);
     await end();
@@ -764,6 +777,7 @@ const testsGpu = (browser) => {
       assert.equal(env.some((it) => it.startsWith("DISPLAY=")), !xvfb);
       assert.match(args, /--mute-audio/);
       assert.match(args, xvfb ? /--headless=new/ : /--ozone-platform=x11/);
+      assert.equal(args.includes("--window-position=0,0"), !xvfb);
     });
 
   test("ending it while Chrome starts leaves no Chrome", async (it) => {

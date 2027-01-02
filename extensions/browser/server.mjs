@@ -10,7 +10,7 @@ const STARTS_WITHIN_MS = 20_000;
 const GPU_ANSWERS_WITHIN_MS = 5_000;
 const GPU_FLAGS = ["--enable-features=Vulkan", "--use-angle=gl-egl"];
 const DISPLAY_STARTS_WITHIN_MS = 5_000;
-const DISPLAY_SIZE = "1920x1080x24";
+const DISPLAY_SIZE = "3840x2160x24";
 const CLOSES_WITHIN_MS = 2_000;
 const FRAMES_ANSWER_WITHIN_MS = 300;
 const POINTS_WITHIN_MS = 1500;
@@ -769,7 +769,7 @@ const launchChrome = async (flags, hidden) => {
   const its = spawn(
     CHROME,
     [
-      ...(hidden ? ["--ozone-platform=x11", "--deny-permission-prompts"] : ["--headless=new"]),
+      ...(hidden ? ["--ozone-platform=x11", "--deny-permission-prompts", "--window-position=0,0"] : ["--headless=new"]),
       `--remote-debugging-port=${port}`,
       `--user-data-dir=${profile}`,
       `--window-size=${SIZE.width},${SIZE.height}`,
@@ -828,7 +828,7 @@ const launchWithoutGpu = async () => {
 };
 
 const start = async () => {
-  if (!CHROME) throw new Error("This device has no Chrome any more.");
+  if (!CHROME) throw new Error("This device has no Chrome anymore.");
   const { its, link } = (usesGpu && (await launchWithGpu())) || (await launchWithoutGpu());
   link.hears = hears(link);
   await link.ask("Target.setDiscoverTargets", { discover: true });
