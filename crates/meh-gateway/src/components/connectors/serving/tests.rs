@@ -45,6 +45,7 @@ struct Seen {
     forgets_once: bool,
     greets: usize,
     sessions: Vec<String>,
+    baggage: Vec<String>,
     ended: Vec<String>,
     renewals: usize,
     turns_away: bool,
@@ -113,6 +114,8 @@ impl Service {
             match method {
                 "tools/call" => {
                     seen.calls.push((tool.to_owned(), key.clone()));
+                    let told = asked["params"]["_meta"]["baggage"].as_str();
+                    seen.baggage.push(told.unwrap().to_owned());
                     let session = headers["mcp-session-id"].to_str().unwrap();
                     seen.sessions.push(session.to_owned());
                 }
@@ -382,6 +385,27 @@ async fn the_gateway_calls_a_service_with_its_key_and_keeps_how_it_went() {
     let services = again.core().parts.connectors.services.clone();
     let before = &office.bench.gateway.core().parts.connectors.services;
     assert_eq!(services, *before, "a restart forgets none of it");
+}
+
+#[tokio::test]
+async fn a_service_can_tell_the_threads_of_one_connection_apart() {
+    let office = Office::new().await;
+    office.calls("find").await.unwrap();
+    let call = json!({"name": "find", "arguments": {}});
+    let other = ThreadId::made_at(77);
+    let report = Report::Thread {
+        thread: other,
+        target: office.bench.gateway.index().threads[&office.thread].target,
+        summary: summary(ProfileId::made_at(1)).into(),
+    };
+    office.workers[0].reports(&office.bench.gateway, report);
+    office.asks(0, other, "tools/call", call).await.unwrap();
+    office.calls("find").await.unwrap();
+    let seen = office.service.seen.lock().unwrap();
+    assert!(seen.sessions.iter().all(|one| *one == seen.sessions[0]));
+    assert_eq!(seen.baggage[0], seen.baggage[2]);
+    assert_ne!(seen.baggage[0], seen.baggage[1]);
+    assert!(seen.baggage[0].starts_with("gen_ai.conversation.id="));
 }
 
 #[tokio::test]

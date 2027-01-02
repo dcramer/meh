@@ -4,7 +4,7 @@ pub mod tests;
 use super::{
     State,
     connecting::{connect, with_what_to_do},
-    probe,
+    conversation, probe,
     state::{could_try, show_each},
     store, tools_described, was_removed, whose_is,
 };
@@ -930,6 +930,10 @@ pub async fn ask(
             })
         })
         .unwrap_or_default();
+    let params = match method {
+        "tools/call" => conversation::named_in(params, &asked.connector, thread),
+        _ => params,
+    };
     let finds = |view: &View| finds(view, worker, &asked);
     unless_its_over(
         gateway,
