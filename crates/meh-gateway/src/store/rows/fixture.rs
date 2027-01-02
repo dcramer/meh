@@ -534,6 +534,7 @@ fn events(db: &Connection, its: &Those) {
         json!({
             "id": id,
             "owner": its.connector,
+            "thread": its.thread,
             "name": "ticket.created",
             "arguments": {"project": "web"},
             "progress": {"account": "me", "cursor": "1", "next_ms": now_ms + 60_000},
@@ -550,6 +551,19 @@ fn events(db: &Connection, its: &Those) {
         }),
     );
     let automation = meh_proto::id::AutomationId::made_at(its.number + 42);
+    let id = EventSubscriptionId::made_at(its.number + 43);
+    add(
+        db,
+        "event_subscriptions",
+        json!({
+            "id": id,
+            "owner": its.connector,
+            "thread": "",
+            "name": "ticket.created",
+            "arguments": {"project": "web"},
+            "progress": {"account": "me", "cursor": "1", "next_ms": now_ms + 60_000},
+        }),
+    );
     add(
         db,
         "event_automations",

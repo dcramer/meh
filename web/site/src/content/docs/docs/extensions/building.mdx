@@ -684,6 +684,31 @@ It gets these as environment variables:
 The gateway calls it, as it does a [connector](/docs/mcp/), so it needs nothing on a device. The address is `https`, with a public name, no
 port and no `?`. A key can't be in it. If it needs one, give the extension an [account](#account).
 
+### Events for every thread
+
+A server at an address can tell each open thread what happens that concerns it, if it has the
+[events extension](/docs/mcp/#events) of MCP. Name the events in `plugin.json`:
+
+```json
+"thread_events": [
+  { "event": "ticket.created", "arguments": { "repository": "{repository}", "branch": "{branch}" } }
+]
+```
+
+meh fills in `{repository}`, such as `acme/web`, and `{branch}` for each thread. A thread that lacks one that's asked for, such as one in a
+Space, doesn't listen for that event. Each thread has a subscription of its own, which names the thread in the same
+[baggage](https://www.w3.org/TR/baggage/) as its tool calls, so your server can answer two threads on one branch differently.
+A thread listens until it's archived or the extension is turned off or signed out.
+
+meh asks your server once a minute for each of these subscriptions, or as often as its `nextPollMs` says, between 30 seconds and an hour. It
+asks for one of them at a time, so with many open threads or a slow server it takes longer. It keeps at most 500 for all extensions together, for
+the newest threads.
+
+An event can start a turn, which uses the person's plan, and what it says comes from outside. So meh tells the agent that it isn't from the
+person, and holds it while the thread works, asks something or is stopped. Events that come together start one turn. After 3 such turns in a
+row, the next waits until the person writes, and there are at most 6 in an hour. An agent can still be misled by what an event says, so send
+only what a thread needs.
+
 ### Programs it needs
 
 List them in `requires`, and meh does the rest: it looks for them on each device, compares versions, and says what's missing in the same words
@@ -1246,7 +1271,7 @@ It needs at least a `panel`, a `page`, `pages`, `settings`, `server.screens` or 
 
 | | |
 | --- | --- |
-| `api` | `22`. A meh that's older than the number says so, and doesn't load it |
+| `api` | `23`. A meh that's older than the number says so, and doesn't load it |
 | `name`, `icon` | What it's called in Settings, with an icon from [Lucide](https://lucide.dev/icons/). A panel, a page and screens are called that too, unless they say another |
 | `display.experimental` | `true`, if yours isn't done. meh says so next to its name |
 | `scopes` | Its [scopes](#scopes). Leave it out if it needs none |
@@ -1265,6 +1290,7 @@ It needs at least a `panel`, a `page`, `pages`, `settings`, `server.screens` or 
 | `server.requires` | The [programs it needs](#programs-it-needs) on a device |
 | `server.check` | `true`, if [a device can lack](#checking-a-device) something else that its program depends on |
 | `server.screens` | The `name` and `icon` of [what its program opens](#live-screens) |
+| `thread_events` | Up to 4 [events of its server](#events-for-every-thread) that each open thread listens for (`"api": 23`). Needs a server with a `url` in `mcp.json` |
 | `account` | A service that you [sign in to](#account) |
 | `account.commands` | [Commands](#commands) that agents can run |
 
@@ -1301,8 +1327,9 @@ Some parts get a row by themselves:
 | `settings.exports` | Choose where at acme.dev your threads are sent |
 | `settings.writes` | Make changes at acme.dev from its settings |
 | `resources` | Tell mcp.acme.dev which GitHub repository a thread is in |
+| `thread_events` | Send events from mcp.acme.dev to your open threads |
 
-There's no scope for sending without a click, using the network, reading a whole conversation, starting a program or seeing a sign-in. A meh that
+There's no scope for `main.ts` sending without a click, using the network, reading a whole conversation, starting a program or seeing a sign-in. A meh that
 doesn't know a scope doesn't load the extension, and says which one it is.
 
 ## Limits

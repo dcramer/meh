@@ -818,6 +818,11 @@ where
         let to = host.or(named).unwrap() + request.uri().path();
         answers(to, request).await
     });
+    internet_of(router).await
+}
+
+#[cfg(test)]
+pub(super) async fn internet_of(router: Router) -> Internet {
     let at = Internet::serves_over_tls(router).await;
     Internet::pretend(at, internet().tls_danger_accept_invalid_certs(true))
 }

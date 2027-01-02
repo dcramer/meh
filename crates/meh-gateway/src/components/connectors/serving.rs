@@ -866,18 +866,33 @@ pub fn event_account(view: &View, whose: ToolOwner) -> std::result::Result<Strin
         .collect())
 }
 
+fn with_conversation(gateway: &Gateway, params: Value, connector: &str, thread: ThreadId) -> Value {
+    let parent = gateway.with(|core| {
+        let view = core.view();
+        let its = view.index().threads.get(&thread);
+        its.and_then(|its| its.summary.parent)
+    });
+    conversation::named_in(params, connector, thread, parent)
+}
+
 pub async fn poll_event(
     gateway: &Gateway,
     whose: ToolOwner,
+    thread: Option<ThreadId>,
     asked: &PollRequest,
 ) -> std::result::Result<PollResult, Refusal> {
     let finds = |view: &View| finds_for_itself(view, whose);
     let polls = async {
         let reached = Reached::with(gateway, &finds).await?;
+        let params = match thread {
+            Some(thread) => {
+                let connector = reached.serving.leads();
+                with_conversation(gateway, asked.params(), &connector, thread)
+            }
+            None => asked.params(),
+        };
         let elicitation = mcp::Elicitation::default();
-        let answer = reached
-            .request(events::POLL, asked.params(), elicitation)
-            .await;
+        let answer = reached.request(events::POLL, params, elicitation).await;
         PollResult::read(answer?)
     };
     let polled = timeout(POLLED_WITHIN, unless_its_over(gateway, &finds, polls)).await;
@@ -1031,14 +1046,7 @@ pub async fn ask(
         })
         .unwrap_or_default();
     let params = match method {
-        "tools/call" => {
-            let parent = gateway.with(|core| {
-                let view = core.view();
-                let its = view.index().threads.get(&thread);
-                its.and_then(|its| its.summary.parent)
-            });
-            conversation::named_in(params, &asked.connector, thread, parent)
-        }
+        "tools/call" => with_conversation(gateway, params, &asked.connector, thread),
         _ => params,
     };
     let finds = |view: &View| finds(view, worker, &asked);

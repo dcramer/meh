@@ -142,6 +142,7 @@ pub fn promote_automation_if_needed(
         threads::promote_automation(step, thread)?;
         Ok(())
     })?;
+    crate::workflows::events::follow_threads(core)?;
     if restore_if_archived
         && listed.summary.archived.is_some()
         && archiving::stays_open_at_the_gateway(&core.view(), thread).is_none()

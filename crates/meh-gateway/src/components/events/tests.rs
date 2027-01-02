@@ -11,6 +11,7 @@ const START: u64 = 1_797_307_200_000;
 fn asked(name: &str) -> Subscribed {
     Subscribed {
         owner: format!("{:026}", 1).parse().unwrap(),
+        thread: None,
         name: name.into(),
         arguments: json!({"project": "web"}),
     }
@@ -472,4 +473,121 @@ fn an_end_that_was_told_is_forgotten() {
     desk.book.settle(thread(1), of_it, Some(&taken), START);
     desk.book.forget_unused(START);
     assert_eq!(desk.book, Book::default());
+}
+
+fn owner() -> meh_link::shared::ToolOwner {
+    asked("created").owner
+}
+
+fn listening(names: &[&str]) -> (Book, Vec<EventSubscriptionId>) {
+    let mut book = Book::default();
+    for (at, name) in names.iter().enumerate() {
+        book.listen(asked(name), thread(at as u64 + 1), START);
+    }
+    let ids = names.iter().map(|name| book.find(&asked(name)).unwrap());
+    let ids = ids.collect();
+    (book, ids)
+}
+
+#[test]
+fn threads_that_listen_by_themselves_take_no_room_of_those_that_wait() {
+    let names: Vec<_> = (0..60).map(|at| format!("e{at}")).collect();
+    let names: Vec<_> = names.iter().map(String::as_str).collect();
+    let (book, _) = listening(&names);
+    assert!(!book.is_full(START));
+}
+
+#[test]
+fn whoever_was_due_first_is_polled_next() {
+    let (book, ids) = listening(&["a", "b", "c"]);
+    let mut state = super::State {
+        book,
+        ..Default::default()
+    };
+    for (id, next_ms) in ids.iter().zip([START - 3, START - 2, START - 1]) {
+        let its = state.book.subscriptions.get_mut(id).unwrap();
+        its.progress.next_ms = next_ms;
+    }
+    assert_eq!(state.overdue_automatic(ids[0], START), Some(ids[1]));
+    state.begin_poll(ids[1], owner(), true, START + HOUR);
+    assert_eq!(
+        state.overdue_automatic(ids[0], START),
+        None,
+        "one at a time"
+    );
+    assert!(state.has_room(owner(), false, START));
+    state.end_poll(ids[1]);
+    state.limit(owner(), true, START + HOUR);
+    assert_eq!(state.overdue_automatic(ids[0], START), None);
+    assert_eq!(state.limited_until(owner(), false), 0);
+    state.limit(owner(), false, START + 2 * HOUR);
+    assert_eq!(state.limited_until(owner(), true), START + 2 * HOUR);
+}
+
+#[test]
+fn a_poll_whose_subscription_is_gone_takes_no_room() {
+    let (book, ids) = listening(&["a", "b"]);
+    let mut state = super::State {
+        book,
+        ..Default::default()
+    };
+    state.begin_poll(ids[0], owner(), true, START + HOUR);
+    assert!(!state.has_room(owner(), true, START));
+    state.book.forget_thread(thread(1));
+    state.book.forget_unused(START);
+    assert!(state.has_room(owner(), true, START));
+}
+
+#[test]
+fn a_server_may_ask_for_the_shortest_interval_also_without_a_wait() {
+    let (book, ids) = listening(&["created"]);
+    let mut desk = Desk { book, id: ids[0] };
+    desk.polls(page(None, []), START);
+    assert_eq!(desk.next_ms(), START + MINUTE);
+    let asks = PollResult {
+        next_poll_ms: Some(30 * SECOND),
+        ..page(None, [])
+    };
+    desk.polls(asks, START);
+    assert_eq!(desk.next_ms(), START + 30 * SECOND);
+}
+
+#[test]
+fn what_was_missed_before_a_wait_doesnt_end_it() {
+    let (book, ids) = listening(&["created"]);
+    let mut desk = Desk { book, id: ids[0] };
+    desk.polls(page(None, []), START);
+    desk.polls(page(None, []), START + HOUR);
+    assert!(desk.missed(1).is_some());
+    desk.joins(1, START + HOUR);
+    assert!(desk.outcome(1).is_empty());
+}
+
+#[test]
+fn an_expired_wait_leaves_its_event_to_the_thread_that_listens() {
+    let (book, ids) = listening(&["created"]);
+    let mut desk = Desk { book, id: ids[0] };
+    desk.joins(1, START);
+    desk.polls(page(Some("1"), [event("a", START)]), START);
+    let later = START + 26 * HOUR;
+    desk.book.forget_unused(later);
+    assert_eq!(desk.book.due_ms(desk.id, later), None, "nothing to do");
+    let sent = Default::default();
+    let (_, outcome) = desk.book.undelivered_automatic(thread(1), &sent).unwrap();
+    assert_eq!(outcome.events.len(), 1);
+}
+
+#[test]
+fn whats_taken_back_stays_so_until_the_device_says_it_heard() {
+    let (mut book, ids) = listening(&["created"]);
+    let (id, sent) = (ids[0], Default::default());
+    book.tells(thread(1), id);
+    book.stop_listening(thread(1), |_| false, |_| true);
+    book.listen(asked("created"), thread(1), START);
+    book.forget_unused(START + 30 * HOUR);
+    let (_, outcome) = book.undelivered_automatic(thread(1), &sent).unwrap();
+    assert!(outcome.says_only_that_it_ended());
+    book.settle_automatic(thread(1), id, true, None);
+    assert_eq!(book.undelivered_automatic(thread(1), &sent), None);
+    assert!(book.is_active(id, START), "it listens again");
 }

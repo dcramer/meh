@@ -80,6 +80,7 @@ pub fn folders_are(core: &mut Core, worker: DeviceId, its: Vec<(ThreadId, There)
     })?;
     if is_pushed {
         github::plan(&mut core.view());
+        crate::workflows::events::follow_threads(core)?;
     }
     Ok(())
 }

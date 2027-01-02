@@ -49,7 +49,7 @@ use std::{cell::Cell, collections::BTreeMap, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-pub const STEPS: [Step; 76] = [
+pub const STEPS: [Step; 77] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -188,6 +188,7 @@ pub const STEPS: [Step; 76] = [
     Step::Sql(events::TABLES),
     Step::Sql(automations::EVENT_TABLES),
     Step::Sql(events::AUTOMATION_TABLES),
+    Step::Sql(events::THREAD_SUBSCRIPTIONS),
 ];
 
 fn name_this_install(tx: &rusqlite::Transaction) -> std::result::Result<(), migrate::Failure> {
@@ -2145,6 +2146,55 @@ mod tests {
             );
             let waiting = automations::waiting_events(&store.durable, automation);
             assert_eq!(waiting.unwrap(), None);
+        }
+    }
+
+    #[test]
+    fn a_gateway_from_before_subscriptions_of_a_thread_keeps_what_it_listens_for() {
+        const BEFORE: usize = 76;
+        let folder = meh_testing::TestDir::new();
+        let path = folder.join("gateway.db");
+        let (thread, wait) = (ThreadId::made_at(1), meh_proto::id::WaitId::made_at(2));
+        let id = meh_proto::id::EventSubscriptionId::made_at(3).to_string();
+        let automation = meh_proto::id::AutomationId::made_at(4).to_string();
+        let owner =
+            meh_link::shared::ToolOwner::from(meh_proto::id::ConnectorId::made_at(5)).to_string();
+        let mut old = Connection::open(&path).unwrap();
+        migrate(&mut old, None, &STEPS[..BEFORE]).unwrap();
+        let listener = serde_json::json!({
+            "joined_ms": 1, "waits": [{"id": wait, "asked_ms": 1, "until_ms": 2}],
+        });
+        let rows = [
+            (
+                "INSERT INTO event_subscriptions VALUES (?1, ?2, 'ticket.created', ?3, ?4)",
+                [&id, &owner, r#"{"project":"web"}"#, r#"{"cursor":"7"}"#],
+            ),
+            (
+                "INSERT INTO event_listeners SELECT ?1, ?2, ?3 WHERE ?4 = ''",
+                [&id, &thread.to_string(), &listener.to_string(), ""],
+            ),
+            (
+                "INSERT INTO event_automations SELECT ?1, ?2, ?3 WHERE ?4 = ''",
+                [&automation, &id, r#"{"joined_ms":1}"#, ""],
+            ),
+        ];
+        for (insert, row) in rows {
+            old.execute(insert, row).unwrap();
+        }
+        drop(old);
+        for _ in 0..2 {
+            let mut store = Store::open(&path).unwrap();
+            let tx = store.durable.transaction().unwrap();
+            let state = events::load(&tx).unwrap();
+            let book = state.book();
+            let its = book.subscriptions.values().next().unwrap();
+            assert_eq!(
+                (its.thread, its.progress.cursor.as_deref()),
+                (None, Some("7"))
+            );
+            assert_eq!(its.arguments, serde_json::json!({"project": "web"}));
+            assert_eq!((book.listeners.len(), book.automations.len()), (1, 1));
+            assert!(!book.listeners.values().next().unwrap().is_automatic);
         }
     }
 

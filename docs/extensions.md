@@ -11,7 +11,7 @@ keeps an extension's **account**, calls its **server at an address**, passes on 
 
 ## Decided
 
-- **An extension adds to the app and never changes how an agent runs.** No say in a tool call, a prompt or a message.
+- **An extension adds to the app and never changes how an agent runs.** No say in a tool call, a prompt or a message. Its server's `thread_events` only reach a thread as news, which meh marks as not from the person and which waits until the thread is free.
 - **Its code is TypeScript in QuickJS in WebAssembly.** `scripts/engine.sh` builds `engine.wasm` again
   after a change to `engine/`. An extension is only text and has no build step.
 - **It draws with a `View`,** in meh's own parts and colours. A part this meh doesn't know says to update meh.
@@ -20,7 +20,7 @@ keeps an extension's **account**, calls its **server at an address**, passes on 
 - **A page only gets the values that its `api` has.** A new `state`, `kind` or `status` in `meh-link/src/api/thread_activity.rs` comes with a new `api`, and
   the gateway turns it into the closest older one for pages from before, all in `meh-gateway/src/workflows/views/thread_activity.rs`. A test in
   `meh-client/src/page_types.rs` has the list for 17.
-- **It sends and starts only after a click.** Only a page with HTML can save something without one, and two open apps then both do it. An agent
+- **Its code sends and starts only after a click.** Only a page with HTML can save something without one, and two open apps then both do it. An agent
   that reads a panel does nothing with it. `main.ts` has no timers. When every app is closed, only an agent's read or `extension_try` runs it.
 - **A hook goes in when something real needs it,** and none needs a handler: what an extension read is looked at again,
   and it's drawn again when that's different. A closed panel asks for nothing.

@@ -32,13 +32,32 @@ CREATE TABLE event_automations (
     membership TEXT NOT NULL
 ) STRICT, WITHOUT ROWID;";
 
-type SubscriptionRow = (String, String, String, String, String);
+pub const THREAD_SUBSCRIPTIONS: &str = "\
+CREATE TABLE event_subscriptions_by_thread (
+    id TEXT PRIMARY KEY,
+    owner TEXT NOT NULL,
+    thread TEXT NOT NULL,
+    name TEXT NOT NULL,
+    arguments TEXT NOT NULL,
+    progress TEXT NOT NULL,
+    UNIQUE (owner, thread, name, arguments)
+) STRICT, WITHOUT ROWID;
+INSERT INTO event_subscriptions_by_thread
+    SELECT id, owner, '', name, arguments, progress FROM event_subscriptions;
+DROP TABLE event_subscriptions;
+ALTER TABLE event_subscriptions_by_thread RENAME TO event_subscriptions;";
+
+type SubscriptionRow = (String, String, String, String, String, String);
 
 fn read_subscription(
-    (key, owner, name, arguments, progress): SubscriptionRow,
+    (key, owner, thread, name, arguments, progress): SubscriptionRow,
 ) -> Stored<(EventSubscriptionId, Subscription)> {
     let subscription = Subscription {
         owner: id::<ToolOwner>(&owner)?,
+        thread: match thread.as_str() {
+            "" => None,
+            its => Some(id(its)?),
+        },
         name,
         arguments: parse(&arguments)?,
         progress: parse(&progress)?,
@@ -60,7 +79,7 @@ fn read_automation(
 }
 
 pub fn load(tx: &Tx) -> Stored<Book> {
-    let all = "SELECT id, owner, name, arguments, progress FROM event_subscriptions";
+    let all = "SELECT id, owner, thread, name, arguments, progress FROM event_subscriptions";
     let subscriptions: BTreeMap<_, _> =
         those_read(tx, "event_subscriptions", all, [], read_subscription)?;
     let all = "SELECT subscription, thread, listener FROM event_listeners";
@@ -79,10 +98,11 @@ pub fn load(tx: &Tx) -> Stored<Book> {
 
 fn save_subscription(tx: &Tx, id: EventSubscriptionId, its: &Subscription) -> Stored<()> {
     let save = "INSERT OR REPLACE INTO event_subscriptions
-                (id, owner, name, arguments, progress) VALUES (?1, ?2, ?3, ?4, ?5)";
+                (id, owner, thread, name, arguments, progress) VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
     let arguments = its.arguments.to_string();
     let (id, owner) = (id.to_string(), its.owner.to_string());
-    let row = params![id, owner, its.name, arguments, json(&its.progress)];
+    let thread = its.thread.map(|its| its.to_string()).unwrap_or_default();
+    let row = params![id, owner, thread, its.name, arguments, json(&its.progress)];
     tx.execute(save, row)?;
     Ok(())
 }

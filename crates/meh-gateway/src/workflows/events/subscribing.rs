@@ -132,31 +132,41 @@ pub(super) fn as_arguments(asked: &Value) -> Result<Value> {
 pub(super) async fn first_poll(
     gateway: &Gateway,
     subscribed: &Subscribed,
+    known: Option<EventSubscriptionId>,
 ) -> Result<(Poll, PollResult)> {
     let owner = subscribed.owner;
-    let (account, limited_until) = gateway.with(|core| {
+    let (account, limited_until, resumed) = gateway.with(|core| {
         let view = core.view();
-        let limited_until = view.mine::<State>().limited_until(owner);
-        (connectors::event_account(&view, owner), limited_until)
+        let limited_until = view.mine::<State>().limited_until(owner, false);
+        let account = connectors::event_account(&view, owner);
+        let known = known.zip(account.as_ref().ok().cloned());
+        let resumed = known.and_then(|(id, account)| events::of(&view).poll(id, account));
+        (account, limited_until, resumed)
     });
     if limited_until > now_ms() {
         return Err(RpcError::from(BUSY).into());
     }
-    let poll = Poll {
+    let account = account.map_err(|why| RpcError::from(why.message))?;
+    let poll = resumed.unwrap_or_else(|| Poll {
         owner,
+        thread: subscribed.thread,
         name: subscribed.name.clone(),
         arguments: subscribed.arguments.clone(),
-        account: account.map_err(|why| RpcError::from(why.message))?,
+        account,
         cursor: None,
         has_dropped_cursor: false,
-    };
-    let page = connectors::poll_event(gateway, owner, &request(&poll)).await;
+    });
+    let page = connectors::poll_event(gateway, owner, poll.thread, &request(&poll)).await;
     if let Err(why) = page.as_ref()
         && is_busy(why)
     {
         let rests = why.retry_after.unwrap_or(BUSY_FOR).min(BUSY_AT_MOST);
         let until_ms = now_ms() + rests.as_millis() as u64;
-        gateway.with(|core| core.view().mine_mut::<State>().limit(owner, until_ms));
+        gateway.with(|core| {
+            core.view()
+                .mine_mut::<State>()
+                .limit(owner, false, until_ms)
+        });
         return Err(RpcError::from(BUSY).into());
     }
     Ok((poll, page.map_err(|why| RpcError::from(why.message))?))
@@ -178,7 +188,8 @@ fn join(
         }
         let book = events::of(&view);
         let known = book.find(&subscribed);
-        if !known.is_some_and(|id| book.is_active(id, now_ms)) && book.is_full(now_ms) {
+        let is_requested = known.is_some_and(|id| book.is_requested(id, now_ms));
+        if !is_requested && book.is_full(now_ms) {
             return Err(RpcError::from(TOO_MANY).into());
         }
         let wait = EventWait {
@@ -190,7 +201,10 @@ fn join(
         let id = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
             events::edit(step, |book| {
                 let id = book.subscribe(subscribed, thread, wait, now_ms);
-                if let Some((poll, page)) = first.filter(|_| known.is_none()) {
+                let is_newest = |(poll, _): &(Poll, PollResult)| {
+                    known.is_none() || book.is_at(id, poll.cursor.as_ref())
+                };
+                if let Some((poll, page)) = first.filter(|_| !is_requested).filter(is_newest) {
                     book.receive(id, arrived(&poll, page), now_ms, |_| true);
                 }
                 id
@@ -212,24 +226,27 @@ pub async fn subscribe(
     let found = find_event(gateway, worker, &asked).await?;
     let subscribed = Subscribed {
         owner: found.whose,
+        thread: Some(asked.thread),
         name: found.event.name.clone(),
         arguments,
     };
     let (joined, known, is_full) = gateway.with(|core| {
         let view = core.view();
-        let book = events::of(&view);
+        let (book, now_ms) = (events::of(&view), now_ms());
+        let known = book.find(&subscribed);
+        let works = known.filter(|id| book.is_requested(*id, now_ms) || !book.has_failed(*id));
         (
             book.with_wait(asked.thread, asked.wait),
-            book.find(&subscribed),
-            book.is_full(now_ms()),
+            (known, works.is_some()),
+            book.is_full(now_ms),
         )
     });
     let subscription = match (joined, known) {
         (Some(id), _) => id,
-        (None, Some(_)) => join(gateway, worker, &asked, subscribed, None)?,
-        (None, None) if is_full => return Err(RpcError::from(TOO_MANY).into()),
-        (None, None) => {
-            let first = first_poll(gateway, &subscribed).await?;
+        (None, (Some(_), true)) => join(gateway, worker, &asked, subscribed, None)?,
+        (None, _) if is_full => return Err(RpcError::from(TOO_MANY).into()),
+        (None, (known, _)) => {
+            let first = first_poll(gateway, &subscribed, known).await?;
             join(gateway, worker, &asked, subscribed, Some(first))?
         }
     };

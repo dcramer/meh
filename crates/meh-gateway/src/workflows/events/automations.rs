@@ -1,5 +1,5 @@
 use super::{
-    polling,
+    automatic, polling,
     subscribing::{self, as_arguments},
 };
 use crate::{
@@ -39,6 +39,7 @@ fn subscribed_by(schedule: &AutomationSchedule) -> Option<Subscribed> {
     };
     Some(Subscribed {
         owner: *whose,
+        thread: None,
         name: name.clone(),
         arguments: as_arguments(arguments).ok()?,
     })
@@ -145,11 +146,14 @@ pub(in crate::workflows) fn follow_automations(core: &mut Core) -> Result<()> {
 }
 
 async fn run(gateway: Gateway) -> Did {
-    gateway.with(follow_automations)?;
+    gateway.with(|core| {
+        follow_automations(core)?;
+        automatic::follow_threads(core)
+    })?;
     Ok(Next::Never)
 }
 
-pub fn schedule_automations(view: &mut View) {
+pub fn schedule_subscriptions(view: &mut View) {
     let key = JobKey::new(JobKind::EventAutomations, "");
     let job = Job {
         key: key.clone(),
@@ -190,6 +194,6 @@ pub async fn check_event(
     }
     let (owner, name) = (subscribed.owner, &subscribed.name);
     subscribing::listed_event(gateway, target, owner, &connector, name).await?;
-    subscribing::first_poll(gateway, &subscribed).await?;
+    subscribing::first_poll(gateway, &subscribed, None).await?;
     Ok(())
 }
