@@ -94,6 +94,17 @@ pub fn build_definition_from_create(
     })
 }
 
+fn min_interval_after(
+    was: &AutomationSchedule,
+    now: &AutomationDefinition,
+    now_ms: u64,
+) -> Result<u64, String> {
+    if was.is_event() && now.schedule.is_event() {
+        return Ok(now.envelope.min_interval_ms);
+    }
+    default_min_interval_ms(&now.schedule, &now.envelope.timezone, now_ms)
+}
+
 pub fn apply_approval_edit(
     base: &AutomationDefinition,
     edit: &AutomationApprovalEdit,
@@ -123,8 +134,7 @@ pub fn apply_approval_edit(
     if let Some(min_ms) = edit.min_interval_ms {
         def.envelope.min_interval_ms = validate_min_interval(min_ms)?;
     } else if edit.schedule.is_some() {
-        let floor = default_min_interval_ms(&def.schedule, &def.envelope.timezone, now_ms)?;
-        def.envelope.min_interval_ms = floor;
+        def.envelope.min_interval_ms = min_interval_after(&base.schedule, &def, now_ms)?;
     }
     if let Some(profile) = edit.profile {
         def.envelope.profile = profile;
@@ -186,8 +196,7 @@ pub fn apply_user_update(
     if let Some(min_ms) = patch.min_interval_ms {
         def.envelope.min_interval_ms = validate_min_interval(min_ms)?;
     } else if patch.schedule.is_some() {
-        let floor = default_min_interval_ms(&def.schedule, &def.envelope.timezone, now_ms)?;
-        def.envelope.min_interval_ms = floor;
+        def.envelope.min_interval_ms = min_interval_after(&existing.schedule, &def, now_ms)?;
     }
     if let Some(profile) = patch.profile {
         def.envelope.profile = profile;

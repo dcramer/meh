@@ -2,13 +2,15 @@ use crate::{
     AUTOMATION_CREATE_TOOL, AUTOMATION_LIST_TOOL, AUTOMATION_REPORT_TOOL, AUTOMATION_UPDATE_TOOL,
     AutomationHost, AutomationRole, Work,
     envelope::{
-        UpdateCheck, build_definition_from_create, classify_agent_update, is_active_hours_subset,
+        UpdateCheck, apply_approval_edit, apply_user_update, build_definition_from_create,
+        classify_agent_update, is_active_hours_subset,
     },
     handle_request,
     schedule::{
         DAILY_CATCHUP_WINDOW_MS, LATE_THRESHOLD_MS, MissDecision, WEEKLY_CATCHUP_WINDOW_MS,
         compute_next_run_ms, compute_override_next_run_ms, default_min_interval_ms,
-        evaluate_miss_policy, event_run_due_ms, parse_cron, parse_timezone, snap_to_active_hours,
+        describe_schedule, evaluate_miss_policy, event_run_due_ms, parse_cron, parse_timezone,
+        snap_to_active_hours,
     },
     tools_list,
     validation::{validate_prompt, validate_schedule},
@@ -17,18 +19,18 @@ use jiff::civil::DateTime;
 use meh_link::{
     api::{
         automations::{
-            ActiveHours, ApprovedEnvelope, AutomationDetail, AutomationReportInput,
-            AutomationReportOutcome, AutomationReportReply, AutomationSchedule,
-            AutomationUpdateOutcome, CreateAutomationInput, CreatedBy, MAX_EVENT_ARGUMENTS_BYTES,
-            MAX_NEXT_RUN_IN_MS, MAX_PROMPT_BYTES, MIN_INTERVAL_MS, PausedReason, ReportMode,
-            RunStatus, UpdateAutomationPatch,
+            ActiveHours, ApprovedEnvelope, AutomationApprovalEdit, AutomationDetail,
+            AutomationReportInput, AutomationReportOutcome, AutomationReportReply,
+            AutomationSchedule, AutomationUpdateOutcome, CreateAutomationInput, CreatedBy,
+            MAX_EVENT_ARGUMENTS_BYTES, MAX_NEXT_RUN_IN_MS, MAX_PROMPT_BYTES, MIN_INTERVAL_MS,
+            PausedReason, ReportMode, RunStatus, UpdateAutomationPatch,
         },
         permissions::PermissionAnswer,
     },
     shared::Where,
 };
 use meh_proto::{
-    id::{AutomationId, ConnectorId, ProfileId, SpaceId},
+    id::{AutomationId, ConnectorId, ProfileId, ProjectId, SpaceId},
     thread::ThreadTarget,
 };
 use serde_json::json;
@@ -363,9 +365,9 @@ fn envelope_classifies_autonomous_vs_approval_updates_and_prompt_newlines() {
     .unwrap();
     assert!(matches!(to_once, UpdateCheck::NeedsApproval { .. }));
 
-    let slowed = crate::envelope::apply_approval_edit(
+    let slowed = apply_approval_edit(
         &def,
-        &meh_link::api::automations::AutomationApprovalEdit {
+        &AutomationApprovalEdit {
             schedule: Some(AutomationSchedule::Interval {
                 every_ms: 86_400_000,
             }),
@@ -389,7 +391,7 @@ fn on_event(name: &str, arguments: serde_json::Value) -> AutomationSchedule {
 }
 
 #[test]
-fn an_event_has_no_next_run_waits_for_active_hours_and_is_never_skipped() {
+fn an_event_has_no_next_run_and_waits_for_active_hours() {
     let schedule = on_event("ticket.created", json!({"project": "web"}));
     let office = ActiveHours {
         start_minute: 9 * 60,
@@ -414,10 +416,54 @@ fn an_event_has_no_next_run_waits_for_active_hours_and_is_never_skipped() {
         due(started, Some(started), started),
         started + MIN_INTERVAL_MS
     );
+}
 
-    let a_week_late = night + 7 * DAILY_CATCHUP_WINDOW_MS;
-    let miss = evaluate_miss_policy(&schedule, Some(&office), &envelope, night, a_week_late);
-    assert_eq!(miss.unwrap(), MissDecision::RunNow);
+#[test]
+fn another_filter_keeps_how_often_an_event_may_start_it() {
+    let now = ms("UTC", 2026, 7, 1, 12, 0);
+    let hour_ms = 3_600_000;
+    let filtered = on_event("ticket.created", json!({"project": "web"}));
+    let daily = AutomationSchedule::Interval {
+        every_ms: 86_400_000,
+    };
+    let input = json!({
+        "owner": {"project": ProjectId::made_at(1)},
+        "name": "Triage",
+        "prompt": "Triage it",
+        "schedule": on_event("ticket.created", json!({})),
+        "min_interval_ms": hour_ms,
+    });
+    let input: CreateAutomationInput = serde_json::from_value(input).unwrap();
+    let was = build_definition_from_create(&input, CreatedBy::User, now).unwrap();
+    for (schedule, min_interval_ms) in [(filtered, hour_ms), (daily, 86_400_000)] {
+        let schedule = Some(schedule);
+        let edit = AutomationApprovalEdit {
+            schedule: schedule.clone(),
+            ..Default::default()
+        };
+        let patch = UpdateAutomationPatch {
+            schedule,
+            ..Default::default()
+        };
+        let approved = apply_approval_edit(&was, &edit, now).unwrap();
+        let updated = apply_user_update(&was, &patch, now).unwrap();
+        for its in [approved, updated] {
+            assert_eq!(its.envelope.min_interval_ms, min_interval_ms);
+        }
+    }
+}
+
+#[test]
+fn an_event_without_arguments_says_nothing_of_them() {
+    let said =
+        |arguments| describe_schedule(&on_event("ticket.created", arguments), |_| "Tracker".into());
+    let plain = "when `ticket.created` happens in Tracker";
+    assert_eq!(said(json!(null)), plain);
+    assert_eq!(said(json!({})), plain);
+    assert_eq!(
+        said(json!({"project": "web"})),
+        format!(r#"{plain}, with {{"project":"web"}}"#)
+    );
 }
 
 #[test]

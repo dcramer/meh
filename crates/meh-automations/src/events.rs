@@ -44,9 +44,7 @@ pub fn describe_events(name: &str, connector: &str, outcome: &EventOutcome) -> S
     if has_happened(outcome) {
         all.push(format!("`{name}` of {connector} started this run."));
     } else {
-        all.push(format!(
-            "A person started this run. No `{name}` of {connector} is waiting."
-        ));
+        all.push(format!("No `{name}` of {connector} came with this run."));
     }
     if !outcome.events.is_empty() {
         all.push(format!(

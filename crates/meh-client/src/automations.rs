@@ -947,7 +947,7 @@ impl AutomationDraft {
         if self.active_hours != original.active_hours {
             edit.active_hours = Some(self.active_hours.clone());
         }
-        if self.min_interval_ms != original.envelope.min_interval_ms {
+        if edit.schedule.is_some() || self.min_interval_ms != original.envelope.min_interval_ms {
             edit.min_interval_ms = Some(self.min_interval_ms);
         }
         let trimmed_tz = self.timezone.trim();
@@ -1000,7 +1000,7 @@ impl AutomationDraft {
         if self.active_hours != original.active_hours {
             patch.active_hours = Some(self.active_hours.clone());
         }
-        if self.min_interval_ms != original.envelope.min_interval_ms {
+        if patch.schedule.is_some() || self.min_interval_ms != original.envelope.min_interval_ms {
             patch.min_interval_ms = Some(self.min_interval_ms);
         }
         let trimmed_tz = self.timezone.trim();
@@ -1357,6 +1357,15 @@ mod tests {
         assert_eq!(edit.min_interval_ms, Some(30 * MINUTE_MS));
         assert_eq!(edit.name, None);
         assert_eq!(edit.schedule, None);
+
+        draft.min_interval_ms = HOUR_MS;
+        draft.schedule = AutomationSchedule::Event {
+            whose: ConnectorId::made_at(1).into(),
+            name: "ticket.created".to_owned(),
+            arguments: Value::Null,
+        };
+        let edit = draft.to_approval_edit(&q).unwrap().unwrap();
+        assert_eq!(edit.min_interval_ms, Some(HOUR_MS), "what the form showed");
     }
 
     #[test]
