@@ -984,7 +984,7 @@ pub(super) fn pick_dispatch_plan(
         ));
     }
 
-    let exec_target = match execution_target(state, detail.owner, &detail.definition) {
+    let exec_target = match execution_target(state, detail.owner, env.target_project) {
         Ok(t) => t,
         Err(e) => return Ok(DispatchPlan::Drift(e.to_string())),
     };

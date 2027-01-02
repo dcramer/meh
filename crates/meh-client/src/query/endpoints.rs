@@ -32,7 +32,7 @@ use meh_link::{
         Index,
         activity::GetActivity,
         artifacts::{ListArtifactVersions, ReadArtifact},
-        automations::{GetAutomation, ListAutomationRuns},
+        automations::{GetAutomation, ListAutomationEvents, ListAutomationRuns},
         background_jobs::{JobKey, JobKind},
         connectors::{GetConnector, GetOffers},
         devices::GetLoad,
@@ -162,6 +162,9 @@ known! {
             }),
         ))
     };
+    ListAutomationEvents: |_it, index| {
+        Version::newest_of((&index.state.connectors, &index.state.extensions))
+    }, kept: false;
     ListAutomationRuns: |it, index| {
         let its = index.automations.get(&it.automation);
         let findings: Vec<_> = index

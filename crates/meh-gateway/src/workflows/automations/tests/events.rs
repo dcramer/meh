@@ -486,3 +486,11 @@ async fn a_run_cant_plan_the_next_one() {
         .with(|core| report_run_for_agent(core, thread, detail.id, run.id, report));
     assert!(why.unwrap_err().to_string().contains("next_run_in_ms"));
 }
+
+#[tokio::test]
+async fn an_app_lists_the_events_that_can_start_it() {
+    let desk = Desk::new().await;
+    let listed = events::list_in(&desk.gateway, desk.project.into()).await;
+    assert!(listed.iter().any(|its| its.name == CREATED));
+    assert!(listed.iter().all(|its| its.whose == connector().into()));
+}

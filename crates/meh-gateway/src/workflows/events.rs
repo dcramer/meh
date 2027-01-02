@@ -7,7 +7,7 @@ pub use automations::{check_event, schedule_automations};
 pub use delivery::{device_is_back, threads_changed};
 #[cfg(any(test, feature = "test"))]
 pub use polling::poll_now;
-pub use subscribing::{list, subscribe};
+pub use subscribing::{list, list_in, subscribe};
 
 #[cfg(test)]
 pub(super) use {automations::follow_automations, polling::poll};

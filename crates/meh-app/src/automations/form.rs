@@ -9,14 +9,17 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
-use meh_client::automations::{
-    self, AutomationDraft, COMMON_TIMEZONES, DAY_MS, EFFORT_CHOICES, HOUR_MS, INTERVAL_PRESETS,
-    MIN_INTERVAL_PRESETS, MINUTE_MS,
+use meh_client::{
+    automations::{
+        self, AutomationDraft, COMMON_TIMEZONES, DAY_MS, EFFORT_CHOICES, HOUR_MS, INTERVAL_PRESETS,
+        MIN_INTERVAL_PRESETS, MINUTE_MS,
+    },
+    query::{LiveQuery, Shows},
 };
 use meh_link::api::automations::{
     ActiveHours, AutomationApprovalEdit, AutomationDefinition, AutomationDetail,
     AutomationFieldDiff, AutomationQuestion, AutomationQuestionKind, AutomationSchedule,
-    CreateAutomationInput, ReportMode, UpdateAutomationPatch,
+    CreateAutomationInput, ListAutomationEvents, ReportMode, UpdateAutomationPatch,
 };
 use meh_proto::thread::ThreadTarget;
 use std::collections::BTreeSet;
@@ -54,6 +57,8 @@ pub struct AutomationForm {
     prompt_input: Entity<TextareaState>,
     cron_input: Entity<InputState>,
     tz_input: Entity<InputState>,
+    arguments_input: Entity<InputState>,
+    events: Option<LiveQuery<ListAutomationEvents>>,
     options_open: bool,
     open_picker: Option<OpenPicker>,
     _watching: Vec<Subscription>,
@@ -178,6 +183,13 @@ impl AutomationForm {
                 .default_value(tz_val)
         });
 
+        let arguments = automations::event_arguments(&draft.schedule).unwrap_or_default();
+        let arguments_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("{\"project\": \"web\"}")
+                .default_value(arguments)
+        });
+
         let watching = vec![
             cx.observe(&hub, |_, _, cx| cx.notify()),
             cx.subscribe_in(&name_input, window, |form, field, event, _, cx| {
@@ -202,6 +214,14 @@ impl AutomationForm {
                     cx.notify();
                 }
             }),
+            cx.subscribe_in(&arguments_input, window, |form, field, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let typed = field.read(cx).value().to_string();
+                    form.draft.set_event_arguments(&typed);
+                    cx.emit(FormChanged);
+                    cx.notify();
+                }
+            }),
             cx.subscribe_in(&tz_input, window, |form, field, event, _, cx| {
                 if matches!(event, InputEvent::Change) {
                     form.draft.timezone = field.read(cx).value().trim().to_owned();
@@ -220,6 +240,8 @@ impl AutomationForm {
             prompt_input,
             cron_input,
             tz_input,
+            arguments_input,
+            events: None,
             options_open: false,
             open_picker: None,
             _watching: watching,
@@ -241,6 +263,9 @@ impl AutomationForm {
         let prompt = self.draft.prompt.clone();
         let cron = schedule_cron_default(&self.draft.schedule);
         let tz = self.draft.timezone.clone();
+        let arguments = automations::event_arguments(&self.draft.schedule).unwrap_or_default();
+        self.arguments_input
+            .update(cx, |f, cx| f.set_value(arguments, window, cx));
         self.name_input
             .update(cx, |f, cx| f.set_value(name, window, cx));
         self.prompt_input
@@ -328,7 +353,83 @@ impl AutomationForm {
 
     fn toggle_picker(&mut self, picker: OpenPicker, cx: &mut Context<Self>) {
         self.open_picker = (self.open_picker != Some(picker)).then_some(picker);
+        if self.open_picker == Some(OpenPicker::Schedule) {
+            let asked = ListAutomationEvents {
+                owner: self.owner,
+                target_project: self.draft.target_project,
+            };
+            self.events = Some(self.hub.read(cx).board.shows(asked));
+        }
         cx.notify();
+    }
+
+    fn event_options(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let shown = self.events.as_ref().map(LiveQuery::now);
+        let listed = shown.as_ref().and_then(Shows::answer).cloned();
+        let all = listed.iter().flat_map(|all| all.iter()).enumerate();
+        all.map(|(at, event)| {
+            let selected = matches!(
+                &self.draft.schedule,
+                AutomationSchedule::Event { whose, name, .. }
+                    if *whose == event.whose && *name == event.name
+            );
+            let (whose, name) = (event.whose, event.name.clone());
+            self.render_picker_option(
+                ("auto-sched-event", at),
+                format!("When {name} happens in {}", event.connector),
+                selected,
+                move |form, window, cx| {
+                    if !selected {
+                        let input = &form.arguments_input;
+                        input.update(cx, |f, cx| f.set_value("", window, cx));
+                    }
+                    let schedule = AutomationSchedule::Event {
+                        whose,
+                        name: name.clone(),
+                        arguments: serde_json::Value::Null,
+                    };
+                    form.update_draft(
+                        |d| {
+                            if !selected {
+                                d.set_schedule(schedule);
+                            }
+                        },
+                        cx,
+                    );
+                },
+                cx,
+            )
+        })
+        .collect()
+    }
+
+    fn render_typed_row(
+        &self,
+        label: &'static str,
+        name: &'static str,
+        input: &Entity<InputState>,
+        cx: &App,
+    ) -> AnyElement {
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(10.))
+            .px(px(12.))
+            .py(px(6.))
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(ui::text::NOTE)
+                    .text_color(look(cx).quiet)
+                    .child(label),
+            )
+            .child(
+                div()
+                    .w(px(160.))
+                    .child(ui_inspector::field(name, ui::input(input).aria_label(name))),
+            )
+            .into_any_element()
     }
 
     fn update_draft(&mut self, change: impl FnOnce(&mut AutomationDraft), cx: &mut Context<Self>) {
@@ -802,6 +903,7 @@ impl AutomationForm {
             ReportMode::Unknown => "Custom",
         };
         let is_cron = matches!(self.draft.schedule, AutomationSchedule::Cron { .. });
+        let is_event = self.draft.schedule.is_event();
         let is_once = matches!(self.draft.schedule, AutomationSchedule::Once { .. });
 
         let mut children: Vec<AnyElement> = vec![];
@@ -817,7 +919,7 @@ impl AutomationForm {
 
         children.push(self.render_kv_row(
             "auto-schedule",
-            "Schedule",
+            if is_event { "Starts" } else { "Schedule" },
             cadence,
             OpenPicker::Schedule,
             cx,
@@ -835,12 +937,7 @@ impl AutomationForm {
                         selected,
                         move |form, _, cx| {
                             form.update_draft(
-                                |d| {
-                                    d.schedule = AutomationSchedule::Interval { every_ms: ms };
-                                    if d.min_interval_ms > ms {
-                                        d.min_interval_ms = ms;
-                                    }
-                                },
+                                |d| d.set_schedule(AutomationSchedule::Interval { every_ms: ms }),
                                 cx,
                             );
                         },
@@ -865,9 +962,9 @@ impl AutomationForm {
                             .update(cx, |f, cx| f.set_value(expr.to_owned(), window, cx));
                         form.update_draft(
                             |d| {
-                                d.schedule = AutomationSchedule::Cron {
+                                d.set_schedule(AutomationSchedule::Cron {
                                     expr: expr.to_owned(),
-                                };
+                                });
                             },
                             cx,
                         );
@@ -886,7 +983,7 @@ impl AutomationForm {
                     } else {
                         expr
                     };
-                    form.update_draft(|d| d.schedule = AutomationSchedule::Cron { expr }, cx);
+                    form.update_draft(|d| d.set_schedule(AutomationSchedule::Cron { expr }), cx);
                 },
                 cx,
             ));
@@ -896,34 +993,29 @@ impl AutomationForm {
                 is_once,
                 |form, _, cx| {
                     let at_ms = meh_client::now_ms().saturating_add(HOUR_MS);
-                    form.update_draft(|d| d.schedule = AutomationSchedule::Once { at_ms }, cx);
+                    form.update_draft(|d| d.set_schedule(AutomationSchedule::Once { at_ms }), cx);
                 },
                 cx,
             ));
+            opts.extend(self.event_options(cx));
             children.push(self.render_picker_list(opts, cx));
         }
 
+        if is_event {
+            children.push(self.render_typed_row(
+                "Only",
+                "Event arguments",
+                &self.arguments_input,
+                cx,
+            ));
+        }
         if is_cron {
-            children.push(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(10.))
-                    .px(px(12.))
-                    .py(px(6.))
-                    .child(
-                        div()
-                            .text_size(ui::text::NOTE)
-                            .text_color(look.quiet)
-                            .child("Cron (5-field)"),
-                    )
-                    .child(div().w(px(160.)).child(ui_inspector::field(
-                        "Cron expression",
-                        ui::input(&self.cron_input).aria_label("Cron expression"),
-                    )))
-                    .into_any_element(),
-            );
+            children.push(self.render_typed_row(
+                "Cron (5-field)",
+                "Cron expression",
+                &self.cron_input,
+                cx,
+            ));
         }
 
         push_sep(&mut children);
@@ -1025,7 +1117,11 @@ impl AutomationForm {
         push_sep(&mut children);
         children.push(self.render_kv_row(
             "auto-min-interval",
-            "Fastest self-pace",
+            if is_event {
+                "At most every"
+            } else {
+                "Fastest self-pace"
+            },
             min_label,
             OpenPicker::MinInterval,
             cx,
@@ -1051,15 +1147,17 @@ impl AutomationForm {
                     )
                 })
                 .collect();
-            opts.push(self.render_picker_option(
-                "auto-min-fixed",
-                "Fixed (no speed-up)".to_owned(),
-                self.draft.min_interval_ms >= fixed_ms && fixed_ms >= 5 * MINUTE_MS,
-                move |form, _, cx| {
-                    form.update_draft(|d| d.min_interval_ms = fixed_ms.max(5 * MINUTE_MS), cx);
-                },
-                cx,
-            ));
+            if !is_event {
+                opts.push(self.render_picker_option(
+                    "auto-min-fixed",
+                    "Fixed (no speed-up)".to_owned(),
+                    self.draft.min_interval_ms >= fixed_ms && fixed_ms >= 5 * MINUTE_MS,
+                    move |form, _, cx| {
+                        form.update_draft(|d| d.min_interval_ms = fixed_ms.max(5 * MINUTE_MS), cx);
+                    },
+                    cx,
+                ));
+            }
             children.push(self.render_picker_list(opts, cx));
         }
 
@@ -1169,6 +1267,21 @@ impl Render for AutomationForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = look(cx);
         let schedule_summary = self.draft.schedule_summary(&self.hub.read(cx).index.state);
+        let event_notes = self.draft.schedule.is_event().then(|| {
+            let limit = automations::describe_event_limit(self.draft.min_interval_ms);
+            let only = automations::event_arguments(&self.draft.schedule);
+            [Some(limit), only.map(|only| format!("Only {only}"))]
+        });
+        let event_notes = event_notes.into_iter().flatten().flatten();
+        let event_notes: Vec<_> = event_notes
+            .map(|note| {
+                div()
+                    .text_size(ui::text::NOTE)
+                    .line_height(px(17.))
+                    .text_color(look.quiet)
+                    .child(note)
+            })
+            .collect();
         let (connector_note, is_warn) = {
             let index = &self.hub.read(cx).index;
             automations::connector_note(index, self.owner, self.draft.target_project)
@@ -1231,6 +1344,7 @@ impl Render for AutomationForm {
                     .text_color(look.quiet)
                     .child(schedule_summary),
             )
+            .children(event_notes)
             .children(update_reasons)
             .child(name_field)
             .child(prompt_field)

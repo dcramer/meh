@@ -41,32 +41,29 @@ pub async fn list(
     thread: ThreadId,
 ) -> Result<Vec<AvailableEvent>> {
     connectors::until_its_listed(gateway, thread).await;
-    let unlisted = gateway.with(|core| {
-        let view = core.view();
-        let target = connectors::runs_there(&view, worker, thread)?;
-        Ok::<_, RpcError>(connectors::without_events_listed(&view, target))
-    });
+    let target = gateway.with(|core| connectors::runs_there(&core.view(), worker, thread));
+    Ok(list_in(gateway, target.map_err(RpcError::from)?).await)
+}
+
+pub async fn list_in(gateway: &Gateway, target: ThreadTarget) -> Vec<AvailableEvent> {
+    let unlisted = gateway.with(|core| connectors::without_events_listed(&core.view(), target));
     let mut looking = JoinSet::new();
-    for owner in unlisted? {
+    for owner in unlisted {
         let gateway = gateway.clone();
         looking.spawn(async move { drop(connectors::list_events_again(&gateway, owner).await) });
     }
     looking.join_all().await;
-    gateway.with(|core| {
-        let view = core.view();
-        let target = connectors::runs_there(&view, worker, thread).map_err(RpcError::from)?;
-        let all = connectors::events_in(&view, target).into_iter();
-        let all = all.filter(|its| its.event.can_be_polled());
-        let available = |its: ListedEvent| AvailableEvent {
-            whose: its.whose,
-            connector: its.connector,
-            name: its.event.name,
-            title: its.event.title,
-            description: its.event.description,
-            input_schema: its.event.input_schema,
-        };
-        Ok(all.map(available).collect())
-    })
+    let all = gateway.with(|core| connectors::events_in(&core.view(), target));
+    let all = all.into_iter().filter(|its| its.event.can_be_polled());
+    let available = |its: ListedEvent| AvailableEvent {
+        whose: its.whose,
+        connector: its.connector,
+        name: its.event.name,
+        title: its.event.title,
+        description: its.event.description,
+        input_schema: its.event.input_schema,
+    };
+    all.map(available).collect()
 }
 
 pub(super) async fn listed_event(
