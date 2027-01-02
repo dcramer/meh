@@ -1,6 +1,11 @@
 use super::*;
 use crate::{store::Local, worker::actor::AgentGone};
-use meh_proto::{event::ModelChoice, id::ProfileId, profile::Model};
+use meh_proto::{
+    event::{ContextUsed, ModelChoice},
+    id::ProfileId,
+    profile::Model,
+};
+use std::path::{Path, PathBuf};
 
 const NOTE: &str = "Keep the blue paint on the shed.";
 
@@ -41,6 +46,13 @@ fn handed_off(bench: &Bench, thread: ThreadId) -> Vec<EventKind> {
 async fn hands_off_to_another_account_and_model_with_the_note_once() {
     let mut bench = Bench::new();
     let thread = bench.idle_thread().await;
+    let context = EventKind::context_used(ContextUsed {
+        tokens: 10,
+        window: Some(100),
+        model: Some("m".into()),
+    });
+    bench.fake.say(context.clone());
+    bench.until(|kind| *kind == context).await;
     let old_choice = bench.worker.summary(thread).unwrap().choice.clone();
     let target = other_account();
     bench
@@ -51,6 +63,7 @@ async fn hands_off_to_another_account_and_model_with_the_note_once() {
     let started = bench.started().await;
     assert_eq!(started.profile, target);
     assert_eq!(started.choice, other_choice());
+    assert_eq!(started.context, None);
     assert_eq!(started.mark(), Mark::Running);
     let handed = handed_off(&bench, thread);
     assert_eq!(handed.len(), 1);
@@ -138,6 +151,9 @@ async fn hands_off_and_back_again() {
         .await
         .unwrap();
     bench.started().await;
+    let first_heard = bench.fake.heard().pop().unwrap();
+    assert!(first_heard.contains("Go there."), "{first_heard}");
+    assert_eq!(first_heard.matches("Go there.").count(), 1, "{first_heard}");
     bench.says("There.").await;
     bench.finish().await;
     bench
@@ -156,6 +172,14 @@ async fn hands_off_and_back_again() {
     let started = bench.started().await;
     assert_eq!(started.profile, bench.profile);
     assert_eq!(started.choice.model, "m");
+    let second_heard = bench.fake.heard().pop().unwrap();
+    assert!(second_heard.contains("Come back."), "{second_heard}");
+    assert_eq!(
+        second_heard.matches("Come back.").count(),
+        1,
+        "{second_heard}"
+    );
+    assert!(!second_heard.contains("Go there."), "{second_heard}");
     assert_eq!(handed_off(&bench, thread).len(), 2);
     assert_eq!(
         bench.worker.local(thread).unwrap().session.as_deref(),
@@ -301,7 +325,7 @@ async fn refuses_an_old_runner_and_missing_targets_without_changing_the_thread()
 }
 
 #[tokio::test]
-async fn a_held_message_is_released_to_the_new_agent() {
+async fn a_held_message_stays_on_hold() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
     bench.started().await;
@@ -324,16 +348,87 @@ async fn a_held_message_is_released_to_the_new_agent() {
         .await
         .unwrap();
     bench.started().await;
-    let all = bench.fake.heard();
-    let (heard, old) = all.split_last().unwrap();
-    assert!(heard.contains("two"), "{heard}");
+    let heard = bench.fake.heard().pop().unwrap();
+    assert!(!heard.contains("two"), "{heard}");
     assert!(heard.contains(NOTE), "{heard}");
-    assert_eq!(heard.matches("two").count(), 1, "{heard}");
-    assert!(old.iter().all(|it| !it.contains("two")), "{old:?}");
+    assert!(bench.fake.heard().iter().all(|it| !it.contains("two")));
+    assert!(bench.worker.holds_a_message(thread).unwrap());
     assert_eq!(
         bench.worker.local(thread).unwrap().session.as_deref(),
         Some("session-2")
     );
+}
+
+#[tokio::test]
+async fn a_stopped_goal_stays_stopped_without_a_note() {
+    let mut bench = Bench::new();
+    let new = NewThread {
+        device: Some(DeviceId::made_at(1)),
+        ..bench.new_thread("/goal all tests pass")
+    };
+    let thread = bench.worker.create(new).await.unwrap();
+    bench
+        .until(|kind| matches!(kind, EventKind::GoalSet { .. }))
+        .await;
+    bench.worker.stop_turn(thread).await.unwrap();
+    bench.fake.say(finished(TurnEnd::Interrupted));
+    bench
+        .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
+        .await;
+    bench.is_settled().await;
+    assert!(!bench.worker.summary(thread).unwrap().goes_on_by_itself());
+    let launches = bench.launches();
+    let account = other_account();
+    bench
+        .worker
+        .hand_off(thread, account, other_choice(), None)
+        .await
+        .unwrap();
+    bench.is_settled().await;
+    let summary = bench.worker.summary(thread).unwrap();
+    assert_eq!(summary.waits_for_you, Some(WaitsForYou::YouStoppedIt));
+    assert!(!summary.goes_on_by_itself());
+    assert_eq!(bench.launches(), launches, "nothing started");
+    bench.say_as_a_person(thread, "go on").await;
+    let started = bench.started().await;
+    assert_eq!(started.profile, account);
+}
+
+#[tokio::test]
+async fn an_interrupted_turn_ends_under_the_old_account_with_its_usage() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.fake.say(responded(7));
+    bench
+        .until(|kind| matches!(kind, EventKind::Responded(_)))
+        .await;
+    let paused = EventKind::Paused {
+        window: String::new(),
+        until_ms: u64::MAX,
+        auto_resume: false,
+        tries_again: false,
+        cut_off: Some(CutOff::Agent),
+    };
+    bench.fake.say(paused.clone());
+    bench.until(|kind| *kind == paused).await;
+    let account = other_account();
+    bench
+        .worker
+        .hand_off(thread, account, other_choice(), Some(NOTE.into()))
+        .await
+        .unwrap();
+    bench.started().await;
+    bench.says("Done.").await;
+    bench.finish().await;
+    let turns = bench.worker.used_after(0, 9).unwrap();
+    assert_eq!(turns.len(), 2);
+    assert_eq!(turns[0].profile, bench.profile);
+    assert_eq!(turns[0].choice.model, "m");
+    assert_eq!(turns[0].usage.all.output, 7);
+    assert_eq!(turns[1].profile, account);
+    assert_eq!(turns[1].choice, other_choice());
+    assert!(turns[1].began_ms >= turns[0].ended_ms);
 }
 
 #[tokio::test]
@@ -471,6 +566,38 @@ async fn an_open_session_probe_about_the_old_session_ends_with_it() {
     );
 }
 
+fn snapshot_commits(bench: &Bench) -> Arc<Mutex<Vec<PathBuf>>> {
+    let source = bench.dir.to_path_buf();
+    let base = source.join("snapshots");
+    std::fs::create_dir_all(&base).unwrap();
+    let snapshots = Arc::new(Mutex::new(vec![]));
+    let (snapshots_at, base_at) = (snapshots.clone(), base);
+    bench.worker.shared.store.with(|store| {
+        store.after_each_commit(move || {
+            let mut snapshots = snapshots_at.lock().unwrap();
+            let folder = base_at.join(snapshots.len().to_string());
+            std::fs::create_dir_all(&folder).unwrap();
+            for file in ["threads.db", "threads.db-wal"] {
+                let _ = std::fs::copy(source.join(file), folder.join(file));
+            }
+            snapshots.push(folder);
+        });
+    });
+    snapshots
+}
+
+fn snapshot_local(folder: &Path, thread: ThreadId) -> Local {
+    let db = rusqlite::Connection::open(folder.join("threads.db")).unwrap();
+    let local: String = db
+        .query_row(
+            "SELECT local FROM threads WHERE id = ?1",
+            [thread.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    serde_json::from_str(&local).unwrap()
+}
+
 #[tokio::test]
 async fn old_secrets_are_forgotten_on_handoff_and_on_restart_before_anything_else() {
     let mut bench = Bench::new();
@@ -479,20 +606,35 @@ async fn old_secrets_are_forgotten_on_handoff_and_on_restart_before_anything_els
     let path = files.secret(thread, "KEY");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, "old secret").unwrap();
-    let mut local: Local = bench.worker.local(thread).unwrap();
-    local.must_forget_secrets = true;
-    bench.restart_with_its(thread, local);
-    bench.is_settled().await;
-    assert!(!path.exists(), "restart forgot the old secret");
-    assert!(!bench.worker.local(thread).unwrap().must_forget_secrets);
-
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(&path, "old secret again").unwrap();
+    let snapshots = snapshot_commits(&bench);
+    let account = other_account();
     bench
         .worker
-        .hand_off(thread, other_account(), other_choice(), None)
+        .hand_off(thread, account, other_choice(), None)
         .await
         .unwrap();
     assert!(!path.exists(), "handoff forgot the old secret");
+    let folder = snapshots
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|folder| snapshot_local(folder, thread).must_forget_secrets)
+        .cloned()
+        .expect("handoff saved must_forget_secrets");
+    bench.worker.detach().await;
+    for file in ["threads.db", "threads.db-wal", "threads.db-shm"] {
+        let _ = std::fs::remove_file(bench.dir.join(file));
+    }
+    for file in ["threads.db", "threads.db-wal"] {
+        let source = folder.join(file);
+        if source.exists() {
+            std::fs::copy(source, bench.dir.join(file)).unwrap();
+        }
+    }
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "old secret again").unwrap();
+    bench.restart();
+    bench.is_settled().await;
+    assert!(!path.exists(), "restart forgot the old secret");
     assert!(!bench.worker.local(thread).unwrap().must_forget_secrets);
 }

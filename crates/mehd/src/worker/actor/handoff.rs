@@ -26,51 +26,32 @@ impl Actor {
         note: Option<String>,
     ) -> Result<(), String> {
         self.refuse_hand_off(account)?;
-        let catalog = self.shared.catalog.clone();
-        let known = catalog
-            .has_model(account, &choice)
-            .await
-            .map_err(|why| format!("couldn't check that account's model: {why}"))?;
-        if !known {
-            return Err("that account doesn't have that model".to_owned());
-        }
         let from = self.summary.profile;
         let from_choice = self.summary.choice.clone();
         self.session_probe = None;
         let gone = self.close_agent_for_handoff().await;
-        let ended = self.clear_ended_background(None);
+        let cleared_background = self.clear_ended_background();
         if let AgentGone::NotCertain(why) = gone {
             return Err(why);
         }
-        ended?;
-        let held = self
-            .shared
-            .store
-            .with(|store| store.paused(self.thread))
-            .map_err(|error| format!("couldn't read the messages on hold: {error}"))?;
+        cleared_background?;
+        let note = note
+            .map(|text| text.trim().to_owned())
+            .filter(|text| !text.is_empty());
         let mut local = self.next_local();
-        let mut events = vec![];
-        for item in held {
-            if let Body::Message { message, .. } = item.body {
-                local.edits.send(message, None);
-                events.push(EventKind::MessageHeld {
-                    id: message,
-                    held: false,
-                });
-            }
-        }
-        let mut items = vec![];
+        let mut change = if !local.accounting.is_empty() || self.summary.pace.turn.is_some() {
+            self.ends_with(&mut local, None)
+        } else {
+            Change::default()
+        };
         for handover in std::mem::take(&mut local.just_heard) {
-            items.push(ItemChange::ComeBack {
+            change.items.push(ItemChange::ComeBack {
                 handover,
                 is_doubtful: true,
             });
         }
-        let note = note
-            .map(|text| text.trim().to_owned())
-            .filter(|text| !text.is_empty());
-        if let Some(text) = note {
-            items.push(ItemChange::Put {
+        if let Some(text) = &note {
+            change.items.push(ItemChange::Put {
                 item: NewItem {
                     id: Id::OfItsLine("handoff-note"),
                     body: Body::Note {
@@ -82,36 +63,33 @@ impl Actor {
                 shown_by: None,
             });
         }
+        if note.is_some() {
+            local.hold = Default::default();
+        }
         local.leave_session();
-        local.hold = Default::default();
-        local.interrupt = None;
         local.withdraws = None;
         local.began_with = None;
-        local.accounting = Default::default();
         local.tries.clear();
         local.cut_offs.clear();
         local.has_no_plans = true;
         local.must_forget_secrets = true;
-        events.push(EventKind::HandedOff {
+        change.events.push(EventKind::HandedOff {
             from,
             from_choice,
             account,
             choice,
         });
-        let saved = self.commit(Change {
-            events,
-            items,
-            local: Some(local),
-            ..Change::default()
-        });
+        change.local = Some(local);
+        let saved = self.commit(change);
         saved.map_err(|error| format!("couldn't save the handoff: {error}"))?;
-        self.forget_secrets();
-        let mut local = self.local.clone();
-        local.must_forget_secrets = false;
-        self.happened(Change {
-            local: Some(local),
-            ..Change::default()
-        });
+        if self.try_forget_secrets() {
+            let mut local = self.local.clone();
+            local.must_forget_secrets = false;
+            self.happened(Change {
+                local: Some(local),
+                ..Change::default()
+            });
+        }
         self.look_soon(false);
         Ok(())
     }
@@ -152,8 +130,8 @@ impl Actor {
         Ok(())
     }
 
-    fn clear_ended_background(&mut self, says: Option<&str>) -> Result<(), String> {
-        let change = self.clear_background_work(says);
+    fn clear_ended_background(&mut self) -> Result<(), String> {
+        let change = self.clear_background_work(None);
         if change.is_empty() {
             return Ok(());
         }

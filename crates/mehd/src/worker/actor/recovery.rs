@@ -127,11 +127,10 @@ impl Actor {
         by: CutOff,
         error: Option<String>,
     ) {
-        if self.local.must_forget_secrets {
-            self.forget_secrets();
-        }
         let mut local = self.next_local();
-        local.must_forget_secrets = false;
+        if local.must_forget_secrets && self.try_forget_secrets() {
+            local.must_forget_secrets = false;
+        }
         self.clear_agent_state(&mut local);
         let was_working = self.was_working();
         if !was_working && !has_background_work(&self.summary) {

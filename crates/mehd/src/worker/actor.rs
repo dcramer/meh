@@ -1370,11 +1370,21 @@ impl Actor {
         Ok(path.display().to_string())
     }
 
-    pub(super) fn forget_secrets(&self) {
-        let (files, thread) = (self.shared.files.get(), self.thread);
-        if let Some(Err(error)) = files.map(|files| files.forget_secrets(thread)) {
-            meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "couldn't delete a thread's secrets");
+    pub(super) fn try_forget_secrets(&self) -> bool {
+        let Some(files) = self.shared.files.get() else {
+            return true;
+        };
+        match files.forget_secrets(self.thread) {
+            Ok(()) => true,
+            Err(error) => {
+                meh_telemetry::report!(error, "gen_ai.conversation.id" = %self.thread, "couldn't delete a thread's secrets");
+                false
+            }
         }
+    }
+
+    pub(super) fn forget_secrets(&self) {
+        let _ = self.try_forget_secrets();
     }
 
     fn is_queued(&self, what: ItemKind, resumes: bool, local: &mut Local) -> bool {
