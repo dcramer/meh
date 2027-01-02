@@ -3,9 +3,9 @@ pub use crate::shared::sign_ins::App;
 use crate::shared::sign_ins::{BuiltIn, WithASecret};
 use meh_proto::{extension::InstalledExtension, profile::Harness};
 
-pub(super) const IN_OLDER_ONES: [&str; 2] = ["changes", "files"];
-
-const PUT_IN: [&str; 8] = [
+const PUT_IN: [&str; 10] = [
+    "changes",
+    "files",
     "pi",
     "grok",
     "copilot",
@@ -84,7 +84,7 @@ pub(super) fn all(apps: &Apps) -> Vec<Offer> {
 
 fn put_in() -> impl Iterator<Item = &'static str> {
     let agents = Harness::IN_MEH.into_iter().map(Harness::slug);
-    agents.chain(IN_OLDER_ONES).chain(PUT_IN)
+    agents.chain(PUT_IN)
 }
 
 pub fn comes_with_meh(name: &str) -> bool {
@@ -94,8 +94,7 @@ pub fn comes_with_meh(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::api::extensions::Yours;
-    use meh_proto::extension::{API, Account, ours_in};
+    use meh_proto::extension::{Account, ours_in};
 
     #[test]
     fn a_client_is_filled_in_and_a_build_without_one_still_has_it() {
@@ -128,8 +127,11 @@ mod tests {
             for never in [SENTRYS, GITHUBS, "hush"] {
                 assert!(!with.package.manifest.contains(never));
             }
-            let shown = with.shown(Yours::Current, API);
-            [with.id, shown.name, shown.icon]
+            [
+                with.id,
+                with.kept.name().unwrap(),
+                with.kept.icon().unwrap(),
+            ]
         });
         let both: Vec<_> = both.collect();
         let named = [
@@ -147,9 +149,9 @@ mod tests {
             let agent = kept.agent(&offer.id)?;
             offer.package.is_all_known().unwrap();
             assert!(offer.package.fits());
-            let shown = offer.shown(Yours::Current, API);
-            assert!(shown.brings.agent && !shown.about.is_empty());
-            Some((agent, [shown.extension, shown.name, shown.icon]))
+            assert!(offer.package.brings().agent);
+            let (name, icon) = (kept.name().unwrap(), kept.icon().unwrap());
+            Some((agent, [offer.id, name, icon]))
         });
         let agents: Vec<_> = agents.collect();
         let named = |of: Harness| {

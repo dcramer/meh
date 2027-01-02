@@ -348,7 +348,7 @@ async fn a_meh_that_cant_read_its_row_or_its_extension_leaves_it() {
 }
 
 #[tokio::test]
-async fn one_that_0_2_0_stored_is_there_before_and_after_its_extension_has_the_new_shape() {
+async fn one_that_0_2_0_stored_is_there_once_its_extension_is_replaced() {
     let shop = Shop::new().await;
     let works = shop.office.works();
     shop.signs_in().await;
@@ -374,7 +374,6 @@ async fn one_that_0_2_0_stored_is_there_before_and_after_its_extension_has_the_n
     assert_eq!(kept.unwrap(), 1);
 
     let again = shop.office.bench.opened_again();
-    assert_eq!(shop.token_at(&again), token);
     let extension = ID.to_owned();
     let package = manifest(|its| {
         its["who"] = json!({"url": "https://acme.dev/me", "pointer": "/login"});

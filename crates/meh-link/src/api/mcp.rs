@@ -1,8 +1,5 @@
 use super::permissions::PermissionAnswer;
-use meh_proto::{
-    extension::{API, SINCE_AGENTS},
-    id::ThreadId,
-};
+use meh_proto::{extension::API, id::ThreadId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -29,14 +26,6 @@ impl Links {
         knows_chats: true,
         knows_provider_oauth: true,
     };
-
-    pub fn stops_agents_itself(self) -> bool {
-        self.knows_extensions >= SINCE_AGENTS
-    }
-
-    pub fn knows_providers(self) -> bool {
-        self.knows_extensions >= SINCE_AGENTS
-    }
 
     pub fn path(self) -> String {
         let asked = serde_urlencoded::to_string(self).expect("both are only text");

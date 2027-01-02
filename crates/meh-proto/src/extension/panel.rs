@@ -55,7 +55,7 @@ impl Panel {
 
 #[cfg(test)]
 mod tests {
-    use crate::extension::{API, Package, ours_in};
+    use crate::extension::{API, MIN_API, Package, ours_in};
     use serde_json::{Value, json};
 
     #[test]
@@ -65,7 +65,7 @@ mod tests {
             let manifest = json!({"extensions": {"tools.meh": {"api": api, "panel": panel}}});
             Package::new(manifest.to_string(), "")
         };
-        for api in 1..=API {
+        for api in MIN_API..=API {
             let graph = draws(api, json!(["graph", "a kind from nowhere"]));
             assert_eq!(graph.is_all_known(), Ok(()));
             let panel = ours_in(&graph.manifest).unwrap().panel.unwrap();

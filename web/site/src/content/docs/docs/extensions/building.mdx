@@ -1246,7 +1246,7 @@ It needs at least a `panel`, a `page`, `pages`, `settings`, `server.screens` or 
 
 | | |
 | --- | --- |
-| `api` | `21`. A meh that's older than the number says so, and doesn't load it |
+| `api` | `22`. A meh that's older than the number says so, and doesn't load it |
 | `name`, `icon` | What it's called in Settings, with an icon from [Lucide](https://lucide.dev/icons/). A panel, a page and screens are called that too, unless they say another |
 | `display.experimental` | `true`, if yours isn't done. meh says so next to its name |
 | `scopes` | Its [scopes](#scopes). Leave it out if it needs none |
@@ -1271,26 +1271,6 @@ It needs at least a `panel`, a `page`, `pages`, `settings`, `server.screens` or 
 </div>
 
 `server` is about the program in `mcp.json`, which has the command itself.
-
-### The older shape
-
-An extension with `"api": 10` or lower has these fields in other places. It goes on working, and you don't have to change it. To move one, set
-`api` to `11` and change both files at once. meh refuses a `plugin.json` that mixes the two, and says what the field it found is called now.
-
-| Before | Now |
-| --- | --- |
-| `opens` | `panel.opens` |
-| `settings: true`, `settings_writes`, `sends_threads` | `settings: {}`, `settings.writes`, `settings.exports: "sentry"` |
-| `needs`, `programs`, `checks`, `screens` | `server.platform`, `server.requires`, `server.check`, `server.screens` |
-| `commands`, and `at` in `who` | `account.commands`, and `pointer` |
-| `tools.meh.display`, beside `tools.meh` | `display`, in it |
-| `panel()`, `glance()` and `actions` in `main.ts` | `panel: { render, glance, actions }` |
-| `page()` | `page: { render }` |
-| `settings()` and `settings_actions` | `settings: { render, actions }` |
-| `thread.kept`, `thread.keep()` | `thread.saved`, `thread.save()` |
-| `thread.chosen`, `thread.choose()` | `thread.saved_for_project`, `thread.save_for_project()` |
-
-What was kept and chosen before is still there after the move.
 
 ## Scopes
 
@@ -1348,8 +1328,7 @@ doesn't know a scope doesn't load the extension, and says which one it is.
 | --- | --- |
 | `this meh doesn't know <field>` | Check the field's name in [plugin.json](#pluginjson). If it's right, update meh |
 | `it's made for a newer meh` | Update meh |
-| `<field> need "api": 11` | Raise `api` in `plugin.json` to that number |
-| `<field> is <new name> since "api": 11` | Use the new name. Part of the file still has the [older shape](#the-older-shape) |
+| `<field> need "api": 21` | Raise `api` in `plugin.json` to that number |
 | `<name> didn't say in plugin.json that it does that` | Add the [scope](#scopes) that the call needs |
 | `only a click can do that` | Move the call to the `actions` of the panel, and draw a button for it |
 | `a click can send one message, or start one thread` | Put it all in one message, or ask for a second click |

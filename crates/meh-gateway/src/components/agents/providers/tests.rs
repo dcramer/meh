@@ -18,7 +18,7 @@ use meh_link::api::{
     provider_keys::{CreditLeft, GetKeysCredit, Price, TurnKeysAgent, TurnKeysModels},
 };
 use meh_proto::{
-    extension::{API, Api, SINCE_PI_MESSAGES, ours_in},
+    extension::{Api, ours_in},
     id::{DeviceId, ProjectId, ThreadId},
 };
 use meh_testing::{soon, until};
@@ -333,7 +333,7 @@ async fn its_models_are_off_until_someone_turns_them_on_and_each_agent_gets_its_
     assert_eq!(office.offers(pi()), all);
     let gateway = &office.bench.gateway;
     let key = office.key();
-    let told = gateway.with(|core| super::details(&core.view(), key, API));
+    let told = gateway.with(|core| super::details(&core.view(), key));
     let told: Vec<_> = told
         .iter()
         .map(|its| {
@@ -533,30 +533,6 @@ async fn a_device_hears_of_the_models_once_a_list_comes_later() {
     *office.pretend.lists_nothing.lock().unwrap() = false;
     assert_eq!(office.models().await.trouble, None);
     worker.is_asked(hears(true)).await;
-}
-
-#[tokio::test]
-async fn a_device_isnt_told_of_a_kind_of_api_it_doesnt_know() {
-    let office = Office::new().await;
-    office.adds(ProfileId::made_at(1), KEY).await.unwrap();
-    office.turns_on(&["openai/gpt-5.5"]);
-    let (gateway, key) = (&office.bench.gateway, office.key());
-    gateway.with(|core| {
-        core.save(While::ItsTheGateway, Keep::Soon, |step| {
-            step.change(move |state: &mut Agents| {
-                let list = state.lists.get_mut(&key).unwrap();
-                for model in &mut list.models {
-                    model.apis.insert(Api::PiMessages);
-                }
-            });
-            Ok(())
-        })
-        .unwrap();
-        let mut told = |knows| details(&core.view(), key, knows).remove(0).apis;
-        assert!(told(API).contains(&Api::PiMessages));
-        let older = told(SINCE_PI_MESSAGES - 1);
-        assert!(!older.is_empty() && !older.contains(&Api::PiMessages));
-    });
 }
 
 #[tokio::test]

@@ -4,10 +4,7 @@ pub use oauth::{
     ExtraParam, OAuthClient, OAuthGrant, OAuthStart, ProviderIdentity, ProviderOAuth, TokenBody,
 };
 
-use super::{
-    SINCE_AGENTS, SINCE_PI_MESSAGES,
-    account::{host_of, is_plain},
-};
+use super::account::{host_of, is_plain};
 use crate::quota::window_minutes;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -57,17 +54,6 @@ impl Api {
             Self::ChatCompletions => "/chat/completions",
             Self::Gemini => "/v1beta/models",
             Self::PiMessages => "/messages",
-        }
-    }
-
-    pub fn is_known_to(self, api: u32) -> bool {
-        self.since() <= api
-    }
-
-    pub(super) fn since(self) -> u32 {
-        match self {
-            Self::Messages | Self::Responses | Self::ChatCompletions | Self::Gemini => SINCE_AGENTS,
-            Self::PiMessages => SINCE_PI_MESSAGES,
         }
     }
 }
@@ -347,10 +333,6 @@ impl Provider {
             hosts.extend(oauth.identity().map(ProviderIdentity::host));
         }
         hosts
-    }
-
-    pub fn is_called_its_own(&self) -> bool {
-        self.name.is_some() || self.icon.is_some()
     }
 
     pub fn is_a_plan(&self) -> bool {

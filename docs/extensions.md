@@ -40,10 +40,9 @@ keeps an extension's **account**, calls its **server at an address**, passes on 
 - **Scopes are all or nothing, in meh's words.** One that this meh doesn't know stops it from loading.
 - **Something optional needs no new `api`.** Add it to the current one, above all while no release has that. Raise it only once a
   release does, and an extension has to know if what's new is there.
-- **A manifest has one shape inside meh.** Since `"api": 11` each part has one field with everything about it. Only
-  `crates/meh-proto/src/extension/manifest_compat.rs` knows the names from before. Somebody's own extension with those is never rewritten, so its mark stays. An app or a
-  device that doesn't know the new shape gets the old names, a line in front of the code, and a mark of exactly that. An offer
-  always has its real mark.
+- **Two numbers say how far back it goes,** both in `crates/meh-proto/src/extension.rs`. `MIN_API` is the lowest `api` that an
+  extension may have. `MIN_PEER_API` is what the last release knows: an older device gets no extensions. Raise both with each
+  release, and delete what only served the one before. Ours always have the newest `api`.
 - **Adding one is the only decision it needs.** It's then on every device where it works. Someone can choose devices or tags
   for its program instead, or leave some out, and the gateway alone knows the choice: any other device hears that
   it's off. What only works on a Mac says so with `platform`, and a tag such as

@@ -1,15 +1,6 @@
-use super::{Loaded, State, bundled::comes_with_meh, known_to, view_model::RequestedPermissions};
-use meh_link::{
-    api::extensions::{InPieces, OfferedExtension, Yours},
-    release::Version,
-    shared,
-};
-use meh_proto::extension::{
-    GitSource, InstalledExtension, ONE_SHAPE, Origin, Package, as_written, is_experimental,
-    ours_in, own_id,
-};
-use serde::Deserialize as _;
-use serde_json::Value;
+use super::{Loaded, State, bundled::comes_with_meh, view_model::RequestedPermissions};
+use meh_link::{api::extensions::Yours, release::Version, shared};
+use meh_proto::extension::{GitSource, InstalledExtension, Origin, Package, own_id};
 use std::collections::BTreeMap;
 
 const RECOMMENDED: [&str; 4] = [
@@ -81,46 +72,6 @@ impl Offer {
 
     pub(super) fn origin(&self) -> Origin {
         self.repository().map_or(Origin::Meh, Origin::Repository)
-    }
-
-    #[cfg(test)]
-    pub(super) fn shown(&self, yours: Yours, knows: u32) -> OfferedExtension {
-        self.shown_with(None, yours, knows)
-    }
-
-    pub(super) fn shown_with(
-        &self,
-        full: Option<&Package>,
-        yours: Yours,
-        knows: u32,
-    ) -> OfferedExtension {
-        let source = full.unwrap_or(&self.package);
-        let older = known_to(knows, source);
-        let package = older.as_ref().unwrap_or(source);
-        let manifest: Value = serde_json::from_str(&package.manifest).unwrap_or_default();
-        let text = |it: &Value| it.as_str().map(str::to_owned);
-        let shown_as = ours_in(&package.manifest).map(|ours| ours.shown_as().clone());
-        let shown_as = shown_as.unwrap_or_default();
-        let program = package.program().ok().flatten();
-        let ours = as_written(&package.manifest);
-        let (ours, to_older) = match knows < ONE_SHAPE {
-            true => (Value::Null, InPieces::deserialize(ours).unwrap_or_default()),
-            false => (ours, InPieces::default()),
-        };
-        OfferedExtension {
-            extension: self.id.clone(),
-            name: shown_as.name,
-            icon: shown_as.icon,
-            about: text(&manifest["description"]).unwrap_or_default(),
-            site: text(&manifest["homepage"]),
-            brings: package.brings(),
-            ours,
-            to_older,
-            runs: program.map(|program| program.words()),
-            experimental: is_experimental(&package.manifest),
-            mark: self.mark.clone(),
-            yours,
-        }
     }
 }
 

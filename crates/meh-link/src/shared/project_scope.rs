@@ -597,21 +597,6 @@ impl ProjectScope {
         }
     }
 
-    fn is_mixed(&self) -> bool {
-        Said::from(self.clone()).mixed.is_some()
-    }
-
-    fn spelled_out(&self, state: &State) -> Self {
-        let mut chats = state.chats.values();
-        let on = state.projects.iter();
-        let on = on.filter(|(id, its)| self.includes(**id, its));
-        Self {
-            chats: chats.all(|its| self.has_chats_in(its.group.as_ref())),
-            own: on.map(|(id, _)| (*id, true)).collect(),
-            ..Self::NOWHERE
-        }
-    }
-
     fn said(&self, state: &State, on: bool) -> Vec<String> {
         let chats = on && self.chats && !self.projects;
         let chats = chats.then(|| "Chats".to_owned());
@@ -752,21 +737,6 @@ impl State {
         for chat in self.chats.values_mut() {
             chat.connectors = those_of_chats(&self.connectors, chat.group.as_ref());
         }
-    }
-
-    pub fn spell_out_where_its_used(&mut self) {
-        let connectors = self.connectors.values_mut().map(|its| &mut its.used_in);
-        for used_in in connectors.filter(|its| its.is_mixed()) {
-            let is_for = used_in
-                .only_for()
-                .map_or(LegacyScope::Every, LegacyScope::Project);
-            *used_in = is_for.into();
-        }
-        let mixed = self.extensions_used_in.iter();
-        let mixed = mixed.filter(|(_, its)| its.is_mixed());
-        let mixed = mixed.map(|(id, its)| (id.clone(), its.spelled_out(self)));
-        let mixed: Vec<_> = mixed.collect();
-        self.extensions_used_in.extend(mixed);
     }
 
     pub fn used_in(&self, whose: ToolOwner) -> Option<&ProjectScope> {

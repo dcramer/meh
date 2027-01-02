@@ -1,4 +1,3 @@
-use crate::ui::Around;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,7 +14,7 @@ mod git;
 mod github;
 mod id;
 mod installed;
-mod manifest_compat;
+mod manifest;
 mod metadata;
 mod model;
 mod npm;
@@ -73,8 +72,8 @@ pub use tools::{
 };
 
 use account::WithCommands;
-use manifest_compat::{Manifest, NormalizedManifest};
-pub use manifest_compat::{ONE_SHAPE, as_written, display};
+use manifest::{Manifest, is_too_old};
+pub use manifest::{as_written, display};
 #[cfg(feature = "schema")]
 pub use schema::schema;
 
@@ -88,23 +87,12 @@ pub const SCHEMA: &str = "tools.meh/plugin.schema.json";
 pub const TEST: &str = "test/main.ts";
 pub const SERVERS: &str = "mcp.json";
 pub const API: u32 = 22;
+pub const MIN_API: u32 = 11;
+pub const MIN_PEER_API: u32 = 17;
 const FOR_A_NEWER_MEH: &str = "it's made for a newer meh";
+const FOR_AN_OLDER_MEH: &str =
+    "it's made for an older meh. Its plugin.json has to move to \"api\": 11 or newer";
 
-const SINCE_ACCOUNTS: u32 = 2;
-const SINCE_WHO: u32 = 3;
-const SINCE_COMMANDS: u32 = 3;
-const SINCE_WRITES: u32 = 3;
-const SINCE_ACCOUNT_PAGES: u32 = 3;
-const SINCE_ON_DEVICE: u32 = 4;
-pub const SINCE_AGENTS: u32 = 5;
-const SINCE_PROGRAMS: u32 = 6;
-const SINCE_ADDED_AGENTS: u32 = 7;
-const SINCE_PLANS_OF_PROVIDERS: u32 = 8;
-pub const SINCE_PI_MESSAGES: u32 = 9;
-const SINCE_NAMED_PROVIDERS: u32 = 9;
-const SINCE_ACCOUNTS_OF_AGENTS: u32 = 9;
-const SINCE_PLANS_IN_SANDBOXES: u32 = 10;
-const SINCE_FILES: u32 = 10;
 const SINCE_PROGRAMS_OF_OURS: u32 = 13;
 pub const SINCE_NPM: u32 = 13;
 const SINCE_COMMANDS_AT_NPM: u32 = 14;
@@ -232,10 +220,13 @@ impl Named {
     }
 }
 
-impl TryFrom<NormalizedManifest> for Ours {
+impl TryFrom<Value> for Ours {
     type Error = String;
 
-    fn try_from(NormalizedManifest { ours, mistake }: NormalizedManifest) -> Result<Self, String> {
+    fn try_from(ours: Value) -> Result<Self, String> {
+        if is_too_old(&ours) {
+            return Err(FOR_AN_OLDER_MEH.to_owned());
+        }
         let is_newer = ours["api"].as_u64() > Some(API.into());
         let said = with_its_place(ours);
         let Said {
@@ -314,14 +305,14 @@ impl TryFrom<NormalizedManifest> for Ours {
             provider,
             is_named,
             shown_as,
-            mistake: mistake.or(unknown),
+            mistake: unknown,
         })
     }
 }
 
 impl Ours {
     pub fn read(block: Value) -> Result<Self, String> {
-        manifest_compat::read_block(block)?.try_into()
+        block.try_into()
     }
 
     pub fn shown_as(&self) -> &Named {
@@ -331,10 +322,6 @@ impl Ours {
     pub fn tab(&self) -> &Named {
         let panel = self.panel.as_ref();
         panel.map_or(&self.shown_as, |panel| &panel.named)
-    }
-
-    pub fn is_in_the_old_shape(&self) -> bool {
-        self.api < ONE_SHAPE
     }
 
     fn page_of(&self, of: PageOf) -> Option<&Page> {
@@ -406,15 +393,6 @@ impl Ours {
         server.filter(|its| !self.self_hostable || !its.is_above(url))
     }
 
-    fn kinds_of_api(&self) -> impl Iterator<Item = Api> {
-        let spoken = self.agent.iter().flat_map(Agent::all_it_speaks);
-        let sold = self
-            .provider
-            .iter()
-            .flat_map(|its| its.apis.keys().copied());
-        spoken.chain(sold)
-    }
-
     pub fn drawn_parts(&self) -> Vec<&'static str> {
         let all = [
             ("panel", self.panel.is_some()),
@@ -442,9 +420,6 @@ impl Ours {
     }
 
     pub fn may_show(&self, files: &[&str]) -> Result<(), String> {
-        if !files.is_empty() && self.api < SINCE_FILES {
-            return Err(needs_api("ui.file and saves", SINCE_FILES));
-        }
         self.scopes.may_show(files)
     }
 
@@ -477,32 +452,12 @@ impl Ours {
         }
     }
 
-    pub fn may_draw(&self, around: &Around) -> Result<(), String> {
-        let is_new = around.search.is_some() || !around.trail.is_empty();
-        match is_new && self.api < ONE_SHAPE {
-            true => Err(needs_api("ui.search and a trail", ONE_SHAPE)),
-            false => Ok(()),
-        }
-    }
-
     fn since(&self) -> Vec<(&'static str, u32)> {
         let agent = |is: fn(&Agent) -> bool| self.agent.as_ref().is_some_and(is);
         let provider = |is: fn(&Provider) -> bool| self.provider.as_ref().is_some_and(is);
         let account = self.account.as_ref();
-        let has_an_account = self.is_named || account.is_some() || self.settings.is_some();
-        let newest_kind = self.kinds_of_api().map(Api::since).max();
         let newest_command = self.commands.values().map(Command::since).max();
         let all = [
-            (
-                has_an_account,
-                "account, settings, sends_threads, name and icon",
-                SINCE_ACCOUNTS,
-            ),
-            (
-                account.is_some_and(|its| !its.is_of_an_older_api()),
-                "who, and Basic with a name,",
-                SINCE_WHO,
-            ),
             (
                 account.is_some_and(Account::names_a_resource),
                 "resource and revoke",
@@ -513,7 +468,6 @@ impl Ours {
                 "one of its commands",
                 newest_command.unwrap_or_default(),
             ),
-            (self.settings_write(), "settings_writes", SINCE_WRITES),
             (!self.options.is_empty(), "options", SINCE_OPTIONS),
             (self.self_hostable, "self_hostable", SINCE_SELF_HOSTABLE),
             (self.opt_in, "opt_in", SINCE_SELF_HOSTABLE),
@@ -531,48 +485,9 @@ impl Ours {
             (!self.widgets.is_empty(), "widgets", SINCE_WIDGETS),
             (!self.resources.is_empty(), "resources", SINCE_RESOURCES),
             (
-                self.has_any_account_page(),
-                "a page of an account",
-                SINCE_ACCOUNT_PAGES,
-            ),
-            (self.server.runs_on.is_some(), "on_device", SINCE_ON_DEVICE),
-            (self.agent.is_some(), "agent", SINCE_AGENTS),
-            (self.provider.is_some(), "provider", SINCE_AGENTS),
-            (
-                provider(Provider::is_a_plan),
-                "a provider with limits or a session",
-                SINCE_PLANS_OF_PROVIDERS,
-            ),
-            (
-                provider(Provider::is_called_its_own),
-                "a provider with a name or an icon",
-                SINCE_NAMED_PROVIDERS,
-            ),
-            (
                 provider(Provider::has_oauth),
                 "a provider with oauth",
                 SINCE_PROVIDER_OAUTH,
-            ),
-            (
-                newest_kind.is_some(),
-                "one of its kinds of API",
-                newest_kind.unwrap_or_default(),
-            ),
-            (!self.server.requires.is_empty(), "programs", SINCE_PROGRAMS),
-            (
-                agent(Agent::needs_a_newer_api),
-                "an agent that signs in, or speaks protocol 2,",
-                SINCE_ACCOUNTS_OF_AGENTS,
-            ),
-            (
-                agent(Agent::signs_in_for_sandboxes),
-                "for_sandboxes",
-                SINCE_PLANS_IN_SANDBOXES,
-            ),
-            (
-                agent(Agent::says_more_than_before),
-                "sandbox, and sign_in and local of an agent that's in meh,",
-                ONE_SHAPE,
             ),
             (
                 agent(Agent::says_where_ours_comes_from),
@@ -583,11 +498,6 @@ impl Ours {
             (agent(Agent::is_acp), "acp", SINCE_ACP),
             (agent(Agent::uses_brotli), "brotli binaries", SINCE_BROTLI),
             (agent(Agent::has_discover), "discover", SINCE_DISCOVER),
-            (
-                agent(Agent::uses_adapter),
-                "an agent with an adapter",
-                SINCE_ADDED_AGENTS,
-            ),
             (
                 agent(Agent::has_artifact_folders),
                 "artifact_folders",
@@ -715,7 +625,7 @@ fn with_its_place<T: DeserializeOwned>(its: Value) -> Result<T, String> {
 }
 
 pub fn ours_in(manifest: &str) -> Result<Ours, String> {
-    Manifest::read(manifest)?.said.try_into()
+    Manifest::read(manifest)?.ours.try_into()
 }
 
 #[cfg(test)]

@@ -185,7 +185,7 @@ async fn one_that_replaces_another_is_asked_about_and_starts_as_a_new_one() {
     let its = Office::offering(toy(&json!({}), "meh's"));
     let mine = toy(&json!({"say": true}), "mine");
     its.keeps(mine.clone()).await.unwrap();
-    let mark = its.offered().await.mark;
+    let mark = its.offered().mark;
     let installation = || its.bench.gateway.index().state.installation(TOY);
     let before = installation();
     let presses = async |agrees_to: Option<String>| {

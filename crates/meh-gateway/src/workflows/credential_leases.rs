@@ -2,7 +2,7 @@ use super::threads::starts_what_waits;
 use crate::{View, components::agents, shared::sign_ins};
 use meh_daemon_common::{
     native_agents::uses_adapter,
-    secrets::{connector_secrets, is_chatgpt, is_provider_key, key_of, provider_key},
+    secrets::{connector_secrets, is_chatgpt, key_of, provider_key},
 };
 use meh_link::{
     api::{Lent, News, gateway_rpc::Lend},
@@ -67,11 +67,8 @@ fn could_use<'a>(view: &'a View, worker: DeviceId) -> Vec<(&'a ProfileId, &'a Pr
 
 fn has_a_use_for(view: &View, worker: DeviceId, profiles: &Its) -> Lend {
     let index = view.index();
-    let links = view.links_as(worker);
     let keys = profiles.iter();
     let keys = keys.filter_map(|(id, profile)| key_of(**id, profile));
-    let knows_providers = links.knows_providers();
-    let keys = keys.filter(|name| knows_providers || !is_provider_key(name));
     let oauth_keys: BTreeMap<String, meh_proto::id::KeyId> = profiles
         .iter()
         .filter_map(|(_, its)| {
@@ -109,17 +106,12 @@ fn has_a_use_for(view: &View, worker: DeviceId, profiles: &Its) -> Lend {
     let all = keys.chain(theirs);
     let lent: BTreeMap<_, _> = all.filter_map(&mut held).collect();
     let provider_keys = profiles.iter().filter_map(|(_, its)| {
-        let is_for_it = knows_providers && uses_adapter(its.harness);
+        let is_for_it = uses_adapter(its.harness);
         its.account
             .provider_key()
             .filter(|key| is_for_it && lent.contains_key(&provider_key(*key)))
     });
-    let offers = provider_keys.map(|key| {
-        (
-            provider_key(key),
-            agents::details(view, key, links.knows_extensions),
-        )
-    });
+    let offers = provider_keys.map(|key| (provider_key(key), agents::details(view, key)));
     let offers = offers.collect();
     Lend {
         lent: Lent(lent),
@@ -146,7 +138,7 @@ mod tests {
         pairing::DeviceKind,
     };
     use meh_proto::{
-        extension::{API, InstalledExtension, SINCE_AGENTS, SINCE_PI_MESSAGES},
+        extension::{API, InstalledExtension, MIN_PEER_API},
         id::{KeyId, ProjectId, ThreadId},
         profile::{Account, Harness},
     };
@@ -277,42 +269,12 @@ mod tests {
         gateway.with(|core| lend(&mut core.view()));
         assert_eq!(shown(), [own, pi].into());
         let older = Links {
-            knows_extensions: SINCE_AGENTS,
+            knows_extensions: MIN_PEER_API - 1,
             ..Links::OURS
         };
         forge.comes_back_as(gateway, older);
         let its = &gateway.index().workers[&forge.id];
         assert_eq!(its.agents.keys_lent, [own].into(), "it can't know Pi");
-    }
-
-    #[test]
-    fn a_device_from_before_providers_isnt_lent_their_keys() {
-        let bench = Bench::new();
-        let gateway = &bench.gateway;
-        let (id, key) = (ProfileId::made_at(1), KeyId::made_at(1));
-        let secret = "sk-or-one-4f2a";
-        let profile = Profile {
-            name: "OpenRouter".to_owned(),
-            harness: Harness::Codex,
-            account: Account::at_provider("openrouter", key, secret),
-            group: None,
-        };
-        bench
-            .edits(|state| state.add_key(key, vec![(id, profile)]).unwrap())
-            .unwrap();
-        bench.is_given(&SecretId::Provider { key }, secret).unwrap();
-        let own = gateway.id();
-        let lent_to = |knows_extensions| {
-            let links = Links {
-                knows_extensions,
-                ..Links::OURS
-            };
-            let _link = gateway.links_as(own, links);
-            let lent = lends(gateway, own).lent.0;
-            lent.into_values().collect::<Vec<_>>()
-        };
-        assert_eq!(lent_to(SINCE_AGENTS - 1), [""; 0]);
-        assert_eq!(lent_to(SINCE_AGENTS), [secret]);
     }
 
     #[test]
@@ -351,11 +313,9 @@ mod tests {
             lent.lent.0.into_values().collect::<BTreeSet<_>>()
         };
         let [openrouter, radius] = providers.map(|(_, secret)| secret.to_owned());
-        assert_eq!(
-            lent_to(SINCE_PI_MESSAGES - 1),
-            BTreeSet::from([openrouter.clone()])
-        );
+        assert_eq!(lent_to(MIN_PEER_API - 1), BTreeSet::new());
         let both = BTreeSet::from([openrouter, radius]);
+        assert_eq!(lent_to(MIN_PEER_API), both);
         assert_eq!(lent_to(API), both);
         assert_eq!(lent_to(API + 1), both, "a newer one knows it all");
     }
@@ -397,7 +357,7 @@ mod tests {
             .unwrap();
         assert_eq!(offered(), [provider_key(key)]);
         let before_added_agents = Links {
-            knows_extensions: SINCE_AGENTS,
+            knows_extensions: MIN_PEER_API - 1,
             ..Links::OURS
         };
         let _older = gateway.links_as(gateway.id(), before_added_agents);

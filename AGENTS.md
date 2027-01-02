@@ -72,8 +72,10 @@ Put `mise x --` before any other `cargo`, `node`, `npm` or script, or it may lac
   first. Never only file it. No retries, longer limits or `#[ignore]`.
 - When a test fails, read the logs it prints before you guess or repeat it. Never run tests in a loop: others share this computer.
 - To search another repository, clone it with `--depth 1` to a temporary directory. Never use GitHub's code search.
-- **Backward compatibility: an interface only grows.** Once a release has part of one, never remove it, rename it or change what
-  it means. That's the gateway's API, the extensions' and adapters', and whatever else runs or is stored in another version. Add
+- **Backward compatibility: until 1.0, support one release back.** Delete what only served older ones, except for
+  stored data, which is always upgraded. Within that, and for good from 1.0, an interface only grows: never remove part of one,
+  rename it or change what it means. That's the gateway's API, the extensions' and adapters', and whatever else runs or is stored
+  in another version. Add
   beside it, and translate the old way to the new one in one place. Our own code moves at once. What you add stays, so think all
   of it through first. A runner may drop a request that no `mehd` of its version or newer sends, except attach and `Shutdown`, which an older `mehd` uses to end it. What a runner says is never dropped.
 - The app and `mehd` can be different versions: a new field between them needs `#[serde(default)]`. Say so when a change

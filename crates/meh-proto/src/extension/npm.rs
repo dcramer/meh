@@ -1,14 +1,12 @@
 use super::{command::is_a_path, program::is_exact_version};
 use crate::system::System;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
 const SYSTEM: &str = "${SYSTEM}";
 const VERSION: &str = "${VERSION}";
 const LONGEST: usize = 200;
 const MEHS_OWN: &str = "program";
-const REGISTRY: &str = "https://registry.npmjs.org";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -117,19 +115,6 @@ impl AtNpm {
             before: before.to_owned(),
             after: after.to_owned(),
         })
-    }
-
-    pub(super) fn as_before_npm(&self, since: &str) -> Value {
-        let all = System::ALL.into_iter().filter_map(|system| {
-            let its = self.package(system)?;
-            let short = its.name.rsplit('/').next()?;
-            let (name, version) = (&its.name, its.at(since));
-            let its = json!({"url": format!("{REGISTRY}/{name}/-/{short}-{version}.tgz"),
-                "sha256": "0".repeat(64),
-                "file": format!("package/{}", self.file(system).unwrap_or(short))});
-            Some((system.name().to_owned(), its))
-        });
-        json!({"version": since, "get": all.collect::<Map<_, _>>()})
     }
 
     pub(super) fn is_whole(&self, since: &str) -> Result<(), String> {

@@ -1,18 +1,13 @@
 use super::{
-    API, Account, Agent, Api, Commands, Options, Ours, Package, PageSource, Provider, Runs,
-    SINCE_ACCOUNTS, SINCE_ARTIFACT_FOLDERS, SINCE_ARTIFACTS, SINCE_DISCOVER, SINCE_FILES,
-    SINCE_HTML, SINCE_NAMED_PROVIDERS, SINCE_NPM, SINCE_OPTIONS, SINCE_PAGES,
-    SINCE_PROGRAMS_OF_OURS, SINCE_RESOURCES, SINCE_SELF_HOSTABLE, SINCE_WHOLE_FOLDERS,
-    SINCE_WIDGETS, Service, ToFetch,
-    manifest_compat::{
-        Manifest, NormalizedManifest, ONE_SHAPE, as_an_older_engine_loads_it, as_written,
-        first_that_says, its_provider_says,
-    },
+    API, Account, Agent, Api, Commands, MIN_API, MIN_PEER_API, Options, Ours, Package, PageSource,
+    Provider, Runs, SINCE_ARTIFACT_FOLDERS, SINCE_ARTIFACTS, SINCE_DISCOVER, SINCE_PAGES,
+    SINCE_RESOURCES, SINCE_SELF_HOSTABLE, SINCE_WHOLE_FOLDERS, SINCE_WIDGETS, Service, ToFetch,
+    manifest::{Manifest, as_written, first_that_says, is_too_old, its_provider_says},
     ours_in,
 };
 use crate::profile::Harness;
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -87,55 +82,31 @@ fn names_its_agent(manifest: &str) {
 }
 
 fn leaves_out_what_is_newer(
-    said: &mut NormalizedManifest,
+    said: &mut Value,
     api: u32,
     drop_html: bool,
     drop_provider_oauth: bool,
 ) -> Option<()> {
     let ours = Ours::try_from(said.clone()).ok()?;
-    let is_newer = |kind: &Api| !kind.is_known_to(api);
-    let newer: Vec<_> = ours.kinds_of_api().filter(is_newer).collect();
-    let all = said.ours.as_object_mut()?;
+    let all = said.as_object_mut()?;
     let mut leaves_out = |part: &str, field: &str| {
         let its = all.get_mut(part).and_then(Value::as_object_mut);
         its.and_then(|its| its.remove(field));
     };
-    if api < SINCE_HTML || drop_html {
+    if drop_html {
         leaves_out("scopes", "html");
-    }
-    if api < SINCE_HTML {
-        leaves_out("scopes", "thread_activity");
     }
     if api < SINCE_ARTIFACTS {
         leaves_out("scopes", "artifacts");
     }
-    if api < SINCE_NAMED_PROVIDERS {
-        leaves_out("provider", "name");
-        leaves_out("provider", "icon");
-    }
     if api < super::SINCE_PROVIDER_OAUTH || drop_provider_oauth {
         leaves_out("provider", "oauth");
-    }
-    if api < ONE_SHAPE && ours.agent.as_ref().is_some_and(Agent::runs_in_a_sandbox) {
-        leaves_out("agent", "sandbox");
-    }
-    let is_in_meh = |its: &Agent| !its.uses_adapter();
-    if api < ONE_SHAPE && ours.agent.as_ref().is_some_and(is_in_meh) {
-        for field in ["sign_in", "local", "sandbox"] {
-            leaves_out("agent", field);
-        }
-    }
-    if api < SINCE_PROGRAMS_OF_OURS && ours.agent.as_ref().is_some_and(is_in_meh) {
-        leaves_out("agent", "program");
     }
     if api < SINCE_ARTIFACT_FOLDERS {
         leaves_out("agent", "artifact_folders");
     }
     if api < SINCE_DISCOVER {
         leaves_out("agent", "discover");
-    }
-    if api < SINCE_OPTIONS {
-        all.remove("options");
     }
     if api < SINCE_SELF_HOSTABLE {
         all.remove("self_hostable");
@@ -162,26 +133,6 @@ fn leaves_out_what_is_newer(
             let its = ours.commands.get(name);
             its.is_some_and(|its| its.since() <= api)
         });
-    }
-    let program = ours.agent.as_ref().and_then(Agent::program_before_npm);
-    if api < SINCE_NPM
-        && let Some(program) = program
-        && let Some(its) = all.get_mut("agent").and_then(|its| its.get_mut("program"))
-    {
-        *its = program;
-    }
-    for kind in newer {
-        let kind = serde_json::to_value(kind).ok()?;
-        if let Some(speaks) = all.get_mut("agent").map(|its| &mut its["speaks"]) {
-            speaks.as_array_mut()?.retain(|its| *its != kind);
-        }
-        if let Some(apis) = all.get_mut("provider").map(|its| &mut its["apis"]) {
-            apis.as_object_mut()?.remove(kind.as_str()?);
-        }
-    }
-    let sells_nothing = |its: &Value| its["apis"].as_object().is_none_or(Map::is_empty);
-    if all.contains_key("agent") && all.get("provider").is_some_and(sells_nothing) {
-        all.remove("provider");
     }
     Some(())
 }
@@ -313,6 +264,10 @@ impl InstalledExtension {
         as_written(&self.manifest)["api"].as_u64() > Some(API.into())
     }
 
+    pub fn is_for_an_older_meh(&self) -> bool {
+        is_too_old(&as_written(&self.manifest))
+    }
+
     pub fn can_be_known_to(&self, api: u32) -> bool {
         self.is_known_to(api) || self.manifest_for(api).is_some()
     }
@@ -378,32 +333,26 @@ impl InstalledExtension {
         drop_html: bool,
         drop_provider_oauth: bool,
     ) -> Option<String> {
+        if api < MIN_PEER_API {
+            return None;
+        }
         let mut manifest = Manifest::read(&self.manifest).ok()?;
-        leaves_out_what_is_newer(&mut manifest.said, api, drop_html, drop_provider_oauth)?;
-        let ours = Ours::try_from(manifest.said.clone()).ok()?;
+        leaves_out_what_is_newer(&mut manifest.ours, api, drop_html, drop_provider_oauth)?;
+        let ours = Ours::try_from(manifest.ours.clone()).ok()?;
         if ours.mistake.is_some() {
             return None;
         }
         let since = ours.since().into_iter().map(|(_, since)| since);
-        let service = self.service.as_ref().map(|_| SINCE_ACCOUNTS);
-        let code = self.code.as_ref().filter(|code| !code.is_empty());
-        let files = code.and((api >= SINCE_FILES).then_some(SINCE_FILES));
-        let keeps_its_shape = api >= ONE_SHAPE && !ours.is_in_the_old_shape();
-        let shape = keeps_its_shape.then_some(ONE_SHAPE);
         let needs_folder = api >= SINCE_WHOLE_FOLDERS
             && self.package().is_some_and(|mut pkg| {
-                pkg.view = pkg.view.filter(|_| api >= SINCE_HTML && !drop_html);
+                pkg.view = pkg.view.filter(|_| !drop_html);
                 pkg.needs_its_folder(&ours)
             });
         let whole_folder = needs_folder.then_some(SINCE_WHOLE_FOLDERS);
-        let least = since
-            .chain(service)
-            .chain(files)
-            .chain(shape)
-            .chain(whole_folder);
         let keeps_its_api = drop_provider_oauth && self.is_known_to(api);
         let as_before = keeps_its_api.then_some(ours.api);
-        let least = least.chain(as_before).max().unwrap_or(1);
+        let least = since.chain(whole_folder).chain(as_before);
+        let least = least.max().unwrap_or(MIN_API).max(MIN_API);
         let manifest = manifest.written_for(least.min(api))?;
         let is_known = ours_in(&manifest).is_ok_and(|ours| ours.is_all_known().is_ok());
         is_known.then_some(manifest)
@@ -418,24 +367,9 @@ impl InstalledExtension {
                 .manifest_for_with(api, drop_html, true)
                 .ok_or(false)?
                 .into();
-            let is_in_the_old_shape = |manifest: &str| {
-                let ours = ours_in(manifest);
-                ours.is_ok_and(|ours| ours.is_in_the_old_shape())
-            };
-            let changes_shape =
-                !is_in_the_old_shape(&self.manifest) && is_in_the_old_shape(&manifest);
-            let code = self.code.clone();
-            let code = code.map(|code| match changes_shape && !code.is_empty() {
-                true => as_an_older_engine_loads_it(&code).into(),
-                false => code,
-            });
             let kept = Self {
                 manifest,
-                code,
-                view: self
-                    .view
-                    .clone()
-                    .filter(|_| api >= SINCE_HTML && !drop_html),
+                view: self.view.clone().filter(|_| !drop_html),
                 ..self.clone()
             };
             let package = kept.package().ok_or(false)?;
@@ -873,5 +807,29 @@ mod tests {
         let commands = api20.commands();
         assert!(!commands.contains_key("acme"));
         assert!(commands.contains_key("plain"));
+    }
+
+    #[test]
+    fn one_for_an_older_meh_is_refused_and_an_older_peer_gets_nothing_translated() {
+        let kept = |api: u32| {
+            let its = json!({"api": api, "panel": {"name": "Toy", "icon": "box"}});
+            let manifest = json!({"extensions": {"tools.meh": its}}).to_string();
+            let package = Package::new(manifest, "1");
+            (
+                package.is_all_known(),
+                InstalledExtension::without_files(&package).with_files_of(&package),
+            )
+        };
+        let (is_known, older) = kept(MIN_API - 1);
+        assert!(is_known.unwrap_err().contains("older meh"));
+        assert!(older.is_for_an_older_meh() && !older.is_known_to(API));
+        assert_eq!(older.name().as_deref(), Some("Toy"));
+        assert_eq!(kept(MIN_API).0, Ok(()));
+
+        let (_, newest) = kept(API);
+        assert_eq!(newest.as_known_to(MIN_PEER_API - 1), None);
+        assert!(!newest.can_be_known_to(MIN_PEER_API - 1));
+        let sent = newest.as_known_to(MIN_PEER_API).unwrap();
+        assert_eq!(as_written(&sent.manifest)["api"], MIN_API);
     }
 }

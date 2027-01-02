@@ -26,9 +26,9 @@ pub use installing::{InstallExtension, InstallOffered};
 pub use repositories::{ToList, list as list_repository, skills_listing};
 #[cfg(test)]
 pub use requests::add_repository;
-pub use requests::{files_for_device, routes};
 #[cfg(test)]
-pub use requests::{get_extensions, get_offers, get_package};
+pub use requests::get_extensions;
+pub use requests::{files_for_device, routes};
 #[cfg(test)]
 pub use storage::put_files;
 pub use storage::{fit, is_yours, keep_tried};
@@ -43,11 +43,11 @@ use crate::{
 };
 use catalog::Offer;
 use meh_link::{
-    api::{Index, News, devices::BEFORE_CLIENTS_SAID},
+    api::{Index, News},
     placement, shared,
 };
 use meh_proto::{
-    extension::{API, InstalledExtension, Package, ours_in},
+    extension::{API, InstalledExtension, MIN_PEER_API, Package, ours_in},
     id::DeviceId,
 };
 use repositories::Catalogs;
@@ -145,46 +145,16 @@ pub fn show(view: &mut View) {
     }
 }
 
-pub fn without_those_it_has(state: &mut shared::State) {
-    let has = |id: &str| bundled::IN_OLDER_ONES.contains(&id);
-    state.extensions.retain(|id, _| !has(id));
-}
-
-pub fn as_known_to_a_client(view: &View, state: &mut shared::State, knows: u32) {
-    for (id, kept) in &mut state.extensions {
-        if kept.is_known_to(knows) {
-            continue;
-        }
-        let package = full_newest_if_gone(view, id, kept);
-        if let Some(older) = package.and_then(|package| known_to(knows, &package)) {
-            (kept.manifest, kept.mark) = (older.manifest.clone(), older.mark());
-        }
-    }
-}
-
 fn known_to(knows: u32, package: &Package) -> Option<Package> {
     let kept = InstalledExtension::without_files(package);
-    let is_somebodys = !package.code.is_empty() && package.is_in_the_old_shape();
-    if kept.is_known_to(knows) || is_somebodys {
+    if kept.is_known_to(knows) {
         return None;
     }
     kept.with_files_of(package).package_known_to(knows)
 }
 
 fn as_older_ones_know_it(package: &Package) -> impl Iterator<Item = Package> {
-    (BEFORE_CLIENTS_SAID..API).filter_map(|knows| known_to(knows, package))
-}
-
-fn mark_of_the_one_kept(view: &View, id: &str, mark: String) -> String {
-    let is_older = |package: &Package| {
-        let mut older = as_older_ones_know_it(package);
-        older.any(|older| older.mark() == mark)
-    };
-    let kept = view.index().state.extensions.get(id);
-    let kept = kept.filter(|kept| {
-        kept.mark != mark && full_package(view, &kept.mark).is_some_and(|its| is_older(&its))
-    });
-    kept.map_or(mark.clone(), |kept| kept.mark.clone())
+    (MIN_PEER_API..API).filter_map(|knows| known_to(knows, package))
 }
 
 fn full_package(view: &View, mark: &str) -> Option<Package> {
@@ -207,16 +177,6 @@ fn newest_if_gone<'a>(
         *kept = newer.clone();
     }
     packages.get(&kept.mark).map(|loaded| &loaded.package)
-}
-
-fn full_newest_if_gone(view: &View, id: &str, kept: &mut InstalledExtension) -> Option<Package> {
-    let packages = &view.mine::<State>().packages;
-    if !packages.contains_key(&kept.mark)
-        && let Some(newer) = view.index().state.extensions.get(id)
-    {
-        *kept = newer.clone();
-    }
-    full_package(view, &kept.mark)
 }
 
 fn with_full_oauth_package(view: &View, kept: &InstalledExtension) -> Option<InstalledExtension> {
@@ -301,7 +261,6 @@ pub fn show_what_needs_newer_meh(view: &mut View, worker: DeviceId) {
     let index = view.index();
     let all = index.state.extensions.iter();
     let newer = all.filter(|(id, kept)| index.state.has_on(id) && !kept.is_known_to(knows));
-    let newer = newer.filter(|(id, _)| !bundled::IN_OLDER_ONES.contains(&id.as_str()));
     let too_new = newer.filter(|(id, _)| mark_on_a_device(view, id, knows).is_none());
     let too_new = too_new.map(|(id, _)| id.clone()).collect();
     let Some(info) = index.workers.get(&worker) else {

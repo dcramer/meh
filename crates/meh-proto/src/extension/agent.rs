@@ -153,10 +153,6 @@ impl Agent {
             .is_some_and(AtNpm::uses_brotli)
     }
 
-    pub(super) fn says_more_than_before(&self) -> bool {
-        !self.sandbox || self.in_meh.is_some() && self.has_accounts()
-    }
-
     pub(super) fn says_where_ours_comes_from(&self) -> bool {
         self.in_meh.is_some() && self.program.is_some()
     }
@@ -164,15 +160,6 @@ impl Agent {
     pub(super) fn comes_from_npm(&self) -> bool {
         let program = self.program.as_ref();
         program.is_some_and(|its| its.npm.is_some())
-    }
-
-    pub(super) fn program_before_npm(&self) -> Option<Value> {
-        let its = self.program.as_ref()?;
-        Some(its.npm.as_ref()?.as_before_npm(&its.since))
-    }
-
-    pub(super) fn needs_a_newer_api(&self) -> bool {
-        self.protocol() > PROTOCOL_WITH_KEYS_ONLY || self.has_accounts()
     }
 
     pub fn uses_adapter(&self) -> bool {
@@ -193,10 +180,6 @@ impl Agent {
 
     pub fn speaks(&self, api: Api) -> bool {
         self.speaks.contains(&api)
-    }
-
-    pub(super) fn all_it_speaks(&self) -> impl Iterator<Item = Api> {
-        self.speaks.iter().copied()
     }
 
     pub fn speaks_with(&self, provider: &Provider) -> bool {

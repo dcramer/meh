@@ -47,7 +47,6 @@ fn trouble(error: CaughtError<'_>) -> String {
 
 struct Loads {
     host: &'static str,
-    is_older: bool,
     beside: Vec<(&'static str, String)>,
     name: &'static str,
     code: String,
@@ -73,7 +72,6 @@ fn start(it: Loads) -> rquickjs::Result<Context> {
         globals.set("__done", Function::new(ctx.clone(), is_done)?)?;
         let has_failed = |words: String| say(failed, &words);
         globals.set("__failed", Function::new(ctx.clone(), has_failed)?)?;
-        globals.set("__is_older", it.is_older)?;
         for script in [ASKS, it.host] {
             let mut options = EvalOptions::default();
             options.global = true;
@@ -129,10 +127,9 @@ pub extern "C" fn room(length: usize) -> *mut u8 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn load(words: *mut u8, length: usize, is_older: u32) {
+pub unsafe extern "C" fn load(words: *mut u8, length: usize) {
     starts(Loads {
         host: HOST,
-        is_older: is_older != 0,
         beside: vec![],
         name: MAIN,
         code: unsafe { taken(words, length) },
@@ -145,7 +142,6 @@ pub unsafe extern "C" fn load_test(test: *mut u8, length: usize, main: *mut u8, 
     let main = unsafe { taken(main, its_length) };
     starts(Loads {
         host: TEST_HOST,
-        is_older: false,
         beside: vec![("meh/test", FOR_TESTS.to_owned()), (ITS_MAIN, main)],
         name: TEST,
         code: unsafe { taken(test, length) },

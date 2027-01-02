@@ -1,5 +1,5 @@
 use super::{
-    Account, SINCE_BROTLI, SINCE_COMMANDS, SINCE_COMMANDS_AT_GITHUB, SINCE_COMMANDS_AT_NPM,
+    Account, MIN_API, SINCE_BROTLI, SINCE_COMMANDS_AT_GITHUB, SINCE_COMMANDS_AT_NPM,
     account::host_of,
     git,
     github::AtGitHub,
@@ -283,7 +283,7 @@ impl Command {
             _ if !self.git.is_empty() => SINCE_COMMANDS_AT_GITHUB,
             Comes::FromGitHub { .. } => SINCE_COMMANDS_AT_GITHUB,
             Comes::FromNpm { .. } => SINCE_COMMANDS_AT_NPM,
-            Comes::Downloaded { .. } => SINCE_COMMANDS,
+            Comes::Downloaded { .. } => MIN_API,
         }
     }
 

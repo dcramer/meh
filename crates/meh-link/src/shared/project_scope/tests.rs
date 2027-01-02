@@ -519,26 +519,6 @@ fn a_project_lists_what_it_has_and_what_was_turned_off_in_it() {
 }
 
 #[test]
-fn an_older_device_hears_what_it_can_read_and_never_more() {
-    let mut all = All::new();
-    let server = json!({"acme": {"type": "http", "url": "https://mcp.acme.dev/mcp"}});
-    let id = extension(&mut all, "own:acme", server);
-    all.turns(id, Group("Work"), false).unwrap();
-    let its = |state: &State| state.extensions_used_in["own:acme"].clone();
-    let written = serde_json::to_value(its(&all.state)).unwrap();
-    let mut unread = written.clone();
-    unread.as_object_mut().unwrap().remove("mixed").unwrap();
-    let unread: ProjectScope = serde_json::from_value(unread).unwrap();
-    assert!(unread.is_nowhere(), "{written}");
-    let mut state = all.state.clone();
-    state.spell_out_where_its_used();
-    let read = serde_json::to_value(its(&state)).unwrap();
-    assert!(read.get("mixed").is_none(), "{read}");
-    let has = |name| state.uses(project(name), "own:acme");
-    assert_eq!(ALL.map(has), [false, false, true, false, false]);
-}
-
-#[test]
 fn a_removed_project_takes_along_only_what_was_for_it_alone() {
     let mut all = All::new();
     let own = all.adds(1, "Sentry", only(WEB)).unwrap();

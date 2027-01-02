@@ -4,8 +4,8 @@ mod fuzz;
 mod self_hosted;
 
 use super::{
-    catalog::{Offer, yours},
-    requests::{add_extension, get_offers, get_package, write_to_account},
+    catalog::{self, Offer, yours},
+    requests::add_extension,
     view_model::RequestedPermissions,
     *,
 };
@@ -22,10 +22,7 @@ use meh_link::{
     api::{
         GatewayRequest, News, Scope, WorkerInfo,
         background_jobs::{JobKey, JobKind},
-        extensions::{
-            AddExtension, DeviceScope, ExtensionFrom, GetExtensionPackage, GetExtensions,
-            GetOfferedExtensions, InPieces, OfferedExtension, WriteToAccount, Written, Yours,
-        },
+        extensions::{AddExtension, DeviceScope, ExtensionFrom, GetExtensions, Yours},
         mcp::Links,
         settings::{Change, Grouped},
     },
@@ -34,10 +31,10 @@ use meh_link::{
 };
 use meh_proto::{
     extension::{
-        API, ExtensionCapabilities, ExtensionId, InstalledExtension, Ours, Runs, SINCE_PI_MESSAGES,
-        as_written, ours_in, own_id,
+        API, ExtensionId, InstalledExtension, MIN_API, MIN_PEER_API, Runs, as_written, ours_in,
+        own_id,
     },
-    id::{ClickId, ProjectId},
+    id::ProjectId,
     profile::Harness,
 };
 use serde_json::{Value, json};
@@ -98,6 +95,26 @@ fn checking(mut package: Package) -> Package {
     package
 }
 
+struct Offered {
+    extension: String,
+    mark: String,
+    yours: Yours,
+    package: Package,
+}
+
+fn offers(gateway: &Gateway) -> Vec<Offered> {
+    let mut core = gateway.core();
+    let view = core.view();
+    let all = catalog::now(view.mine(), &view.index().state, Version::own());
+    let all = all.into_iter().map(|(offer, yours)| Offered {
+        extension: offer.id,
+        mark: offer.mark,
+        yours,
+        package: offer.package,
+    });
+    all.collect()
+}
+
 struct Office {
     bench: Bench,
     laptop: Laptop,
@@ -151,10 +168,8 @@ impl Office {
         gateway.lets_in(self.laptop.id, &[Scope::Admin]).unwrap()
     }
 
-    async fn offered(&self) -> OfferedExtension {
-        let gateway = self.bench.gateway.clone();
-        let offers = get_offers(gateway, self.caller(), GetOfferedExtensions::OURS).await;
-        offers.unwrap().offers.remove(0)
+    fn offered(&self) -> Offered {
+        offers(&self.bench.gateway).remove(0)
     }
 
     async fn asks(&self, from: ExtensionFrom) -> Result<()> {
@@ -201,11 +216,9 @@ impl Office {
             .contains(TOY)
     }
 
-    async fn files(&self, mark: String) -> Result<Package> {
-        let gateway = self.bench.gateway.clone();
-        let asked = GetExtensionPackage { mark };
-        let file = get_package(gateway, self.caller(), asked).await?;
-        Ok(serde_json::from_slice(&file.bytes.0).unwrap())
+    fn files(&self, mark: &str) -> Option<Package> {
+        let mut core = self.bench.gateway.core();
+        full_package(&core.view(), mark)
     }
 
     fn packages(&self) -> Vec<String> {
@@ -258,25 +271,9 @@ impl Office {
 async fn an_offer_is_added_as_it_was_shown_and_only_once() {
     let package = toy(&json!({"say": true}), "1");
     let its = Office::offering(package.clone());
-    let shown = its.offered().await;
-    let expected = OfferedExtension {
-        extension: TOY.into(),
-        name: "Toy".into(),
-        icon: "box".into(),
-        about: "A toy".into(),
-        site: Some("https://toy.dev".into()),
-        brings: ExtensionCapabilities {
-            panel: true,
-            ..ExtensionCapabilities::default()
-        },
-        ours: json!({"api": 11, "panel": {"name": "Toy", "icon": "box"}, "scopes": {"say": true}}),
-        to_older: InPieces::default(),
-        runs: None,
-        experimental: false,
-        mark: package.mark(),
-        yours: Yours::Nothing,
-    };
-    assert_eq!(shown, expected);
+    let shown = its.offered();
+    assert_eq!((&*shown.extension, shown.yours), (TOY, Yours::Nothing));
+    assert_eq!((&shown.mark, &shown.package), (&package.mark(), &package));
 
     its.offers(toy(&json!({"say": true, "read": true}), "2"));
     let changed = its.adds(&shown.mark).await.unwrap_err();
@@ -293,8 +290,8 @@ async fn an_offer_is_added_as_it_was_shown_and_only_once() {
     assert_eq!(kept.mark, package.mark());
     assert_eq!(kept.release, Some(Version::own().to_string()));
     assert_eq!(kept.package(), None, "its files aren't in the settings");
-    assert_eq!(its.offered().await.yours, Yours::Current);
-    assert_eq!(its.files(kept.mark).await.unwrap(), package);
+    assert_eq!(its.offered().yours, Yours::Current);
+    assert_eq!(its.files(&kept.mark), Some(package));
 }
 
 #[tokio::test]
@@ -304,15 +301,14 @@ async fn what_isnt_offered_or_kept_isnt_there() {
     let mark = "1".to_owned();
     let other = its.asks(ExtensionFrom::Offer { extension, mark }).await;
     assert!(other.unwrap_err().to_string().contains("isn't offered"));
-    let gone = its.files(its.offered().await.mark).await.unwrap_err();
-    assert!(matches!(gone, GatewayError::CantSet(CantSet::Gone(_))));
+    assert_eq!(its.files(&its.offered().mark), None);
 }
 
 #[tokio::test]
 async fn adding_happens_whole_or_not_at_all() {
     let its = Office::offering(toy(&json!({}), "1"));
     let caller = its.caller();
-    let mark = its.offered().await.mark;
+    let mark = its.offered().mark;
     let refused = its.bench.refused_at_each_write(|| {
         let (extension, mark) = (TOY.to_owned(), mark.clone());
         let from = ExtensionFrom::Offer { extension, mark };
@@ -343,10 +339,7 @@ async fn an_update_that_wants_nothing_more_comes_by_itself_and_changes_no_choice
 
     let newer = toy(&scopes, "2");
     its.offers(newer.clone());
-    assert_eq!(
-        its.offered().await.yours,
-        Yours::Older { wants_more: false }
-    );
+    assert_eq!(its.offered().yours, Yours::Older { wants_more: false });
     let _works = its.works();
     its.is_updated_to(&newer.mark()).await;
     let kept = its.kept().unwrap();
@@ -435,7 +428,7 @@ async fn an_update_from_meh_that_wants_more_installs_itself_unless_updates_are_o
             its.bench.gateway.set(updates).unwrap();
             its.offers(newer.clone());
             if !updates_itself {
-                let offer = its.offered().await;
+                let offer = its.offered();
                 assert_eq!(offer.yours, Yours::Older { wants_more: true });
                 assert!(!its.is_due());
                 its.updates(&offer.mark).await.unwrap();
@@ -447,12 +440,33 @@ async fn an_update_from_meh_that_wants_more_installs_itself_unless_updates_are_o
 }
 
 #[tokio::test]
+async fn one_from_meh_that_cant_run_any_more_is_replaced_also_with_updates_off() {
+    let newer = toy(&json!({}), "2");
+    for (api, is_replaced) in [(MIN_API - 1, true), (MIN_API, false)] {
+        let mut old = toy(&json!({}), "1");
+        let mut manifest: Value = serde_json::from_str(&old.manifest).unwrap();
+        manifest["extensions"]["tools.meh"]["api"] = json!(api);
+        old.manifest = manifest.to_string().into();
+        let its = Office::offering(newer.clone());
+        its.has(from(OLD, old));
+        let updates = Change::AutomaticUpdates { on: false };
+        its.bench.gateway.set(updates).unwrap();
+        assert_eq!(its.is_due(), is_replaced, "api {api}");
+        if is_replaced {
+            let works = its.works();
+            its.is_updated_to(&newer.mark()).await;
+            works.abort();
+        }
+    }
+}
+
+#[tokio::test]
 async fn one_that_was_only_turned_off_is_offered_and_added_as_it_is_now() {
     let its = Office::offering(toy(&json!({}), "1"));
-    let old = its.offered().await.mark;
+    let old = its.offered().mark;
     its.adds(&old).await.unwrap();
     its.turned(false);
-    let offer = its.offered().await;
+    let offer = its.offered();
     assert_eq!((&offer.mark, offer.yours), (&old, Yours::Nothing));
 
     let newer = toy(&json!({}), "2");
@@ -470,7 +484,7 @@ async fn one_of_your_own_that_was_turned_off_comes_back_as_yours() {
     let mine = toy(&json!({"say": true}), "mine");
     its.keeps(mine.clone()).await.unwrap();
     its.turned(false);
-    let offer = its.offered().await;
+    let offer = its.offered();
     assert_eq!((&offer.mark, offer.yours), (&mine.mark(), Yours::Nothing));
     its.adds(&offer.mark).await.unwrap();
     assert!(its.is_on());
@@ -486,7 +500,7 @@ async fn one_of_your_own_is_never_replaced_by_an_offer() {
     let mine = toy(&json!({"say": true}), "mine");
     its.keeps(from(OLD, mine.clone())).await.unwrap();
     assert_eq!(its.kept().unwrap().release, None);
-    let offer = its.offered().await;
+    let offer = its.offered();
     assert_eq!(offer.yours, Yours::Own);
     assert!(!its.is_due());
     let refused = its.adds(&offer.mark).await.unwrap_err();
@@ -497,7 +511,7 @@ async fn one_of_your_own_is_never_replaced_by_an_offer() {
 #[tokio::test]
 async fn one_you_tried_takes_the_place_of_what_you_had_and_is_on() {
     let its = Office::offering(toy(&json!({}), "1"));
-    let offer = its.offered().await;
+    let offer = its.offered();
     its.adds(&offer.mark).await.unwrap();
     its.turned(false);
     let mine = toy(&json!({}), "mine");
@@ -606,7 +620,7 @@ async fn your_own_copy_of_one_of_mehs_stays_yours() {
     let same = toy(&json!({}), "1");
     let its = Office::offering(same.clone());
     its.keeps(same.clone()).await.unwrap();
-    assert_eq!(its.offered().await.yours, Yours::Own);
+    assert_eq!(its.offered().yours, Yours::Own);
     assert!(!its.is_due());
     its.offers(toy(&json!({}), "2"));
     assert!(!its.is_due());
@@ -641,7 +655,7 @@ async fn one_thats_removed_before_its_updated_stays_removed() {
 async fn an_update_never_brings_back_one_that_was_removed_meanwhile() {
     let its = Office::offering(toy(&json!({"say": true}), "2"));
     its.has(from(OLD, toy(&json!({}), "1")));
-    let offer = its.offered().await;
+    let offer = its.offered();
     assert_eq!(offer.yours, Yours::Older { wants_more: true });
     its.removes();
     let gone = its.updates(&offer.mark).await.unwrap_err();
@@ -686,59 +700,20 @@ async fn the_news_has_no_files_and_an_order_for_a_worker_has_them() {
     worker.is_asked(has_files).await;
 }
 
-#[tokio::test]
-async fn an_older_client_gets_the_newest_and_only_what_doesnt_draw() {
-    let its = Office::offering(toy(&json!({}), "0"));
-    let reaches = |scope| reaching("https://mcp.toy.dev", scope);
-    let told = |mut state: shared::State| {
-        let mut core = its.bench.gateway.core();
-        as_known_to_a_client(&core.view(), &mut state, 8);
-        state.extensions.remove(TOY).unwrap()
-    };
-
-    its.keeps(reaches("read")).await.unwrap();
-    let before = its.bench.gateway.index().state;
-    assert!(told(before.clone()).is_known_to(8));
-    its.keeps(reaches("write")).await.unwrap();
-    let late = told(before);
-    assert!(late.is_known_to(8) && late.manifest.contains("write"));
-
-    let draws = toy(&json!({}), "ui.text(1)");
-    its.keeps(draws.clone()).await.unwrap();
-    let kept = told(its.bench.gateway.index().state);
-    assert!(kept.is_known_to(8) && kept.mark != draws.mark());
-    let sent = its.files(kept.mark.clone()).await.unwrap();
-    assert_eq!((sent.mark(), &sent.manifest), (kept.mark, &kept.manifest));
-    assert!(sent.code.ends_with(&*draws.code) && sent.code != draws.code);
-
-    let mut from_before = toy(&json!({}), "1");
-    from_before.manifest = from_before.manifest.replace("11", "9").into();
-    its.keeps(from_before.clone()).await.unwrap();
-    let same = told(its.bench.gateway.index().state);
-    let is = (from_before.mark(), from_before.manifest);
-    assert_eq!((same.mark, same.manifest), is);
-}
-
-const KNOWN_TO_0_2_0: u32 = 8;
-const KNOWN_TO_THE_NIGHTLY_AFTER: u32 = 9;
-const KNOWN_SINCE_THE_NEW_SHAPE: u32 = 11;
-
-fn as_an_older_one_gets_it(gateway: &Gateway, api: u32) -> [shared::State; 2] {
-    let state = gateway.index().state;
+fn as_an_older_one_gets_it(gateway: &Gateway, api: u32) -> shared::State {
+    let mut device = gateway.index().state;
     let mut core = gateway.core();
     let view = core.view();
-    let (mut device, mut app) = (state.clone(), state.clone());
     for kept in device.extensions.values_mut() {
         let package = &view.mine::<State>().packages[&kept.mark].package;
         *kept = kept.clone().with_files_of(package);
     }
     without_newer_for(&view, &mut device, api);
-    as_known_to_a_client(&view, &mut app, api);
-    [device, app]
+    device
 }
 
 #[tokio::test]
-async fn an_older_device_and_app_keep_all_that_ours_bring() {
+async fn an_older_device_keeps_all_that_ours_bring() {
     let its = Shipping::started().await;
     its.ships(shipped_with("c1"));
     let gateway = &its.bench.gateway;
@@ -757,13 +732,8 @@ async fn an_older_device_and_app_keep_all_that_ours_bring() {
         let installed = installed.map(|its| its.since);
         (drawn, of_an_account, ours.commands, installed)
     };
-    for api in [
-        KNOWN_TO_0_2_0,
-        KNOWN_TO_THE_NIGHTLY_AFTER,
-        KNOWN_SINCE_THE_NEW_SHAPE,
-        18,
-    ] {
-        let [device, app] = as_an_older_one_gets_it(gateway, api);
+    for api in MIN_PEER_API..API {
+        let device = as_an_older_one_gets_it(gateway, api);
         for (id, kept) in &now.extensions {
             let (full, package_size) = {
                 let mut core = gateway.core();
@@ -778,7 +748,8 @@ async fn an_older_device_and_app_keep_all_that_ours_bring() {
                 (kept.clone().with_files_of(&package), size)
             };
             if (api < 18 && id == SENTRY && package_size > Package::LARGEST_SENT_WHOLE)
-                || (api < meh_proto::extension::SINCE_ARTIFACTS && id == "own:meh-public-artifacts")
+                || (api < meh_proto::extension::SINCE_ACCOUNT_RESOURCES
+                    && id == "own:meh-public-artifacts")
                 || (api < meh_proto::extension::SINCE_ACP
                     && matches!(id.as_str(), "grok" | "copilot"))
             {
@@ -791,81 +762,42 @@ async fn an_older_device_and_app_keep_all_that_ours_bring() {
                 } else {
                     assert!(!device.has_on(id), "{id} should be off on api {api}");
                 }
-                assert!(!app.extensions[id].is_known_to(api), "{id}");
                 continue;
             }
-            for gets in [&device, &app] {
-                let older = gets.extensions.get(id);
-                let older = older.unwrap_or_else(|| panic!("{id} is gone"));
-                assert!(older.is_known_to(api), "{id}");
-                assert_eq!(gets.has_on(id), now.has_on(id), "{id}");
-                assert_eq!(brings(older), brings(kept), "{id}");
-                assert_eq!(older.account(), kept.account(), "{id}");
-                assert_eq!(older.agent(id), kept.agent(id), "{id}");
-                assert_eq!(older.name(), kept.name(), "{id}");
-                if older.is_an_agent() && older.agent_with_an_adapter().is_none() {
-                    let its = &as_written(&older.manifest)["agent"];
-                    let mut all = its.as_object().unwrap().keys();
-                    let mut known = vec!["in_meh", "makers", "speaks"];
-                    if api >= KNOWN_SINCE_THE_NEW_SHAPE {
-                        known.extend(["sandbox", "sign_in", "local"]);
-                    }
-                    if api >= 13 {
-                        known.push("program");
-                    }
-                    assert!(all.all(|field| known.contains(&&**field)), "{its}");
+            let older = device.extensions.get(id);
+            let older = older.unwrap_or_else(|| panic!("{id} is gone"));
+            assert!(older.is_known_to(api), "{id}");
+            let fetched = gateway.own_extension(&older.mark).await.unwrap();
+            let fetched: Package = serde_json::from_slice(&fetched).unwrap();
+            assert_eq!(fetched.mark(), older.mark, "{id}");
+            assert_eq!(fetched.manifest, older.manifest, "{id}");
+            assert_eq!(device.has_on(id), now.has_on(id), "{id}");
+            assert_eq!(brings(older), brings(kept), "{id}");
+            assert_eq!(older.account(), kept.account(), "{id}");
+            assert_eq!(older.agent(id), kept.agent(id), "{id}");
+            assert_eq!(older.name(), kept.name(), "{id}");
+            if older.is_an_agent() && older.agent_with_an_adapter().is_none() {
+                let its = &as_written(&older.manifest)["agent"];
+                let mut all = its.as_object().unwrap().keys();
+                let mut known = vec![
+                    "in_meh", "makers", "speaks", "sandbox", "sign_in", "local", "program",
+                ];
+                if api >= meh_proto::extension::SINCE_ARTIFACT_FOLDERS {
+                    known.extend(["artifact_folders", "discover"]);
                 }
-                if id != "pi" {
-                    let mut expected = kept.provider();
-                    if api < meh_proto::extension::SINCE_PROVIDER_OAUTH
-                        && let Some(its) = expected.as_mut()
-                    {
-                        its.oauth = None;
-                    }
-                    assert_eq!(older.provider(), expected, "{id}");
+                assert!(all.all(|field| known.contains(&&**field)), "{its}");
+            }
+            if id != "pi" {
+                let mut expected = kept.provider();
+                if let Some(its) = expected.as_mut() {
+                    its.oauth = None;
                 }
+                assert_eq!(older.provider(), expected, "{id}");
             }
         }
-        assert!(device.has_on("own:graph") && app.has_on("own:graph"));
+        assert!(device.has_on("own:graph"));
         assert!(device.extensions["pi"].agent_with_an_adapter().is_some());
-        assert!(app.extensions["openrouter"].provider().is_some());
-    }
-}
-
-#[tokio::test]
-async fn a_click_in_an_app_from_before_still_changes_something_at_the_service() {
-    let (acme, _bench) = Acme::opens().await;
-    let gateway = &acme.gateway;
-    acme.keeps(acme::package(|its| its["settings"]["writes"] = json!(true)));
-    acme.signs_in().await;
-    let things = "https://acme.dev/things";
-    acme.says(things, 201, None, json!({"id": "7"}));
-    let writes = async |click: u64, mark: &str| {
-        let asked = WriteToAccount {
-            extension: acme.id,
-            drawn_for: acme.drawn_for(),
-            mark: mark.to_owned(),
-            click: ClickId::made_at(click),
-            url: things.to_owned(),
-            body: json!({"name": "a"}),
-        };
-        write_to_account(gateway.clone(), acme.caller(), asked).await
-    };
-    let id = acme.id.as_str();
-    let now = gateway.index().state.extensions[id].mark.clone();
-    let [_, app] = as_an_older_one_gets_it(gateway, KNOWN_TO_0_2_0);
-    let older = app.extensions[id].mark.clone();
-    assert_ne!(older, now);
-    for (click, mark) in [(1, &now), (2, &older)] {
-        let wrote = writes(click, mark).await.unwrap();
-        assert!(matches!(wrote, Written::Answered { status: 201, .. }));
-    }
-    acme.keeps(acme::package(|its| {
-        its["settings"] = json!({"writes": true})
-    }));
-    for (click, mark) in [(3, &now), (4, &older)] {
-        let why = writes(click, mark).await.unwrap_err();
-        assert!(why.to_string().contains("changed meanwhile"), "{why}");
+        assert!(device.extensions["openrouter"].provider().is_some());
     }
 }
 
@@ -889,8 +821,6 @@ async fn a_device_that_doesnt_know_what_one_is_made_for_hears_that_its_off_but_t
     };
     let as_one_that = Links {
         knows_extensions: 1,
-        knows_mixed_choices: false,
-        asks_for_views: false,
         knows_chats: false,
         ..Links::OURS
     };
@@ -1033,28 +963,16 @@ fn what_meh_offers_can_be_read_and_kept() {
     assert!(!all.is_empty());
     for offer in all {
         assert!(offer.package.fits(), "{}", offer.id);
-        let shown = offer.shown(Yours::Nothing, API);
-        let words = [&shown.name, &shown.icon, &shown.about];
-        assert!(words.iter().all(|it| !it.is_empty()), "{shown:?}");
-        assert!(shown.site.is_some() && shown.ours.is_object(), "{shown:?}");
-        let said = serde_json::to_value(&shown).unwrap();
-        let older = serde_json::to_value(offer.shown(Yours::Nothing, 1)).unwrap();
-        for before in [
-            "api",
-            "scopes",
-            "provider",
-            "sends_threads",
-            "on_device",
-            "needs",
-        ] {
-            assert!(said.get(before).is_none(), "{before} in {said}");
-            assert!(older.get(before).is_some(), "{before} in {older}");
+        let manifest: Value = serde_json::from_str(&offer.package.manifest).unwrap();
+        for said in [offer.kept.name(), offer.kept.icon()] {
+            assert!(said.is_some_and(|it| !it.is_empty()), "{}", offer.id);
+        }
+        for said in ["description", "homepage"] {
+            let said = manifest[said].as_str();
+            assert!(said.is_some_and(|it| !it.is_empty()), "{}", offer.id);
         }
         offer.package.is_all_known().unwrap();
-        assert_eq!(
-            shown.runs,
-            offer.package.program().unwrap().map(|it| it.words())
-        );
+        offer.package.program().unwrap();
     }
 }
 
@@ -1121,16 +1039,12 @@ async fn what_ships_with_meh_is_on_from_the_start_and_comes_back_after_its_remov
 
     let laptop = Laptop::joins(gateway);
     let caller = gateway.lets_in(laptop.id, &[Scope::Admin]).unwrap();
-    let offered = async |id: &str| {
-        let offers = get_offers(gateway.clone(), caller.clone(), GetOfferedExtensions::OURS).await;
-        let mut offers = offers.unwrap().offers.into_iter();
-        offers.find(|offer| offer.extension == id)
-    };
+    let offered = |id: &str| offers(gateway).into_iter().find(|it| it.extension == id);
     let removes = |id: &str| {
         let extension = id.to_owned();
         gateway.set(Change::RemoveExtension { extension }).unwrap();
     };
-    let adds = async |offer: OfferedExtension| {
+    let adds = async |offer: Offered| {
         let (extension, mark) = (offer.extension, offer.mark);
         let from = ExtensionFrom::Offer { extension, mark };
         let agrees_to = None;
@@ -1140,24 +1054,24 @@ async fn what_ships_with_meh_is_on_from_the_start_and_comes_back_after_its_remov
     let ours = ours_in(&gateway.index().state.extensions["codex"].manifest).unwrap();
     assert!(ours.agent.is_some());
     for id in [SENTRY, GITHUB, "codex", "openrouter", "files", "changes"] {
-        assert_eq!(offered(id).await, None, "{id}");
+        assert!(offered(id).is_none(), "{id}");
         removes(id);
         assert!(!gateway.index().state.has_on(id), "{id}");
-        let offer = offered(id).await.unwrap();
+        let offer = offered(id).unwrap();
         assert_eq!(offer.yours, Yours::Nothing, "{id}");
-        let ours = Ours::read(offer.ours.clone()).unwrap();
+        let ours = ours_in(&offer.package.manifest).unwrap();
         assert_eq!(ours.agent.is_some(), id == "codex", "{id}");
         assert_eq!(ours.provider.is_some(), id == "openrouter", "{id}");
         adds(offer).await.unwrap();
         assert!(!gateway.index().state.extensions_off.contains(id), "{id}");
-        assert_eq!(offered(id).await, None, "{id}");
+        assert!(offered(id).is_none(), "{id}");
     }
 
     removes(SENTRY);
     let mark = its.ships_for("c2");
     its.is_kept_as(|kept| kept.mark == mark).await;
     assert!(!gateway.index().state.has_on(SENTRY));
-    let offer = offered(SENTRY).await.unwrap();
+    let offer = offered(SENTRY).unwrap();
     assert_eq!(offer.mark, mark);
     adds(offer).await.unwrap();
     assert!(gateway.index().state.has_on(SENTRY));
@@ -1255,28 +1169,8 @@ fn a_device_or_app_from_before_agents_and_providers_never_hears_of_theirs() {
         let agents = Harness::IN_MEH.map(|of| has(of.slug()));
         (agents, has("openrouter"), has(GITHUB))
     };
-    assert_eq!(hears(4), ([false; 3], false, true));
+    assert_eq!(hears(MIN_PEER_API - 1), ([false; 3], false, true));
     assert_eq!(hears(API), ([true; 3], true, true));
-}
-
-#[test]
-fn a_device_from_before_a_kind_of_api_keeps_an_agent_that_speaks_others_too() {
-    let hears = |knows: u32| {
-        let mut state = shared::State::default();
-        for offer in shipped_with("c1") {
-            let kept = InstalledExtension::without_files(&offer.package);
-            let kept = kept.with_files_of(&offer.package);
-            state.extensions.insert(offer.id, kept);
-        }
-        without_newer(&mut state, knows);
-        let pi = &state.extensions["pi"];
-        assert!(pi.is_an_agent() && pi.is_known_to(knows) && state.has_on("pi"));
-        assert!(state.has_on("openrouter"));
-        let speaks_it = pi.manifest.contains("pi_messages");
-        (speaks_it, pi.provider().is_some())
-    };
-    assert_eq!(hears(SINCE_PI_MESSAGES - 1), (false, false));
-    assert_eq!(hears(API), (true, true));
 }
 
 fn sentry_as(change: impl FnOnce(&mut Value)) -> Vec<Offer> {
@@ -1340,14 +1234,13 @@ async fn whoever_is_signed_in_to_sentry_gets_its_command_unasked_and_loses_nothi
         assert!(version.is_none_or(|it| commands[SENTRY].version() == it));
         assert_eq!(commands.len(), 1);
         assert_eq!(has(), had);
-        for older in as_an_older_one_gets_it(gateway, 18) {
-            let its = &older.extensions[SENTRY];
-            assert!(its.is_known_to(18) && its.commands().len() == 1);
-            assert_eq!(older.threads_go_to(), had.3, "the export stays on");
-            assert_eq!(older.drawn_for(id), had.2);
-        }
-        let [older_device, _] = as_an_older_one_gets_it(gateway, KNOWN_TO_0_2_0);
-        assert!(!older_device.has_on(SENTRY));
+        let older = as_an_older_one_gets_it(gateway, 18);
+        let its = &older.extensions[SENTRY];
+        assert!(its.is_known_to(18) && its.commands().len() == 1);
+        assert_eq!(older.threads_go_to(), had.3, "the export stays on");
+        assert_eq!(older.drawn_for(id), had.2);
+        let oldest = as_an_older_one_gets_it(gateway, MIN_PEER_API);
+        assert!(!oldest.has_on(SENTRY));
     }
 }
 
@@ -1428,7 +1321,7 @@ async fn nothing_waits_to_be_put_in_while_one_cant_be_read() {
 #[tokio::test]
 async fn keeping_a_tried_extension_without_agrees_to_never_replaces_mehs() {
     let its = Office::offering(toy(&json!({}), "1"));
-    let offer = its.offered().await;
+    let offer = its.offered();
     its.adds(&offer.mark).await.unwrap();
     let mine = toy(&json!({}), "mine");
     let refused = its

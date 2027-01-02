@@ -570,10 +570,8 @@ async fn one_thats_off_from_a_repository_isnt_offered_but_mehs_own_is() {
         on: false,
     };
     home.gateway().set(turns_off).unwrap();
-    let offers = async || {
-        let gateway = home.gateway().clone();
-        let offers = get_offers(gateway, home.caller(), GetOfferedExtensions::OURS).await;
-        let its = offers.unwrap().offers.into_iter();
+    let offers = || {
+        let its = offers(home.gateway()).into_iter();
         let its = its.filter(|its| its.extension == TOY);
         its.map(|its| (its.mark, its.yours)).collect::<Vec<_>>()
     };
@@ -585,7 +583,7 @@ async fn one_thats_off_from_a_repository_isnt_offered_but_mehs_own_is() {
         let asked = AddExtension { from, agrees_to };
         add_extension(home.gateway().clone(), home.caller(), asked).await
     };
-    assert_eq!(offers().await, []);
+    assert_eq!(offers(), []);
     let why = adds(None).await.unwrap_err().to_string();
     assert!(why.contains("isn't offered any more"), "{why}");
     assert_eq!(home.kept(TOY), None);
@@ -597,7 +595,7 @@ async fn one_thats_off_from_a_repository_isnt_offered_but_mehs_own_is() {
         step.change(|state: &mut State| state.offered = vec![offer]);
         Ok(())
     });
-    assert_eq!(offers().await, [(old.clone(), Yours::Nothing)]);
+    assert_eq!(offers(), [(old.clone(), Yours::Nothing)]);
     let why = adds(None).await.unwrap_err().to_string();
     assert!(why.contains("another one with that name"), "{why}");
     let agreed = approval_digest(&home.gateway().index().state, TOY, &old);

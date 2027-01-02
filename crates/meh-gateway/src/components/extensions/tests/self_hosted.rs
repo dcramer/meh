@@ -57,12 +57,7 @@ impl Hosted {
 
     async fn adds_the(&self, extension: &str) {
         let gateway = self.acme.gateway.clone();
-        let offers = get_offers(
-            gateway.clone(),
-            self.acme.caller(),
-            GetOfferedExtensions::OURS,
-        );
-        let mark = offers.await.unwrap().offers.remove(0).mark;
+        let mark = offers(&gateway).remove(0).mark;
         let extension = extension.to_owned();
         let from = ExtensionFrom::Offer { extension, mark };
         let agrees_to = None;
@@ -196,7 +191,7 @@ async fn an_update_keeps_the_server_and_removing_it_doesnt() {
 }
 
 #[tokio::test]
-async fn its_page_reads_below_its_server_and_an_older_app_sees_the_same_host() {
+async fn its_page_reads_below_its_server_and_an_older_device_sees_the_same_host() {
     let its = Hosted::added().await;
     its.acme.signs_in().await;
     its.acme
@@ -220,7 +215,7 @@ async fn its_page_reads_below_its_server_and_an_older_app_sees_the_same_host() {
     its.chooses(Some(OURS)).await.unwrap();
     let mut core = its.acme.gateway.core();
     let mut state = core.view().index().state.clone();
-    as_known_to_a_client(&core.view(), &mut state, 20);
+    without_newer_for(&core.view(), &mut state, 20);
     let kept = &state.extensions[ACME];
     assert_eq!(kept.account().unwrap().signs_in_at(), OURS);
     assert!(kept.is_known_to(20));

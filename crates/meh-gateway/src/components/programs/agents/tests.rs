@@ -7,7 +7,7 @@ use meh_daemon_common::{agent_releases::tests::Npm, internet::Internet};
 use meh_link::{
     api::{
         AgentVersion, AgentsThere, GatewayEnvelope, GatewayRequest, Scope, WorkerCommand,
-        mcp::Links, settings::Change,
+        settings::Change,
     },
     build::Running,
     keys::DeviceKey,
@@ -336,26 +336,6 @@ async fn one_from_an_extension_takes_what_isnt_held_back() {
     bench.pi_is_got(|its| its["since"] = json!("1.98.5"));
     bench.npm.lists.lock().unwrap().clear();
     assert_eq!(gets().await, "1.98.5", "a newer extension begins anew");
-}
-
-#[tokio::test]
-async fn a_device_that_cant_install_from_npm_yet_only_hears_of_the_others() {
-    let (bench, pi) = (Bench::new().await, Harness::added("pi").unwrap());
-    bench.pi_has(&[("1.99.0", LONG_AGO)]);
-    let _worker = bench.worker_with(pi, 2, "1.10.0");
-    bench.pi_is_got(|_| {});
-    assert_eq!(bench.looks_for(pi).await.version, "1.99.0");
-    let device = *bench.gateway.index().workers.keys().next().unwrap();
-    let hears = |knows_extensions: u32| {
-        let as_one_that = Links {
-            knows_extensions,
-            ..Links::OURS
-        };
-        let (_, mut orders) = bench.gateway.links_as(device, as_one_that);
-        told(&mut orders)
-    };
-    assert!(hears(SINCE_NPM - 1).iter().all(|its| its != "1.99.0"));
-    assert!(hears(SINCE_NPM).contains(&"1.99.0".to_owned()));
 }
 
 #[tokio::test]

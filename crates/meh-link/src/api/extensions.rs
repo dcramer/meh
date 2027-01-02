@@ -11,18 +11,15 @@ pub(super) use setup_threads::could_change;
 pub use setup_threads::{SetupNote, has_stopped, set_up_by};
 pub use state::{ExtensionOn, ExtensionState, OnDevice, SettingUp, SetupIs};
 
-use super::{
-    devices::before_clients_said,
-    endpoint::{File, endpoint},
-};
+use super::endpoint::{File, endpoint};
 use crate::shared::{
     State,
     setting::{CantSet, Setting, has_room},
 };
 use meh_proto::{
     extension::{
-        self, API, ExtensionCapabilities, ExtensionId, GitSource, InstalledExtension, Package,
-        PageId, Works, is_own, ours_in, own_id,
+        self, ExtensionId, GitSource, InstalledExtension, Package, PageId, Works, is_own, ours_in,
+        own_id,
     },
     id::{ClickId, DeviceId, ProfileId, ThreadId},
 };
@@ -31,70 +28,6 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 const AS_JSON_AT_MOST: usize = 6;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GetOfferedExtensions {
-    #[serde(default = "before_clients_said")]
-    pub knows_extensions: u32,
-}
-
-impl GetOfferedExtensions {
-    pub const OURS: Self = Self {
-        knows_extensions: API,
-    };
-}
-
-endpoint!(
-    GetOfferedExtensions: GET "/v2/extensions/offers" (), Admin => OfferedExtensions
-);
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct OfferedExtensions {
-    pub offers: Vec<OfferedExtension>,
-    pub recommended: Vec<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct OfferedExtension {
-    pub extension: String,
-    pub name: String,
-    pub icon: String,
-    pub about: String,
-    pub site: Option<String>,
-    pub brings: ExtensionCapabilities,
-    #[serde(skip_serializing_if = "Value::is_null")]
-    pub ours: Value,
-    #[serde(flatten, skip_serializing_if = "InPieces::is_nothing")]
-    pub to_older: InPieces,
-    pub runs: Option<String>,
-    pub experimental: bool,
-    pub mark: String,
-    pub yours: Yours,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct InPieces {
-    pub api: u32,
-    #[serde(alias = "may")]
-    pub scopes: Value,
-    pub account: Value,
-    pub commands: Value,
-    pub agent: Value,
-    pub provider: Value,
-    pub sends_threads: bool,
-    pub settings_writes: bool,
-    pub on_device: bool,
-    pub needs: Option<String>,
-}
-
-impl InPieces {
-    fn is_nothing(&self) -> bool {
-        *self == Self::default()
-    }
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -260,15 +193,6 @@ pub enum ExtensionFrom {
     Update { extension: String, mark: String },
     Tried { package: Package },
 }
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GetExtensionPackage {
-    pub mark: String,
-}
-
-endpoint!(
-    GetExtensionPackage: GET "/v2/extensions/packages/{mark}" (mark), Admin => File
-);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GetDrawing {

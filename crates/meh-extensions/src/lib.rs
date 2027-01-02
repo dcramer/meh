@@ -1007,8 +1007,7 @@ impl Extension {
             return ready.starts_with(Some(budget));
         }
         let load_budget = Arc::new(Budget::new(WIDGET_WORK, widget_timeout()));
-        let loaded =
-            WasmSandbox::around(&self.code, self.is.is_in_the_old_shape(), Some(load_budget))?;
+        let loaded = WasmSandbox::around(&self.code, Some(load_budget))?;
         if loaded.has_asked() {
             return Err("a widget can't ask meh for anything".to_owned());
         }
@@ -1026,7 +1025,7 @@ impl Extension {
     }
 
     fn loads(&self, budget: Option<Arc<Budget>>) -> Result<WasmSandbox, String> {
-        WasmSandbox::around(&self.code, self.is.is_in_the_old_shape(), budget)
+        WasmSandbox::around(&self.code, budget)
     }
 
     fn forgets(&self) {
@@ -1524,7 +1523,6 @@ impl Extension {
         if let Some(why) = search.and_then(Search::mistake) {
             return Err(why.to_owned());
         }
-        self.is.may_draw(&drawn.around)?;
         if is_page && drawn.view.has_actions() {
             return Err("a page can't have buttons with an action, only a panel can".to_owned());
         }
@@ -1805,7 +1803,7 @@ fn shown<T: DeserializeOwned>(said: &str) -> Result<T, String> {
 
 #[cfg(test)]
 mod api;
-#[cfg(all(test, has_the_older_engine))]
+#[cfg(test)]
 mod compat_tests;
 #[cfg(test)]
 mod contract;

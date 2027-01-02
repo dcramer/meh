@@ -37,7 +37,7 @@ use meh_link::{
     shared::{Profile, State as Settings},
 };
 use meh_proto::{
-    extension::{Api, InstalledExtension, OfferedModel, Place, Provider},
+    extension::{InstalledExtension, OfferedModel, Place, Provider},
     id::{KeyId, ProfileId},
     profile::{Account, Harness, Model},
 };
@@ -550,21 +550,17 @@ pub(super) fn offered(index: &Index, lists: &Lists) -> BTreeMap<ProfileId, Optio
     all.collect()
 }
 
-pub fn details(view: &View, key: KeyId, knows: u32) -> Vec<OfferedModel> {
+pub fn details(view: &View, key: KeyId) -> Vec<OfferedModel> {
     let on = view.index().state.keys.get(&key).map(|its| &its.models);
     let list = view.mine::<Agents>().lists.get(&key);
     let Some((on, list)) = on.zip(list) else {
         return vec![];
     };
-    let known = |apis: &BTreeSet<Api>| -> BTreeSet<Api> {
-        let all = apis.iter().copied();
-        all.filter(|api| api.is_known_to(knows)).collect()
-    };
     let models = list.models.iter().filter(|its| on.contains(&its.id));
     let models = models.map(|its| OfferedModel {
         id: its.id.clone(),
         name: its.name.clone(),
-        apis: known(&its.apis),
+        apis: its.apis.clone(),
         efforts: its.efforts.clone(),
         always_thinks: its.always_thinks,
         context: its.context,

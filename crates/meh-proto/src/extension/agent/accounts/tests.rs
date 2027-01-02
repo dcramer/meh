@@ -269,17 +269,6 @@ fn any_agent_can_say_that_it_doesnt_run_in_a_sandbox() {
 }
 
 #[test]
-fn what_is_new_for_agents_in_meh_needs_the_new_shape() {
-    let agent = json!({"in_meh": "codex", "speaks": ["responses"],
-        "signs_in": {"at": {"name": "ChatGPT", "hosts": ["chatgpt.com"], "code": "shown_there"},
-            "with": [], "out": []}});
-    let its = json!({"api": 10, "name": "Codex", "agent": agent});
-    let its = json!({"extensions": {"tools.meh": its}}).to_string();
-    let why = Package::new(its, "").is_all_known().unwrap_err();
-    assert!(why.contains("11"), "{why}");
-}
-
-#[test]
 fn where_an_agent_in_meh_comes_from_needs_a_newer_api() {
     let program = agent()["program"].clone();
     let made_for = |api: u32| {

@@ -3,15 +3,10 @@ use crate::shared::api::{Relay, ToThread};
 use meh_link::api::{
     Hidden, SuggestionAct,
     extensions::DeviceScope,
-    mcp::Links,
     settings::Change,
     threads::{ActOnSuggestion, GiveSecret},
 };
-use meh_proto::{
-    extension::SINCE_AGENTS,
-    id::{SecretRequestId, SuggestionId},
-};
-use meh_testing::PatchSummary as _;
+use meh_proto::id::{SecretRequestId, SuggestionId};
 
 const OFF: &str = "Codex was removed";
 
@@ -30,12 +25,6 @@ impl Home {
             runs_on: DeviceScope::only(devices.iter().copied()),
         };
         self.gateway.set(change).unwrap();
-    }
-
-    fn is_working(&self) {
-        let mut summary = self.its();
-        summary.patch("running", true);
-        self.has(&self.near, &[(self.start.id, summary)]);
     }
 }
 
@@ -83,51 +72,6 @@ async fn a_message_that_waited_for_its_device_isnt_sent_to_an_agent_thats_off() 
     queue.comes_back_at(5);
     queue.nothing_comes().await;
     assert_eq!(queue.why_not(), [why], "sending it again is up to you");
-}
-
-#[tokio::test]
-async fn a_device_from_before_agents_is_told_to_stop_and_a_newer_one_does_it_itself() {
-    let mut home = Home::new();
-    home.works();
-    let first_to_know = Links {
-        knows_extensions: SINCE_AGENTS,
-        ..Links::OURS
-    };
-    home.near.comes_back_as(&home.gateway, first_to_know);
-    home.is_working();
-    home.turns(false);
-    meh_testing::comes_to_rest().await;
-    assert!(home.near.wasnt_asked(is_told(ThreadCommand::Stop)));
-
-    home.turns(true);
-    let older = Links {
-        knows_extensions: SINCE_AGENTS - 1,
-        ..Links::OURS
-    };
-    home.near.comes_back_as(&home.gateway, older);
-    home.is_working();
-    home.turns(false);
-    let stops = home.near.is_asked(is_told(ThreadCommand::Stop));
-    let order = stops.await;
-    home.near.answers(&home.gateway, order, &());
-}
-
-#[tokio::test]
-async fn a_device_from_before_agents_doesnt_go_on_once_a_limit_is_over() {
-    let mut home = Home::new();
-    home.works();
-    let older = Links {
-        knows_extensions: SINCE_AGENTS - 1,
-        ..Links::OURS
-    };
-    home.near.comes_back_as(&home.gateway, older);
-    let mut summary = home.its();
-    summary.patch("paused_until_ms", 9);
-    summary.patch("auto_resume", true);
-    home.has(&home.near, &[(home.start.id, summary)]);
-    home.turns(false);
-    let wont = ThreadCommand::DontResume { until_ms: None };
-    home.near.is_asked(is_told(wont)).await;
 }
 
 #[tokio::test]

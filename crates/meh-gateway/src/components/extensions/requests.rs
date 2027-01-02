@@ -1,9 +1,7 @@
 use super::{
-    State, as_older_ones_know_it,
-    catalog::{self, recommended},
-    full_package, icons,
+    as_older_ones_know_it, full_package, icons,
     installing::{InstallExtension, ToInstall, to_install},
-    mark_of_the_one_kept, package_without_provider_oauth, repositories,
+    package_without_provider_oauth, repositories,
     storage::{CHANGED, add, choose_server, refused},
     store,
     view_model::{ApprovalOutcome, ExtensionViewModel},
@@ -27,24 +25,25 @@ use meh_link::{
         extensions::{
             AccountAnswer, AccountUser, AddExtension, AddFromRepository, AddRepository,
             CheckExtension, ChooseServer, ExtensionFrom, GetAccountUser, GetDrawing, GetExtension,
-            GetExtensionPackage, GetExtensions, GetOfferedExtensions, OfferedExtensions, PinPage,
-            ReadAccount, RemoveRepository, TurnOption, WriteToAccount, Written,
+            GetExtensions, PinPage, ReadAccount, RemoveRepository, TurnOption, WriteToAccount,
+            Written,
             view_model::{Another, ExtensionPageView, ExtensionsView},
         },
         worker_commands,
     },
     pairing::Bytes,
-    release::Version,
     shared::setting::CantSet,
 };
-use meh_proto::{extension::Origin, id::DeviceId};
+use meh_proto::{
+    extension::{MIN_PEER_API, Origin},
+    id::DeviceId,
+};
 use std::ops::ControlFlow::{self, Break, Continue};
 
 pub fn routes() -> Routes {
     Routes::default()
         .on(get_extensions)
         .on(get_extension)
-        .on(get_offers)
         .on(add_extension)
         .on(add_repository)
         .on(remove_repository)
@@ -52,7 +51,6 @@ pub fn routes() -> Routes {
         .on(set::<PinPage>)
         .on(set::<TurnOption>)
         .on(choose_server_of)
-        .file(get_package)
         .file(get_drawing)
         .on(read_account)
         .on(write_to_account)
@@ -93,31 +91,6 @@ pub async fn get_extension(
     })
 }
 
-pub async fn get_offers(
-    gateway: Gateway,
-    _: Caller,
-    asked: GetOfferedExtensions,
-) -> Result<OfferedExtensions> {
-    gateway.with(|core| {
-        let view = core.view();
-        let (state, settings) = (view.mine::<State>(), &view.index().state);
-        let offers = catalog::now(state, settings, Version::own()).into_iter();
-        let offers = offers.map(|(offer, yours)| {
-            let full = offer
-                .package
-                .to_fetch
-                .is_some()
-                .then(|| full_package(&view, &offer.mark))
-                .flatten();
-            offer.shown_with(full.as_ref(), yours, asked.knows_extensions)
-        });
-        Ok(OfferedExtensions {
-            offers: offers.collect(),
-            recommended: recommended(),
-        })
-    })
-}
-
 pub async fn read_account(
     gateway: Gateway,
     _: Caller,
@@ -131,11 +104,7 @@ pub async fn write_to_account(
     _: Caller,
     asked: WriteToAccount,
 ) -> Result<Written> {
-    let mark = gateway.with(|core| {
-        let id = asked.extension.as_str();
-        mark_of_the_one_kept(&core.view(), id, asked.mark.clone())
-    });
-    account::write(&gateway, WriteToAccount { mark, ..asked }).await
+    account::write(&gateway, asked).await
 }
 
 pub async fn get_account_user(
@@ -249,37 +218,6 @@ pub(super) async fn install_approved(
     })
 }
 
-pub async fn get_package(gateway: Gateway, _: Caller, asked: GetExtensionPackage) -> Result<File> {
-    gateway.with(|core| {
-        let view = core.view();
-        let whole = view.read(|db| store::package(db, &asked.mark))?;
-        let package = whole.or_else(|| {
-            let candidates: Vec<String> = view
-                .mine::<State>()
-                .packages
-                .iter()
-                .filter(|(_, loaded)| {
-                    !loaded
-                        .kept
-                        .is_known_to(meh_link::api::devices::BEFORE_CLIENTS_SAID)
-                        && !(!loaded.package.code.is_empty()
-                            && loaded.package.is_in_the_old_shape())
-                })
-                .map(|(mark, _)| mark.clone())
-                .collect();
-            candidates.iter().find_map(|mark| {
-                let package = full_package(&view, mark)?;
-                as_older_ones_know_it(&package).find(|older| asked.mark == older.mark())
-            })
-        });
-        let package = package.ok_or(CantSet::Gone("extension"))?;
-        Ok(File {
-            mime: "application/json".to_owned(),
-            bytes: Bytes(json(&package).into_bytes()),
-        })
-    })
-}
-
 pub async fn files_for_device(gateway: Gateway, _: WorkerCaller, mark: String) -> Result<Vec<u8>> {
     gateway.with(|core| {
         let view = core.view();
@@ -289,7 +227,7 @@ pub async fn files_for_device(gateway: Gateway, _: WorkerCaller, mark: String) -
             .extensions
             .values()
             .map(|kept| {
-                let may_downgrade = !kept.is_known_to(meh_link::api::devices::BEFORE_CLIENTS_SAID);
+                let may_downgrade = !kept.is_known_to(MIN_PEER_API);
                 (kept.mark.clone(), may_downgrade)
             })
             .collect();

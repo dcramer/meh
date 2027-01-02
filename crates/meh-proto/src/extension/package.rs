@@ -1,7 +1,6 @@
 use super::{
-    Agent, MANIFEST, Ours, Program, SERVERS, SINCE_ACCOUNTS, SINCE_WHOLE_FOLDERS, Server, Service,
-    VIEW, VIEW_CODE, account::is_public_host, command, is_name, needs_api, ours_in,
-    program::is_file,
+    Agent, MANIFEST, Ours, Program, SERVERS, SINCE_WHOLE_FOLDERS, Server, Service, VIEW, VIEW_CODE,
+    account::is_public_host, command, is_name, needs_api, ours_in, program::is_file,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -144,10 +143,7 @@ impl Package {
         {
             return Err(format!("{SERVERS} can't have {file}: it's for the page"));
         }
-        let has_service = self.service()?.is_some();
-        if has_service && ours.api < SINCE_ACCOUNTS {
-            return Err(needs_api("servers at an address", SINCE_ACCOUNTS));
-        }
+        self.service()?;
         if !ours.widgets.is_empty() && self.server()?.is_none() {
             return Err(format!("{MANIFEST}: widgets needs a server in {SERVERS}"));
         }
@@ -257,12 +253,8 @@ impl Package {
         }
         self.is_all_known()?;
         let ours = ours_in(&self.manifest)?;
-        let runs_on = match ours.is_in_the_old_shape() {
-            true => "on_device",
-            false => "server.runs_on",
-        };
         let only_mehs = [
-            (ours.server.runs_on.is_some(), runs_on),
+            (ours.server.runs_on.is_some(), "server.runs_on"),
             (ours.self_hostable, "self_hostable"),
             (ours.opt_in, "opt_in"),
             (ours.agent.is_some(), "agent"),
@@ -280,10 +272,6 @@ impl Package {
             return Err(format!("{MANIFEST}: account: {why}"));
         }
         Ok(())
-    }
-
-    pub fn is_in_the_old_shape(&self) -> bool {
-        ours_in(&self.manifest).is_ok_and(|ours| ours.is_in_the_old_shape())
     }
 
     pub fn runs_on_the_device(&self) -> bool {

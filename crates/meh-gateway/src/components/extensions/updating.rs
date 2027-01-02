@@ -24,17 +24,17 @@ const AGAIN: Duration = Duration::from_secs(60 * 60);
 const LONGEST: Duration = Duration::from_secs(60);
 
 pub(super) fn due(state: &State, settings: &shared::State) -> Vec<Offer> {
-    if settings.no_updates {
-        return vec![];
-    }
-    let is_due = |offer: &&Offer| {
-        matches!(
-            yours(state, settings, offer, Version::own()),
-            Yours::Older { .. }
-        )
+    let is_due = |offer: &Offer| {
+        let kept = settings.extensions.get(&offer.id);
+        let works = kept.is_some_and(|kept| !kept.is_for_an_older_meh());
+        let yours = yours(state, settings, offer, Version::own());
+        matches!(yours, Yours::Older { .. }) && !(settings.no_updates && works)
     };
-    let from_meh = offered(state, settings).filter(|offer| is_due(&offer));
-    from_meh.chain(repositories::due(state, settings)).collect()
+    let from_meh = offered(state, settings).filter(is_due);
+    match settings.no_updates {
+        true => from_meh.collect(),
+        false => from_meh.chain(repositories::due(state, settings)).collect(),
+    }
 }
 
 pub fn put_in(step: &mut Step) -> Result<()> {

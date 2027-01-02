@@ -1,4 +1,4 @@
-use super::manifest_compat::display;
+use super::manifest::display;
 
 #[cfg(feature = "schema")]
 #[derive(schemars::JsonSchema)]

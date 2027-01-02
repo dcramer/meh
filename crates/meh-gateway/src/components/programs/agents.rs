@@ -28,12 +28,7 @@ use meh_link::{
     rpc::RpcError,
     shared,
 };
-use meh_proto::{
-    extension::{Installed, SINCE_NPM},
-    id::DeviceId,
-    profile::Harness,
-    system::System,
-};
+use meh_proto::{extension::Installed, id::DeviceId, profile::Harness, system::System};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -200,15 +195,7 @@ pub(super) fn show(view: &mut View) {
 pub fn tell(view: &mut View, worker: DeviceId) {
     let index = view.index();
     let info = index.workers.get(&worker).cloned().unwrap_or_default();
-    let mut newest = versions(&index.newest_agents, &info);
-    if view.links_as(worker).knows_extensions < SINCE_NPM {
-        let needs_npm = |of: &str| {
-            let its = Harness::reported(of).and_then(|of| brought(&index.state, of));
-            let npm = its.and_then(|its| its.npm);
-            npm.is_some_and(|npm| !npm.is_made_for_a_system())
-        };
-        newest.retain(|of, _| !needs_npm(of));
-    }
+    let newest = versions(&index.newest_agents, &info);
     view.send(worker, gateway_rpc::NewestAgents { newest });
 }
 

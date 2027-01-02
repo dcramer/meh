@@ -414,7 +414,7 @@ fn an_endless_loop_ends_at_its_time_also_in_the_interpreter_of_a_mac() {
     let too_long = Some("It took too long, so meh stopped it.".to_owned());
     let endless = WasmSandbox::with_only_its_time("for (;;);", within);
     assert_eq!(endless.err(), too_long);
-    #[cfg(has_the_older_engine)]
+    #[cfg(has_the_interpreter)]
     assert_eq!(
         WasmSandbox::in_the_interpreter("for (;;);", within).err(),
         too_long

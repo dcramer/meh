@@ -1,6 +1,6 @@
 (() => {
-  const { __asks: asks, __is_older: isOlder } = globalThis;
-  for (const name of ["__asks", "__is_older"]) delete globalThis[name];
+  const { __asks: asks } = globalThis;
+  delete globalThis.__asks;
   let it;
 
   const wants = (name, about) => asks.wants({ look: name, ...about });
@@ -38,24 +38,6 @@
     async save_for_project(what) {
       await wants("choose", { choice: what });
       this.saved_for_project = what ?? undefined;
-    },
-  });
-
-  const olderThreadOf = ({ kept, chosen, github, options, ...known }) => ({
-    ...known,
-    ...looksOf,
-    github: github ?? undefined,
-    options: frozenOptions(options),
-    kept: kept ?? undefined,
-    chosen: chosen ?? undefined,
-    start: (it) => starts(it, it.keep),
-    async keep(what) {
-      await wants("keep", { keep: what });
-      this.kept = what ?? undefined;
-    },
-    async choose(what) {
-      await wants("choose", { choice: what });
-      this.chosen = what ?? undefined;
     },
   });
 
@@ -291,35 +273,13 @@
     actions: (what) => it[what]?.actions,
   };
 
-  const olderShape = {
-    threadOf: olderThreadOf,
-    isOne: (it) => ["panel", "page", "settings"].some((part) => isFunction(it?.[part])),
-    example: "extension({ panel })",
-    draws(what) {
-      if (!isFunction(it[what])) throw new Error(`${has(what)}ne`);
-      return it[what].bind(it);
-    },
-    widget() {
-      throw new Error("widgets need api 20");
-    },
-    tool() {
-      throw new Error("tools need api 21");
-    },
-    glance: (thread) => it.glance?.(thread),
-    artifactGlance: () => null,
-    hasPageGlance: () => false,
-    pageGlance: () => null,
-    actions: (what) => (what === "panel" ? it.actions : it.settings_actions),
-  };
-
-  const { isOne, example, draws, widget, tool: toolOf, glance, artifactGlance, hasPageGlance, pageGlance, actions, threadOf: shown } = isOlder ? olderShape : shape;
+  const { isOne, example, draws, widget, tool: toolOf, glance, artifactGlance, hasPageGlance, pageGlance, actions, threadOf: shown } = shape;
 
   const load = (extension) => {
     if (!isOne(extension)) throw new Error(`main.ts has to export default ${example}, or one with a page or settings`);
     it = extension;
   };
-  const onlyThis = { get: () => load, set: () => {} };
-  Object.defineProperty(globalThis, "__load", isOlder ? { value: load, writable: true } : onlyThis);
+  Object.defineProperty(globalThis, "__load", { get: () => load, set: () => {} });
 
   const actionOf = (all, does) => {
     const action = all?.[does];

@@ -165,10 +165,9 @@ pub enum CallOutcome {
 }
 
 impl WasmSandbox {
-    pub fn around(code: &str, is_older: bool, budget: Option<Arc<Budget>>) -> Result<Self, String> {
-        Self::within(&LOADED, [code], budget, |it, store, [(at, length)]| {
-            it.get_typed_func(&mut *store, "load")?
-                .call(store, (at, length, u32::from(is_older)))
+    pub fn around(code: &str, budget: Option<Arc<Budget>>) -> Result<Self, String> {
+        Self::within(&LOADED, [code], budget, |it, store, [code]| {
+            it.get_typed_func(&mut *store, "load")?.call(store, code)
         })
     }
 
@@ -187,10 +186,10 @@ impl WasmSandbox {
     #[cfg(test)]
     pub fn with_only_its_time(code: &str, within: Duration) -> Result<Self, String> {
         let budget = Budget::only_its_time(LOADED.module().engine(), within);
-        Self::around(code, false, Some(budget))
+        Self::around(code, Some(budget))
     }
 
-    #[cfg(all(test, has_the_older_engine))]
+    #[cfg(all(test, has_the_interpreter))]
     pub fn in_the_interpreter(code: &str, within: Duration) -> Result<Self, String> {
         static ITS: LazyLock<InstancePre<Inside>> = LazyLock::new(|| {
             loaded(
@@ -199,17 +198,7 @@ impl WasmSandbox {
             )
         });
         let budget = Budget::only_its_time(ITS.module().engine(), within);
-        Self::within(&ITS, [code], Some(budget), |it, store, [(at, length)]| {
-            it.get_typed_func(&mut *store, "load")?
-                .call(store, (at, length, 0_u32))
-        })
-    }
-
-    #[cfg(all(test, has_the_older_engine))]
-    pub fn of_0_2_0(code: &str) -> Result<Self, String> {
-        static OLDER: LazyLock<InstancePre<Inside>> =
-            LazyLock::new(|| loaded(include_bytes!(concat!(env!("OUT_DIR"), "/older.cwasm")), OS));
-        Self::within(&OLDER, [code], None, |it, store, [code]| {
+        Self::within(&ITS, [code], Some(budget), |it, store, [code]| {
             it.get_typed_func(&mut *store, "load")?.call(store, code)
         })
     }

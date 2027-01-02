@@ -17,7 +17,7 @@ use meh_link::{
     habitat::{HabitatKind, SandboxAvailability},
     hardware::Hardware,
 };
-use meh_proto::{content::words, extension::SINCE_AGENTS};
+use meh_proto::content::words;
 use std::collections::BTreeSet;
 
 const HASNT_STARTED: &str = "this thread hasn't started yet";
@@ -390,7 +390,7 @@ async fn it_waits_for_a_key_only_as_long_as_its_device_gets_it() {
     bench.is_given(&SecretId::Key { profile }, secret).unwrap();
     queue.home.start.on = Where::Computer { id: near };
     let older = Links {
-        knows_extensions: SINCE_AGENTS,
+        knows_extensions: 5,
         ..Links::OURS
     };
     let mut info = WorkerInfo {

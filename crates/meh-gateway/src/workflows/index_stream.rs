@@ -5,7 +5,6 @@ mod tests;
 use super::devices;
 use crate::{
     Gateway, Result, View,
-    components::extensions,
     shared::{
         access::Caller,
         api::{Goes, Listener, Routes, Software},
@@ -98,7 +97,7 @@ pub async fn get_index(gateway: Gateway, caller: Caller, asked: GetIndex) -> Res
             index.automations.clear();
             index.automation_findings.clear();
         }
-        as_known(&view, &mut index.state, asked);
+        index.state.only_facts();
         filter_views(&mut index.views, asked.knows_extensions);
         if asked.knows_extensions < SINCE_PAGES {
             index.pages_unread.clear();
@@ -173,17 +172,6 @@ pub async fn follow_news(
     }))
 }
 
-fn as_known(view: &View, state: &mut State, asked: FollowNews) {
-    if asked.asks_for_facts {
-        return state.only_facts();
-    }
-    state.extension_facts = None;
-    if !asked.asks_for_views {
-        extensions::without_those_it_has(state);
-    }
-    extensions::as_known_to_a_client(view, state, asked.knows_extensions);
-}
-
 fn filter_views(views: &mut Option<Vec<Place>>, knows_extensions: u32) {
     if knows_extensions < SINCE_PAGES
         && let Some(views) = views
@@ -209,7 +197,7 @@ fn filter_index_switches(index: &mut Index) {
 }
 
 fn as_asked(gateway: &Gateway, news: News, asked: FollowNews) -> News {
-    let mut news = with_extensions_as_known(gateway, news, asked);
+    let mut news = with_extensions_as_known(news, asked);
     if !asked.knows_chats {
         news.chats_to_projects(&legacy_chats::chat_ids(gateway));
     }
@@ -228,7 +216,7 @@ fn as_asked(gateway: &Gateway, news: News, asked: FollowNews) -> News {
     news
 }
 
-fn with_extensions_as_known(gateway: &Gateway, mut news: News, asked: FollowNews) -> News {
+fn with_extensions_as_known(mut news: News, asked: FollowNews) -> News {
     let (state, views) = match &mut news {
         News::All { index } => {
             if asked.knows_extensions < SINCE_PAGES {
@@ -246,7 +234,7 @@ fn with_extensions_as_known(gateway: &Gateway, mut news: News, asked: FollowNews
         News::State { state, views, .. } => (&mut **state, views),
         _ => return news,
     };
-    gateway.with(|core| as_known(&core.view(), state, asked));
+    state.only_facts();
     filter_views(views, asked.knows_extensions);
     news
 }

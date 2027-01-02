@@ -32,26 +32,17 @@ pub fn tell_settings(view: &mut View, workers: Vec<DeviceId>) {
         }
         let mut state = Box::new(state.clone());
         let its = view.links_as(worker);
-        if !its.asks_for_views {
-            extensions::without_those_it_has(&mut state);
-        }
         extensions::without_newer_for(view, &mut state, its.knows_extensions);
         extensions::show_what_needs_newer_meh(view, worker);
         extensions::only_the_chosen(&mut state, view.index(), worker);
         state.runs_on.clear();
-        if !its.knows_mixed_choices {
-            state.spell_out_where_its_used();
-        }
         view.send(worker, gateway_rpc::State { state });
     }
 }
 
 pub fn settings(view: &mut View) {
     let linked = view.linked();
-    tell_settings(view, linked.clone());
-    for worker in linked {
-        its_threads::stops_there(view, worker);
-    }
+    tell_settings(view, linked);
     its_threads::refuses_what_waits(view);
     view.devices_mut().have_changed();
     skills::follow(view);

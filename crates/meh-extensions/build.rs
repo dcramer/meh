@@ -2,13 +2,11 @@ use std::{env, fs, path::Path};
 
 use wasmtime::Engine;
 
-const COMPAT_ENGINE: &str = "src/compat_tests/engine_0_2_0.wasm";
-
 #[path = "src/config.rs"]
 mod config;
 
 fn main() {
-    for file in ["build.rs", "engine.wasm", "src/config.rs", COMPAT_ENGINE] {
+    for file in ["build.rs", "engine.wasm", "src/config.rs"] {
         println!("cargo:rerun-if-changed={file}");
     }
     let target = env::var("TARGET").unwrap();
@@ -24,10 +22,9 @@ fn main() {
         fs::write(Path::new(&to).join(name), ready).unwrap();
     };
     make("engine.wasm", "engine.cwasm", &os);
-    println!("cargo:rustc-check-cfg=cfg(has_the_older_engine)");
+    println!("cargo:rustc-check-cfg=cfg(has_the_interpreter)");
     if env::var("PROFILE").unwrap() == "debug" {
-        println!("cargo:rustc-cfg=has_the_older_engine");
-        make(COMPAT_ENGINE, "older.cwasm", &os);
+        println!("cargo:rustc-cfg=has_the_interpreter");
         make("engine.wasm", "pulley.cwasm", "macos");
     }
 }

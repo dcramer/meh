@@ -75,10 +75,6 @@ const HOW: &str = r##"- `tools.meh/meh.d.ts` has everything it can use: read it 
 - When they like it, they click Keep it beside this thread. Then this folder isn't needed. Don't commit it unless they ask you to."##;
 const NOT_CHECKED: &str =
     "Its tests, samples and odd situations didn't run: they need the gateway's meh updated.";
-const HAS_THE_OLD_SHAPE: &str = "\
-It has the shape from before `\"api\": 11`, which goes on working, but `meh.d.ts` has the new one: either keep to \
-the names it uses now, or move all of plugin.json and main.ts to the new shape at once.\n";
-
 struct Agreed {
     mark: String,
     package: Package,
@@ -215,10 +211,6 @@ impl LocalDevice {
             },
             None => None,
         };
-        let shape = match kept.as_ref().is_some_and(Package::is_in_the_old_shape) {
-            true => HAS_THE_OLD_SHAPE,
-            false => "",
-        };
         let made = {
             let (folder, name) = (folder.to_owned(), name.to_owned());
             let make = move || make(&tree, &folder, &name, kept.as_ref());
@@ -271,9 +263,6 @@ impl LocalDevice {
                 out["note"] = json!(
                     "Copied existing installed extension; keeping it replaces the installed one."
                 );
-                if !shape.is_empty() {
-                    out["shape_note"] = json!(shape.trim());
-                }
                 out["guide"] = json!(HOW);
             }
         }

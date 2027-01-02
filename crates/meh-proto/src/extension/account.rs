@@ -1,4 +1,4 @@
-use super::{Commands, Service, manifest_compat::account_once_saved, with_its_place};
+use super::{Commands, Service, with_its_place};
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -173,7 +173,13 @@ pub fn saved_with_a_sign_in<'de, D>(from: D) -> Result<Option<Account>, D::Error
 where
     D: Deserializer<'de>,
 {
-    let saved = Option::<Value>::deserialize(from)?.map(account_once_saved);
+    let mut saved = Option::<Value>::deserialize(from)?;
+    let who = saved.as_mut().and_then(|its| its.get_mut("who"));
+    if let Some(who) = who.and_then(Value::as_object_mut)
+        && let Some(at) = who.remove("at")
+    {
+        who.entry("pointer").or_insert(at);
+    }
     let saved = saved.map(serde_json::from_value).transpose();
     saved.map_err(D::Error::custom)
 }
@@ -218,10 +224,6 @@ impl Account {
     pub(super) fn hosts_of_its_service(&self) -> impl Iterator<Item = &str> {
         let signs_in_at = self.resource.is_none().then(|| self.signs_in_at());
         self.hosts().chain(signs_in_at)
-    }
-
-    pub(super) fn is_of_an_older_api(&self) -> bool {
-        self.who.is_none() && !self.hosts.values().any(|word| name_in(word).is_some())
     }
 
     pub fn signs_in_at(&self) -> &str {
@@ -442,10 +444,6 @@ mod tests {
         for word in ["Basic", "Bearer x", "Basic ", "Basic a b", "Basic a:b"] {
             assert_eq!(name_in(word), None, "{word}");
         }
-        assert!(!it.is_of_an_older_api());
-        let who = json!({"url": "https://acme.dev/user", "pointer": "/login"});
-        assert!(!with("who", who).unwrap().is_of_an_older_api());
-        assert!(with("client", json!("")).unwrap().is_of_an_older_api());
     }
 
     #[test]

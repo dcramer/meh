@@ -27,7 +27,7 @@ pub use deleting::{
     delete_with, delete_with_before,
 };
 pub use delivering::starts_what_waits;
-pub use disabled_policy::{refuses_what_waits, stops_there};
+pub use disabled_policy::refuses_what_waits;
 pub use expiring::{auto_expire::count_expiring, expire_threads};
 pub use panel_actions::{TOO_MUCH, does_whats_clicked};
 pub use read_state::{Unheard, hear, read, read_thread, see_in_panel};
@@ -131,7 +131,6 @@ fn is_forgotten(step: &mut Step, thread: ThreadId) -> Result<BTreeSet<DeviceId>>
 }
 
 fn catches_up(view: &mut View, device: DeviceId) {
-    disabled_policy::stops_there(view, device);
     match threads::changes_on(view, device).is_empty() {
         true => archiving::archives_there(view, device),
         false => changing::changes_there(view, device),

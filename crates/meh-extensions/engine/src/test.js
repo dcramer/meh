@@ -1,6 +1,6 @@
 (() => {
   const { wants, calls } = globalThis.__asks;
-  for (const name of ["__asks", "__is_older"]) delete globalThis[name];
+  delete globalThis.__asks;
   const tests = [];
   let samples = {};
   let going = 0;

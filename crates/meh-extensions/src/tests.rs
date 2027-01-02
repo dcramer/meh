@@ -333,10 +333,7 @@ async fn a_search_is_for_a_panel_that_knows_its_api() {
         let manifest = json!({"name": "toy", "description": "", "extensions": {"tools.meh": {
             "api": api, "panel": named, "page": named,
         }}});
-        let draws = match api {
-            11.. => format!("panel: {{ render: () => {view} }}, page: {{ render: () => {view} }}"),
-            _ => format!("panel: () => {view}"),
-        };
+        let draws = format!("panel: {{ render: () => {view} }}, page: {{ render: () => {view} }}");
         let code = format!(
             "import {{ extension, ui }} from \"meh\";\nexport default extension({{ {draws} }});"
         );
@@ -346,8 +343,6 @@ async fn a_search_is_for_a_panel_that_knows_its_api() {
     let trail = "ui.under(null, ui.text(\"Hi\"), { trail: [{ label: \"Hi\" }] })";
     for view in [search, trail] {
         assert_eq!(draw(&with(11, view)).await, Ok(text("Hi")));
-        let older = draw(&with(10, view)).await.unwrap_err();
-        assert!(older.contains("need \"api\": 11"), "{older}");
     }
     let project = project();
     let page = with(11, search)
