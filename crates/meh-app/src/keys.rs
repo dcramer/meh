@@ -2,10 +2,10 @@
 use crate::CloseWindow;
 use crate::{
     ActualSize, ClearTerminal, CloseTabOrWindow, Complete, Confirm, Dismiss, Down, ExpandPane,
-    FindFile, FullScreen, GoIn, GoOut, Jump, NewThread, NextTab, NextThread, NextWaiting, OpenNth,
-    OpenSettings, Pick, PreviousTab, PreviousThread, Quit, ShowKeys, SubmitDialog, Talk,
-    ThreadAbove, ThreadBelow, ToggleConversationView, ToggleSidePanel, ToggleSidebar,
-    ToggleTerminal, Up, ZoomIn, ZoomOut,
+    FindFile, FindInThread, FullScreen, GoIn, GoOut, Jump, NewThread, NextTab, NextThread,
+    NextWaiting, OpenNth, OpenSettings, Pick, PreviousTab, PreviousThread, Quit, ShowKeys,
+    SubmitDialog, Talk, ThreadAbove, ThreadBelow, ToggleConversationView, ToggleSidePanel,
+    ToggleSidebar, ToggleTerminal, Up, ZoomIn, ZoomOut,
 };
 #[cfg(target_os = "macos")]
 use crate::{CloseAll, Dictate, Hide, HideOthers, Minimize, MinimizeAll, ShowEmoji};
@@ -160,6 +160,7 @@ macro_rules! shortcuts {
             }
             if IS_MAC {
                 all.push(KeyBinding::new("cmd-k", ClearTerminal, Some("Terminal")));
+                all.push(KeyBinding::new("cmd-f", NoAction, Some("Terminal")));
             }
             for context in ["List", "List > Input"] {
                 all.push(KeyBinding::new("up", Up, Some(context)));
@@ -188,6 +189,7 @@ shortcuts! {
     main "n" => NewThread, "New thread";
     main "k" => Jump, "Jump to anything";
     main "p" => FindFile, "Find a file";
+    main "f" => FindInThread, "Find in this thread";
     main "i" => Talk, "Talk. Hold, or press to start and stop";
     main "shift-n" => NextWaiting, "Next thread that needs you, or is unread";
     ctrl "tab" => NextThread, "Next thread";
@@ -262,7 +264,9 @@ fn is_for_mac_windows(_: &dyn Action) -> bool {
 
 #[cfg(target_os = "linux")]
 pub fn pressed_outside(pressed: &Keystroke) -> Option<Box<dyn Action>> {
-    shortcut(pressed).filter(|_| pressed.modifiers.control || pressed.key == FULL_SCREEN)
+    shortcut(pressed)
+        .filter(|_| pressed.modifiers.control || pressed.key == FULL_SCREEN)
+        .filter(|action| !action.partial_eq(&FindInThread))
 }
 
 pub fn move_direction(pressed: &Keystroke) -> Option<Direction> {
@@ -337,7 +341,7 @@ mod tests {
         assert_eq!(runs("ctrl-k").unwrap(), Jump.name());
         assert_eq!(runs("ctrl-shift-tab").unwrap(), PreviousThread.name());
         assert_eq!(runs("f11").unwrap(), FullScreen.name());
-        for its_own in ["escape", "ctrl-c", "ctrl-alt-k", "tab", "k"] {
+        for its_own in ["escape", "ctrl-c", "ctrl-f", "ctrl-alt-k", "tab", "k"] {
             assert_eq!(runs(its_own), None, "{its_own}");
         }
     }
@@ -377,6 +381,7 @@ mod tests {
             .map(|its| its.action.name())
             .collect();
         let expected = [
+            FindInThread.name(),
             Talk.name(),
             Dismiss.name(),
             ToggleTerminal.name(),

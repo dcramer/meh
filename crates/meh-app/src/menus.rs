@@ -1,7 +1,7 @@
 use crate::{
-    About, ActualSize, CloseAll, CloseTabOrWindow, ExpandPane, FindFile, Hide, HideOthers, Jump,
-    Minimize, MinimizeAll, NewThread, NextTab, NextThread, NextWaiting, OpenNth, OpenSettings,
-    PreviousTab, PreviousThread, Quit, ShowAll, ShowKeys, ThreadAbove, ThreadBelow,
+    About, ActualSize, CloseAll, CloseTabOrWindow, ExpandPane, FindFile, FindInThread, Hide,
+    HideOthers, Jump, Minimize, MinimizeAll, NewThread, NextTab, NextThread, NextWaiting, OpenNth,
+    OpenSettings, PreviousTab, PreviousThread, Quit, ShowAll, ShowKeys, ThreadAbove, ThreadBelow,
     ToggleConversationView, ToggleSidePanel, ToggleSidebar, ToggleTerminal, ZoomIn, ZoomOut,
     ZoomWindow,
     shell::{At, come_back},
@@ -105,6 +105,7 @@ fn menus() -> Vec<Menu> {
         Menu::new("Thread").items([
             MenuItem::action("New thread", NewThread),
             MenuItem::action("Jump to anything", Jump),
+            MenuItem::action("Find in this thread", FindInThread),
             MenuItem::action("Find a file", FindFile),
             MenuItem::action("Next thread that needs you, or is unread", NextWaiting),
             MenuItem::action("Next thread", NextThread),
