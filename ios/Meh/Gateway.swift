@@ -60,6 +60,10 @@ extension PinnedArtifact: Identifiable {}
 extension ProjectInfo: Identifiable {}
 extension SidebarArtifact: Identifiable {}
 extension SidebarSection: Identifiable {}
+extension ThreadArtifactItem: Identifiable {}
+extension ThreadArtifactsSheet: Identifiable {
+    var id: String { thread }
+}
 
 extension SidebarRow: Identifiable {
     var canMove: Bool { !moves.isEmpty }
@@ -357,6 +361,7 @@ final class Gateway {
     var canCreateSpace = false
     var spaceForm: SpaceFormState?
     var permissionSheet: PermissionSheetState?
+    var threadArtifacts: ThreadArtifactsSheet?
     var words: [SpeechWord] = []
     var profiles: [ProfileInfo] = []
     var connectors: [ConnectorInfo] = []
@@ -1015,6 +1020,8 @@ final class Gateway {
         case "finding":
             if said["thread"] as? String == findsIn, let its = said["finding"] as? [String: Any] { finding = Finding(its) }
         case "found": found = Self.read(SearchResults.self, from: data)
+        case "thread_artifacts": threadArtifacts = Self.read(ThreadArtifactsSheet.self, from: data)
+        case "thread_artifacts_closed": threadArtifacts = nil
         case "start_over": startOver = said["project"] as? String
         case "left": left = said["project"] as? String ?? ""
         case "sign_in":
@@ -1209,6 +1216,7 @@ final class Gateway {
         isSynced = false
         pinnedPages = []
         pinnedArtifacts = []
+        threadArtifacts = nil
         pageGroups = []
         unpinnedPagesUnread = nil
         newNeedsProject = false

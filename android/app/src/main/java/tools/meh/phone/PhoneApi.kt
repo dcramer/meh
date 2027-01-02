@@ -106,6 +106,25 @@ data class ArtifactMenuItem(
 )
 
 @Serializable
+sealed interface ArtifactOverflowAction {
+    @Serializable
+    @SerialName("show_more")
+    data class ShowMore(
+        val count: Long
+    ) : ArtifactOverflowAction
+
+    @Serializable
+    @SerialName("show_less")
+    data object ShowLess : ArtifactOverflowAction
+
+    @Serializable
+    @SerialName("show_all")
+    data class ShowAll(
+        val total: Long
+    ) : ArtifactOverflowAction
+}
+
+@Serializable
 data class CleanedUp(
     val freed: String,
     val threads: List<LoadThread>
@@ -590,6 +609,7 @@ data class SidebarPageGroup(
 data class SidebarRow(
     val adopters: List<String>,
     val aloud: String,
+    @SerialName("artifact_overflow") val artifactOverflow: ArtifactOverflowAction?,
     val artifacts: List<SidebarArtifact>,
     val asks: String?,
     val detail: String,
@@ -674,6 +694,23 @@ sealed interface Standing {
         val why: String
     ) : Standing
 }
+
+@Serializable
+data class ThreadArtifactItem(
+    @SerialName("has_errors") val hasErrors: Boolean,
+    val icon: String,
+    val id: String,
+    @SerialName("is_archived") val isArchived: Boolean,
+    val menu: List<List<ArtifactMenuItem>>,
+    val name: String
+)
+
+@Serializable
+data class ThreadArtifactsSheet(
+    val artifacts: List<ThreadArtifactItem>,
+    val thread: String,
+    val title: String
+)
 
 @Serializable
 data class ThreadInfo(

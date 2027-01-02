@@ -16,7 +16,7 @@ use crate::{
     skill_dialog::SkillDialog,
     theme::{look, menu_row_ground},
     ui::{
-        self, Unavailable as _, Weight,
+        self, Ring as _, Unavailable as _, Weight,
         dialog::{self, BadgeTone, DialogFrame, DialogSize, Header, scroll_bar},
         rows::needs_you,
         sentence,
@@ -199,6 +199,17 @@ enum Shape {
     BesidePreview,
 }
 
+#[derive(Clone, Copy)]
+pub struct ArtifactLine {
+    pub thread: ThreadId,
+    pub id: meh_proto::id::ArtifactId,
+    pub has_errors: bool,
+    pub is_pinned: bool,
+    pub is_archived: bool,
+    pub is_split_open: bool,
+    pub can_operate: bool,
+}
+
 #[derive(Clone, Default)]
 pub struct Line {
     pub icon: Option<&'static str>,
@@ -231,6 +242,8 @@ pub struct Line {
     pub key: Option<char>,
     pub tail: Option<Tail>,
     pub pin: Option<(ExtensionId, Option<meh_proto::extension::PageId>, bool)>,
+    pub artifact: Option<ArtifactLine>,
+    pub stays_open: bool,
     pub sits: Sits,
     pub inside: Vec<Line>,
     pub then: Option<Then>,
@@ -352,6 +365,11 @@ pub enum Kind {
     Mentions,
     Servers,
     Pages(Point<Pixels>),
+    ThreadArtifacts {
+        thread: ThreadId,
+        at: Point<Pixels>,
+        shows_archived: bool,
+    },
 }
 
 pub struct List {
@@ -1132,26 +1150,43 @@ impl Shell {
 
     pub fn pick_by_key(&mut self, key: char, window: &mut Window, cx: &mut Context<Self>) {
         let lines = self.lines(cx);
-        let line = lines
+        if let Some(line) = lines
             .into_iter()
             .flat_map(|line| {
                 let inside = line.inside.clone();
                 std::iter::once(line).chain(inside)
             })
-            .find(|line| line.key == Some(key));
-        if let Some(run) = line.and_then(|line| line.then) {
-            self.take(&run, window, cx);
+            .find(|line| line.key == Some(key))
+            && let Some(run) = line.then
+        {
+            self.take_line(&run, line.stays_open, window, cx);
         }
     }
 
     fn take(&mut self, run: &Then, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(Overlay::List(list)) = &self.over
-            && matches!(list.kind, Kind::Picker(_))
+        self.take_line(run, false, window, cx);
+    }
+
+    fn take_line(
+        &mut self,
+        run: &Then,
+        stays_open: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if stays_open
+            || matches!(&self.over, Some(Overlay::List(list)) if matches!(list.kind, Kind::Picker(_)))
         {
-            if let Some(field) = list.field.clone() {
+            let field = match &self.over {
+                Some(Overlay::List(list)) => list.field.clone(),
+                _ => None,
+            };
+            run(self, window, cx);
+            if let Some(field) = field {
                 field.update(cx, |field, cx| field.focus(window, cx));
             }
-            return run(self, window, cx);
+            cx.notify();
+            return;
         }
         let opener = self.opener.clone();
         self.over = None;
@@ -1470,7 +1505,13 @@ impl Shell {
             return lines;
         }
         let mut lines = match typed.trim() {
-            "" if matches!(list.kind, Kind::Picker(_) | Kind::Pages(_)) => lines,
+            "" if matches!(
+                list.kind,
+                Kind::Picker(_) | Kind::Pages(_) | Kind::ThreadArtifacts { .. }
+            ) =>
+            {
+                lines
+            }
             "" => only_likely(lines),
             typed => found(lines, typed),
         };
@@ -1499,6 +1540,11 @@ impl Shell {
             Kind::Mentions => self.mention_lines(self.composing(), cx),
             Kind::Servers => self.server_lines(cx),
             Kind::Pages(_) => self.page_lines(cx),
+            Kind::ThreadArtifacts {
+                thread,
+                shows_archived,
+                ..
+            } => self.thread_artifact_lines(*thread, *shows_archived, cx),
         }
     }
 
@@ -1524,10 +1570,11 @@ impl Shell {
                 cx.notify();
             }
         } else if let Some(to) = next(&lines, Some(list.chosen).filter(|at| *at != NOTHING), by) {
-            let of_pages = matches!(list.kind, Kind::Pages(_));
+            let keeps_search_focus =
+                matches!(list.kind, Kind::Pages(_) | Kind::ThreadArtifacts { .. });
             let field = list.field.clone();
             self.choose(to);
-            if of_pages {
+            if keeps_search_focus {
                 self.focus_list(field.as_ref(), window, cx);
             }
             cx.notify();
@@ -1565,8 +1612,8 @@ impl Shell {
                 let inside = list.inside.as_ref();
                 let inside = inside.and_then(|i| lines.get(i.of)?.inside.get(i.chosen?));
                 let line = inside.or_else(|| lines.get(list.chosen));
-                match line.and_then(|line| line.then.clone()) {
-                    Some(run) => self.take(&run, window, cx),
+                match line.and_then(|line| line.then.clone().map(|run| (run, line.stays_open))) {
+                    Some((run, stays_open)) => self.take_line(&run, stays_open, window, cx),
                     None => self.go_in(cx),
                 }
             }
@@ -1986,7 +2033,7 @@ impl Shell {
             Kind::Profiles | Kind::Device => (px(320.), px(420.)),
             Kind::Devices => (devices::WIDTH, px(420.)),
             Kind::Projects | Kind::Computers => (px(340.), px(420.)),
-            Kind::Choices | Kind::Pages(_) => (px(300.), px(420.)),
+            Kind::Choices | Kind::Pages(_) | Kind::ThreadArtifacts { .. } => (px(300.), px(420.)),
             Kind::Listeners => (px(380.), px(420.)),
             Kind::Habitats(_) | Kind::Channels => (px(310.), px(420.)),
             Kind::Themes => (themes::WIDTH, px(420.)),
@@ -2154,11 +2201,25 @@ impl Shell {
             })
             .child(self.spots.record_borderless("list".into()))
             .on_mouse_down_out(cx.listener(|shell, event: &MouseDownEvent, window, cx| {
-                let inside = match &shell.over {
-                    Some(Overlay::List(list)) => list.inside.is_some(),
-                    _ => false,
+                let (inside, thread_artifacts) = match &shell.over {
+                    Some(Overlay::List(list)) => (
+                        list.inside.is_some(),
+                        match list.kind {
+                            Kind::ThreadArtifacts { thread, .. } => Some(thread),
+                            _ => None,
+                        },
+                    ),
+                    _ => (false, None),
                 };
                 if shell.is_over_server_field(event.position) {
+                    return;
+                }
+                if let Some(thread) = thread_artifacts
+                    && shell.spots.has(
+                        SharedString::from(format!("thread-art-more-link-{thread}")),
+                        event.position,
+                    )
+                {
                     return;
                 }
                 if !inside || !shell.spots.has("inside", event.position) {
@@ -2194,7 +2255,7 @@ impl Shell {
                 .snap_to_window_with_margin(px(8.))
                 .child(box_)
                 .into_any_element(),
-            Kind::Pages(at) => anchored()
+            Kind::Pages(at) | Kind::ThreadArtifacts { at, .. } => anchored()
                 .position(*at)
                 .snap_to_window_with_margin(px(8.))
                 .child(box_)
@@ -2472,12 +2533,95 @@ impl Shell {
         let has_room = shape != Shape::BesidePreview || line.age.is_empty();
         let has_right = has_room && !line.right.is_empty();
         let run = line.then.clone();
+        let stays_open = line.stays_open;
+        let artifact = line.artifact;
         let id = match level {
             Level::List => ("line", at),
             Level::Inside => ("line-inside", at),
         };
+        let art_spot = artifact.map(|art| SharedString::from(format!("list-art-row-{}", art.id)));
+        let art_actions = artifact.map(|art| {
+            let spot_for_menu = art_spot.clone().unwrap();
+            let pin_btn = (!art.is_archived && art.can_operate).then(|| {
+                let (icon_name, does) = match art.is_pinned {
+                    true => ("pinned", "Unpin"),
+                    false => ("pin", "Pin"),
+                };
+                let icon = ui::icon(icon_name).size(px(14.)).text_color(look.quiet);
+                let says = format!("{does} {}", line.title);
+                ui::icon_button_with(icon, ("art-pin", at), says, &self.holes, cx)
+                    .size(px(22.))
+                    .when(!chosen && !art.is_pinned, |pin| {
+                        pin.hide_until_focused(look.focus)
+                    })
+                    .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    })
+                    .on_action(cx.listener(move |shell, _: &crate::Confirm, window, cx| {
+                        shell.pin_artifact(art.id, !art.is_pinned, window, cx);
+                    }))
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        cx.stop_propagation();
+                        shell.pin_artifact(art.id, !art.is_pinned, window, cx);
+                    }))
+            });
+            let spot_for_confirm = spot_for_menu.clone();
+            let more_btn = ui::icon_button(
+                ("art-more", at),
+                "ellipsis",
+                format!("More for {}", line.title),
+                &self.holes,
+                cx,
+            )
+            .size(px(22.))
+            .when(!chosen, |more| more.hide_until_focused(look.focus))
+            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            })
+            .on_action(cx.listener(move |shell, _: &crate::Confirm, window, cx| {
+                let at = shell.spots.menu(spot_for_confirm.clone());
+                shell.show_artifact_menu(
+                    art.id,
+                    crate::panel::artifact_menu::ArtifactMenuPlace::SidebarSpace {
+                        thread: art.thread,
+                    },
+                    at,
+                    window,
+                    cx,
+                );
+            }))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                cx.stop_propagation();
+                let at = shell.spots.menu(spot_for_menu.clone());
+                shell.show_artifact_menu(
+                    art.id,
+                    crate::panel::artifact_menu::ArtifactMenuPlace::SidebarSpace {
+                        thread: art.thread,
+                    },
+                    at,
+                    window,
+                    cx,
+                );
+            }));
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(2.))
+                .when(art.has_errors && !art.is_archived, |el| {
+                    el.child(ui::dot(look.failed).size(px(5.5)).mr(px(3.)).flex_none())
+                })
+                .children(pin_btn)
+                .child(more_btn)
+        });
         ui::item(id, chosen, cx)
             .named(line.title.clone())
+            .when(
+                artifact.is_some_and(|art| art.is_split_open) && !chosen,
+                |row| row.bg(look.hover),
+            )
             .when_some(line.ticks, |row, on| {
                 let row = row.role(Role::MenuItemCheckBox);
                 row.aria_toggled(on.into())
@@ -2489,6 +2633,9 @@ impl Shell {
             .flex_none()
             .when(opens, |row| {
                 row.child(self.spots.record_borderless(("opens", at).into()))
+            })
+            .when_some(art_spot, |row, spot| {
+                row.child(self.spots.record_borderless(spot.into()))
             })
             .when_some(ring_id, |row, ring_id| {
                 row.child(self.spots.record_borderless(ring_id))
@@ -2551,6 +2698,7 @@ impl Shell {
                 line.pin
                     .map(|pin| self.render_pin(at, &line.title, pin, chosen, cx)),
             )
+            .children(art_actions)
             .on_mouse_move(cx.listener(move |shell, event: &MouseMoveEvent, _, cx| {
                 shell.point_at(level, at, event.position.x, cx)
             }))
@@ -2560,18 +2708,31 @@ impl Shell {
                 }
             }))
             .when_some(
-                match line.place {
-                    Some(Place::Artifact(artifact_id)) => Some(artifact_id),
-                    _ => None,
-                },
-                |row, artifact_id| {
+                artifact
+                    .map(|art| {
+                        (
+                            art.id,
+                            crate::panel::artifact_menu::ArtifactMenuPlace::SidebarSpace {
+                                thread: art.thread,
+                            },
+                        )
+                    })
+                    .or(match line.place {
+                        Some(Place::Artifact(artifact_id)) => Some((
+                            artifact_id,
+                            crate::panel::artifact_menu::ArtifactMenuPlace::SidebarPinned,
+                        )),
+                        _ => None,
+                    }),
+                |row, (artifact_id, place)| {
                     row.on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
+                            window.prevent_default();
                             cx.stop_propagation();
                             shell.show_artifact_menu(
                                 artifact_id,
-                                crate::panel::artifact_menu::ArtifactMenuPlace::SidebarPinned,
+                                place,
                                 event.position,
                                 window,
                                 cx,
@@ -2580,9 +2741,17 @@ impl Shell {
                     )
                 },
             )
-            .on_click(cx.listener(move |shell, _, window, cx| match &run {
-                Some(run) => shell.take(run, window, cx),
-                None => shell.open_inside(at, None, cx),
+            .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
+                if let Some(art) = artifact {
+                    let expanded = event.modifiers().secondary(cx) || event.modifiers().control;
+                    shell.dismiss(window, cx);
+                    shell.open_sidebar_artifact(art.thread, art.id, expanded, window, cx);
+                } else {
+                    match &run {
+                        Some(run) => shell.take_line(run, stays_open, window, cx),
+                        None => shell.open_inside(at, None, cx),
+                    }
+                }
             }))
             .into_any_element()
     }
@@ -3123,6 +3292,7 @@ impl Kind {
             Self::Profiles => "profiles",
             Self::Themes => "themes",
             Self::Pages(_) => "pages",
+            Self::ThreadArtifacts { .. } => return Some("Search artifacts".into()),
             Self::Menu { of, .. } => (*of)?,
             Self::Picker(its) => return its.searches(),
             Self::Device

@@ -19,5 +19,6 @@ class PhoneApiTest {
         reads<List<List<ArtifactMenuItem>>>("artifact_menu")
         reads<SearchResults>("search_results")
         reads<DeviceLoad>("device_load")
+        reads<ThreadArtifactsSheet>("thread_artifacts")
     }
 }

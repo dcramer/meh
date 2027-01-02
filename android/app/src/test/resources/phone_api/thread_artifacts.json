@@ -1,0 +1,172 @@
+[
+  {
+    "thread": "01MB7PZCP4K48AX857ANA442AE",
+    "title": "Launch",
+    "artifacts": [
+      {
+        "id": "01MB7PZCP4K48AX857ANA442AE",
+        "name": "Latency",
+        "icon": "layout-grid",
+        "has_errors": true,
+        "is_archived": false,
+        "menu": [
+          [
+            {
+              "name": "Do it",
+              "icon": "pin",
+              "is_destructive": false,
+              "action": {
+                "type": "open"
+              }
+            },
+            {
+              "name": "Do it",
+              "icon": "pin",
+              "is_destructive": false,
+              "action": {
+                "type": "ask"
+              }
+            },
+            {
+              "name": "Do it",
+              "icon": "pin",
+              "is_destructive": false,
+              "action": {
+                "type": "pin",
+                "pinned": true
+              }
+            },
+            {
+              "name": "Do it",
+              "icon": "pin",
+              "is_destructive": false,
+              "action": {
+                "type": "move_to",
+                "thread": "01MB7PZCP4K48AX857ANA442AE"
+              }
+            },
+            {
+              "name": "Do it",
+              "icon": "pin",
+              "is_destructive": false,
+              "action": {
+                "type": "archive"
+              }
+            },
+            {
+              "name": "Do it",
+              "icon": "pin",
+              "is_destructive": false,
+              "action": {
+                "type": "restore"
+              }
+            },
+            {
+              "name": "Do it",
+              "icon": "pin",
+              "is_destructive": false,
+              "action": {
+                "type": "rename"
+              }
+            },
+            {
+              "name": "Do it",
+              "icon": "pin",
+              "is_destructive": false,
+              "action": {
+                "type": "open_extension",
+                "extension_id": "own:share"
+              }
+            },
+            {
+              "name": "Do it",
+              "icon": "pin",
+              "is_destructive": false,
+              "action": {
+                "type": "open_thread",
+                "thread": "01MB7PZCP4K48AX857ANA442AE"
+              }
+            },
+            {
+              "name": "Do it",
+              "icon": "pin",
+              "is_destructive": false,
+              "action": {
+                "type": "submenu",
+                "groups": [
+                  [
+                    {
+                      "name": "Do it",
+                      "icon": "pin",
+                      "is_destructive": false,
+                      "action": {
+                        "type": "show_history"
+                      }
+                    },
+                    {
+                      "name": "Do it",
+                      "icon": "pin",
+                      "is_destructive": false,
+                      "action": {
+                        "type": "view_source"
+                      }
+                    },
+                    {
+                      "name": "Do it",
+                      "icon": "pin",
+                      "is_destructive": false,
+                      "action": {
+                        "type": "export_html"
+                      }
+                    },
+                    {
+                      "name": "Do it",
+                      "icon": "pin",
+                      "is_destructive": false,
+                      "action": {
+                        "type": "reload"
+                      }
+                    },
+                    {
+                      "name": "Do it",
+                      "icon": "pin",
+                      "is_destructive": false,
+                      "action": {
+                        "type": "pause_inspection"
+                      }
+                    },
+                    {
+                      "name": "Do it",
+                      "icon": "pin",
+                      "is_destructive": false,
+                      "action": {
+                        "type": "resume_inspection"
+                      }
+                    }
+                  ]
+                ]
+              }
+            },
+            {
+              "name": "Do it",
+              "icon": "pin",
+              "is_destructive": true,
+              "action": {
+                "type": "delete"
+              }
+            }
+          ],
+          []
+        ]
+      },
+      {
+        "id": "01MB7PZCP4K48AX857ANA442A1",
+        "name": "Old chart",
+        "icon": "chart-column",
+        "has_errors": false,
+        "is_archived": true,
+        "menu": []
+      }
+    ]
+  }
+]

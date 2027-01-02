@@ -131,6 +131,37 @@ impl Hidden {
 
 pub const MAX_SIDEBAR_ARTIFACTS: usize = 5;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArtifactOverflow {
+    ShowMore(usize),
+    ShowLess,
+    ShowAll(usize),
+}
+
+impl ArtifactOverflow {
+    pub fn label(self) -> String {
+        match self {
+            Self::ShowMore(count) => format!("Show {count} more"),
+            Self::ShowLess => "Show less".to_owned(),
+            Self::ShowAll(total) => format!("All {total}…"),
+        }
+    }
+}
+
+pub fn artifact_overflow(shown: usize, total: usize) -> Option<ArtifactOverflow> {
+    if total <= MAX_SIDEBAR_ARTIFACTS {
+        return None;
+    }
+    if crate::filter_threshold::is_many(total) {
+        return Some(ArtifactOverflow::ShowAll(total));
+    }
+    if shown < total {
+        Some(ArtifactOverflow::ShowMore(total - shown))
+    } else {
+        Some(ArtifactOverflow::ShowLess)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SidebarArtifact {
     pub id: meh_proto::id::ArtifactId,
@@ -171,6 +202,7 @@ pub struct Showing {
     pub folded_groups: BTreeSet<Group>,
     pub expanded_artifacts: BTreeSet<ThreadId>,
     pub collapsed_artifacts: BTreeSet<ThreadId>,
+    pub expanded_all_artifacts: BTreeSet<ThreadId>,
     pub unsent: BTreeSet<ThreadId>,
 }
 
@@ -193,13 +225,31 @@ impl Showing {
         }
     }
 
+    pub fn is_artifacts_showing_all(&self, thread: ThreadId, total_artifacts: usize) -> bool {
+        total_artifacts > MAX_SIDEBAR_ARTIFACTS
+            && !crate::filter_threshold::is_many(total_artifacts)
+            && self.expanded_all_artifacts.contains(&thread)
+    }
+
+    pub fn set_artifacts_showing_all(&mut self, thread: ThreadId, all: bool) {
+        if all {
+            self.expanded_all_artifacts.insert(thread);
+        } else {
+            self.expanded_all_artifacts.remove(&thread);
+        }
+    }
+
     pub fn toggle_artifacts_expanded(&mut self, thread: ThreadId, is_space: bool, is_active: bool) {
+        let was_expanded = self.is_artifacts_expanded(thread, is_space, is_active);
         if is_space && is_active {
             if !self.collapsed_artifacts.remove(&thread) {
                 self.collapsed_artifacts.insert(thread);
             }
         } else if !self.expanded_artifacts.remove(&thread) {
             self.expanded_artifacts.insert(thread);
+        }
+        if was_expanded {
+            self.expanded_all_artifacts.remove(&thread);
         }
     }
     pub fn state(&self, thread: ThreadId, listed: &Listed) -> State {
@@ -252,7 +302,7 @@ struct Icons {
 }
 
 impl Icons {
-    fn of(index: &Index) -> Self {
+    fn of(index: &Index, showing: &Showing) -> Self {
         let mut grouped: BTreeMap<ThreadId, Vec<&meh_proto::artifact::ArtifactSummary>> =
             BTreeMap::new();
         for summary in index.artifacts.values() {
@@ -270,9 +320,14 @@ impl Icons {
                     .then_with(|| a.id.cmp(&b.id))
             });
             let total = all.len();
+            let limit = if showing.is_artifacts_showing_all(owner, total) {
+                total
+            } else {
+                MAX_SIDEBAR_ARTIFACTS
+            };
             let capped = all
                 .into_iter()
-                .take(MAX_SIDEBAR_ARTIFACTS)
+                .take(limit)
                 .map(|summary| SidebarArtifact {
                     id: summary.id,
                     name: summary.name.clone(),
@@ -323,7 +378,7 @@ impl Icons {
 
 pub fn sections(index: &Index, showing: &Showing, now: u64) -> Vec<Section> {
     let families = families(index, showing);
-    let icons = Icons::of(index);
+    let icons = Icons::of(index, showing);
     let selected = showing.open.and_then(|id| top_of(index, showing, id));
     let hide_after_ms = index.state.advanced.hide_read_after_ms();
     let mut spaces = vec![];
@@ -1109,7 +1164,7 @@ pub(crate) mod tests {
     }
 
     fn single_row(index: &Index, showing: &Showing, thread: ThreadId, now: u64) -> Row {
-        let icons = Icons::of(index);
+        let icons = Icons::of(index, showing);
         row(index, showing, thread, &icons, now)
     }
 
@@ -2705,6 +2760,98 @@ pub(crate) mod tests {
         assert_eq!(
             owner_of_artifact(&bench.index, oldest_active_id),
             Some(space_thread)
+        );
+    }
+
+    #[test]
+    fn artifact_overflow_splits_inline_at_few_and_resets_on_chevron_collapse() {
+        assert_eq!(artifact_overflow(5, 5), None);
+        assert_eq!(artifact_overflow(5, 7), Some(ArtifactOverflow::ShowMore(2)));
+        assert_eq!(ArtifactOverflow::ShowMore(2).label(), "Show 2 more");
+        assert_eq!(artifact_overflow(7, 7), Some(ArtifactOverflow::ShowLess));
+        assert_eq!(ArtifactOverflow::ShowLess.label(), "Show less");
+        assert_eq!(artifact_overflow(5, 9), Some(ArtifactOverflow::ShowAll(9)));
+        assert_eq!(ArtifactOverflow::ShowAll(9).label(), "All 9…");
+
+        let mut bench = Bench::new();
+        let (_space_id, space_thread) = bench.space("Launch");
+        for i in 0..7u64 {
+            let id = meh_proto::id::ArtifactId::made_at(300 + i);
+            bench.index.artifacts.insert(
+                id,
+                meh_proto::artifact::ArtifactSummary {
+                    id,
+                    kind: meh_proto::artifact::ArtifactKind::Widget,
+                    owner: space_thread,
+                    owner_device: None,
+                    ownership_generation: 0,
+                    name: format!("Widget {i}"),
+                    icon: None,
+                    latest_version: 1,
+                    state_schema_version: 1,
+                    state_rev: 0,
+                    has_errors: false,
+                    is_sandboxed: false,
+                    created_at_ms: i,
+                    updated_at_ms: 1000 + i,
+                    archived_at_ms: None,
+                },
+            );
+        }
+
+        let mut showing = Showing::default();
+        let rows = sections(&bench.index, &showing, 0);
+        assert_eq!(rows[0].rows[0].artifacts.len(), MAX_SIDEBAR_ARTIFACTS);
+        assert_eq!(rows[0].rows[0].total_artifacts, 7);
+
+        showing.set_artifacts_showing_all(space_thread, true);
+        let rows = sections(&bench.index, &showing, 0);
+        assert_eq!(rows[0].rows[0].artifacts.len(), 7);
+        assert_eq!(
+            artifact_overflow(
+                rows[0].rows[0].artifacts.len(),
+                rows[0].rows[0].total_artifacts
+            ),
+            Some(ArtifactOverflow::ShowLess)
+        );
+
+        showing.toggle_artifacts_expanded(space_thread, true, true);
+        assert!(!showing.is_artifacts_showing_all(space_thread, 7));
+        let rows = sections(&bench.index, &showing, 0);
+        assert_eq!(rows[0].rows[0].artifacts.len(), MAX_SIDEBAR_ARTIFACTS);
+
+        for i in 7..9u64 {
+            let id = meh_proto::id::ArtifactId::made_at(300 + i);
+            bench.index.artifacts.insert(
+                id,
+                meh_proto::artifact::ArtifactSummary {
+                    id,
+                    kind: meh_proto::artifact::ArtifactKind::Widget,
+                    owner: space_thread,
+                    owner_device: None,
+                    ownership_generation: 0,
+                    name: format!("Widget {i}"),
+                    icon: None,
+                    latest_version: 1,
+                    state_schema_version: 1,
+                    state_rev: 0,
+                    has_errors: false,
+                    is_sandboxed: false,
+                    created_at_ms: i,
+                    updated_at_ms: 1000 + i,
+                    archived_at_ms: None,
+                },
+            );
+        }
+        showing.set_artifacts_showing_all(space_thread, true);
+        let rows = sections(&bench.index, &showing, 0);
+        assert_eq!(rows[0].rows[0].artifacts.len(), MAX_SIDEBAR_ARTIFACTS);
+        assert_eq!(
+            artifact_overflow(
+                rows[0].rows[0].artifacts.len(),
+                rows[0].rows[0].total_artifacts
+            ),
+            Some(ArtifactOverflow::ShowAll(9))
         );
     }
 }

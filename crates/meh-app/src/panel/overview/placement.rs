@@ -67,6 +67,7 @@ impl Shell {
         cx.notify();
     }
 
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn show_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.side.thread.is_none() || self.is_overview_shown(window) {
             return;

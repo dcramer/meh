@@ -25,6 +25,7 @@ pub enum PhoneEvent {
     Standing(GatewayStatus),
     DeviceLoad(Box<DeviceLoad>),
     Found(SearchResults),
+    ThreadArtifacts(ThreadArtifactsSheet),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

@@ -543,3 +543,108 @@ fn an_artifact_of_a_kind_this_app_doesnt_know_asks_for_an_update() {
     assert_eq!(shown["error"], "Update meh to see this.", "{shown}");
     assert_eq!(actor.artifact.loaded_version(), None);
 }
+
+#[test]
+fn sidebar_artifact_overflow_toggles_inline_and_opens_thread_artifacts_sheet() {
+    let mut its = shown();
+    let thread = its.thread;
+    for i in 0..7u64 {
+        add_artifact(
+            &mut its.bench,
+            ArtifactId::made_at(400 + i),
+            &format!("Chart {i}"),
+            thread,
+        );
+    }
+    its.bench.actor.dirty = true;
+    its.draws();
+
+    let find_row = |heard: &[Value]| -> Value {
+        let view = heard
+            .iter()
+            .rev()
+            .find(|ev| ev["heard"] == "view")
+            .expect("view event");
+        view["sections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|s| s["rows"].as_array().unwrap())
+            .find(|r| r["thread"] == thread.to_string())
+            .expect("thread row")
+            .clone()
+    };
+
+    let row = find_row(&its.heard);
+    assert_eq!(row["artifacts"].as_array().unwrap().len(), 5);
+    assert_eq!(
+        row["artifact_overflow"],
+        json!({"type": "show_more", "count": 2})
+    );
+
+    its.heard.clear();
+    its.ask(json!({"ask": "toggle_thread_artifacts_all", "thread": thread}));
+    let row = find_row(&its.heard);
+    assert_eq!(row["artifacts"].as_array().unwrap().len(), 7);
+    assert_eq!(row["artifact_overflow"], json!({"type": "show_less"}));
+
+    its.ask(json!({"ask": "toggle_thread_artifacts", "thread": thread}));
+    its.heard.clear();
+    its.ask(json!({"ask": "toggle_thread_artifacts", "thread": thread}));
+    let row = find_row(&its.heard);
+    assert_eq!(row["artifacts"].as_array().unwrap().len(), 5);
+    assert_eq!(
+        row["artifact_overflow"],
+        json!({"type": "show_more", "count": 2})
+    );
+
+    for i in 7..10u64 {
+        add_artifact(
+            &mut its.bench,
+            ArtifactId::made_at(400 + i),
+            &format!("Chart {i}"),
+            thread,
+        );
+    }
+    let archived_id = ArtifactId::made_at(499);
+    add_artifact(&mut its.bench, archived_id, "Archived Chart", thread);
+    its.bench
+        .actor
+        .board
+        .index
+        .beneath(|idx| idx.artifacts.get_mut(&archived_id).unwrap().archived_at_ms = Some(10));
+    its.heard.clear();
+    its.bench.actor.dirty = true;
+    its.draws();
+    let row = find_row(&its.heard);
+    assert_eq!(row["artifacts"].as_array().unwrap().len(), 5);
+    assert_eq!(
+        row["artifact_overflow"],
+        json!({"type": "show_all", "total": 10})
+    );
+
+    its.heard.clear();
+    its.ask(json!({"ask": "open_thread_artifacts", "thread": thread}));
+    let sheet = its
+        .heard
+        .iter()
+        .rev()
+        .find(|ev| ev["heard"] == "thread_artifacts")
+        .expect("thread_artifacts event");
+    assert_eq!(sheet["thread"], thread.to_string());
+    let items = sheet["artifacts"].as_array().unwrap();
+    assert_eq!(items.len(), 11);
+    assert_eq!(
+        items.iter().filter(|it| it["is_archived"] == true).count(),
+        1
+    );
+
+    its.ask(json!({"ask": "close_thread_artifacts"}));
+    its.heard.clear();
+    its.bench.actor.dirty = true;
+    its.draws();
+    assert!(
+        !its.heard.iter().any(|ev| ev["heard"] == "thread_artifacts"),
+        "closed sheet must not emit updates"
+    );
+}

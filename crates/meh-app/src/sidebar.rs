@@ -1021,7 +1021,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Div {
         let look = look(cx);
-        let extra = total_artifacts.saturating_sub(artifacts.len());
+        let overflow = sidebar::artifact_overflow(artifacts.len(), total_artifacts);
         div()
             .ml(px(17.))
             .pl(px(10.))
@@ -1138,25 +1138,57 @@ impl Shell {
                     el.on_drag(drag, self.tab_drag_constructor(cx))
                 })
             }))
-            .when(extra > 0, |col| {
-                let label = format!("{extra} more…");
+            .when_some(overflow, |col, overflow| {
+                let label = overflow.label();
+                let spot_id = SharedString::from(format!("thread-art-more-link-{thread}"));
+                let click_spot = spot_id.clone();
+                let is_popover_open = matches!(
+                    &self.over,
+                    Some(Overlay::List(list))
+                        if matches!(list.kind, Kind::ThreadArtifacts { thread: open, .. } if open == thread)
+                );
                 col.child(
-                    ui::quiet_row(
-                        div().id(SharedString::from(format!("thread-art-more-link-{thread}"))),
-                        label.clone(),
-                        &look,
-                    )
-                    .flex()
-                    .items_center()
-                    .h(px(24.))
-                    .px(px(6.))
-                    .rounded(ui::corner::CONTROL)
-                    .text_size(ui::text::NOTE)
-                    .on_click(cx.listener(move |shell, _, window, cx| {
-                        shell.go_to_conversation(thread, window, cx);
-                        shell.show_overview(window, cx);
-                    }))
-                    .child(label),
+                    ui::quiet_row(div().id(spot_id.clone()), label.clone(), &look)
+                        .relative()
+                        .flex()
+                        .items_center()
+                        .h(px(24.))
+                        .px(px(6.))
+                        .rounded(ui::corner::CONTROL)
+                        .text_size(ui::text::NOTE)
+                        .when(is_popover_open, |row| row.bg(look.hover).text_color(look.text))
+                        .child(self.spots.record(spot_id.into()))
+                        .on_click(cx.listener(move |shell, _, window, cx| match overflow {
+                            sidebar::ArtifactOverflow::ShowMore(_) => {
+                                shell.showing.set_artifacts_showing_all(thread, true);
+                                cx.notify();
+                            }
+                            sidebar::ArtifactOverflow::ShowLess => {
+                                shell.showing.set_artifacts_showing_all(thread, false);
+                                cx.notify();
+                            }
+                            sidebar::ArtifactOverflow::ShowAll(_) => {
+                                if matches!(
+                                    &shell.over,
+                                    Some(Overlay::List(list))
+                                        if matches!(list.kind, Kind::ThreadArtifacts { thread: open, .. } if open == thread)
+                                ) {
+                                    shell.dismiss(window, cx);
+                                } else {
+                                    let at = shell.spots.menu_from_the_left(click_spot.clone());
+                                    shell.show_list(
+                                        Kind::ThreadArtifacts {
+                                            thread,
+                                            at,
+                                            shows_archived: false,
+                                        },
+                                        window,
+                                        cx,
+                                    );
+                                }
+                            }
+                        }))
+                        .child(label),
                 )
             })
     }
@@ -2633,6 +2665,293 @@ mod tests {
                     .unwrap();
                 assert_eq!(at, At::Artifact(art_a));
                 assert!(!right_visible);
+            },
+        );
+    }
+
+    #[test]
+    fn sidebar_artifact_overflow_expands_inline_up_to_eight_and_opens_searchable_popover_above_eight()
+     {
+        runs_in_a_window(
+            "sidebar::tests::sidebar_artifact_overflow_expands_inline_up_to_eight_and_opens_searchable_popover_above_eight",
+            Scenario::Spaces,
+            async move |shell, window, cx| {
+                async fn click_at(pos: Point<Pixels>, window: AnyWindowHandle, cx: &mut AsyncApp) {
+                    let down = PlatformInput::MouseDown(MouseDownEvent {
+                        button: MouseButton::Left,
+                        position: pos,
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                        ..MouseDownEvent::default()
+                    });
+                    let up = PlatformInput::MouseUp(MouseUpEvent {
+                        button: MouseButton::Left,
+                        position: pos,
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                    });
+                    window
+                        .update(cx, |_, window, cx| {
+                            window.dispatch_event(down, cx);
+                            window.dispatch_event(up, cx);
+                        })
+                        .unwrap();
+                    draws(2, window, cx).await;
+                }
+
+                draws(2, window, cx).await;
+                window
+                    .update(cx, |_, window, _| window.resize(size(px(1100.), px(900.))))
+                    .unwrap();
+                draws(2, window, cx).await;
+                let (launch_thread, home_thread) = window
+                    .update(cx, |_, _, cx| {
+                        let hub = shell.read(cx).hub.read(cx);
+                        let launch = hub
+                            .index
+                            .spaces
+                            .values()
+                            .find(|s| s.name == "Launch")
+                            .expect("Launch space")
+                            .thread_id;
+                        let home = hub
+                            .index
+                            .spaces
+                            .values()
+                            .find(|s| s.name == "Home")
+                            .expect("Home space")
+                            .thread_id;
+                        (launch, home)
+                    })
+                    .unwrap();
+
+                let mk_art = |id: ArtifactId,
+                              name: &str,
+                              owner: ThreadId,
+                              updated_at_ms: u64,
+                              archived: bool| {
+                    ArtifactSummary {
+                        id,
+                        kind: ArtifactKind::Widget,
+                        owner,
+                        owner_device: None,
+                        ownership_generation: 0,
+                        name: name.to_owned(),
+                        icon: Some("rocket".into()),
+                        latest_version: 1,
+                        state_schema_version: 1,
+                        state_rev: 1,
+                        has_errors: false,
+                        is_sandboxed: false,
+                        created_at_ms: 1,
+                        updated_at_ms,
+                        archived_at_ms: archived.then_some(50),
+                    }
+                };
+
+                let home_arts: Vec<ArtifactId> =
+                    (0..10u64).map(|i| ArtifactId::made_at(700 + i)).collect();
+                let home_archived = ArtifactId::made_at(799);
+                window
+                    .update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            shell.hub.update(cx, |hub, cx| {
+                                hub.board.index.beneath(|index| {
+                                    index.artifacts.clear();
+                                    for i in 0..7u64 {
+                                        let id = ArtifactId::made_at(600 + i);
+                                        index.artifacts.insert(
+                                            id,
+                                            mk_art(
+                                                id,
+                                                &format!("Launch Item {i}"),
+                                                launch_thread,
+                                                100 + i,
+                                                false,
+                                            ),
+                                        );
+                                    }
+                                    for (i, &id) in home_arts.iter().enumerate() {
+                                        index.artifacts.insert(
+                                            id,
+                                            mk_art(
+                                                id,
+                                                &format!("Home Board {i}"),
+                                                home_thread,
+                                                200 + i as u64,
+                                                false,
+                                            ),
+                                        );
+                                    }
+                                    index.artifacts.insert(
+                                        home_archived,
+                                        mk_art(
+                                            home_archived,
+                                            "Archived Home Board",
+                                            home_thread,
+                                            50,
+                                            true,
+                                        ),
+                                    );
+                                });
+                                cx.notify();
+                            });
+                            shell.go(At::Thread(launch_thread), window, cx);
+                            shell.showing.expanded_artifacts.insert(home_thread);
+                        });
+                    })
+                    .unwrap();
+                draws(3, window, cx).await;
+                let initial_at = cx.update(|cx| shell.read(cx).at);
+
+                let launch_more_spot =
+                    SharedString::from(format!("thread-art-more-link-{launch_thread}"));
+                let launch_more_pos = cx.update(|cx| {
+                    shell
+                        .read(cx)
+                        .spots
+                        .bounds_of(launch_more_spot.clone())
+                        .center()
+                });
+                click_at(launch_more_pos, window, cx).await;
+                let (launch_all, launch_at, launch_over) = cx.update(|cx| {
+                    let s = shell.read(cx);
+                    (
+                        s.showing.is_artifacts_showing_all(launch_thread, 7),
+                        s.at,
+                        s.over.is_some(),
+                    )
+                });
+                assert!(launch_all, "Show 2 more expands inline");
+                assert_eq!(launch_at, initial_at);
+                assert!(!launch_over, "inline expand must not open any popover");
+
+                let launch_less_pos = cx.update(|cx| {
+                    shell
+                        .read(cx)
+                        .spots
+                        .bounds_of(launch_more_spot.clone())
+                        .center()
+                });
+                click_at(launch_less_pos, window, cx).await;
+                assert!(
+                    !cx.update(|cx| shell
+                        .read(cx)
+                        .showing
+                        .is_artifacts_showing_all(launch_thread, 7)),
+                    "Show less collapses back to 5"
+                );
+
+                let home_more_spot =
+                    SharedString::from(format!("thread-art-more-link-{home_thread}"));
+                let home_more_pos =
+                    cx.update(|cx| shell.read(cx).spots.bounds_of(home_more_spot).center());
+                click_at(home_more_pos, window, cx).await;
+                let (at_after_open, is_thread_artifacts, visible_titles) = cx.update(|cx| {
+                    let s = shell.read(cx);
+                    let is_ta = matches!(
+                        &s.over,
+                        Some(Overlay::List(list))
+                            if matches!(list.kind, Kind::ThreadArtifacts { thread, shows_archived: false, .. } if thread == home_thread)
+                    );
+                    let titles: Vec<String> = s
+                        .lines(cx)
+                        .into_iter()
+                        .filter(|l| !l.title.is_empty())
+                        .map(|l| l.title)
+                        .collect();
+                    (s.at, is_ta, titles)
+                });
+                assert_eq!(
+                    at_after_open, initial_at,
+                    "opening non-active Space artifact popover must not switch threads"
+                );
+                assert!(is_thread_artifacts, "All 10… opens Kind::ThreadArtifacts");
+                assert_eq!(
+                    visible_titles.len(),
+                    11,
+                    "all 10 active artifacts + Show archived (1) must show without only_likely truncation: {visible_titles:?}"
+                );
+                assert_eq!(
+                    visible_titles.last().map(String::as_str),
+                    Some("Show archived (1)")
+                );
+
+                window
+                    .update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            let idx = shell
+                                .lines(cx)
+                                .iter()
+                                .position(|l| l.title == "Show archived (1)")
+                                .expect("Show archived toggle");
+                            shell.choose(idx);
+                            shell.take_choice(window, cx);
+                        });
+                    })
+                    .unwrap();
+                draws(2, window, cx).await;
+                let (still_open, has_archived) = cx.update(|cx| {
+                    let s = shell.read(cx);
+                    let open = matches!(
+                        &s.over,
+                        Some(Overlay::List(list))
+                            if matches!(list.kind, Kind::ThreadArtifacts { shows_archived: true, .. })
+                    );
+                    let has = s.lines(cx).iter().any(|l| l.title == "Archived Home Board");
+                    (open, has)
+                });
+                assert!(still_open, "toggling archived must keep popover open");
+                assert!(has_archived, "archived artifact appears once toggled");
+
+                window
+                    .update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            let field = match &shell.over {
+                                Some(Overlay::List(list)) => {
+                                    list.field.clone().expect("search field")
+                                }
+                                _ => panic!("expected popover"),
+                            };
+                            field.update(cx, |f, cx| f.set_value("Board 9", window, cx));
+                        });
+                    })
+                    .unwrap();
+                draws(2, window, cx).await;
+                let filtered: Vec<String> = cx.update(|cx| {
+                    shell
+                        .read(cx)
+                        .lines(cx)
+                        .into_iter()
+                        .filter(|l| l.artifact.is_some())
+                        .map(|l| l.title)
+                        .collect()
+                });
+                assert_eq!(filtered, vec!["Home Board 9"]);
+
+                window
+                    .update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            shell.choose(0);
+                            shell.take_choice(window, cx);
+                        });
+                    })
+                    .unwrap();
+                draws(2, window, cx).await;
+                let (at_after_pick, expanded, split_key) = cx.update(|cx| {
+                    let s = shell.read(cx);
+                    (
+                        s.at,
+                        s.is_split_expanded(),
+                        s.side.tabs.split_active_key().cloned(),
+                    )
+                });
+                assert_eq!(at_after_pick, At::Thread(home_thread));
+                assert!(!expanded);
+                assert_eq!(
+                    split_key,
+                    Some(meh_client::tabs::Key::Artifact(home_arts[9]))
+                );
             },
         );
     }

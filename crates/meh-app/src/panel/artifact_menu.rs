@@ -1,6 +1,6 @@
 use crate::{
     cards::{ArtifactCardMenuAction, ArtifactCardMenuState},
-    overlays::{Line, then},
+    overlays::{ArtifactLine, Kind, Line, Overlay, Sits, then},
     shell::{At, Shell},
     ui,
 };
@@ -334,6 +334,98 @@ impl Shell {
             return;
         };
         self.show_menu(at, lines, window, cx);
+    }
+
+    pub(crate) fn thread_artifact_lines(
+        &self,
+        thread: ThreadId,
+        shows_archived: bool,
+        cx: &App,
+    ) -> Vec<Line> {
+        let hub = self.hub.read(cx);
+        let index = &hub.index;
+        let can_operate = hub.may(Scope::Operate);
+        let all = meh_client::artifact_store::thread_artifacts_filtered(index, thread, true);
+        let archived_count = all
+            .iter()
+            .filter(|summary| summary.archived_at_ms.is_some())
+            .count();
+        let standalone = match self.at {
+            At::Artifact(id) if !self.shows_trouble => Some(id),
+            _ => None,
+        };
+        let parent_selected = !self.shows_trouble
+            && self
+                .at
+                .thread()
+                .and_then(|id| meh_client::sidebar::top_of(index, &self.showing, id))
+                == Some(thread);
+        let split_open_key = parent_selected
+            .then(|| self.side.tabs.split_active_key())
+            .flatten();
+        let mut lines: Vec<Line> = all
+            .into_iter()
+            .filter(|summary| shows_archived || summary.archived_at_ms.is_none())
+            .map(|summary| {
+                let art_id = summary.id;
+                let is_archived = summary.archived_at_ms.is_some();
+                let is_pinned = index.state.artifacts_pinned.get(&art_id) == Some(&true);
+                let is_main = standalone == Some(art_id);
+                let is_split = !is_main && split_open_key == Some(&Key::Artifact(art_id));
+                let icon = ui::known_icon(summary.icon.as_deref().unwrap_or("layout-grid"));
+                Line {
+                    icon: Some(icon),
+                    on: is_main,
+                    off: is_archived,
+                    right: if is_archived {
+                        "Archived".to_owned()
+                    } else {
+                        String::new()
+                    },
+                    artifact: Some(ArtifactLine {
+                        thread,
+                        id: art_id,
+                        has_errors: summary.has_errors,
+                        is_pinned,
+                        is_archived,
+                        is_split_open: is_split,
+                        can_operate,
+                    }),
+                    ..Line::new(summary.name.clone(), move |shell, window, cx| {
+                        shell.open_sidebar_artifact(thread, art_id, false, window, cx);
+                    })
+                }
+            })
+            .collect();
+        if archived_count > 0 {
+            let toggle_label = match shows_archived {
+                true => "Hide archived".to_owned(),
+                false => format!("Show archived ({archived_count})"),
+            };
+            let toggle_icon = match shows_archived {
+                true => "eye-off",
+                false => "archive",
+            };
+            lines.push(Line::default().sits(Sits::Below));
+            lines.push(Line {
+                icon: Some(toggle_icon),
+                is_over: true,
+                stays_open: true,
+                sits: Sits::Below,
+                ..Line::new(toggle_label, move |shell, _, cx| {
+                    if let Some(Overlay::List(list)) = &mut shell.over
+                        && let Kind::ThreadArtifacts {
+                            shows_archived: ref mut shown,
+                            ..
+                        } = list.kind
+                    {
+                        *shown = !*shown;
+                        cx.notify();
+                    }
+                })
+            });
+        }
+        lines
     }
 
     pub(crate) fn artifact_menu_lines(

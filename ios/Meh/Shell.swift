@@ -55,14 +55,8 @@ struct Layout {
     }
 }
 
-struct OpenThreadOverview {
-    let run: (String) -> Void
-    func callAsFunction(_ thread: String) { run(thread) }
-}
-
 extension EnvironmentValues {
     @Entry var showSidebar: ShowSidebar?
-    @Entry var openThreadOverview: OpenThreadOverview?
     @Entry var column = Column.narrow
     @Entry var isCovered = false
     @Entry var hasSideButtons = false
@@ -166,12 +160,6 @@ struct Shell: View {
                 .environment(\.talkSize, layout.arrangement.talkSize.holding(scale))
                 .background { if layout.arrangement.isWide { Staying(trail: $trail) } }
                 .environment(\.isCovered, isCovered)
-                .environment(\.openThreadOverview, OpenThreadOverview { thread in
-                    gateway.chose(thread)
-                    move(to: .thread(thread))
-                    panelWide = false
-                    trail.open(OpenPanel(thread: thread))
-                })
                 .onChange(of: isCovered, initial: true) { _, covered in
                     gateway.tell(["ask": "covered", "on": covered])
                 }

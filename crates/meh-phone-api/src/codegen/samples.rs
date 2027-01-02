@@ -395,6 +395,7 @@ fn sections() -> Vec<SidebarSection> {
         artifacts: vec![],
         total_artifacts: 0,
         shows_artifacts: false,
+        artifact_overflow: None,
     };
     let moves = [MoveDirection::Up, MoveDirection::Down].map(|direction| RowMove {
         direction,
@@ -419,6 +420,7 @@ fn sections() -> Vec<SidebarSection> {
         }],
         total_artifacts: 7,
         shows_artifacts: true,
+        artifact_overflow: Some(ArtifactOverflowAction::ShowMore { count: 2 }),
         ..least.clone()
     };
     vec![
@@ -691,6 +693,31 @@ fn searches() -> Vec<SearchResults> {
     ]
 }
 
+fn thread_artifacts_sheets() -> Vec<ThreadArtifactsSheet> {
+    vec![ThreadArtifactsSheet {
+        thread: thread(),
+        title: text("Launch"),
+        artifacts: vec![
+            ThreadArtifactItem {
+                id: artifact(),
+                name: text("Latency"),
+                icon: text("layout-grid"),
+                has_errors: true,
+                is_archived: false,
+                menu: artifact_menus().remove(1),
+            },
+            ThreadArtifactItem {
+                id: OTHER_THREAD.parse().unwrap(),
+                name: text("Old chart"),
+                icon: text("chart-column"),
+                has_errors: false,
+                is_archived: true,
+                menu: artifact_menus().remove(0),
+            },
+        ],
+    }]
+}
+
 #[test]
 fn kotlin_reads_what_rust_sends() {
     let samples = [
@@ -702,6 +729,10 @@ fn kotlin_reads_what_rust_sends() {
         ),
         ("search_results", serde_json::to_string_pretty(&searches())),
         ("device_load", serde_json::to_string_pretty(&loads())),
+        (
+            "thread_artifacts",
+            serde_json::to_string_pretty(&thread_artifacts_sheets()),
+        ),
     ];
     for (name, all) in samples {
         let all = all.unwrap();

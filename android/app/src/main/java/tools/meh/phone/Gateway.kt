@@ -132,6 +132,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     val devices get() = view.devices
     var deviceLoad by mutableStateOf<DeviceLoad?>(null)
         private set
+    var threadArtifacts by mutableStateOf<ThreadArtifactsSheet?>(null)
     var keyPage by mutableStateOf<JSONObject?>(null)
     private var servicePage by mutableStateOf<JSONObject?>(null)
     var signIn by mutableStateOf<JSONObject?>(null)
@@ -934,6 +935,8 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             "start_over" -> startOver = event.str("project")
             "left" -> left = event.str("project")
             "found" -> found = phoneJson.decodeFromString<SearchResults>(json)
+            "thread_artifacts" -> threadArtifacts = phoneJson.decodeFromString<ThreadArtifactsSheet>(json)
+            "thread_artifacts_closed" -> threadArtifacts = null
             "finding" -> if (thread == findsIn) finding = event.obj("finding")
             "open_panel" -> panel = event
             "something_new" -> newIn = thread.takeIf { event.bool("on") }
@@ -1067,6 +1070,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         showsUsage = null
         view = noView
         deviceLoad = null
+        threadArtifacts = null
         keyPage = null
         servicePage = null
         signIn = null

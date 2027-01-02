@@ -42,6 +42,35 @@ pub struct SidebarRow {
     pub artifacts: Vec<SidebarArtifact>,
     pub total_artifacts: u32,
     pub shows_artifacts: bool,
+    pub artifact_overflow: Option<ArtifactOverflowAction>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ArtifactOverflowAction {
+    ShowMore { count: u32 },
+    ShowLess,
+    ShowAll { total: u32 },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct ThreadArtifactsSheet {
+    pub thread: ThreadId,
+    pub title: String,
+    pub artifacts: Vec<ThreadArtifactItem>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct ThreadArtifactItem {
+    pub id: ArtifactId,
+    pub name: String,
+    pub icon: String,
+    pub has_errors: bool,
+    pub is_archived: bool,
+    pub menu: Vec<Vec<ArtifactMenuItem>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

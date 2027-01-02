@@ -168,6 +168,13 @@ pub enum Ask {
     ToggleThreadArtifacts {
         thread: ThreadId,
     },
+    ToggleThreadArtifactsAll {
+        thread: ThreadId,
+    },
+    OpenThreadArtifacts {
+        thread: ThreadId,
+    },
+    CloseThreadArtifacts,
     ToastAction {
         id: u64,
     },
@@ -638,6 +645,9 @@ impl Ask {
                 | Self::FoldedSections { .. }
                 | Self::SetConversationView { .. }
                 | Self::ToggleThreadArtifacts { .. }
+                | Self::ToggleThreadArtifactsAll { .. }
+                | Self::OpenThreadArtifacts { .. }
+                | Self::CloseThreadArtifacts
                 | Self::ToastAction { .. }
                 | Self::PageSaid { .. }
                 | Self::PageCrashed { .. }
@@ -676,6 +686,9 @@ impl Ask {
                 | Self::FoldedSections { .. }
                 | Self::SetConversationView { .. }
                 | Self::ToggleThreadArtifacts { .. }
+                | Self::ToggleThreadArtifactsAll { .. }
+                | Self::OpenThreadArtifacts { .. }
+                | Self::CloseThreadArtifacts
                 | Self::Draft { .. }
                 | Self::WriteNote { .. }
                 | Self::Attach { .. }
@@ -708,6 +721,9 @@ impl Ask {
             | Self::FoldedSections { .. }
             | Self::SetConversationView { .. }
             | Self::ToggleThreadArtifacts { .. }
+            | Self::ToggleThreadArtifactsAll { .. }
+            | Self::OpenThreadArtifacts { .. }
+            | Self::CloseThreadArtifacts
             | Self::Zone { .. }
             | Self::Draft { .. }
             | Self::WriteNote { .. }

@@ -7,12 +7,13 @@ use meh_client::{
 };
 use meh_link::api::Index;
 use meh_phone_api::{
-    HiddenRows, MoveDirection, PinnedArtifact, RowMove, SidebarArtifact, SidebarPage,
-    SidebarPageGroup, SidebarRow, SidebarSection, UnreadTone,
+    ArtifactOverflowAction, HiddenRows, MoveDirection, PinnedArtifact, RowMove, SidebarArtifact,
+    SidebarPage, SidebarPageGroup, SidebarRow, SidebarSection, ThreadArtifactItem,
+    ThreadArtifactsSheet, UnreadTone,
 };
 use meh_proto::{
     artifact::ArtifactSummary,
-    id::ProjectId,
+    id::{ProjectId, ThreadId},
     thread::State,
     ui::{PageUnread, Tone},
 };
@@ -150,6 +151,17 @@ fn row_of(
             menu: menu.unwrap_or_default(),
         }
     });
+    let artifacts: Vec<_> = artifacts.collect();
+    let artifact_overflow =
+        sidebar::artifact_overflow(artifacts.len(), row.total_artifacts).map(|its| match its {
+            sidebar::ArtifactOverflow::ShowMore(count) => ArtifactOverflowAction::ShowMore {
+                count: u32::try_from(count).unwrap_or(u32::MAX),
+            },
+            sidebar::ArtifactOverflow::ShowLess => ArtifactOverflowAction::ShowLess,
+            sidebar::ArtifactOverflow::ShowAll(total) => ArtifactOverflowAction::ShowAll {
+                total: u32::try_from(total).unwrap_or(u32::MAX),
+            },
+        });
     SidebarRow {
         id: format!("row:{section}:{thread}"),
         thread,
@@ -163,14 +175,40 @@ fn row_of(
         },
         moves,
         adopters: board.adopters(thread).into_iter().collect(),
-        artifacts: artifacts.collect(),
+        artifacts,
         total_artifacts: u32::try_from(row.total_artifacts).unwrap_or(u32::MAX),
         shows_artifacts: row.total_artifacts > 0 && is_expanded,
+        artifact_overflow,
         title: row.title,
         asks: row.asks,
         detail: row.detail,
         pr: row.pr.map(icons::of_pull_requests),
     }
+}
+
+pub fn thread_artifacts_sheet(
+    board: &ClientState,
+    thread: ThreadId,
+    can_operate: bool,
+) -> Option<ThreadArtifactsSheet> {
+    let index = &board.index;
+    let listed = index.threads.get(&thread)?;
+    let artifacts = meh_client::artifact_store::thread_artifacts_filtered(index, thread, true)
+        .into_iter()
+        .map(|summary| ThreadArtifactItem {
+            id: summary.id,
+            name: summary.name.clone(),
+            icon: summary.icon.as_deref().unwrap_or("layout-grid").to_owned(),
+            has_errors: summary.has_errors,
+            is_archived: summary.archived_at_ms.is_some(),
+            menu: artifact_menu::of_row(index, summary, can_operate),
+        })
+        .collect();
+    Some(ThreadArtifactsSheet {
+        thread,
+        title: listed.summary.title.clone(),
+        artifacts,
+    })
 }
 
 fn aloud(row: &sidebar::Row) -> String {

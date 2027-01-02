@@ -81,6 +81,34 @@ struct ArtifactMenuItem: Decodable, Hashable, Sendable {
     var name: String
 }
 
+enum ArtifactOverflowAction: Decodable, Hashable, Sendable {
+    case showMore(count: Int)
+    case showLess
+    case showAll(total: Int)
+
+    private enum Key: CodingKey {
+        case count, total, type
+    }
+
+    init(from decoder: any Decoder) throws {
+        let its = try decoder.container(keyedBy: Key.self)
+        let type = try its.decode(String.self, forKey: .type)
+        switch type {
+        case "show_more":
+            self = .showMore(
+                count: try its.decode(Int.self, forKey: .count)
+            )
+        case "show_less": self = .showLess
+        case "show_all":
+            self = .showAll(
+                total: try its.decode(Int.self, forKey: .total)
+            )
+        default:
+            throw DecodingError.dataCorruptedError(forKey: .type, in: its, debugDescription: "ArtifactOverflowAction has no \(type)")
+        }
+    }
+}
+
 struct CleanedUp: Decodable, Hashable, Sendable {
     var freed: String
     var threads: [LoadThread]
@@ -549,6 +577,7 @@ struct SidebarPageGroup: Decodable, Hashable, Sendable {
 struct SidebarRow: Decodable, Hashable, Sendable {
     var adopters: [String]
     var aloud: String
+    var artifactOverflow: ArtifactOverflowAction?
     var artifacts: [SidebarArtifact]
     var asks: String?
     var detail: String
@@ -632,6 +661,21 @@ enum Standing: Decodable, Hashable, Sendable {
             throw DecodingError.dataCorruptedError(forKey: .type, in: its, debugDescription: "Standing has no \(type)")
         }
     }
+}
+
+struct ThreadArtifactItem: Decodable, Hashable, Sendable {
+    var hasErrors: Bool
+    var icon: String
+    var id: String
+    var isArchived: Bool
+    var menu: [[ArtifactMenuItem]]
+    var name: String
+}
+
+struct ThreadArtifactsSheet: Decodable, Hashable, Sendable {
+    var artifacts: [ThreadArtifactItem]
+    var thread: String
+    var title: String
 }
 
 struct ThreadInfo: Decodable, Hashable, Sendable {

@@ -1,6 +1,8 @@
 mod samples;
 
-use crate::{ArtifactMenuItem, DeviceLoad, GatewayStatus, PhoneView, SearchResults};
+use crate::{
+    ArtifactMenuItem, DeviceLoad, GatewayStatus, PhoneView, SearchResults, ThreadArtifactsSheet,
+};
 use meh_testing::generated_file_is_current;
 use schemars::{SchemaGenerator, generate::SchemaSettings};
 use serde_json::Value;
@@ -79,6 +81,7 @@ fn phone_types() -> BTreeMap<String, Type> {
         all.subschema_for::<DeviceLoad>();
         all.subschema_for::<SearchResults>();
         all.subschema_for::<ArtifactMenuItem>();
+        all.subschema_for::<ThreadArtifactsSheet>();
     })
 }
 

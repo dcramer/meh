@@ -354,20 +354,29 @@ fun Sidebar(
                                                 }
                                             }
                                         }
-                                        val extra = row.totalArtifacts - row.artifacts.size
-                                        if (extra > 0) {
+                                        row.artifactOverflow?.let { overflow ->
+                                            val label = when (overflow) {
+                                                is ArtifactOverflowAction.ShowMore -> "Show ${overflow.count} more"
+                                                ArtifactOverflowAction.ShowLess -> "Show less"
+                                                is ArtifactOverflowAction.ShowAll -> "All ${overflow.total}…"
+                                            }
                                             Row(
                                                 Modifier
                                                     .fillMaxWidth()
                                                     .heightIn(min = 44.dp)
                                                     .press {
-                                                        go(place)
-                                                        trail.lists()
+                                                        when (overflow) {
+                                                            is ArtifactOverflowAction.ShowMore,
+                                                            ArtifactOverflowAction.ShowLess ->
+                                                                gateway.ask("toggle_thread_artifacts_all", "thread" to thread)
+                                                            is ArtifactOverflowAction.ShowAll ->
+                                                                gateway.ask("open_thread_artifacts", "thread" to thread)
+                                                        }
                                                     }
                                                     .padding(horizontal = 8.dp),
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Text("$extra more…", style = Type.note, color = look.faint)
+                                                Text(label, style = Type.note, color = look.faint)
                                             }
                                         }
                                     }
@@ -488,6 +497,24 @@ fun Sidebar(
                 initial = name,
                 dismiss = { renamingArtifact = null },
                 rename = { next -> gateway.artifact.rename(id, next) }
+            )
+        }
+        gateway.threadArtifacts?.let { sheet ->
+            val closeSheet = {
+                gateway.threadArtifacts = null
+                gateway.ask("close_thread_artifacts")
+            }
+            ArtifactsSheet(
+                sheet = sheet,
+                choose = { chosen ->
+                    closeSheet()
+                    go(chosen)
+                },
+                onAction = { action, item ->
+                    if (action == ArtifactMenuAction.Open) closeSheet()
+                    run(action, item.id, item.name)
+                },
+                dismiss = closeSheet
             )
         }
     }

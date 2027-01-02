@@ -81,7 +81,6 @@ struct Sidebar: View {
     @Environment(\.look) private var look
     @Environment(\.bottomLine) private var bottomLine
     @Environment(\.textScale) private var scale
-    @Environment(\.openThreadOverview) private var openThreadOverview
     @Environment(\.scenePhase) private var scenePhase
 
     private var whenThreadsShow: String {
@@ -282,6 +281,29 @@ struct Sidebar: View {
                 if name != artifact.name { gateway.artifact.rename(artifact: artifact.id, name: name) }
             }
         }
+        .sheet(
+            item: Binding(
+                get: { gateway.threadArtifacts },
+                set: { next in
+                    if next == nil, gateway.threadArtifacts != nil {
+                        gateway.threadArtifacts = nil
+                        gateway.tell(["ask": "close_thread_artifacts"])
+                    }
+                }
+            )
+        ) { sheet in
+            ArtifactsSheet(sheet: sheet) { chosen in
+                gateway.threadArtifacts = nil
+                gateway.tell(["ask": "close_thread_artifacts"])
+                go(chosen)
+            } onAction: { action, item in
+                if case .open = action {
+                    gateway.threadArtifacts = nil
+                    gateway.tell(["ask": "close_thread_artifacts"])
+                }
+                run(action, on: item.id, named: item.name)
+            }
+        }
     }
 
     @ViewBuilder
@@ -406,16 +428,22 @@ struct Sidebar: View {
                                 in: RoundedRectangle(cornerRadius: Rounded.control)
                             )
                         }
-                        let extra = max(0, row.totalArtifacts - row.artifacts.count)
-                        if extra > 0 {
+                        if let overflow = row.artifactOverflow {
+                            let label: String =
+                                switch overflow {
+                                case .showMore(let count): "Show \(count) more"
+                                case .showLess: "Show less"
+                                case .showAll(let total): "All \(total)…"
+                                }
                             Button {
-                                if let openThreadOverview {
-                                    openThreadOverview(row.thread)
-                                } else {
-                                    go(.thread(row.thread))
+                                switch overflow {
+                                case .showMore, .showLess:
+                                    gateway.tell(["ask": "toggle_thread_artifacts_all", "thread": row.thread])
+                                case .showAll:
+                                    gateway.tell(["ask": "open_thread_artifacts", "thread": row.thread])
                                 }
                             } label: {
-                                Text("\(extra) more…")
+                                Text(label)
                                     .font(.note)
                                     .foregroundStyle(look.faint)
                                     .padding(.horizontal, 8)

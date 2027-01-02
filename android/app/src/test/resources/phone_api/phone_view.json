@@ -549,7 +549,11 @@
               }
             ],
             "total_artifacts": 7,
-            "shows_artifacts": true
+            "shows_artifacts": true,
+            "artifact_overflow": {
+              "type": "show_more",
+              "count": 2
+            }
           },
           {
             "id": "row:recent:1",
@@ -569,7 +573,8 @@
             "adopters": [],
             "artifacts": [],
             "total_artifacts": 0,
-            "shows_artifacts": false
+            "shows_artifacts": false,
+            "artifact_overflow": null
           }
         ]
       },

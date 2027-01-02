@@ -1154,5 +1154,6 @@ mod tests {
             .find(|a| a["id"] == thread_art.to_string())
             .expect("regular thread artifact");
         assert_eq!(thread_entry["menu"][1][0]["name"], "Pin");
+        assert!(regular_row["artifact_overflow"].is_null());
     }
 }

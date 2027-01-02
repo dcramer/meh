@@ -478,6 +478,8 @@ struct Actor {
     folded_groups: BTreeSet<sidebar::Group>,
     expanded_artifacts: BTreeSet<ThreadId>,
     collapsed_artifacts: BTreeSet<ThreadId>,
+    expanded_all_artifacts: BTreeSet<ThreadId>,
+    open_thread_artifacts: Option<ThreadId>,
     project_icons: ProjectIcons,
     sign_ins: SignIns,
     savings: Savings,
@@ -609,6 +611,8 @@ impl Actor {
             folded_groups: BTreeSet::new(),
             expanded_artifacts: BTreeSet::new(),
             collapsed_artifacts: BTreeSet::new(),
+            expanded_all_artifacts: BTreeSet::new(),
+            open_thread_artifacts: None,
             project_icons: ProjectIcons::default(),
             sign_ins: SignIns::default(),
         };
@@ -918,6 +922,7 @@ impl Actor {
             folded_groups: self.folded_groups.clone(),
             expanded_artifacts: self.expanded_artifacts.clone(),
             collapsed_artifacts: self.collapsed_artifacts.clone(),
+            expanded_all_artifacts: self.expanded_all_artifacts.clone(),
             unsent: self.board.not_sent(),
         }
     }
@@ -962,6 +967,7 @@ impl Actor {
             },
         );
         self.tell(view);
+        self.tell_thread_artifacts();
         let starting = self.starting.news(&self.board.index);
         let space_form = self.space_form.news(&self.board.index, self.can_operate());
         let models = self.models.news(&self.board);
@@ -984,6 +990,20 @@ impl Actor {
             large.page.set_up(&self.board, around(self.look));
         }
         self.finds_your_place();
+    }
+
+    fn tell_thread_artifacts(&mut self) {
+        let Some(thread) = self.open_thread_artifacts else {
+            return;
+        };
+        let Some(sheet) =
+            crate::sidebar::thread_artifacts_sheet(&self.board, thread, self.can_operate())
+        else {
+            self.open_thread_artifacts = None;
+            self.tell(json!({"heard": "thread_artifacts_closed"}));
+            return;
+        };
+        self.tell(serde_json::to_value(meh_phone_api::PhoneEvent::ThreadArtifacts(sheet)).unwrap());
     }
 
     fn read_open(&mut self) {
@@ -1432,7 +1452,21 @@ impl Actor {
                 showing.toggle_artifacts_expanded(thread, is_space, is_active);
                 self.expanded_artifacts = showing.expanded_artifacts;
                 self.collapsed_artifacts = showing.collapsed_artifacts;
+                self.expanded_all_artifacts = showing.expanded_all_artifacts;
                 self.dirty = true;
+            }
+            Ask::ToggleThreadArtifactsAll { thread } => {
+                if !self.expanded_all_artifacts.remove(&thread) {
+                    self.expanded_all_artifacts.insert(thread);
+                }
+                self.dirty = true;
+            }
+            Ask::OpenThreadArtifacts { thread } => {
+                self.open_thread_artifacts = Some(thread);
+                self.tell_thread_artifacts();
+            }
+            Ask::CloseThreadArtifacts => {
+                self.open_thread_artifacts = None;
             }
             Ask::ToastAction { id } => {
                 let active = self.toasts_active();

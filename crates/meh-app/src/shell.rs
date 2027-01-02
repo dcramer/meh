@@ -929,6 +929,12 @@ impl Shell {
             }
         }
         self.finds_your_place(window, cx);
+        if let Some(Overlay::List(list)) = &self.over
+            && let Kind::ThreadArtifacts { thread, .. } = list.kind
+            && !self.hub.read(cx).index.threads.contains_key(&thread)
+        {
+            self.dismiss(window, cx);
+        }
         if self.at.is_hidden_space(&self.hub.read(cx).index) {
             self.at = At::Nothing;
             self.starts_with_a_new_thread(window, cx);
