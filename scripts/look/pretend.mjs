@@ -64,7 +64,7 @@ export function diffs(folder) {
   return 'Wrote 45 changed files including a 10,000-line diff in `src/large.rs`.';
 }
 
-export function links(folder) {
+export function links(folder, words) {
   fs.mkdirSync(join(folder, 'src'), { recursive: true });
   fs.writeFileSync(join(folder, 'src/refresh.rs'), `${refresh}\n`);
   fs.writeFileSync(join(folder, 'src/short.rs'), `${refresh.split('\n').slice(0, 40).join('\n')}\n`);
@@ -93,7 +93,9 @@ export function links(folder) {
   };
   const cant = { above: '../secret.rs:3', drive: 'C:\\work\\secret.rs:3', gone: 'src/gone.rs:4' };
   const list = (all) => Object.entries(all).map(([name, to]) => `- [${name}](${to})`).join('\n');
-  return `These should open:\n\n${list(inside)}\n\nSo should these, from outside the worktree:\n\n${list(outside)}\n\nThese shouldn't:\n\n${list(cant)}`;
+  const [thread] = /meh:\/\/thread\/\w+/.exec(words) ?? [];
+  const other = thread ? `> Overlap: [The other thread](${thread}) changes \`calc.py\` too.\n\n` : '';
+  return `${other}These should open:\n\n${list(inside)}\n\nSo should these, from outside the worktree:\n\n${list(outside)}\n\nThese shouldn't:\n\n${list(cant)}`;
 }
 
 export const long = [

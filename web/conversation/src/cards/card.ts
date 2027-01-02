@@ -193,6 +193,7 @@ function openingOf(block: Block, ref: BlockRef, context: CardContext): Opens {
   const { send, openWhole } = context;
   const to = leadsTo(block);
   if (to && "url" in to) return { icon: "outside", act: (_inTab, event) => openLink(to.url, send, event), url: to.url };
+  if (to && "thread" in to) return { icon: "opens", act: () => send({ call: "openPanel", name: "thread", detail: to.thread }) };
   if (to) {
     return {
       icon: openingIcon(context),

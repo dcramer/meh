@@ -1,6 +1,6 @@
 use crate::sign_ins;
 use meh_link::api::Index;
-use meh_proto::id::{ArtifactId, DeviceId, ProfileId};
+use meh_proto::id::{ArtifactId, DeviceId, ProfileId, ThreadId};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -21,6 +21,9 @@ pub struct Names {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[cfg_attr(test, ts(optional, as = "Option<BTreeMap<ArtifactId, String>>"))]
     pub artifacts: BTreeMap<ArtifactId, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(test, ts(optional, as = "Option<BTreeMap<ThreadId, String>>"))]
+    pub threads: BTreeMap<ThreadId, String>,
 }
 
 impl Names {
@@ -46,11 +49,16 @@ impl Names {
             .artifacts
             .iter()
             .map(|(id, summary)| (*id, summary.name.clone()));
+        let threads = index
+            .threads
+            .iter()
+            .map(|(id, listed)| (*id, listed.summary.title.clone()));
         Self {
             devices: devices.collect(),
             profiles: profiles.collect(),
             models: models.collect(),
             artifacts: artifacts.collect(),
+            threads: threads.collect(),
         }
     }
 }
@@ -58,10 +66,16 @@ impl Names {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::{
-        artifact::{ArtifactKind, ArtifactSummary},
-        id::ThreadId,
-    };
+    use crate::sidebar::tests::Bench;
+    use meh_proto::artifact::{ArtifactKind, ArtifactSummary};
+
+    #[test]
+    fn names_of_includes_thread_titles() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("Islands UI", |_| {});
+        let names = Names::of(&bench.index, None);
+        assert_eq!(names.threads.get(&thread).unwrap(), "Islands UI");
+    }
 
     #[test]
     fn names_of_includes_artifact_names() {

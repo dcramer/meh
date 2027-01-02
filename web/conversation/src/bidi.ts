@@ -38,7 +38,7 @@ function wayOfInline(node: Inline): Way | null {
       return null;
     case "link": {
       const [label] = node.of;
-      return label?.is === "text" && /^(?:https?:\/\/|mailto:)/i.test(label.text) ? null : wayOf(node.of);
+      return label?.is === "text" && /^(?:https?:\/\/|meh:\/\/|mailto:)/i.test(label.text) ? null : wayOf(node.of);
     }
     default:
       return wayOf(node.of);

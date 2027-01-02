@@ -2646,6 +2646,42 @@ test("a right-click on a link opens it in the browser or the panel, or copies it
   assert.deepEqual((await linkCalls(tab)).map((call) => (call.call === "copy" ? call.text : call.call === "openLink" && [call.url, !!call.outside])), [[site, true], [page, false], letter]);
 });
 
+test("a link to another thread opens it in meh, and its menu only copies it", async () => {
+  const thread = "01MB6WHK4PNRQ6F5EH04ENAH6M";
+  const link = `meh://thread/${thread}`;
+  const { tab } = await host.open("finished", {
+    edit: (scene) => {
+      const its = scene.events.find((event) => event.kind === "agent_message")!;
+      if (its.kind === "agent_message") its.content = [{ type: "text", text: `> Overlap: [Islands UI design overhaul](${link}) changes shell.rs` }];
+    },
+  });
+  assert.equal(await tab.run(`return document.querySelector('${at(link)}').textContent`), "Islands UI design overhaul");
+  await tab.run(`document.querySelector('${at(link)}').click()`);
+  const opened = (await calls(tab)).flatMap((call) => (call.call === "openPanel" ? [[call.name, call.detail]] : []));
+  assert.deepEqual(opened, [["thread", thread]]);
+  await tab.rightClick(at(link));
+  assert.deepEqual(await tab.run(linesOfMenu), ["Copy link"]);
+  await tab.run(choose("Copy link"));
+  assert.deepEqual((await linkCalls(tab)).map((call) => call.call === "copy" && call.text), [link]);
+});
+
+test("a thread's bare address reads as its title, as soon as that's known, and a link with words keeps them", async () => {
+  const thread = "01MB6WHK4PNRQ6F5EH04ENAH6M";
+  const link = `meh://thread/${thread}`;
+  const { tab } = await host.open("finished", {
+    edit: (scene) => {
+      const its = scene.events.find((event) => event.kind === "agent_message")!;
+      if (its.kind === "agent_message") its.content = [{ type: "text", text: `See ${link}, or [this one](${link}).` }];
+    },
+  });
+  const said = `return [...document.querySelectorAll('${at(link)}')].map((its) => its.textContent)`;
+  assert.deepEqual(await tab.run(said), [link, "this one"]);
+  for (const title of ["Islands UI", "<b>Islands</b> UI overhaul"]) {
+    await tab.run(`meh.hear(${JSON.stringify({ tell: "names", names: { devices: {}, profiles: {}, models: {}, threads: { [thread]: title } } })})`);
+    assert.deepEqual(await tab.run(said), [title, "this one"]);
+  }
+});
+
 test("a menu on a link closes when its thread turns out to be on another device", async () => {
   const { tab } = await host.open("finished", { edit: withLinks });
   await tab.rightClick(at(page));

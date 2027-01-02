@@ -10,6 +10,7 @@ test("words go the way their first letter does, whatever code or address comes b
   assert.equal(way("شغّل `cargo test` now"), "rtl");
   assert.equal(way("`npm ci` ثم https://x.test"), "rtl");
   assert.equal(way("https://x.test/a نعم"), "rtl");
+  assert.equal(way("meh://thread/01MB6WHK4PNRQ6F5EH04ENAH6M نعم"), "rtl");
   assert.equal(way("[Docs](https://x.test) نعم"), "ltr");
   assert.equal(way("12. **שלום** x"), "rtl");
   assert.equal(way("日本語"), "ltr");

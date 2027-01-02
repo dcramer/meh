@@ -505,7 +505,7 @@ async function turn(run, words, handover) {
       return end();
     }
     if (what === 'links') {
-      await say(links(folders.get(run)));
+      await say(links(folders.get(run), words));
       return end();
     }
     if (what === 'artifact') {

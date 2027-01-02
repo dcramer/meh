@@ -323,6 +323,7 @@ export type Names = {
   profiles: { [key in Id]: ProfileName };
   models: { [key in Id]: { [key in string]: string } };
   artifacts?: { [key in Id]: string };
+  threads?: { [key in Id]: string };
 };
 
 export type NotePermission = { id: Id, end?: PermissionEnd };

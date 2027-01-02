@@ -734,6 +734,7 @@ fn names() -> Names {
         profiles: [(id(1), profile)].into(),
         models: [(id(1), [("opus".to_owned(), "Opus".to_owned())].into())].into(),
         artifacts: Default::default(),
+        threads: [(id(2), "Fix the race".to_owned())].into(),
     }
 }
 

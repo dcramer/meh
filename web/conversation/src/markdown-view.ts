@@ -8,7 +8,7 @@ import { highlightCode } from "./syntax.ts";
 import { open as opens } from "./motion.ts";
 import { offsetOf, settledIn } from "./stable-blocks.ts";
 import { whose } from "./remote-host.ts";
-import { openLink } from "./links.ts";
+import { openLink, showThreadTitle } from "./links.ts";
 import type { MermaidSurface } from "./mermaid/signature.ts";
 import { type MermaidContext, mermaidBlock } from "./mermaid/view.ts";
 
@@ -210,7 +210,7 @@ export function drawInline(nodes: Inline[], send: Send, resolveFile?: ResolveFil
         return [el("br")];
       case "link": {
         const label = drawInline(node.of, send, resolveFile);
-        if (!("url" in node.to) && resolveFile) {
+        if ("path" in node.to && resolveFile) {
           const open = resolveFile(node.to.path);
           return open ? [drawLink(node.to.path, label, open)] : label;
         }
@@ -237,7 +237,14 @@ export function drawLink(title: string, label: Node[], open: (event: MouseEvent 
 }
 
 function link(to: Target, label: Node[], send: Send): HTMLElement {
-  if (!("url" in to)) {
+  if ("thread" in to) {
+    const node = drawLink("Open this thread", label, () => send({ call: "openPanel", name: "thread", detail: to.thread }));
+    const address = `meh://thread/${to.thread}`;
+    node.dataset.url = address;
+    if (node.textContent.startsWith(address)) showThreadTitle(node, to.thread);
+    return node;
+  }
+  if ("path" in to) {
     return drawLink(to.path, label, (event) => {
       const inTab = isNewTab(event);
       send({ call: "openPanel", name: "file", detail: to.path, ...(inTab && { inTab: true }) });

@@ -26,6 +26,7 @@ import { onSystemMotion } from "./motion.ts";
 import { openAround } from "./markdown-view.ts";
 import { showDiffHere } from "./step-view.ts";
 import { showWholeParts } from "./step-output.ts";
+import { setThreadTitles } from "./links.ts";
 import { setComputer } from "./remote-host.ts";
 import { ContextMenu } from "./context-menu.ts";
 import { redrawsWith, setExpired, setThread, triesAgain } from "./media-store.ts";
@@ -1049,6 +1050,7 @@ function tellDrawn(began: number) {
 const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void } = {
   start(told) {
     ({ token, host, names } = told);
+    setThreadTitles(names);
     setLook(told.look);
     root.style.setProperty("--pace", String(told.pace));
     root.dataset.platform = host.platform;
@@ -1338,6 +1340,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   },
   names({ names: next }) {
     names = next;
+    setThreadTitles(names);
     conversation.rename();
     draw();
   },

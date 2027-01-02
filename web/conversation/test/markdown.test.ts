@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { HOSTILE_MARKDOWN } from "../dev/hostile.ts";
-import { type Inline, type Md, type Target, parse, target } from "../src/markdown.ts";
+import { type Inline, type Md, type Target, inline, parse, target } from "../src/markdown.ts";
 
 const show = (nodes: (Md | Inline)[]): string => nodes.map(one).join("");
 function one(node: Md | Inline): string {
@@ -9,7 +9,7 @@ function one(node: Md | Inline): string {
     case "text": return node.text;
     case "break": return "⏎";
     case "code": return "lang" in node ? `<pre ${node.lang}>${node.text}</pre>` : `<code>${node.text}</code>`;
-    case "link": return `<a ${"url" in node.to ? node.to.url : `file ${node.to.path}`}>${show(node.of)}</a>`;
+    case "link": return `<a ${"url" in node.to ? node.to.url : "path" in node.to ? `file ${node.to.path}` : `thread ${node.to.thread}`}>${show(node.of)}</a>`;
     case "heading": return `<h${node.level}>${show(node.of)}</h>`;
     case "rule": return "<hr>";
     case "fold": return `<fold${node.open ? " open" : ""} ${show(node.head)}>${show(node.of)}</fold>`;
@@ -189,7 +189,21 @@ test("what you typed is left as you typed it", () => {
   assert.equal(md("# not a heading\n*star* 1. x\n- y `code`", true), "<p># not a heading⏎*star* 1. x⏎- y <code>code</code></p>");
 });
 
-test("only http, https, mailto and local paths are targets", () => {
+test("a link to a thread is one in every form a link can have", () => {
+  const id = "01MB6WHK4PNRQ6F5EH04ENAH6M";
+  const link = `meh://thread/${id}`;
+  assert.equal(md(`> Overlap: [Islands *UI*](${link}) and more`), `<quote><p>Overlap: <a thread ${id}>Islands <em>UI</em></a> and more</p></quote>`);
+  for (const plain of [false, true]) assert.equal(md(`Continue “Islands”: ${link}.`, plain), `<p>Continue “Islands”: <a thread ${id}>${link}</a>.</p>`);
+  assert.equal(md(`<${link}>`), `<p><a thread ${id}>${link}</a></p>`);
+  assert.deepEqual(target(`${link}/`), { thread: id });
+  assert.equal(show(inline(`[Islands](${link})`, { linkFiles: false })), `<a thread ${id}>Islands</a>`);
+  for (const other of ["meh://thread/", "meh://thread/fix-login", `${link}0`, `${link}/../x`, `meh://page/${id}`, "meh://pair/x#K7Q4M2"]) {
+    assert.equal(target(other), null, other);
+    assert.equal(md(`See ${other} now`), `<p>See ${other} now</p>`);
+  }
+});
+
+test("only http, https, mailto, threads and local paths are targets", () => {
   const url = (address: string) => target(address) as { url?: string; path?: string } | null;
   assert.equal(url("HTTPS://X.test/a")?.url, "https://x.test/a");
   assert.equal(url("mailto:a@x.test")?.url, "mailto:a@x.test");
@@ -225,7 +239,7 @@ test("hostile markdown makes no target but safe ones, and tags stay text", () =>
   parse(HOSTILE_MARKDOWN).forEach(walk);
   for (const to of targets) {
     if ("url" in to) assert.match(to.url, /^https?:\/\//);
-    else assert.equal(to.path, "/etc/passwd");
+    else assert.deepEqual(to, { path: "/etc/passwd" });
   }
   assert.ok(texts.join("").includes(`<script>pwned()</script><img src=x onerror="pwned()">`));
 });

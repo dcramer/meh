@@ -1,4 +1,6 @@
 import type { MermaidSurface } from "./mermaid/signature.ts";
+import type { Id } from "./proto.ts";
+
 export type Inline =
   | { is: "text"; text: string }
   | { is: "code"; text: string }
@@ -6,7 +8,7 @@ export type Inline =
   | { is: "link"; to: Target; of: Inline[] }
   | { is: "break" };
 
-export type Target = { url: string } | { path: string };
+export type Target = { url: string } | { path: string } | { thread: Id };
 
 export type Md = { raw: string; line: number } & (
   | { is: "p"; of: Inline[] }
@@ -317,6 +319,7 @@ const WINDOWS_PATH = /^(?:[a-z]:[\\/]|\\\\wsl(?:\.localhost|\$)\\)/i;
 
 const ESCAPABLE = /[!-/:-@[-`{-~]/;
 const WORD = /[\p{L}\p{N}_]/u;
+const THREAD_LINK = /^meh:\/\/thread\/([0-7][0-9A-HJKMNP-TV-Z]{25})\/?$/;
 const WITHOUT_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 const ENDS_WORDS = /[,.;:!?)\]}]/;
 const ENDS_WORDS_WITHOUT_SPACES = /[、，。；：！？）】」』]/;
@@ -381,8 +384,8 @@ export function inline(source: string, options: Options = {}, depth = 0): Inline
       continue;
     }
 
-    if ((char === "h" || char === "H") && !WORD.test(source[i - 1] ?? " ")) {
-      const found = /^https?:\/\/[^\s<>"`]+/i.exec(source.slice(i, i + 2048));
+    if (/[hm]/i.test(char) && !WORD.test(source[i - 1] ?? " ")) {
+      const found = /^(?:https?|meh):\/\/[^\s<>"`]+/i.exec(source.slice(i, i + 2048));
       const url = found && trimUrl(found[0]);
       const to = url ? target(url) : null;
       if (url && to) {
@@ -458,7 +461,7 @@ export function inline(source: string, options: Options = {}, depth = 0): Inline
         continue;
       }
       if (tag) absent.add(close);
-      const auto = /^<((?:https?:\/\/|mailto:)[^\s<>]+)>/i.exec(source.slice(i, i + 2048));
+      const auto = /^<((?:https?:\/\/|meh:\/\/|mailto:)[^\s<>]+)>/i.exec(source.slice(i, i + 2048));
       const to = auto && target(auto[1]!);
       if (auto && to) {
         push({ is: "link", to, of: [{ is: "text", text: auto[1]! }] });
@@ -472,7 +475,7 @@ export function inline(source: string, options: Options = {}, depth = 0): Inline
       if (link) {
         const to = target(decoded(link.to));
         const label = inline(link.label, { ...options, linkCodePaths: false }, depth + 1).flatMap(unlinked);
-        if (to && ("url" in to || options.linkFiles !== false)) {
+        if (to && (!("path" in to) || options.linkFiles !== false)) {
           push({ is: "link", to, of: label.length ? label : [{ is: "text", text: link.to }] });
         } else if (to || link.to.startsWith("#")) {
           if (label.length) label.forEach(push);
@@ -596,6 +599,8 @@ export function target(address: string): Target | null {
       return null;
     }
   }
+  const thread = THREAD_LINK.exec(clean)?.[1];
+  if (thread) return { thread };
   if (/^file:/i.test(clean)) {
     const path = filePath(address);
     return path ? { path } : null;
