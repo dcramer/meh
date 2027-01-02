@@ -215,7 +215,9 @@ impl Mascot {
                 cx.background_executor().timer(wait).await;
                 let _ = face.update(cx, |face, cx| {
                     face.target = eyes;
-                    face.wait_for_next_frame(cx);
+                    if face.drawn.is_some() {
+                        face.wait_for_next_frame(cx);
+                    }
                 });
             }
         }));
