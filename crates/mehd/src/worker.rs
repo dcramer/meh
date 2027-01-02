@@ -1021,6 +1021,14 @@ impl Worker {
         choice: ModelChoice,
         note: Option<String>,
     ) -> std::result::Result<(), String> {
+        let catalog = self.shared.catalog.clone();
+        let known = catalog
+            .has_model(account, &choice)
+            .await
+            .map_err(|why| format!("couldn't check that account's model: {why}"))?;
+        if !known {
+            return Err("that account doesn't have that model".to_owned());
+        }
         let (done, result) = oneshot::channel();
         let sent = self
             .ask(

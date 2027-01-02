@@ -381,6 +381,7 @@ impl Summary {
                 self.auto_resume = false;
                 self.tries_again = false;
                 self.step = None;
+                self.context = None;
                 self.goes_on = false;
                 self.due = false;
                 self.waits_for_you = None;
