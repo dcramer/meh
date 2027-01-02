@@ -74,19 +74,15 @@ pub struct ServerTarget {
 
 impl ServerTarget {
     pub fn for_config(config: &ServerConfig) -> Self {
-        let route_key = match config.source {
-            ServerSource::Extension { .. } => config.identity(),
-            _ => config.leads(),
-        };
         Self {
             name: config.name.clone(),
-            route_key: Some(route_key),
+            route_key: Some(config.leads()),
         }
     }
 
     pub fn matches_config(&self, config: &ServerConfig) -> bool {
         match &self.route_key {
-            Some(_) => self.route_key == Self::for_config(config).route_key,
+            Some(recorded) => config.is_known_as(recorded),
             None => {
                 let is_program = matches!(config.source, ServerSource::Extension { .. });
                 is_program && config.name == self.name
@@ -748,10 +744,9 @@ impl McpProxy {
     ) -> Result<ConnectorReply, Refusal> {
         params.params = agents_side::without_its_protocol(params.params);
         server.was_used.store(true, Ordering::Relaxed);
-        let request =
-            server
-                .connection
-                .request_reply(local_device, thread, target, method, params.clone());
+        let request = server
+            .connection
+            .request_reply(local_device, thread, method, params.clone());
         let first = request.await;
         if !first.as_ref().is_err_and(|why| why.wants_a_new_greeting) {
             return match first {
@@ -769,7 +764,7 @@ impl McpProxy {
         };
         let second = server
             .connection
-            .request_reply(local_device, thread, target, method, params)
+            .request_reply(local_device, thread, method, params)
             .await;
         match second {
             Ok(reply) => {
@@ -910,7 +905,7 @@ impl McpProxy {
         let server = self
             .connect_server(local_device, thread, call.target)
             .await?;
-        let tool = match call.tool {
+        let tool = match call.known_definition(&server.config) {
             Some(tool) => tool.clone(),
             None => {
                 server
@@ -1123,6 +1118,13 @@ struct ToolCall<'a> {
     rewrite_result: Option<&'a (dyn Fn(&mut Value) + Sync)>,
 }
 
+impl ToolCall<'_> {
+    fn known_definition(&self, config: &ServerConfig) -> Option<&Value> {
+        let is_current = *self.target == ServerTarget::for_config(config);
+        self.tool.filter(|_| is_current)
+    }
+}
+
 pub async fn save_tool_result(
     local_device: &LocalDevice,
     thread: ThreadId,
@@ -1227,7 +1229,8 @@ impl Server {
         run: &Run,
     ) -> Result<Self, Refusal> {
         if setup.config.runs_through_gateway() {
-            return Ok(Self::new(setup, ServerConnection::Gateway, run));
+            let leads = setup.config.leads();
+            return Ok(Self::new(setup, ServerConnection::Gateway { leads }, run));
         }
         let known = local_device.connectors().era(&setup.config);
         let started = async {
@@ -1342,13 +1345,9 @@ impl Server {
         thread: ThreadId,
         extra_skill_uri: Option<&str>,
     ) -> Result<ServerCapabilities, Refusal> {
-        if matches!(self.connection, ServerConnection::Gateway) {
-            let (hello, listed) = server_connection::discover_gateway_server(
-                local_device,
-                thread,
-                &ServerTarget::for_config(&self.config),
-            )
-            .await?;
+        if let ServerConnection::Gateway { leads } = &self.connection {
+            let (hello, listed) =
+                server_connection::discover_gateway_server(local_device, thread, leads).await?;
             return Ok(ServerCapabilities::new(&self.config, &hello, listed, None));
         }
         let listed = timeout(
@@ -1368,12 +1367,9 @@ impl Server {
             let previous = local_device.connectors().learned(&self.config);
             let previous = previous.map(|its| its.found_skills()).unwrap_or_default();
             let mut lookups = LookUps::of(&addresses, listed.skills, previous);
-            let target = ServerTarget::for_config(&self.config);
             while let Some(uri) = lookups.asks() {
                 let params = json!({"uri": uri});
-                let answer = self
-                    .connection
-                    .request(local_device, thread, &target, GET, params);
+                let answer = self.connection.request(local_device, thread, GET, params);
                 lookups.hears(&uri, answer).await;
             }
             listed.skills = Some(lookups.found());
@@ -1420,18 +1416,13 @@ impl Server {
         &self,
         local_device: &LocalDevice,
         thread: ThreadId,
-        target: &ServerTarget,
         uri: &str,
     ) -> Result<Page, String> {
         let cached = self.pages.lock().await.get(uri).cloned();
         if let Some(page) = cached {
             return Ok(page);
         }
-        let page = parse_app_page(
-            &self
-                .read_resource(local_device, thread, target, uri)
-                .await?,
-        )?;
+        let page = parse_app_page(&self.read_resource(local_device, thread, uri).await?)?;
         let mut pages = self.pages.lock().await;
         pages.insert(uri.to_owned(), page.clone());
         Ok(page)
@@ -1441,13 +1432,12 @@ impl Server {
         &self,
         local_device: &LocalDevice,
         thread: ThreadId,
-        target: &ServerTarget,
         uri: &str,
     ) -> Answer {
         let params = json!({"uri": uri});
-        let request =
-            self.connection
-                .request(local_device, thread, target, "resources/read", params);
+        let request = self
+            .connection
+            .request(local_device, thread, "resources/read", params);
         let answer = request.await;
         self.record_response(local_device, answer)
     }

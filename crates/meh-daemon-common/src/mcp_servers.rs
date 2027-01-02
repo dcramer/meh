@@ -339,6 +339,11 @@ impl ServerConfig {
         }
     }
 
+    pub fn is_known_as(&self, recorded: &str) -> bool {
+        let rest = recorded.strip_prefix(&self.identity());
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    }
+
     pub fn is_at_the_address_of(&self, other: &Self) -> bool {
         match (&self.server, &other.server) {
             (McpServer::Http { url, .. }, McpServer::Http { url: its, .. }) => url == its,

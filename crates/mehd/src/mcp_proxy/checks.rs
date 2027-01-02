@@ -1,4 +1,4 @@
-use super::{Server, ServerSetup, ServerTarget, record_server_failure};
+use super::{Server, ServerSetup, record_server_failure};
 use crate::{local_device::LocalDevice, process::Programs};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use meh_daemon_common::{
@@ -151,14 +151,13 @@ pub async fn copy_of_a_skill(
     }
     let run = setup.run_context();
     let fetching = async {
-        let (thread, target) = (crate::new_thread(), ServerTarget::for_config(&setup.config));
+        let thread = crate::new_thread();
         let server = Server::start_direct(local_device, thread, setup, &run).await;
         let server = server.map_err(|why| RpcError::from(why.message))?;
         let reads = async |what| {
-            let asked =
-                server
-                    .connection
-                    .request(local_device, thread, &target, "resources/read", what);
+            let asked = server
+                .connection
+                .request(local_device, thread, "resources/read", what);
             server.record_response(local_device, asked.await)
         };
         let copy = fetch(&its, reads).await;

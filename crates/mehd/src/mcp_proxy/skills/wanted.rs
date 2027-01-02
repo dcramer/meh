@@ -117,9 +117,7 @@ impl McpProxy {
             return Ok(false);
         }
         let asked = json!({"uri": uri});
-        let asked = server
-            .connection
-            .request(local_device, thread, target, GET, asked);
+        let asked = server.connection.request(local_device, thread, GET, asked);
         let answer = timeout(LOOKS_WITHIN, asked).await;
         let answer = answer.map_err(|_| Refusal::took_too_long(String::new()))?;
         match server

@@ -1,4 +1,3 @@
-use super::ServerTarget;
 use crate::{local_device::LocalDevice, runner::Runtime};
 use meh_daemon_common::mcp::{Answer, Client, Elicitation, Listed, Refusal, Token, skills};
 use meh_link::api::{
@@ -33,7 +32,9 @@ pub enum ServerConnection {
         hello: Value,
         tools: Mutex<Option<Vec<Value>>>,
     },
-    Gateway,
+    Gateway {
+        leads: String,
+    },
 }
 
 impl ServerConnection {
@@ -41,12 +42,11 @@ impl ServerConnection {
         &self,
         local_device: &LocalDevice,
         thread: ThreadId,
-        target: &ServerTarget,
         method: &str,
         request: impl Into<Request>,
     ) -> Answer {
         match self
-            .request_reply(local_device, thread, target, method, request)
+            .request_reply(local_device, thread, method, request)
             .await?
         {
             ConnectorReply::Mcp(value) => Ok(value),
@@ -60,7 +60,6 @@ impl ServerConnection {
         &self,
         local_device: &LocalDevice,
         thread: ThreadId,
-        target: &ServerTarget,
         method: &str,
         request: impl Into<Request>,
     ) -> Result<ConnectorReply, Refusal> {
@@ -100,11 +99,11 @@ impl ServerConnection {
                 .local_server_request_with(slot, method, params, elicitation)
                 .await
                 .map(ConnectorReply::Mcp),
-            Self::Gateway => {
+            Self::Gateway { leads } => {
                 call_gateway(
                     local_device,
                     thread,
-                    target,
+                    leads,
                     method,
                     params,
                     elicitation,
@@ -136,7 +135,7 @@ impl ServerConnection {
                     events: None,
                 })
             }
-            Self::Gateway => Err("gateways are learned on the gateway".into()),
+            Self::Gateway { .. } => Err("gateways are learned on the gateway".into()),
         }
     }
 
@@ -144,7 +143,7 @@ impl ServerConnection {
         match self {
             Self::Direct(client) => Some(client.hello()),
             Self::Runner { hello, .. } => Some(hello),
-            Self::Gateway => None,
+            Self::Gateway { .. } => None,
         }
     }
 
@@ -156,7 +155,7 @@ impl ServerConnection {
                 .unwrap()
                 .clone()
                 .filter(|_| !runtime.local_server_tools_changed(slot)),
-            Self::Gateway => None,
+            Self::Gateway { .. } => None,
         }
     }
 
@@ -164,7 +163,7 @@ impl ServerConnection {
         match self {
             Self::Direct(client) => client.tools_changed(),
             Self::Runner { slot, .. } => runtime.local_server_tools_changed(slot),
-            Self::Gateway => false,
+            Self::Gateway { .. } => false,
         }
     }
 
@@ -172,7 +171,7 @@ impl ServerConnection {
         match self {
             Self::Direct(client) => client.is_closed(),
             Self::Runner { slot, .. } => runtime.local_server_is_closed(slot),
-            Self::Gateway => false,
+            Self::Gateway { .. } => false,
         }
     }
 
@@ -188,7 +187,7 @@ impl ServerConnection {
             Self::Runner { slot, .. } => {
                 let _ = runtime.stop_local_server(slot).await;
             }
-            Self::Gateway => {}
+            Self::Gateway { .. } => {}
         }
     }
 
@@ -202,7 +201,7 @@ impl ServerConnection {
 async fn call_gateway(
     local_device: &LocalDevice,
     thread: ThreadId,
-    target: &ServerTarget,
+    leads: &str,
     method: &str,
     params: Value,
     elicitation: Option<meh_proto::id::QuestionId>,
@@ -211,13 +210,9 @@ async fn call_gateway(
     let gateway_client = local_device
         .gateway_client()
         .ok_or("this device isn't connected to your gateway")?;
-    let connector = target
-        .route_key
-        .clone()
-        .ok_or("meh can't tell which connector that is")?;
     let request = AskConnector {
         thread,
-        connector,
+        connector: leads.to_owned(),
         elicitation,
         call_id,
     };
@@ -227,7 +222,7 @@ async fn call_gateway(
 async fn call_gateway_mcp(
     local_device: &LocalDevice,
     thread: ThreadId,
-    target: &ServerTarget,
+    leads: &str,
     method: &str,
     params: Value,
     elicitation: Option<meh_proto::id::QuestionId>,
@@ -235,7 +230,7 @@ async fn call_gateway_mcp(
     match call_gateway(
         local_device,
         thread,
-        target,
+        leads,
         method,
         params,
         elicitation,
@@ -253,20 +248,19 @@ async fn call_gateway_mcp(
 pub async fn discover_gateway_server(
     local_device: &LocalDevice,
     thread: ThreadId,
-    target: &ServerTarget,
+    leads: &str,
 ) -> Result<(Value, Listed), Refusal> {
     let (hello, mut listed) = tokio::try_join!(
-        call_gateway_mcp(local_device, thread, target, "initialize", json!({}), None),
-        call_gateway_mcp(local_device, thread, target, "tools/list", json!({}), None),
+        call_gateway_mcp(local_device, thread, leads, "initialize", json!({}), None),
+        call_gateway_mcp(local_device, thread, leads, "tools/list", json!({}), None),
     )?;
     let Value::Array(tools) = listed["tools"].take() else {
         return Err("the gateway didn't say which tools it has".into());
     };
     let mut listing = skills::Listing::of_gateway(&hello);
     while let Some(params) = listing.asks() {
-        listing.hears(
-            call_gateway_mcp(local_device, thread, target, skills::LIST, params, None).await,
-        );
+        listing
+            .hears(call_gateway_mcp(local_device, thread, leads, skills::LIST, params, None).await);
     }
     let listed = Listed {
         tools,

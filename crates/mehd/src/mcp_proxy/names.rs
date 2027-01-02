@@ -61,12 +61,7 @@ fn is_ambiguous(one: &str, other: &str) -> bool {
 
 fn wanted_server_name(server: &ServerConfig, prefixes: &Names) -> String {
     let identity = server.identity();
-    let is_its = |leads: &str| {
-        leads == identity
-            || matches!(server.source, ServerSource::ExtensionTools { .. })
-                && leads.starts_with(&format!("{identity}/"))
-    };
-    let former = prefixes.iter().find(|(_, leads)| is_its(leads));
+    let former = prefixes.iter().find(|(_, leads)| server.is_known_as(leads));
     let name = former.map_or_else(|| as_agents_know(&server.name), |(name, _)| name.clone());
     match snake_case(&name) {
         name if name.is_empty() => "connector".to_owned(),

@@ -83,10 +83,10 @@ impl McpProxy {
                 uri.to_owned()
             }
         };
-        let leads = config.leads();
+        let ServerTarget { name, route_key } = ServerTarget::for_config(&config);
         Some(ResourceOrigin {
-            server: config.name,
-            leads: Some(leads),
+            server: name,
+            leads: route_key,
             uri: original_uri,
         })
     }
@@ -116,10 +116,13 @@ impl McpProxy {
         let supported = match self.cached_supports_resources(local_device, thread, server) {
             Some(supported) => supported,
             None => {
-                let (hello, _) =
-                    server_connection::discover_gateway_server(local_device, thread, target)
-                        .await
-                        .map_err(|why| RpcError::from(why.for_whoever_called().message))?;
+                let (hello, _) = server_connection::discover_gateway_server(
+                    local_device,
+                    thread,
+                    &server.config.leads(),
+                )
+                .await
+                .map_err(|why| RpcError::from(why.for_whoever_called().message))?;
                 hello_supports_resources(&hello)
             }
         };

@@ -85,9 +85,7 @@ impl ResultDisplayLoader<'_> {
         let has_card = card.is_some();
         let page = match page {
             Some(uri) => {
-                let page = self
-                    .server
-                    .load_page(self.local_device, self.thread, self.target, &uri);
+                let page = self.server.load_page(self.local_device, self.thread, &uri);
                 let page = timeout_at(deadline, page).await;
                 let page = page.unwrap_or_else(|_| Err("reading it took too long".into()));
                 let page = page.map_err(|why| match has_card {
@@ -221,7 +219,7 @@ impl ResultDisplayLoader<'_> {
     ) -> Result<File, String> {
         let request = self
             .server
-            .read_resource(self.local_device, self.thread, self.target, uri);
+            .read_resource(self.local_device, self.thread, uri);
         let answer = match timeout_at(deadline, request).await {
             Ok(Ok(answer)) => answer,
             Ok(Err(why)) => {

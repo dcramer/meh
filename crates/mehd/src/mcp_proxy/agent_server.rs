@@ -384,6 +384,65 @@ mod tests {
     }
 
     #[test]
+    fn what_a_thread_recorded_still_finds_its_server_once_an_extension_is_updated() {
+        let tools = |extension: &str, mark: &str| ServerConfig {
+            source: ServerSource::ExtensionTools {
+                id: extension.parse().unwrap(),
+                mark: mark.into(),
+            },
+            ..program(extension)
+        };
+        let updated = ServerConfig {
+            source: ServerSource::Extension {
+                id: "first".into(),
+                mark: "2".into(),
+            },
+            ..program("first")
+        };
+        for (before, now, other) in [
+            (program("first"), updated, program("first-two")),
+            (
+                tools("first", "1"),
+                tools("first", "2"),
+                tools("first-two", "1"),
+            ),
+        ] {
+            for recorded in [before.identity(), before.leads()] {
+                let target = ServerTarget {
+                    name: before.name.clone(),
+                    route_key: Some(recorded),
+                };
+                assert!(target.matches_config(&before), "{target:?}");
+                assert!(target.matches_config(&now), "{target:?}");
+                assert!(!target.matches_config(&other), "{target:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_definition_from_before_an_update_isnt_used_for_a_call() {
+        let (config, definition) = (program("first"), json!({"name": "find"}));
+        let call = |target| ToolCall {
+            id: None,
+            target,
+            tool: Some(&definition),
+            longest_name: usize::MAX,
+            rewrite_result: None,
+        };
+        let target = ServerTarget::for_config(&config);
+        assert!(call(&target).known_definition(&config).is_some());
+        let updated = ServerConfig {
+            source: ServerSource::Extension {
+                id: "first".into(),
+                mark: "2".into(),
+            },
+            ..config
+        };
+        assert!(target.matches_config(&updated));
+        assert!(call(&target).known_definition(&updated).is_none());
+    }
+
+    #[test]
     fn a_server_without_tools_an_agent_can_see_still_tells_what_it_wants_known() {
         let app_only = json!({"name": "draw", "_meta": {"ui": {"visibility": ["app"]}}});
         let usual = json!({"name": "find"});

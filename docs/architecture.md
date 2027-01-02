@@ -155,7 +155,7 @@ An agent has each as an MCP server of its own, `mehd mcp <name>`. The device ans
 services from the gateway's `/mcp`, and what `McpServer::is_on_the_device` says it runs or calls itself, a command or `localhost`.
 
 - **A service's key never goes to a device,** and a device never calls a service.
-- **What an agent began with is known by `ServerConfig::leads`,** never by a name. Somebody else's connector can get that name.
+- **What a thread recorded finds its server by `ServerConfig::is_known_as`,** never by a name. Somebody else's connector can get that name.
 - **A server's name in an agent is saved for the thread,** in `server_names`, and never goes to another server.
 - **An answer that was lost isn't asked for again,** since the call may have done something.
 
