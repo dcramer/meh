@@ -498,6 +498,7 @@ fn what_you_send_is_on_the_page_at_once_and_waits_without_an_answer() {
     );
     bench.happens();
     assert!(!bench.heard().iter().any(|said| said["heard"] == "toasts"));
+    bench.actor.board.finish_keeping();
     let outbox = Outbox::open(outbox::folder(&bench.home));
     assert_eq!(outbox.waiting(bench.gateway()), 1, "it's on disk");
     assert_eq!(bench.actor.board.waiting(), 1);
