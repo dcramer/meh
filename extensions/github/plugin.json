@@ -5,7 +5,7 @@
   "homepage": "https://github.com/",
   "extensions": {
     "tools.meh": {
-      "api": 16,
+      "api": 22,
       "name": "GitHub",
       "icon": "github",
       "display": { "experimental": true },

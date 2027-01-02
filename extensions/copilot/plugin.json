@@ -5,7 +5,7 @@
   "homepage": "https://docs.github.com/en/copilot/how-tos/copilot-cli",
   "extensions": {
     "tools.meh": {
-      "api": 21,
+      "api": 22,
       "name": "GitHub Copilot",
       "icon": "agent-copilot",
       "display": { "experimental": true },

@@ -5,7 +5,7 @@
   "homepage": "https://meh.tools/docs/extensions/",
   "extensions": {
     "tools.meh": {
-      "api": 17,
+      "api": 22,
       "display": { "experimental": true },
       "scopes": { "html": true, "threads": true, "thread_activity": true },
       "panel": { "name": "Graph", "icon": "network" },

@@ -4,7 +4,7 @@
   "description": "A diff of every file a thread touched",
   "extensions": {
     "tools.meh": {
-      "api": 11,
+      "api": 22,
       "display": { "experimental": true },
       "scopes": { "changes": true, "say": true },
       "panel": { "name": "Changes", "icon": "diff", "opens": "change" }
