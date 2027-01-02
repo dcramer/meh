@@ -15,14 +15,16 @@ const ENDED = packet("E", Buffer.from("SFATAL\0C25P03\0Mterminating connection d
 
 test("a session that the database ends in a transaction fails that transaction only", async () => {
   const statements: string[] = [];
+  const closed = Promise.withResolvers<void>();
   const server = createServer((socket) => {
     socket.once("data", () => {
       socket.write(SIGNED_IN);
       socket.on("data", (data) => {
         if (data.toString("latin1", 0, 1) !== "Q") return;
         statements.push(data.toString("utf8", 5, data.length - 1));
-        socket.write(DONE);
-        if (statements.length === 1) setTimeout(() => socket.end(ENDED), 10);
+        if (statements.length > 1) return socket.write(DONE);
+        socket.on("close", () => closed.resolve());
+        socket.end(Buffer.concat([DONE, ENDED]));
       });
     });
   });
@@ -31,7 +33,7 @@ test("a session that the database ends in a transaction fails that transaction o
 
   await expect(
     database.transaction(async (query) => {
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await closed.promise;
       await query("SELECT 1");
     }),
   ).rejects.toThrow();
