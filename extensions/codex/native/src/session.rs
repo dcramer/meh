@@ -3,7 +3,8 @@ use super::{
     translator::{CAPABILITIES, Translator, unwrapped},
 };
 use meh_harness::{
-    Asks, Capabilities, ItsSkills, Known, LiveAgent, NotSent, Output, Reply, SignInSpec,
+    Asks, Capabilities, ItsSkills, Known, LiveAgent, NotSent, Output, Reply, SERVER_ALIAS_SUFFIX,
+    SignInSpec,
     background::{
         CommandLogs, LogReader, POLL_INTERVAL, RecentUpdates, TAIL_BYTES, Tail, output_update,
         skip_partial_line,
@@ -544,15 +545,13 @@ fn listed<'a>(reply: &'a Value, what: &'a str) -> impl Iterator<Item = &'a Value
     places.flat_map(move |place| place[what].as_array().into_iter().flatten())
 }
 
-const ALSO_CALLED_THAT: &str = "_meh";
-
 fn instead_of(theirs: &[String], mut config: Value) -> Value {
     let ours = config["mcp_servers"].as_object_mut().map(std::mem::take);
     let mut servers = Map::new();
     for (name, server) in ours.unwrap_or_default() {
         let mut name = name;
         while theirs.contains(&name) {
-            name += ALSO_CALLED_THAT;
+            name += SERVER_ALIAS_SUFFIX;
         }
         servers.insert(name, server);
     }
@@ -565,7 +564,7 @@ fn instead_of(theirs: &[String], mut config: Value) -> Value {
 }
 
 pub fn server_name(as_codex_knows_it: &str) -> &str {
-    as_codex_knows_it.trim_end_matches(ALSO_CALLED_THAT)
+    as_codex_knows_it.trim_end_matches(SERVER_ALIAS_SUFFIX)
 }
 
 pub async fn account(peer: &Peer, sign_in: &SignInSpec) -> Result<Option<Account>> {

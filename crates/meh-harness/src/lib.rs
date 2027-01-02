@@ -487,6 +487,8 @@ pub fn folder_within(home: &Path, variable: &str, usual: &str) -> PathBuf {
     given_in(variable).unwrap_or_else(|| home.join(usual))
 }
 
+pub const SERVER_ALIAS_SUFFIX: &str = "_meh";
+
 pub fn given_in(variable: &str) -> Option<PathBuf> {
     std::env::var_os(variable).map(PathBuf::from)
 }

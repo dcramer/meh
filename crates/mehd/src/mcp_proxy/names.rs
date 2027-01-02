@@ -3,6 +3,7 @@ use crate::{
     store::{connector_names::Names, server_names::ServerNames},
 };
 use meh_daemon_common::mcp_servers::{ServerConfig, ServerSource};
+use meh_harness::SERVER_ALIAS_SUFFIX;
 use meh_link::{
     icons::sum_of,
     servers::{as_agents_know, reserved_names},
@@ -11,11 +12,10 @@ use meh_proto::profile::Harness;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-const LONGEST_WITH_ITS_SERVER: usize = 64 - "mcp___meh__".len();
+const LONGEST_WITH_ITS_SERVER: usize = 64 - "mcp____".len() - SERVER_ALIAS_SUFFIX.len();
 const LONGEST_SERVER: usize = 32;
 const SHORTEST: usize = 10;
 const SUM: usize = 6;
-const ADAPTER_SUFFIX: &str = "_meh_";
 const AGENT_PREFIX: &str = "mcp_";
 const RESERVED_BY_ADAPTED_AGENTS: [&str; 4] = [
     "browser_use",
@@ -44,14 +44,14 @@ fn assign_snake_case(own_names: &[&str]) -> Vec<String> {
 }
 
 fn is_reserved(name: &str) -> bool {
-    let name = format!("{name}_");
+    let prefix = format!("{name}_");
     let in_meh = Harness::IN_MEH.into_iter();
     let mut by_agents = in_meh
         .flat_map(|agent| on_device(agent).reserved_server_names())
         .chain(&RESERVED_BY_ADAPTED_AGENTS);
-    by_agents.any(|reserved| name.starts_with(&format!("{reserved}_")))
-        || name.ends_with(ADAPTER_SUFFIX)
-        || name.starts_with(AGENT_PREFIX)
+    by_agents.any(|reserved| prefix.starts_with(&format!("{reserved}_")))
+        || name.ends_with(SERVER_ALIAS_SUFFIX)
+        || prefix.starts_with(AGENT_PREFIX)
 }
 
 fn is_ambiguous(one: &str, other: &str) -> bool {
