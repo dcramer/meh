@@ -7,10 +7,10 @@ use meh_link::{
     search::{By, Hit, Words},
 };
 use meh_proto::{
-    content::{Block, texts},
-    event::{Event, EventKind, Step, StepKind, StepStatus},
+    event::{Event, EventKind, StepKind, StepStatus},
     excerpt,
     id::{MessageId, ThreadId},
+    text_search,
     thread::ThreadTarget,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -33,45 +33,33 @@ enum Change {
 }
 
 fn change(kind: &EventKind) -> Option<Change> {
-    let says = |by, words| Some(Change::Says(by, None, words));
+    let words = || text_search::said(kind).unwrap_or_default();
+    let says = |by| Some(Change::Says(by, None, words()));
     match kind {
         EventKind::UserMessage {
-            id,
-            content,
-            from,
-            artifact,
-            ..
+            id, from, artifact, ..
         } => {
             let by = if from.is_some() || artifact.is_some() {
                 By::Thread
             } else {
                 By::You
             };
-            Some(Change::Says(by, Some(*id), text(content)))
+            Some(Change::Says(by, Some(*id), words()))
         }
-        EventKind::MessageEdited { id, content } => Some(Change::Edits(*id, text(content))),
+        EventKind::MessageEdited { id, .. } => Some(Change::Edits(*id, words())),
         EventKind::MessageRemoved { id } => Some(Change::TakesBack(*id)),
-        EventKind::AgentMessage { content, .. } | EventKind::Replied { content, .. } => {
-            says(By::Agent, text(content))
-        }
-        EventKind::Asked { question, .. } => says(By::Agent, question.clone()),
-        EventKind::SecretAsked(its) => says(By::Agent, format!("{}\n{}", its.name, its.why)),
-        EventKind::Answered { answer, from, .. } => {
-            let by = if from.is_some() { By::Thread } else { By::You };
-            says(by, answer.clone())
-        }
-        EventKind::Suggested(it) => says(By::Agent, format!("{}\n{}", it.title, it.why)),
-        EventKind::Step(step) if step.status != StepStatus::Running => {
-            says(doing(step.kind), did(step))
-        }
-        EventKind::PrChanged { pr, note } if !note.is_empty() => {
-            let number = format!("#{}", pr.number);
-            let words = match note.contains(&number) {
-                true => note.clone(),
-                false => format!("{number}: {note}"),
-            };
-            says(By::PullRequest, words)
-        }
+        EventKind::AgentMessage { .. }
+        | EventKind::Replied { .. }
+        | EventKind::Asked { .. }
+        | EventKind::SecretAsked(_)
+        | EventKind::Suggested(_) => says(By::Agent),
+        EventKind::Answered { from, .. } => says(if from.is_some() { By::Thread } else { By::You }),
+        EventKind::Step(step) if step.status != StepStatus::Running => Some(Change::Says(
+            doing(step.kind),
+            None,
+            text_search::step_line(step),
+        )),
+        EventKind::PrChanged { note, .. } if !note.is_empty() => says(By::PullRequest),
         _ => None,
     }
 }
@@ -95,17 +83,6 @@ fn written(by: By) -> Result<String> {
 
 fn read(by: String) -> By {
     serde_json::from_value(by.into()).unwrap_or_default()
-}
-
-fn text(content: &[Block]) -> String {
-    texts(content).collect::<Vec<_>>().join("\n")
-}
-
-fn did(step: &Step) -> String {
-    let files = step.files.iter().map(|file| file.path.as_str());
-    let files = files.filter(|path| !step.subject.contains(path));
-    let all = std::iter::once(step.subject.as_str()).chain(files);
-    all.collect::<Vec<_>>().join("\n")
 }
 
 fn changed_files(kind: &EventKind) -> Option<String> {

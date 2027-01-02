@@ -1867,6 +1867,8 @@ impl Shell {
                     });
                 self.open_tab_where(tab, false, window, cx);
             }
+            Wants::SearchThreads(words) => self.show_jump_with(words, window, cx),
+            Wants::Finding(_) => {}
             Wants::Thread(thread) => self.go(At::Thread(*thread), window, cx),
             Wants::ThreadThing {
                 thread,
@@ -3347,6 +3349,18 @@ impl Shell {
     pub fn show_jump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.setup.is_none() {
             self.show_list(Kind::Jump, window, cx);
+        }
+    }
+
+    fn show_jump_with(&mut self, words: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_jump(window, cx);
+        if let Some(Overlay::List(list)) = &self.over
+            && let Some(field) = list.field.clone()
+        {
+            field.update(cx, |field, cx| {
+                field.set_value(words.to_owned(), window, cx)
+            });
+            self.search_typed(cx);
         }
     }
 

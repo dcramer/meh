@@ -2,6 +2,7 @@ mod activity_trail;
 mod artifacts;
 mod compact_migration;
 pub mod connector_names;
+pub mod find;
 pub mod inbox;
 mod ledger;
 pub mod output;

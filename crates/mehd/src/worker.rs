@@ -23,6 +23,7 @@ use crate::{
     store::{
         Local, Reader, Reads, SavedOutcome, SavedToolCall, Store, StoreError,
         connector_names::Names,
+        find::Logged,
         inbox::{Body, Id, Item, Letter, Letters, NewItem, Told},
         server_names::ServerNames,
         sessions::Left,
@@ -39,7 +40,7 @@ use meh_link::{
     api::{
         Asks, Finished, Hidden, ThreadCommand, TurnPage,
         permissions::PermissionOutcome,
-        threads::{SearchThreads, Version},
+        threads::{FoundInThread, SearchThreads, Version},
         usage::TurnUsed,
     },
     placement::NOT_IN_A_PROJECT,
@@ -1291,6 +1292,41 @@ impl Worker {
         Ok(self
             .shared
             .look_up(|reads| reads.search_in(search, targets))?)
+    }
+
+    pub fn find_in_thread(
+        &self,
+        thread: ThreadId,
+        words: &str,
+        after: u64,
+    ) -> Result<FoundInThread> {
+        const AT_ONCE: usize = 500;
+        let mut before = None;
+        let batches = std::iter::from_fn(|| {
+            let batch = self.look_up(|reads| reads.logged_before(thread, after, before, AT_ONCE));
+            match batch {
+                Ok(batch) => {
+                    before = Some(batch.last()?.seq);
+                    Some(Ok(batch))
+                }
+                Err(error) => Some(Err(error)),
+            }
+        });
+        let read = |logged: Logged| {
+            let whole = || {
+                let store = &self.shared.store;
+                store.with(|store| store.read_whole(thread, &logged))
+            };
+            logged.read().or_else(whole)
+        };
+        let events = batches.flat_map(|batch| {
+            let (events, error) = match batch {
+                Ok(batch) => (batch, None),
+                Err(error) => (vec![], Some(Err(error))),
+            };
+            events.into_iter().filter_map(read).map(Ok).chain(error)
+        });
+        FoundInThread::among(words, events)
     }
 
     pub fn last_message(&self, thread: ThreadId) -> Result<Option<String>> {

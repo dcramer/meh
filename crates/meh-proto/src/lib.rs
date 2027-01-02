@@ -29,6 +29,7 @@ pub mod skills;
 pub mod speech;
 pub mod step_summary;
 pub mod system;
+pub mod text_search;
 pub mod thread;
 pub mod ui;
 pub mod usage_totals;

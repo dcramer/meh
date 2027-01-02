@@ -248,6 +248,12 @@ impl Actor {
                 }
             }
             Wants::Gallery { items, at, .. } => self.opens_gallery(thread, items, at),
+            Wants::Finding(finding) => self.tell(json!({
+                "heard": "finding",
+                "thread": thread,
+                "finding": finding,
+            })),
+            Wants::SearchThreads(_) => {}
             Wants::Screen(ScreenRef { by, id }, _) => {
                 self.tell(json!({
                     "heard": "open_panel",

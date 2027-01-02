@@ -8,8 +8,9 @@ use meh_link::{
     api::{
         TurnPage, gateway_rpc,
         threads::{
-            EventList, GetThread, ListEvents, ListThings, ListThreads, ListTurns, ListedThread,
-            ReadTrail, ReadTurn, SearchTitles, ThingPage, ThreadList, ThreadsFound,
+            EventList, FindInThread, FoundInThread, GetThread, ListEvents, ListThings, ListThreads,
+            ListTurns, ListedThread, ReadTrail, ReadTurn, SearchTitles, ThingPage, ThreadList,
+            ThreadsFound,
         },
     },
     rpc::{RpcError, RpcErrorKind},
@@ -187,6 +188,24 @@ pub async fn list_things(gateway: Gateway, caller: Caller, asked: ListThings) ->
         limit: limit.unwrap_or(ListThings::MOST).clamp(1, ListThings::MOST),
     };
     asks_about(&gateway, &caller, thread, things).await
+}
+
+pub async fn find_in_thread(
+    gateway: Gateway,
+    caller: Caller,
+    asked: FindInThread,
+) -> Result<FoundInThread> {
+    let FindInThread {
+        thread,
+        words,
+        after,
+    } = asked;
+    let find = gateway_rpc::FindInThread {
+        thread,
+        words,
+        after,
+    };
+    asks_about(&gateway, &caller, thread, find).await
 }
 
 pub async fn list_events(gateway: Gateway, caller: Caller, asked: ListEvents) -> Result<EventList> {

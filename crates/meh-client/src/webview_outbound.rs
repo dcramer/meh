@@ -19,6 +19,7 @@ use meh_proto::{
     event::{Event, Live, Step},
     id::{MessageId, QuestionId, SecretRequestId, ThreadId},
     pr_card_view::PrCardView,
+    text_search::Matches,
     widget::Widget,
 };
 use serde::{Deserialize, Serialize};
@@ -283,6 +284,21 @@ pub enum WebviewMessage<'a> {
     Find {
         seq: u64,
         words: &'a [String],
+    },
+    OpenFind,
+    FindWords {
+        words: Option<&'a str>,
+    },
+    FindStep {
+        older: bool,
+    },
+    Matches {
+        words: &'a str,
+        after: u64,
+        matches: &'a [Matches],
+        through: u64,
+        is_cut: bool,
+        note: Option<&'a str>,
     },
     Settled {
         about: About,
