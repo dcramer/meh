@@ -147,6 +147,7 @@ struct Inner {
     offered_transfers: Mutex<file_transfers::OfferedTransfers>,
     receiving: Mutex<KeyedLock<(ThreadId, ParcelId)>>,
     starting_below: Mutex<KeyedLock<ThreadId>>,
+    recent_looks: folder::RecentLooks,
     spaces: spaces::SpacesHere,
     artifacts: WorkerArtifactStore,
     artifact_orders: tokio::sync::Mutex<()>,
@@ -306,6 +307,7 @@ impl LocalDevice {
             offered_transfers: Mutex::default(),
             receiving: Mutex::default(),
             starting_below: Mutex::default(),
+            recent_looks: folder::RecentLooks::default(),
             spaces,
             artifacts,
         };

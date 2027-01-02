@@ -10,15 +10,121 @@ use meh_proto::{
     id::ThreadId,
 };
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{collections::HashMap, sync::Mutex, time::Duration};
 use tokio::time::Instant;
 
 const EVERY: Duration = Duration::from_secs(1);
 const REST_FOR_WORK: u32 = 20;
 const ANSWERS_WITHIN: Duration = Duration::from_secs(25);
+const REMEMBERED_FOR: Duration = Duration::from_secs(60 * 60);
+
+#[derive(Default)]
+pub(super) struct RecentLooks(Mutex<HashMap<(ThreadId, Look), LastLook>>);
+
+struct LastLook {
+    stamp: String,
+    took: Duration,
+    rests_from: Instant,
+}
+
+enum Claim {
+    Looks,
+    Rests,
+    AlreadyChanged,
+}
+
+impl RecentLooks {
+    async fn record(
+        &self,
+        thread: ThreadId,
+        look: Look,
+        looks: impl Future<Output = Result<Seen, String>>,
+    ) -> Result<Seen, String> {
+        let start = Instant::now();
+        let seen = looks.await?;
+        let last = LastLook {
+            stamp: seen.stamp.clone(),
+            took: start.elapsed(),
+            rests_from: Instant::now(),
+        };
+        let mut all = self.0.lock().unwrap();
+        all.retain(|_, last| last.rests_from.elapsed() < REMEMBERED_FOR);
+        all.insert((thread, look), last);
+        Ok(seen)
+    }
+
+    fn due(&self, thread: ThreadId, it: &Watched, among: u32, now: Instant) -> (Instant, Duration) {
+        let all = self.0.lock().unwrap();
+        let last = all.get(&(thread, it.look.clone()));
+        match last.filter(|last| last.stamp == it.stamp) {
+            Some(last) => (last.rests_from + rest(last.took, among), last.took),
+            None => (now, Duration::ZERO),
+        }
+    }
+
+    fn claim(&self, thread: ThreadId, it: &Watched, among: u32) -> Claim {
+        let mut all = self.0.lock().unwrap();
+        let Some(last) = all.get_mut(&(thread, it.look.clone())) else {
+            return Claim::Looks;
+        };
+        if last.stamp != it.stamp {
+            return Claim::AlreadyChanged;
+        }
+        let now = Instant::now();
+        if last.rests_from + rest(last.took, among) > now {
+            return Claim::Rests;
+        }
+        last.rests_from = now;
+        Claim::Looks
+    }
+
+    async fn watch<F>(
+        &self,
+        thread: ThreadId,
+        watched: Vec<Watched>,
+        looks: impl Fn(Look) -> F,
+    ) -> Result<bool, String>
+    where
+        F: Future<Output = Result<Seen, String>>,
+    {
+        let ends = Instant::now() + ANSWERS_WITHIN;
+        let among = u32::try_from(watched.len()).unwrap_or(u32::MAX);
+        let mut has_looked = false;
+        loop {
+            let now = Instant::now();
+            let all = watched
+                .iter()
+                .map(|it| (self.due(thread, it, among, now), it));
+            let Some(((due, takes), it)) = all.min_by_key(|((due, _), _)| *due) else {
+                return Ok(false);
+            };
+            let is_first = due <= now && !has_looked;
+            if !is_first && due.max(now) + takes > ends {
+                tokio::time::sleep_until(ends).await;
+                return Ok(false);
+            }
+            tokio::time::sleep_until(due).await;
+            match self.claim(thread, it, among) {
+                Claim::AlreadyChanged => return Ok(true),
+                Claim::Rests => {}
+                Claim::Looks => {
+                    has_looked = true;
+                    if looks(it.look.clone()).await?.stamp != it.stamp {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+    }
+}
 
 impl LocalDevice {
     pub async fn look_in_folder(&self, thread: ThreadId, look: Look) -> Result<Seen, String> {
+        let looks = self.look_in_folder_now(thread, look.clone());
+        self.0.recent_looks.record(thread, look, looks).await
+    }
+
+    async fn look_in_folder_now(&self, thread: ThreadId, look: Look) -> Result<Seen, String> {
         let local = self.worker().local(thread).map_err(error_string)?;
         let (found, mut extra_stamp) = match self.looks_elsewhere(thread, &look).await {
             Some(Err(why)) if local.removed && why.kind == RpcErrorKind::Gone => {
@@ -106,21 +212,8 @@ impl LocalDevice {
         thread: ThreadId,
         watched: Vec<Watched>,
     ) -> Result<bool, String> {
-        let start = Instant::now();
-        let mut all: Vec<_> = watched.into_iter().map(|it| (start, it)).collect();
-        let among = u32::try_from(all.len()).unwrap_or(u32::MAX);
-        while let Some((due, it)) = all.iter_mut().min_by_key(|(due, _)| *due) {
-            if due.duration_since(start) > ANSWERS_WITHIN {
-                break;
-            }
-            tokio::time::sleep_until(*due).await;
-            let looked = Instant::now();
-            if self.look_in_folder(thread, it.look.clone()).await?.stamp != it.stamp {
-                return Ok(true);
-            }
-            *due = Instant::now() + rest(looked.elapsed(), among);
-        }
-        Ok(false)
+        let looks = |look| self.look_in_folder(thread, look);
+        self.0.recent_looks.watch(thread, watched, looks).await
     }
 }
 
@@ -131,6 +224,114 @@ fn rest(took: Duration, among: u32) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const HOUR: Duration = Duration::from_secs(60 * 60);
+
+    struct SlowFolder {
+        thread: ThreadId,
+        recent: RecentLooks,
+        takes: Duration,
+        looked: Mutex<Vec<Look>>,
+    }
+
+    impl SlowFolder {
+        fn new(takes: Duration) -> Self {
+            Self {
+                thread: ThreadId::made_at(1),
+                recent: RecentLooks::default(),
+                takes,
+                looked: Mutex::default(),
+            }
+        }
+
+        async fn look(&self, look: Look) -> Result<Seen, String> {
+            self.looked.lock().unwrap().push(look.clone());
+            let seen = async {
+                meh_testing::pretend_it_takes(self.takes).await;
+                Ok(Seen {
+                    stamp: "found".to_owned(),
+                    found: Found::Gone,
+                })
+            };
+            self.recent.record(self.thread, look, seen).await
+        }
+
+        async fn watch(&self, looks: &[Look], shown: &str) -> Result<bool, String> {
+            let watched = looks.iter().map(|look| Watched {
+                look: look.clone(),
+                stamp: shown.to_owned(),
+            });
+            let looks = |look| self.look(look);
+            self.recent
+                .watch(self.thread, watched.collect(), looks)
+                .await
+        }
+
+        fn looked(&self, at: &Look) -> usize {
+            let all = self.looked.lock().unwrap();
+            all.iter().filter(|look| *look == at).count()
+        }
+
+        fn busy(&self, over: Duration) -> f64 {
+            let times = self.looked.lock().unwrap().len();
+            self.takes.as_secs_f64() * times as f64 / over.as_secs_f64()
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_folder_rests_across_calls_too() {
+        let list = Look::List {
+            path: String::new(),
+        };
+        for watched in [vec![Look::Changes], vec![Look::Changes, list]] {
+            for takes in [100, 1_200, 2_000, 16_000, 30_000].map(Duration::from_millis) {
+                let folder = SlowFolder::new(takes);
+                let start = Instant::now();
+                while start.elapsed() < HOUR {
+                    let called = Instant::now();
+                    assert_eq!(folder.watch(&watched, "found").await, Ok(false));
+                    let answered = called.elapsed();
+                    let latest = ANSWERS_WITHIN.max(takes * u32::try_from(watched.len()).unwrap());
+                    assert!(answered < latest + EVERY, "{takes:?}: {answered:?}");
+                }
+                for look in &watched {
+                    let times = folder.looked(look);
+                    assert!(times > 2, "{takes:?}: looked at {look:?} {times} times");
+                }
+                let busy = folder.busy(start.elapsed());
+                assert!(busy < 0.07, "{takes:?}: {busy}");
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_folder_rests_also_if_calls_overlap() {
+        for takes in [2, 30].map(Duration::from_secs) {
+            let folder = std::sync::Arc::new(SlowFolder::new(takes));
+            folder.look(Look::Changes).await.unwrap();
+            let start = Instant::now();
+            let mut calls = tokio::task::JoinSet::new();
+            while start.elapsed() < HOUR {
+                let folder = folder.clone();
+                calls.spawn(async move { folder.watch(&[Look::Changes], "found").await });
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+            let busy = folder.busy(start.elapsed());
+            assert!(busy < 0.07, "{takes:?}: {busy}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_another_look_found_since_it_was_shown_is_told_at_once() {
+        for takes in [2, 30].map(Duration::from_secs) {
+            let folder = SlowFolder::new(takes);
+            folder.look(Look::Changes).await.unwrap();
+            let start = Instant::now();
+            assert_eq!(folder.watch(&[Look::Changes], "older").await, Ok(true));
+            assert_eq!(start.elapsed(), Duration::ZERO);
+            assert_eq!(folder.looked(&Look::Changes), 1);
+        }
+    }
 
     #[test]
     fn watching_much_takes_no_more_of_the_computer_than_watching_one() {
