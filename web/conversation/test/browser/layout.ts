@@ -5,6 +5,7 @@ import { scenes } from "../../dev/scenes.ts";
 import { FAULTS } from "./faults.ts";
 import { NOW, hostForTests } from "./host.ts";
 import { atRest } from "./rest.ts";
+import { SPACING_FAULTS } from "./spacing.ts";
 import { stretched } from "./stretched.ts";
 
 const TALL_ENOUGH_FOR_ALL_OF_IT = 12_000;
@@ -22,10 +23,10 @@ export function everyStateFits(platform: Platform) {
         const { tab } = await host.open(state, { platform, edit, width: widths.at(-1), height: TALL_ENOUGH_FOR_ALL_OF_IT });
         await tab.run(`meh.hear({ tell: "inset", bottom: 96, joined: true }); ${atRest}`);
         const look = async (how: string) => {
-          for (const fault of await tab.run<string[]>(FAULTS)) faults.push(`${how}, ${words}: ${fault}`);
+          for (const fault of [...(await tab.run<string[]>(FAULTS)), ...(await tab.run<string[]>(SPACING_FAULTS))]) faults.push(`${how}, ${words}: ${fault}`);
         };
         await look("folded");
-        await tab.run(OPEN_EVERYTHING);
+        await tab.run(`${OPEN_EVERYTHING}; ${atRest} ${OPEN_EVERYTHING}`);
         for (const width of widths) {
           await tab.size(width, TALL_ENOUGH_FOR_ALL_OF_IT);
           await tab.run(atRest);

@@ -34,7 +34,7 @@ class AwaitedSignInCard {
     this.#acts = el("div", { class: "permission-acts" }, this.#cancel, this.#act);
     const words = el("div", { class: "permission-words" }, this.#says, this.#title, this.#status, this.#where);
     const box = el("div", { class: "permission" }, this.#mark, words, this.#acts);
-    this.el = el("div", { class: "entry boxed" }, box);
+    this.el = el("div", { class: "entry" }, box);
     this.el.setAttribute("role", "group");
   }
 

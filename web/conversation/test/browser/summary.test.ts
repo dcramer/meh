@@ -5,6 +5,7 @@ import type { Event, EventKind, Platform } from "../../src/proto.ts";
 import type { Tab } from "./chrome.ts";
 import { NOW, frame, hostForTests } from "./host.ts";
 import { atRest } from "./rest.ts";
+import { gapAbove } from "./spacing.ts";
 
 const host = hostForTests();
 
@@ -337,14 +338,7 @@ test("summary mode preserves transcript spacing across empty turns, cards, PR ch
   const onePerm = [{ id: "p1", stage: "waiting" as const, title: "Allow bash?", says: "Run tests", trouble: null, whereToAnswer: null, canReview: true, canDecline: true, targetArtifact: null }];
   const oneFinding = [{ id: "f1", automationId: "a1", automationName: "Nightly check", summary: "Found 1 flaky test", statusLabel: "Done", atMs: NOW, threadId: "t-run", isError: false, isPaused: false, canDismiss: true, canManage: true }];
 
-  const gapBetween = (tab: Tab, fromSelector: string, toSelector: string) =>
-    tab.run<number>(`
-      const from = document.querySelector(${JSON.stringify(fromSelector)});
-      const to = document.querySelector(${JSON.stringify(toSelector)});
-      const fromBox = (from.matches(".you, .agent, .theirs") ? from.querySelector(".what") : from).getBoundingClientRect();
-      const toBox = (to.matches(".you, .agent, .theirs") ? to.querySelector(".what") : to).getBoundingClientRect();
-      return Math.round((toBox.top - fromBox.bottom) * 10) / 10;
-    `);
+  const gapTo = (tab: Tab, selector: string) => tab.run<number>(gapAbove(selector));
 
   const timeline = makeEvents(1, [
     { kind: "user_message", id: "u1", content: [{ type: "text", text: "Kick off checks." }], device: "d1", queued: false },
@@ -390,12 +384,12 @@ test("summary mode preserves transcript spacing across empty turns, cards, PR ch
 
   const rows = await summaryTab.run<number>(`return [...document.querySelectorAll(".log .fold")].map((fold, i) => (fold.id = "row" + i)).length`);
   assert.equal(rows, 4, "the turns that had nothing to say have no row");
-  assert.equal(await gapBetween(summaryTab, '[data-key="u1"]', "#row0"), 24, ".you -> the row above the answer stays 24px");
-  assert.equal(await gapBetween(summaryTab, '[data-key="m1"]', "#row1"), 24, ".agent -> the next turn's row across 2 empty turns stays 24px");
-  assert.equal(await gapBetween(summaryTab, '[data-key="u2"]', "#row2"), 24, ".you -> the row above the answer stays 24px");
-  assert.equal(await gapBetween(summaryTab, '[data-key="m2"]', "#row3"), 24, ".agent -> the next turn's row across an empty turn stays 24px");
-  assert.equal(await gapBetween(summaryTab, '[data-key="m3"]', ".log .entry.boxed"), 10, ".agent -> CardView stays 10px");
-  assert.equal(await gapBetween(summaryTab, ".log .entry.boxed .card", ".going"), 14, "last visible entry -> GoingBox keeps 14px despite trailing empty turn");
+  assert.equal(await gapTo(summaryTab, "#row0"), 32, ".you -> the row above the answer stays 32px");
+  assert.equal(await gapTo(summaryTab, "#row1"), 32, ".agent -> the next turn's row across 2 empty turns stays 32px");
+  assert.equal(await gapTo(summaryTab, "#row2"), 32, ".you -> the row above the answer stays 32px");
+  assert.equal(await gapTo(summaryTab, "#row3"), 32, ".agent -> the next turn's row across an empty turn stays 32px");
+  assert.equal(await gapTo(summaryTab, ".log .card"), 16, ".agent -> CardView stays 16px");
+  assert.equal(await gapTo(summaryTab, ".going"), 16, "last visible entry -> GoingBox keeps 16px despite trailing empty turn");
 
   const emptyHeights = await summaryTab.run<number[]>(`
     return [...document.querySelectorAll(".log > .turn[data-empty]")].map((t) => t.getBoundingClientRect().height);
@@ -422,8 +416,8 @@ test("summary mode preserves transcript spacing across empty turns, cards, PR ch
     },
   });
   await goingTab.run(`meh.hear({ tell: "viewMode", view: "summary" }); ${frame}`);
-  assert.equal(await gapBetween(goingTab, '[data-key="u1"]', ".log .fold"), 24);
-  assert.equal(await gapBetween(goingTab, '[data-key="m1"]', ".going"), 14, ".agent -> GoingBox keeps 14px with trailing orphan memory_changed");
+  assert.equal(await gapTo(goingTab, ".log .fold"), 32);
+  assert.equal(await gapTo(goingTab, ".going"), 16, ".agent -> GoingBox keeps 16px with trailing orphan memory_changed");
   assert.deepEqual(goingTab.errors, []);
 
   const { tab: waitsTab } = await host.open("long", {
@@ -435,7 +429,7 @@ test("summary mode preserves transcript spacing across empty turns, cards, PR ch
     },
   });
   await waitsTab.run(`meh.hear({ tell: "viewMode", view: "summary" }); ${frame}`);
-  assert.equal(await gapBetween(waitsTab, '[data-key="m1"]', ".waits"), 14, ".agent -> Waits keeps 14px with trailing empty turn");
+  assert.equal(await gapTo(waitsTab, ".waits .entry"), 16, ".agent -> Waits keeps 16px with trailing empty turn");
   assert.deepEqual(waitsTab.errors, []);
 
   const { tab: permsTab } = await host.open("long", {
@@ -448,7 +442,7 @@ test("summary mode preserves transcript spacing across empty turns, cards, PR ch
     },
   });
   await permsTab.run(`meh.hear({ tell: "viewMode", view: "summary" }); ${frame}`);
-  assert.equal(await gapBetween(permsTab, '[data-key="m1"]', ".permissions"), 18, ".agent -> Permissions keeps 18px with trailing empty turn");
+  assert.equal(await gapTo(permsTab, ".permission"), 32, ".agent -> Permissions keeps 32px with trailing empty turn");
   assert.deepEqual(permsTab.errors, []);
 
   const { tab: findingsTab } = await host.open("long", {
@@ -461,11 +455,10 @@ test("summary mode preserves transcript spacing across empty turns, cards, PR ch
     },
   });
   await findingsTab.run(`meh.hear({ tell: "viewMode", view: "summary" }); ${frame}`);
-  assert.equal(await gapBetween(findingsTab, '[data-key="m1"]', ".automation-findings"), 14, ".agent -> AutomationFindings keeps 14px with trailing empty turn");
+  assert.equal(await gapTo(findingsTab, ".automation-finding"), 32, ".agent -> AutomationFindings keeps 32px with trailing empty turn");
   assert.deepEqual(findingsTab.errors, []);
 
   const { tab: bareTab } = await openInSummary(replyWithTrailingMem);
-  assert.equal(await bareTab.run<string>(`return getComputedStyle(document.querySelector('[data-key="m1"]')).paddingBottom`), "0px");
   assert.deepEqual(bareTab.errors, []);
 
   const prOnlyTurn = makeEvents(1, [
@@ -476,7 +469,7 @@ test("summary mode preserves transcript spacing across empty turns, cards, PR ch
     { kind: "turn_finished", outcome: "finished", usage: { input: 0, output: 0, cache_read: 0, cache_write: 0 } },
   ]);
   const { tab: prTab } = await openInSummary(prOnlyTurn);
-  assert.equal(await gapBetween(prTab, '[data-key="u1"]', ".log .fold"), 24, ".you -> the row of a turn without prose keeps 24px");
+  assert.equal(await gapTo(prTab, ".log .fold"), 32, ".you -> the row of a turn without prose keeps 32px");
   assert.deepEqual(prTab.errors, []);
 
   const runningTurn = makeEvents(1, [
@@ -485,7 +478,7 @@ test("summary mode preserves transcript spacing across empty turns, cards, PR ch
     { kind: "step", id: "s1", action: "run", subject: "cargo test", status: "running" },
   ]);
   const { tab: runningTab } = await openInSummary(runningTurn);
-  assert.equal(await gapBetween(runningTab, '[data-key="u1"]', ".log .entry.fold"), 24, ".you -> live running fold stays 24px");
+  assert.equal(await gapTo(runningTab, ".log .entry.fold"), 32, ".you -> live running fold stays 32px");
   assert.deepEqual(runningTab.errors, []);
 
   const proactiveRunning = makeEvents(1, [
@@ -499,7 +492,7 @@ test("summary mode preserves transcript spacing across empty turns, cards, PR ch
     { kind: "step", id: "s2", action: "run", subject: "cargo test", status: "running" },
   ]);
   const { tab: proactiveRunTab } = await openInSummary(proactiveRunning);
-  assert.equal(await gapBetween(proactiveRunTab, '[data-key="m1"]', ".log .entry.fold"), 24, ".agent -> proactive running fold keeps 24px");
+  assert.equal(await gapTo(proactiveRunTab, ".log .entry.fold"), 32, ".agent -> proactive running fold keeps 32px");
   assert.deepEqual(proactiveRunTab.errors, []);
 
   const proactiveFailed = makeEvents(1, [
@@ -513,7 +506,7 @@ test("summary mode preserves transcript spacing across empty turns, cards, PR ch
     { kind: "turn_finished", outcome: "failed", error: "Connection refused", usage: { input: 0, output: 0, cache_read: 0, cache_write: 0 } },
   ]);
   const { tab: proactiveFailTab } = await openInSummary(proactiveFailed);
-  assert.equal(await gapBetween(proactiveFailTab, '[data-key="m1"]', ".log .fold"), 24, ".agent -> the row of a turn that failed keeps 24px");
+  assert.equal(await gapTo(proactiveFailTab, ".log .fold"), 32, ".agent -> the row of a turn that failed keeps 32px");
   assert.deepEqual(proactiveFailTab.errors, []);
 });
 
@@ -597,7 +590,7 @@ test("virtualized empty turns in summary mode do not create phantom marginTop ga
     return result;
   `);
   assert.ok(gaps.length >= 2, "multiple visible turns rendered in viewport");
-  for (const gap of gaps) assert.equal(gap, 24, `expected 24px gap between visible turns, got ${gap}`);
+  for (const gap of gaps) assert.equal(gap, 32, `expected 32px gap between visible turns, got ${gap}`);
 
   await tab.run(`const box = document.querySelector(".scroll"); box.scrollTop = 0; ${atRest} ${frame}`);
   const topGaps = await tab.run<number[]>(`
@@ -611,7 +604,7 @@ test("virtualized empty turns in summary mode do not create phantom marginTop ga
     return result;
   `);
   assert.ok(topGaps.length >= 2);
-  for (const gap of topGaps) assert.equal(gap, 24, `expected 24px gap at top, got ${gap}`);
+  for (const gap of topGaps) assert.equal(gap, 32, `expected 32px gap at top, got ${gap}`);
   assert.deepEqual(tab.errors, []);
 });
 

@@ -7,6 +7,8 @@ import { dot } from "./subthread-row.ts";
 
 const LINES: Partial<Record<PermissionRow["stage"], IconName>> = { done: "done", declined: "close", over: "note" };
 
+export const isWaiting = ({ stage }: PermissionRow) => !LINES[stage];
+
 class PermissionCard {
   readonly el: HTMLElement;
   #row: PermissionRow | null = null;
@@ -72,7 +74,6 @@ class PermissionCard {
   #draw(isLine: boolean) {
     this.#isLine = isLine;
     this.el.classList.toggle("line", isLine);
-    this.el.classList.toggle("boxed", !isLine);
     this.#words.replaceChildren(...(isLine ? [this.#title, this.#says] : [this.#says, this.#title, this.#trouble, this.#where, this.#inspect]));
     this.#box.replaceChildren(...(isLine ? [] : [this.#mark, this.#words, this.#acts]));
     this.el.replaceChildren(...(isLine ? [this.#mark, this.#words] : [this.#box]));

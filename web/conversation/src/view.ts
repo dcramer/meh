@@ -1,3 +1,4 @@
+import type { BlockKind } from "./block-spacing.ts";
 import { el, inUse } from "./dom.ts";
 import type { ViewContext } from "./item-view.ts";
 import { arrive } from "./motion.ts";
@@ -93,6 +94,10 @@ export class Conversation {
 
   #indexOf(key: string): number {
     return this.#turns?.all.findLastIndex((turn) => turn.key === key || turn.items.some((item) => item.key === key)) ?? -1;
+  }
+
+  get lastKind(): BlockKind | null {
+    return this.#shown.findLast(({ view }) => view.lastKind)?.view.lastKind ?? null;
   }
 
   wayTo(key: string): Way {

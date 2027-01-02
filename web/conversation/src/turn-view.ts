@@ -1,10 +1,11 @@
 import { el, icon, inUse, isNewTab, patch, setIcon } from "./dom.ts";
 import { AwayView } from "./lazy-turn-view.ts";
+import { type Block, type BlockKind, spaceBlocks } from "./block-spacing.ts";
 import { clock } from "./clock.ts";
 import { GalleryView } from "./gallery.ts";
 import { Glimpses } from "./thumbnail-strip.ts";
 import { CardView, type ItemView, LineView, PlanView, type ViewContext, drawMark, drawParts } from "./item-view.ts";
-import { PermissionView } from "./permission-view.ts";
+import { PermissionView, isWaiting } from "./permission-view.ts";
 import { type Ask, type Item, type ItemOf, type Stretch, type Turn, answersOf, hasNotes, isAsk, isDoingSomething, isMade, isPending, latestNote, picturesIn, runningNow, textsOf } from "./items.ts";
 import type { ConversationView } from "./proto.ts";
 import { presentation } from "./summary.ts";
@@ -44,6 +45,7 @@ export class TurnView {
   turn: Turn;
   nodes: HTMLElement[] = [];
   steady: HTMLElement[] = [];
+  lastKind: BlockKind | null = null;
   #context: ViewContext;
   #items = new Map<string, Drawn>();
   #folds = new Map<string, Fold>();
@@ -170,17 +172,13 @@ export class TurnView {
     const { opened } = this.#context;
     const { lead: leadItems, stretches: all } = presentation(turn, this.#context.view);
     const woken = wakes(turn, leadItems, all, this.#context.view, opened);
-    const nodes = leadItems.flatMap((item) => (item === woken ? [] : [this.#item(item, false)]));
+    const blocks: Block[] = [];
+    const place = (el: HTMLElement, kind: BlockKind) => blocks.push({ el, kind });
+    for (const item of leadItems) if (item !== woken) place(this.#item(item, false), leadKind(item));
     const isOver = !!all.length && all.every((stretch) => stretch.settled);
     const folds = new Set<string>();
-    const isLine = (node?: HTMLElement) => !!node?.classList.contains("line");
-    const isMessage = (node?: HTMLElement) => !!node?.matches(".you, .theirs");
-    const begins = new Set(nodes.filter((node, i) => !isLine(node) || isMessage(nodes[i - 1])));
     const hasHiddenMessageLead = this.#context.view === "summary" && turn.begun && all.some(({ work }) => [...work].some((item) => item.is === "message"));
-    const trail = (node: HTMLElement) => {
-      if (isMessage(nodes.at(-1)) || (!nodes.length && hasHiddenMessageLead)) begins.add(node);
-      nodes.push(node);
-    };
+    const followsHiddenMessage = !blocks.length && hasHiddenMessageLead;
     let isAway = false;
     let asks: HTMLElement | null = null;
     const last = all.at(-1);
@@ -194,23 +192,17 @@ export class TurnView {
       const key = `work ${stretch.key}`;
       const open = opened.has(key);
       const isAmongNotes = open && hasNotes(stretch);
-      let begun = false;
       let isAnswerGiven = false;
-      const add = (node: HTMLElement) => {
-        if (!begun) begins.add(node);
-        begun = true;
-        nodes.push(node);
-      };
       if (stretch === last && planNode) {
         planNode.classList.remove("past", "inside");
-        trail(planNode);
+        place(planNode, "detail");
       }
       if (saysItWorked(turn, stretch, this.#context.view, open)) {
         const fold = this.#fold(key, stretch, open, i === 0 ? woken : null, !(stretch === last && hasMessageBelow), stretch === last && !!note);
-        trail(fold);
+        place(fold, "detail");
         folds.add(key);
         if (stretch === last) hasLastFold = true;
-        if (stretch === last && note && !note.isBelowTheRest) trail(this.#note.show(note.text));
+        if (stretch === last && note && !note.isBelowTheRest) place(this.#note.show(note.text), "detail");
       }
       for (const item of stretch.items) {
         if (isAnswered(item)) continue;
@@ -223,18 +215,16 @@ export class TurnView {
         if (isWork && !open && !stays) continue;
         if (item.is === "away" && isAway) continue;
         isAway ||= item.is === "away";
-        if (isOver && item === lastWord(turn, all)) for (const made of this.#drawMade(news)) trail(made);
+        if (isOver && item === lastWord(turn, all)) for (const made of this.#drawMade(news)) place(made, "detail");
         const node = this.#item(item, news, isAmongNotes && item !== latestSteps);
         node.classList.toggle("past", isWork && open && !stays);
         node.classList.toggle("inside", isWork && (this.#context.view === "summary" || !isAnswerGiven));
         isAnswerGiven ||= item === stretch.answer;
-        if (!isWork && node.matches(".agent")) begun = false;
-        if (item === stretch.answer) add(this.#stamp(stretch.answer));
-        if (isWork || isLine(node) || item.is === "widgets") trail(node);
-        else add(node);
+        if (item === stretch.answer) place(this.#stamp(stretch.answer), "answer");
+        place(node, kindOf(item, isWork));
       }
     }
-    if (isOver && !lastWord(turn, all)) for (const made of this.#drawMade(news)) trail(made);
+    if (isOver && !lastWord(turn, all)) for (const made of this.#drawMade(news)) place(made, "detail");
     const isHeld = turn.state === "paused" && turn.items.some((item) => item.is === "pause" && !item.over);
     const isOpen = !!last && opened.has(`work ${last.key}`);
     this.#knowsIsCalm = this.#isCalm;
@@ -244,15 +234,14 @@ export class TurnView {
     const now = turn.begun && (turn.state === "running" || turn.state === "paused") && !isOver && !isHeld && !isInTheList && (!isInlineStatus || (this.#knowsHasThought && !note)) ? this.#now.el : null;
     if (now) {
       this.#now.show(turn, isOpen || !!note, isOpen, isInlineStatus);
-      nodes.push(now);
+      place(now, "detail");
     } else this.#now.el.remove();
-    if (note?.isBelowTheRest) nodes.push(this.#note.show(note.text));
+    if (note?.isBelowTheRest) place(this.#note.show(note.text), "detail");
     else if (!note) this.#note.el.remove();
-    if (asks) {
-      begins.add(asks);
-      nodes.push(asks);
-    }
-    for (const node of nodes) node.classList.toggle("begins", begins.has(node));
+    if (asks) place(asks, "request");
+    const shown = blocks.filter(({ el }) => !el.hidden);
+    this.lastKind = spaceBlocks(shown, followsHiddenMessage ? "message" : null);
+    const nodes = blocks.map(({ el }) => el);
     this.el.toggleAttribute("data-empty", !nodes.some((node) => !node.hidden));
     this.nodes = nodes.filter((node) => !node.hidden && node !== now && node !== this.#note.el && node !== planNode);
     const made = new Set(turn.items.filter(isMade).map(({ key }) => this.#items.get(key)?.view.el));
@@ -336,7 +325,6 @@ export class TurnView {
     }
     drawn?.view.el.remove();
     const view = this.#create(item, isAmongNotes);
-    if (isBoxed(item)) view.el.classList.add("boxed");
     this.#items.set(item.key, { view, rev: item.rev });
     if (view.placed) this.#fresh.push(view);
     if (news && (isAsk(item) || item.is === "reply" || item.is === "permission" || answersOf(item) || (item.is === "widgets" && this.turn.state === "running"))) arrive(view.el);
@@ -391,12 +379,23 @@ class AskView implements ItemView {
   update() {}
 }
 
+function kindOf(item: Item, isWork: boolean): BlockKind {
+  if (item.is === "message") return "message";
+  if (isWork) return "detail";
+  if (item.is === "said" || item.is === "reply") return "answer";
+  const isOpen = isAsk(item) ? item.state === "open" : item.is === "permission" && !!item.row && isWaiting(item.row);
+  return isOpen ? "request" : "detail";
+}
+
+function leadKind(item: Item): BlockKind {
+  return item.is === "subthreads" ? "results" : kindOf(item, false);
+}
+
 function lastWord(turn: Turn, all: Stretch[]): Item | null {
   const last = all.at(-1)?.items.at(-1);
   return last && last === turn.end ? last : null;
 }
 
-const isBoxed = (item: Item) => ["plan", "gallery", "card", "screen", "subthreads", "suggestions", "question", "widgets"].includes(item.is) || (item.is === "secret" && item.state === "open");
 const isAnswered = (item: Item) => item.is === "question" && item.state === "answered";
 
 class AnswerStamp {
@@ -567,7 +566,7 @@ export function guess(turn: Turn, width: number, view: ConversationView = "trans
     "content" in item ? item.content.reduce((sum, { block }) => {
       if (block.type !== "text") return sum + 260;
       return sum + 24 * Math.ceil(block.text.length / across) + 14 * (block.text.split("\n").length - 1);
-    }, 6 + quoted(item)) : item.is === "gallery" ? 144 : item.is === "card" ? 300 : item.is === "widgets" ? (item.entries.length > 1 ? 260 : 220) : item.is === "screen" ? 72 : item.is === "permission" ? 66 : item.is === "suggestions" ? 32 + 64 * item.all.length : isAnswered(item) ? 0 : 26;
+    }, 22 + quoted(item)) : item.is === "gallery" ? 154 : item.is === "card" ? 310 : item.is === "widgets" ? (item.entries.length > 1 ? 270 : 230) : item.is === "screen" ? 82 : item.is === "permission" ? 92 : item.is === "suggestions" ? 42 + 64 * item.all.length : isAnswered(item) ? 0 : 26;
   const { lead: leadItems, stretches: all } = presentation(turn, view);
   const isOver = !!all.length && all.every((stretch) => stretch.settled);
   const shown = [
@@ -576,7 +575,7 @@ export function guess(turn: Turn, width: number, view: ConversationView = "trans
     ...all.flatMap(({ plan }) => plan ?? []),
   ];
   const folds = all.filter((stretch) => saysItWorked(turn, stretch, view, opened?.has(`work ${stretch.key}`))).length;
-  const madeHeight = isOver ? (words.made(turn, view).length ? 44 : 0) + (turn.card ? 60 : 0) : 0;
+  const madeHeight = isOver ? (words.made(turn, view).length ? 50 : 0) + (turn.card ? 66 : 0) : 0;
   if (!shown.length && !folds && !madeHeight) return 0;
-  return shown.reduce((sum, item) => sum + text(item), 26 * folds + 18 * all.length + madeHeight);
+  return shown.reduce((sum, item) => sum + text(item), 26 * folds + 16 * all.length + madeHeight);
 }

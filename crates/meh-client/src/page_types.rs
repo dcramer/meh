@@ -1108,9 +1108,11 @@ fn column_for_the_page() -> String {
         format!("--margin: {margin}px; --padding: {padding}px;")
     };
     format!(
-        ":root {{ --reading: {}px; --box-inset: {}px; {} }}\n@media (max-width: {}px) {{ :root {{ {} }} }}\n",
+        ":root {{ --reading: {}px; --box-inset: {}px; --related-gap: {}px; --group-gap: {}px; {} }}\n@media (max-width: {}px) {{ :root {{ {} }} }}\n",
         Column::READING,
         Column::BOX_INSET,
+        Column::RELATED_GAP,
+        Column::GROUP_GAP,
         sizes(Column::WIDE),
         Column::NARROW_UP_TO,
         sizes(Column::NARROW),

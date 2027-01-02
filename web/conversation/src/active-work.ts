@@ -18,7 +18,7 @@ function markOf({ state, is_working }: Going): Mark {
 }
 
 export class GoingBox {
-  readonly el = el("div", { class: "going-box", hidden: true });
+  readonly el = el("div", { class: "entry going-box", hidden: true });
   #context: ViewContext;
   #subthreads: { now: Going; row: SubthreadRow }[] = [];
   #tasks: TaskRow[] = [];

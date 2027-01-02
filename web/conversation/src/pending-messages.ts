@@ -11,13 +11,15 @@ const SLOW_MS = 1000;
 export class SendingView {
   readonly el = el("section", { class: "turn sending", label: "Sending", hidden: true });
   #context: ViewContext;
+  #onLineShown: () => void;
   #views = new Map<Id, MessageView>();
   #said = el("div");
   #line: HTMLElement;
   #slow: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(context: ViewContext) {
+  constructor(context: ViewContext, onLineShown: () => void) {
     this.#context = context;
+    this.#onLineShown = onLineShown;
     this.#line = el("div", { class: "entry line", hidden: true }, el("span", { class: "mark" }, icon("running")), this.#said);
     this.el.append(this.#line);
   }
@@ -57,7 +59,10 @@ export class SendingView {
     }
     const left = SLOW_MS - (Date.now() - Math.min(...messages.map((message) => message.at_ms)));
     if (left <= 0) this.#line.hidden = false;
-    else this.#slow = setTimeout(() => (this.#line.hidden = false), left);
+    else this.#slow = setTimeout(() => {
+      this.#line.hidden = false;
+      this.#onLineShown();
+    }, left);
   }
 }
 

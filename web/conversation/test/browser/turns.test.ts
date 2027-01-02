@@ -6,6 +6,7 @@ import type { Event, EventKind, Made, Tell, WorkflowProgress, WorkflowStep } fro
 import { type Tab } from "./chrome.ts";
 import { NOW, calls, frame, hostForTests, teller } from "./host.ts";
 import { atRest } from "./rest.ts";
+import { SPACING_FAULTS, VISIBLE_GAPS, gapAbove } from "./spacing.ts";
 import { finished, said, usage } from "../log-of.ts";
 
 const host = hostForTests();
@@ -127,8 +128,6 @@ test("while it works, what it says comes after what it did, and nothing above th
   for (const width of [1000, 360]) {
     const { tab, scene } = await host.open("running", { width, height: 3000 });
     const tell = teller(tab, scene);
-    const top = (last: string) => tab.run<number>(`return [...document.querySelectorAll(".turn:last-child ${last}")].at(-1).getBoundingClientRect().top`);
-    const bottom = (last: string) => tab.run<number>(`return [...document.querySelectorAll(".turn:last-child ${last}")].at(-1).getBoundingClientRect().bottom`);
     const above = () => tab.run<number[]>(`${atRest} return [...document.querySelectorAll(".turn:last-child > :not(.now-line)")].map((node) => node.getBoundingClientRect().top)`);
     const run = (id: string, status: "running" | "done"): EventKind => ({ kind: "step", id, action: "run", subject: "cargo nextest run", status });
     for (const [i, length] of [26, 8, 1].entries()) {
@@ -137,10 +136,10 @@ test("while it works, what it says comes after what it did, and nothing above th
         await tell(run(`r${i}`, status));
         assert.deepEqual(await above(), before, `${status} at ${width}`);
       }
-      const [before, foldEnd] = [await above(), await bottom(".fold .act")];
+      const before = await above();
       await tell(said(`n${i}`, Array(length).fill("One more thing.").join(" ")));
       assert.deepEqual((await above()).slice(0, before.length), before, `${length} at ${width}`);
-      assert.equal(await top(".agent"), foldEnd + 24, `${length} at ${width}`);
+      assert.equal(await tab.run(gapAbove(".turn:last-child .agent")), 32, `${length} at ${width}`);
     }
     const before = await above();
     await tab.run(`meh.hear({ tell: "live", live: { live: "text", message: "z", append: "It's in.\\n\\nIt counts" } })`);
@@ -581,7 +580,7 @@ test("a message from a thread that's barely too long isn't cut", async () => {
 
 test("a subthread's task is as large as what you read, and says who gave it", async () => {
   const { tab } = await host.open("task");
-  const sizes = await tab.run<[string, string, string][]>("return [...document.querySelectorAll('.theirs, .agent')].map((entry) => [entry.className.replace(' begins', ''), entry.querySelector('.from > .mark + span')?.innerText.replace(/\\s+/g, ' ').trim() ?? '', getComputedStyle(entry.querySelector('.words')).fontSize])");
+  const sizes = await tab.run<[string, string, string][]>("return [...document.querySelectorAll('.theirs, .agent')].map((entry) => [entry.className.replace(' starts-group', ''), entry.querySelector('.from > .mark + span')?.innerText.replace(/\\s+/g, ' ').trim() ?? '', getComputedStyle(entry.querySelector('.words')).fontSize])");
   assert.deepEqual(sizes, [["entry theirs task", "From Release 2.5", "15px"], ["entry agent", "", "15px"], ["entry theirs", "From Release 2.5", "14px"]]);
 });
 
@@ -2073,7 +2072,7 @@ test("what a finished thread waits for keeps its distance from what came last", 
   const lasts: Record<string, EventKind[]> = { step: [], card: [table], message: [said("m9", "I'll merge it then.")] };
   const gaps: Record<string, number> = {};
   for (const [last, events] of Object.entries(lasts)) {
-    for (const [next, more] of [[".waits", []], [".going", [task]]] as const) {
+    for (const [next, more] of [[".waits .entry", []], [".going", [task]]] as const) {
       const { tab } = await host.open("waiting", {
         edit: (scene) => {
           const end = scene.events.pop()!;
@@ -2083,13 +2082,10 @@ test("what a finished thread waits for keeps its distance from what came last", 
         },
       });
       await tab.run(atRest);
-      gaps[`${last} ${next}`] = await tab.run<number>(`
-        const last = document.querySelector(".turn:last-child > .entry:last-child");
-        const shown = last.querySelector(":scope > .what") ?? last.firstElementChild;
-        return Math.round(document.querySelector("${next}").getBoundingClientRect().top - shown.getBoundingClientRect().bottom)`);
+      gaps[`${last} ${next}`] = await tab.run<number>(gapAbove(next));
     }
   }
-  assert.deepEqual(gaps, { "step .waits": 14, "step .going": 14, "card .waits": 14, "card .going": 14, "message .waits": 14, "message .going": 14 });
+  assert.deepEqual(gaps, { "step .waits .entry": 16, "step .going": 16, "card .waits .entry": 16, "card .going": 16, "message .waits .entry": 16, "message .going": 16 });
 });
 
 test("why a thread hasn't started keeps its distance from the task it was given", async () => {
@@ -2101,7 +2097,7 @@ test("why a thread hasn't started keeps its distance from the task it was given"
     },
   });
   await tab.run(atRest);
-  assert.equal(await tab.run(`return Math.round(document.querySelector(".held").getBoundingClientRect().top - document.querySelector(".turn:last-child > .task > .what").getBoundingClientRect().bottom)`), 24);
+  assert.equal(await tab.run(gapAbove(".held")), 32);
 });
 
 test("what is above an answer copies it", async () => {
@@ -2783,29 +2779,46 @@ test("a time and copy button show only in the turn you point at, or with the key
 });
 
 test("a quiet line is close to what is above it, and everything else is evenly apart", async () => {
-  const gaps = (tab: Tab) => tab.run<string[]>(`${atRest}
-    const shown = (entry) => (entry.querySelector(":scope > .what") ?? entry.firstElementChild).getBoundingClientRect();
-    const is = ({ classList }) => ["you", "theirs", "fold", "made", "now-line", "agent"].find((name) => classList.contains(name)) ?? "other";
-    const all = [...document.querySelectorAll(".log .entry:not(.stamped)")];
-    return all.slice(1).map((entry, i) => is(all[i]) + " " + is(entry) + " " + Math.round(shown(entry).top - shown(all[i]).bottom));`);
+  const gaps = (tab: Tab) => tab.run<string[]>(`${atRest} ${VISIBLE_GAPS}`);
   const { tab: alone } = await host.open("onItsOwn");
-  assert.deepEqual([...new Set(await gaps(alone))].sort(), ["agent agent 24", "agent fold 6", "agent made 10", "fold agent 24", "made fold 10", "you agent 24"]);
-  for (const [scene, last] of [["cutOff", "fold other 6"], ["paused", "agent other 6"]] as const) {
+  assert.deepEqual([...new Set(await gaps(alone))].sort(), ["agent agent 32", "agent fold 16", "agent made 16", "fold agent 32", "made fold 16", "you agent 32"]);
+  for (const [scene, last] of [["cutOff", "fold other 16"], ["paused", "agent other 16"]] as const) {
     const { tab } = await host.open(scene);
     assert.equal((await gaps(tab)).at(-1), last);
   }
   const { tab: back, scene: heardBack } = await host.open("heardBack");
-  assert.deepEqual((await gaps(back)).slice(-3), ["agent fold 6", "fold agent 24", "agent fold 6"]);
+  assert.deepEqual((await gaps(back)).slice(-3), ["agent fold 16", "fold agent 32", "agent fold 16"]);
   await back.run(`meh.hear({ tell: "live", live: { live: "thinking", summary: "Checking the installer" } }); ${frame}`);
-  assert.equal((await gaps(back)).at(-1), "fold now-line 6");
+  assert.equal((await gaps(back)).at(-1), "fold now-line 16");
   const tell = teller(back, heardBack);
   await tell({ kind: "user_message", id: "ask", device: "desk", content: [{ type: "text", text: "Which tests?" }] });
   await tell({ kind: "subthread_finished", thread: "01JTHREADLINUX000000000000", title: "Install on Linux", summary: "It installs.", end: "finished", shown: { at: "1.0", title: "Report", kind: "text" } });
   await tell(said("answer", "The updater's."));
-  assert.equal(await back.run("return document.querySelector('.boxed + .stamped + .agent') !== null"), true);
-  assert.ok((await gaps(back)).slice(-4).includes("other agent 24"));
+  assert.equal(await back.run("return !!document.querySelector('.entry:has(.card, .subthreads) + .stamped + .agent')"), true);
+  assert.ok((await gaps(back)).slice(-4).includes("other agent 32"));
   const { tab: asked } = await host.open("timers");
-  assert.deepEqual([...new Set(await gaps(asked))].sort(), ["agent fold 10", "agent you 24", "fold agent 24", "you agent 24"]);
+  assert.deepEqual([...new Set(await gaps(asked))].sort(), ["agent fold 16", "agent you 32", "fold agent 32", "you agent 32"]);
+});
+
+test("whatever a message starts and ends with, it's as far from its neighbours", async () => {
+  const kinds = ["Plain.", "> Quoted", "- One\n- Two", "1. One\n2. Two", "- [ ] To do", "# Large", "## Medium", "### Small", "```ts\nconst a = 1;\n```", "`code`", "| a | b |\n| - | - |\n| 1 | 2 |"];
+  const { tab, scene } = await host.open("finished", { height: 4000 });
+  const tell = teller(tab, scene);
+  for (const [i, text] of kinds.entries()) {
+    await tell({ kind: "user_message", id: `ask${i}`, device: "desk", content: [{ type: "text", text: "And this?" }] });
+    await tell({ kind: "turn_started" });
+    await tell(said(`answer${i}`, text));
+    await tell(finished);
+  }
+  await tab.run(atRest);
+  assert.deepEqual(await tab.run<string[]>(SPACING_FAULTS), []);
+});
+
+test("what comes after the log is as far apart as in it", async () => {
+  const { tab, scene } = await host.open("permissionWithoutNote");
+  const [first, second] = scene.permissions!;
+  await tab.run(`meh.hear(${JSON.stringify({ tell: "permissions", thread: scene.thread, rows: [{ ...first!, stage: "done" }, second!] })}); ${atRest}`);
+  assert.deepEqual([await tab.run(gapAbove(".permissions > .line")), await tab.run(gapAbove(".permissions .permission"))], [16, 32]);
 });
 
 test("a timer that woke it is on the line that says how long it worked", async () => {
@@ -4275,7 +4288,7 @@ test("artifact cards collapse per turn, omit opened cards, clamp long notes, and
      };`,
   );
   assert.ok(heights.longNoteHeight <= 37, `expected 2-line clamp <= 36px, got ${heights.longNoteHeight}`);
-  assert.ok(heights.longTitleHeight <= 19, `expected 1-line title <= 18px, got ${heights.longTitleHeight}`);
+  assert.ok(heights.longTitleHeight <= 21, `expected 1-line title <= 20px, got ${heights.longTitleHeight}`);
   assert.equal(heights.overflow, 0);
 
   await tab.run(`document.querySelectorAll('.artifact-card')[0].click()`);

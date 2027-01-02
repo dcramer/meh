@@ -3,6 +3,7 @@ import { bringsWith, leaveAll, mediaComes } from "./media-loader.ts";
 import { Asking } from "./prompt.ts";
 import { Asks, WholeSteps } from "./request-cache.ts";
 import type { Page, Posted } from "./bridge.ts";
+import { type Block, spaceBlocks } from "./block-spacing.ts";
 import { clock, stopClock } from "./clock.ts";
 import { type Panel, drawWhole } from "./cards/card.ts";
 import { Find, type Landed } from "./find.ts";
@@ -259,7 +260,7 @@ const context: ViewContext = {
   },
 };
 const conversation = new Conversation(context);
-const onItsWay = new SendingView(context);
+const onItsWay = new SendingView(context, () => spaceAfterLog());
 
 const permissionsWithoutNote = new Permissions(send);
 const permissionsInStrip = new Permissions(send);
@@ -285,7 +286,18 @@ const aloud = new Aloud();
 const catchingUp = el("div", { class: "entry line", hidden: true }, el("div", {}, "Catching up."));
 const earlier = el("div", { class: "entry line", hidden: true }, el("div", { class: "on-its-way" }, "Loading."));
 const outOfReach = el("div", { class: "entry line out-of-reach", hidden: true }, el("div"));
-const column = el("main", {}, earlier, outOfReach, conversation.el, permissionsWithoutNote.el, awaitedWithoutNote.el, findingsShelf.el, onItsWay.el, going.el, waits.el, heldLine.el, startingLine, catchingUp);
+const afterLog: Block[] = [
+  { el: permissionsWithoutNote.el, kind: "request" },
+  { el: awaitedWithoutNote.el, kind: "request" },
+  { el: findingsShelf.el, kind: "request" },
+  { el: onItsWay.el, kind: "message" },
+  { el: going.el, kind: "detail" },
+  { el: waits.el, kind: "detail" },
+  { el: heldLine.el, kind: "detail" },
+  { el: startingLine, kind: "detail" },
+  { el: catchingUp, kind: "detail" },
+];
+const column = el("main", {}, earlier, outOfReach, conversation.el, ...afterLog.map(({ el }) => el));
 const latest = el("button", { class: "latest", hidden: true, onclick: () => scroll.toBottom() }, icon("down"), el("span"));
 const fade = el("div", { class: "fade" });
 const box = el("div", { class: "scroll" }, el("div", { class: "fade-top" }), column, fade);
@@ -632,6 +644,7 @@ function drawNow() {
   going.showSteps((helper) => turns.latestOf(helper));
   if (document.title !== summary.title) document.title = summary.title;
   askForMissing();
+  spaceAfterLog();
   if (inStrip) {
     syncStrip();
     keepTime();
@@ -694,6 +707,14 @@ function dropWhatLanded() {
   if (left.length === sending.length) return;
   sending = left;
   hasLanded = true;
+}
+
+function spaceAfterLog() {
+  const blocks = afterLog.filter(({ el }) => !el.hidden).flatMap(({ el, kind }) => {
+    const entries = el.matches(".entry") ? [el] : [...el.querySelectorAll<HTMLElement>(":scope > .entry")];
+    return entries.filter((entry) => !entry.hidden).map((entry): Block => ({ el: entry, kind: entry.matches(".line") ? "detail" : kind }));
+  });
+  spaceBlocks(blocks, conversation.lastKind);
 }
 
 let drawnAside = "";
@@ -782,6 +803,7 @@ function tick() {
   }
   conversation.tick(clock());
   going.tick(clock());
+  spaceAfterLog();
 }
 document.addEventListener("visibilitychange", () => {
   tick();

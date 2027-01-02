@@ -68,7 +68,7 @@ class AutomationFindingCard {
     const head = el("div", { class: "automation-finding-head" }, this.#name, this.#time);
     const body = el("div", { class: "automation-finding-body" }, head, this.#summary, this.#acts);
     const box = el("div", { class: "automation-finding" }, this.#mark, body);
-    this.el = el("div", { class: "entry boxed" }, box);
+    this.el = el("div", { class: "entry" }, box);
     this.el.setAttribute("role", "group");
   }
 
