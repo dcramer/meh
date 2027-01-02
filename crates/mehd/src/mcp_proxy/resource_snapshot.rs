@@ -200,7 +200,7 @@ impl McpProxy {
             name: origin.server.clone(),
             route_key: origin.leads.clone(),
         };
-        let Some(config) = local_device.serves_as(thread, &target) else {
+        let Ok(config) = local_device.serves_as(thread, &target) else {
             return Err(format!("{} isn't available in this thread anymore", origin.server).into());
         };
         if matches!(config.server, McpServer::Command { .. }) && is_file_uri(&origin.uri) {

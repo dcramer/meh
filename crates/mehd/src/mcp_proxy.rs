@@ -835,7 +835,7 @@ impl McpProxy {
         let key = (thread, target.route_key().to_owned());
         let is_sign_in_prompt = |why: &Refusal| {
             let config = local_device.serves_as(thread, target);
-            config.is_some_and(|config| config.is_sign_in_error(why))
+            config.is_ok_and(|config| config.is_sign_in_error(why))
         };
         let refused = refused.filter(|why| why.cause == Cause::NotLetIn && !is_sign_in_prompt(why));
         let Some(refused) = refused else {
@@ -1040,8 +1040,8 @@ impl McpProxy {
         };
         let target = ServerTarget { name, route_key };
         let target = &match local_device.serves_as(thread, &target) {
-            Some(config) => ServerTarget::for_config(&config),
-            None => target,
+            Ok(config) => ServerTarget::for_config(&config),
+            Err(_) => target,
         };
         if worker
             .summary(thread)

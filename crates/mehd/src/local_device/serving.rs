@@ -43,9 +43,34 @@ impl LocalDevice {
         all
     }
 
-    pub fn serves_as(&self, thread: ThreadId, target: &ServerTarget) -> Option<ServerConfig> {
-        let mut servers = self.servers(thread).into_iter();
-        servers.find(|serving| target.matches_config(serving))
+    fn find_server(
+        &self,
+        thread: ThreadId,
+        name: &str,
+        was_recorded: bool,
+        is_it: impl Fn(&ServerConfig) -> bool,
+    ) -> Result<ServerConfig, String> {
+        let found = self.servers(thread).into_iter().find(&is_it);
+        found.ok_or_else(|| {
+            if self.0.trials.serves(thread, is_it) {
+                PROGRAM_CHANGED.to_owned()
+            } else if was_recorded {
+                REMOVED.to_owned()
+            } else {
+                format!("this project has no server called {name}")
+            }
+        })
+    }
+
+    pub fn serves_as(
+        &self,
+        thread: ThreadId,
+        target: &ServerTarget,
+    ) -> Result<ServerConfig, String> {
+        let was_recorded = target.route_key.is_some();
+        self.find_server(thread, &target.name, was_recorded, |serving| {
+            target.matches_config(serving)
+        })
     }
 
     fn server_names(&self, thread: ThreadId) -> Result<ServerNames, String> {
@@ -86,15 +111,9 @@ impl LocalDevice {
     pub fn agent_server(&self, thread: ThreadId, name: &str) -> Result<ServerConfig, String> {
         let names = self.server_names(thread)?;
         let identity = names.get(name);
-        let is_it = |config: &ServerConfig| match identity {
-            Some(identity) => config.identity() == *identity,
-            None => is_program_called(config, name),
-        };
-        let found = self.servers(thread).into_iter().find(is_it);
-        found.ok_or_else(|| match identity {
-            _ if self.0.trials.serves(thread, is_it) => PROGRAM_CHANGED.to_owned(),
-            Some(_) => REMOVED.to_owned(),
-            None => format!("this project has no server called {name}"),
+        self.find_server(thread, name, identity.is_some(), |serving| match identity {
+            Some(identity) => serving.is_known_as(identity),
+            None => is_program_called(serving, name),
         })
     }
 
@@ -134,14 +153,7 @@ impl LocalDevice {
         thread: ThreadId,
         target: &ServerTarget,
     ) -> Result<mcp_proxy::ServerSetup, Refusal> {
-        let config = self.serves_as(thread, target).ok_or_else(|| {
-            let is_it = |its: &ServerConfig| target.matches_config(its);
-            match target.route_key {
-                _ if self.0.trials.serves(thread, is_it) => PROGRAM_CHANGED.to_owned(),
-                Some(_) => REMOVED.to_owned(),
-                None => format!("this project has no server called {}", target.name),
-            }
-        })?;
+        let config = self.serves_as(thread, target)?;
         let (secrets, token, signed_in_ms) = self.credentials_for_server(&config)?;
         let local = self.0.worker.local(thread).map_err(error_string)?;
         Ok(mcp_proxy::ServerSetup {

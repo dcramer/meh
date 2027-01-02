@@ -319,7 +319,9 @@ impl McpProxy {
         let resolved = merged.resolve_tool(&json!(tool)).ok()?;
         resolved.definition?;
         let original = resolved.original_name.as_str()?.to_owned();
-        let config = local_device.serves_as(thread, &resolved.backend.target)?;
+        let config = local_device
+            .serves_as(thread, &resolved.backend.target)
+            .ok()?;
         Some((config.source, original))
     }
 
@@ -333,7 +335,7 @@ impl McpProxy {
             && let Some((target, scheme, supports_resources)) = merged.resolve_tool_backend(tool)
         {
             return Some(ToolResourceServer {
-                config: local_device.serves_as(thread, target)?,
+                config: local_device.serves_as(thread, target).ok()?,
                 scheme: Some(scheme.to_owned()),
                 supports_resources,
             });
