@@ -5,8 +5,9 @@ import { Readable } from "node:stream";
 import type { ReadableStream } from "node:stream/web";
 import { configFromEnv } from "./config.ts";
 import { pgliteDatabase } from "./pglite_database.ts";
-import { PublishingService } from "./service.ts";
+import { PublishingService, routeOf, UNTRACED_ROUTES } from "./service.ts";
 import { fsBlobStore } from "./stores/fs.ts";
+import { captureError, startTelemetry, traceRequest } from "./telemetry.ts";
 
 interface VercelConfig {
   redirects: { source: string; destination: string; statusCode: number }[];
@@ -36,7 +37,7 @@ export async function siteServer({ service, takesReports }: SiteOptions): Promis
       .flatMap(({ headers }) => headers.map(({ key, value }): [string, string] => [key, value]));
 
   const answer = async (request: Request, path: string): Promise<Response> => {
-    if (SERVICE_PATH.test(path)) return service.handle(request);
+    if (SERVICE_PATH.test(path)) return traceRequest(request, routeOf(request), () => service.handle(request));
     if (request.method !== "GET" && request.method !== "HEAD") return new Response("Not found", { status: 404 });
     const redirect = vercel.redirects.find(({ source }) => source === path);
     if (redirect) return new Response(null, { status: redirect.statusCode, headers: { Location: redirect.destination } });
@@ -47,10 +48,11 @@ export async function siteServer({ service, takesReports }: SiteOptions): Promis
   };
 
   return createServer(async (incoming, outgoing) => {
+    let request: Request | undefined;
     try {
       const url = new URL(incoming.url ?? "/", "http://localhost");
       const hasBody = incoming.method !== "GET" && incoming.method !== "HEAD";
-      const request = new Request(url, {
+      request = new Request(url, {
         method: incoming.method,
         headers: Object.entries(incoming.headers).map(([name, value]): [string, string] => [name, String(value)]),
         ...(hasBody ? { body: Readable.toWeb(incoming) as ReadableStream<Uint8Array>, duplex: "half" } : {}),
@@ -61,6 +63,7 @@ export async function siteServer({ service, takesReports }: SiteOptions): Promis
       outgoing.end(Buffer.from(await response.arrayBuffer()));
     } catch (error) {
       console.error("request_failed", error);
+      if (request) captureError("request_failed", error);
       outgoing.writeHead(500).end();
     }
   });
@@ -70,6 +73,7 @@ if (import.meta.main) {
   const port = Number(process.env.PORT ?? "8788");
   const address = process.env.ADDRESS ?? "127.0.0.1";
   const folder = process.env.DATA_FOLDER ?? join(process.cwd(), "data");
+  await startTelemetry(process.env, UNTRACED_ROUTES);
   const config = configFromEnv(process.env);
   const service = await PublishingService.start({ config, database: await pgliteDatabase(join(folder, "database")), store: fsBlobStore(folder) });
   (await siteServer({ service, takesReports: config.reportsTo !== undefined })).listen(port, address, () => console.log(`meh-public-artifacts at http://${address}:${port}`));

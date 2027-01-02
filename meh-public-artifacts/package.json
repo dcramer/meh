@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.4",
+    "@sentry/node": "^11.30.0",
     "@vercel/blob": "^3.0.0",
     "jose": "^6.3.1",
     "pg": "^8.23.1"
@@ -23,5 +24,8 @@
     "@types/pg": "^8.23.1",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "glob": "^15.0.18"
   }
 }

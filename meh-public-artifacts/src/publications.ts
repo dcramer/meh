@@ -2,6 +2,7 @@ import type { Publisher } from "./access_token.ts";
 import { newBlobPath, newLinkToken } from "./crypto.ts";
 import { type Database, lockFor, migrate, type Query } from "./database.ts";
 import type { BlobStore } from "./store.ts";
+import { captureError, ReportableError } from "./telemetry.ts";
 
 export const MIGRATIONS = [
   `
@@ -295,7 +296,7 @@ export class Publications {
     const latest = await findByToken(this.#database.query, token);
     if (!latest || !this.#isLive(latest)) return { isKnown: true };
     const latestBody = latest.blob === row.blob ? undefined : await this.#store.get(latest.blob!);
-    if (!latestBody) throw new Error(`The blob of ${token} is missing`);
+    if (!latestBody) throw new ReportableError("The blob of a live link is missing");
     return { isKnown: true, body: latestBody };
   }
 
@@ -405,6 +406,7 @@ export class Publications {
       await this.#deleteBlobs("path IN (SELECT blob FROM publications WHERE account = $2 AND removed_at IS NOT NULL) AND unused_at IS NOT NULL", account);
     } catch (error) {
       console.error("blob_deletion_failed", error);
+      captureError("blob_deletion_failed", error);
     }
   }
 

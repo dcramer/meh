@@ -27,13 +27,25 @@ Links from before sign-ins live under `v1/`. They're served until they're 30 day
 | --- | --- |
 | `PUBLIC_URL` | `https://mehusercontent.com` |
 | `ALLOWED_GITHUB_IDS` | `*` for everyone |
-| `SENTRY_DSN` | The Sentry project that gets reports |
+| `SENTRY_DSN` | The Sentry project that gets reports and [telemetry](#telemetry) |
 | `ADMIN_SECRET`, `CRON_SECRET` | `openssl rand -hex 32` for each |
 | `SERVER_SECRET`, `SERVER_SECRET_PREV` | Only for links from before sign-ins: what the server had until now |
 | `SANDBOX_ORIGIN` | Optional. Also goes in `frame-src` in `vercel.json` |
 | `CLOSED` | `1` stops publishing. Links stay, and can be taken down |
 
+If the Vercel project exposes system environment variables, Sentry uses the commit as the release and Vercel's environment as the environment. Vercel only knows the commit if the project is connected to a Git repository. Otherwise, add `--env SENTRY_RELEASE=$(git rev-parse HEAD)` to `vercel deploy`.
+
 3. Limit the rate of `/api/*` and `/b/*` in Vercel's firewall, and set a spend limit.
+
+## Telemetry
+
+With `SENTRY_DSN` set, the service sends Sentry its errors, traces, logs, a few metrics, and a check-in for each cleanup. Without it, nothing is sent and the SDK isn't loaded.
+
+`src/telemetry.ts` defines an allowlist of fields and removes all others before sending. Requests are named by route, such as `GET /b/:token.bin`. Errors include the type, code and stack trace. The message is included only if it's one of meh's own or a known message that contains no data. Tokens, secrets, links, addresses, request contents and the requester's identity are never sent. The only exception is a report of a shared page, where the person reporting it chooses to send the link.
+
+To send a new field, add it to the allowlist and add a test case to `test/telemetry.test.ts`, which checks the data that's actually sent. `src/telemetry.ts` is identical in `meh-identity` and `meh-public-artifacts`, so update both copies.
+
+For an uptime check, use `/api/health`. It returns 503 if the service can't reach its database.
 
 ## On your own server
 
@@ -50,7 +62,7 @@ docker run -d --name meh-public-artifacts --restart unless-stopped \
   -p 127.0.0.1:8788:8788 meh-public-artifacts
 ```
 
-With `SENTRY_DSN` set too, a shared page has a **Report** button.
+With `SENTRY_DSN` set too, a shared page has a **Report** button, and the server sends its [telemetry](#telemetry) to the same project. `SENTRY_ENVIRONMENT` and `SENTRY_RELEASE` are optional.
 
 Call the cleanup once a day:
 

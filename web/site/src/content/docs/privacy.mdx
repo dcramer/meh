@@ -3,7 +3,7 @@ title: Privacy
 description: We don't have your data, just the little that reaches us.
 ---
 
-*From January 1, 2027. It covers meh's apps, the iPhone app included, mehd, meh.tools, id.meh.tools, and
+*From January 2, 2027. It covers meh's apps, the iPhone app included, mehd, meh.tools, id.meh.tools, and
 mehusercontent.com. “We” is Functional Software, Inc. dba Sentry, which makes meh.*
 
 meh runs on your devices. It needs no account with us, and your threads, code, prompts and keys never pass through a
@@ -25,12 +25,13 @@ shared it.
 | **What you share publicly** | The page with its title, the data in it if you include that, your GitHub account, and when you shared it. Anyone with the link can open the page. It doesn't say who shared it | When you publish or update a link, or an agent does after you agree |
 | **Opening a shared page** | Your IP address, your browser and the page | When you open a link on mehusercontent.com. It has no analytics, and sets no cookies |
 | **Reporting a shared page** | What you write, the link, and your email address if you give it. Our server passes it on to Sentry, without your IP address | When you choose **Report** on a shared page |
+| **Running id.meh.tools and mehusercontent.com** | The type of request, its time, duration and result, the database, storage and GitHub calls it made, and technical details of an error. Never the requester's identity or IP address, the link, or the request's contents | When your gateway or browser makes a request to them |
 | **Visiting meh.tools** | Your IP address, your browser and the page | When you visit. The site has no analytics, and sets no cookies |
 | **What Apple tells us** | Crashes and how often the iPhone app is used, without your name | If you share analytics with app developers on your iPhone |
 | **Testing with TestFlight** | The same, your feedback, and maybe your name and email address, [from Apple](https://www.apple.com/legal/privacy/data/en/test-flight/) | While you test the iPhone app |
 | **Writing to us** | Your address and what you send | When you do |
 
-We use diagnostics and what Apple tells us to fix meh, basic telemetry to see how new versions roll out, and what you write to answer you.
+We use diagnostics and what Apple tells us to fix meh, basic telemetry to see how new versions roll out, information about requests to our servers to keep the servers running, and what you write to answer you.
 We use your GitHub account to limit how much one person can share, and to act on reports about what was shared. Nothing else.
 
 **A shared page can send information to whoever made it.** Recent versions of Chrome on a computer or Android block that. In other
@@ -53,7 +54,7 @@ register your Apple push token and gateway public key with our push relay so you
 
 ## Who else gets something
 
-**Our own Sentry** stores diagnostics, basic telemetry and reports of shared pages, in the United States. Sending diagnostics or
+**Our own Sentry** stores diagnostics, basic telemetry, information about requests to id.meh.tools and mehusercontent.com, and reports of shared pages, in the United States. Sending diagnostics or
 telemetry shows it your IP address. It works out a rough location from that, such as your city, and doesn't keep the address.
 
 **Companies that work for us.** They may only use what they get to do that work, and have to protect it as well as we
@@ -96,6 +97,7 @@ We'd also hand over what we have if the law made us. It isn't much.
 - **Basic telemetry:** Sentry deletes it within 30 days. To stop, choose **Off** in the same place.
 - **What Apple tells us** is kept by Apple. To stop it, turn off **Share With App Developers** in the iPhone's
   **Settings > Privacy & Security > Analytics & Improvements**. With TestFlight you can't, except by not testing.
+- **Requests to id.meh.tools and mehusercontent.com:** Sentry deletes information about them on the same schedule as diagnostics. The information doesn't identify who made the requests.
 - **What you share publicly:** for 30 days after you last published or updated it, or until you unpublish it. The page is then deleted
   within a day or so. Who shared it, and when, is kept for another 90 days, so that we can still act on a report.
 - **Reports of a shared page:** Sentry deletes them within 90 days. Our server keeps which link was reported, and when, for up to two days.

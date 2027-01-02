@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { importJWK, type JWK, SignJWT } from "jose";
 import type { Account } from "./accounts.ts";
+import { ReportableError } from "./telemetry.ts";
 
 export const SIGNING_ALGORITHM = "ML-DSA-65";
 export const ACCESS_TOKEN_SECONDS = 60 * 60;
@@ -10,7 +11,7 @@ export type SignAccessToken = (account: Account, resource: string, nowMs: number
 
 export async function accessTokenSigner(issuer: string, signingKey: string): Promise<SignAccessToken> {
   const jwk = JSON.parse(signingKey) as JWK;
-  if (jwk.alg !== SIGNING_ALGORITHM || !jwk.kid || !jwk.priv) throw new Error(`SIGNING_KEY has to be a private ${SIGNING_ALGORITHM} key with a kid`);
+  if (jwk.alg !== SIGNING_ALGORITHM || !jwk.kid || !jwk.priv) throw new ReportableError(`SIGNING_KEY has to be a private ${SIGNING_ALGORITHM} key with a kid`);
   const key = await importJWK(jwk, SIGNING_ALGORITHM);
   const header = { alg: SIGNING_ALGORITHM, typ: "at+jwt", kid: jwk.kid };
   return (account, resource, nowMs) => {

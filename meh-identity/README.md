@@ -32,7 +32,19 @@ Access tokens are signed with ML-DSA-65, which is post-quantum. Nothing else is 
 | `SIGNING_KEY` | What's in `signing-key.json` |
 | `SERVER_SECRET`, `ADMIN_SECRET`, `CRON_SECRET` | `openssl rand -hex 32` for each |
 
-5. Limit the rate of `/authorize`, `/callback` and `/token` in Vercel's firewall.
+Optional: `SENTRY_DSN` turns on [telemetry](#telemetry). If the Vercel project exposes system environment variables, Sentry uses the commit as the release and Vercel's environment as the environment. Vercel only knows the commit if the project is connected to a Git repository. Otherwise, add `--env SENTRY_RELEASE=$(git rev-parse HEAD)` to `vercel deploy`.
+
+5. Limit the rate of `/authorize`, `/callback`, `/health` and `/token` in Vercel's firewall.
+
+## Telemetry
+
+With `SENTRY_DSN` set, the service sends Sentry its errors, traces, logs, a few metrics, and a check-in for each cleanup. Without it, nothing is sent and the SDK isn't loaded.
+
+`src/telemetry.ts` defines an allowlist of fields and removes all others before sending. Requests are named by route, such as `GET /callback`. Errors include the type, code and stack trace. The message is included only if it's one of meh's own or a known message that contains no data. Tokens, secrets, links, addresses, request contents and the requester's identity are never sent.
+
+To send a new field, add it to the allowlist and add a test case to `test/telemetry.test.ts`, which checks the data that's actually sent. `src/telemetry.ts` is identical in `meh-identity` and `meh-public-artifacts`, so update both copies.
+
+For an uptime check, use `/health`. It returns 503 if the service can't reach its database.
 
 ## Change the signing key
 

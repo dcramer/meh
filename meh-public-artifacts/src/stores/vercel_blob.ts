@@ -1,5 +1,6 @@
 import { BlobNotFoundError, del, head, list, put } from "@vercel/blob";
 import type { BlobStore } from "../store.ts";
+import { ReportableError } from "../telemetry.ts";
 
 const LONGEST_MS = 15_000;
 const SHORTEST_CACHE_SECONDS = 60;
@@ -31,7 +32,7 @@ export function vercelBlobStore(): BlobStore {
       if (!found) return undefined;
       const response = await fetch(found.url, { cache: "no-store", signal: AbortSignal.timeout(LONGEST_MS) });
       if (response.status === 404) return undefined;
-      if (!response.ok) throw new Error(`The blob store answered ${response.status}`);
+      if (!response.ok) throw new ReportableError(`The blob store answered ${response.status}`);
       return new Uint8Array(await response.arrayBuffer());
     },
     async head(path) {

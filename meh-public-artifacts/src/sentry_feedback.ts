@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { ReportableError } from "./telemetry.ts";
 
 export interface Report {
   link: string;
@@ -18,7 +19,7 @@ const LONGEST_MS = 10_000;
 export function parseDsn(text: string): SentryDsn {
   const at = URL.canParse(text) ? new URL(text) : undefined;
   const project = at && /^(.*)\/(\d+)$/.exec(at.pathname);
-  if (at?.protocol !== "https:" || !at.username || !project) throw new Error("SENTRY_DSN has to be a DSN, such as https://key@o1.ingest.us.sentry.io/2");
+  if (at?.protocol !== "https:" || !at.username || !project) throw new ReportableError("SENTRY_DSN has to be a DSN, such as https://key@o1.ingest.us.sentry.io/2");
   return { endpoint: `https://${at.host}${project[1]}/api/${project[2]}/envelope/`, key: at.username };
 }
 
@@ -41,6 +42,6 @@ export function sentryFeedback({ endpoint, key }: SentryDsn, now: () => number, 
       body: lines.map((line) => JSON.stringify(line)).join("\n"),
       signal: AbortSignal.timeout(LONGEST_MS),
     });
-    if (!answer.ok) throw new Error(`Sentry answered ${answer.status}`);
+    if (!answer.ok) throw new ReportableError(`Sentry answered ${answer.status}`);
   };
 }

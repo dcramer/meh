@@ -1,13 +1,14 @@
 import { type Publisher, UnknownSigningKeyError, verifyAccessToken } from "./access_token.ts";
 import type { Config } from "./config.ts";
 import { bearerOf, isEqual, isLegacyManageToken, isLinkToken, sha256 } from "./crypto.ts";
-import type { Database } from "./database.ts";
+import { checkConnection, type Database } from "./database.ts";
 import { MAX_COMPRESSED_BYTES, ValidationError, validateGzippedHtml } from "./gzip.ts";
 import { LegacyLinks } from "./legacy_links.ts";
 import { createSchema, MOST_LIVE_LINKS, MOST_UPLOADS_AN_HOUR, type PublicationRecord, Publications, type Published, Refusal, type RefusalCode, type Upload } from "./publications.ts";
 import { Reports } from "./reports.ts";
 import { type SendReport, sentryFeedback } from "./sentry_feedback.ts";
-import type { BlobStore } from "./store.ts";
+import { type BlobStore, tracedStore } from "./store.ts";
+import { captureError, count, log, monitorDaily, RequestInterruptedError, tracedDatabase } from "./telemetry.ts";
 
 export const READ_CACHE_SECONDS = 60;
 const LARGEST_ADMIN_BODY = 8 * 1024;
@@ -19,6 +20,32 @@ const LONGEST_EMAIL = 254;
 const REQUEST_KEY = /^[A-Za-z0-9._:~-]{16,128}$/;
 const MANAGE_TOKEN_HEADER = "X-Manage-Token";
 const LEGACY_MANAGE_TOKEN = /^v1\./;
+const LONGEST_CLEANUP_MINUTES = 2;
+
+const ROUTES = [
+  "GET /api/health",
+  "GET /api/me",
+  "POST /api/publish",
+  "PUT /api/publish/:token",
+  "DELETE /api/publish/:token",
+  "POST /api/report",
+  "GET /api/cron/cleanup",
+  "POST /api/cron/cleanup",
+  "POST /admin/who",
+  "POST /admin/remove",
+  "POST /admin/suspend",
+  "POST /admin/unsuspend",
+  "GET /b/:token.bin",
+  "HEAD /b/:token.bin",
+];
+const UNKNOWN_ROUTE = "unknown route";
+export const UNTRACED_ROUTES: readonly string[] = ["GET /api/health", UNKNOWN_ROUTE];
+
+export function routeOf(request: Request): string {
+  const path = new URL(request.url).pathname.replace(/^\/b\/[^/]+\.bin$/, "/b/:token.bin").replace(/^\/api\/publish\/[^/]+$/, "/api/publish/:token");
+  const asked = `${request.method} ${path}`;
+  return ROUTES.find((route) => route === asked) ?? UNKNOWN_ROUTE;
+}
 
 const REFUSED: Record<RefusalCode, { status: number; error: string }> = {
   suspended: { status: 403, error: "This account can’t publish here anymore. Write to support@meh.tools if that’s wrong." },
@@ -54,10 +81,15 @@ class HttpError extends Error {
 async function readBody(request: Request, largest: number): Promise<Uint8Array> {
   const chunks: Uint8Array[] = [];
   let size = 0;
-  for await (const chunk of request.body ?? []) {
-    size += chunk.byteLength;
-    if (size > largest) throw new ValidationError(`The body is larger than ${largest} bytes`, 413);
-    chunks.push(chunk);
+  try {
+    for await (const chunk of request.body ?? []) {
+      size += chunk.byteLength;
+      if (size > largest) throw new ValidationError(`The body is larger than ${largest} bytes`, 413);
+      chunks.push(chunk);
+    }
+  } catch (error) {
+    if (error instanceof ValidationError) throw error;
+    throw new RequestInterruptedError("The request's body ended early", { cause: error });
   }
   return Buffer.concat(chunks);
 }
@@ -85,13 +117,17 @@ export interface Dependencies {
 
 export class PublishingService {
   readonly #config: Config;
+  readonly #database: Database;
   readonly #publications: Publications;
   readonly #legacy: LegacyLinks;
   readonly #reports: Reports | undefined;
   readonly #now: () => number;
 
-  private constructor({ config, database, store, now = Date.now, sendReport }: Dependencies) {
+  private constructor({ config, database: untracedDatabase, store: untracedStore, now = Date.now, sendReport }: Dependencies) {
+    const database = tracedDatabase(untracedDatabase);
+    const store = tracedStore(untracedStore);
     this.#config = config;
+    this.#database = database;
     this.#publications = new Publications(database, store, now);
     this.#legacy = new LegacyLinks(store, now);
     const send = sendReport ?? (config.reportsTo && sentryFeedback(config.reportsTo, now));
@@ -100,7 +136,8 @@ export class PublishingService {
   }
 
   static async start(dependencies: Dependencies): Promise<PublishingService> {
-    await createSchema(dependencies.database);
+    await createSchema(tracedDatabase(dependencies.database));
+    log("info", "service_started");
     return new PublishingService(dependencies);
   }
 
@@ -115,9 +152,11 @@ export class PublishingService {
       if (error instanceof ValidationError) return refused(error.status, "invalid", error.message);
       if (error instanceof UnknownSigningKeyError) {
         console.error("unknown_signing_key", error.message);
+        log("warn", "unknown_signing_key");
         return refused(403, "unknown_signing_key", "This publishing server can’t check your sign-in. It has to be updated.");
       }
       console.error("request_failed", request.method, pathname, error);
+      captureError("request_failed", error);
       return refused(503, "unavailable", "Publishing doesn’t work right now. Try again in a minute.");
     }
   }
@@ -127,6 +166,8 @@ export class PublishingService {
     if (more.length) return notFound();
     const isRead = request.method === "GET" || request.method === "HEAD";
     switch (`${area}/${name}`) {
+      case "api/health":
+        return isRead && !token ? this.#checkHealth() : notFound();
       case "api/me":
         return isRead && !token ? json({ login: (await this.#publisher(request)).login }) : notFound();
       case "api/publish":
@@ -143,6 +184,11 @@ export class PublishingService {
       default:
         return area === "b" && name.endsWith(".bin") && isRead && !token ? this.#read(name.replace(/\.bin$/, "")) : notFound();
     }
+  }
+
+  async #checkHealth(): Promise<Response> {
+    await checkConnection(this.#database);
+    return json({ ok: true });
   }
 
   async #publisher(request: Request): Promise<Publisher> {
@@ -186,6 +232,7 @@ export class PublishingService {
   }
 
   #published({ token, expiresAtMs, isNew }: Published): Response {
+    count("page_published", { "meh.action": isNew ? "create" : "update" });
     return json({ token, url: `${this.#config.publicUrl}/s/${token}`, expires_at_ms: expiresAtMs }, isNew ? 201 : 200);
   }
 
@@ -226,18 +273,24 @@ export class PublishingService {
     const link = `${this.#config.publicUrl}/s/${token}`;
     try {
       const outcome = await this.#reports.send(token, { link, message, ...(email ? { email } : {}) });
+      count("report", { "meh.outcome": outcome });
       return outcome === "sent" ? json({}) : refused(429, "reported_enough", "This page was already reported. Thank you.");
     } catch (error) {
       console.error("report_failed", error);
+      count("report", { "meh.outcome": "failed" });
+      captureError("report_failed", error);
       return refused(503, "unavailable", "Couldn’t send report. Try again in a minute.");
     }
   }
 
   async #cleanUp(request: Request): Promise<Response> {
     this.#requireSecret(request, this.#config.cronSecret);
-    await this.#reports?.cleanUp();
-    const deleted = await this.#publications.cleanUp();
-    return json({ deleted: deleted + (await this.#legacy.deleteExpired()) });
+    const deleted = await monitorDaily("public-artifacts-cleanup", LONGEST_CLEANUP_MINUTES, async () => {
+      await this.#reports?.cleanUp();
+      return (await this.#publications.cleanUp()) + (await this.#legacy.deleteExpired());
+    });
+    log("info", "cleanup_finished", { "meh.deleted": deleted });
+    return json({ deleted });
   }
 
   #requireSecret(request: Request, secret: string): void {
@@ -274,6 +327,7 @@ export class PublishingService {
         await this.#publications.unsuspend(account, githubId);
         break;
     }
+    log("info", "link_moderated", { "meh.action": action });
     return json({
       link: token === undefined ? null : linkOf(token, await this.#publications.find(token)),
       account: account

@@ -1,5 +1,6 @@
 import { type IdentityIssuer, MEH_IDENTITY } from "./identity_issuer.ts";
 import { parseDsn, type SentryDsn } from "./sentry_feedback.ts";
+import { ReportableError } from "./telemetry.ts";
 
 export interface Config {
   publicUrl: string;
@@ -18,17 +19,17 @@ const EVERYONE = "*";
 export function configFromEnv(env: NodeJS.ProcessEnv): Config {
   const read = (name: string): string => {
     const value = env[name]?.trim();
-    if (!value) throw new Error(`Set ${name}`);
+    if (!value) throw new ReportableError(`Set ${name}`);
     return value;
   };
   const secret = (name: string): string => {
     const value = read(name);
-    if (value.length < SHORTEST_SECRET) throw new Error(`${name} needs at least ${SHORTEST_SECRET} characters`);
+    if (value.length < SHORTEST_SECRET) throw new ReportableError(`${name} needs at least ${SHORTEST_SECRET} characters`);
     return value;
   };
   const publicUrl = read("PUBLIC_URL");
   const dsn = env.SENTRY_DSN?.trim();
-  if (new URL(publicUrl).origin !== publicUrl) throw new Error("PUBLIC_URL has to be an origin, such as https://artifacts.example.com");
+  if (new URL(publicUrl).origin !== publicUrl) throw new ReportableError("PUBLIC_URL has to be an origin, such as https://artifacts.example.com");
   return {
     publicUrl,
     allowedGitHubIds: parseAllowed(read("ALLOWED_GITHUB_IDS")),
@@ -45,7 +46,7 @@ function parseAllowed(text: string): ReadonlySet<number> | "everyone" {
   if (text === EVERYONE) return "everyone";
   const ids = text.split(",").map((part) => Number(part.trim()));
   if (!ids.every((id) => Number.isSafeInteger(id) && id > 0)) {
-    throw new Error("ALLOWED_GITHUB_IDS has to be GitHub account numbers with commas between them, or * for everyone");
+    throw new ReportableError("ALLOWED_GITHUB_IDS has to be GitHub account numbers with commas between them, or * for everyone");
   }
   return new Set(ids);
 }
