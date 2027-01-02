@@ -51,6 +51,9 @@ Leave the commit and version empty unless they chose them. Never push a tag for 
 - Ask the person to publish, with the draft link, only once **ready** passes. The model proposes the notes or GitHub uses commit
   titles. Check claims against the code if asked. The person can change the draft text and publish on GitHub.
   Remind them publication starts updates and TestFlight for Beta.
+- Once it's on offer, give the person a post for X, ready to paste: the two or three things people would switch or update for, in the
+  tone of the notes, without hashtags or emoji. At most 240 characters with its link,
+  `https://github.com/dcramer/meh/releases/tag/v<version>`. They post it, never you.
 - Check Offer and the separate TestFlight run. Say whether Apple has to review the build before Beta gets it.
   A release made by hand needs the local records to offer it.
 - [Build locally](../../../docs/releasing.md#when-github-cant-build-it) only with permission. Give the person the commands
