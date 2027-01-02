@@ -1,11 +1,13 @@
 use crate::{
-    artifact_commands::ArtifactCommand,
     client_state::Ended,
     link::{Asked, Link},
     pending_changes::{Change, Shown},
 };
-use meh_link::{api::ErrorCode, client::ClientError};
-use meh_proto::id::{ArtifactId, ThreadId};
+use meh_link::{
+    api::{ErrorCode, spaces::SpaceChange},
+    client::ClientError,
+};
+use meh_proto::id::{ArtifactId, SpaceId, ThreadId};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
@@ -34,6 +36,7 @@ pub enum By {
 pub enum Lane {
     Thread(ThreadId),
     Artifact(ArtifactId),
+    Space(SpaceId),
     Settings,
     Notifications,
     Panels,
@@ -45,6 +48,7 @@ impl Lane {
         match self {
             Self::Thread(thread) => Some(thread),
             Self::Artifact(_)
+            | Self::Space(_)
             | Self::Settings
             | Self::Notifications
             | Self::Panels
@@ -270,14 +274,10 @@ impl Queue {
         went
     }
 
-    pub fn forget_built_on(&mut self, refused: &ArtifactCommand) -> Vec<Waiting> {
+    pub fn forget_built_on(&mut self, refused: &Change) -> Vec<Waiting> {
+        let all = mem::take(&mut self.all).into_iter();
         let (built_on_it, others) =
-            mem::take(&mut self.all)
-                .into_iter()
-                .partition(|waiting| match &waiting.change {
-                    Change::Artifact(its) => its.is_same_kind_as(refused),
-                    _ => false,
-                });
+            all.partition(|waiting| waiting.change.is_same_kind_as(refused));
         self.all = others;
         self.keep();
         built_on_it
@@ -292,6 +292,15 @@ impl Queue {
     pub fn is_back(&mut self) {
         self.goes_on();
         self.is_older = false;
+    }
+
+    pub fn is_changing_icon(&self, space: SpaceId) -> bool {
+        self.all.iter().any(|waiting| {
+            let Change::Space(asked) = &waiting.change else {
+                return false;
+            };
+            asked.space == space && matches!(asked.does, SpaceChange::Icon { .. })
+        })
     }
 
     #[cfg(test)]
@@ -331,6 +340,7 @@ pub fn send(change: Change, link: &Link) -> Asked<()> {
     match change {
         Change::Thread(told) => told.send(link),
         Change::Artifact(asked) => asked.send(link),
+        Change::Space(asked) => asked.send(link),
         Change::Settings(wanted) => wanted.send(link),
         Change::SeeNotifications(asked) => link.set(asked),
         Change::ReadNotifications(asked) => link.set(asked),

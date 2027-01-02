@@ -12,6 +12,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 use meh_client::{
     project_icon::{self, PROJECT_TINT_COUNT},
+    space_commands::SpaceCommand,
     space_icon::{Mark, SpaceIcon},
     spaces::{
         NewSpace, Owner, changes, group_of_device, groups, linkable, owners, runs_directly_on,
@@ -20,7 +21,7 @@ use meh_client::{
 use meh_link::{
     api::{
         SpaceSummary,
-        spaces::{CreateSpace, SetSpaceIcon, UpdateSpace, valid_name},
+        spaces::{CreateSpace, SetSpaceIcon, valid_name},
     },
     copy::sentence,
     icons::IconOverride,
@@ -38,10 +39,7 @@ pub struct Submitted;
 
 struct Existing {
     saved: SpaceSummary,
-    seen: SpaceSummary,
-    seen_before_saving: SpaceSummary,
     icons_rev: u64,
-    is_saving: bool,
     next_image: Option<Vec<u8>>,
 }
 
@@ -88,10 +86,7 @@ impl SpaceForm {
     ) -> Self {
         let existing = Existing {
             saved: its.clone(),
-            seen: its.clone(),
-            seen_before_saving: its.clone(),
             icons_rev: around.0.read(cx).icons_rev(),
-            is_saving: false,
             next_image: None,
         };
         let its = NewSpace::of(space, its);
@@ -202,54 +197,18 @@ impl SpaceForm {
             self.its.follows(index);
             return cx.notify();
         };
-        let Some(now) = index.spaces.get(&self.its.id) else {
+        let Some(now) = index.spaces.get(&self.its.id).cloned() else {
             return;
         };
         let icons_changed = existing.icons_rev != icons_rev;
         existing.icons_rev = icons_rev;
-        if existing.seen == *now {
-            if icons_changed {
-                cx.notify();
-            }
-            return;
-        }
-        existing.seen = now.clone();
-        if !existing.is_saving {
-            self.merges_what_was_seen(window, cx);
+        if existing.saved != now {
+            let before = NewSpace::of(self.its.id, &existing.saved);
+            self.merges(&before, now, window, cx);
         } else if icons_changed {
             cx.notify();
         }
-    }
-
-    fn merges_what_was_seen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(existing) = &self.existing {
-            let before = NewSpace::of(self.its.id, &existing.saved);
-            self.merges(&before, existing.seen.clone(), window, cx);
-        }
-    }
-
-    fn begins_saving(&mut self) {
-        self.trouble = None;
-        if let Some(existing) = &mut self.existing {
-            existing.seen_before_saving = existing.seen.clone();
-            existing.is_saving = true;
-        }
-    }
-
-    fn ends_saving(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(existing) = &mut self.existing else {
-            return;
-        };
-        existing.is_saving = false;
-        let next_image = existing.next_image.take();
-        if existing.seen != existing.seen_before_saving {
-            self.merges_what_was_seen(window, cx);
-        }
-        match next_image {
-            Some(bytes) => self.uploads(bytes, window, cx),
-            None => self.saves(window, cx),
-        }
-        cx.notify();
+        self.uploads_next(window, cx);
     }
 
     fn merges(
@@ -381,53 +340,35 @@ impl SpaceForm {
     }
 
     fn saves(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(existing) = self.existing.as_ref().filter(|its| !its.is_saving) else {
+        let Some(existing) = &self.existing else {
             return;
         };
-        let sent = self.its.clone();
+        let mut sent = self.its.clone();
+        if self.is_uploading {
+            sent.icon = existing.saved.icon.clone().unwrap_or_default();
+        }
         let changes = changes(&existing.saved, &sent);
         if changes.is_empty() {
             return;
         }
-        self.begins_saving();
+        self.trouble = None;
         let space = self.its.id;
-        let updates = UpdateSpace { space, changes };
-        let doing = self.hub.update(cx, |hub, cx| hub.does(updates, cx));
-        cx.spawn_in(window, async move |form, cx| {
-            let ended = doing.ended().await;
-            let heard = form.update_in(cx, |form, window, cx| match ended {
-                Some(Ok(now)) => {
-                    form.merges(&sent, (*now).clone(), window, cx);
-                    form.ends_saving(window, cx);
-                }
-                ended => {
-                    form.goes_back(&sent, window, cx);
-                    form.ends_saving(window, cx);
-                    form.trouble = ended.and_then(Result::err).map(|why| why.words());
-                }
-            });
-            if heard.is_ok() {
-                doing.is_heard();
+        self.hub.update(cx, |hub, cx| {
+            for does in changes {
+                hub.change_space(SpaceCommand::new(space, does), cx);
             }
-        })
-        .detach();
+        });
+        self.shows_what_became_of(&sent, window, cx);
         cx.notify();
     }
 
-    fn goes_back(&mut self, sent: &NewSpace, window: &mut Window, cx: &mut Context<Self>) {
-        let space = self.its.id;
-        let now = self
-            .hub
-            .read(cx)
-            .index
-            .spaces
-            .get(&space)
-            .cloned()
-            .or_else(|| {
-                self.existing
-                    .as_ref()
-                    .map(|existing| existing.saved.clone())
-            });
+    fn shows_what_became_of(
+        &mut self,
+        sent: &NewSpace,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let now = self.hub.read(cx).index.spaces.get(&self.its.id).cloned();
         if let Some(now) = now {
             self.merges(sent, now, window, cx);
         }
@@ -487,42 +428,48 @@ impl SpaceForm {
     }
 
     fn uploads(&mut self, bytes: Vec<u8>, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(existing) = self.existing.as_mut().filter(|its| its.is_saving) {
+        if let Some(existing) = &mut self.existing {
             existing.next_image = Some(bytes);
+            self.uploads_next(window, cx);
+        }
+    }
+
+    fn uploads_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let space = self.its.id;
+        let board = &self.hub.read(cx).board;
+        let is_changing = board.is_changing_icon(space) && !board.has_lost_its_gateway();
+        if self.is_uploading || is_changing {
             return;
         }
-        let sent = self.its.clone();
-        self.begins_saving();
-        let sets = SetSpaceIcon {
-            space: self.its.id,
-            bytes: Bytes(bytes),
+        let next = self.existing.as_mut().and_then(|its| its.next_image.take());
+        let Some(bytes) = next else {
+            return;
         };
-        self.is_uploading = true;
+        let sent = self.its.clone();
+        let bytes = Bytes(bytes);
+        (self.is_uploading, self.trouble) = (true, None);
+        let sets = SetSpaceIcon { space, bytes };
         let doing = self.hub.update(cx, |hub, cx| hub.does(sets, cx));
         cx.spawn_in(window, async move |form, cx| {
             let ended = doing.ended().await;
             let heard = form.update_in(cx, |form, window, cx| {
                 form.is_uploading = false;
-                if let Some(Ok(icon)) = &ended
-                    && let Some(existing) = &mut form.existing
-                {
-                    let now = SpaceSummary {
-                        icon: Some(IconOverride::from_image((**icon).clone())),
-                        ..existing.seen.clone()
-                    };
-                    existing.seen_before_saving = existing.seen.clone();
-                    form.merges(&sent, now, window, cx);
+                if let Some(Ok(_)) = &ended {
+                    form.shows_what_became_of(&sent, window, cx);
                 }
-                form.ends_saving(window, cx);
+                form.saves(window, cx);
+                form.uploads_next(window, cx);
                 if let Some(Err(why)) = ended {
                     form.trouble = Some(why.words());
                 }
+                cx.notify();
             });
             if heard.is_ok() {
                 doing.is_heard();
             }
         })
         .detach();
+        cx.notify();
     }
 
     fn line(
@@ -878,7 +825,6 @@ mod window_tests {
     use super::*;
     use crate::linux::mock_shell::{draws, runs_in_a_window, until};
     use meh_client_mock::Scenario;
-    use meh_link::api::spaces::SpaceChange;
     use std::prelude::v1::test;
 
     const ITS_NAME: &str =
@@ -905,28 +851,23 @@ mod window_tests {
             let form = form.unwrap();
             let is_named = |name: &'static str, cx: &App| {
                 let form = form.read(cx);
-                let existing = form.existing.as_ref().unwrap();
                 let there = &hub.read(cx).index.spaces[&space].name;
-                (form.its.name == name && there == name && !existing.is_saving).then_some(())
+                (form.its.name == name && there == name).then_some(())
             };
             let leaves = |cx: &mut AsyncApp| {
                 let left = window.update(cx, |_, window, cx| {
                     form.update(cx, |form, cx| {
+                        let before = hub.read(cx).index.generation();
                         form.names_it(window, cx);
-                        let is_saving = form.existing.as_ref().unwrap().is_saving;
-                        (form.name.read(cx).value().to_string(), is_saving)
+                        let saves = hub.read(cx).index.generation() != before;
+                        (form.name.read(cx).value().to_string(), saves)
                     })
                 });
                 left.unwrap()
             };
 
-            let theirs = UpdateSpace {
-                space,
-                changes: vec![SpaceChange::Name {
-                    name: "House".into(),
-                }],
-            };
-            cx.update(|cx| hub.update(cx, |hub, cx| drop(hub.does(theirs, cx))));
+            let theirs = SpaceCommand::renames(space, "House".into());
+            cx.update(|cx| hub.update(cx, |hub, cx| hub.change_space(theirs, cx)));
             until(cx, "their name", |cx| is_named("House", cx)).await;
             assert_eq!(leaves(cx), ("House".to_owned(), false), "you typed nothing");
 
@@ -939,8 +880,30 @@ mod window_tests {
             typed.unwrap();
             draws(1, window, cx).await;
             assert_eq!(leaves(cx), ("Home lab".to_owned(), true));
-            until(cx, "your name", |cx| is_named("Home lab", cx)).await;
+            assert_eq!(
+                cx.update(|cx| is_named("Home lab", cx)),
+                Some(()),
+                "at once"
+            );
             assert_eq!(leaves(cx), ("Home lab".to_owned(), false));
+
+            let mock = cx.update(|cx| hub.read(cx).mock().unwrap());
+            mock.refuse_space_updates(Some("no"));
+            let edited = window.update(cx, |_, window, cx| {
+                form.update(cx, |form, cx| {
+                    form.types("Attic", window, cx);
+                    form.names_it(window, cx);
+                    form.its.icon.tint = Some(2);
+                    form.its.name.clone()
+                })
+            });
+            assert_eq!(edited.unwrap(), "Attic");
+            until(cx, "the name from before", |cx| is_named("Home lab", cx)).await;
+            cx.update(|cx| {
+                let form = form.read(cx);
+                assert_eq!(form.name_value(cx), "Home lab");
+                assert_eq!(form.its.icon.tint, Some(2), "what wasn't sent yet stays");
+            });
         });
     }
 
@@ -1147,22 +1110,6 @@ mod window_tests {
             window
                 .update(cx, |_, window, cx| {
                     form.update(cx, |form, cx| {
-                        let before_name = form.its.name.clone();
-                        let mut sent = form.its.clone();
-                        sent.name = "Failed rename".to_owned();
-                        form.its.name = "Failed rename".to_owned();
-                        form.its.icon.tint = Some(2);
-                        form.goes_back(&sent, window, cx);
-                        assert_eq!(
-                            form.its.name, before_name,
-                            "the failed field reverts to server state"
-                        );
-                        assert_eq!(
-                            form.its.icon.tint,
-                            Some(2),
-                            "queued edit made while failed save was in flight must survive goes_back()"
-                        );
-
                         let stale_rev = form.next_icon_rev();
                         form.picks(|icon| icon.glyph = Some("sparkles".into()), window, cx);
                         assert_ne!(form.icon_rev, stale_rev);
@@ -1179,6 +1126,23 @@ mod window_tests {
                     });
                 })
                 .unwrap();
+
+            window
+                .update(cx, |_, window, cx| {
+                    form.update(cx, |form, cx| {
+                        form.picks(|icon| icon.tint = Some(3), window, cx);
+                        form.takes_an_image(red.clone(), window, cx);
+                        assert!(!form.is_uploading, "the colour has to arrive first");
+                    });
+                })
+                .unwrap();
+            until(cx, "the image that was chosen last", |cx| {
+                let image = sidebar_icon(cx).image;
+                let is_shown = image.is_some_and(|image| image.sum == red_sum);
+                let is_settled = !hub.read(cx).board.is_changing_icon(space);
+                (is_shown && is_settled && !form.read(cx).is_uploading).then_some(())
+            })
+            .await;
         });
     }
 }

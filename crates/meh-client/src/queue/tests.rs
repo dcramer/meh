@@ -1,5 +1,8 @@
 use super::*;
-use crate::artifact_commands::{ArtifactChange, ArtifactCommand};
+use crate::{
+    artifact_commands::{ArtifactChange, ArtifactCommand},
+    space_commands::SpaceCommand,
+};
 use meh_link::api::{
     SidebarItem,
     artifacts::PinArtifact,
@@ -262,6 +265,43 @@ fn panels_opened_offline_are_told_in_order_later_also_after_a_quit() {
     for panel in ["files", "terminal"] {
         let (number, change) = queue.sends_one();
         assert_eq!(change, opens(panel));
+        queue.went(number, Ok(()));
+    }
+}
+
+#[test]
+fn a_change_of_a_space_is_kept_and_waits_for_what_it_depends_on() {
+    let home = meh_testing::TestDir::new();
+    let space = SpaceId::made_at(1);
+    let changes = |does| Change::Space(SpaceCommand::new(space, does).into());
+    let links = changes(SpaceChange::LinkedProjects {
+        linked_projects: BTreeSet::new(),
+    });
+    let rename = changes(SpaceChange::Name { name: "Lab".into() });
+    let other = Change::Space(SpaceCommand::renames(SpaceId::made_at(2), "Den".into()).into());
+    let moves = Change::MoveSidebarItem(MoveSidebarItem {
+        item: SidebarItem::Space(space),
+        before: None,
+    });
+    let all = [
+        updates(false),
+        links.clone(),
+        rename.clone(),
+        other.clone(),
+        moves.clone(),
+    ];
+    let mut queue = Queue::open(file(&home));
+    all.into_iter().for_each(|it| queue.add(waiting(it)));
+    drop(queue);
+
+    let mut queue = Queue::open(file(&home));
+    let going = queue.sends();
+    let (numbers, changes): (Vec<_>, Vec<_>) = going.into_iter().unzip();
+    assert_eq!(changes, [updates(false), other]);
+    queue.went(numbers[0], Ok(()));
+    for expected in [links, rename, moves] {
+        let (number, change) = queue.sends_one();
+        assert_eq!(change, expected);
         queue.went(number, Ok(()));
     }
 }

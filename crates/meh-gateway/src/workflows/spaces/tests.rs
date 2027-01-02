@@ -313,6 +313,7 @@ impl Office {
         let asked = UpdateSpace {
             space: self.space,
             changes: vec![change],
+            was: vec![],
         };
         update_space(self.gateway.clone(), self.someone(), asked).await
     }
@@ -555,6 +556,43 @@ async fn only_what_the_agent_reads_makes_its_instructions_newer() {
         .await
         .unwrap();
     assert_eq!(its.inputs_rev, 3);
+}
+
+#[tokio::test]
+async fn a_change_that_waited_never_replaces_a_newer_one() {
+    let office = Office::with_a_space().await;
+    let named = |name: &str| SpaceChange::Name { name: name.into() };
+    let waited = |name: &str, was: &str| {
+        let asked = UpdateSpace {
+            space: office.space,
+            changes: vec![named(name)],
+            was: vec![named(was)],
+        };
+        update_space(office.gateway.clone(), office.someone(), asked)
+    };
+    let first = office.is().name;
+    assert_eq!(waited("Lab", &first).await.unwrap().name, "Lab");
+    let again = waited("Lab", &first).await.unwrap();
+    assert_eq!(
+        (&*again.name, again.inputs_rev),
+        ("Lab", 2),
+        "it's the same one"
+    );
+    let (kind, words) = why(waited("Studio", &first).await);
+    assert_eq!(kind, RpcErrorKind::MovedOn);
+    assert_eq!(words, "the name was already changed elsewhere");
+    assert_eq!(office.is().name, "Lab");
+    let icon = IconOverride {
+        tint: Some(2),
+        ..IconOverride::default()
+    };
+    office
+        .updates(SpaceChange::Icon { icon: Some(icon) })
+        .await
+        .unwrap();
+    let renamed = waited("Studio", "Lab").await.unwrap();
+    assert_eq!(renamed.name, "Studio", "only the name has to be the same");
+    assert!(renamed.icon.is_some());
 }
 
 #[tokio::test]

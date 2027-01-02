@@ -17,10 +17,7 @@ pub use store::{
 use crate::{Result, Step, View};
 use meh_daemon_common::{icon_drawing::Drawn, keyed_lock::KeyedLock};
 use meh_link::{
-    api::{
-        Index, News, SpaceSummary,
-        spaces::{can_link, valid_links},
-    },
+    api::{Index, News, SpaceSummary, spaces::can_link},
     placement,
     rpc::RpcError,
     shared::State as Settings,
@@ -89,10 +86,8 @@ pub fn edit(
     let settings = step.settings();
     if next.group != before.group {
         can_own(settings, next.owner_device_id, &next.group)?;
-        next.linked_projects
-            .retain(|project| can_link(settings, next.group.as_ref(), *project));
     }
-    valid_links(settings, next.group.as_ref(), &next.linked_projects)?;
+    next.fit_links(settings, before)?;
     let has_new_inputs = next.name != before.name || next.linked_projects != before.linked_projects;
     next.inputs_rev += u64::from(has_new_inputs);
     if next != *before {

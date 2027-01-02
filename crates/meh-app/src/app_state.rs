@@ -23,6 +23,7 @@ use meh_client::{
     settings::Wanted,
     sidebar::is_archived,
     sign_ins,
+    space_commands::SpaceCommand,
     tabs::Key,
     theme::Theme,
     thread_cache::ThreadCache,
@@ -1192,6 +1193,11 @@ impl AppState {
         let receipt = self.board.change_artifact(asked);
         cx.notify();
         receipt
+    }
+
+    pub fn change_space(&mut self, asked: SpaceCommand, cx: &mut Context<Self>) {
+        self.board.change_space(asked);
+        cx.notify();
     }
 
     pub fn tell_and_hear(

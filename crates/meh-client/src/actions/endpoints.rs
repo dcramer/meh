@@ -37,7 +37,7 @@ use meh_link::{
         skills::CheckSkills,
         spaces::{
             CreateSpace, DeleteSpace, DeleteSpaceWithArtifacts, GetSpaceBrief, GetSpaceMemory,
-            PutSpaceBrief, PutSpaceMemory, SetSpaceIcon, UpdateSpace,
+            PutSpaceBrief, PutSpaceMemory, SetSpaceIcon,
         },
         threads::{
             DeleteThreads, DeleteThreadsWithArtifacts, ExpireThreads, LeftAlone, ListArchived,
@@ -144,7 +144,6 @@ impl Repeats for CreateSpace {}
 impl Repeats for DeleteSpace {}
 impl Repeats for DeleteSpaceWithArtifacts {}
 impl Repeats for PutSpaceBrief {}
-impl Repeats for UpdateSpace {}
 impl Repeats for UpdateAutomation {}
 impl Repeats for DeleteAutomation {}
 impl Repeats for DismissAutomationFindings {}
@@ -276,9 +275,6 @@ acts! {
         again within FOR_A_DROP;
     UpdateCommand: |it, index| format!("update {}", it.command),
         same by it;
-    UpdateSpace: |it, index| format!("change {}", space_named(index, it.space)),
-        updates space it.space => |summary| Some(summary.clone()),
-        again within FOR_A_DROP;
     UseCloneFolder: |it, index| change_it_on(index, it.device),
         replaces it.device;
     UseProjectFolder: |it, index| change_it_on(index, it.device),

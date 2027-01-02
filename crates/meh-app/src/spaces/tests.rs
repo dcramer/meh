@@ -794,3 +794,59 @@ fn promote_to_space_menu_prefill_and_seeded_draft() {
         });
     });
 }
+
+#[test]
+fn a_renamed_space_shows_its_name_at_once_waits_offline_and_goes_back_if_refused() {
+    let name = "spaces::tests::a_renamed_space_shows_its_name_at_once_waits_offline_and_goes_back_if_refused";
+    runs_in_a_window(name, Scenario::Spaces, async |shell, window, cx| {
+        let its = Its { shell, window };
+        let (space, thread) = its.opens("Home", cx).await;
+        let mock = its.does(cx, |shell, _, cx| shell.hub.read(cx).mock().unwrap());
+        let names = move |shell: &Shell, cx: &App| {
+            let index = &shell.hub.read(cx).index;
+            let title = index.threads[&thread].summary.title.clone();
+            [index.spaces[&space].name.clone(), title]
+        };
+        let renames = async |name: &'static str, cx: &mut AsyncApp| {
+            its.does(cx, |shell, window, cx| {
+                shell.rename_space(space, window, cx);
+            });
+            draws(2, window, cx).await;
+            its.does(cx, |shell, window, cx| {
+                let Some(Overlay::Dialog(dialog)) = &shell.over else {
+                    panic!("rename dialog is open");
+                };
+                let field = dialog.field.clone().unwrap();
+                field.update(cx, |field, cx| {
+                    field.set_value(name.to_owned(), window, cx);
+                    field.focus(window, cx);
+                });
+            });
+            draws(2, window, cx).await;
+            its.presses("ctrl-enter", cx).await;
+            its.does(cx, |shell, _, cx| names(shell, cx))
+        };
+
+        mock.go_offline("unplugged");
+        assert_eq!(renames("Studio", cx).await, ["Studio"; 2]);
+        mock.go_online();
+        its.waits("the gateway has the name", cx, |shell, cx| {
+            let hub = shell.hub.read(cx);
+            hub.mock().unwrap().space_name(space).as_deref() == Some("Studio")
+        })
+        .await;
+        its.does(cx, |shell, _, cx| {
+            assert_eq!(names(shell, cx), ["Studio"; 2]);
+        });
+
+        mock.refuse_space_updates(Some("no"));
+        renames("Attic", cx).await;
+        its.waits("the name from before", cx, |shell, cx| {
+            names(shell, cx) == ["Studio"; 2]
+                && shell
+                    .toasts
+                    .has_toast_for_test("Couldn't rename “Studio”", "no")
+        })
+        .await;
+    });
+}

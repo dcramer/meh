@@ -92,6 +92,7 @@ pub mod sidebar;
 pub mod sign_ins;
 pub mod sizes;
 pub mod skills;
+pub mod space_commands;
 pub mod space_icon;
 pub mod spaces;
 pub mod speech;

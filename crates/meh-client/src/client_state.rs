@@ -24,6 +24,7 @@ use crate::{
     queue::{self, By, Queue, Waiting, Went, is_an_older_gateways},
     settings::Wanted,
     sidebar::{self, Direction, Group, Showing, SidebarDrop},
+    space_commands::SpaceCommand,
     spaces,
     tabs::Key,
     thread_commands::ToThread,
@@ -471,22 +472,27 @@ impl ClientState {
                 ..
             }
         );
-        if let (true, Change::Artifact(asked)) = (has_moved_on, &change) {
-            let built_on_it = self.queue.forget_built_on(asked);
+        if has_moved_on {
+            let built_on_it = self.queue.forget_built_on(&change);
             for shown in built_on_it.iter().filter_map(|its| its.shown) {
                 self.index.forget(shown);
             }
         }
-        let is_a_setting = matches!(change, Change::Settings(_));
+        let back = match &change {
+            Change::Settings(_) => Some(Notice::SettingsAreBack),
+            Change::Space(_) => Some(Notice::SpacesChanged),
+            _ => None,
+        };
         let is_told = match &change {
             Change::Settings(_) => by == By::Someone || !is_an_older_gateways(error),
             Change::Thread(ToThread::BeginEdit(_)) => ended != Ended::Taken,
-            Change::MoveSidebarItem(_) | Change::Artifact(_) => true,
+            Change::MoveSidebarItem(_) | Change::Artifact(_) | Change::Space(_) => true,
             _ => was_there || shown.is_none(),
         };
         let can_work_again = match &change {
             Change::MoveSidebarItem(asked) => self.can_move_again(asked, error),
             Change::Artifact(asked) => asked.can_work_again(&self.index, error),
+            Change::Space(asked) => asked.can_work_again(&self.index, error),
             _ => true,
         };
         let problem = is_told.then(|| {
@@ -496,7 +502,6 @@ impl ClientState {
                 again: can_work_again.then(|| change.whatever_it_was()),
             })
         });
-        let back = is_a_setting.then_some(Notice::SettingsAreBack);
         back.into_iter().chain(problem).collect()
     }
 
@@ -590,6 +595,17 @@ impl ClientState {
         let asked = asked.seen_in(&self.index);
         self.waits(Change::Artifact(asked), By::Someone, None);
         receipt
+    }
+
+    pub fn change_space(&mut self, asked: SpaceCommand) {
+        if self.link.is_some() && asked.changes(&self.index) {
+            let asked = asked.seen_in(&self.index);
+            self.waits(Change::Space(asked.into()), By::Someone, None);
+        }
+    }
+
+    pub fn is_changing_icon(&self, space: SpaceId) -> bool {
+        self.queue.is_changing_icon(space)
     }
 
     pub fn artifact(&self, artifact: ArtifactId) -> Option<ArtifactSummary> {
@@ -846,6 +862,7 @@ impl ClientState {
             Change::ClearNotifications(its) => self.clear_notifications(its.ids),
             Change::NoteOpened(its) => self.note_opened(&its.panel),
             Change::MoveSidebarItem(asked) => self.move_in_sidebar(asked),
+            Change::Space(asked) => self.change_space(*asked),
             Change::DeclinePermission { asked, .. } => {
                 self.decline_permission(asked.permission);
             }

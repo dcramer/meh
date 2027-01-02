@@ -10,57 +10,30 @@ use meh_link::{
         Scope, SpaceSummary,
         spaces::{
             MAX_BRIEF_BYTES, SetSpaceIcon, SpaceChange, SpaceIconChange, SpaceInputs, UpdateSpace,
-            UpdatedSpace, valid_group, valid_links, valid_name,
+            UpdatedSpace, valid_links, valid_name,
         },
         worker_rpc,
     },
     icons::{Icon, IconOverride},
-    rpc::RpcError,
+    rpc::{RpcError, RpcErrorKind},
     shared::State as Settings,
 };
 use meh_proto::id::DeviceId;
 
-fn new_icon(
-    before: Option<&IconOverride>,
-    asked: Option<IconOverride>,
-) -> Result<Option<IconOverride>> {
-    let Some(mut icon) = asked else {
-        return Ok(None);
-    };
-    let kept = before.and_then(|before| before.image.as_ref());
-    let image = icon.image.take_if(|image| Some(&*image) == kept);
-    let icon = icon.normalized()?;
-    let Some(image) = image else {
-        return Ok(icon);
-    };
-    let mut icon = icon.unwrap_or_default();
-    icon.image = Some(image);
-    Ok(Some(icon))
-}
-
 fn apply(settings: &Settings, its: &mut SpaceSummary, change: SpaceChange) -> Result<String> {
-    Ok(match change {
-        SpaceChange::Name { name } => {
-            let name = valid_name(&name)?;
-            let words = format!("renamed the space {} to {name}", its.name);
-            its.name = name;
-            words
+    let before = its.name.clone();
+    let what = change.value_in(its);
+    change.apply(settings, its)?;
+    Ok(match what {
+        SpaceChange::Name { .. } => format!("renamed the space {before} to {}", its.name),
+        SpaceChange::Icon { .. } => format!("changed the icon of the space {before}"),
+        SpaceChange::LinkedProjects { .. } => {
+            format!("changed the projects of the space {before}")
         }
-        SpaceChange::Icon { icon } => {
-            its.icon = new_icon(its.icon.as_ref(), icon)?;
-            format!("changed the icon of the space {}", its.name)
-        }
-        SpaceChange::LinkedProjects { linked_projects } => {
-            its.linked_projects = linked_projects;
-            format!("changed the projects of the space {}", its.name)
-        }
-        SpaceChange::Group { group } => {
-            its.group = valid_group(settings, group.as_deref())?;
-            match &its.group {
-                Some(group) => format!("moved the space {} to {group}", its.name),
-                None => format!("moved the space {} out of its group", its.name),
-            }
-        }
+        SpaceChange::Group { .. } => match &its.group {
+            Some(group) => format!("moved the space {before} to {group}"),
+            None => format!("moved the space {before} out of its group"),
+        },
     })
 }
 
@@ -73,14 +46,17 @@ pub(super) async fn update_space(
     caller: Caller,
     asked: UpdateSpace,
 ) -> Result<SpaceSummary> {
-    let UpdateSpace { space, changes } = asked;
+    let space = asked.space;
     gateway.with(|core| {
         let before = spaces::find_editable(&core.view(), space)?;
         core.act(&caller, Keep::ForSure, |step: &mut Step| {
             let mut next = before.clone();
-            for change in changes {
+            for change in asked.changes.clone() {
                 let words = apply(step.settings(), &mut next, change)?;
                 step.log(words);
+            }
+            if let Some(why) = asked.why_outdated(&before, &next) {
+                return Err(RpcError::new(RpcErrorKind::MovedOn, why).into());
             }
             let next = spaces::edit(step, space, &before, next)?;
             if next.linked_projects != before.linked_projects {

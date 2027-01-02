@@ -18,6 +18,7 @@ use meh_client::{
     actions::NotDone,
     drafts::Of,
     now_ms,
+    space_commands::SpaceCommand,
     spaces::{
         self, NewSpace, can_adopt, promote_draft, promote_note, promoted_new_space,
         runs_directly_on,
@@ -25,7 +26,7 @@ use meh_client::{
     tabs::{SpacePanel, Tab},
 };
 use meh_link::api::{
-    spaces::{DeleteSpace, DeleteSpaceWithArtifacts, SpaceChange, UpdateSpace},
+    spaces::{DeleteSpace, DeleteSpaceWithArtifacts},
     threads::AdoptThread,
 };
 use meh_proto::id::{SpaceId, ThreadId};
@@ -222,9 +223,8 @@ impl Shell {
             &name,
             "Rename",
             move |shell, name, _, cx| {
-                let name = SpaceChange::Name { name };
-                let changes = vec![name];
-                shell.does(UpdateSpace { space, changes }, cx);
+                let rename = SpaceCommand::renames(space, name);
+                shell.hub.update(cx, |hub, cx| hub.change_space(rename, cx));
             },
             window,
             cx,

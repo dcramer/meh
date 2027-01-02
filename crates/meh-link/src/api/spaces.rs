@@ -63,6 +63,15 @@ impl SpaceSummary {
     pub fn is_its_thread(&self, thread: ThreadId, worker: DeviceId) -> bool {
         self.thread_id == thread && self.owner_device_id == worker && !self.deleting
     }
+
+    pub fn fit_links(&mut self, state: &State, before: &Self) -> Result<(), CantSet> {
+        if self.group != before.group {
+            let group = self.group.as_ref();
+            self.linked_projects
+                .retain(|project| can_link(state, group, *project));
+        }
+        valid_links(state, self.group.as_ref(), &self.linked_projects)
+    }
 }
 
 pub type Spaces = BTreeMap<SpaceId, SpaceSummary>;
@@ -146,6 +155,53 @@ pub enum SpaceChange {
     },
 }
 
+impl SpaceChange {
+    pub fn value_in(&self, its: &SpaceSummary) -> Self {
+        match self {
+            Self::Name { .. } => Self::Name {
+                name: its.name.clone(),
+            },
+            Self::Icon { .. } => Self::Icon {
+                icon: its.icon.clone(),
+            },
+            Self::LinkedProjects { .. } => Self::LinkedProjects {
+                linked_projects: its.linked_projects.clone(),
+            },
+            Self::Group { .. } => Self::Group {
+                group: its.group.clone(),
+            },
+        }
+    }
+
+    pub fn apply(self, state: &State, its: &mut SpaceSummary) -> Result<(), CantSet> {
+        match self {
+            Self::Name { name } => its.name = valid_name(&name)?,
+            Self::Icon { icon } => its.icon = valid_icon(its.icon.as_ref(), icon)?,
+            Self::LinkedProjects { linked_projects } => its.linked_projects = linked_projects,
+            Self::Group { group } => its.group = valid_group(state, group.as_deref())?,
+        }
+        Ok(())
+    }
+}
+
+fn valid_icon(
+    before: Option<&IconOverride>,
+    asked: Option<IconOverride>,
+) -> Result<Option<IconOverride>, CantSet> {
+    let Some(mut icon) = asked else {
+        return Ok(None);
+    };
+    let kept = before.and_then(|before| before.image.as_ref());
+    let image = icon.image.take_if(|image| Some(&*image) == kept);
+    let icon = icon.normalized()?;
+    let Some(image) = image else {
+        return Ok(icon);
+    };
+    let mut icon = icon.unwrap_or_default();
+    icon.image = Some(image);
+    Ok(Some(icon))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "change", rename_all = "snake_case")]
 pub enum SpaceIconChange {
@@ -169,6 +225,25 @@ pub struct UpdatedSpace {
 pub struct UpdateSpace {
     pub space: SpaceId,
     pub changes: Vec<SpaceChange>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub was: Vec<SpaceChange>,
+}
+
+impl UpdateSpace {
+    pub fn why_outdated(&self, now: &SpaceSummary, next: &SpaceSummary) -> Option<&'static str> {
+        let changed = self.was.iter().find(|was| {
+            let value = was.value_in(now);
+            value != **was && value != was.value_in(next)
+        })?;
+        Some(match changed {
+            SpaceChange::Name { .. } => "the name was already changed elsewhere",
+            SpaceChange::Icon { .. } => "the icon was already changed elsewhere",
+            SpaceChange::Group { .. } => "the group was already changed elsewhere",
+            SpaceChange::LinkedProjects { .. } => {
+                "the linked projects were already changed elsewhere"
+            }
+        })
+    }
 }
 
 endpoint!(UpdateSpace: PUT "/v2/spaces/{space}" (space), Admin => SpaceSummary);

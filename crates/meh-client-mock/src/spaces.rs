@@ -10,13 +10,14 @@ use meh_link::{
         spaces::{
             CreateSpace, DeleteSpace, DeleteSpaceFile, DeleteSpaceWithArtifacts, GetSpaceBrief,
             GetSpaceFiles, GetSpaceMemory, PutSpaceBrief, PutSpaceFile, PutSpaceMemory,
-            SendToSpace, SentToSpace, SetSpaceIcon, SpaceBrief, SpaceChange, SpaceEntry,
-            SpaceFiles, SpaceMemory, UpdateSpace,
+            SendToSpace, SentToSpace, SetSpaceIcon, SpaceBrief, SpaceEntry, SpaceFiles,
+            SpaceMemory, UpdateSpace,
         },
     },
     client::ClientError,
     icons::{Icon, IconOverride, sum_of},
     pairing::Bytes,
+    shared::setting::CantSet,
 };
 use meh_proto::{
     content::Block,
@@ -52,6 +53,7 @@ pub struct SpaceContents {
     memories: BTreeMap<SpaceId, (String, u64)>,
     icons: BTreeMap<SpaceId, (String, Vec<u8>)>,
     files: BTreeMap<(SpaceId, String), (Vec<u8>, u64)>,
+    pub(super) update_error: Option<String>,
 }
 
 impl SpaceContents {
@@ -379,18 +381,24 @@ impl Mock {
                 reply(&its)
             }
             UpdateSpace::NAME => {
-                let UpdateSpace { space, changes } = parse(body)?;
-                let mut its = world.space(space)?;
-                for change in changes {
-                    match change {
-                        SpaceChange::Name { name } => its.name = name,
-                        SpaceChange::Icon { icon } => its.icon = icon,
-                        SpaceChange::Group { group } => its.group = group,
-                        SpaceChange::LinkedProjects { linked_projects } => {
-                            its.linked_projects = linked_projects;
-                        }
-                    }
+                if let Some(why) = &world.spaces.update_error {
+                    return Err(refused(ErrorCode::Refused, why));
                 }
+                let asked: UpdateSpace = parse(body)?;
+                let space = asked.space;
+                let before = world.space(space)?;
+                let mut its = before.clone();
+                let invalid = |why: CantSet| refused(ErrorCode::Refused, &why.to_string());
+                for change in asked.changes.clone() {
+                    change
+                        .apply(&world.index.state, &mut its)
+                        .map_err(invalid)?;
+                }
+                if let Some(why) = asked.why_outdated(&before, &its) {
+                    return Err(refused(ErrorCode::MovedOn, why));
+                }
+                its.fit_links(&world.index.state, &before)
+                    .map_err(invalid)?;
                 let has_image = its.icon.as_ref().is_some_and(|icon| icon.image.is_some());
                 if !has_image {
                     world.spaces.icons.remove(&space);

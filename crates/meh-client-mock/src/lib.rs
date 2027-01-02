@@ -107,7 +107,7 @@ use meh_proto::{
     content::{Block, words},
     event::{Archived, BackgroundTask, Event, EventKind, Sender, TurnEnd, Usage},
     excerpt, goal,
-    id::{ArtifactId, BlobId, DeviceId, MessageId, ThreadId},
+    id::{ArtifactId, BlobId, DeviceId, MessageId, SpaceId, ThreadId},
     pr::{PrCard, PrId},
     shown_item::ShownItem,
     thread::Summary,
@@ -481,6 +481,15 @@ impl Mock {
 
     pub fn fail_stop(&self, why: Option<&str>) {
         self.lock().stop_error = why.map(str::to_owned);
+    }
+
+    pub fn space_name(&self, space: SpaceId) -> Option<String> {
+        let world = self.lock();
+        world.index.spaces.get(&space).map(|its| its.name.clone())
+    }
+
+    pub fn refuse_space_updates(&self, why: Option<&str>) {
+        self.lock().spaces.update_error = why.map(str::to_owned);
     }
 
     pub fn refuse_stop(&self, thread: ThreadId, why: impl Into<String>) {

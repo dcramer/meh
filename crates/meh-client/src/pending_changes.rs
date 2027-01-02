@@ -2,6 +2,7 @@ use crate::{
     artifact_commands::{ArtifactChange, ArtifactCommand},
     queue::Lane,
     settings::Wanted,
+    space_commands::SpaceCommand,
     thread_commands::ToThread,
 };
 use meh_link::{
@@ -15,6 +16,7 @@ use meh_link::{
         permissions::{DeclinePermission, PermissionRequest, PermissionState},
         read_with,
         sidebar_order::MoveSidebarItem,
+        spaces::{self, Spaces},
         threads::{AsksAThread as _, PinThread},
         todos::{PutOff, Todo},
         views::{NoteOpened, Place},
@@ -40,6 +42,7 @@ use std::{
 pub enum Change {
     Thread(ToThread),
     Artifact(ArtifactCommand),
+    Space(Box<SpaceCommand>),
     Settings(Wanted),
     SeeNotifications(SeeNotifications),
     ReadNotifications(ReadNotifications),
@@ -62,6 +65,10 @@ impl Change {
                 does: ArtifactChange::Move { from, .. },
             }) => return [Lane::Artifact(*artifact), Lane::Thread(*from)].into(),
             Self::Artifact(asked) => Lane::Artifact(asked.artifact),
+            Self::Space(asked) if asked.depends_on_settings() => {
+                return [Lane::Space(asked.space), Lane::Settings].into();
+            }
+            Self::Space(asked) => Lane::Space(asked.space),
             Self::Settings(Wanted::PinArtifact(PinArtifact { artifact, .. })) => {
                 return [Lane::Artifact(*artifact), Lane::Settings].into();
             }
@@ -73,11 +80,11 @@ impl Change {
             Self::NoteOpened(_) => Lane::Panels,
             Self::DeclinePermission { thread, .. } => Lane::Thread(*thread),
             Self::MoveSidebarItem(MoveSidebarItem { item, before }) => {
-                let pinned_in = before.iter().chain([item]).filter_map(|item| match item {
-                    SidebarItem::Thread(thread) => Some(Lane::Thread(*thread)),
-                    SidebarItem::Space(_) => None,
+                let moved = before.iter().chain([item]).map(|item| match item {
+                    SidebarItem::Thread(thread) => Lane::Thread(*thread),
+                    SidebarItem::Space(space) => Lane::Space(*space),
                 });
-                return pinned_in.chain([Lane::SidebarOrder]).collect();
+                return moved.chain([Lane::SidebarOrder]).collect();
             }
         };
         [lane].into()
@@ -87,6 +94,7 @@ impl Change {
         match self {
             Self::Thread(told) => told.waits(),
             Self::Artifact(_)
+            | Self::Space(_)
             | Self::Settings(_)
             | Self::ReadNotifications(_)
             | Self::ClearNotifications(_)
@@ -103,6 +111,7 @@ impl Change {
             Self::Thread(told) => told.is_safe_twice(),
             Self::SeeNotifications(_) => false,
             Self::Artifact(_)
+            | Self::Space(_)
             | Self::Settings(_)
             | Self::ReadNotifications(_)
             | Self::ClearNotifications(_)
@@ -142,7 +151,14 @@ impl Change {
     pub fn is_like(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Thread(one), Self::Thread(other)) => discriminant(one) == discriminant(other),
+            _ => self.is_same_kind_as(other),
+        }
+    }
+
+    pub fn is_same_kind_as(&self, other: &Self) -> bool {
+        match (self, other) {
             (Self::Artifact(one), Self::Artifact(other)) => one.is_same_kind_as(other),
+            (Self::Space(one), Self::Space(other)) => one.is_same_kind_as(other),
             _ => false,
         }
     }
@@ -151,6 +167,7 @@ impl Change {
         match self {
             Self::Thread(told) => Self::Thread(told.whatever_it_was()),
             Self::Artifact(asked) => Self::Artifact(asked.whatever_it_was()),
+            Self::Space(asked) => Self::Space(asked.whatever_it_was().into()),
             other => other,
         }
     }
@@ -197,6 +214,7 @@ pub struct Shown {
 struct Real {
     threads: BTreeMap<ThreadId, Listed>,
     artifacts: BTreeMap<ArtifactId, ArtifactSummary>,
+    spaces: Spaces,
     settings: Option<Settings>,
     notifications: Option<Notifications>,
     todos: Option<Vec<Todo>>,
@@ -307,6 +325,10 @@ impl Real {
             index.views = settings.views;
             index.states = settings.states;
         }
+        if !self.spaces.is_empty() {
+            index.spaces.append(&mut self.spaces);
+            index.state.spaces = spaces::refs(&index.spaces);
+        }
         if let Some(notifications) = self.notifications.take() {
             index.notifications = notifications;
         }
@@ -327,6 +349,7 @@ impl Real {
     fn lay(&mut self, index: &mut Index, change: &Change, at_ms: u64) -> bool {
         match change {
             Change::Artifact(asked) => self.change_artifact(index, asked, at_ms),
+            Change::Space(asked) => self.change_space(index, asked),
             Change::Settings(wanted) => self.set(index, wanted, at_ms),
             Change::SeeNotifications(_) => self.see(index, at_ms),
             Change::ReadNotifications(ReadNotifications { ids, upto_ms }) => {
@@ -362,6 +385,28 @@ impl Real {
             self.artifacts.entry(asked.artifact).or_insert(before);
         }
         has_changed
+    }
+
+    fn change_space(&mut self, index: &mut Index, asked: &SpaceCommand) -> bool {
+        let space = asked.space;
+        let Some(before) = index.spaces.get(&space).cloned() else {
+            return false;
+        };
+        let after = match asked.applied(index, &before) {
+            Ok(after) if after != before => after,
+            _ => return false,
+        };
+        self.keep_listed(index, before.thread_id);
+        self.spaces.entry(space).or_insert(before);
+        let summary = Some(Box::new(after));
+        index.apply(News::Space { space, summary });
+        true
+    }
+
+    fn keep_listed(&mut self, index: &Index, thread: ThreadId) {
+        if let Some(listed) = index.threads.get(&thread) {
+            self.threads.entry(thread).or_insert_with(|| listed.clone());
+        }
     }
 
     fn set(&mut self, index: &mut Index, wanted: &Wanted, at_ms: u64) -> bool {
@@ -552,9 +597,7 @@ impl Real {
         };
         self.permissions
             .get_or_insert_with(|| index.permissions.clone());
-        if let Some(listed) = index.threads.get(&thread) {
-            self.threads.entry(thread).or_insert_with(|| listed.clone());
-        }
+        self.keep_listed(index, thread);
         index.apply(News::Permission {
             permission,
             request: Some(Box::new(declined)),
@@ -712,6 +755,7 @@ impl Change {
         let told = match self {
             Self::Thread(told) => told,
             Self::Artifact(asked) => return asked.didnt_happen(index),
+            Self::Space(asked) => return asked.didnt_happen(index),
             Self::Settings(Wanted::RemoveExport(_)) => {
                 return "Couldn't stop sending threads".into();
             }
