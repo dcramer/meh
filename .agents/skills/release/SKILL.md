@@ -57,7 +57,7 @@ Leave the commit and version empty unless they chose them. Never push a tag for 
 - With the post goes an image of the same highlights. Show it to them with `file_show`, and look at it yourself first:
   `mise x -- node scripts/release-image.mjs v<version> <file.png> 'dovecote|Spaces|One place for ongoing work' …`. Each highlight is
   a scene of the site, a name and what it is, in plain words without a joke. Take two or three, and leave out what's about to change.
-  It counts the numbers itself. Additions and fixes are commits titled `feat` and `fix`, so a fix can be for something new.
+  Pick what would make someone try meh. It counts the numbers itself: commits, those titled `fix`, and contributors.
 - Check Offer and the separate TestFlight run. Say whether Apple has to review the build before Beta gets it.
   A release made by hand needs the local records to offer it.
 - [Build locally](../../../docs/releasing.md#when-github-cant-build-it) only with permission. Give the person the commands

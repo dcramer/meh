@@ -62,11 +62,7 @@ function page({ version, when, highlights, numbers }) {
   const rule = (y, width) => `<path stroke="${NIGHT}" stroke-width="${width}" d="M${from} ${y}H${to}"/>`;
   const gap = 28;
   const wide = (to - from - gap * (highlights.length - 1)) / highlights.length;
-  const row = numbers.map(([number, name]) => {
-    const big = shaped('besley', number, 62, -0.02).width;
-    return { number, name, big, width: big + 14 + shaped('bold', name, 30).width };
-  });
-  const apart = (to - from - row.reduce((sum, { width }) => sum + width, 0)) / (row.length - 1);
+  const part = (to - from + gap) / numbers.length;
   return [
     text('besley', `meh ${version}`, 104, MIDDLE, 362, { tight: -0.03 }),
     text('geist', when, 26, from, 360, { align: 'start' }),
@@ -78,9 +74,10 @@ function page({ version, when, highlights, numbers }) {
       return [picture(scene, x, 416, wide, 236), text('besley', name, 42, x + wide / 2, 704, { tight: -0.015, most: wide }), text('geist', about, 25, x + wide / 2, 742, { most: wide })];
     }),
     rule(770, 1.6),
-    ...row.flatMap(({ number, name, big }, at) => {
-      const x = from + row.slice(0, at).reduce((sum, one) => sum + one.width + apart, 0);
-      return [text('besley', number, 62, x, 848, { align: 'start', tight: -0.02 }), text('bold', name, 30, x + big + 14, 848, { align: 'start' })];
+    ...numbers.flatMap(([number, name], at) => {
+      const big = shaped('besley', number, 62, -0.02).width + 14;
+      const x = from + part * (at + 0.5) - (gap + big + shaped('bold', name, 30).width) / 2;
+      return [text('besley', number, 62, x, 848, { align: 'start', tight: -0.02 }), text('bold', name, 30, x + big, 848, { align: 'start' })];
     }),
   ].join('');
 }
@@ -95,9 +92,9 @@ const run = (command, ...args) => execFileSync(command, args, { encoding: 'utf8'
 function count(tag) {
   const before = run('git', 'describe', '--tags', '--abbrev=0', '--match', 'v*', '--exclude', '*-dev.*', `${tag}^`);
   const titles = run('git', 'log', '--no-merges', '--format=%s', `${before}..${tag}`).split('\n');
-  const of = (kind) => titles.filter((title) => new RegExp(`^${kind}[(!:]`).test(title)).length;
+  const fixes = titles.filter((title) => /^fix[(!:]/.test(title)).length;
   const people = accounts(identities(before, undefined, tag)).length;
-  const parts = [[titles.length, 'change'], [of('feat'), 'addition'], [of('fix'), 'fix', 'fixes'], [people, 'contributor']];
+  const parts = [[titles.length, 'change'], [fixes, 'fix', 'fixes'], [people, 'contributor']];
   return parts.filter(([number]) => number).map(([number, one, many = `${one}s`]) => [number.toLocaleString('en-US'), number === 1 ? one : many]);
 }
 
