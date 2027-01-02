@@ -275,6 +275,7 @@ pub struct Shell {
     pub taking_keys: Task<()>,
     pub escape: EscapeKey,
     pub prompt_enter_guard: PromptEnterGuard,
+    pub was_active: bool,
     pub(crate) suppressed_ambient: std::collections::HashMap<
         (ThreadId, crate::composer::AmbientSuppressionKey),
         Option<meh_client::tabs::Key>,
@@ -449,12 +450,12 @@ impl Shell {
             }),
             cx.observe(&hub.read(cx).speech.clone(), |_, _, cx| cx.notify()),
             cx.observe_window_activation(window, |shell, window, cx| {
+                shell.follow_activation(window.is_window_active());
                 if !window.is_window_active() {
                     shell.talk_key_lifted(cx);
                     shell.cancel_tab_drag(window, cx);
                 } else {
                     shell.is_minimized = false;
-                    shell.has_to_be_read_again();
                     if let Some(link) = &shell.hub.read(cx).link {
                         link.look_again();
                     }
@@ -622,6 +623,7 @@ impl Shell {
             grip: titlebar::Grip::default(),
             escape: EscapeKey::default(),
             prompt_enter_guard: PromptEnterGuard::default(),
+            was_active: false,
             suppressed_ambient: std::collections::HashMap::new(),
             talk: None,
             talk_key: TalkKey::default(),

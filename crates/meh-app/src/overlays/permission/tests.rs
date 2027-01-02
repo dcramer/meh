@@ -69,6 +69,13 @@ enum Shows {
 }
 
 impl Shows {
+    fn button(self) -> &'static str {
+        match self {
+            Self::Dialog => "Add",
+            Self::Skill => "Turn on",
+        }
+    }
+
     fn words(self, words: &str) -> &str {
         match (self, words) {
             (Self::Dialog, _) => words,
@@ -143,11 +150,52 @@ impl Its {
         permission
     }
 
+    fn button(&self, name: &str, cx: &mut AsyncApp) -> Point<Pixels> {
+        use crate::ui_inspector::CONTROLS;
+        let found = self.window.update(cx, |_, window, cx| {
+            CONTROLS.with_borrow_mut(Vec::clear);
+            window.refresh();
+            window.draw(cx).clear(cx);
+            CONTROLS.with_borrow(|all| {
+                let mut all = all.iter().rev();
+                all.find(|(label, _)| label.as_ref() == name)
+                    .map(|(_, [whole, _])| whole.center())
+            })
+        });
+        found.unwrap().expect("the button is drawn")
+    }
+
     async fn is_sent(&self, input: PlatformInput, cx: &mut AsyncApp) {
         self.window
             .update(cx, |_, window, cx| window.dispatch_event(input, cx))
             .unwrap();
         draws(2, self.window, cx).await;
+    }
+
+    async fn clicks_while(&self, activations: &[bool], window: AnyWindowHandle, cx: &mut AsyncApp) {
+        let position = self.button(self.shows.button(), cx);
+        let button = MouseButton::Left;
+        let down = MouseDownEvent {
+            button,
+            position,
+            click_count: 1,
+            ..MouseDownEvent::default()
+        };
+        self.is_sent(PlatformInput::MouseDown(down), cx).await;
+        for is_active in activations {
+            self.does(cx, |shell, _, cx| {
+                shell.follow_activation(*is_active);
+                cx.notify();
+            });
+            draws(2, window, cx).await;
+        }
+        let up = MouseUpEvent {
+            button,
+            position,
+            click_count: 1,
+            ..MouseUpEvent::default()
+        };
+        self.is_sent(PlatformInput::MouseUp(up), cx).await;
     }
 
     fn row(&self, permission: PermissionId, cx: &mut AsyncApp) -> Option<PermissionRow> {
@@ -259,6 +307,8 @@ in_both_dialogs!(
     an_answer_from_elsewhere_takes_the_yes_away,
     what_it_cant_draw_gets_no_yes,
     without_the_gateway_theres_no_yes_until_its_back,
+    the_click_that_brings_the_window_back_says_yes,
+    a_click_says_yes_however_often_the_window_is_activated,
 );
 
 fn ctrl_enter_respects_reading_time_and_held_repeat(name: &str, shows: Shows) {
@@ -371,6 +421,59 @@ fn only_a_second_look_says_yes_to_a_changed_request(name: &str, shows: Shows) {
         its.waits("it closes", cx, |shell, _| shell.over.is_none())
             .await;
         assert_ne!(stage(cx), Some(PermissionStage::Waiting));
+    });
+}
+
+fn the_click_that_brings_the_window_back_says_yes(name: &str, shows: Shows) {
+    runs(name, shows, async |its, window, cx| {
+        its.does(cx, |shell, _, _| shell.follow_activation(true));
+        let permission = its.reviews("Postgres", cx).await;
+        its.shows("Add Postgres?", cx).await;
+        let stage = |cx: &mut AsyncApp| its.row(permission, cx).map(|row| row.stage);
+
+        its.is_reading_it(cx);
+        its.does(cx, |shell, _, _| shell.follow_activation(false));
+        its.has_read_it(cx);
+        its.clicks_while(&[true], window, cx).await;
+        let waits = Some(PermissionStage::Waiting);
+        assert_eq!(stage(cx), waits, "it wasn't read before");
+        assert!(
+            its.can_approve(cx),
+            "it wasn't read before, so nothing was sent"
+        );
+
+        its.has_read_it(cx);
+        its.does(cx, |shell, _, _| shell.follow_activation(false));
+        its.clicks_while(&[true], window, cx).await;
+        its.waits("it closes", cx, |shell, _| shell.over.is_none())
+            .await;
+        assert_ne!(stage(cx), waits);
+    });
+}
+
+fn a_click_says_yes_however_often_the_window_is_activated(name: &str, shows: Shows) {
+    runs(name, shows, async |its, window, cx| {
+        its.does(cx, |shell, _, _| shell.follow_activation(true));
+        for (name, title, activations) in [
+            ("Postgres", "Add Postgres?", &[true, true][..]),
+            ("Calendar", "Add Calendar?", &[false, true, false, true][..]),
+        ] {
+            let permission = its.reviews(name, cx).await;
+            its.waits(title, cx, |shell, _| {
+                is_drawn(shell) && title_of(shell).is_some()
+            })
+            .await;
+            let stage = |cx: &mut AsyncApp| its.row(permission, cx).map(|row| row.stage);
+            its.has_read_it(cx);
+            its.clicks_while(activations, window, cx).await;
+            its.waits("it's answered", cx, move |shell, cx| {
+                let row = shell.hub.read(cx).board.permission(permission);
+                row.is_none_or(|row| row.stage != PermissionStage::Waiting)
+            })
+            .await;
+            assert_ne!(stage(cx), Some(PermissionStage::Waiting));
+            its.does(cx, |shell, window, cx| shell.dismiss(window, cx));
+        }
     });
 }
 

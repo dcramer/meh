@@ -710,7 +710,9 @@ impl Shell {
             ui::button("turn-skill-on", does, Weight::Main, cx)
                 .unavailable(!is_ready, Weight::Main, cx)
                 .children(ui::working(its.waits, cx))
-                .on_click(cx.listener(|shell, _, window, cx| shell.turn_open_skill_on(window, cx)))
+                .on_click(cx.listener(|shell, click, window, cx| {
+                    shell.agree_by_click(click, |shell| shell.turn_open_skill_on(window, cx));
+                }))
         });
         let buttons = [leave].into_iter().chain(turn);
         dialog::footer(None, buttons.map(IntoElement::into_any_element))

@@ -2865,7 +2865,9 @@ impl Shell {
                     ui::button(("agree", its.revision), button, weight, cx)
                         .unavailable(!is_ready, weight, cx)
                         .children(ui::working(its.waits || is_stopping, cx))
-                        .on_click(cx.listener(|shell, _, window, cx| shell.agree(window, cx)))
+                        .on_click(cx.listener(|shell, click, window, cx| {
+                            shell.agree_by_click(click, |shell| shell.agree(window, cx));
+                        }))
                 });
                 let buttons = cancel.into_iter().chain(extra).chain(confirm);
                 dialog::footer(

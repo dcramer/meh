@@ -1,6 +1,6 @@
 use super::{Overlay, permission::Review};
 use crate::shell::Shell;
-use gpui_kit::{App, Context, Point, Window};
+use gpui_kit::{App, ClickEvent, Context, Point, Window};
 use std::{
     cell::Cell,
     time::{Duration, Instant},
@@ -66,6 +66,31 @@ impl Confirmation {
         self.revision = self.revision.wrapping_add(1);
     }
 
+    fn is_left(&mut self) {
+        if let Some(reading) = &mut self.read_first {
+            reading.was_read |= !reading.is_too_short();
+        }
+    }
+
+    fn starts_reading_again(&mut self) {
+        match &self.read_first {
+            Some(reading) if reading.was_read => {
+                self.read_first = Some(ReadingTime {
+                    was_read: true,
+                    ..ReadingTime::default()
+                });
+            }
+            Some(_) => self.starts_reading(),
+            None => {}
+        }
+    }
+
+    fn skips_reading_again(&mut self, skips: bool) {
+        if let Some(reading) = &mut self.read_first {
+            reading.is_done = reading.was_read && skips;
+        }
+    }
+
     #[cfg(all(test, target_os = "linux"))]
     pub fn finish_reading_for_test(&mut self) {
         if let Some(read) = &self.read_first {
@@ -100,6 +125,8 @@ impl Confirmation {
 #[derive(Default)]
 pub(super) struct ReadingTime {
     pub(super) drawn: Cell<Option<Instant>>,
+    was_read: bool,
+    is_done: bool,
 }
 
 impl ReadingTime {
@@ -111,7 +138,7 @@ impl ReadingTime {
 
     fn is_too_short(&self) -> bool {
         let drawn = self.drawn.get();
-        drawn.is_none_or(|drawn| drawn.elapsed() < TOO_SOON_TO_HAVE_READ)
+        !self.is_done && drawn.is_none_or(|drawn| drawn.elapsed() < TOO_SOON_TO_HAVE_READ)
     }
 }
 
@@ -170,10 +197,33 @@ impl Shell {
         }
     }
 
-    pub fn has_to_be_read_again(&mut self) {
-        let its = self.over.as_mut().and_then(Overlay::confirmation_mut);
-        if let Some(its) = its.filter(|its| its.has_to_be_read()) {
-            its.starts_reading();
+    pub fn follow_activation(&mut self, is_active: bool) {
+        let was_active = std::mem::replace(&mut self.was_active, is_active);
+        match (was_active, is_active) {
+            (true, false) => {
+                if let Some(its) = self.over.as_mut().and_then(Overlay::confirmation_mut) {
+                    its.is_left();
+                }
+            }
+            (false, true) => self.has_to_be_read_again(),
+            _ => {}
         }
+    }
+
+    pub fn has_to_be_read_again(&mut self) {
+        if let Some(its) = self.over.as_mut().and_then(Overlay::confirmation_mut) {
+            its.starts_reading_again();
+        }
+    }
+
+    pub fn agree_by_click(&mut self, click: &ClickEvent, agree: impl FnOnce(&mut Self)) {
+        let skips_reading_again = |shell: &mut Self, skips| {
+            if let Some(its) = shell.over.as_mut().and_then(Overlay::confirmation_mut) {
+                its.skips_reading_again(skips);
+            }
+        };
+        skips_reading_again(self, !click.is_keyboard());
+        agree(self);
+        skips_reading_again(self, false);
     }
 }
