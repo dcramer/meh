@@ -9,12 +9,12 @@ const EXTENSION_ICONS = [
   'plus', 'refresh-cw', 'search', 'terminal', 'wrench', 'x',
 ];
 const CONVERSATION_ICONS = [
-  'arrow-down', 'arrow-left', 'arrow-left-right', 'arrow-right', 'arrow-up', 'audio-lines', 'box', 'check', 'chevron-left',
-  'chevron-right', 'clock', 'copy', 'download', 'ellipsis', 'external-link', 'eye', 'eye-off', 'file', 'file-x', 'folder',
+  'arrow-down', 'arrow-left', 'arrow-left-right', 'arrow-right', 'arrow-up', 'audio-lines', 'box', 'check', 'chevron-down',
+  'chevron-left', 'chevron-right', 'chevron-up', 'clock', 'copy', 'download', 'ellipsis', 'external-link', 'eye', 'eye-off', 'file', 'file-x', 'folder',
   'git-merge', 'git-merge-conflict', 'git-pull-request', 'git-pull-request-arrow', 'git-pull-request-closed',
   'git-pull-request-draft', 'globe', 'grip-vertical', 'image-off', 'info', 'key-round', 'laptop', 'layout-grid', 'list',
   'maximize-2', 'message-circle', 'message-square-plus', 'minus', 'monitor', 'mouse-pointer-2', 'panel-right', 'panel-top',
-  'pause', 'pencil', 'play', 'plus', 'puzzle', 'reply', 'rotate-3d', 'server', 'smartphone', 'square', 'tag', 'target',
+  'pause', 'pencil', 'play', 'plus', 'puzzle', 'reply', 'rotate-3d', 'search', 'server', 'smartphone', 'square', 'tag', 'target',
   'terminal', 'trash', 'unplug', 'volume-2', 'volume-x', 'x',
 ];
 

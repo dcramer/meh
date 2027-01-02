@@ -7,6 +7,7 @@ import { type Item, type ItemOf, type Picture, type Placed, answersOf, isFile, i
 import type { Id, ReplyTo } from "./proto.ts";
 import { MarkdownView, drawSaid } from "./markdown-view.ts";
 import { Stamp } from "./message-meta.ts";
+import { showsPart } from "./step-output.ts";
 import {
   messageReplyTo,
   parseArtifactRef,
@@ -276,6 +277,7 @@ export class MessageView implements ItemView {
     const short = asks(question);
     const node = el("blockquote", { class: "asked" });
     const showAll = () => {
+      opened.add(key);
       const whole = new MarkdownView(send, {}, undefined, undefined, this.#context.mermaid);
       whole.update(question);
       node.replaceChildren(whole.el);
@@ -284,11 +286,11 @@ export class MessageView implements ItemView {
     else {
       const more = el("button", { class: "link", onclick: () => {
         keep(node, () => {
-          opened.add(key);
           showAll();
           this.fit();
         });
       } }, "Show all");
+      showsPart(node, () => more.isConnected && more.click());
       node.append(el("p", {}, ...drawSaid(short, send), ...(short.length < question.trim().length ? [" ", more] : [])));
     }
     return node;

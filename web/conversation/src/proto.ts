@@ -124,6 +124,9 @@ export type Call =
   | { "call": "needOlder", before: number, until?: number }
   | { "call": "needStep", seq: number }
   | { "call": "needTurn", seq: number }
+  | { "call": "needMatches", words: string, after: number }
+  | { "call": "finding", finding: Finding }
+  | { "call": "searchThreads", words: string }
   | { "call": "drawn", script: number }
   | { "call": "place", place: Place | null }
   | { "call": "key", key: string, ctrl: boolean, meta: boolean, alt: boolean, shift: boolean }
@@ -240,6 +243,8 @@ export type File = { mime: string, data: Data, size?: Size, thumbhash?: string, 
 
 export type FileChange = { path: string, added: number, removed: number };
 
+export type Finding = { words: string, says: string, can_step: boolean, note: string | null };
+
 export type FrameCommand =
   | { "type": "start", token: string, max_message_bytes?: number }
   | { "type": "set_theme", theme: Theme, background: string }
@@ -305,6 +310,8 @@ export type Made = {
   facts: Array<Fact>;
   link: string;
 };
+
+export type Matches = { seq: number, count: number };
 
 export type MediaIs = "preview" | "original" | "light";
 
@@ -612,6 +619,10 @@ export type Tell =
   | { "tell": "answering", answer: Answering | null }
   | { "tell": "reply", text: string }
   | { "tell": "find", seq: number, words: Array<string> }
+  | { "tell": "openFind" }
+  | { "tell": "findWords", words: string | null }
+  | { "tell": "findStep", older: boolean }
+  | { "tell": "matches", words: string, after: number, matches: Array<Matches>, through: number, isCut: boolean, note: string | null }
   | { "tell": "settled", about: About, message: Id | null, ended: Ended }
   | { "tell": "media", file: string, comes: Comes }
   | { "tell": "latest" }
