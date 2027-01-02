@@ -78,13 +78,19 @@ test("glance flags outdated version and update action puts in place", async () =
     },
   });
   assert.match(view.text, /Outdated · v1/);
-  assert.match(view.text, /v2 ready · published link is v1/);
-  assert.match(view.text, /\[Update link\]/);
+  assert.match(view.text, /v2 ready · live copy is v1/);
+  assert.match(view.text, /\[Update\]/);
 
-  const after = await view.click("Update link");
+  const after = await view.click("Update");
   assert.equal(after.effects.http?.[0]?.method, "PUT");
   assert.equal(after.effects.http?.[0]?.headers?.["X-Manage-Token"], undefined);
   assert.match(after.text, /Public · v2/);
+
+  const dataChanged = await render.artifact({
+    artifact: { version: 1, state_rev: 1, saved },
+  });
+  assert.match(dataChanged.text, /Saved data changed · live copy is v1/);
+  assert.match(dataChanged.text, /\[Update\]/);
 });
 
 test("unpublish deletes remote blob and clears saved record", async () => {
@@ -439,7 +445,7 @@ test("somebody who isn't signed in is asked to, and can't publish", async () => 
   const published = await render.artifact({ artifact: { version: 2, account: SIGNED_OUT, saved: PUBLISHED } });
   assert.match(published.text, /Sign in with GitHub/);
   assert.match(published.text, /abc123def456ghi789jkl01/);
-  assert.ok(!/Update link|New link|Unpublish/.test(published.text));
+  assert.ok(!/\[Update\]|New link|Unpublish/.test(published.text));
 });
 
 test("an agent hears that the person has to sign in first", async () => {
@@ -459,7 +465,7 @@ test("a link from before sign-ins can be unpublished without one", async () => {
 test("a link from before sign-ins is only ever replaced, and says so", async () => {
   const artifact = { version: 2, saved: LEGACY, files: { "index.html": "hi" }, responses: { ...NEW_LINK, ...TAKEN_AWAY } };
   const view = await render.artifact({ artifact });
-  assert.ok(!/Update link|Extend 30 days/.test(view.text));
+  assert.ok(!/\[Update\]|Extend 30 days/.test(view.text));
   const after = await view.click("New link");
   assert.deepEqual(after.effects.http?.map((its) => its.method), ["POST", "DELETE"]);
 
@@ -491,5 +497,5 @@ test("a link that was taken down isn't published again by itself", async () => {
       },
     },
   });
-  await assert.rejects(view.click("Update link"), /was taken down/);
+  await assert.rejects(view.click("Update"), /was taken down/);
 });

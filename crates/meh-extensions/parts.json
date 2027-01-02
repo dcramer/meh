@@ -144,7 +144,7 @@
     {"state": "failed", "sees": ["Failed"], "view": {"view": "status", "label": "Failed", "tone": "bad", "detail": "Could not publish"}}
   ]},
   {"page": "Notice", "has": [
-    {"state": "usual", "sees": ["Outdated", "v3 ready"], "view": {"view": "notice", "title": "Outdated", "text": "v3 ready · published link is v2", "tone": "warn"}},
+    {"state": "usual", "sees": ["Outdated", "v3 ready"], "view": {"view": "notice", "title": "Outdated", "text": "v3 ready · live copy is v2", "tone": "warn"}},
     {"state": "long", "sees": ["A title that goes on"], "view": {"view": "notice", "title": "A title that goes on for much longer than any list, panel or phone has room for", "text": "A title that goes on for much longer than any list, panel or phone has room for, because somebody wrote a whole sentence into it. Pneumonoultramicroscopicsilicovolcanoconiosis", "tone": "good"}},
     {"state": "empty", "sees": [], "view": {"view": "notice", "text": ""}},
     {"state": "failed", "sees": ["Publishing failed"], "view": {"view": "notice", "text": "Publishing failed because the host returned 500.", "tone": "bad"}}

@@ -289,8 +289,8 @@ const artifactPanel: ArtifactPanel<At> = {
       const outdatedNotice = outdated
         ? ui.notice(
             versionChanged
-              ? `v${artifact.version} ready · published link is v${active.published_version}`
-              : `Saved data changed · published link is v${active.published_version}`,
+              ? `v${artifact.version} ready · live copy is v${active.published_version}`
+              : `Saved data changed · live copy is v${active.published_version}`,
             { tone: "warn" },
           )
         : null;
@@ -315,7 +315,7 @@ const artifactPanel: ArtifactPanel<At> = {
         ...(isLegacy && outdated ? { primary: true } : { quiet: true }),
       });
       const update = outdated
-        ? ui.button("Update link", "update", { about, primary: true })
+        ? ui.button("Update", "update", { about, primary: true })
         : ui.button("Extend 30 days", "update", { about });
       const footer = ui.buttons(unpublish, newLink, !isLegacy && update);
       return ui.column(status, linkBar, outdatedNotice, footer);
