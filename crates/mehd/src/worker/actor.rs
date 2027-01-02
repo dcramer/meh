@@ -6,6 +6,7 @@ mod event_commit;
 mod expiring;
 pub(super) mod folder;
 mod goal;
+mod handoff;
 mod idle;
 #[cfg(test)]
 pub(super) use idle::AgentGone;
@@ -462,6 +463,16 @@ impl Actor {
                     #[cfg(test)]
                     if let Command::CloseAgentForHandoff { done } = command {
                         let _ = done.send(self.close_agent_for_handoff().await);
+                        let _ = reply.send(Ok(()));
+                        continue;
+                    }
+                    #[cfg(test)]
+                    if let Command::HandOff { account, choice, note, done } = command {
+                        let result = self.hand_off(account, choice, note).await;
+                        if result.is_ok() {
+                            self.end_step().await;
+                        }
+                        let _ = done.send(result);
                         let _ = reply.send(Ok(()));
                         continue;
                     }
@@ -936,7 +947,7 @@ impl Actor {
                 unreachable!("handled by the loop")
             }
             #[cfg(test)]
-            Command::CloseAgentForHandoff { .. } => {
+            Command::CloseAgentForHandoff { .. } | Command::HandOff { .. } => {
                 unreachable!("handled by the loop")
             }
         }

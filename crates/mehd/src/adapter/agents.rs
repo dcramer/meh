@@ -22,6 +22,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
+    event::ModelChoice,
     id::{ProfileId, ThreadId},
     profile::Harness,
     quota::Reading,
@@ -549,6 +550,20 @@ impl Catalog for Agents {
 
     fn is_ready(&self, id: ProfileId) -> bool {
         self.profiles.lock().unwrap().contains_key(&id)
+    }
+
+    fn has_model(&self, id: ProfileId, choice: &ModelChoice) -> Reply<'_, bool> {
+        let (model, effort) = (choice.model.clone(), choice.effort.clone());
+        Box::pin(async move {
+            let (harness, sign_in) = self.profile(id)?;
+            let (_, models) = self.look_at(harness, &sign_in).await?;
+            Ok(models.iter().any(|known| {
+                known.id == model
+                    && effort
+                        .as_ref()
+                        .is_none_or(|effort| known.efforts.iter().any(|it| it == effort))
+            }))
+        })
     }
 
     fn limits(&self, profile: ProfileId) -> Reply<'_, Option<Vec<Reading>>> {

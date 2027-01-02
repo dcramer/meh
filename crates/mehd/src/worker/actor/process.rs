@@ -159,6 +159,10 @@ impl Process {
         self.runs().map(|runs| runs.run_id.as_str())
     }
 
+    pub(super) fn runner_id(&self) -> Option<&str> {
+        self.runs().map(|runs| runs.runner_id.as_str())
+    }
+
     pub(super) fn attach(&mut self, attached: AttachedSession, counted: UsageTotals) {
         self.ended = None;
         self.says_when_blocked = attached.capabilities.says_when_blocked;

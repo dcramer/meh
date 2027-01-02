@@ -212,6 +212,7 @@ export type EventKind =
   | { "kind": "thread_read", thread: Id, title: string }
   | { "kind": "thread_stopped", thread: Id, title: string }
   | { "kind": "model_changed", choice: ModelChoice }
+  | { "kind": "handed_off", from: Id, from_choice: ModelChoice, account: Id, choice: ModelChoice }
   | { "kind": "paused", window: string, until_ms: number, auto_resume: boolean, tries_again: boolean, cut_off?: CutOff }
   | { "kind": "resumed" }
   | { "kind": "sign_in_needed", text: string, told: boolean }

@@ -399,6 +399,8 @@ pub struct Local {
     pub run: Option<SavedRun>,
     #[serde(default, skip_serializing_if = "ToldOfSpace::is_nothing")]
     pub told_of_space: ToldOfSpace,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub must_forget_secrets: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -568,6 +570,10 @@ impl Store {
     pub fn reader(&self) -> Result<Option<Reader>> {
         let path = self.db.path().filter(|path| !path.is_empty());
         path.map(|path| Reader::open(Path::new(path))).transpose()
+    }
+
+    pub fn files(&self) -> Option<meh_daemon_common::files::Files> {
+        self.home.as_ref().map(Home::files)
     }
 
     pub fn at_all_costs<T>(&mut self, write: impl Fn(&mut Self) -> Result<T>) -> Result<T> {

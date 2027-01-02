@@ -131,7 +131,7 @@ fn turns_from_before(tx: &Transaction) -> Result<Vec<TurnUsed>> {
         "SELECT threads.id, threads.project, events.body FROM threads
          JOIN events ON events.thread = threads.id
          WHERE events.body ->> '$.kind'
-             IN ('created', 'model_changed', 'turn_started', 'turn_finished')
+             IN ('created', 'model_changed', 'handed_off', 'turn_started', 'turn_finished')
          ORDER BY threads.id, events.seq",
     )?;
     let mut rows = query.query([])?;
@@ -165,6 +165,14 @@ fn turns_from_before(tx: &Transaction) -> Result<Vec<TurnUsed>> {
         };
         match &event.kind {
             EventKind::ModelChanged { choice: new } => *choice = new.clone(),
+            EventKind::HandedOff {
+                account,
+                choice: new,
+                ..
+            } => {
+                its.profile = *account;
+                *choice = new.clone();
+            }
             EventKind::TurnStarted => *began_ms = began_ms.or(Some(event.at_ms)),
             _ => {
                 let under_way = began_ms.take().map(|began_ms| ActiveTurn {

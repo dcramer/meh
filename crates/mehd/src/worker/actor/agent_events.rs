@@ -54,6 +54,7 @@ pub(super) fn is_allowed_agent_event(kind: &EventKind) -> bool {
         | EventKind::ThreadRead { .. }
         | EventKind::ThreadStopped { .. }
         | EventKind::ModelChanged { .. }
+        | EventKind::HandedOff { .. }
         | EventKind::Resumed
         | EventKind::GoalSet { .. }
         | EventKind::GoalEdited { .. }

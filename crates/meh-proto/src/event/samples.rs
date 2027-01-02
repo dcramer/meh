@@ -515,7 +515,15 @@ pub fn every_kind() -> Vec<EventKind> {
             thread,
             title: text(),
         },
-        EventKind::ModelChanged { choice },
+        EventKind::ModelChanged {
+            choice: choice.clone(),
+        },
+        EventKind::HandedOff {
+            from: profile,
+            from_choice: choice.clone(),
+            account: id::<ProfileId>(2),
+            choice,
+        },
         EventKind::Paused {
             window: text(),
             until_ms: 1,
@@ -654,8 +662,9 @@ pub fn every_kind() -> Vec<EventKind> {
             EventKind::ParentChanged { .. } => 60,
             EventKind::MemoryChanged { .. } => 61,
             EventKind::ContextUsed(_) => 62,
+            EventKind::HandedOff { .. } => 63,
         });
     }
-    assert_eq!(seen.len(), 63, "a kind is missing from the list");
+    assert_eq!(seen.len(), 64, "a kind is missing from the list");
     kinds
 }

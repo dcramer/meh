@@ -33,7 +33,7 @@ use meh_proto::{
         TurnEnd, WakeUp,
     },
     extension::ExtensionMetadata,
-    profile::Harness,
+    profile::{Harness, Model},
     thread::{Activity, Mark},
 };
 use meh_testing::passes;
@@ -55,6 +55,7 @@ mod editing;
 mod elicitation;
 mod expiring;
 mod goals;
+mod handoff;
 mod histories;
 mod idempotency;
 mod idle;
@@ -99,6 +100,7 @@ struct Script {
     fails_to_stop: bool,
     must_end: bool,
     has_no_accounts: bool,
+    models: BTreeMap<ProfileId, Vec<Model>>,
     names_threads: bool,
     says_when_blocked: bool,
     titles: Vec<Option<String>>,
@@ -673,6 +675,19 @@ impl Catalog for Fake {
     }
     fn is_ready(&self, _: ProfileId) -> bool {
         !self.0.lock().unwrap().has_no_accounts
+    }
+    fn has_model(&self, profile: ProfileId, choice: &ModelChoice) -> Reply<'_, bool> {
+        let known = match self.0.lock().unwrap().models.get(&profile) {
+            Some(models) => models.iter().any(|model| {
+                model.id == choice.model
+                    && choice
+                        .effort
+                        .as_ref()
+                        .is_none_or(|effort| model.efforts.iter().any(|it| it == effort))
+            }),
+            None => !choice.model.trim().is_empty(),
+        };
+        Box::pin(async move { Ok(known) })
     }
     fn set_profile(&self, _: ProfileId, _: Harness, _: SignInSpec) {}
     fn inspect<'a>(&'a self, _: Harness, _: &'a SignInSpec) -> Reply<'a, Inspected> {

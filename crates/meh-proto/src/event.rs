@@ -1167,6 +1167,12 @@ pub enum EventKind {
     ModelChanged {
         choice: ModelChoice,
     },
+    HandedOff {
+        from: ProfileId,
+        from_choice: ModelChoice,
+        account: ProfileId,
+        choice: ModelChoice,
+    },
     Paused {
         window: String,
         until_ms: u64,
@@ -1422,6 +1428,7 @@ impl EventKind {
             | Self::ThreadRead { .. }
             | Self::ThreadStopped { .. }
             | Self::ModelChanged { .. }
+            | Self::HandedOff { .. }
             | Self::GoalSet { .. }
             | Self::GoalEdited { .. }
             | Self::GoalResumed { .. }
