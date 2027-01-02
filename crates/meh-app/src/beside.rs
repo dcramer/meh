@@ -212,7 +212,7 @@ impl Shell {
         }
         self.tell_whats_open(window, cx);
         self.see_if_its_front(window, cx);
-        self.read_open(window, cx);
+        cx.defer_in(window, |shell, window, cx| shell.read_open(window, cx));
         cx.notify();
     }
 

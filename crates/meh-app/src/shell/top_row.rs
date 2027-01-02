@@ -10,9 +10,10 @@ use self::{
 use super::{At, Shell, thread_header::ThreadPlace};
 use crate::{
     Jump, ToggleConversationView, ToggleSidePanel,
-    app_state::Status,
+    app_state::{AppState, Status},
     keys,
     panel::artifact_menu::ArtifactMenuPlace,
+    tab_drag::make_artifact_drag,
     theme::look,
     titlebar,
     ui::{self, Ring as _, Weight},
@@ -28,6 +29,7 @@ use meh_client::{
 use meh_proto::{id::ArtifactId, thread::State};
 use std::{cell::Cell, rc::Rc};
 
+const MINUTE_MS: u64 = 60_000;
 const SEARCH_GAP: f32 = 2.;
 const HIDDEN_GAP: f32 = 12.;
 const HIDDEN_COMPACT_GAP: f32 = 10.;
@@ -427,7 +429,7 @@ impl Shell {
         };
         let hidden = self.is_sidebar_hidden(window);
         let waits = if hidden { 1. } else { 0. };
-        let trouble = self.connection_status(cx).filter(|_| hidden);
+        let trouble = ConnectionStatus::of(self.hub.read(cx), self.at).filter(|_| hidden);
         let trouble = trouble.map_or(0., |it| it.estimated_width(layout.compact_trouble));
         let buttons = waits + if split { 2. } else { 4. };
         let main_tabs = match self.side.tabs.main.len() {
@@ -564,7 +566,7 @@ impl Shell {
             .or_else(unread)
             .filter(|_| hidden);
         let trouble_width = hidden
-            .then(|| self.connection_status(cx))
+            .then(|| ConnectionStatus::of(self.hub.read(cx), self.at))
             .flatten()
             .map_or(0., |status| status.estimated_width(layout.compact_trouble));
         let trouble = hidden
@@ -799,7 +801,7 @@ impl Shell {
             .into_any_element();
         let drag = self
             .can_pin_artifact(artifact, cx)
-            .then(|| self.make_artifact_drag(artifact, window, cx))
+            .then(|| make_artifact_drag(summary?, window.window_handle().window_id()))
             .flatten();
         tab_shell(
             "open-tab",
@@ -871,7 +873,7 @@ impl Shell {
     }
 
     fn render_top_trouble(&self, compact: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let status = self.connection_status(cx)?;
+        let status = ConnectionStatus::of(self.hub.read(cx), self.at)?;
         let right = if compact {
             status.unsent
         } else {
@@ -923,6 +925,7 @@ impl Shell {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ConnectionStatus {
     pub icon: &'static str,
     pub is_warning: bool,
@@ -932,6 +935,24 @@ pub(crate) struct ConnectionStatus {
 }
 
 impl ConnectionStatus {
+    pub fn of(hub: &AppState, at: At) -> Option<Self> {
+        let trouble = hub.trouble_line()?;
+        if at == At::Nothing && !matches!(hub.status, Status::TooOld) {
+            return None;
+        }
+        let waiting = hub.board.waiting();
+        let now = meh_client::now_ms();
+        let since = hub.board.cut_off_since_ms();
+        let since = since.filter(|since| now.saturating_sub(*since) >= MINUTE_MS);
+        Some(Self {
+            icon: trouble.icon,
+            is_warning: trouble.is_warning,
+            words: trouble.words,
+            unsent: (waiting > 0).then(|| format!("{waiting} unsent")),
+            since: since.map(|since| meh_client::formatting::age(since, now)),
+        })
+    }
+
     fn estimated_width(&self, compact: bool) -> f32 {
         let wide = |words: &String| words.len() as f32 * 7.;
         let words = match compact {
@@ -942,26 +963,6 @@ impl ConnectionStatus {
             }
         };
         34. + words + TAB_GAP
-    }
-}
-
-impl Shell {
-    pub(crate) fn connection_status(&self, cx: &App) -> Option<ConnectionStatus> {
-        let hub = self.hub.read(cx);
-        let trouble = hub.trouble_line()?;
-        if self.at == At::Nothing && !matches!(hub.status, Status::TooOld) {
-            return None;
-        }
-        let waiting = hub.board.waiting();
-        let unsent = (waiting > 0).then(|| format!("{waiting} unsent"));
-        let since = self.trouble_since(cx);
-        Some(ConnectionStatus {
-            icon: trouble.icon,
-            is_warning: trouble.is_warning,
-            words: trouble.words,
-            unsent,
-            since,
-        })
     }
 }
 

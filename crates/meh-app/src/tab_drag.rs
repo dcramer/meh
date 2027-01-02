@@ -7,11 +7,11 @@ use crate::{
 use gpui_kit::*;
 use meh_client::{
     artifact_store::move_targets,
-    sidebar::top_of,
     tabs::{Key, Pane, Tab, insert_index, is_same_key, root_of},
 };
 use meh_link::api::{Scope, SidebarItem, SidebarSection};
 use meh_proto::{
+    artifact::ArtifactSummary,
     id::{ArtifactId, ThreadId},
     pr::display::Tone,
     thread::State,
@@ -45,7 +45,7 @@ pub enum DragFrom {
     SidebarRow,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum DragKind {
     Tab {
         root: ThreadId,
@@ -69,7 +69,7 @@ pub enum DragKind {
     },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DraggedTab {
     pub window: WindowId,
     pub kind: DragKind,
@@ -213,7 +213,7 @@ pub enum DropTarget {
 
 pub struct ActiveTabDrag {
     pub drag: DraggedTab,
-    move_targets: BTreeSet<ThreadId>,
+    pub move_targets: BTreeSet<ThreadId>,
     pub target: Option<DropTarget>,
     pub ghost: WeakEntity<DragGhost>,
     was_active: bool,
@@ -409,6 +409,53 @@ pub(crate) fn draft_name_for(tab: &Tab, title: &str) -> String {
     }
 }
 
+pub(crate) fn make_artifact_drag(
+    summary: &ArtifactSummary,
+    window: WindowId,
+) -> Option<DraggedTab> {
+    if summary.archived_at_ms.is_some() {
+        return None;
+    }
+    let tab = Tab::artifact(summary);
+    let title = summary.name.clone();
+    let draft_name = draft_name_for(&tab, &title);
+    Some(DraggedTab {
+        window,
+        kind: DragKind::Artifact { tab },
+        from: DragFrom::Artifact,
+        initial_at: None,
+        title,
+        draft_name,
+        pr: None,
+    })
+}
+
+pub(crate) fn drag_ghost(
+    holes: ui::Holes,
+    begins: impl Fn(DraggedTab, WeakEntity<DragGhost>, &mut Window, &mut App) + 'static,
+) -> impl Fn(&DraggedTab, Point<Pixels>, &mut Window, &mut App) -> Entity<DragGhost> + 'static {
+    move |drag, cursor_offset, window, cx| {
+        let leading = match (&drag.kind, drag.pr) {
+            (_, Some((icon, tone))) => GhostLeading::Pr(icon, tone),
+            (DragKind::Tab { tab, .. } | DragKind::Artifact { tab }, None) => {
+                GhostLeading::Icon(tab.icon.clone())
+            }
+            (DragKind::Subthread { mark: Some(s), .. }, None) => GhostLeading::Mark(*s),
+            (DragKind::Subthread { mark: None, .. } | DragKind::SidebarRow { .. }, None) => {
+                GhostLeading::None
+            }
+        };
+        let ghost = cx.new(|_| DragGhost {
+            title: drag.title.clone(),
+            leading,
+            cursor_offset,
+            holes: holes.clone(),
+        });
+        begins(drag.clone(), ghost.downgrade(), window, cx);
+        ghost
+    }
+}
+
 impl Shell {
     pub(crate) fn active_tab_drag(&self, cx: &App) -> Option<&ActiveTabDrag> {
         let active = self.tab_drag.as_ref()?;
@@ -443,12 +490,6 @@ impl Shell {
     ) -> Option<ArtifactId> {
         let id = drag.artifact_id()?;
         self.can_pin_artifact(id, cx).then_some(id)
-    }
-
-    pub(crate) fn is_dragging_pinnable_artifact(&self, cx: &App) -> bool {
-        self.active_tab_drag(cx)
-            .and_then(|active| self.pinnable_dragged_artifact(&active.drag, cx))
-            .is_some()
     }
 
     fn move_targets_of_drag(&self, drag: &DraggedTab, cx: &App) -> BTreeSet<ThreadId> {
@@ -498,61 +539,6 @@ impl Shell {
         }
     }
 
-    pub(crate) fn is_sidebar_pin_lit(&self, cx: &App) -> bool {
-        self.active_tab_drag(cx).is_some_and(|active| {
-            active.target == Some(DropTarget::SidebarPin)
-                && self.pinnable_dragged_artifact(&active.drag, cx).is_some()
-        })
-    }
-
-    pub(crate) fn is_sidebar_thread_drop_lit(&self, thread: ThreadId, cx: &App) -> bool {
-        self.active_tab_drag(cx)
-            .is_some_and(|active| active.target == Some(DropTarget::SidebarThread(thread)))
-    }
-
-    pub(crate) fn record_sidebar_thread_bounds(
-        &self,
-        thread: ThreadId,
-        cx: &App,
-    ) -> Option<impl IntoElement + use<>> {
-        self.active_tab_drag(cx)
-            .filter(|active| active.move_targets.contains(&thread))?;
-        let rects = self.sidebar_thread_rects.clone();
-        Some(
-            canvas(
-                move |bounds, window, _| {
-                    let shown = bounds.intersect(&window.content_mask().bounds);
-                    rects.borrow_mut().push((thread, shown));
-                },
-                |_, (), _, _| {},
-            )
-            .absolute()
-            .inset_0(),
-        )
-    }
-
-    pub(crate) fn record_sidebar_pin_bounds(&self) -> impl IntoElement + use<> {
-        let bounds_cell = self.sidebar_pin_bounds.clone();
-        canvas(
-            move |bounds, _, _| {
-                let next = match bounds_cell.get() {
-                    Some(prev) => Bounds::from_corners(
-                        point(prev.left().min(bounds.left()), prev.top().min(bounds.top())),
-                        point(
-                            prev.right().max(bounds.right()),
-                            prev.bottom().max(bounds.bottom()),
-                        ),
-                    ),
-                    None => bounds,
-                };
-                bounds_cell.set(Some(next));
-            },
-            |_, (), _, _| {},
-        )
-        .absolute()
-        .inset_0()
-    }
-
     pub(crate) fn is_side_drop_lit(&self, window: &Window, cx: &App) -> bool {
         self.active_tab_drag(cx).is_some_and(|active| {
             active.target == Some(DropTarget::Side)
@@ -582,30 +568,6 @@ impl Shell {
         self.active_tab_drag(cx).is_some_and(|active| {
             active.target == Some(target)
                 && self.is_drop_target_valid(&active.drag, target, window, cx)
-        })
-    }
-
-    pub(crate) fn make_artifact_drag(
-        &self,
-        artifact: ArtifactId,
-        window: &Window,
-        cx: &App,
-    ) -> Option<DraggedTab> {
-        let summary = self.hub.read(cx).index.artifacts.get(&artifact)?;
-        if summary.archived_at_ms.is_some() {
-            return None;
-        }
-        let tab = Tab::artifact(summary);
-        let title = self.tab_title(&tab, cx);
-        let draft_name = draft_name_for(&tab, &title);
-        Some(DraggedTab {
-            window: window.window_handle().window_id(),
-            kind: DragKind::Artifact { tab },
-            from: DragFrom::Artifact,
-            initial_at: None,
-            title,
-            draft_name,
-            pr: None,
         })
     }
 
@@ -676,34 +638,14 @@ impl Shell {
     ) -> impl Fn(&DraggedTab, Point<Pixels>, &mut Window, &mut App) -> Entity<DragGhost> + 'static
     {
         let shell = cx.weak_entity();
-        let holes = self.holes.clone();
-        move |drag: &DraggedTab, cursor_offset: Point<Pixels>, window: &mut Window, cx: &mut App| {
-            let leading = match (&drag.kind, drag.pr) {
-                (_, Some((icon, tone))) => GhostLeading::Pr(icon, tone),
-                (DragKind::Tab { tab, .. } | DragKind::Artifact { tab }, None) => {
-                    GhostLeading::Icon(tab.icon.clone())
-                }
-                (DragKind::Subthread { mark: Some(s), .. }, None) => GhostLeading::Mark(*s),
-                (DragKind::Subthread { mark: None, .. } | DragKind::SidebarRow { .. }, None) => {
-                    GhostLeading::None
-                }
-            };
-            let ghost = cx.new(|_| DragGhost {
-                title: drag.title.clone(),
-                leading,
-                cursor_offset,
-                holes: holes.clone(),
-            });
-            let weak = ghost.downgrade();
-            let started = drag.clone();
+        drag_ghost(self.holes.clone(), move |drag, ghost, window, cx| {
             let _ = shell.update(cx, |shell, cx| {
-                shell.begin_tab_drag(started, weak, window, cx);
+                shell.begin_tab_drag(drag, ghost, window, cx);
             });
-            ghost
-        }
+        })
     }
 
-    fn begin_tab_drag(
+    pub(crate) fn begin_tab_drag(
         &mut self,
         drag: DraggedTab,
         ghost: WeakEntity<DragGhost>,
@@ -752,7 +694,7 @@ impl Shell {
         }
         cx.on_next_frame(window, |shell, window, cx| {
             let pos = window.mouse_position();
-            if shell.spots.has("threads", pos) {
+            if shell.sidebar.read(cx).is_over_rows(pos) {
                 shell.retarget_tab_drag(pos, window, cx);
             }
         });
@@ -841,7 +783,7 @@ impl Shell {
                 item,
                 section,
             } => {
-                top_of(&hub.index, &self.showing, *thread) == Some(*thread)
+                self.sidebar.read(cx).top_of(*thread, cx) == Some(*thread)
                     && item.object().section(&hub.index) == *section
             }
             DragKind::Artifact { tab } => matches!(
@@ -949,11 +891,13 @@ impl Shell {
         cx: &App,
     ) -> Option<DropTarget> {
         if let DragKind::SidebarRow { item, .. } = drag.kind {
-            let rects = self.sidebar_thread_rects.borrow();
-            if let Some((space, _)) = rects.iter().find(|(_, row)| row.contains(&pos)) {
-                return Some(DropTarget::SidebarThread(*space));
+            let sidebar = self.sidebar.read(cx);
+            if let Some(space) = sidebar.thread_at(pos) {
+                return Some(DropTarget::SidebarThread(space));
             }
-            return self.row_drop_at(item, pos, cx).map(DropTarget::SidebarRow);
+            return sidebar
+                .row_drop_at(item, pos, cx)
+                .map(DropTarget::SidebarRow);
         }
         let narrow = self.is_narrow_workspace(window);
         let current_thread = self.active_thread_for_drop();
@@ -984,7 +928,7 @@ impl Shell {
             .collect();
         let sidebar_pin = self
             .pinnable_dragged_artifact(drag, cx)
-            .and_then(|_| self.sidebar_pin_bounds.get());
+            .and_then(|_| self.sidebar.read(cx).pin_bounds());
         let pane_open = self.is_right_pane_visible(window);
         let is_expanded = self.is_split_expanded();
         let takes_main_tabs = drag.can_drop_main_bar(current_thread, !narrow, is_expanded);
@@ -1025,7 +969,7 @@ impl Shell {
                 split_mids,
                 composers,
                 sidebar_pin,
-                sidebar_threads: self.sidebar_thread_rects.borrow().clone(),
+                sidebar_threads: self.sidebar.read(cx).thread_rects(),
                 side_zone,
                 main_zone,
                 allow_side,
@@ -1160,7 +1104,9 @@ impl Shell {
             }
             DropTarget::SidebarRow(drop) => {
                 if let DragKind::SidebarRow { thread, .. } = drag.kind {
-                    self.drop_row(thread, drop, window, cx);
+                    let pointer = window.mouse_position();
+                    self.sidebar
+                        .update(cx, |view, cx| view.drop_row(thread, drop, pointer, cx));
                 }
             }
         }

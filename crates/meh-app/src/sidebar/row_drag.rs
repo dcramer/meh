@@ -1,7 +1,7 @@
-use super::BETWEEN;
+use super::{BETWEEN, SidebarView};
 use crate::{
-    shell::Shell,
-    tab_drag::{DragFrom, DragKind, DraggedTab, DropTarget},
+    app_state::AppState,
+    tab_drag::{DragFrom, DragKind, DraggedTab},
     theme::look,
 };
 use gpui_kit::*;
@@ -54,79 +54,103 @@ fn place_at(y: Pixels, rects: &[SidebarRect]) -> Option<(Group, Option<SidebarIt
     Some((over, below.and_then(|its| its.row)))
 }
 
-impl Shell {
-    pub(super) fn make_row_drag(&self, row: &Row, window: &Window, cx: &App) -> Option<DraggedTab> {
-        let hub = self.hub.read(cx);
-        hub.can_drag(row).then(|| DraggedTab {
-            window: window.window_handle().window_id(),
-            kind: DragKind::SidebarRow {
-                thread: row.thread,
-                item: row.item,
-                section: row.item.object().section(&hub.index),
-            },
-            from: DragFrom::SidebarRow,
-            initial_at: None,
-            title: row.title.clone(),
-            draft_name: String::new(),
-            pr: None,
-        })
-    }
+pub(super) fn make_row_drag(row: &Row, hub: &AppState, window: WindowId) -> Option<DraggedTab> {
+    hub.can_drag(row).then(|| DraggedTab {
+        window,
+        kind: DragKind::SidebarRow {
+            thread: row.thread,
+            item: row.item,
+            section: row.item.object().section(&hub.index),
+        },
+        from: DragFrom::SidebarRow,
+        initial_at: None,
+        title: row.title.clone(),
+        draft_name: String::new(),
+        pr: None,
+    })
+}
 
-    pub(super) fn dragged_item(&self, cx: &App) -> Option<SidebarItem> {
-        match self.active_tab_drag(cx)?.drag.kind {
-            DragKind::SidebarRow { item, .. } => Some(item),
-            _ => None,
-        }
+impl RowDrop {
+    pub fn over(self, group: Group) -> Option<SidebarDrop> {
+        (self.over == group).then_some(self.does)
     }
+}
 
-    pub(super) fn can_drop_row_on(&self, over: Group, cx: &App) -> bool {
-        let hub = self.hub.read(cx);
-        let dragged = self.dragged_item(cx);
-        dragged.is_some_and(|item| hub.drop_on(&self.showing, item, over, None).is_some())
-    }
-
-    pub(super) fn row_drop_over(&self, group: Group, cx: &App) -> Option<SidebarDrop> {
-        match self.active_tab_drag(cx)?.target? {
-            DropTarget::SidebarRow(drop) => (drop.over == group).then_some(drop.does),
-            _ => None,
-        }
-    }
-
+impl SidebarView {
     pub(super) fn record_rect(
         &self,
         group: Group,
         row: Option<SidebarItem>,
     ) -> impl IntoElement + use<> {
-        let rects = self.sidebar_rects.clone();
+        let rects = self.rects.clone();
         let record = move |bounds, _: &mut Window, _: &mut App| {
             rects.borrow_mut().push(SidebarRect { group, row, bounds });
         };
         canvas(record, |_, (), _, _| {}).absolute().inset_0()
     }
 
-    pub(crate) fn row_drop_at(
-        &self,
-        item: SidebarItem,
-        at: Point<Pixels>,
-        cx: &App,
-    ) -> Option<RowDrop> {
-        let is_over_the_list = self.spots.has("threads", at);
-        let place = is_over_the_list.then(|| place_at(at.y, &self.sidebar_rects.borrow()))?;
+    pub(super) fn record_thread_rect(&self, thread: ThreadId) -> impl IntoElement + use<> {
+        let rects = self.thread_rects.clone();
+        let record = move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut App| {
+            let shown = bounds.intersect(&window.content_mask().bounds);
+            rects.borrow_mut().push((thread, shown));
+        };
+        canvas(record, |_, (), _, _| {}).absolute().inset_0()
+    }
+
+    pub(super) fn record_pin_bounds(&self) -> impl IntoElement + use<> {
+        let all = self.pin_bounds.clone();
+        let record = move |bounds: Bounds<Pixels>, _: &mut Window, _: &mut App| {
+            all.set(Some(
+                all.get().map_or(bounds, |before| before.union(&bounds)),
+            ));
+        };
+        canvas(record, |_, (), _, _| {}).absolute().inset_0()
+    }
+
+    pub fn forget_places(&self) {
+        self.pin_bounds.set(None);
+        self.rects.borrow_mut().clear();
+        self.thread_rects.borrow_mut().clear();
+        self.places.next();
+    }
+
+    pub fn pin_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.pin_bounds.get()
+    }
+
+    pub fn thread_rects(&self) -> Vec<(ThreadId, Bounds<Pixels>)> {
+        self.thread_rects.borrow().clone()
+    }
+
+    pub fn thread_at(&self, at: Point<Pixels>) -> Option<ThreadId> {
+        let rects = self.thread_rects.borrow();
+        let over = rects.iter().find(|(_, row)| row.contains(&at));
+        over.map(|(thread, _)| *thread)
+    }
+
+    pub fn is_over_rows(&self, at: Point<Pixels>) -> bool {
+        self.spots.has("threads", at)
+    }
+
+    pub fn row_drop_at(&self, item: SidebarItem, at: Point<Pixels>, cx: &App) -> Option<RowDrop> {
+        let place = self
+            .is_over_rows(at)
+            .then(|| place_at(at.y, &self.rects.borrow()))?;
         let (over, before) = place?;
         let hub = self.hub.read(cx);
         let does = hub.drop_on(&self.showing, item, over, before)?;
         Some(RowDrop { over, does })
     }
 
-    pub(crate) fn drop_row(
+    pub fn drop_row(
         &mut self,
         thread: ThreadId,
         drop: RowDrop,
-        window: &Window,
+        pointer: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        self.places
-            .dropped(thread.to_string(), window.mouse_position());
+        self.places.dropped(thread.to_string(), pointer);
         self.hub.update(cx, |hub, cx| match drop.does {
             SidebarDrop::Move(asked) => hub.move_in_sidebar(asked, cx),
             SidebarDrop::Pin(asked) => hub.tell(asked, cx),

@@ -4,16 +4,17 @@ use super::{
 };
 use crate::cards::panel::{first_that_fits, seen_view as seen};
 use crate::{
-    app_state::Status,
+    app_state::{AppState, Status},
     shell::{At, Shell},
     theme::look,
     ui::{self, Hangs as _, rows::group, sentence},
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
-    extensions::Pages,
+    extensions::{InSidebar, Listed, Pages},
     now_ms,
     query::{LiveQuery, Shows},
+    sidebar::Place,
     views::{
         PageHistory, PageHistoryEntry, SelectControl, is_segmented_pick, place, updated_label,
     },
@@ -198,17 +199,40 @@ impl InProjects {
     }
 }
 
-impl Shell {
-    pub fn pages(&self, cx: &App) -> Pages {
-        let index = &self.hub.read(cx).index;
-        let threads = &index.threads;
-        let here = match self.at {
+impl AppState {
+    fn pages_at(&self, at: At) -> Pages {
+        let threads = &self.index.threads;
+        let here = match at {
             At::Thread(thread) => threads.get(&thread).and_then(|its| its.target.project()),
             At::New(target) => target.and_then(|its| its.project()),
             At::Extension(project, ..) | At::Project(project) => Some(project),
             _ => None,
         };
-        Pages::of(index, here)
+        Pages::of(&self.index, here)
+    }
+
+    pub(crate) fn pages_in_sidebar(&self, at: At) -> InSidebar {
+        InSidebar::new(&self.index, &self.pages_at(at), self.prefs.last_project)
+    }
+}
+
+impl At {
+    pub(crate) fn is_page(self, its: &Listed) -> bool {
+        match (self, its.place) {
+            (Self::Extension(_, id, page), Place::Extension(_, its, its_page)) => {
+                (id, page) == (its, its_page)
+            }
+            (Self::PageOfAccount(id, page), Place::PageOfAccount(its, its_page)) => {
+                (id, page) == (its, its_page)
+            }
+            _ => false,
+        }
+    }
+}
+
+impl Shell {
+    pub fn pages(&self, cx: &App) -> Pages {
+        self.hub.read(cx).pages_at(self.at)
     }
 
     pub fn name_of_page(&self, cx: &App) -> Option<String> {

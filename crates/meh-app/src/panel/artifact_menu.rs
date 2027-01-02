@@ -80,7 +80,59 @@ fn artifact_menu_line(
     }
 }
 
+fn stays_expanded_on_thread_artifact(
+    index: &meh_link::api::Index,
+    shows_trouble: bool,
+    current_thread: Option<ThreadId>,
+    owner_thread: ThreadId,
+    main_key: Option<&meh_client::tabs::Key>,
+) -> bool {
+    if shows_trouble {
+        return false;
+    }
+    let Some(current) = current_thread else {
+        return false;
+    };
+    if meh_client::tabs::root_of(index, current) != owner_thread {
+        return false;
+    }
+    matches!(
+        main_key,
+        Some(meh_client::tabs::Key::Artifact(open_id))
+            if meh_client::sidebar::owner_of_artifact(index, *open_id) == Some(owner_thread)
+    )
+}
+
 impl Shell {
+    pub(crate) fn open_sidebar_artifact(
+        &mut self,
+        thread: ThreadId,
+        artifact: meh_proto::id::ArtifactId,
+        expanded: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(summary) = self.hub.read(cx).index.artifacts.get(&artifact).cloned() else {
+            return;
+        };
+        let stays_expanded = self.is_space_artifact_expanded(thread, cx);
+        let tab = meh_client::tabs::Tab::artifact(&summary);
+        self.go_and_open_split_tab(thread, tab, expanded || stays_expanded, window, cx);
+    }
+
+    fn is_space_artifact_expanded(&self, owner_thread: ThreadId, cx: &App) -> bool {
+        if !self.is_split_expanded() {
+            return false;
+        }
+        stays_expanded_on_thread_artifact(
+            &self.hub.read(cx).index,
+            self.shows_trouble,
+            self.at.thread(),
+            owner_thread,
+            self.side.tabs.split_active_key(),
+        )
+    }
+
     fn active_artifact_card(
         &self,
         artifact: ArtifactId,
@@ -397,7 +449,7 @@ impl Shell {
             && self
                 .at
                 .thread()
-                .and_then(|id| meh_client::sidebar::top_of(index, &self.showing, id))
+                .and_then(|id| self.sidebar.read(cx).top_of(id, cx))
                 == Some(thread);
         let split_open_key = parent_selected
             .then(|| self.side.tabs.split_active_key())
@@ -717,6 +769,13 @@ impl Shell {
 mod tests {
     use super::*;
     use crate::ui;
+    use meh_client::tabs::SpacePanel;
+    use meh_link::api::{Index, Listed, spaces::SpaceSummary};
+    use meh_proto::{
+        artifact::{ArtifactKind, ArtifactSummary},
+        id::{DeviceId, ProfileId, SpaceId},
+        thread::{Summary, ThreadTarget},
+    };
     use std::prelude::v1::test;
 
     #[test]
@@ -1500,6 +1559,177 @@ mod tests {
                     })
                     .unwrap();
             },
+        );
+    }
+
+    fn make_summary(title: &str, parent: Option<ThreadId>) -> Summary {
+        let mut summary = meh_testing::thread_summary(title, ProfileId::made_at(1), 1);
+        summary.parent = parent;
+        summary
+    }
+
+    fn make_space_index() -> (Index, SpaceId, ThreadId, ThreadId, SpaceId, ThreadId) {
+        let mut index = Index::default();
+        let worker = DeviceId::made_at(1);
+        let launch_id = SpaceId::made_at(10);
+        let launch_thread = ThreadId::made_at(11);
+        let launch_sub = ThreadId::made_at(12);
+        let home_id = SpaceId::made_at(20);
+        let home_thread = ThreadId::made_at(21);
+        let insert_space = |index: &mut Index, id: SpaceId, thread_id: ThreadId, name: &str| {
+            index.spaces.insert(
+                id,
+                SpaceSummary {
+                    thread_id,
+                    owner_device_id: worker,
+                    name: name.to_owned(),
+                    group: None,
+                    icon: None,
+                    linked_projects: Default::default(),
+                    inputs_rev: 0,
+                    has_begun: true,
+                    unavailable: false,
+                    deleting: false,
+                    memory_hash: None,
+                    files_rev: 0,
+                },
+            );
+            index.threads.insert(
+                thread_id,
+                Listed::new(worker, ThreadTarget::Space(id), make_summary(name, None)),
+            );
+        };
+        insert_space(&mut index, launch_id, launch_thread, "Launch");
+        insert_space(&mut index, home_id, home_thread, "Home");
+        index.threads.insert(
+            launch_sub,
+            Listed::new(
+                worker,
+                ThreadTarget::Space(launch_id),
+                make_summary("Sub", Some(launch_thread)),
+            ),
+        );
+        (
+            index,
+            launch_id,
+            launch_thread,
+            launch_sub,
+            home_id,
+            home_thread,
+        )
+    }
+
+    fn insert_art(index: &mut Index, ts: u64, owner: ThreadId) -> ArtifactId {
+        let id = ArtifactId::made_at(ts);
+        index.artifacts.insert(
+            id,
+            ArtifactSummary {
+                id,
+                kind: ArtifactKind::Widget,
+                owner,
+                owner_device: None,
+                ownership_generation: 0,
+                name: format!("Art {ts}"),
+                icon: None,
+                latest_version: 1,
+                state_schema_version: 1,
+                state_rev: 1,
+                has_errors: false,
+                is_sandboxed: false,
+                created_at_ms: 1,
+                updated_at_ms: 1,
+                archived_at_ms: None,
+            },
+        );
+        id
+    }
+
+    #[test]
+    fn sibling_click_stays_expanded_only_for_same_owner_artifact() {
+        let (mut index, _launch_id, launch_thread, launch_sub, _home_id, home_thread) =
+            make_space_index();
+        let launch_art = insert_art(&mut index, 100, launch_thread);
+        let home_art = insert_art(&mut index, 200, home_thread);
+        let other_art = insert_art(&mut index, 300, ThreadId::made_at(999));
+
+        let key_launch = Key::Artifact(launch_art);
+        let key_home = Key::Artifact(home_art);
+        let key_other = Key::Artifact(other_art);
+        let key_brief = Key::Space(SpacePanel::Brief);
+
+        assert!(
+            stays_expanded_on_thread_artifact(
+                &index,
+                false,
+                Some(launch_thread),
+                launch_thread,
+                Some(&key_launch),
+            ),
+            "viewing a Launch artifact expanded keeps sibling clicks in Launch expanded"
+        );
+        assert!(
+            stays_expanded_on_thread_artifact(
+                &index,
+                false,
+                Some(launch_sub),
+                launch_thread,
+                Some(&key_launch),
+            ),
+            "viewing a Launch artifact expanded on a Launch subthread stays expanded"
+        );
+        assert!(
+            !stays_expanded_on_thread_artifact(
+                &index,
+                false,
+                Some(launch_thread),
+                home_thread,
+                Some(&key_launch),
+            ),
+            "clicking an artifact in another Space opens in split rather than staying expanded"
+        );
+        assert!(
+            !stays_expanded_on_thread_artifact(
+                &index,
+                false,
+                Some(launch_thread),
+                launch_thread,
+                Some(&key_brief),
+            ),
+            "viewing a non-artifact (Brief) does not force artifact clicks to expand"
+        );
+        assert!(
+            !stays_expanded_on_thread_artifact(
+                &index,
+                false,
+                Some(launch_thread),
+                launch_thread,
+                Some(&key_other),
+            ),
+            "viewing another thread's artifact expanded does not count as a sibling artifact"
+        );
+        assert!(
+            !stays_expanded_on_thread_artifact(
+                &index,
+                false,
+                Some(launch_thread),
+                launch_thread,
+                None,
+            ),
+            "viewing Space conversation opens sidebar artifacts in split"
+        );
+        assert!(
+            !stays_expanded_on_thread_artifact(
+                &index,
+                true,
+                Some(launch_thread),
+                launch_thread,
+                Some(&key_launch),
+            ),
+            "trouble screen does not stay expanded"
+        );
+        assert!(
+            !stays_expanded_on_thread_artifact(&index, false, None, home_thread, Some(&key_home),),
+            "non-thread view (e.g. standalone At::Artifact) opens Space artifacts in split"
         );
     }
 }

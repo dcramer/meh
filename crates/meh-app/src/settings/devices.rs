@@ -8,6 +8,7 @@ mod load_chart;
 mod threads;
 
 use crate::{
+    app_state::AppState,
     groups::Grouped,
     logos,
     overlays::{
@@ -73,6 +74,22 @@ fn resumes(device: DeviceId) -> ResumeDevice {
     ResumeDevice { device, since_ms }
 }
 
+impl AppState {
+    pub(crate) fn gateway(&self) -> Option<DeviceId> {
+        self.link.as_ref().map(|link| link.paired().gateway)
+    }
+
+    pub(crate) fn a_device_needs_you(&self, is_adding_a_device: bool) -> bool {
+        let index = &self.index;
+        let may_answer = index.may_answer.contains(&self.device);
+        let is_for_others =
+            |id: &DeviceId| !may_answer && index.questions.iter().any(|its| its.device == *id);
+        let mut devices = index.state.devices.keys();
+        devices.any(|id| index.device(*id).needs_you && !is_for_others(id))
+            || !may_answer && !is_adding_a_device && !self.asks().is_empty()
+    }
+}
+
 impl Shell {
     pub fn render_devices(
         &mut self,
@@ -80,7 +97,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let can_admin = self.hub.read(cx).may(Scope::Admin);
-        let listed = self.listed_devices(cx);
+        let listed = self.hub.read(cx).listed_devices();
         let clients_count = self.listed_clients(cx).len();
         let search = self.search_page(Page::Devices, listed.len() + clients_count, window, cx);
         let mut head = Head::new("Devices");
@@ -250,8 +267,7 @@ impl Shell {
     }
 
     pub(crate) fn gateway(&self, cx: &App) -> Option<DeviceId> {
-        let link = self.hub.read(cx).link.as_ref();
-        link.map(|link| link.paired().gateway)
+        self.hub.read(cx).gateway()
     }
 
     fn update_of(&self, id: DeviceId, cx: &App) -> UpdateState {
@@ -365,17 +381,6 @@ impl Shell {
                 }
             },
         );
-    }
-
-    pub fn a_device_needs_you(&self, cx: &App) -> bool {
-        let hub = self.hub.read(cx);
-        let (index, own) = (&hub.index, hub.device);
-        let may_answer = index.may_answer.contains(&own);
-        let is_for_others =
-            |id: &DeviceId| !may_answer && index.questions.iter().any(|its| its.device == *id);
-        let mut devices = index.state.devices.keys();
-        devices.any(|id| index.device(*id).needs_you && !is_for_others(id))
-            || !may_answer && !self.asks(cx).is_empty()
     }
 
     fn suspended(&self, id: DeviceId, cx: &App) -> Option<Suspended> {

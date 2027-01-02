@@ -1,7 +1,12 @@
 mod bounds;
+mod pages_button;
 mod pending_thread;
+mod sidebar_host;
 mod thread_header;
 mod top_row;
+pub(crate) mod view;
+
+pub(crate) use top_row::ConnectionStatus;
 
 pub(crate) use self::top_row::TAB_GAP;
 use crate::{
@@ -28,13 +33,12 @@ use crate::{
     pairing_approval::PairingApproval,
     pane_resize::{HANDLE, Held, ResizeEdge},
     panel::{InProjects, Region, Side},
-    row_transitions::RowTransitions,
     settings::Fields,
     setup::{Settling, Setup, Step, add_device::Added, first_run::own_name},
-    sidebar::SidebarRects,
+    sidebar::SidebarView,
     speech::{Talk, TalkKey},
     startup_trace::StartupTrace,
-    tab_drag::{ActiveTabDrag, TabRects, ThreadRowRects},
+    tab_drag::{ActiveTabDrag, TabRects},
     theme::{SLAB, look},
     tips::Tips,
     titlebar,
@@ -59,7 +63,7 @@ use meh_client::{
     device_alerts::how_to_resume,
     empty_states::{Moment, say},
     link::{Asked, Link},
-    sidebar::{self, Direction, Page, Showing},
+    sidebar::{self, Direction, Page},
     skills, stale_prompts,
     tabs::{Key, Pane, local_port, root_of},
     thread_commands::ToThread,
@@ -84,8 +88,8 @@ use std::{
     rc::Rc,
     time::{Duration, Instant},
 };
+use view::ComputedView;
 
-const MINUTE_MS: u64 = 60_000;
 const SPACE_BELOW_TO_ABOVE: f32 = 1.4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,12 +230,10 @@ pub struct Shell {
     back: Vec<At>,
     pub composer: Composer,
     pub tips: Entity<Tips>,
-    pub horizon: crate::sidebar::sky::Horizon,
     new_thread_face: Entity<Mascot>,
     pub over: Option<Overlay>,
     pub opened: usize,
     pub news: News,
-    pub places: RowTransitions,
     pub toasts: Toasts,
     pub savings: Vec<FileDownload>,
     pub letting_in: Option<PairingApproval>,
@@ -243,22 +245,18 @@ pub struct Shell {
     activity: Entity<ActivityView>,
     pub automations: Entity<AutomationsView>,
     pub held: Option<WeakEntity<Held>>,
-    pub(crate) sidebar_scroll: ScrollHandle,
+    pub(crate) sidebar: Entity<SidebarView>,
     pub(crate) tab_drag: Option<ActiveTabDrag>,
     pub(crate) tab_drag_row: Region,
     pub(crate) split_drag_row: Region,
     pub(crate) tab_drag_rects: TabRects,
     pub(crate) tab_drag_slot: Rc<Cell<Option<Bounds<Pixels>>>>,
-    pub(crate) sidebar_pin_bounds: Region,
-    pub(crate) sidebar_rects: SidebarRects,
-    pub(crate) sidebar_thread_rects: ThreadRowRects,
     pub setup: Option<Setup>,
     pub pairing_from_shut_out: bool,
     was_shut_out: Option<AccessRevoked>,
     pub adding: Vec<Added>,
     pub settling: Option<Settling>,
     pub fields: Fields,
-    pub showing: Showing,
     pub kept: prefs::Window,
     pub opened_while_narrow: bool,
     pub was_narrow_workspace: Cell<bool>,
@@ -514,7 +512,11 @@ impl Shell {
                 cx.background_executor()
                     .timer(Duration::from_secs(20))
                     .await;
-                if shell.update(cx, |_, cx| cx.notify()).is_err() {
+                let ticked = shell.update(cx, |shell, cx| {
+                    shell.sidebar.update(cx, ComputedView::refresh);
+                    cx.notify();
+                });
+                if ticked.is_err() {
                     return;
                 }
             }
@@ -550,6 +552,9 @@ impl Shell {
                 },
             ),
         );
+        let spots = Spots::default();
+        let shared = (holes.clone(), spots.clone());
+        let sidebar = Self::new_sidebar(&hub, shared, &kept, &mut watching, window, cx);
         let composer = Composer::new(Pane::Main, window, cx);
         let mut shell = Self {
             hub,
@@ -558,7 +563,7 @@ impl Shell {
             beside: Beside::new(window, cx),
             composing: Pane::Main,
             holes,
-            spots: Spots::default(),
+            spots,
             away: Rc::default(),
             is_minimized: false,
             at: At::Nothing,
@@ -566,12 +571,10 @@ impl Shell {
             back: vec![],
             composer,
             tips: cx.new(|_| Tips::new()),
-            horizon: Default::default(),
             new_thread_face: cx.new(|_| Mascot::on_horizon()),
             over: None,
             opened: 0,
             news: News::default(),
-            places: RowTransitions::default(),
             toasts: Toasts::default(),
             savings: vec![],
             letting_in: None,
@@ -583,30 +586,18 @@ impl Shell {
             activity,
             automations,
             held: None,
-            sidebar_scroll: ScrollHandle::new(),
+            sidebar,
             tab_drag: None,
             tab_drag_row: Rc::default(),
             split_drag_row: Rc::default(),
             tab_drag_rects: Rc::default(),
             tab_drag_slot: Rc::default(),
-            sidebar_pin_bounds: Rc::default(),
-            sidebar_rects: Rc::default(),
-            sidebar_thread_rects: Rc::default(),
             setup: None,
             pairing_from_shut_out: false,
             was_shut_out: None,
             adding: vec![],
             settling: None,
             fields: Fields::default(),
-            showing: Showing {
-                other_expanded: kept.other_threads_open,
-                folded_groups: kept
-                    .folded_groups
-                    .iter()
-                    .filter_map(|id| meh_client::sidebar::Group::from_id(id))
-                    .collect(),
-                ..Showing::default()
-            },
             kept,
             opened_while_narrow: false,
             was_narrow_workspace: Cell::new(false),
@@ -647,6 +638,7 @@ impl Shell {
         shell.focus.focus(window, cx);
         shell.see_if_its_front(window, cx);
         shell.hub_changed(window, cx);
+        shell.sync_views(window, cx);
         for problem in shell.hub.update(cx, |hub, _| hub.takes_untold()) {
             shell.show_problem(&problem, cx);
         }
@@ -1137,7 +1129,7 @@ impl Shell {
         }
         let root = root_of(&hub.index, thread);
         let is_sidebar_top =
-            thread == root || sidebar::top_of(&hub.index, &self.showing, thread) == Some(thread);
+            thread == root || self.sidebar.read(cx).top_of(thread, cx) == Some(thread);
         if is_sidebar_top {
             let active_sub = self.tabs_of_thread(root, hub).and_then(|tabs| {
                 tabs.active_subthread_in(root, |sub| {
@@ -1394,8 +1386,7 @@ impl Shell {
         self.settling = None;
         self.savings.clear();
         self.letting_in = None;
-        self.showing.other_expanded = false;
-        self.showing.folded_groups.clear();
+        self.sidebar.update(cx, |sidebar, cx| sidebar.unfold(cx));
         self.kept.folded.clear();
         self.kept.folded_groups.clear();
         self.kept.other_threads_open = false;
@@ -1692,17 +1683,15 @@ impl Shell {
     }
 
     fn next_thread(&mut self, direction: Direction, window: &mut Window, cx: &mut Context<Self>) {
-        let sections = self.listed(cx);
-        let open = self
-            .at
-            .thread()
-            .and_then(|id| sidebar::top_of(&self.hub.read(cx).index, &self.showing, id));
+        let its = self.sidebar.read(cx);
+        let sections = its.sections(cx);
+        let open = self.at.thread().and_then(|id| its.top_of(id, cx));
         let next = sidebar::next(&sections, open, direction);
         self.open_listed(next, window, cx);
     }
 
     fn open_nth(&mut self, nth: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let sections = self.listed(cx);
+        let sections = self.sidebar.read(cx).sections(cx);
         let thread = sections
             .iter()
             .flat_map(|section| &section.rows)
@@ -2159,17 +2148,7 @@ impl Shell {
     }
 
     pub fn is_disconnected(&self, cx: &App) -> bool {
-        let hub = self.hub.read(cx);
-        hub.board.cut_off_since_ms().is_some()
-            || hub.trouble_line().is_some()
-            || hub.shut_out().is_some()
-    }
-
-    pub fn trouble_since(&self, cx: &App) -> Option<String> {
-        let since = self.hub.read(cx).board.cut_off_since_ms()?;
-        let now = meh_client::now_ms();
-        let is_worth_saying = now.saturating_sub(since) >= MINUTE_MS;
-        is_worth_saying.then(|| meh_client::formatting::age(since, now))
+        self.hub.read(cx).is_disconnected()
     }
 
     pub fn show_trouble(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2833,10 +2812,6 @@ impl Render for Shell {
         self.tab_drag_slot.set(None);
         self.composer.bounds.set(None);
         self.beside.composer.bounds.set(None);
-        self.sidebar_pin_bounds.set(None);
-        self.sidebar_rects.borrow_mut().clear();
-        self.sidebar_thread_rects.borrow_mut().clear();
-        self.places.next();
         self.sync_beside(window, cx);
         self.sync_visible_cards(window, cx);
         self.sync_html_page(window, cx);
@@ -2850,12 +2825,16 @@ impl Render for Shell {
         }
         self.hide_sidebar_when_narrow_again(window);
         self.sync_overview(window, cx);
+        self.sync_views_if_stale(window, cx);
         let hidden = self.is_sidebar_hidden(window);
+        if hidden || self.is_covered(cx) || self.hub.read(cx).shut_out().is_some() {
+            self.sidebar.read(cx).forget_places();
+        }
         let alone = self.is_conversation_covered(window);
         if std::mem::replace(&mut self.side.covers_main, alone) != alone {
             self.see_if_its_front(window, cx);
             if !alone {
-                self.read_open(window, cx);
+                cx.defer_in(window, |shell, window, cx| shell.read_open(window, cx));
             }
         }
         let is_first_run = self.page_of_setup().is_some_and(Setup::is_first_run);

@@ -417,7 +417,9 @@ fn space_overview_side_panel_card_and_unpromoted_run_reply_to_promote() {
                     .map(|(id, _)| *id)
                     .expect("seeded unpromoted run");
                 let sidebar_threads: BTreeSet<ThreadId> = shell
-                    .listed(cx)
+                    .sidebar
+                    .read(cx)
+                    .sections(cx)
                     .into_iter()
                     .flat_map(|s| s.rows.into_iter().map(|r| r.thread))
                     .collect();

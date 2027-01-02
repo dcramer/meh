@@ -169,7 +169,7 @@ impl Shell {
         let is_old = hub.as_of().is_some();
         let now = meh_client::now_ms();
         let mut lines = Vec::new();
-        for id in self.listed_devices(cx) {
+        for id in hub.listed_devices() {
             let its = index.device(id);
             let name = compose::name(index, id);
             let load = its.is_online().then(|| index.loads.get(&id)).flatten();

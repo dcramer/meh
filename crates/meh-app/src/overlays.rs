@@ -387,6 +387,12 @@ pub struct List {
     pub usage: Option<LiveQuery<EachDayKept>>,
 }
 
+impl List {
+    pub fn thread(&self) -> Option<ThreadId> {
+        self.thread
+    }
+}
+
 struct Inside {
     of: usize,
     opened: usize,
@@ -1088,10 +1094,6 @@ impl Shell {
         if let Some(Overlay::List(list)) = &mut self.over {
             list.thread = Some(thread);
         }
-    }
-
-    pub fn has_menu_of(&self, thread: ThreadId) -> bool {
-        matches!(&self.over, Some(Overlay::List(list)) if list.thread == Some(thread))
     }
 
     pub fn new_field(

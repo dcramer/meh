@@ -98,7 +98,7 @@ impl Shell {
         listed.map_or_else(
             || (String::new(), State::Quiet),
             |listed| {
-                let state = self.showing.state(thread, listed);
+                let state = self.sidebar.read(cx).showing().state(thread, listed);
                 (listed.summary.title.clone(), state)
             },
         )
@@ -781,7 +781,9 @@ mod tests {
                     .update(cx, |_, window, cx| {
                         window.resize(size(px(700.), px(640.)));
                         shell.update(cx, |shell, cx| {
-                            shell.showing.unsent.insert(space_thread);
+                            shell.sidebar.update(cx, |sidebar, _| {
+                                sidebar.showing_mut().unsent.insert(space_thread);
+                            });
                             cx.notify();
                         });
                     })

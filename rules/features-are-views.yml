@@ -1,0 +1,246 @@
+id: features-are-views
+language: rust
+severity: error
+message: >-
+  A part of the desktop's window is its own view: it gets what it shows through shell/view.rs, sends up an event, and never
+  has Shell.
+note: >-
+  The files and fields listed are older than this rule. They're a temporary exception, for this rule only, to "a check
+  exempts no old uses": an entry is only ever removed, once its part of the window is a view, and the lists go with the last.
+files:
+  - 'crates/meh-app/src/**'
+ignores:
+  - '**/tests.rs'
+  - '**/tests/**'
+  - '**/*_tests.rs'
+  - '**/linux/mock_shell.rs'
+  - 'crates/meh-app/src/beside.rs'
+  - 'crates/meh-app/src/chips.rs'
+  - 'crates/meh-app/src/chips/gauges.rs'
+  - 'crates/meh-app/src/composer.rs'
+  - 'crates/meh-app/src/composer/folded.rs'
+  - 'crates/meh-app/src/composer/render.rs'
+  - 'crates/meh-app/src/composer/send.rs'
+  - 'crates/meh-app/src/composer/skills.rs'
+  - 'crates/meh-app/src/escape_key.rs'
+  - 'crates/meh-app/src/file_download.rs'
+  - 'crates/meh-app/src/groups.rs'
+  - 'crates/meh-app/src/icon_picker.rs'
+  - 'crates/meh-app/src/icon_tiles.rs'
+  - 'crates/meh-app/src/notifications.rs'
+  - 'crates/meh-app/src/notifications/active_updates.rs'
+  - 'crates/meh-app/src/notifications/security.rs'
+  - 'crates/meh-app/src/notifications/todos.rs'
+  - 'crates/meh-app/src/overlays.rs'
+  - 'crates/meh-app/src/overlays/artifact_extension.rs'
+  - 'crates/meh-app/src/overlays/confirmation.rs'
+  - 'crates/meh-app/src/overlays/devices.rs'
+  - 'crates/meh-app/src/overlays/permission.rs'
+  - 'crates/meh-app/src/page_keys.rs'
+  - 'crates/meh-app/src/pairing_approval.rs'
+  - 'crates/meh-app/src/pane_resize.rs'
+  - 'crates/meh-app/src/panel.rs'
+  - 'crates/meh-app/src/panel/actions.rs'
+  - 'crates/meh-app/src/panel/artifact_menu.rs'
+  - 'crates/meh-app/src/panel/browser.rs'
+  - 'crates/meh-app/src/panel/extension_pages.rs'
+  - 'crates/meh-app/src/panel/extension_trial.rs'
+  - 'crates/meh-app/src/panel/header.rs'
+  - 'crates/meh-app/src/panel/host.rs'
+  - 'crates/meh-app/src/panel/html_page.rs'
+  - 'crates/meh-app/src/panel/overview.rs'
+  - 'crates/meh-app/src/panel/overview/artifacts.rs'
+  - 'crates/meh-app/src/panel/overview/context.rs'
+  - 'crates/meh-app/src/panel/overview/details.rs'
+  - 'crates/meh-app/src/panel/overview/placement.rs'
+  - 'crates/meh-app/src/panel/overview/space.rs'
+  - 'crates/meh-app/src/panel/overview/tasks.rs'
+  - 'crates/meh-app/src/panel/project_pages.rs'
+  - 'crates/meh-app/src/panel/prompts.rs'
+  - 'crates/meh-app/src/panel/routing.rs'
+  - 'crates/meh-app/src/panel/select.rs'
+  - 'crates/meh-app/src/panel/subthreads.rs'
+  - 'crates/meh-app/src/panel/tab_launcher.rs'
+  - 'crates/meh-app/src/panel/tabs.rs'
+  - 'crates/meh-app/src/panel/view.rs'
+  - 'crates/meh-app/src/picker.rs'
+  - 'crates/meh-app/src/pickers.rs'
+  - 'crates/meh-app/src/quick_open.rs'
+  - 'crates/meh-app/src/quick_open/preview.rs'
+  - 'crates/meh-app/src/settings.rs'
+  - 'crates/meh-app/src/settings/advanced.rs'
+  - 'crates/meh-app/src/settings/advanced/export.rs'
+  - 'crates/meh-app/src/settings/connectors.rs'
+  - 'crates/meh-app/src/settings/connectors/adding.rs'
+  - 'crates/meh-app/src/settings/connectors/auth.rs'
+  - 'crates/meh-app/src/settings/connectors/catalog.rs'
+  - 'crates/meh-app/src/settings/connectors/devices.rs'
+  - 'crates/meh-app/src/settings/connectors/discovered.rs'
+  - 'crates/meh-app/src/settings/connectors/rows.rs'
+  - 'crates/meh-app/src/settings/connectors/tools.rs'
+  - 'crates/meh-app/src/settings/connectors/tools/page.rs'
+  - 'crates/meh-app/src/settings/credits.rs'
+  - 'crates/meh-app/src/settings/devices.rs'
+  - 'crates/meh-app/src/settings/devices/agent_limit.rs'
+  - 'crates/meh-app/src/settings/devices/channel.rs'
+  - 'crates/meh-app/src/settings/devices/client.rs'
+  - 'crates/meh-app/src/settings/devices/disk.rs'
+  - 'crates/meh-app/src/settings/devices/list.rs'
+  - 'crates/meh-app/src/settings/devices/load.rs'
+  - 'crates/meh-app/src/settings/devices/load_chart.rs'
+  - 'crates/meh-app/src/settings/devices/threads.rs'
+  - 'crates/meh-app/src/settings/extensions.rs'
+  - 'crates/meh-app/src/settings/extensions/buttons.rs'
+  - 'crates/meh-app/src/settings/extensions/dialog.rs'
+  - 'crates/meh-app/src/settings/extensions/page.rs'
+  - 'crates/meh-app/src/settings/extensions/runs_on.rs'
+  - 'crates/meh-app/src/settings/general.rs'
+  - 'crates/meh-app/src/settings/habitat.rs'
+  - 'crates/meh-app/src/settings/licenses.rs'
+  - 'crates/meh-app/src/settings/page.rs'
+  - 'crates/meh-app/src/settings/profiles.rs'
+  - 'crates/meh-app/src/settings/profiles/agent.rs'
+  - 'crates/meh-app/src/settings/profiles/env.rs'
+  - 'crates/meh-app/src/settings/profiles/key.rs'
+  - 'crates/meh-app/src/settings/profiles/models.rs'
+  - 'crates/meh-app/src/settings/projects.rs'
+  - 'crates/meh-app/src/settings/projects/page.rs'
+  - 'crates/meh-app/src/settings/queries.rs'
+  - 'crates/meh-app/src/settings/repositories.rs'
+  - 'crates/meh-app/src/settings/scope_controls.rs'
+  - 'crates/meh-app/src/settings/search.rs'
+  - 'crates/meh-app/src/settings/skills.rs'
+  - 'crates/meh-app/src/settings/speech.rs'
+  - 'crates/meh-app/src/settings/themes.rs'
+  - 'crates/meh-app/src/settings/usage.rs'
+  - 'crates/meh-app/src/settings/vocabulary.rs'
+  - 'crates/meh-app/src/settings/warnings.rs'
+  - 'crates/meh-app/src/setup.rs'
+  - 'crates/meh-app/src/setup/add_device.rs'
+  - 'crates/meh-app/src/setup/clones.rs'
+  - 'crates/meh-app/src/setup/discovery.rs'
+  - 'crates/meh-app/src/setup/extensions.rs'
+  - 'crates/meh-app/src/setup/first_run.rs'
+  - 'crates/meh-app/src/setup/handoff.rs'
+  - 'crates/meh-app/src/setup/installer.rs'
+  - 'crates/meh-app/src/setup/migration.rs'
+  - 'crates/meh-app/src/setup/new_project.rs'
+  - 'crates/meh-app/src/setup/pairing_request.rs'
+  - 'crates/meh-app/src/setup/profile.rs'
+  - 'crates/meh-app/src/setup/profile/agent.rs'
+  - 'crates/meh-app/src/setup/profile/provider_oauth.rs'
+  - 'crates/meh-app/src/setup/security_notice.rs'
+  - 'crates/meh-app/src/setup/servers.rs'
+  - 'crates/meh-app/src/setup/ssh_connect.rs'
+  - 'crates/meh-app/src/setup/welcome.rs'
+  - 'crates/meh-app/src/shell.rs'
+  - 'crates/meh-app/src/shell/pages_button.rs'
+  - 'crates/meh-app/src/shell/pending_thread.rs'
+  - 'crates/meh-app/src/shell/sidebar_host.rs'
+  - 'crates/meh-app/src/shell/thread_header.rs'
+  - 'crates/meh-app/src/shell/top_row.rs'
+  - 'crates/meh-app/src/shell/top_row/panel_tabs.rs'
+  - 'crates/meh-app/src/shell/top_row/thread_tabs.rs'
+  - 'crates/meh-app/src/skill_dialog.rs'
+  - 'crates/meh-app/src/spaces.rs'
+  - 'crates/meh-app/src/speech/dictation.rs'
+  - 'crates/meh-app/src/speech/keys.rs'
+  - 'crates/meh-app/src/tab_drag.rs'
+  - 'crates/meh-app/src/thread_menu.rs'
+  - 'crates/meh-app/src/toasts.rs'
+  - 'crates/meh-app/src/unsent.rs'
+  - 'crates/meh-app/src/updates.rs'
+rule:
+  kind: impl_item
+  has:
+    field: type
+    regex: '^(\w+::)*Shell$'
+  not:
+    inside: { kind: mod_item, stopBy: end, has: { field: name, regex: '^tests$' } }
+---
+id: features-hold-no-shell
+language: rust
+severity: error
+message: >-
+  A part of the desktop's window is its own view: it gets what it shows through shell/view.rs, sends up an event, and never
+  has Shell.
+note: >-
+  The files and fields listed are older than this rule. They're a temporary exception, for this rule only, to "a check
+  exempts no old uses": an entry is only ever removed, once its part of the window is a view, and the lists go with the last.
+files:
+  - 'crates/meh-app/src/**'
+ignores:
+  - '**/tests.rs'
+  - '**/tests/**'
+  - '**/*_tests.rs'
+  - '**/linux/mock_shell.rs'
+  - 'crates/meh-app/src/beside.rs'
+  - 'crates/meh-app/src/cards.rs'
+  - 'crates/meh-app/src/cards/artifact.rs'
+  - 'crates/meh-app/src/cards/automation.rs'
+  - 'crates/meh-app/src/cards/media.rs'
+  - 'crates/meh-app/src/cards/page.rs'
+  - 'crates/meh-app/src/cards/panel.rs'
+  - 'crates/meh-app/src/cards/screen.rs'
+  - 'crates/meh-app/src/cards/shown_items.rs'
+  - 'crates/meh-app/src/cards/space.rs'
+  - 'crates/meh-app/src/cards/terminal.rs'
+  - 'crates/meh-app/src/chips/gauges.rs'
+  - 'crates/meh-app/src/composer.rs'
+  - 'crates/meh-app/src/groups.rs'
+  - 'crates/meh-app/src/icon_picker.rs'
+  - 'crates/meh-app/src/overlays.rs'
+  - 'crates/meh-app/src/overlays/artifact_extension.rs'
+  - 'crates/meh-app/src/overlays/permission.rs'
+  - 'crates/meh-app/src/pane_resize.rs'
+  - 'crates/meh-app/src/panel.rs'
+  - 'crates/meh-app/src/panel/artifact_menu.rs'
+  - 'crates/meh-app/src/panel/host.rs'
+  - 'crates/meh-app/src/panel/overview/details.rs'
+  - 'crates/meh-app/src/panel/overview/space.rs'
+  - 'crates/meh-app/src/panel/tabs.rs'
+  - 'crates/meh-app/src/picker.rs'
+  - 'crates/meh-app/src/settings.rs'
+  - 'crates/meh-app/src/settings/breadcrumbs.rs'
+  - 'crates/meh-app/src/settings/devices/load.rs'
+  - 'crates/meh-app/src/settings/licenses.rs'
+  - 'crates/meh-app/src/setup.rs'
+  - 'crates/meh-app/src/setup/profile.rs'
+  - 'crates/meh-app/src/shell.rs'
+  - 'crates/meh-app/src/skill_dialog.rs'
+  - 'crates/meh-app/src/spaces/form.rs'
+  - 'crates/meh-app/src/speech.rs'
+rule:
+  kind: type_identifier
+  regex: '^Shell$'
+  not:
+    any:
+      - inside: { kind: impl_item, field: type }
+      - inside: { kind: scoped_type_identifier, inside: { kind: impl_item, field: type } }
+      - inside: { kind: mod_item, stopBy: end, has: { field: name, regex: '^tests$' } }
+---
+id: features-keep-their-own-state
+language: rust
+severity: error
+message: >-
+  What a part of the desktop's window has to remember is a field of its own view, not of Shell. Shell only has what's about
+  the whole window.
+note: >-
+  The files and fields listed are older than this rule. They're a temporary exception, for this rule only, to "a check
+  exempts no old uses": an entry is only ever removed, once its part of the window is a view, and the lists go with the last.
+files:
+  - 'crates/meh-app/src/shell.rs'
+rule:
+  kind: field_declaration
+  inside:
+    kind: field_declaration_list
+    inside:
+      kind: struct_item
+      has:
+        field: name
+        regex: '^Shell$'
+  not:
+    has:
+      field: name
+      regex: >-
+        ^(_ticking|_watching|activity|adding|artifact_extension|at|automations|away|back|beside|cards|coming|composer|composing|escape|fields|focus|grip|held|holes|html|hub|in_projects|is_minimized|kept|last_tab_closed_at|launching|left_unread|letting_in|list_focus|new_thread_face|news|opened|opened_while_narrow|opener|over|page|page_failed|pairing_from_shut_out|prompt_enter_guard|region|returning|savings|settling|setup|shows_trouble|side|sidebar|split_drag_row|spots|suppressed_ambient|tab_drag|tab_drag_rects|tab_drag_row|tab_drag_slot|tab_row_root|taking_keys|talk|talk_key|tips|toasts|wanted|was_active|was_narrow_workspace|was_shut_out|was_there)$

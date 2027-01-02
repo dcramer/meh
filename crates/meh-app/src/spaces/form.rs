@@ -990,7 +990,9 @@ mod window_tests {
             let sidebar_icon = |cx: &mut App| {
                 shell.update(cx, |shell, cx| {
                     shell
-                        .listed(cx)
+                        .sidebar
+                        .read(cx)
+                        .sections(cx)
                         .into_iter()
                         .flat_map(|section| section.rows)
                         .find_map(|row| row.space.filter(|s| s.id == space).map(|s| s.icon))

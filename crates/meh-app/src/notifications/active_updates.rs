@@ -1,5 +1,10 @@
 use super::*;
-use crate::{app_state::Status, theme::AppTheme, update_ring, updates::Standing};
+use crate::{
+    app_state::{AppState, Status},
+    theme::AppTheme,
+    update_ring,
+    updates::Standing,
+};
 use meh_client::{
     active_updates::{self, Mark, Row, What},
     sidebar::Page,
@@ -10,23 +15,22 @@ use std::time::Instant;
 
 const RING: Pixels = px(9.);
 
-impl Shell {
-    pub(super) fn underway(&self, cx: &App) -> Vec<Row> {
-        let hub = self.hub.read(cx);
-        let is_current = match hub.status {
-            Status::Online => true,
-            Status::Offline(_) => hub.board.is_gateway_updating(),
-            _ => false,
-        };
-        let app_goes_to = match hub.updates.standing {
-            Standing::Getting(version) => Some(version),
-            _ => None,
-        };
-        active_updates::rows(is_current.then_some(&hub.index), app_goes_to)
-    }
+pub(crate) fn underway(hub: &AppState) -> Vec<Row> {
+    let is_current = match hub.status {
+        Status::Online => true,
+        Status::Offline(_) => hub.board.is_gateway_updating(),
+        _ => false,
+    };
+    let app_goes_to = match hub.updates.standing {
+        Standing::Getting(version) => Some(version),
+        _ => None,
+    };
+    active_updates::rows(is_current.then_some(&hub.index), app_goes_to)
+}
 
+impl Shell {
     pub(super) fn render_underway(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let rows = self.underway(cx).into_iter();
+        let rows = underway(self.hub.read(cx)).into_iter();
         let rows: Vec<_> = rows.map(|row| self.render_update(&row, cx)).collect();
         (!rows.is_empty()).then(|| {
             div()
@@ -120,7 +124,7 @@ pub(super) fn name_and_version(name: &str, version: Option<&String>, look: &AppT
         .children(version)
 }
 
-pub(super) fn ring(mark: Mark, look: &AppTheme) -> AnyElement {
+pub(crate) fn ring(mark: Mark, look: &AppTheme) -> AnyElement {
     let icon = ui::icon(meh_client::icons::UPDATING).size(RING);
     match mark {
         Mark::Turning => ui::turning(icon, look.text),

@@ -413,6 +413,12 @@ impl AppState {
         }
     }
 
+    pub fn is_disconnected(&self) -> bool {
+        self.board.cut_off_since_ms().is_some()
+            || self.trouble_line().is_some()
+            || self.shut_out().is_some()
+    }
+
     pub fn trouble_line(&self) -> Option<TroubleLine> {
         match &self.status {
             Status::Offline(_) if !self.board.is_gateway_updating() => Some(TroubleLine {

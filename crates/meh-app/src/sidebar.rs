@@ -1,33 +1,46 @@
+mod content;
+mod footer;
 mod pages;
+#[cfg(all(test, target_os = "linux"))]
+mod redraw_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod reorder_tests;
 mod row_drag;
 pub(crate) mod sky;
 
 use crate::{
-    app_state::Status,
+    app_state::AppState,
     icon_tiles, keys,
-    overlays::{Kind, Line, Overlay, then},
-    pane_resize::ResizeEdge,
-    shell::{At, Shell},
+    motion::News,
+    panel::{Region, artifact_menu::ArtifactMenuPlace},
+    row_transitions::RowTransitions,
+    shell::{
+        At,
+        view::{Computed, ComputedView},
+    },
+    tab_drag::{DragGhost, DraggedTab, DropTarget, ThreadRowRects, drag_ghost},
     theme::look,
-    ui::{self, rows::needs_you},
+    ui::{self, Holes, Spots, rows::needs_you},
+};
+use content::{
+    ArtifactRow, Automations, Body, NewAction, RowContent, SectionContent, SettingsPage,
+    SidebarArtifactHighlight, SidebarContent, Source, Threads, row_id,
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::{
-    extensions, formatting, questions,
-    sidebar::{self, Direction, Group, Page, Row, Section, SidebarDrop},
-    skills, spaces,
+use meh_client::sidebar::{self, ArtifactOverflow, Direction, Group, Place, Row, Section, Showing};
+use meh_link::api::SidebarItem;
+use meh_proto::{
+    extension::{ExtensionId, PageId},
+    id::{ArtifactId, ThreadId},
+    thread::State,
 };
-use meh_link::api::{
-    SidebarItem,
-    threads::{ArchiveThread, PinThread},
-};
-use meh_proto::{id::ThreadId, thread::State};
-use row_drag::LineAt;
-pub(crate) use row_drag::{RowDrop, SidebarRects};
+use row_drag::{LineAt, SidebarRects};
+use sky::Horizon;
+use std::collections::BTreeSet;
+
+pub(crate) use row_drag::RowDrop;
 
 const BETWEEN: Pixels = px(1.);
 const ABOVE_FIRST: Pixels = px(4.);
@@ -43,207 +56,266 @@ const TITLE: Pixels = px(20.);
 const MORE: Pixels = px(22.);
 const PAST_EDGE: Pixels = px(12.);
 const DRAGGED_OPACITY: f32 = 0.45;
-const NEW_MENU: &str = "new-menu";
+const SHORTEST_WITH_A_SKY: Pixels = px(560.);
+pub(crate) const NEW_MENU: &str = "new-menu";
+
+pub(crate) fn artifact_overflow_id(thread: ThreadId) -> SharedString {
+    format!("thread-art-more-link-{thread}").into()
+}
 
 pub(crate) fn icon_center() -> f32 {
     f32::from(ROW_INSET + FOCUS_BORDER + AROUND_WORDS + ICON_TILE / 2.)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SidebarArtifactHighlight {
-    None,
-    Split,
-    Main,
+pub(crate) enum SidebarMenu {
+    New,
+    Devices,
+    Inbox,
+    Thread(ThreadId),
+    Artifacts(ThreadId),
 }
 
-fn compute_space_artifact_highlight(
-    art_id: meh_proto::id::ArtifactId,
-    shows_trouble: bool,
-    standalone_artifact: Option<meh_proto::id::ArtifactId>,
-    parent_selected: bool,
-    shown_keys: &[&meh_client::tabs::Key],
-) -> SidebarArtifactHighlight {
-    if shows_trouble {
-        return SidebarArtifactHighlight::None;
-    }
-    if standalone_artifact == Some(art_id) {
-        return SidebarArtifactHighlight::Main;
-    }
-    if !parent_selected {
-        return SidebarArtifactHighlight::None;
-    }
-    if shown_keys.contains(&&meh_client::tabs::Key::Artifact(art_id)) {
-        return SidebarArtifactHighlight::Split;
-    }
-    SidebarArtifactHighlight::None
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SidebarDrag {
+    pub item: Option<SidebarItem>,
+    pub move_targets: BTreeSet<ThreadId>,
+    pub target: Option<DropTarget>,
+    pub pins_artifact: bool,
 }
 
-fn row_id(thread: ThreadId) -> SharedString {
-    format!("thread-{thread}").into()
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SidebarInputs {
+    pub at: At,
+    pub shows_trouble: bool,
+    pub is_adding_a_device: bool,
+    pub is_conversation_covered: bool,
+    pub shown_artifacts: Vec<ArtifactId>,
+    pub open_menu: Option<SidebarMenu>,
+    pub drag: Option<SidebarDrag>,
 }
 
-fn stays_expanded_on_thread_artifact(
-    index: &meh_link::api::Index,
-    shows_trouble: bool,
-    current_thread: Option<ThreadId>,
-    owner_thread: ThreadId,
-    main_key: Option<&meh_client::tabs::Key>,
-) -> bool {
-    if shows_trouble {
-        return false;
-    }
-    let Some(current) = current_thread else {
-        return false;
-    };
-    if meh_client::tabs::root_of(index, current) != owner_thread {
-        return false;
-    }
-    matches!(
-        main_key,
-        Some(meh_client::tabs::Key::Artifact(open_id))
-            if sidebar::owner_of_artifact(index, *open_id) == Some(owner_thread)
-    )
+pub(crate) enum SidebarEvent {
+    Go(At),
+    OpenPlace(Place),
+    OpenConversation(ThreadId),
+    ToggleArtifactList(ThreadId),
+    OpenArtifact {
+        thread: ThreadId,
+        artifact: ArtifactId,
+        is_expanded: bool,
+    },
+    OpenPinnedArtifact(ArtifactId),
+    LeaveSettings,
+    NewThread,
+    AddProject,
+    ShowActivity,
+    ShowTrouble,
+    ToggleNewMenu,
+    ToggleDevices,
+    ToggleInbox,
+    ShowThreadMenu {
+        thread: ThreadId,
+        at: Point<Pixels>,
+    },
+    ShowArtifactMenu {
+        artifact: ArtifactId,
+        place: ArtifactMenuPlace,
+        at: Point<Pixels>,
+    },
+    UnpinPage(ExtensionId, Option<PageId>),
+    FoldsChanged,
+    DragStarted(Box<DraggedTab>, WeakEntity<DragGhost>),
 }
 
-impl Shell {
-    pub fn has_something_waiting(&self, page: Page, cx: &App) -> bool {
-        let index = &self.hub.read(cx).index;
-        match page {
-            Page::Devices => self.a_device_needs_you(cx),
-            Page::Extensions => extensions::one_needs_setup(index),
-            Page::Skills => {
-                let mut sources = skills::sources(index).into_iter();
-                sources.any(|source| source.is.review.is_some())
-            }
-            _ => false,
-        }
+pub(crate) struct SidebarView {
+    hub: Entity<AppState>,
+    holes: Holes,
+    spots: Spots,
+    window: WindowId,
+    computed: Computed<SidebarInputs, SidebarContent>,
+    showing: Showing,
+    horizon: Horizon,
+    news: News,
+    scroll: ScrollHandle,
+    places: RowTransitions,
+    rects: SidebarRects,
+    thread_rects: ThreadRowRects,
+    pin_bounds: Region,
+    #[cfg(all(test, target_os = "linux"))]
+    renders: usize,
+    _watching: Subscription,
+}
+
+impl EventEmitter<SidebarEvent> for SidebarView {}
+
+impl ComputedView for SidebarView {
+    type Inputs = SidebarInputs;
+    type Content = SidebarContent;
+
+    fn computed(&mut self) -> &mut Computed<SidebarInputs, SidebarContent> {
+        &mut self.computed
     }
 
-    fn render_pages(&self, frame: Div, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let look = look(cx);
-        let pages =
-            Page::ALL.into_iter().map(|page| {
-                let on = self.at.page() == Some(page) && !self.shows_trouble;
-                let waits = self.has_something_waiting(page, cx);
-                ui::selectable_row(div().id(page.name()), page.name(), on, &look)
-                    .role(Role::Link)
-                    .flex()
-                    .items_center()
-                    .h(px(32.))
-                    .px(px(11.))
-                    .rounded(ui::corner::CONTROL)
-                    .child(div().flex_1().child(page.name()))
-                    .children(waits.then(|| needs_you(cx)))
-                    .on_click(cx.listener(move |shell, _, window, cx| {
-                        shell.go(At::Settings(page), window, cx)
-                    }))
-            });
-        let pages: Vec<_> = pages.collect();
-        let frame = frame
-            .child(
-                div().px(px(8.)).pb(px(10.)).child(
-                    line(
-                        "threads-again",
-                        "arrow-left",
-                        "Back to threads",
-                        "",
-                        false,
-                        cx,
-                    )
-                    .on_click(cx.listener(|shell, _, window, cx| shell.leave_settings(window, cx))),
-                ),
-            )
-            .child(
-                div()
-                    .id("pages")
-                    .role(Role::Navigation)
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scrollbar()
-                    .px(px(8.))
-                    .pb(px(12.))
-                    .child(div().flex().flex_col().gap(BETWEEN).children(pages)),
-            );
-        self.finish_sidebar(frame, window, cx)
-    }
-
-    fn finish_sidebar(&self, frame: Div, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let needs_you = sidebar::need_you(&self.hub.read(cx).index, None).is_some();
-        let show_horizon = f32::from(window.viewport_size().height) >= 560.;
-        frame
-            .when(show_horizon, |its| {
-                let is_new_thread = matches!(self.at, At::New(_)) && !self.shows_trouble;
-                its.child(self.horizon.render(needs_you, is_new_thread, cx))
-            })
-            .children(self.render_trouble_line(cx))
-            .child(self.render_sidebar_footer(cx))
-            .child(self.render_edge(ResizeEdge::Sidebar, cx))
-            .into_any_element()
-    }
-
-    pub fn listed(&mut self, cx: &App) -> Vec<Section> {
+    fn compute(&mut self, cx: &App) -> SidebarContent {
         let hub = self.hub.read(cx);
-        self.showing.open = self.at.thread();
+        self.showing.open = self.computed.inputs().at.thread();
         self.showing.unsent = hub.not_sent();
-        sidebar::sections(&hub.index, &self.showing, meh_client::now_ms())
+        self.source(hub).content()
+    }
+}
+
+impl SidebarView {
+    pub fn new(
+        hub: Entity<AppState>,
+        (holes, spots): (Holes, Spots),
+        inputs: SidebarInputs,
+        mut showing: Showing,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let window = window.window_handle().window_id();
+        let watching = cx.observe(&hub, |view, _, cx| view.refresh(cx));
+        let content = {
+            let hub = hub.read(cx);
+            showing.open = inputs.at.thread();
+            showing.unsent = hub.not_sent();
+            let source = Source {
+                hub,
+                inputs: &inputs,
+                showing: &showing,
+                window,
+            };
+            source.content()
+        };
+        Self {
+            hub,
+            holes,
+            spots,
+            window,
+            computed: Computed::new(inputs, content),
+            showing,
+            horizon: Horizon::default(),
+            news: News::default(),
+            scroll: ScrollHandle::new(),
+            places: RowTransitions::default(),
+            rects: SidebarRects::default(),
+            thread_rects: ThreadRowRects::default(),
+            pin_bounds: Region::default(),
+            #[cfg(all(test, target_os = "linux"))]
+            renders: 0,
+            _watching: watching,
+        }
     }
 
-    pub fn render_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let frame = div()
-            .relative()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .w(px(self.widths(window).sidebar()))
-            .h_full()
-            .text_size(ui::text::CONTROL);
-        if self.at.page().is_some() {
-            return self.render_pages(frame, window, cx);
+    fn source<'a>(&'a self, hub: &'a AppState) -> Source<'a> {
+        Source {
+            hub,
+            inputs: self.computed.inputs(),
+            showing: &self.showing,
+            window: self.window,
         }
-        let sections = self.listed(cx);
-        let hub = self.hub.read(cx);
-        let can_operate = hub.may(meh_link::api::Scope::Operate);
-        let can_admin = hub.may(meh_link::api::Scope::Admin);
-        let has_pinned = sections
-            .iter()
-            .any(|section| section.group == Group::Pinned);
-        let can_create_a_space = spaces::can_create(&hub.index);
-        let automations_on = meh_client::automations::is_enabled(&hub.index);
-        let (auto_badge_count, auto_has_attention) =
-            meh_client::automations::inbox_badge(&hub.index);
-        let on_automations = self.at == At::Automations && !self.shows_trouble;
-        let empty = hub.index.state.projects.is_empty() && hub.status == Status::Online;
-        let new = matches!(self.at, At::New(_)) && !self.shows_trouble;
+    }
+
+    pub fn sections(&self, cx: &App) -> Vec<Section> {
+        self.source(self.hub.read(cx)).sections()
+    }
+
+    pub fn top_of(&self, thread: ThreadId, cx: &App) -> Option<ThreadId> {
+        sidebar::top_of(&self.hub.read(cx).index, &self.showing, thread)
+    }
+
+    pub fn inputs(&self) -> &SidebarInputs {
+        self.computed.inputs()
+    }
+
+    pub fn showing(&self) -> &Showing {
+        &self.showing
+    }
+
+    pub fn unfold(&mut self, cx: &mut Context<Self>) {
+        self.showing.other_expanded = false;
+        self.showing.folded_groups.clear();
+        self.refresh(cx);
+    }
+
+    fn render_settings(&self, pages: &[SettingsPage], cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let look = look(cx);
+        let pages = pages.iter().map(|its| {
+            let page = its.page;
+            ui::selectable_row(div().id(page.name()), page.name(), its.is_open, &look)
+                .role(Role::Link)
+                .flex()
+                .items_center()
+                .h(px(32.))
+                .px(px(11.))
+                .rounded(ui::corner::CONTROL)
+                .child(div().flex_1().child(page.name()))
+                .children(its.needs_you.then(|| needs_you(cx)))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(SidebarEvent::Go(At::Settings(page)));
+                }))
+        });
+        let pages: Vec<_> = pages.collect();
+        let back = line(
+            "threads-again",
+            "arrow-left",
+            "Back to threads",
+            "",
+            false,
+            cx,
+        )
+        .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::LeaveSettings)));
+        vec![
+            div().px(px(8.)).pb(px(10.)).child(back).into_any_element(),
+            div()
+                .id("pages")
+                .role(Role::Navigation)
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scrollbar()
+                .px(px(8.))
+                .pb(px(12.))
+                .child(div().flex().flex_col().gap(BETWEEN).children(pages))
+                .into_any_element(),
+        ]
+    }
+
+    fn render_threads(&self, threads: &Threads, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let pins = self.render_pins(threads, cx);
+        let has_pins = pins.is_some();
         let mut list = div()
             .id("threads")
             .role(Role::Navigation)
             .px(ROW_INSET)
-            .pb(px(12.));
-        let pages = self.render_pages_of_extensions(window, cx);
-        let has_pages = pages.is_some();
-        list = list.children(pages);
-        let is_first_pin = !has_pinned && self.can_drop_row_on(Group::Pinned, cx);
-        if self.is_dragging_pinnable_artifact(cx) {
-            let drop = div().child(self.render_drop_to_pin(cx));
+            .pb(px(12.))
+            .children(pins);
+        if threads.takes_a_dragged_artifact {
+            let drop = div().child(self.render_drop_to_pin(threads.is_pin_slot_lit, cx));
             list = list.child(self.places.label("drop", drop, cx));
         }
-        if empty && can_admin {
+        if threads.can_add_a_first_project {
             list = list.child(
                 line("add-project", "folder-plus", "Add a project", "", false, cx)
-                    .on_click(cx.listener(|shell, _, window, cx| shell.add_project(window, cx))),
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::AddProject))),
             );
         }
-        let (mut prev_pinned, mut pins_first) = (false, is_first_pin);
-        for (index, section) in sections.into_iter().enumerate() {
-            let first = index == 0 && !has_pages && !empty;
+        let (mut is_after_pinned, mut pins_first) = (false, threads.takes_a_first_pin);
+        for (index, section) in threads.sections.iter().enumerate() {
+            let is_first = index == 0 && !has_pins && !threads.has_no_projects;
             if pins_first && section.group != Group::Spaces {
                 pins_first = false;
-                let drop = div().pt(px(12.)).child(self.render_drop_to_pin(cx));
+                let drop = self.render_drop_to_pin(threads.is_pin_slot_lit, cx);
+                let drop = div().pt(px(12.)).child(drop);
                 list = list.child(self.places.label("drop", drop, cx));
             }
-            let is_pinned = section.group == Group::Pinned;
-            list = list.child(self.render_section(section, first, prev_pinned, window, cx));
-            prev_pinned = is_pinned;
+            let above = match section.group {
+                _ if is_first => ABOVE_FIRST,
+                group if is_after_pinned || group == Group::Pinned => px(12.),
+                _ => px(14.),
+            };
+            is_after_pinned = section.group == Group::Pinned;
+            list = list.child(self.render_section(section, above, threads.is_live, cx));
         }
         let list = div()
             .relative()
@@ -252,47 +324,28 @@ impl Shell {
             .flex()
             .flex_col()
             .child(self.spots.record("threads".into()))
-            .child(ui::vertical_scroll("threads-area", &self.sidebar_scroll, list).flex_1());
-        let top_actions = can_operate
-            .then(|| self.render_new_action(new, can_create_a_space || automations_on, cx));
-        let frame = frame
-            .child(
-                div()
-                    .px(ROW_INSET)
-                    .flex()
-                    .flex_col()
-                    .gap(BETWEEN)
-                    .children(top_actions)
-                    .when(automations_on, |its| {
-                        its.child(self.render_automations_rail(
-                            on_automations,
-                            auto_badge_count,
-                            auto_has_attention,
-                            cx,
-                        ))
-                    }),
-            )
-            .child(list);
-        self.finish_sidebar(frame, window, cx)
+            .child(ui::vertical_scroll("threads-area", &self.scroll, list).flex_1());
+        let new_action = threads.new_action.as_ref();
+        let automations = threads.automations.as_ref();
+        let top = div()
+            .px(ROW_INSET)
+            .flex()
+            .flex_col()
+            .gap(BETWEEN)
+            .children(new_action.map(|action| self.render_new_action(action, cx)))
+            .children(automations.map(|its| render_automations(its, cx)));
+        vec![top.into_any_element(), list.into_any_element()]
     }
 
-    fn render_new_action(
-        &self,
-        new: bool,
-        has_more: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        if !has_more {
-            return line("new", "new-thread", "New thread", "", new, cx)
-                .on_click(cx.listener(|shell, _, window, cx| shell.new_thread(window, cx)))
-                .into_any_element();
+    fn render_new_action(&self, action: &NewAction, cx: &mut Context<Self>) -> AnyElement {
+        let (is_open, is_menu_open) = (action.is_open, action.is_menu_open);
+        let action_line = line("new", "new-thread", "New thread", "", is_open, cx)
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::NewThread)));
+        if !action.has_menu {
+            return action_line.into_any_element();
         }
         let look = look(cx);
-        let menu_open = matches!(
-            &self.over,
-            Some(Overlay::List(list)) if matches!(list.kind, Kind::Menu { of: Some(NEW_MENU), .. })
-        );
-        let caret = ui::selectable_row(div().id(NEW_MENU), "New…", menu_open, &look)
+        let caret = ui::selectable_row(div().id(NEW_MENU), "New…", is_menu_open, &look)
             .flex()
             .items_center()
             .justify_center()
@@ -305,257 +358,26 @@ impl Shell {
             .child(
                 ui::icon("chevron-down")
                     .size(px(14.))
-                    .text_color(if menu_open {
+                    .text_color(if is_menu_open {
                         look.text
-                    } else if new {
+                    } else if is_open {
                         look.quiet
                     } else {
                         look.faint
                     }),
             )
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(|shell, _, window, cx| shell.toggle_new_menu(window, cx)));
-        line("new", "new-thread", "New thread", "", new, cx)
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::ToggleNewMenu)));
+        action_line
             .relative()
-            .when(menu_open && !new, |row| row.bg(look.hover))
+            .when(is_menu_open && !is_open, |row| row.bg(look.hover))
             .child(self.spots.record(NEW_MENU.into()))
             .child(caret)
-            .on_click(cx.listener(|shell, _, window, cx| shell.new_thread(window, cx)))
             .into_any_element()
     }
 
-    fn toggle_new_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(
-            &self.over,
-            Some(Overlay::List(list)) if matches!(list.kind, Kind::Menu { of: Some(NEW_MENU), .. })
-        ) {
-            self.dismiss(window, cx);
-            return;
-        }
-        let index = &self.hub.read(cx).index;
-        let can_create_a_space = spaces::can_create(index);
-        let automations_on = meh_client::automations::is_enabled(index);
-        let mut lines = vec![Line {
-            icon: Some("new-thread"),
-            right: crate::keys::that(&crate::NewThread),
-            ..Line::new("New thread", |shell, window, cx| {
-                shell.new_thread(window, cx)
-            })
-        }];
-        if can_create_a_space {
-            lines.push(Line {
-                icon: Some(meh_client::icons::SPACE),
-                ..Line::new("New space", |shell, window, cx| shell.new_space(window, cx))
-            });
-        }
-        if automations_on {
-            lines.push(Line {
-                icon: Some(meh_client::icons::AUTOMATIONS),
-                ..Line::new("New automation", |shell, window, cx| {
-                    shell.open_create_automation(None, window, cx)
-                })
-            });
-        }
-        let at = self.spots.menu_from_the_left(NEW_MENU);
-        self.show_menu_of(NEW_MENU, at, lines, window, cx);
-    }
-
-    fn render_automations_rail(
-        &self,
-        on: bool,
-        unreviewed: usize,
-        attention: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    fn render_drop_to_pin(&self, is_lit: bool, cx: &App) -> impl IntoElement + use<> {
         let look = look(cx);
-        let count_badge = (unreviewed > 0).then(|| {
-            div()
-                .flex_none()
-                .px(px(6.))
-                .py(px(1.))
-                .rounded_full()
-                .bg(look.raise_2)
-                .text_size(ui::text::NOTE)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(if attention { look.failed } else { look.news })
-                .child(unreviewed.to_string())
-        });
-        let lead: AnyElement = div()
-            .flex()
-            .items_center()
-            .justify_center()
-            .flex_none()
-            .size(ICON_TILE)
-            .child(if attention {
-                div()
-                    .size(px(7.))
-                    .rounded_full()
-                    .bg(look.failed)
-                    .into_any_element()
-            } else {
-                ui::icon(meh_client::icons::AUTOMATIONS)
-                    .size(px(16.))
-                    .text_color(if on { look.text } else { look.quiet })
-                    .into_any_element()
-            })
-            .into_any_element();
-        ui::selectable_row(div().id("automations-rail"), "Automations", on, &look)
-            .role(Role::Link)
-            .flex()
-            .items_center()
-            .gap(px(9.))
-            .h(LINE)
-            .px(AROUND_WORDS)
-            .rounded(ui::corner::CONTROL)
-            .when(unreviewed > 0 || attention, |row| {
-                row.font_weight(FontWeight::SEMIBOLD).text_color(look.text)
-            })
-            .child(lead)
-            .child(div().flex_1().min_w_0().truncate().child("Automations"))
-            .children(count_badge)
-            .on_click(cx.listener(|shell, _, window, cx| shell.go(At::Automations, window, cx)))
-    }
-
-    fn render_sidebar_footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let look = look(cx);
-        let on_settings = self.at.page().is_some() && !self.shows_trouble;
-        let devices = self.listed_devices(cx).len();
-        let devices_open = matches!(
-            &self.over,
-            Some(Overlay::List(list)) if matches!(list.kind, Kind::Devices)
-        );
-        let left =
-            if devices > 0 {
-                let label = formatting::count(devices as u64, "device");
-                line("devices", "activity", label, "", devices_open, cx)
-                    .relative()
-                    .flex_1()
-                    .min_w_0()
-                    .child(self.spots.record("devices".into()))
-                    .on_click(cx.listener(|shell, _, window, cx| {
-                        if matches!(
-                            &shell.over,
-                            Some(Overlay::List(list)) if matches!(list.kind, Kind::Devices)
-                        ) {
-                            shell.dismiss(window, cx);
-                        } else {
-                            shell.open_picker(Kind::Devices, window, cx);
-                        }
-                    }))
-                    .into_any_element()
-            } else {
-                line(
-                    "settings",
-                    meh_client::icons::SETTINGS,
-                    "Settings",
-                    "",
-                    on_settings,
-                    cx,
-                )
-                .flex_1()
-                .min_w_0()
-                .on_click(cx.listener(|shell, _, window, cx| {
-                    shell.go(At::Settings(Page::General), window, cx)
-                }))
-                .into_any_element()
-            };
-        let settings_icon = (devices > 0).then(|| {
-            let icon = ui::icon(meh_client::icons::SETTINGS).text_color(if on_settings {
-                look.text
-            } else {
-                look.quiet
-            });
-            ui::icon_button_with(icon, "settings", "Settings", &self.holes, cx)
-                .when(on_settings, |button| button.bg(look.pick))
-                .on_click(cx.listener(|shell, _, window, cx| {
-                    shell.go(At::Settings(Page::General), window, cx)
-                }))
-        });
-        div()
-            .flex()
-            .items_center()
-            .gap(px(2.))
-            .p(px(8.))
-            .pr(px(10.))
-            .child(left)
-            .children(settings_icon)
-            .child(self.render_activity_button(cx))
-            .child(self.render_bell(cx))
-    }
-
-    fn render_activity_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let look = look(cx);
-        let on = self.at == At::Activity && !self.shows_trouble;
-        let icon = ui::icon(meh_client::icons::ACTIVITY).text_color(if on {
-            look.text
-        } else {
-            look.quiet
-        });
-        ui::icon_button_with(icon, "activity", "Activity", &self.holes, cx)
-            .when(on, |button| button.bg(look.pick))
-            .on_click(cx.listener(|shell, _, window, cx| {
-                shell.show_activity(meh_client::activity::Asked::default(), window, cx);
-            }))
-    }
-
-    fn render_trouble_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let status = self.connection_status(cx)?;
-        let right = status.unsent.or(status.since).unwrap_or_default();
-        let look = look(cx);
-        let icon_color = if status.is_warning {
-            look.needs_you
-        } else {
-            look.failed
-        };
-        let words = SharedString::from(status.words);
-        let line = ui::selectable_row(
-            div().id("trouble"),
-            words.clone(),
-            self.shows_trouble,
-            &look,
-        )
-        .text_color(look.text)
-        .flex()
-        .items_center()
-        .gap(px(9.))
-        .h(LINE)
-        .px(AROUND_WORDS)
-        .rounded(ui::corner::CONTROL)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .flex_none()
-                .size(ICON_TILE)
-                .child(ui::icon(status.icon).text_color(icon_color)),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_color(look.text)
-                .child(words),
-        )
-        .when(!right.is_empty(), |it| {
-            it.child(
-                div()
-                    .flex_none()
-                    .text_size(ui::text::NOTE)
-                    .text_color(look.faint)
-                    .font_features(ui::even_digits())
-                    .child(right),
-            )
-        })
-        .on_click(cx.listener(|shell, _, window, cx| shell.show_trouble(window, cx)));
-        Some(div().px(px(8.)).pt(px(6.)).child(line).into_any_element())
-    }
-
-    fn render_drop_to_pin(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let look = look(cx);
-        let pin_lit =
-            self.is_sidebar_pin_lit(cx) || self.row_drop_over(Group::Pinned, cx).is_some();
         div()
             .relative()
             .mt(px(8.))
@@ -565,137 +387,66 @@ impl Shell {
             .items_center()
             .justify_center()
             .rounded(ui::corner::CARD)
-            .bg(if pin_lit { look.pick } else { look.hover })
+            .bg(if is_lit { look.pick } else { look.hover })
             .text_color(look.quiet)
             .child("Drop here to pin")
-            .child(self.record_sidebar_pin_bounds())
+            .child(self.record_pin_bounds())
             .child(self.record_rect(Group::Pinned, None))
     }
 
     fn render_section(
         &self,
-        section: Section,
-        is_first: bool,
-        after_pinned: bool,
-        window: &Window,
+        section: &SectionContent,
+        above: Pixels,
+        is_live: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let group = section.group;
         let id = group.id();
-        let is_pinned = group == Group::Pinned;
-        let (line_above, is_drop_lit) = match self.row_drop_over(group, cx) {
-            Some(SidebarDrop::Move(asked)) => (Some(asked.before), false),
-            drop => (None, drop.is_some()),
-        };
         let header = (!section.name.is_empty()).then(|| {
-            let row = self.render_section_toggle(&section, cx);
+            let row = render_section_toggle(section, cx);
             self.places.label(format!("name-{id}"), row, cx)
         });
-        let top_gap = if is_first {
-            ABOVE_FIRST
-        } else if is_pinned || after_pinned {
-            px(12.)
-        } else {
-            px(14.)
-        };
+        let rows = section.rows.iter();
+        let rows: Vec<_> = rows
+            .map(|row| self.render_row(row, group, is_live, cx))
+            .collect();
         div()
             .id(SharedString::from(format!("rows-{id}")))
             .relative()
             .flex()
             .flex_col()
             .gap(BETWEEN)
-            .mt(top_gap)
-            .when(is_drop_lit, |it| {
+            .mt(above)
+            .when(section.is_drop_lit, |it| {
                 it.rounded(ui::corner::CARD).bg(look(cx).pick)
             })
             .child(self.record_rect(group, None))
             .children(header)
-            .children(section.rows.into_iter().map(|row| {
-                let has_line = line_above == Some(Some(row.item));
-                self.render_row(row, group, has_line, window, cx)
-            }))
-            .when(line_above == Some(None), |it| {
+            .children(rows)
+            .when(section.has_line_below, |it| {
                 it.child(row_drag::line(LineAt::Bottom, cx))
             })
-    }
-
-    fn render_section_toggle(&self, section: &Section, cx: &mut Context<Self>) -> Div {
-        let look = look(cx);
-        let group = section.group;
-        let is_folded = section.is_folded;
-        let does = if is_folded { "Expand" } else { "Collapse" };
-        let chevron = if is_folded {
-            "chevron-right"
-        } else {
-            "chevron-down"
-        };
-        let row_id = SharedString::from(format!("fold-{}", group.id()));
-        let group_name = SharedString::from(format!("section-head-{}", group.id()));
-        let hidden_urgent = section
-            .hides
-            .filter(|hidden| is_folded && hidden.state.is_for_you());
-        let hidden_mark = hidden_urgent.map(|hidden| ui::mark(hidden.state, false, &look, cx));
-        let accessible_name = match hidden_urgent {
-            Some(hidden) if !hidden.says.is_empty() => {
-                format!("{does} {}, {}", section.name, hidden.says)
-            }
-            _ => format!("{does} {}", section.name),
-        };
-        let show_chevron_at_rest = is_folded || group == Group::Other;
-        let chevron_el = ui::icon(chevron).size(px(11.)).text_color(look.faint);
-        let chevron_wrap = div()
-            .flex_none()
-            .when(!show_chevron_at_rest, |el| {
-                el.invisible()
-                    .group_hover(group_name.clone(), |el| el.visible())
-            })
-            .child(chevron_el);
-        div().child(
-            ui::quiet_row(div().id(row_id), accessible_name, &look)
-                .group(group_name)
-                .flex()
-                .items_center()
-                .gap(px(5.))
-                .h(DISCLOSURE)
-                .px(AROUND_WORDS)
-                .rounded(ui::corner::CONTROL)
-                .text_size(ui::text::NOTE)
-                .font_weight(FontWeight::MEDIUM)
-                .child(div().min_w_0().truncate().child(section.name.clone()))
-                .child(chevron_wrap)
-                .children(hidden_mark)
-                .on_click(cx.listener(move |shell, _, _, cx| shell.toggle_section(group, cx))),
-        )
     }
 
     fn toggle_section(&mut self, group: Group, cx: &mut Context<Self>) {
         if group == Group::Other {
             self.showing.other_expanded = !self.showing.other_expanded;
-            let open = self.showing.other_expanded;
-            self.keep(cx, |kept| kept.other_threads_open = open);
-            return;
-        }
-        if !self.showing.folded_groups.remove(&group) {
+        } else if !self.showing.folded_groups.remove(&group) {
             self.showing.folded_groups.insert(group);
         }
-        let folded: std::collections::BTreeSet<String> = self
-            .showing
-            .folded_groups
-            .iter()
-            .map(|group| group.id().to_owned())
-            .collect();
-        self.keep(cx, |kept| kept.folded_groups = folded);
+        self.refresh(cx);
+        cx.emit(SidebarEvent::FoldsChanged);
     }
 
     fn render_tile(
         &self,
         row: &Row,
         group: SharedString,
-        grounds: (Rgba, Rgba),
+        (base_ground, hover_ground): (Rgba, Rgba),
         is_live: bool,
-        cx: &mut Context<Self>,
+        cx: &App,
     ) -> AnyElement {
-        let (base_ground, hover_ground) = grounds;
         let look = look(cx);
         let hub = self.hub.read(cx);
         let tile = match &row.space {
@@ -723,107 +474,64 @@ impl Shell {
         .into_any_element()
     }
 
+    fn render_artifacts_toggle(&self, its: &RowContent, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (thread, is_space) = (its.row.thread, its.row.space.is_some());
+        let is_active = its.are_artifacts_active;
+        let (icon, does) = match its.artifacts {
+            Some(_) => ("chevron-down", "Collapse"),
+            None => ("chevron-right", "Expand"),
+        };
+        let id = SharedString::from(format!("thread-art-fold-{thread}"));
+        let label = format!("{does} {} artifacts", its.row.title);
+        ui::icon_button(id, icon, label, &self.holes, cx)
+            .size(px(18.))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |view, _, _, cx| {
+                cx.stop_propagation();
+                let showing = &mut view.showing;
+                showing.toggle_artifacts_expanded(thread, is_space, is_active);
+                view.refresh(cx);
+            }))
+    }
+
     fn render_row(
         &self,
-        row: Row,
+        its: &RowContent,
         section: Group,
-        has_line: bool,
-        window: &Window,
+        is_live: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let look = look(cx);
-        let thread = row.thread;
-        let key = thread.to_string();
-        let selected_thread = self
-            .at
-            .thread()
-            .and_then(|id| sidebar::top_of(&self.hub.read(cx).index, &self.showing, id));
-        let selected = selected_thread == Some(thread) && !self.shows_trouble;
-        let group = SharedString::from(format!("row-{key}"));
+        let row = &its.row;
+        let (thread, item) = (row.thread, row.item);
+        let (is_selected, has_menu) = (its.is_selected, its.has_menu);
+        let is_picked = its.is_lit || its.is_drop_lit;
+        let group = SharedString::from(format!("row-{thread}"));
         let title = SharedString::from(row.title.clone());
         let within = match &row.space {
             Some(_) => ", space".to_owned(),
             None => format!(", in {}", row.project_name),
         };
-        let drag = self.make_row_drag(&row, window, cx);
-        let is_dragged = self.dragged_item(cx) == Some(row.item);
         let state = match row.says {
             "" => String::new(),
             says => format!(", {says}"),
         };
         let is_for_you = row.state.is_for_you();
-        let (id, item) = (row_id(thread), row.item);
-        let own = id.clone();
-        let is_live = !self.is_disconnected(cx);
-        let has_menu = self.has_menu_of(thread);
-        let active_artifact_owner = match self.at {
-            At::Artifact(id) => sidebar::owner_of_artifact(&self.hub.read(cx).index, id),
-            _ => None,
-        };
-        let is_space_row = row.space.is_some();
-        let artifacts_active = selected || active_artifact_owner == Some(thread);
-        let artifacts_expanded = row.total_artifacts > 0
-            && self
-                .showing
-                .is_artifacts_expanded(thread, is_space_row, artifacts_active);
-        let on_visible_row_artifact = selected
-            && artifacts_expanded
-            && self.is_conversation_covered(window)
-            && self.shown_keys(window).iter().any(|key| {
-                matches!(key, meh_client::tabs::Key::Artifact(id)
-                    if row.artifacts.iter().any(|art| art.id == *id))
-            });
-        let row_lit = selected && !on_visible_row_artifact;
-        let drop_lit = self.is_sidebar_thread_drop_lit(thread, cx);
-        let base_ground = if row_lit || drop_lit {
+        let id = its.id();
+        let (menu_spot, key_spot) = (id.clone(), id.clone());
+        let base_ground = if is_picked {
             look.pick
         } else if has_menu {
             look.hover
         } else {
             look.rail
         };
-        let hover_ground = if row_lit || drop_lit {
-            look.pick
-        } else {
-            look.hover
-        };
-        let tile = self.render_tile(
-            &row,
-            group.clone(),
-            (base_ground, hover_ground),
-            is_live,
-            cx,
-        );
-        let (pr, detail) = (row.pr.as_ref(), row.detail.clone());
-        let space_toggle = (row.total_artifacts > 0).then(|| {
-            let icon = if artifacts_expanded {
-                "chevron-down"
-            } else {
-                "chevron-right"
-            };
-            let label = if artifacts_expanded {
-                format!("Collapse {} artifacts", row.title)
-            } else {
-                format!("Expand {} artifacts", row.title)
-            };
-            ui::icon_button(
-                SharedString::from(format!("thread-art-fold-{thread}")),
-                icon,
-                label,
-                &self.holes,
-                cx,
-            )
-            .size(px(18.))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |shell, _, _, cx| {
-                cx.stop_propagation();
-                shell
-                    .showing
-                    .toggle_artifacts_expanded(thread, is_space_row, artifacts_active);
-                cx.notify();
-            }))
-        });
-        let trailing = (pr.is_some() || !detail.is_empty()).then(|| {
+        let hover_ground = if is_picked { look.pick } else { look.hover };
+        let tile = self.render_tile(row, group.clone(), (base_ground, hover_ground), is_live, cx);
+        let artifacts_toggle =
+            (row.total_artifacts > 0).then(|| self.render_artifacts_toggle(its, cx));
+        let trailing = (row.pr.is_some() || !row.detail.is_empty()).then(|| {
+            let pr = row.pr.as_ref();
             div()
                 .flex_none()
                 .text_size(ui::text::NOTE)
@@ -834,16 +542,15 @@ impl Shell {
                 .items_center()
                 .gap(px(5.))
                 .children(pr.map(|pr| ui::pr(pr.icon, pr.tone, &look).size(px(12.))))
-                .when(!detail.is_empty(), |it| it.child(detail))
+                .when(!row.detail.is_empty(), |it| it.child(row.detail.clone()))
         });
-        let more_id = SharedString::from(format!("menu-{key}"));
+        let more_id = SharedString::from(format!("menu-{thread}"));
         let more = ui::icon_button(more_id, "ellipsis", "More", &self.holes, cx)
             .size(MORE)
-            .on_click(cx.listener(move |shell, _, window, cx| {
+            .on_click(cx.listener(move |view, _, _, cx| {
                 cx.stop_propagation();
-                let at = shell.spots.menu(own.clone());
-                shell.show_thread_menu(thread, at, window, cx);
-                shell.menu_is_of(thread);
+                let at = view.spots.menu(menu_spot.clone());
+                cx.emit(SidebarEvent::ShowThreadMenu { thread, at });
             }));
         let at_rest = |it: Div| {
             if has_menu {
@@ -860,23 +567,21 @@ impl Shell {
                     .group_hover(group.clone(), |style| style.visible())
             }
         };
-        let asks_line = (row.state == State::NeedsYou)
-            .then(|| row.asks.clone())
-            .flatten()
-            .map(|asks| {
-                div()
-                    .h(px(16.))
-                    .text_size(ui::text::NOTE)
-                    .font_weight(FontWeight::NORMAL)
-                    .text_color(look.quiet)
-                    .truncate()
-                    .child(asks)
-            });
+        let asks = row.asks.as_ref().filter(|_| row.state == State::NeedsYou);
+        let asks_line = asks.map(|asks| {
+            div()
+                .h(px(16.))
+                .text_size(ui::text::NOTE)
+                .font_weight(FontWeight::NORMAL)
+                .text_color(look.quiet)
+                .truncate()
+                .child(asks.clone())
+        });
         let is_two_line = asks_line.is_some();
         let line = ui::selectable_row(
             div().id(id.clone()),
             format!("{}{within}{state}", row.title),
-            row_lit || drop_lit,
+            is_picked,
             &look,
         )
         .role(Role::Link)
@@ -890,15 +595,15 @@ impl Shell {
         .px(AROUND_WORDS)
         .rounded(ui::corner::CONTROL)
         .text_size(ui::text::CONTROL)
-        .text_color(if row_lit || is_for_you {
+        .text_color(if its.is_lit || is_for_you {
             look.text
         } else {
             look.thread
         })
         .when(is_for_you, |line| line.font_weight(FontWeight::SEMIBOLD))
-        .when(has_menu && !row_lit, |line| line.bg(look.hover))
-        .child(self.spots.record(id.clone().into()))
-        .children(self.record_sidebar_thread_bounds(thread, cx))
+        .when(has_menu && !its.is_lit, |line| line.bg(look.hover))
+        .child(self.spots.record(id.into()))
+        .children(its.is_drop_target.then(|| self.record_thread_rect(thread)))
         .child(self.record_rect(section, Some(item)))
         .child(tile)
         .child(
@@ -927,7 +632,7 @@ impl Shell {
                                 .left_0()
                                 .right(MORE)
                                 .h(TITLE)
-                                .child(div().min_w_0().truncate().child(title.clone())),
+                                .child(div().min_w_0().truncate().child(title)),
                         ))
                         .child(pointed_at(
                             div()
@@ -939,291 +644,238 @@ impl Shell {
                 )
                 .children(asks_line),
         )
-        .children(space_toggle)
-        .on_key_down(cx.listener(move |shell, event: &KeyDownEvent, window, cx| {
-            let pressed = &event.keystroke;
-            if pressed.key == "menu" || (pressed.key == "f10" && pressed.modifiers.shift) {
+        .children(artifacts_toggle)
+        .on_key_down(cx.listener(move |view, event: &KeyDownEvent, _, cx| {
+            if opens_menu(&event.keystroke) {
                 cx.stop_propagation();
-                let at = shell.spots.menu(id.clone());
-                shell.show_thread_menu(thread, at, window, cx);
-                shell.menu_is_of(thread);
-            } else if let Some(direction) = keys::move_direction(pressed) {
+                let at = view.spots.menu(key_spot.clone());
+                cx.emit(SidebarEvent::ShowThreadMenu { thread, at });
+            } else if let Some(direction) = keys::move_direction(&event.keystroke) {
                 cx.stop_propagation();
-                shell.move_row(item, direction, cx);
+                view.move_row(item, direction, cx);
             }
         }))
-        .on_click(cx.listener(move |shell, _, window, cx| {
-            if selected {
-                shell.go_to_conversation(thread, window, cx);
-            } else {
-                shell.go(At::Thread(thread), window, cx);
-            }
+        .on_click(cx.listener(move |_, _, _, cx| {
+            cx.emit(match is_selected {
+                true => SidebarEvent::OpenConversation(thread),
+                false => SidebarEvent::Go(At::Thread(thread)),
+            });
         }))
         .on_mouse_down(
             MouseButton::Right,
-            cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
+            cx.listener(move |_, event: &MouseDownEvent, window, cx| {
                 window.prevent_default();
-                shell.show_thread_menu(thread, event.position, window, cx);
-                shell.menu_is_of(thread);
+                let at = event.position;
+                cx.emit(SidebarEvent::ShowThreadMenu { thread, at });
             }),
         )
-        .when(is_dragged, |line| line.opacity(DRAGGED_OPACITY))
-        .when_some(drag, |line, drag| {
-            line.on_drag(drag, self.tab_drag_constructor(cx))
+        .when(its.is_dragged, |line| line.opacity(DRAGGED_OPACITY))
+        .when_some(its.drag.clone(), |line, drag| {
+            line.on_drag(drag, self.drag_ghost(cx))
         });
-        let artifact_sublist = artifacts_expanded.then(|| {
-            self.render_thread_artifacts_sublist(
-                thread,
-                &row.artifacts,
-                row.total_artifacts,
-                selected,
-                window,
-                cx,
-            )
-        });
+        let artifacts = its.artifacts.as_ref();
+        let artifacts = artifacts.map(|all| self.render_artifacts(its, all, cx));
         let wrapped = div()
             .flex()
             .flex_col()
             .child(line)
-            .children(artifact_sublist)
-            .when(has_line, |it| it.child(row_drag::line(LineAt::Top, cx)));
+            .children(artifacts)
+            .when(its.has_line_above, |it| {
+                it.child(row_drag::line(LineAt::Top, cx))
+            });
         self.places
             .row(thread.to_string(), wrapped, look.rail, cx)
             .into_any_element()
     }
 
-    fn space_artifact_highlight(
+    fn render_artifacts(
         &self,
-        art_id: meh_proto::id::ArtifactId,
-        parent_selected: bool,
-        window: &Window,
-    ) -> SidebarArtifactHighlight {
-        let standalone = match self.at {
-            At::Artifact(id) => Some(id),
-            _ => None,
-        };
-        compute_space_artifact_highlight(
-            art_id,
-            self.shows_trouble,
-            standalone,
-            parent_selected,
-            &self.shown_keys(window),
-        )
-    }
-
-    fn render_thread_artifacts_sublist(
-        &self,
-        thread: ThreadId,
-        artifacts: &[sidebar::SidebarArtifact],
-        total_artifacts: usize,
-        parent_selected: bool,
-        window: &Window,
+        its: &RowContent,
+        artifacts: &[ArtifactRow],
         cx: &mut Context<Self>,
     ) -> Div {
-        let look = look(cx);
-        let overflow = sidebar::artifact_overflow(artifacts.len(), total_artifacts);
+        let thread = its.row.thread;
+        let overflow = sidebar::artifact_overflow(artifacts.len(), its.row.total_artifacts);
+        let rows = artifacts.iter();
+        let rows: Vec<_> = rows
+            .map(|artifact| self.render_artifact(thread, artifact, cx))
+            .collect();
         div()
             .ml(px(17.))
             .pl(px(10.))
             .my(px(2.))
             .border_l_1()
-            .border_color(look.line)
+            .border_color(look(cx).line)
             .flex()
             .flex_col()
             .gap(px(1.))
-            .children(artifacts.iter().map(|art| {
-                let art_id = art.id;
-                let art_name = art.name.clone();
-                let icon_name = ui::known_icon(&art.icon);
-                let highlight = self.space_artifact_highlight(art_id, parent_selected, window);
-                let is_lit = highlight != SidebarArtifactHighlight::None;
-                let group = SharedString::from(format!("space-art-{thread}-{art_id}"));
-                let spot_id = SharedString::from(format!("space-art-row-{art_id}"));
-                let menu_spot = spot_id.clone();
-                let key_spot = spot_id.clone();
-                let more_id = SharedString::from(format!("space-art-more-{art_id}"));
-                let more = ui::icon_button(more_id, "ellipsis", "More", &self.holes, cx)
-                    .size(px(20.))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |shell, _, window, cx| {
-                        cx.stop_propagation();
-                        let at = shell.spots.menu(menu_spot.clone());
-                        shell.show_artifact_menu(
-                            art_id,
-                            crate::panel::artifact_menu::ArtifactMenuPlace::SidebarSpace { thread },
-                            at,
-                            window,
-                            cx,
-                        );
-                    }));
-                let drag = self.make_artifact_drag(art_id, window, cx);
-                ui::selectable_row(
-                    div().id(spot_id.clone()),
-                    art_name.clone(),
-                    highlight == SidebarArtifactHighlight::Main,
-                    &look,
-                )
-                .role(Role::Link)
-                .when(highlight == SidebarArtifactHighlight::Split, |row| {
-                    row.bg(look.hover)
-                })
-                .group(group.clone())
-                .relative()
+            .children(rows)
+            .children(overflow.map(|overflow| self.render_overflow(its, overflow, cx)))
+    }
+
+    fn render_overflow(
+        &self,
+        its: &RowContent,
+        overflow: ArtifactOverflow,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let look = look(cx);
+        let thread = its.row.thread;
+        let label = overflow.label();
+        let spot = artifact_overflow_id(thread);
+        ui::quiet_row(div().id(spot.clone()), label.clone(), &look)
+            .relative()
+            .flex()
+            .items_center()
+            .h(px(24.))
+            .px(px(6.))
+            .rounded(ui::corner::CONTROL)
+            .text_size(ui::text::NOTE)
+            .when(its.is_artifact_list_open, |row| {
+                row.bg(look.hover).text_color(look.text)
+            })
+            .child(self.spots.record(spot.into()))
+            .on_click(cx.listener(move |view, _, _, cx| {
+                let shows_all = match overflow {
+                    ArtifactOverflow::ShowMore(_) => true,
+                    ArtifactOverflow::ShowLess => false,
+                    ArtifactOverflow::ShowAll(_) => {
+                        return cx.emit(SidebarEvent::ToggleArtifactList(thread));
+                    }
+                };
+                view.showing.set_artifacts_showing_all(thread, shows_all);
+                view.refresh(cx);
+            }))
+            .child(label)
+    }
+
+    fn render_artifact(
+        &self,
+        thread: ThreadId,
+        its: &ArtifactRow,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let look = look(cx);
+        let artifact = its.artifact.id;
+        let name = SharedString::from(its.artifact.name.clone());
+        let highlight = its.highlight;
+        let is_lit = highlight != SidebarArtifactHighlight::None;
+        let group = SharedString::from(format!("space-art-{thread}-{artifact}"));
+        let spot = SharedString::from(format!("space-art-row-{artifact}"));
+        let place = ArtifactMenuPlace::SidebarSpace { thread };
+        let more_id = SharedString::from(format!("space-art-more-{artifact}"));
+        let more = ui::icon_button(more_id, "ellipsis", "More", &self.holes, cx)
+            .size(px(20.))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        let row = ui::selectable_row(
+            div().id(spot.clone()),
+            name.clone(),
+            highlight == SidebarArtifactHighlight::Main,
+            &look,
+        )
+        .role(Role::Link)
+        .when(highlight == SidebarArtifactHighlight::Split, |row| {
+            row.bg(look.hover)
+        })
+        .group(group.clone())
+        .relative()
+        .flex()
+        .items_center()
+        .gap(px(7.))
+        .h(px(26.))
+        .px(px(6.))
+        .rounded(ui::corner::CONTROL)
+        .text_size(ui::text::NOTE)
+        .text_color(if is_lit { look.text } else { look.quiet })
+        .child(self.spots.record(spot.clone().into()))
+        .child(
+            ui::icon(ui::known_icon(&its.artifact.icon))
+                .size(px(13.))
+                .flex_none()
+                .text_color(if is_lit { look.text } else { look.quiet }),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
                 .flex()
                 .items_center()
-                .gap(px(7.))
-                .h(px(26.))
-                .px(px(6.))
-                .rounded(ui::corner::CONTROL)
-                .text_size(ui::text::NOTE)
-                .text_color(if is_lit { look.text } else { look.quiet })
-                .on_key_down(cx.listener(move |shell, event: &KeyDownEvent, window, cx| {
-                    let pressed = &event.keystroke;
-                    if pressed.key == "menu" || (pressed.key == "f10" && pressed.modifiers.shift) {
-                        cx.stop_propagation();
-                        let at = shell.spots.menu(key_spot.clone());
-                        shell.show_artifact_menu(
-                            art_id,
-                            crate::panel::artifact_menu::ArtifactMenuPlace::SidebarSpace { thread },
-                            at,
-                            window,
-                            cx,
-                        );
-                    }
-                }))
-                .child(self.spots.record(spot_id.into()))
-                .child(
-                    ui::icon(icon_name)
-                        .size(px(13.))
-                        .flex_none()
-                        .text_color(if is_lit { look.text } else { look.quiet }),
-                )
+                .gap(px(5.))
+                .child(div().flex_1().min_w_0().truncate().child(name))
+                .when(its.artifact.has_errors, |el| {
+                    el.child(ui::dot(look.failed).size(px(5.5)).flex_none())
+                })
                 .child(
                     div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .items_center()
-                        .gap(px(5.))
-                        .child(div().flex_1().min_w_0().truncate().child(art_name))
-                        .when(art.has_errors, |el| {
-                            el.child(ui::dot(look.failed).size(px(5.5)).flex_none())
-                        })
-                        .child(
-                            div()
-                                .flex_none()
-                                .invisible()
-                                .group_hover(group, |s| s.visible())
-                                .child(more),
-                        ),
-                )
-                .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
-                    let expanded = event.modifiers().secondary(cx) || event.modifiers().control;
-                    shell.open_sidebar_artifact(thread, art_id, expanded, window, cx);
-                }))
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
-                        window.prevent_default();
-                        shell.show_artifact_menu(
-                            art_id,
-                            crate::panel::artifact_menu::ArtifactMenuPlace::SidebarSpace { thread },
-                            event.position,
-                            window,
+                        .flex_none()
+                        .invisible()
+                        .group_hover(group, |s| s.visible())
+                        .child(show_artifact_menu_on_click(
+                            more,
+                            artifact,
+                            place,
+                            spot.clone(),
                             cx,
-                        );
-                    }),
-                )
-                .when_some(drag, |el, drag| {
-                    el.on_drag(drag, self.tab_drag_constructor(cx))
-                })
-            }))
-            .when_some(overflow, |col, overflow| {
-                let label = overflow.label();
-                let spot_id = SharedString::from(format!("thread-art-more-link-{thread}"));
-                let click_spot = spot_id.clone();
-                let is_popover_open = matches!(
-                    &self.over,
-                    Some(Overlay::List(list))
-                        if matches!(list.kind, Kind::ThreadArtifacts { thread: open, .. } if open == thread)
-                );
-                col.child(
-                    ui::quiet_row(div().id(spot_id.clone()), label.clone(), &look)
-                        .relative()
-                        .flex()
-                        .items_center()
-                        .h(px(24.))
-                        .px(px(6.))
-                        .rounded(ui::corner::CONTROL)
-                        .text_size(ui::text::NOTE)
-                        .when(is_popover_open, |row| row.bg(look.hover).text_color(look.text))
-                        .child(self.spots.record(spot_id.into()))
-                        .on_click(cx.listener(move |shell, _, window, cx| match overflow {
-                            sidebar::ArtifactOverflow::ShowMore(_) => {
-                                shell.showing.set_artifacts_showing_all(thread, true);
-                                cx.notify();
-                            }
-                            sidebar::ArtifactOverflow::ShowLess => {
-                                shell.showing.set_artifacts_showing_all(thread, false);
-                                cx.notify();
-                            }
-                            sidebar::ArtifactOverflow::ShowAll(_) => {
-                                if matches!(
-                                    &shell.over,
-                                    Some(Overlay::List(list))
-                                        if matches!(list.kind, Kind::ThreadArtifacts { thread: open, .. } if open == thread)
-                                ) {
-                                    shell.dismiss(window, cx);
-                                } else {
-                                    let at = shell.spots.menu_from_the_left(click_spot.clone());
-                                    shell.show_list(
-                                        Kind::ThreadArtifacts {
-                                            thread,
-                                            at,
-                                            shows_archived: false,
-                                        },
-                                        window,
-                                        cx,
-                                    );
-                                }
-                            }
-                        }))
-                        .child(label),
-                )
-            })
-    }
-
-    pub(crate) fn open_sidebar_artifact(
-        &mut self,
-        thread: ThreadId,
-        artifact: meh_proto::id::ArtifactId,
-        expanded: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(summary) = self.hub.read(cx).index.artifacts.get(&artifact).cloned() else {
-            return;
-        };
-        let stays_expanded = self.is_space_artifact_expanded(thread, cx);
-        let tab = meh_client::tabs::Tab::artifact(&summary);
-        self.go_and_open_split_tab(thread, tab, expanded || stays_expanded, window, cx);
-    }
-
-    fn is_space_artifact_expanded(&self, owner_thread: ThreadId, cx: &App) -> bool {
-        if !self.is_split_expanded() {
-            return false;
-        }
-        stays_expanded_on_thread_artifact(
-            &self.hub.read(cx).index,
-            self.shows_trouble,
-            self.at.thread(),
-            owner_thread,
-            self.side.tabs.split_active_key(),
+                        )),
+                ),
         )
+        .on_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
+            let modifiers = event.modifiers();
+            let is_expanded = modifiers.secondary(cx) || modifiers.control;
+            cx.emit(SidebarEvent::OpenArtifact {
+                thread,
+                artifact,
+                is_expanded,
+            });
+        }));
+        self.artifact_menu_and_drag(row, artifact, place, spot, its.drag.clone(), cx)
     }
 
-    pub fn pin(&mut self, thread: ThreadId, pinned: bool, cx: &mut Context<Self>) {
-        self.tell(PinThread { thread, pinned }, cx);
+    fn artifact_menu_and_drag(
+        &self,
+        row: Stateful<Div>,
+        artifact: ArtifactId,
+        place: ArtifactMenuPlace,
+        spot: SharedString,
+        drag: Option<DraggedTab>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        row.on_key_down(cx.listener(move |view, event: &KeyDownEvent, _, cx| {
+            if opens_menu(&event.keystroke) {
+                cx.stop_propagation();
+                let at = view.spots.menu(spot.clone());
+                cx.emit(SidebarEvent::ShowArtifactMenu {
+                    artifact,
+                    place,
+                    at,
+                });
+            }
+        }))
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |_, event: &MouseDownEvent, window, cx| {
+                window.prevent_default();
+                cx.emit(SidebarEvent::ShowArtifactMenu {
+                    artifact,
+                    place,
+                    at: event.position,
+                });
+            }),
+        )
+        .when_some(drag, |row, drag| row.on_drag(drag, self.drag_ghost(cx)))
+    }
+
+    fn drag_ghost(
+        &self,
+        cx: &Context<Self>,
+    ) -> impl Fn(&DraggedTab, Point<Pixels>, &mut Window, &mut App) -> Entity<DragGhost> + 'static
+    {
+        let view = cx.weak_entity();
+        drag_ghost(self.holes.clone(), move |drag, ghost, _, cx| {
+            let _ = view.update(cx, |_, cx| {
+                cx.emit(SidebarEvent::DragStarted(Box::new(drag), ghost));
+            });
+        })
     }
 
     fn move_row(&mut self, item: SidebarItem, direction: Direction, cx: &mut Context<Self>) {
@@ -1236,8 +888,8 @@ impl Shell {
         hub.update(cx, |hub, cx| hub.move_in_sidebar(moved, cx));
     }
 
-    fn scroll_to_neighbor(&mut self, item: SidebarItem, direction: Direction, cx: &App) {
-        let sections = self.listed(cx);
+    fn scroll_to_neighbor(&self, item: SidebarItem, direction: Direction, cx: &App) {
+        let sections = self.sections(cx);
         let mut rows = sections.iter().flat_map(|section| &section.rows);
         let moved = rows.find(|row| row.item == item).map(|row| row.thread);
         let Some(neighbor) = sidebar::next(&sections, moved, direction) else {
@@ -1246,33 +898,165 @@ impl Shell {
         let (row, list) = (self.spots.of(row_id(neighbor)), self.spots.of("threads"));
         let above = (list.top() - row.top() + PAST_EDGE).max(px(0.));
         let below = (row.bottom() - list.bottom() + PAST_EDGE).max(px(0.));
-        let mut offset = self.sidebar_scroll.offset();
+        let mut offset = self.scroll.offset();
         offset.y += above - below;
-        self.sidebar_scroll.set_offset(offset);
+        self.scroll.set_offset(offset);
     }
+}
 
-    pub fn copy_link_to(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the menu is gone, so a toast says it"
-        )]
-        cx.write_to_clipboard(ClipboardItem::new_string(meh_client::link_to(thread)));
-        self.done_unseen("Copied the link", cx);
-    }
-
-    pub fn archive_or_ask(
-        &mut self,
-        thread: ThreadId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let archives = ArchiveThread { thread };
-        let Some(asks) = questions::before_archiving(&self.hub.read(cx).index, thread) else {
-            return self.put_away(archives, window, cx);
+impl Render for SidebarView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(all(test, target_os = "linux"))]
+        {
+            self.renders += 1;
+        }
+        self.forget_places();
+        let content = self.computed.content();
+        let body = match &content.body {
+            Body::Settings(pages) => self.render_settings(pages, cx),
+            Body::Threads(threads) => self.render_threads(threads, cx),
         };
-        let archive = then(move |shell, window, cx| shell.put_away(archives, window, cx));
-        self.confirm(asks.title, asks.text, asks.button, archive, window, cx);
+        let sky = (window.viewport_size().height >= SHORTEST_WITH_A_SKY).then(|| {
+            self.horizon
+                .render(content.needs_you, content.is_new_thread, cx)
+        });
+        let connection = content.connection.as_ref();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .text_size(ui::text::CONTROL)
+            .children(body)
+            .children(sky)
+            .children(connection.map(|its| footer::connection_line(its, content.shows_trouble, cx)))
+            .child(self.render_footer(&content.footer, cx))
     }
+}
+
+fn opens_menu(pressed: &Keystroke) -> bool {
+    pressed.key == "menu" || (pressed.key == "f10" && pressed.modifiers.shift)
+}
+
+fn show_artifact_menu_on_click(
+    button: Stateful<Div>,
+    artifact: ArtifactId,
+    place: ArtifactMenuPlace,
+    spot: SharedString,
+    cx: &mut Context<SidebarView>,
+) -> Stateful<Div> {
+    button.on_click(cx.listener(move |view, _, _, cx| {
+        cx.stop_propagation();
+        let at = view.spots.menu(spot.clone());
+        cx.emit(SidebarEvent::ShowArtifactMenu {
+            artifact,
+            place,
+            at,
+        });
+    }))
+}
+
+fn render_automations(its: &Automations, cx: &mut Context<SidebarView>) -> Stateful<Div> {
+    let look = look(cx);
+    let (is_open, needs_attention) = (its.is_open, its.needs_attention);
+    let count_badge = (its.unreviewed > 0).then(|| {
+        div()
+            .flex_none()
+            .px(px(6.))
+            .py(px(1.))
+            .rounded_full()
+            .bg(look.raise_2)
+            .text_size(ui::text::NOTE)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(if needs_attention {
+                look.failed
+            } else {
+                look.news
+            })
+            .child(its.unreviewed.to_string())
+    });
+    let lead: AnyElement = div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_none()
+        .size(ICON_TILE)
+        .child(if needs_attention {
+            div()
+                .size(px(7.))
+                .rounded_full()
+                .bg(look.failed)
+                .into_any_element()
+        } else {
+            ui::icon(meh_client::icons::AUTOMATIONS)
+                .size(px(16.))
+                .text_color(if is_open { look.text } else { look.quiet })
+                .into_any_element()
+        })
+        .into_any_element();
+    ui::selectable_row(div().id("automations-rail"), "Automations", is_open, &look)
+        .role(Role::Link)
+        .flex()
+        .items_center()
+        .gap(px(9.))
+        .h(LINE)
+        .px(AROUND_WORDS)
+        .rounded(ui::corner::CONTROL)
+        .when(its.unreviewed > 0 || needs_attention, |row| {
+            row.font_weight(FontWeight::SEMIBOLD).text_color(look.text)
+        })
+        .child(lead)
+        .child(div().flex_1().min_w_0().truncate().child("Automations"))
+        .children(count_badge)
+        .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::Go(At::Automations))))
+}
+
+fn render_section_toggle(section: &SectionContent, cx: &mut Context<SidebarView>) -> Div {
+    let look = look(cx);
+    let group = section.group;
+    let is_folded = section.is_folded;
+    let does = if is_folded { "Expand" } else { "Collapse" };
+    let chevron = if is_folded {
+        "chevron-right"
+    } else {
+        "chevron-down"
+    };
+    let row_id = SharedString::from(format!("fold-{}", group.id()));
+    let group_name = SharedString::from(format!("section-head-{}", group.id()));
+    let hidden_urgent = section
+        .hides
+        .filter(|hidden| is_folded && hidden.state.is_for_you());
+    let hidden_mark = hidden_urgent.map(|hidden| ui::mark(hidden.state, false, &look, cx));
+    let accessible_name = match hidden_urgent {
+        Some(hidden) if !hidden.says.is_empty() => {
+            format!("{does} {}, {}", section.name, hidden.says)
+        }
+        _ => format!("{does} {}", section.name),
+    };
+    let show_chevron_at_rest = is_folded || group == Group::Other;
+    let chevron_el = ui::icon(chevron).size(px(11.)).text_color(look.faint);
+    let chevron_wrap = div()
+        .flex_none()
+        .when(!show_chevron_at_rest, |el| {
+            el.invisible()
+                .group_hover(group_name.clone(), |el| el.visible())
+        })
+        .child(chevron_el);
+    div().child(
+        ui::quiet_row(div().id(row_id), accessible_name, &look)
+            .group(group_name)
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .h(DISCLOSURE)
+            .px(AROUND_WORDS)
+            .rounded(ui::corner::CONTROL)
+            .text_size(ui::text::NOTE)
+            .font_weight(FontWeight::MEDIUM)
+            .child(div().min_w_0().truncate().child(section.name.clone()))
+            .child(chevron_wrap)
+            .children(hidden_mark)
+            .on_click(cx.listener(move |view, _, _, cx| view.toggle_section(group, cx))),
+    )
 }
 
 fn line(
@@ -1336,224 +1120,35 @@ fn line_with_unread(
         })
 }
 
-#[cfg(test)]
-mod unit_tests {
-    use super::*;
-    use meh_client::tabs::{Key, SpacePanel};
-    use meh_link::api::{Index, Listed, spaces::SpaceSummary};
-    use meh_proto::{
-        artifact::{ArtifactKind, ArtifactSummary},
-        id::{ArtifactId, DeviceId, ProfileId, SpaceId},
-        thread::{Summary, ThreadTarget},
-    };
-    use std::prelude::v1::test;
-
-    fn make_summary(title: &str, parent: Option<ThreadId>) -> Summary {
-        let mut summary = meh_testing::thread_summary(title, ProfileId::made_at(1), 1);
-        summary.parent = parent;
-        summary
+#[cfg(all(test, target_os = "linux"))]
+impl SidebarView {
+    fn threads(&self) -> Option<&Threads> {
+        match &self.computed.content().body {
+            Body::Threads(threads) => Some(threads),
+            Body::Settings(_) => None,
+        }
     }
 
-    fn make_space_index() -> (Index, SpaceId, ThreadId, ThreadId, SpaceId, ThreadId) {
-        let mut index = Index::default();
-        let worker = DeviceId::made_at(1);
-        let launch_id = SpaceId::made_at(10);
-        let launch_thread = ThreadId::made_at(11);
-        let launch_sub = ThreadId::made_at(12);
-        let home_id = SpaceId::made_at(20);
-        let home_thread = ThreadId::made_at(21);
-        let insert_space = |index: &mut Index, id: SpaceId, thread_id: ThreadId, name: &str| {
-            index.spaces.insert(
-                id,
-                SpaceSummary {
-                    thread_id,
-                    owner_device_id: worker,
-                    name: name.to_owned(),
-                    group: None,
-                    icon: None,
-                    linked_projects: Default::default(),
-                    inputs_rev: 0,
-                    has_begun: true,
-                    unavailable: false,
-                    deleting: false,
-                    memory_hash: None,
-                    files_rev: 0,
-                },
-            );
-            index.threads.insert(
-                thread_id,
-                Listed::new(worker, ThreadTarget::Space(id), make_summary(name, None)),
-            );
-        };
-        insert_space(&mut index, launch_id, launch_thread, "Launch");
-        insert_space(&mut index, home_id, home_thread, "Home");
-        index.threads.insert(
-            launch_sub,
-            Listed::new(
-                worker,
-                ThreadTarget::Space(launch_id),
-                make_summary("Sub", Some(launch_thread)),
-            ),
-        );
-        (
-            index,
-            launch_id,
-            launch_thread,
-            launch_sub,
-            home_id,
-            home_thread,
-        )
+    fn takes_a_dragged_artifact(&self) -> bool {
+        self.threads()
+            .is_some_and(|threads| threads.takes_a_dragged_artifact)
     }
 
-    fn insert_art(index: &mut Index, ts: u64, owner: ThreadId) -> ArtifactId {
-        let id = ArtifactId::made_at(ts);
-        index.artifacts.insert(
-            id,
-            ArtifactSummary {
-                id,
-                kind: ArtifactKind::Widget,
-                owner,
-                owner_device: None,
-                ownership_generation: 0,
-                name: format!("Art {ts}"),
-                icon: None,
-                latest_version: 1,
-                state_schema_version: 1,
-                state_rev: 1,
-                has_errors: false,
-                is_sandboxed: false,
-                created_at_ms: 1,
-                updated_at_ms: 1,
-                archived_at_ms: None,
-            },
-        );
-        id
+    fn highlight_of(&self, artifact: ArtifactId) -> SidebarArtifactHighlight {
+        let sections = self.threads().into_iter().flat_map(|its| &its.sections);
+        let rows = sections.flat_map(|section| &section.rows);
+        let mut all = rows.filter_map(|row| row.artifacts.as_ref()).flatten();
+        all.find(|its| its.artifact.id == artifact)
+            .map_or(SidebarArtifactHighlight::None, |its| its.highlight)
     }
 
-    #[test]
-    fn space_artifact_highlight_distinguishes_open_split_and_hidden() {
-        let art_a = ArtifactId::made_at(1);
-        let art_b = ArtifactId::made_at(2);
-        let key_a = Key::Artifact(art_a);
-
-        assert_eq!(
-            compute_space_artifact_highlight(art_a, false, None, true, &[&key_a]),
-            SidebarArtifactHighlight::Split,
-            "active split artifact gets subtle Split highlight while Space row stays lit"
-        );
-        assert_eq!(
-            compute_space_artifact_highlight(art_b, false, None, true, &[&key_a]),
-            SidebarArtifactHighlight::None
-        );
-        assert_eq!(
-            compute_space_artifact_highlight(art_a, false, None, true, &[]),
-            SidebarArtifactHighlight::None,
-            "hidden split pane does not highlight the artifact row"
-        );
-        assert_eq!(
-            compute_space_artifact_highlight(art_a, false, Some(art_a), false, &[]),
-            SidebarArtifactHighlight::Main,
-            "standalone pinned At::Artifact gets Main highlight"
-        );
-        assert_eq!(
-            compute_space_artifact_highlight(art_a, true, None, true, &[&key_a]),
-            SidebarArtifactHighlight::None,
-            "trouble screen suppresses all sidebar artifact highlights"
-        );
-        assert_eq!(
-            compute_space_artifact_highlight(art_a, false, None, false, &[&key_a]),
-            SidebarArtifactHighlight::None,
-            "unselected parent Space never highlights split artifacts"
-        );
+    fn expand_artifacts(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
+        self.showing.expanded_artifacts.insert(thread);
+        self.refresh(cx);
     }
 
-    #[test]
-    fn sibling_click_stays_expanded_only_for_same_owner_artifact() {
-        let (mut index, _launch_id, launch_thread, launch_sub, _home_id, home_thread) =
-            make_space_index();
-        let launch_art = insert_art(&mut index, 100, launch_thread);
-        let home_art = insert_art(&mut index, 200, home_thread);
-        let other_art = insert_art(&mut index, 300, ThreadId::made_at(999));
-
-        let key_launch = Key::Artifact(launch_art);
-        let key_home = Key::Artifact(home_art);
-        let key_other = Key::Artifact(other_art);
-        let key_brief = Key::Space(SpacePanel::Brief);
-
-        assert!(
-            stays_expanded_on_thread_artifact(
-                &index,
-                false,
-                Some(launch_thread),
-                launch_thread,
-                Some(&key_launch),
-            ),
-            "viewing a Launch artifact expanded keeps sibling clicks in Launch expanded"
-        );
-        assert!(
-            stays_expanded_on_thread_artifact(
-                &index,
-                false,
-                Some(launch_sub),
-                launch_thread,
-                Some(&key_launch),
-            ),
-            "viewing a Launch artifact expanded on a Launch subthread stays expanded"
-        );
-        assert!(
-            !stays_expanded_on_thread_artifact(
-                &index,
-                false,
-                Some(launch_thread),
-                home_thread,
-                Some(&key_launch),
-            ),
-            "clicking an artifact in another Space opens in split rather than staying expanded"
-        );
-        assert!(
-            !stays_expanded_on_thread_artifact(
-                &index,
-                false,
-                Some(launch_thread),
-                launch_thread,
-                Some(&key_brief),
-            ),
-            "viewing a non-artifact (Brief) does not force artifact clicks to expand"
-        );
-        assert!(
-            !stays_expanded_on_thread_artifact(
-                &index,
-                false,
-                Some(launch_thread),
-                launch_thread,
-                Some(&key_other),
-            ),
-            "viewing another thread's artifact expanded does not count as a sibling artifact"
-        );
-        assert!(
-            !stays_expanded_on_thread_artifact(
-                &index,
-                false,
-                Some(launch_thread),
-                launch_thread,
-                None,
-            ),
-            "viewing Space conversation opens sidebar artifacts in split"
-        );
-        assert!(
-            !stays_expanded_on_thread_artifact(
-                &index,
-                true,
-                Some(launch_thread),
-                launch_thread,
-                Some(&key_launch),
-            ),
-            "trouble screen does not stay expanded"
-        );
-        assert!(
-            !stays_expanded_on_thread_artifact(&index, false, None, home_thread, Some(&key_home),),
-            "non-thread view (e.g. standalone At::Artifact) opens Space artifacts in split"
-        );
+    pub fn showing_mut(&mut self) -> &mut Showing {
+        &mut self.showing
     }
 }
 
@@ -1562,8 +1157,10 @@ mod tests {
     use super::*;
     use crate::{
         linux::mock_shell::{draws, runs_in_a_window},
+        overlays::{Kind, Overlay},
         tab_drag::DropTarget,
     };
+    use meh_client::sidebar::Page;
     use meh_client_mock::Scenario;
     use meh_proto::{
         artifact::{ArtifactKind, ArtifactSummary},
@@ -1708,8 +1305,9 @@ mod tests {
                             s.active_tab_drag(cx).is_some(),
                             "sidebar artifact drag is active"
                         );
-                        s.sidebar_pin_bounds
-                            .get()
+                        s.sidebar
+                            .read(cx)
+                            .pin_bounds()
                             .expect("Drop here to pin bounds are recorded")
                     })
                     .unwrap();
@@ -1757,7 +1355,9 @@ mod tests {
                 window
                     .update(cx, |_, window, cx| {
                         shell.update(cx, |shell, cx| {
-                            shell.showing.expanded_artifacts.insert(space_thread);
+                            shell.sidebar.update(cx, |sidebar, cx| {
+                                sidebar.expand_artifacts(space_thread, cx)
+                            });
                             shell.go(At::Thread(other_thread), window, cx);
                         });
                     })
@@ -1795,7 +1395,7 @@ mod tests {
                 let (dragging_pin_slot, viewport) = window
                     .update(cx, |_, window, cx| {
                         (
-                            shell.read(cx).is_dragging_pinnable_artifact(cx),
+                            shell.read(cx).sidebar.read(cx).takes_a_dragged_artifact(),
                             window.viewport_size(),
                         )
                     })
@@ -1887,7 +1487,7 @@ mod tests {
                 draws(3, window, cx).await;
 
                 let pin_bounds = cx
-                    .update(|cx| shell.read(cx).sidebar_pin_bounds.get())
+                    .update(|cx| shell.read(cx).sidebar.read(cx).pin_bounds())
                     .expect("Drop here to pin bounds are recorded");
                 dispatch(
                     PlatformInput::MouseMove(MouseMoveEvent {
@@ -2018,7 +1618,7 @@ mod tests {
                 let (target, row) = window
                     .update(cx, |_, _, cx| {
                         let shell = shell.read(cx);
-                        let rows = shell.sidebar_thread_rects.borrow();
+                        let rows = shell.sidebar.read(cx).thread_rects();
                         assert!(
                             rows.iter().all(|(thread, _)| *thread != owner),
                             "the thread that has it takes no drop"
@@ -2181,8 +1781,12 @@ mod tests {
                                 });
                                 cx.notify();
                             });
-                            shell.showing.expanded_artifacts.insert(launch_thread);
-                            shell.showing.expanded_artifacts.insert(home_thread);
+                            shell.sidebar.update(cx, |sidebar, cx| {
+                                sidebar.expand_artifacts(launch_thread, cx)
+                            });
+                            shell.sidebar.update(cx, |sidebar, cx| {
+                                sidebar.expand_artifacts(home_thread, cx)
+                            });
                             shell.go_to_conversation(launch_thread, window, cx);
                         });
                     })
@@ -2200,8 +1804,8 @@ mod tests {
                             s.is_split_expanded(),
                             s.is_right_pane_visible(window),
                             s.side.tabs.split_active_key().cloned(),
-                            s.space_artifact_highlight(art_a, true, window),
-                            s.space_artifact_highlight(art_b, true, window),
+                            s.sidebar.read(cx).highlight_of(art_a),
+                            s.sidebar.read(cx).highlight_of(art_b),
                         )
                     })
                     .unwrap();
@@ -2261,8 +1865,8 @@ mod tests {
                 );
                 assert_eq!(
                     window
-                        .update(cx, |_, window, cx| {
-                            shell.read(cx).space_artifact_highlight(art_a, true, window)
+                        .update(cx, |_, _, cx| {
+                            shell.read(cx).sidebar.read(cx).highlight_of(art_a)
                         })
                         .unwrap(),
                     SidebarArtifactHighlight::None,
@@ -2293,7 +1897,7 @@ mod tests {
                             s.is_split_expanded(),
                             s.side.tabs.split_active_key().cloned(),
                             s.is_right_pane_visible(window),
-                            s.space_artifact_highlight(art_a, true, window),
+                            s.sidebar.read(cx).highlight_of(art_a),
                         )
                     })
                     .unwrap();
@@ -2312,7 +1916,7 @@ mod tests {
                             s.is_split_expanded(),
                             s.side.tabs.split_active_key().cloned(),
                             s.is_right_pane_visible(window),
-                            s.space_artifact_highlight(art_a, true, window),
+                            s.sidebar.read(cx).highlight_of(art_a),
                         )
                     })
                     .unwrap();
@@ -2351,7 +1955,7 @@ mod tests {
                             s.is_split_expanded(),
                             s.side.tabs.split_active_key().cloned(),
                             s.is_right_pane_visible(window),
-                            s.space_artifact_highlight(art_b, true, window),
+                            s.sidebar.read(cx).highlight_of(art_b),
                         )
                     })
                     .unwrap();
@@ -2797,7 +2401,9 @@ mod tests {
                                 cx.notify();
                             });
                             shell.go(At::Thread(launch_thread), window, cx);
-                            shell.showing.expanded_artifacts.insert(home_thread);
+                            shell.sidebar.update(cx, |sidebar, cx| {
+                                sidebar.expand_artifacts(home_thread, cx);
+                            });
                         });
                     })
                     .unwrap();
@@ -2817,7 +2423,10 @@ mod tests {
                 let (launch_all, launch_at, launch_over) = cx.update(|cx| {
                     let s = shell.read(cx);
                     (
-                        s.showing.is_artifacts_showing_all(launch_thread, 7),
+                        s.sidebar
+                            .read(cx)
+                            .showing()
+                            .is_artifacts_showing_all(launch_thread, 7),
                         s.at,
                         s.over.is_some(),
                     )
@@ -2837,7 +2446,9 @@ mod tests {
                 assert!(
                     !cx.update(|cx| shell
                         .read(cx)
-                        .showing
+                        .sidebar
+                        .read(cx)
+                        .showing()
                         .is_artifacts_showing_all(launch_thread, 7)),
                     "Show less collapses back to 5"
                 );

@@ -1,4 +1,4 @@
-mod active_updates;
+pub(crate) mod active_updates;
 mod security;
 mod todos;
 
@@ -30,10 +30,7 @@ use meh_link::{
     },
     trust_alert::TrustAlert,
 };
-use meh_proto::{
-    id::{DeviceId, ThreadId},
-    thread::State,
-};
+use meh_proto::id::{DeviceId, ThreadId};
 use security::render_proof;
 use std::fmt;
 
@@ -160,46 +157,6 @@ impl AllNotifications {
 }
 
 impl Shell {
-    pub fn render_bell(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let look = look(cx);
-        let hub = self.hub.read(cx);
-        let news = notifications::news(&hub.index, hub.device);
-        let is_open = matches!(self.over, Some(Overlay::Notifications(_)));
-        let updating = meh_client::active_updates::mark(&self.underway(cx));
-        let says = match news {
-            Some(State::NeedsYou) => "Inbox, needs you",
-            Some(_) => "Inbox, new",
-            None if updating.is_some() => "Inbox, updating",
-            None => "Inbox",
-        };
-        let (mark, edge) = match news {
-            Some(state) => (Some(ui::mark(state, false, &look, cx)), 3.),
-            None => (updating.map(|mark| active_updates::ring(mark, &look)), 1.),
-        };
-        let on = is_open || (self.at == At::Notifications && !self.shows_trouble);
-        let icon = ui::icon(meh_client::icons::NOTIFICATIONS).text_color(if on {
-            look.text
-        } else {
-            look.quiet
-        });
-        let ring_bg = if on { look.pick } else { look.rail };
-        ui::icon_button_with(icon, "bell", says, &self.holes, cx)
-            .relative()
-            .when(on, |bell| bell.bg(look.pick))
-            .children(mark.map(|mark| {
-                div()
-                    .absolute()
-                    .top(px(edge))
-                    .right(px(edge))
-                    .p(px(1.5))
-                    .rounded_full()
-                    .bg(ring_bg)
-                    .child(mark)
-            }))
-            .child(self.spots.record("bell".into()))
-            .on_click(cx.listener(|shell, _, window, cx| shell.show_unread(window, cx)))
-    }
-
     pub fn show_unread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.over, Some(Overlay::Notifications(_))) {
             return self.dismiss(window, cx);
@@ -221,7 +178,8 @@ impl Shell {
 
     pub fn step_notification(&mut self, by: isize, cx: &mut Context<Self>) {
         let lines = self.unread_lines(cx);
-        let above = usize::from(self.has_todos(cx)) + usize::from(!self.underway(cx).is_empty());
+        let above = usize::from(self.has_todos(cx))
+            + usize::from(!active_updates::underway(self.hub.read(cx)).is_empty());
         let Some(Overlay::Notifications(popover)) = &mut self.over else {
             return;
         };

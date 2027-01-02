@@ -141,6 +141,20 @@ impl Fields {
     }
 }
 
+impl AppState {
+    pub(crate) fn has_something_waiting(&self, page: Page, is_adding_a_device: bool) -> bool {
+        match page {
+            Page::Devices => self.a_device_needs_you(is_adding_a_device),
+            Page::Extensions => meh_client::extensions::one_needs_setup(&self.index),
+            Page::Skills => {
+                let mut sources = meh_client::skills::sources(&self.index).into_iter();
+                sources.any(|source| source.is.review.is_some())
+            }
+            _ => false,
+        }
+    }
+}
+
 impl Shell {
     pub fn arrive_at_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.at.page() != Some(Page::Extensions) {
@@ -259,9 +273,10 @@ impl Shell {
 
     pub fn render_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let at = self.at;
+        let (hub, is_adding) = (self.hub.read(cx), self.is_adding_a_device());
         let tabs =
             Page::ALL.map(|page| {
-                let waits = self.has_something_waiting(page, cx);
+                let waits = hub.has_something_waiting(page, is_adding);
                 ui::choice(page.name(), page.name(), at.page() == Some(page), cx)
                     .gap(px(7.))
                     .children(waits.then(|| needs_you(cx)))

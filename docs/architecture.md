@@ -96,6 +96,8 @@ A new top-level screen is its own GPUI `Entity` implementing `Render`, like `Act
 
 This costs a small amount of wiring in `Shell::new` and a lifecycle hook when the view enters, leaves, or switches gateways. In return, the view can be understood, tested, and changed without reading or mutating the rest of the window. Older screens in `meh-app/src/settings.rs` and `meh-app/src/setup.rs` still attach methods directly to `Shell` and share `settings::Fields`; don't copy that pattern for new screens, and extract an older screen into an `Entity` view when you rework it.
 
+A part of the window that stays visible while others change, such as the sidebar, also implements `ComputedView` from `meh-app/src/shell/view.rs`. It computes everything it shows into one comparable value when `AppState` or its inputs from `Shell` change, and notifies only if that value differs. `Shell` then draws it with `reused`, so GPUI keeps its last frame while you type or scroll elsewhere. The cost is that its `render` may read only that value and its own state: anything else it reads won't redraw it when it changes.
+
 ### Draft-backed text inputs
 
 Text inputs that save a draft to `ClientState` go through `meh-app/src/draft_field.rs` instead of duplicating `TextareaState` or `InputState` sync logic in each view. Multiline draft fields use `DraftTextarea`, which bundles the `TextareaState` with its last reconciled text and composition state, pauses draft writes during IME composition, and reconciles edits on change and before sending. Single-line draft inputs use `sync_input_from_draft`, `sync_input_to_draft`, and `input_text_for_submit`.

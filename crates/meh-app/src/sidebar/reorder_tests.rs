@@ -64,7 +64,7 @@ impl Its<'_> {
 
     fn rows(&mut self, group: Group) -> Vec<ThreadId> {
         self.does(|shell, _, cx| {
-            let sections = shell.listed(cx);
+            let sections = shell.sidebar.read(cx).sections(cx);
             let section = sections.into_iter().find(|its| its.group == group);
             let rows = section.map(|section| section.rows).unwrap_or_default();
             rows.into_iter().map(|row| row.thread).collect()
@@ -72,12 +72,15 @@ impl Its<'_> {
     }
 
     async fn folds(&mut self, group: Group) {
-        self.does(|shell, _, cx| shell.toggle_section(group, cx));
+        self.does(|shell, _, cx| {
+            let sidebar = shell.sidebar.clone();
+            sidebar.update(cx, |sidebar, cx| sidebar.toggle_section(group, cx));
+        });
         draws(2, self.window, self.cx).await;
     }
 
     fn at(&mut self, spot: Spot) -> Point<Pixels> {
-        self.does(|shell, _, _| {
+        self.does(|shell, _, cx| {
             let in_row = |thread, down| {
                 let row = shell.spots.of(row_id(thread));
                 point(row.center().x, row.top() + row.size.height * down)
@@ -87,7 +90,7 @@ impl Its<'_> {
                 Spot::Middle(thread) => in_row(thread, 0.5),
                 Spot::Bottom(thread) => in_row(thread, 0.9),
                 Spot::Heading(group) => {
-                    let rects = shell.sidebar_rects.borrow();
+                    let rects = shell.sidebar.read(cx).rects.borrow();
                     let section = rects.iter().find(|its| its.group == group);
                     let bounds = section.expect("it's shown during a drag").bounds;
                     point(bounds.center().x, bounds.top() + px(10.))
@@ -155,14 +158,17 @@ impl Its<'_> {
 
     fn lands(&mut self) -> Option<SidebarDrop> {
         self.does(|shell, _, cx| {
+            let DropTarget::SidebarRow(drop) = shell.tab_drag_target(cx)? else {
+                return None;
+            };
             let groups = [Group::Spaces, Group::Pinned, Group::Recent, Group::Other];
-            groups.iter().find_map(|its| shell.row_drop_over(*its, cx))
+            groups.into_iter().find_map(|its| drop.over(its))
         })
     }
 
     fn shows_slot_to_pin(&mut self) -> bool {
-        self.does(|shell, _, _| {
-            let rects = shell.sidebar_rects.borrow();
+        self.does(|shell, _, cx| {
+            let rects = shell.sidebar.read(cx).rects.borrow();
             rects.iter().any(|its| its.group == Group::Pinned)
         })
     }
@@ -183,11 +189,11 @@ impl Its<'_> {
 
     async fn scrolls_by(&mut self, down: Pixels) {
         self.does(|shell, _, cx| {
-            let offset = shell.sidebar_scroll.offset();
-            shell
-                .sidebar_scroll
-                .set_offset(offset - point(px(0.), down));
-            cx.notify();
+            shell.sidebar.update(cx, |sidebar, cx| {
+                let offset = sidebar.scroll.offset();
+                sidebar.scroll.set_offset(offset - point(px(0.), down));
+                cx.notify();
+            });
         });
         draws(3, self.window, self.cx).await;
     }
@@ -492,7 +498,9 @@ fn an_artifact_is_dropped_on_a_thread_in_a_scrolled_list() {
                 .find(|it| it.archived_at_ms.is_none());
             let artifact = artifact.expect("the mock has an artifact").id;
             let owner = meh_client::sidebar::owner_of_artifact(index, artifact).unwrap();
-            shell.showing.expanded_artifacts.insert(owner);
+            shell
+                .sidebar
+                .update(cx, |sidebar, cx| sidebar.expand_artifacts(owner, cx));
             (artifact, owner)
         });
         its.does(|_, window, _| window.resize(size(px(1100.), px(420.))));
@@ -509,8 +517,8 @@ fn an_artifact_is_dropped_on_a_thread_in_a_scrolled_list() {
         assert!(list.contains(&row.center()), "{row:?} in {list:?}");
         its.picks_up_at(row.center()).await;
         its.scrolls_by(px(20.)).await;
-        let (target, to) = its.does(|shell, _, _| {
-            let rows = shell.sidebar_thread_rects.borrow();
+        let (target, to) = its.does(|shell, _, cx| {
+            let rows = shell.sidebar.read(cx).thread_rects();
             assert!(rows.iter().all(|(thread, _)| *thread != owner));
             let shown = rows.iter().rfind(|(_, row)| row.size.height > px(20.));
             let (thread, row) = shown.expect("a thread takes the artifact");
@@ -520,8 +528,8 @@ fn an_artifact_is_dropped_on_a_thread_in_a_scrolled_list() {
         let is_over = |its: &mut Its| its.does(|shell, _, cx| shell.tab_drag_target(cx));
         assert_eq!(is_over(its), Some(DropTarget::SidebarThread(target)));
         its.scrolls_by(px(-31.)).await;
-        let target = its.does(|shell, _, _| {
-            let rows = shell.sidebar_thread_rects.borrow();
+        let target = its.does(|shell, _, cx| {
+            let rows = shell.sidebar.read(cx).thread_rects();
             rows.iter().find(|(_, row)| row.contains(&to)).unwrap().0
         });
         assert_eq!(is_over(its), Some(DropTarget::SidebarThread(target)));
@@ -637,7 +645,7 @@ fn a_row_moved_by_its_keys_stays_in_view() {
             }
             assert_eq!(its.rows(Group::Pinned)[last], first);
         }
-        let most = its.does(|shell, _, _| shell.sidebar_scroll.max_offset().y);
+        let most = its.does(|shell, _, cx| shell.sidebar.read(cx).scroll.max_offset().y);
         assert!(most > px(0.), "they don't all fit");
     });
 }

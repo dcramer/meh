@@ -11,7 +11,10 @@ use meh_client::{
 };
 use meh_link::api::{
     Scope,
-    threads::{DeleteThread, DeleteThreadWithArtifacts, DetachThread, RenameThread, RestoreThread},
+    threads::{
+        ArchiveThread, DeleteThread, DeleteThreadWithArtifacts, DetachThread, PinThread,
+        RenameThread, RestoreThread,
+    },
 };
 use meh_proto::id::ThreadId;
 
@@ -33,6 +36,33 @@ fn key_of(action: Action) -> Option<char> {
 }
 
 impl Shell {
+    pub fn pin(&mut self, thread: ThreadId, pinned: bool, cx: &mut Context<Self>) {
+        self.tell(PinThread { thread, pinned }, cx);
+    }
+
+    pub fn copy_link_to(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the menu is gone, so a toast says it"
+        )]
+        cx.write_to_clipboard(ClipboardItem::new_string(meh_client::link_to(thread)));
+        self.done_unseen("Copied the link", cx);
+    }
+
+    pub fn archive_or_ask(
+        &mut self,
+        thread: ThreadId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let archives = ArchiveThread { thread };
+        let Some(asks) = questions::before_archiving(&self.hub.read(cx).index, thread) else {
+            return self.put_away(archives, window, cx);
+        };
+        let archive = then(move |shell, window, cx| shell.put_away(archives, window, cx));
+        self.confirm(asks.title, asks.text, asks.button, archive, window, cx);
+    }
+
     pub fn show_thread_menu(
         &mut self,
         thread: ThreadId,

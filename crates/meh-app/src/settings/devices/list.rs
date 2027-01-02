@@ -1,5 +1,6 @@
 use super::{CANT_UPDATE, joined, load::says};
 use crate::{
+    app_state::AppState,
     logos,
     settings::{
         search::Search,
@@ -81,16 +82,17 @@ struct Line {
     chevron: &'static str,
 }
 
-impl Shell {
-    pub(crate) fn listed_devices(&self, cx: &App) -> Vec<DeviceId> {
-        let hub = self.hub.read(cx);
-        let gateway = self.gateway(cx);
-        let mut all: Vec<_> = hub.index.state.devices.iter().collect();
-        all.retain(|(id, _)| Some(**id) == gateway || devices::is_worker(&hub.index, **id));
+impl AppState {
+    pub(crate) fn listed_devices(&self) -> Vec<DeviceId> {
+        let (index, gateway) = (&self.index, self.gateway());
+        let mut all: Vec<_> = index.state.devices.iter().collect();
+        all.retain(|(id, _)| Some(**id) == gateway || devices::is_worker(index, **id));
         all.sort_by_key(|(id, device)| (Some(**id) != gateway, device.name.to_lowercase()));
         all.into_iter().map(|(id, _)| *id).collect()
     }
+}
 
+impl Shell {
     pub(super) fn device_list(
         &self,
         mut all: Vec<DeviceId>,
