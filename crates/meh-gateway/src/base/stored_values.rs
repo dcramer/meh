@@ -78,6 +78,8 @@ kinds! {
     StillOpenAccount "still_open_account" Delete,
     WaitingCommand "waiting_command" Delete,
     Wanted "wanted" Delete,
+    WebhookAddress "webhook_address" Delete,
+    WebhooksConnected "webhooks_connected" Delete,
     Todos "wanted_sign_ins" Delete,
 }
 

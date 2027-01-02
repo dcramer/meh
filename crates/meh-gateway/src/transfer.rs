@@ -398,6 +398,7 @@ impl Gateway {
             JobKind::EventPolls,
             JobKind::EventDeliveries,
             JobKind::EventAutomations,
+            JobKind::WebhookRelay,
         ];
         self.core().view().work(|work| work.hold(&kinds))
     }

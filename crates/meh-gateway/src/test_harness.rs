@@ -425,6 +425,7 @@ impl Bench {
             usage: _,
             todos,
             views: _,
+            webhooks: _,
         } = &core.parts;
         let states = DerivedStates::said_by_the_gateway(&core.index, now_ms());
         assert_eq!(core.index.states.as_ref(), Some(&states), "none is stale");

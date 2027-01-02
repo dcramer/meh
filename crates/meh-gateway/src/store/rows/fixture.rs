@@ -122,6 +122,7 @@ pub fn fill(path: &Path, those: &[Those]) {
         (ValueKind::Todos, "all", wanted.collect()),
         (ValueKind::ReceiptKey, "own", json!("a-key")),
         (ValueKind::Ran, &own, json!(now_ms())),
+        (ValueKind::WebhooksConnected, "connected", json!(1)),
     ] {
         insert_value(&db, kind, id, value);
     }
@@ -803,6 +804,11 @@ fn seed_stored_values(db: &Connection, its: &Those) {
             ValueKind::WaitingCommand,
             format!("{} {{\"npm\":\"acme\"}}", its.named("command")),
             json!({"version": "1.2.3", "get": {}}),
+        ),
+        (
+            ValueKind::WebhookAddress,
+            format!("mcp_events/{connector}/a1"),
+            json!({"key": "a", "signing_key": "b", "relay": "hooks.dev", "used_ms": now}),
         ),
         (
             ValueKind::Wanted,

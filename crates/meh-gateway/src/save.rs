@@ -10,6 +10,7 @@ use super::{
     components::{
         agents, artifacts, automations, connectors, events, exports, extensions, github, members,
         notifications, programs, projects, skills, spaces, threads, todos, updates, usage, views,
+        webhooks,
     },
     links::Links,
     shared::{
@@ -94,6 +95,7 @@ components! {
     usage: usage::Book,
     todos: todos::State,
     views: views::State,
+    webhooks: webhooks::State,
 }
 
 type Later = Box<dyn FnOnce(&mut Components)>;

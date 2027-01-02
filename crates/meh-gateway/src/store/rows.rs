@@ -57,7 +57,7 @@ const MADE_ANEW: [ValueKind; 3] = [
     ValueKind::SkillSource,
 ];
 
-const STILL_NAMED: [(What, &str, &str); 26] = [
+const STILL_NAMED: [(What, &str, &str); 27] = [
     (Device, "audit", "the log says who did what"),
     (Device, "gone", "its ID never comes back"),
     (Device, "kept: connector_key", "where a key came from"),
@@ -91,6 +91,11 @@ const STILL_NAMED: [(What, &str, &str); 26] = [
         "who waits for its events still has to be told",
     ),
     (Connector, "gone", "its ID never comes back"),
+    (
+        Connector,
+        "kept: webhook_address",
+        "its service may still send webhooks for two hours",
+    ),
     (Thread, "audit", "the log says who did what"),
     (Thread, "deletions", "its device still has to delete it"),
     (Thread, "kept: placed", "starting it again is refused"),

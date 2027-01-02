@@ -70,6 +70,7 @@ fn most(of: JobKind) -> Option<usize> {
         | JobKind::Permissions
         | JobKind::EventDeliveries
         | JobKind::EventAutomations
+        | JobKind::WebhookRelay
         | JobKind::PermissionOutcomes => None,
     }
 }

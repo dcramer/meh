@@ -6,6 +6,7 @@ use crate::{
         agents::{self, OpenAi},
         artifacts, automations, connectors, events, exports, extensions, github, members,
         notifications, programs, projects, skills, spaces, threads, todos, updates, usage, views,
+        webhooks,
     },
     now_ms,
     shared::{
@@ -62,6 +63,7 @@ pub fn load(
         usage,
         todos: todos::load(tx)?,
         views: views::load(tx)?,
+        webhooks: webhooks::load(tx)?,
     })
 }
 
@@ -118,6 +120,7 @@ pub fn show(view: &mut View) {
         usage: _,
         todos: _,
         views: _,
+        webhooks: _,
     } = view.parts();
     agents::show(view);
     sync::sign_ins(view);

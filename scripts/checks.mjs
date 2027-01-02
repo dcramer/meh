@@ -38,6 +38,7 @@ const ALSO_READ_BY = [
   { files: /^docs\/adapters\.md$/, crates: ['mehd'] },
   { files: /^crates\/meh-pages\/(shown\.html|view\.html|looks\.json)$/, crates: ['mehd', 'meh-client'] },
   { files: /^crates\/meh-link\/src\/api\//, crates: ['mehd'] },
+  { files: /^meh-webhook-relay\/wire\.json$/, crates: ['meh-gateway'] },
   { files: /^scripts\/install\.sh$/, crates: ['meh-desktop'] },
   { files: /^(scripts\/(version|oldest-macos)\.sh|crates\/meh-app\/macos\/Info\.plist)$/, crates: ['meh-version'] },
   { files: /^web\/conversation\/src\/model\/camera\.json$/, crates: ['meh-cards'] },

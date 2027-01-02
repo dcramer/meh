@@ -19,6 +19,7 @@ use meh_link::{
     shared::ToolOwner,
 };
 use meh_proto::extension::{ExtensionId, Package};
+use meh_testing::WebhookRelay;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -63,6 +64,7 @@ struct Known {
 struct Service {
     known: Arc<Mutex<Known>>,
     lets: Arc<Semaphore>,
+    relay: WebhookRelay,
 }
 
 fn sent(headers: &HeaderMap, name: &str) -> Option<String> {
@@ -72,6 +74,9 @@ fn sent(headers: &HeaderMap, name: &str) -> Option<String> {
 
 impl Service {
     async fn answers(self, to: String, request: Request) -> Response {
+        if to.starts_with("hooks.acme.dev/") {
+            return self.relay.answers(request).await;
+        }
         let query = request.uri().query().map(|its| format!("?{its}"));
         let url = format!("https://{to}{}", query.unwrap_or_default());
         if to == "acme.dev/token" || to == "sentry.io/oauth/token/" {
@@ -163,6 +168,16 @@ pub fn package(change: impl FnOnce(&mut Value)) -> Package {
     Package::new(all.to_string(), "export default {};")
 }
 
+pub fn webhook_relay() -> Package {
+    package(|its| {
+        its["api"] = json!(23);
+        its["hosts"] = json!(["hooks.acme.dev"]);
+        its["webhook_relay"] = json!(true);
+        its["account"]["resource"] = json!("https://hooks.acme.dev");
+        its["account"]["hosts"] = json!({"hooks.acme.dev": "Bearer"});
+    })
+}
+
 impl Acme {
     pub async fn opens() -> (Self, Bench) {
         let known = Known {
@@ -181,6 +196,7 @@ impl Acme {
         let service = Service {
             known: Arc::new(Mutex::new(known)),
             lets: Arc::new(Semaphore::new(1)),
+            relay: WebhookRelay::at("https://hooks.acme.dev"),
         };
         let answers = service.clone();
         let internet = on_the_internet(move |to, request| answers.clone().answers(to, request));
@@ -194,6 +210,10 @@ impl Acme {
         };
         its.keeps(package(|_| ()));
         (its, bench)
+    }
+
+    pub fn relay(&self) -> WebhookRelay {
+        self.service.relay.clone()
     }
 
     pub fn caller(&self) -> Caller {

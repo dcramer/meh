@@ -73,6 +73,7 @@ pub fn connected(view: &mut View, worker: DeviceId) {
         usage: _,
         todos: _,
         views: _,
+        webhooks: _,
     } = view.parts();
     agents::connected(view, worker);
     exports::there_is_more(view);
@@ -152,6 +153,7 @@ pub fn disconnected(core: &mut Core, worker: DeviceId) {
         usage: _,
         todos: _,
         views: _,
+        webhooks: _,
     } = view.parts();
     connectors::show_each(&mut view);
     skills::follow(&mut view);
