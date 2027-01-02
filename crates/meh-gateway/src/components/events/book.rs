@@ -672,11 +672,13 @@ impl Book {
     }
 
     pub fn listen(&mut self, asked: Subscribed, thread: ThreadId, now_ms: u64) {
-        let id = self.open(asked, now_ms);
-        let listener = self.listeners.entry((id, thread)).or_default();
-        if listener.is_automatic {
+        let known = self.find(&asked).map(|id| (id, thread));
+        let listener = known.and_then(|known| self.listeners.get(&known));
+        if listener.is_some_and(|its| its.is_automatic) {
             return;
         }
+        let id = self.open(asked, now_ms);
+        let listener = self.listeners.entry((id, thread)).or_default();
         listener.is_automatic = true;
         if listener.waits.is_empty() {
             listener.membership = Membership::joins_at(now_ms);

@@ -831,6 +831,18 @@ fn an_event_thats_refused_again_and_again_rests_after_each_time() {
 }
 
 #[test]
+fn a_thread_that_listens_already_still_hears_that_it_missed_something() {
+    let (book, ids) = listening(&["created"]);
+    let mut desk = Desk { book, id: ids[0] };
+    desk.polls(page(None, [event("a", START)]), START);
+    let later = START + 3 * HOUR;
+    desk.book.listen(asked("created"), thread(1), later);
+    desk.book.settle_automatic(thread(1), desk.id, false, None);
+    desk.polls(page(None, [event("b", later)]), later);
+    assert_eq!((desk.heard(1), desk.missed(1)), (vec!["b"], Some(START)));
+}
+
+#[test]
 fn what_another_account_was_answered_is_taken_unless_its_polled_meanwhile() {
     let (book, ids) = listening(&["created"]);
     let mut desk = Desk { book, id: ids[0] };
