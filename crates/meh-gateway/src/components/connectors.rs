@@ -1,6 +1,7 @@
 mod add_server;
 mod adding;
 mod connecting;
+mod conversation;
 mod discovery;
 pub mod icons;
 mod keys;
