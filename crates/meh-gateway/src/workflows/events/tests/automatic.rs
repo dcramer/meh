@@ -174,6 +174,22 @@ async fn threads_listen_only_while_the_extension_is_on_and_used_there() {
 }
 
 #[tokio::test]
+async fn an_extensions_event_is_listed_once_beside_a_connectors() {
+    let office = Office::with_thread_events(json!([])).await;
+    let listed = list(&office.gateway, office.worker.id, office.threads[0]).await;
+    let listed = listed.unwrap().into_iter();
+    let listed: Vec<_> = listed.map(|its| (its.whose, its.name)).collect();
+    let extension: ExtensionId = TICKETS.parse().unwrap();
+    assert_eq!(
+        listed,
+        [
+            (connector().into(), CREATED.to_owned()),
+            (extension.into(), CREATED.to_owned()),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn an_event_that_needs_what_a_thread_lacks_is_left_out() {
     let events = json!([
         {"event": "ticket.closed", "arguments": {"repository": "{repository}"}},
