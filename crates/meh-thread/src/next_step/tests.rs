@@ -494,3 +494,58 @@ fn only_auto_wait_holds_while_asking_a_person() {
         PendingOutcome::Starts
     );
 }
+
+#[test]
+fn an_event_wakes_only_a_thread_thats_free() {
+    let event = || item("event", ItemKind::Event, true);
+    let held_event = || item("event", ItemKind::Event, false);
+    let in_state = |state, thread| ThreadInput { state, ..thread };
+    check([
+        ("it rests", with([event()]), start_counted(["event"])),
+        ("it may not wake now", with([held_event()]), Rest),
+        (
+            "it works, and would take more",
+            in_state(LISTENING, with([event()])),
+            Wait,
+        ),
+        (
+            "other news goes mid-turn without it",
+            in_state(LISTENING, with([event(), ended_wait()])),
+            steer(["ended wait"]),
+        ),
+        (
+            "it asks a person",
+            ThreadInput {
+                asks_a_person: true,
+                ..with([event()])
+            },
+            Rest,
+        ),
+        ("it's paused", in_state(Paused, with([event()])), Rest),
+        (
+            "you stopped it",
+            ThreadInput {
+                waits_for_you: Some(YouStoppedIt),
+                ..with([event()])
+            },
+            Rest,
+        ),
+        (
+            "its agent is off",
+            ThreadInput {
+                is_agent_off: true,
+                ..with([event()])
+            },
+            Rest,
+        ),
+        (
+            "your message takes it along",
+            with([held_event(), yours()]),
+            start(["event", "yours"]),
+        ),
+    ]);
+    assert_eq!(
+        coming(&[event()], Some(YouStoppedIt), false, false, false),
+        PendingOutcome::Nothing
+    );
+}

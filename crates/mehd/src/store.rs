@@ -47,8 +47,8 @@ use meh_proto::{
     usage_totals::UsageTotals,
 };
 use meh_thread::{
-    Approval, ClientCursor, Edits, GoalTurns, Hold, Interrupt, ItsPullRequest, Question,
-    RetryCounts, StaleReason, TurnAccounting, Withdraws,
+    Approval, ClientCursor, Edits, EventWakes, GoalTurns, Hold, Interrupt, ItsPullRequest,
+    Question, RetryCounts, StaleReason, TurnAccounting, Withdraws,
 };
 use output::{Output, Printed, Stays, expiry::ExpiryState, migration, that_stayed};
 pub use output::{STEPS as OUTPUT_STEPS, migration::MadeSmall};
@@ -115,7 +115,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 const WAITS: Duration = Duration::from_secs(5);
 const QUERIES_KEPT_READY: usize = 128;
 
-pub const STEPS: [Step; 61] = [
+pub const STEPS: [Step; 62] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -251,6 +251,7 @@ pub const STEPS: [Step; 61] = [
     ]),
     Step::Sql(server_names::STEP),
     Step::Saves(&["Awaited: event"]),
+    Step::Saves(&["Body: events"]),
 ];
 
 const LISTS_ALL_IT_JUST_HEARD: &str = "
@@ -357,6 +358,8 @@ pub struct Local {
     pub names_its_branch: bool,
     #[serde(default)]
     pub wakes: u32,
+    #[serde(default, skip_serializing_if = "EventWakes::is_empty")]
+    pub event_wakes: EventWakes,
     #[serde(default, skip_serializing_if = "GoalTurns::is_plain")]
     pub goal_turns: GoalTurns,
     #[serde(default, skip_serializing_if = "RetryCounts::is_empty")]
@@ -435,6 +438,7 @@ impl Local {
 
     pub fn is_free_again(&mut self) {
         self.wakes = 0;
+        self.event_wakes.hears_a_person();
         self.goal_turns = GoalTurns::default();
         self.tries.clear();
     }

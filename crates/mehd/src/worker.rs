@@ -52,15 +52,15 @@ use meh_proto::{
     compact_events::Turn,
     content::Block,
     event::{
-        Archived, CutOff, Event, EventKind, Live, ModelChoice, Offer, SecretRequest, Sender,
-        StepMcp, SuggestionEnd, Usage, Wait,
+        Archived, CutOff, Event, EventKind, EventOutcome, Live, ModelChoice, Offer, SecretRequest,
+        Sender, StepMcp, SuggestionEnd, Usage, Wait,
     },
     excerpt,
     extension::ExtensionMetadata,
     goal::GoalEnd,
     id::{
-        BlobId, DeviceId, EditId, MessageId, PermissionId, ProfileId, ProjectId, QuestionId,
-        SecretRequestId, SpaceId, SuggestionId, ThreadId, WaitId,
+        BlobId, DeviceId, EditId, EventSubscriptionId, MessageId, PermissionId, ProfileId,
+        ProjectId, QuestionId, SecretRequestId, SpaceId, SuggestionId, ThreadId, WaitId,
     },
     pr::PrDetail,
     quota::Reading,
@@ -270,6 +270,14 @@ pub struct AskedPermission {
     pub tool_call: Option<SavedToolCall>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArrivedEvents {
+    pub subscription: EventSubscriptionId,
+    pub connector: String,
+    pub event: String,
+    pub outcome: EventOutcome,
+}
+
 enum Command {
     Send {
         id: Option<MessageId>,
@@ -330,6 +338,7 @@ enum Command {
         item: NewItem,
     },
     Know(ExternalUpdate),
+    TakeEvents(ArrivedEvents),
     Wait {
         waits: Vec<Wait>,
         tool_call: Option<SavedToolCall>,
@@ -1803,6 +1812,10 @@ impl Worker {
 
     pub async fn know(&self, thread: ThreadId, fact: ExternalUpdate) -> Result<()> {
         self.ask(thread, Command::Know(fact)).await
+    }
+
+    pub async fn take_events(&self, thread: ThreadId, arrived: ArrivedEvents) -> Result<()> {
+        self.ask(thread, Command::TakeEvents(arrived)).await
     }
 
     pub fn put_news(&self, finished: Finished, work: Option<String>) -> Result<()> {

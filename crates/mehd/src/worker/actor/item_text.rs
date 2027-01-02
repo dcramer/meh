@@ -8,6 +8,7 @@ use crate::{
     store::inbox::{Body, GoesOn, Item, Kept},
     worker::suggestions,
 };
+use meh_automations::events::describe_thread_events;
 use meh_daemon_common::formatting::format_question;
 use meh_link::api::{Asks, Finished};
 use meh_proto::{
@@ -78,6 +79,12 @@ impl Item {
                  you can't do."
             ),
             Body::PullRequest(news) => news.words(),
+            Body::Events {
+                connector,
+                event,
+                outcome,
+                ..
+            } => describe_thread_events(event, connector, outcome),
             Body::GoOn { why, steps } => format_resume_prompt(*why, steps),
             Body::Lost {
                 by,
@@ -108,6 +115,7 @@ impl Body {
             Self::WaitOver { note, .. } => Some(note),
             Self::PullRequest(news) => Some(&news.news),
             Self::Over { .. }
+            | Self::Events { .. }
             | Self::WaitCancelled { .. }
             | Self::Goal { .. }
             | Self::Message { .. }
@@ -127,6 +135,7 @@ impl Body {
         match self {
             Self::Message { from, .. } | Self::Answer { from, .. } => from.as_ref(),
             Self::Over { .. }
+            | Self::Events { .. }
             | Self::WaitOver { .. }
             | Self::WaitCancelled { .. }
             | Self::Goal { .. }

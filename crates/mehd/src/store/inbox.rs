@@ -8,12 +8,13 @@ use super::{
     Local, Result, SavedOutcome, Store, StoreError, read_local, read_summary, retention_queries,
     subthread_summary,
 };
+use crate::now_ms;
 use meh_daemon_common::target_columns;
 use meh_link::api::Finished;
 use meh_proto::{
     content::{Block, texts},
-    event::{CutOff, Event, EventKind, Offer, ReplyTo, Sender, Wait},
-    id::{MessageId, PermissionId, QuestionId, SecretRequestId, ThreadId},
+    event::{CutOff, Event, EventKind, EventOutcome, Offer, ReplyTo, Sender, Wait},
+    id::{EventSubscriptionId, MessageId, PermissionId, QuestionId, SecretRequestId, ThreadId},
     thread::{Summary, ThreadTarget, WaitsForYou},
 };
 use meh_thread::{Hold, ItemKind, PendingOutcome, PrNews, Seen, coming};
@@ -83,6 +84,13 @@ pub enum Body {
         kept: Option<Kept>,
     },
     PullRequest(PrNews),
+    Events {
+        subscription: EventSubscriptionId,
+        connector: String,
+        event: String,
+        outcome: EventOutcome,
+        arrived_ms: u64,
+    },
     GoOn {
         why: GoesOn,
         #[serde(default)]
@@ -177,6 +185,7 @@ pub enum ItemChange {
     TakeBack(MessageId),
 }
 
+pub const EVENTS: &str = "events";
 pub const GO_ON: &str = "go-on";
 pub const PAST: &str = "past";
 pub const GOAL: &str = "goal";
@@ -273,9 +282,13 @@ fn whats_coming(db: &Connection, thread: ThreadId, summary: &Summary) -> Result<
     )?;
     let mut items = vec![];
     for row in query.query_map([thread.to_string()], raw)? {
-        let item = Item::read(row?).map(|item| item.known(&summary.waits));
-        items.extend(item.ok());
+        items.extend(Item::read(row?).ok());
     }
+    if items.iter().any(|item| item.arrived_ms().is_some()) {
+        let (local, now_ms) = (read_local(db, thread)?, now_ms());
+        items.retain(|item| item.may_wake(&local, now_ms));
+    }
+    let items: Vec<_> = items.iter().map(|its| its.known(&summary.waits)).collect();
     if items.is_empty() && !meh_thread::goes_on_for_its_goal(summary, false) {
         return Ok(PendingOutcome::Nothing);
     }
@@ -1086,6 +1099,24 @@ impl Item {
         })
     }
 
+    pub fn arrived_ms(&self) -> Option<u64> {
+        let Body::Events { arrived_ms, .. } = &self.body else {
+            return None;
+        };
+        Some(*arrived_ms)
+    }
+
+    pub fn wakes_at_ms(&self, local: &Local, now_ms: u64) -> Option<u64> {
+        local.event_wakes.next_ms(self.arrived_ms()?, now_ms)
+    }
+
+    pub fn may_wake(&self, local: &Local, now_ms: u64) -> bool {
+        self.arrived_ms().is_none()
+            || self
+                .wakes_at_ms(local, now_ms)
+                .is_some_and(|at| at <= now_ms)
+    }
+
     pub fn known(&self, waits: &[Wait]) -> meh_thread::QueuedItem {
         meh_thread::QueuedItem {
             id: self.id.clone(),
@@ -1118,6 +1149,7 @@ impl Item {
             Body::Goal { .. } => ItemKind::Goal,
             Body::Lost { .. } => ItemKind::Lost,
             Body::Past { .. } => ItemKind::Past,
+            Body::Events { .. } => ItemKind::Event,
             Body::WaitOver {
                 is_automatic: true, ..
             } => ItemKind::AutoWait,

@@ -3,6 +3,7 @@ mod agent_events;
 pub(super) mod delivery;
 mod elicitation;
 mod event_commit;
+mod events;
 mod expiring;
 pub(super) mod folder;
 mod goal;
@@ -138,6 +139,7 @@ impl Shared {
             is_quitting: false,
             settling: vec![],
             idle_close_at: None,
+            events_held_until_ms: None,
             stops_the_rest: false,
             gives_way_by: None,
             goes_now: BTreeMap::new(),
@@ -257,6 +259,7 @@ pub(super) struct Actor {
     is_quitting: bool,
     settling: Vec<oneshot::Sender<Result<()>>>,
     idle_close_at: Option<Instant>,
+    events_held_until_ms: Option<u64>,
     stops_the_rest: bool,
     gives_way_by: Option<Instant>,
     goes_now: BTreeMap<MessageId, bool>,
@@ -438,6 +441,7 @@ impl Actor {
             }
             let resume = self.resume_in();
             let a_wait_ends = self.a_wait_ends_in();
+            let events_wake = self.events_wake_in();
             let is_behind = self.unsaved.is_some();
             if self.can_exit_archived() && self.shared.leaves(self.thread, commands) {
                 return;
@@ -527,6 +531,7 @@ impl Actor {
                 result = await_probe(&mut self.session_probe) => self.handle_probe_result(&result),
                 () = sleep(resume), if resume.is_some() => self.resume(self.why_now()),
                 () = sleep(a_wait_ends), if a_wait_ends.is_some() => self.look_soon(false),
+                () = sleep(events_wake), if events_wake.is_some() => self.look_soon(false),
                 () = comes(writes_at) => {
                     self.writes_at = None;
                     if self.write_unsaved().is_ok() {
@@ -593,7 +598,13 @@ impl Actor {
         let has_output = self.process.has_said_more() || self.process.has_exited();
         let may_start = self.waiting.is_some() && self.shared.slots.has_come_to(self.thread);
         let is_now = |left: Option<Duration>| left.is_some_and(|left| left.is_zero());
-        let comes_now = is_now(self.resume_in()) || is_now(self.a_wait_ends_in());
+        let comes_now = [
+            self.resume_in(),
+            self.a_wait_ends_in(),
+            self.events_wake_in(),
+        ]
+        .into_iter()
+        .any(is_now);
         let is_due = |at: Option<Instant>| at.is_some_and(|at| at <= Instant::now());
         let times = [
             self.idle_close_at,
@@ -727,6 +738,7 @@ impl Actor {
                 self.commit(named)?;
             }
             Command::Tell { events, item } => self.tell(events, item)?,
+            Command::TakeEvents(arrived) => self.take_events(arrived)?,
             Command::Wait { waits, tool_call } => self.wait_for(waits, tool_call).await?,
             Command::CancelWait(id) => self.cancel_wait(id)?,
             Command::ChangeGoal(asked) => self.change_goal(&asked)?,
@@ -1925,6 +1937,11 @@ impl Actor {
         Some(Duration::from_millis(at.saturating_sub(now_ms())))
     }
 
+    fn events_wake_in(&self) -> Option<Duration> {
+        let at = self.events_held_until_ms.filter(|_| !self.is_behind())?;
+        Some(Duration::from_millis(at.saturating_sub(now_ms())))
+    }
+
     fn why_now(&self) -> GoesOn {
         if self.summary.as_stored().tries_again {
             return GoesOn::LimitMayBeOver;
@@ -1936,7 +1953,8 @@ impl Actor {
         let mut local = self.next_local();
         let is_held = local.hold.why().is_some();
         local.hold.next_turn_is_free |= !is_held;
-        let has_news = !is_held && self.waiting_items().iter().any(|item| item.starts);
+        let is_news = |item: &items::Item| item.starts && item.arrived_ms().is_none();
+        let has_news = !is_held && self.waiting_items().iter().any(is_news);
         let was_cut_off = self.summary.as_stored().cut_off.is_some();
         let says_so = local.hold.next_turn_is_free && !was_cut_off && !has_news;
         let goes_on = says_so.then(|| self.queue_resume_item(why));

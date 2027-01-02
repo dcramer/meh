@@ -1,7 +1,10 @@
 use super::{Actor, event_commit::stopped};
-use crate::store::{
-    Local, StoreError,
-    inbox::{Item, may_be_in_a_session},
+use crate::{
+    now_ms,
+    store::{
+        Local, StoreError,
+        inbox::{Item, may_be_in_a_session},
+    },
 };
 use meh_thread::{Account, DeliveryState, NextStep, RunnerState, ThreadInput, decide};
 
@@ -16,6 +19,8 @@ impl Actor {
         }
         let sign_in = self.newest_sign_in();
         let waiting = self.pending_inbox_items();
+        let events = waiting.as_deref().unwrap_or_default();
+        self.events_held_until_ms = self.holds_events_until(events);
         let thread = self.thread_snapshot(&waiting, &self.local, between);
         if self.shows_what_it_held_back(&thread) {
             return self.look_soon(between);
@@ -74,6 +79,10 @@ impl Actor {
             for item in &mut waiting {
                 item.starts &= !item.unheard().is_some_and(|it| it.is_a_try());
             }
+        }
+        let now_ms = now_ms();
+        for item in &mut waiting {
+            item.starts &= item.may_wake(&self.local, now_ms);
         }
         Ok(waiting)
     }

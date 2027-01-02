@@ -1,8 +1,12 @@
 use super::LocalDevice;
-use crate::{panels::extension::not_from_the_gateway, worker::WorkerError};
+use crate::{
+    panels::extension::not_from_the_gateway,
+    worker::{ArrivedEvents, WorkerError},
+};
 use meh_link::{
     api::{
         events::{AvailableEvent, EventReceipt},
+        thread_rpc::EventsArrived,
         worker_rpc,
     },
     rpc::RpcError,
@@ -111,6 +115,31 @@ impl LocalDevice {
         Ok(EventReceipt {
             is_over: waits.iter().all(|its| its.id != wait),
             taken: worker.look_up(|reads| reads.taken_outcome(thread, wait))?,
+        })
+    }
+
+    pub(super) async fn take_events(
+        &self,
+        thread: ThreadId,
+        arrived: EventsArrived,
+    ) -> Result<EventReceipt, WorkerError> {
+        let EventsArrived {
+            subscription,
+            connector,
+            event,
+            outcome,
+        } = arrived;
+        let taken = Some(outcome.taken());
+        let arrived = ArrivedEvents {
+            subscription,
+            connector,
+            event,
+            outcome,
+        };
+        self.worker().take_events(thread, arrived).await?;
+        Ok(EventReceipt {
+            is_over: true,
+            taken,
         })
     }
 }
