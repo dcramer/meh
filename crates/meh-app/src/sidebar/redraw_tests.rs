@@ -1,7 +1,7 @@
 use super::{NEW_MENU_BUTTON, SidebarEvent, row_id};
 use crate::{
     NextThread, ShowKeys,
-    linux::mock_shell::{draws, runs_in_a_window, until},
+    linux::mock_shell::{draws, runs_in_a_window, stops_motion, until},
     motion::Pace,
     shell::{At, Shell},
     tab_drag::DropTarget,
@@ -93,7 +93,7 @@ impl Its<'_> {
 
 fn runs(name: &str, test: impl AsyncFnOnce(&mut Its) + 'static) {
     runs_in_a_window(name, Scenario::Spaces, async |shell, window, cx| {
-        cx.update(|cx| cx.set_reduce_motion(true));
+        cx.update(stops_motion);
         window
             .update(cx, |_, window, _| {
                 window.resize(size(px(1200.), px(720.)));

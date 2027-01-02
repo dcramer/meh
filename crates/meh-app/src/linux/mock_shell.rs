@@ -8,6 +8,7 @@ use crate::{
 };
 use futures_channel::oneshot;
 use gpui_kit::{base::Root, *};
+use gtk::prelude::GtkSettingsExt as _;
 use meh_app_web::web;
 use meh_client_mock::{Pacing, Scenario};
 use meh_testing::{TestDir, blocks_until};
@@ -80,6 +81,12 @@ async fn opens(cx: &mut AsyncApp) -> (Entity<Shell>, AnyWindowHandle) {
     let root = window.downcast::<Root>().unwrap();
     let shell = root.read_with(cx, |root, _| root.view().clone()).unwrap();
     (shell.downcast().unwrap(), window)
+}
+
+pub fn stops_motion(cx: &mut App) {
+    cx.set_reduce_motion(true);
+    let system = gtk::Settings::default().unwrap();
+    system.set_gtk_enable_animations(false);
 }
 
 pub async fn until<T>(
