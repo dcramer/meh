@@ -392,12 +392,13 @@ struct IconButton: View {
     var cutout: Color?
     let action: () -> Void
     @Environment(\.look) private var look
+    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
         let dotCutout = isOn ? look.pick : (cutout ?? look.rail)
         Button(action: action) {
             Icon(name: icon, size: Size.iconAlone)
-                .foregroundStyle(isOn ? look.text : look.quiet)
+                .foregroundStyle(!isEnabled ? look.faint : isOn ? look.text : look.quiet)
                 .overlay(alignment: .topTrailing) {
                     if let unreadTone {
                         Circle()

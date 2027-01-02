@@ -228,6 +228,10 @@ private fun Menu(gateway: Gateway, card: ThreadCard, acts: Acts, thread: String,
         card.close()
         gateway.ask("set_conversation_view", "view" to if (isTranscript) "summary" else "transcript")
     }
+    CardLine("Find", mark = { Icon("search", 18.dp) }) {
+        card.close()
+        gateway.startFind(thread)
+    }
     for (group in acts.on(thread, info)) {
         Line()
         for (one in group) CardLine(one.name, mark = { Icon(one.icon, 18.dp) }) {

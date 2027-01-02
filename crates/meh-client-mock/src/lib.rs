@@ -78,12 +78,12 @@ use meh_link::{
             BeginEdit, CancelWait, ChooseModel, ClearGoal, CountExpiring, DeleteThread,
             DeleteThreadWithArtifacts, DeleteThreads, DeleteThreadsWithArtifacts, DetachThread,
             DismissQuestion, DontResume, EditGoal, EditMessage, EventList, ExpireThreads, Expiring,
-            GetBlob, GetThread, GetVersion, GiveSecret, InterruptThread, KeepNote, KeepThread,
-            LeaveEdit, LeftAlone, LetTrialRun, ListArchived, ListEvents, ListScreens, ListThings,
-            ListTurns, LookInFolder, MarkUnread, MoveMessage, PinThread, ReadThread, ReadTurn,
-            RemoveMessage, RenameThread, RestoreThread, ResumeGoal, SearchThreads, SearchTitles,
-            SendMessage, SendPaused, StartedThread, StopTask, StopThread, StopTrial, ThingPage,
-            ThreadsFound, UseScreen,
+            FindInThread, FoundInThread, GetBlob, GetThread, GetVersion, GiveSecret,
+            InterruptThread, KeepNote, KeepThread, LeaveEdit, LeftAlone, LetTrialRun, ListArchived,
+            ListEvents, ListScreens, ListThings, ListTurns, LookInFolder, MarkUnread, MoveMessage,
+            PinThread, ReadThread, ReadTurn, RemoveMessage, RenameThread, RestoreThread,
+            ResumeGoal, SearchThreads, SearchTitles, SendMessage, SendPaused, StartedThread,
+            StopTask, StopThread, StopTrial, ThingPage, ThreadsFound, UseScreen,
         },
         todos::{PutOff, What},
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
@@ -118,6 +118,7 @@ use serde_json::Value;
 use spaces::SpaceContents;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
+    convert::Infallible,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, Ordering},
@@ -1501,6 +1502,14 @@ impl Mock {
                     next: None,
                     widgets: BTreeMap::new(),
                 })
+            }
+            FindInThread::NAME => {
+                let asked: FindInThread = parse(body)?;
+                let world = self.lock();
+                let events = world.log(thread)?.events.iter().rev();
+                let events = events.take_while(|event| event.seq > asked.after);
+                let Ok(found) = FoundInThread::among(&asked.words, events.map(Ok::<_, Infallible>));
+                reply(&found)
             }
             SendMessage::NAME => {
                 let SendMessage {

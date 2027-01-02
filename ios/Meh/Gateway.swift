@@ -414,6 +414,10 @@ final class Gateway {
     var replyPickedFromPanel: String?
     var wentOn: WentOn?
     var found: SearchResults?
+    var findsIn: String?
+    var finding: Finding?
+    private(set) var findRequests = 0
+    var jumpsTo: String?
     var startOver: String?
     var left: String?
     var usage: Usage?
@@ -872,6 +876,26 @@ final class Gateway {
         tell(["ask": "jump_to", "thread": thread, "seq": said.seq, "words": said.words])
     }
 
+    func startFind(in thread: String) {
+        findRequests += 1
+        guard findsIn != thread else { return }
+        (findsIn, finding) = (thread, nil)
+    }
+
+    func find(_ words: String, in thread: String) {
+        tell(["ask": "find_words", "thread": thread, "words": words])
+    }
+
+    func findNext(older: Bool, in thread: String) {
+        tell(["ask": "find_step", "thread": thread, "older": older])
+    }
+
+    func endFind() {
+        guard let thread = findsIn else { return }
+        (findsIn, finding) = (nil, nil)
+        tell(["ask": "find_words", "thread": thread])
+    }
+
     func jumpToReply(thread: String) {
         tell(["ask": "jump_to_reply", "thread": thread])
     }
@@ -988,6 +1012,8 @@ final class Gateway {
             wentOn = WentOn(
                 thread: said["thread"] as? String, project: said["project"] as? String, from: said["from"] as? String
             )
+        case "finding":
+            if said["thread"] as? String == findsIn, let its = said["finding"] as? [String: Any] { finding = Finding(its) }
         case "found": found = Self.read(SearchResults.self, from: data)
         case "start_over": startOver = said["project"] as? String
         case "left": left = said["project"] as? String ?? ""

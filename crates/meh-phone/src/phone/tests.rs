@@ -1294,6 +1294,43 @@ fn the_phone_hears_when_back_closes_something_in_the_conversation() {
 }
 
 #[test]
+fn the_phone_finds_in_the_thread_it_shows_and_hears_what_to_say() {
+    let mut bench = bench();
+    let thread = showing(&mut bench, &json!([]));
+    let other = bench.thread(None);
+    let finding = json!({"words": "token", "says": "7 of 8", "can_step": true, "note": null});
+    says(
+        &mut bench,
+        thread,
+        json!({"call": "finding", "finding": finding}),
+    );
+    let heard = bench.heard();
+    let told = heard.iter().find(|said| said["heard"] == "finding");
+    let told = told.expect("it's told");
+    assert_eq!(
+        (&told["thread"], &told["finding"]),
+        (&json!(thread), &finding)
+    );
+
+    for asks in [
+        json!({"ask": "find_words", "words": "token"}),
+        json!({"ask": "find_step", "older": true}),
+        json!({"ask": "find_words"}),
+    ] {
+        let mut its = |thread: ThreadId| {
+            let mut asks = asks.clone();
+            asks["thread"] = json!(thread);
+            bench.ask(asks);
+            let scripts = bench.heard().into_iter();
+            scripts
+                .filter(|said| said.to_string().contains("find"))
+                .count()
+        };
+        assert_eq!((its(thread), its(other)), (1, 0), "{asks}");
+    }
+}
+
+#[test]
 fn what_a_page_said_before_it_crashed_is_heard_first_also_after_a_lock() {
     let mut bench = bench();
     showing(&mut bench, &json!([]));

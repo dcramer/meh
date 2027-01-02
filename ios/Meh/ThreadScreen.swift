@@ -48,22 +48,26 @@ struct ThreadScreen: View {
                     cover
                 }
                 VStack(spacing: 0) {
-                    if let next {
-                        NextBar(title: next.title) {
-                            gateway.answered.remove(thread)
-                            go(next.thread)
-                        }
-                    }
-                    if let info, let says = info.usageSays {
-                        UsageLine(words: says) { gateway.showsUsage = info.profile }
-                    }
-                    if let why = space?.unavailable {
-                        UnavailableBar(words: why)
-                    } else if !gateway.canOperate {
-                        UnavailableBar(words: "This \(Platform.device) can only read threads.", icon: nil)
+                    if gateway.findsIn == thread {
+                        FindBar(thread: thread)
                     } else {
-                        if let space, let info, space.picksItsModel { startsWith(info, space) }
-                        if info?.hasExpired == true { goesOn } else { composer }
+                        if let next {
+                            NextBar(title: next.title) {
+                                gateway.answered.remove(thread)
+                                go(next.thread)
+                            }
+                        }
+                        if let info, let says = info.usageSays {
+                            UsageLine(words: says) { gateway.showsUsage = info.profile }
+                        }
+                        if let why = space?.unavailable {
+                            UnavailableBar(words: why)
+                        } else if !gateway.canOperate {
+                            UnavailableBar(words: "This \(Platform.device) can only read threads.", icon: nil)
+                        } else {
+                            if let space, let info, space.picksItsModel { startsWith(info, space) }
+                            if info?.hasExpired == true { goesOn } else { composer }
+                        }
                     }
                 }
                 .frame(maxWidth: Column.reading + column.margin * 2)
@@ -78,7 +82,11 @@ struct ThreadScreen: View {
         }
         .onChange(of: look) { host.setGround(look) }
         .onChange(of: gateway.dragged) { Keyboard.dismiss() }
-        .onChange(of: thread) { stopping = false }
+        .onChange(of: thread) {
+            stopping = false
+            gateway.endFind()
+        }
+        .onDisappear { gateway.endFind() }
         .onChange(of: info?.canStop) { _, canStop in
             if canStop != true { stopping = false }
         }

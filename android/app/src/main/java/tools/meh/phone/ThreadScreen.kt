@@ -38,6 +38,7 @@ fun ThreadScreen(gateway: Gateway, card: ThreadCard, thread: String, trail: Trai
     val livesAway = if (info != null && !info.isThere) {
         "${info.workerName} is ${info.workerState.lowercase()}, and this conversation lives there"
     } else null
+    DisposableEffect(thread) { onDispose { gateway.endFind() } }
     BackHandler(gateway.canDismiss && !LocalCovered.current) { gateway.ask("dismiss") }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(look.ink)) {
@@ -54,7 +55,11 @@ fun ThreadScreen(gateway: Gateway, card: ThreadCard, thread: String, trail: Trai
                     "offline" -> Cover(livesAway?.let { "$it. It'll open once ${info?.workerName} is back." })
                 }
             }
-            Column(Modifier.widthIn(max = ReadingColumn.reading + column.margin * 2).fillMaxWidth()) {
+            if (gateway.findsIn == thread) {
+                Box(Modifier.widthIn(max = ReadingColumn.reading + column.margin * 2).fillMaxWidth()) {
+                    FindBar(gateway, thread, column, showSidebar)
+                }
+            } else Column(Modifier.widthIn(max = ReadingColumn.reading + column.margin * 2).fillMaxWidth()) {
                 if (next != null) {
                     NextBar(gateway.info(next)?.title.orEmpty(), column) {
                         gateway.answered.remove(thread)

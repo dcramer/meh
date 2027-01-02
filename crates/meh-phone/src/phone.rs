@@ -1661,6 +1661,16 @@ impl Actor {
                 self.jump_to(PendingJump { thread, seq, words });
             }
             Ask::JumpToReply { thread } => self.jump_to_reply(thread),
+            Ask::FindWords { thread, words } => {
+                if self.page.thread() == Some(thread) {
+                    self.page.find_words(words.as_deref());
+                }
+            }
+            Ask::FindStep { thread, older } => {
+                if self.page.thread() == Some(thread) {
+                    self.page.find_step(older);
+                }
+            }
             Ask::Dismiss => self.page.dismiss(),
             Ask::Say {
                 thread,

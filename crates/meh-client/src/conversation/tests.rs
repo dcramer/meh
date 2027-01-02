@@ -1725,6 +1725,30 @@ async fn a_late_answer_doesnt_stop_the_search_for_newer_words() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_page_that_crashed_finds_the_same_words_again() {
+    let mut threads = Threads::new();
+    let [thread, other] = ["a", "b"].map(|name| threads.thread(name, |_| {}));
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.shows(thread, vec![skips(1, 1)]);
+    let mut found_after_a_crash = |words: Option<&str>| {
+        bench.page.find_words(words);
+        bench.page.crashed();
+        bench.told_all();
+        bench.ready();
+        bench.told("findWords")
+    };
+    let [told] = found_after_a_crash(Some("needle")).try_into().unwrap();
+    assert_eq!(told["words"], "needle");
+    assert!(found_after_a_crash(None).is_empty());
+
+    bench.page.find_words(Some("needle"));
+    bench.told_all();
+    bench.shows(other, vec![skips(1, 1)]);
+    assert!(bench.told("findWords").is_empty(), "it was for the other");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_page_that_keeps_crashing_stays_away_until_another_thread_opens() {
     let mut threads = Threads::new();
     let [crashes, other] = ["a", "b"].map(|name| threads.thread(name, |_| {}));

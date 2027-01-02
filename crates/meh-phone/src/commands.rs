@@ -206,6 +206,15 @@ pub enum Ask {
     JumpToReply {
         thread: ThreadId,
     },
+    FindWords {
+        thread: ThreadId,
+        #[serde(default)]
+        words: Option<String>,
+    },
+    FindStep {
+        thread: ThreadId,
+        older: bool,
+    },
     Dismiss,
     OpenLink {
         url: String,
@@ -805,6 +814,8 @@ impl Ask {
             | Self::ReplyToMessage { .. }
             | Self::JumpTo { .. }
             | Self::JumpToReply { .. }
+            | Self::FindWords { .. }
+            | Self::FindStep { .. }
             | Self::Dismiss
             | Self::Watch { .. }
             | Self::UseScreen { .. }

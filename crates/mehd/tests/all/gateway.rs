@@ -1348,6 +1348,25 @@ async fn a_stream_leaves_out_what_steps_printed_and_opening_one_brings_it() {
         panic!("{log:?}");
     };
     assert_eq!(asked.result, [Block::text(PRINTED)]);
+
+    let find = async |words: &str, after| {
+        let words = words.to_owned();
+        let asked = FindInThread {
+            thread,
+            words,
+            after,
+        };
+        remote.app.ask(asked).await.unwrap()
+    };
+    let printed = find("result: failed", 0).await;
+    let counts = printed.matches.iter().map(|its| its.count);
+    assert_eq!(counts.collect::<Vec<_>>(), [1, 1], "once in each turn");
+    assert_eq!(printed.matches[0].seq, seq);
+    assert!(printed.through >= printed.matches[1].seq);
+    let newer = find("result: failed", seq).await;
+    assert_eq!(newer.matches, printed.matches[1..]);
+    assert_eq!(find("result: failed", printed.through).await.matches, []);
+    assert_eq!(find(" ", 0).await.matches, []);
 }
 
 #[tokio::test(flavor = "multi_thread")]
