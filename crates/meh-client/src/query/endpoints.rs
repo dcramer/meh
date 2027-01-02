@@ -23,7 +23,7 @@ use meh_link::api::threads::ListTurns;
 use meh_link::api::threads::LookInFolder;
 use meh_link::api::threads::ReadTurn;
 use meh_link::api::threads::SearchTitles;
-use meh_link::api::threads::{ListEvents, ListThreads};
+use meh_link::api::threads::{FindInThread, ListEvents, ListThreads};
 use meh_link::api::updates::GetBuildPart;
 use meh_link::api::updates::GetBuildsToJoin;
 use meh_link::api::views::ReadThreadDetails;
@@ -267,6 +267,7 @@ reads!(
     CheckGateway,
     MoveBlockers,
     CountExpiring,
+    FindInThread,
     GetActivity,
     GetBuildPart,
     GetBuildsToJoin,

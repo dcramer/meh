@@ -85,6 +85,7 @@ pub fn routes() -> Routes {
         .on(reading::read_turn)
         .on(reading::read_trail)
         .on(reading::list_things)
+        .on(reading::find_in_thread)
         .sends(files::get_blob)
         .sends(files::get_version)
         .sends(files::get_file)

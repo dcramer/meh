@@ -296,6 +296,16 @@ pub enum WebviewCall {
     NeedTurn {
         seq: u64,
     },
+    NeedMatches {
+        words: String,
+        after: u64,
+    },
+    Finding {
+        finding: Finding,
+    },
+    SearchThreads {
+        words: String,
+    },
     Drawn {
         script: f64,
     },
@@ -347,6 +357,15 @@ pub enum WebviewCall {
         #[cfg_attr(test, ts(type = "unknown"))]
         params: Value,
     },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Finding {
+    pub words: String,
+    pub says: String,
+    pub can_step: bool,
+    pub note: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -442,6 +461,9 @@ impl WebviewCall {
             | Self::NeedOlder { .. }
             | Self::NeedStep { .. }
             | Self::NeedTurn { .. }
+            | Self::NeedMatches { .. }
+            | Self::Finding { .. }
+            | Self::SearchThreads { .. }
             | Self::Drawn { .. }
             | Self::Place { .. }
             | Self::Key { .. }

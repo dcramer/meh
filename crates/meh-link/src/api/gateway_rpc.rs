@@ -175,6 +175,12 @@ requests! {
             before: Option<ShownItemRef>,
             limit: usize,
         } => super::threads::ThingPage;
+        FindInThread {
+            thread: ThreadId,
+            words: String,
+            #[serde(default)]
+            after: u64,
+        } => super::threads::FoundInThread;
         SendFile {
             file: Wanted,
             #[serde(default)]

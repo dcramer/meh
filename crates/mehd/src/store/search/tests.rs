@@ -6,7 +6,8 @@ use crate::store::{Local, STEPS, Store};
 use meh_daemon_common::migrate::migrate;
 use meh_link::api::threads::TargetKind;
 use meh_proto::{
-    event::{Checks, FileChange, PrState, PrStatus, PullRequest, Sender, StepKind},
+    content::Block,
+    event::{Checks, FileChange, PrState, PrStatus, PullRequest, Sender, Step, StepKind},
     id::{ChatId, DeviceId, ProfileId, ProjectId, QuestionId, SpaceId},
     thread::ThreadTarget,
 };

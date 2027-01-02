@@ -21,6 +21,7 @@ use meh_proto::{
     },
     pr::PrDetail,
     shown_item::{ShownItem, ShownItemRef},
+    text_search::{Matches, Needle},
     thread::{ActivityLog, Summary, ThreadTarget},
     ui::{Shown, Tab},
     widget::Widget,
@@ -28,6 +29,7 @@ use meh_proto::{
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::{
+    borrow::Borrow,
     collections::{BTreeMap, BTreeSet},
     str::FromStr,
 };
@@ -357,6 +359,50 @@ pub struct ThingPage {
 }
 
 endpoint!(ListThings: GET "/v2/threads/{thread}/things" (thread), Read => ThingPage);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FindInThread {
+    pub thread: ThreadId,
+    pub words: String,
+    #[serde(default)]
+    pub after: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoundInThread {
+    pub matches: Vec<Matches>,
+    pub through: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_cut: bool,
+}
+
+impl FoundInThread {
+    pub const MOST: usize = 2000;
+
+    pub fn among<E>(
+        words: &str,
+        newest_first: impl Iterator<Item = Result<impl Borrow<Event>, E>>,
+    ) -> Result<Self, E> {
+        let mut found = Self::default();
+        let Some(mut finder) = Needle::new(words).map(Needle::newest_first) else {
+            return Ok(found);
+        };
+        for event in newest_first {
+            let event = event?;
+            let event = event.borrow();
+            found.through = found.through.max(event.seq);
+            found.matches.extend(finder.look(event));
+            if found.matches.len() >= Self::MOST {
+                found.is_cut = true;
+                break;
+            }
+        }
+        found.matches.reverse();
+        Ok(found)
+    }
+}
+
+endpoint!(FindInThread: GET "/v2/threads/{thread}/find" (thread), Read => FoundInThread);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListEvents {

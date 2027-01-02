@@ -28,7 +28,8 @@ use crate::{
     thread_cache::{Copy, Mark, Now, OLDER_TURNS, Saves, ThreadCache, Which},
     unavailable::{self, Absent},
     webview_inbound::{
-        self, About, BlockRef, FrameOf, GalleryItem, Heard, MediaIs, Opens, Place, WebviewCall,
+        self, About, BlockRef, Finding, FrameOf, GalleryItem, Heard, MediaIs, Opens, Place,
+        WebviewCall,
     },
     webview_outbound::{
         Answering, AppReply, BesideBlock, Comes, ConversationView, GalleryEntry, Host,
@@ -40,7 +41,8 @@ use meh_link::{
     api::{
         ErrorCode, Index, Listed, ScreenRef, StartThread, ThreadNews, TurnPage,
         threads::{
-            AnswerQuestion, CallInlineApp, EventList, GiveSecret, ListEvents, ListTurns, ReadTurn,
+            AnswerQuestion, CallInlineApp, EventList, FindInThread, FoundInThread, GiveSecret,
+            ListEvents, ListTurns, ReadTurn,
         },
     },
     client::ClientError,
@@ -65,6 +67,7 @@ use rand::RngExt as _;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
+    convert::Infallible,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
@@ -113,6 +116,7 @@ pub use media::ServedMedia;
 
 const DRAW: &str = "draw";
 const GONE: &str = "it isn't there anymore";
+const ONLY_WHATS_LOADED: &str = "Only loaded messages were searched.";
 const KEEPS_CRASHING: &str = "it keeps crashing";
 const OLDER_AGAIN_AFTER: [Duration; 4] = [
     Duration::from_secs(1),
@@ -219,6 +223,8 @@ pub enum Wants {
     Pressed,
     Entered,
     Refresh,
+    Finding(Finding),
+    SearchThreads(String),
 }
 
 pub struct Came {
@@ -234,6 +240,7 @@ enum What {
     Step(u64, Option<(Step, Option<Widget>)>),
     Turn(u64, Option<Turn>),
     TurnLocal(u64, Turn),
+    Matches(FindInThread, Option<FoundInThread>),
     Media(String, Comes),
     FileRefreshed {
         path: String,
@@ -737,6 +744,8 @@ pub struct Conversation<V> {
     following: Option<Following<()>>,
     asked_before: Option<(u64, Option<u64>)>,
     brings_older: Option<Following<()>>,
+    brings_matches: Option<(FindInThread, Following<()>)>,
+    partly_found: Option<FindInThread>,
     brings_media: VecDeque<(String, Following<()>)>,
     refresh_files: BTreeMap<String, Following<()>>,
     refresh_again: BTreeMap<String, bool>,
@@ -866,6 +875,8 @@ impl<V: View> Conversation<V> {
             following: None,
             asked_before: None,
             brings_older: None,
+            brings_matches: None,
+            partly_found: None,
             brings_media: VecDeque::new(),
             refresh_files: BTreeMap::new(),
             refresh_again: BTreeMap::new(),
@@ -2060,6 +2071,7 @@ impl<V: View> Conversation<V> {
         (self.following, self.asking, self.answering) = (None, None, None);
         drop(self.stops_opening());
         (self.finds, self.asked_before, self.brings_older) = (None, None, None);
+        (self.brings_matches, self.partly_found) = (None, None);
         self.brings_media.clear();
         self.refresh_files.clear();
         self.refresh_again.clear();
@@ -2194,6 +2206,10 @@ impl<V: View> Conversation<V> {
                 self.news(news);
             }
             What::Older(page) => self.take_older(*page),
+            What::Matches(asked, found) => {
+                self.brings_matches.take_if(|(latest, _)| *latest == asked);
+                self.take_matches(&asked, found);
+            }
             What::OlderLocal(events) => self.take_older_events(events, false),
             What::Step(seq, loaded) => {
                 if let Some((_, Some(widget))) = &loaded {
@@ -2369,6 +2385,9 @@ impl<V: View> Conversation<V> {
                     self.load();
                 }
                 self.finds.take_if(|_| self.ready);
+                if let Some(asked) = self.partly_found.take() {
+                    self.bring_matches(asked);
+                }
                 if let Some((_, until)) = pending {
                     self.bring_older(until);
                 }
@@ -2588,6 +2607,56 @@ impl<V: View> Conversation<V> {
                 mail.send(What::Older(Box::new(page)));
             }
         }));
+    }
+
+    fn bring_matches(&mut self, asked: FindInThread) {
+        let Some(link) = self.link() else {
+            return self.take_matches(&asked, None);
+        };
+        self.partly_found = None;
+        let (asks, mail) = (link.clone(), self.mail());
+        let latest = asked.clone();
+        let bringing = link.following(|_| async move {
+            let found = asks.ask(asked.clone()).while_its_wanted().await.ok();
+            mail.send(What::Matches(asked, found));
+        });
+        self.brings_matches = Some((latest, bringing));
+    }
+
+    fn take_matches(&mut self, asked: &FindInThread, found: Option<FoundInThread>) {
+        let note = found.is_none().then_some(ONLY_WHATS_LOADED);
+        if found.is_none() && self.brings_matches.is_none() {
+            self.partly_found = Some(asked.clone());
+        }
+        let found = found.or_else(|| {
+            self.read(|copy| {
+                let newer = copy.events.iter().rev();
+                let newer = newer.take_while(|event| event.seq > asked.after);
+                let Ok(found) = FoundInThread::among(&asked.words, newer.map(Ok::<_, Infallible>));
+                found
+            })
+        });
+        let found = found.unwrap_or_default();
+        self.tell(&WebviewMessage::Matches {
+            words: &asked.words,
+            after: asked.after,
+            matches: &found.matches,
+            through: found.through,
+            is_cut: found.is_cut,
+            note,
+        });
+    }
+
+    pub fn open_find(&self) {
+        self.tell(&WebviewMessage::OpenFind);
+    }
+
+    pub fn find_words(&self, words: Option<&str>) {
+        self.tell(&WebviewMessage::FindWords { words });
+    }
+
+    pub fn find_step(&self, older: bool) {
+        self.tell(&WebviewMessage::FindStep { older });
     }
 
     fn take_older(&mut self, page: TurnPage) {
@@ -2877,6 +2946,16 @@ impl<V: View> Conversation<V> {
                 });
                 return None;
             }
+            WebviewCall::NeedMatches { words, after } => {
+                self.bring_matches(FindInThread {
+                    thread,
+                    words,
+                    after,
+                });
+                return None;
+            }
+            WebviewCall::Finding { finding } => Wants::Finding(finding),
+            WebviewCall::SearchThreads { words } => Wants::SearchThreads(words),
             WebviewCall::Frame { id, of } => {
                 self.gives_an_address(id, of);
                 return None;

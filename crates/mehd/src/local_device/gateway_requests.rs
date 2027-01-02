@@ -219,6 +219,17 @@ impl Session {
                 worker
                     .look_up(|reads| reads.artifacts(its.thread, &its.words, its.before, its.limit))
             }),
+            GatewayRequest::FindInThread(find) => {
+                let worker = worker.clone();
+                answer(find, async |its| {
+                    let find = move || worker.find_in_thread(its.thread, &its.words, its.after);
+                    meh_telemetry::blocking(find)
+                        .await
+                        .map_err(error_string)?
+                        .map_err(error_string)
+                })
+                .await
+            }
             GatewayRequest::SendFile(send) => answer(send, |its| local_device.send_file(its)).await,
             GatewayRequest::Answered(answered) => answer_now(answered, |its| {
                 local_device.resolve_query(its.ask, Some(its.result));

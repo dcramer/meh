@@ -50,6 +50,7 @@ use meh_proto::{
         display::{PrDisplay, Tone, icon, samples::every as every_pull_request, tone},
     },
     pr_card_view::PrCardView,
+    text_search::Matches,
     thread::{Needs, State},
     ui::{
         artifact::MAX_ARTIFACT_BRIDGE_BYTES,
@@ -999,6 +1000,19 @@ fn tells() -> String {
         WebviewMessage::Find {
             seq,
             words: &["text".into()],
+        },
+        WebviewMessage::OpenFind,
+        WebviewMessage::FindWords {
+            words: Some("text"),
+        },
+        WebviewMessage::FindStep { older: true },
+        WebviewMessage::Matches {
+            words: "text",
+            after: 0,
+            matches: &[Matches { seq, count: 2 }],
+            through: seq,
+            is_cut: true,
+            note: Some("text"),
         },
         WebviewMessage::Settled {
             about: About::Message,

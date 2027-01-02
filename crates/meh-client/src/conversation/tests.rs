@@ -1682,6 +1682,48 @@ async fn a_page_that_crashed_loads_again_and_shows_what_it_did() {
     }
 }
 
+#[tokio::test]
+async fn words_found_offline_are_looked_for_again_once_the_device_is_back() {
+    let mut threads = Threads::new();
+    let thread = threads.thread("a", |_| {});
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.shows(thread, vec![skips(1, 1)]);
+    bench.comes(What::News(ThreadNews::Offline));
+    let asked = |words: &str| FindInThread {
+        thread,
+        words: words.into(),
+        after: 0,
+    };
+    bench.comes(What::Matches(asked("needle"), None));
+    assert!(bench.told("matches")[0]["note"].is_string());
+    assert_eq!(bench.page.partly_found, Some(asked("needle")));
+    bench.comes(What::News(ThreadNews::CaughtUp));
+    let (asks, _) = bench.page.brings_matches.as_ref().expect("it asks again");
+    assert_eq!(*asks, asked("needle"));
+}
+
+#[tokio::test]
+async fn a_late_answer_doesnt_stop_the_search_for_newer_words() {
+    let mut threads = Threads::new();
+    let thread = threads.thread("a", |_| {});
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.shows(thread, vec![skips(1, 1)]);
+    let [old, new] = ["a", "ab"].map(|words| FindInThread {
+        thread,
+        words: words.into(),
+        after: 0,
+    });
+    let runtime = tokio::runtime::Handle::current();
+    let bringing = Following::start(&runtime, |_| std::future::pending());
+    bench.page.brings_matches = Some((new.clone(), bringing));
+    bench.comes(What::Matches(old, Some(FoundInThread::default())));
+    assert!(bench.page.brings_matches.is_some());
+    bench.comes(What::Matches(new, Some(FoundInThread::default())));
+    assert!(bench.page.brings_matches.is_none());
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_page_that_keeps_crashing_stays_away_until_another_thread_opens() {
     let mut threads = Threads::new();
