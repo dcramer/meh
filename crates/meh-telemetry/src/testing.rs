@@ -21,6 +21,10 @@ pub fn build_in(address: &str) {
     *BUILT_IN.write().unwrap() = Some(address.to_owned());
 }
 
+pub fn has_receiver() -> bool {
+    crate::outbox::has_receiver()
+}
+
 pub(crate) fn built_in() -> Option<String> {
     BUILT_IN.read().unwrap().clone()
 }

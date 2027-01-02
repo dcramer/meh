@@ -50,9 +50,13 @@ pub fn follow_with_ours(setting: &Setting, ours: Ours) {
     }
 }
 
-pub fn is_on() -> bool {
+pub(crate) fn has_receiver() -> bool {
     let to = OUTBOX.get().and_then(|outbox| outbox.to.read().ok());
-    to.is_some_and(|to| to.is_some()) || content()
+    to.is_some_and(|to| to.is_some())
+}
+
+pub fn is_on() -> bool {
+    has_receiver() || content()
 }
 
 pub fn content() -> bool {

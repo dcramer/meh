@@ -144,7 +144,7 @@ async fn runner_follows_diagnostics_redacted_names_and_signed_notice_over_connec
         endpoint: TelemetryEndpoint::Nowhere,
         redacted_names: Some(vec!["ApolloSecret".to_owned(), "RigZero".to_owned()]),
     });
-    meh_testing::until(async || !meh_telemetry::is_on(), |off| *off).await;
+    meh_testing::until(async || !meh_telemetry::testing::has_receiver(), |off| *off).await;
     report_error("after-notice-nowhere");
     meh_telemetry::leaving();
 
@@ -156,7 +156,7 @@ async fn runner_follows_diagnostics_redacted_names_and_signed_notice_over_connec
         },
         redacted_names: Some(vec!["ApolloSecret".to_owned(), "RigZero".to_owned()]),
     });
-    meh_testing::until(async || meh_telemetry::is_on(), |on| *on).await;
+    meh_testing::until(async || meh_telemetry::testing::has_receiver(), |on| *on).await;
     report_error("notice-redirect");
     let redirected = meh_testing::next_from(&notice_rx);
     assert!(redirected.contains("/api/8/envelope/"), "{redirected}");
@@ -172,7 +172,7 @@ async fn runner_follows_diagnostics_redacted_names_and_signed_notice_over_connec
         endpoint: TelemetryEndpoint::BuiltIn,
         redacted_names: Some(vec!["ApolloSecret".to_owned(), "RigZero".to_owned()]),
     });
-    meh_testing::until(async || !meh_telemetry::is_on(), |off| *off).await;
+    meh_testing::until(async || !meh_telemetry::testing::has_receiver(), |off| *off).await;
     report_error("after-diagnostics-off");
     meh_telemetry::leaving();
 
@@ -219,7 +219,7 @@ async fn runner_follows_diagnostics_redacted_names_and_signed_notice_over_connec
         .unwrap();
     assert_eq!(reply, RunnerReply::Ok);
     assert!(
-        meh_telemetry::is_on(),
+        meh_telemetry::testing::has_receiver(),
         "unattached connection must not change runner telemetry"
     );
 
@@ -256,7 +256,7 @@ async fn runner_follows_diagnostics_redacted_names_and_signed_notice_over_connec
         .await
         .unwrap();
     assert_eq!(begin_reply, RunnerReply::Ok);
-    assert!(!meh_telemetry::is_on());
+    assert!(!meh_telemetry::testing::has_receiver());
 
     stale_conn.close();
     fresh_conn.close();
@@ -328,7 +328,10 @@ async fn freshly_spawned_runner_receives_stored_telemetry_in_begin() {
             }),
         )
         .await;
-    assert!(!meh_telemetry::is_on(), "no runner spawned yet");
+    assert!(
+        !meh_telemetry::testing::has_receiver(),
+        "no runner spawned yet"
+    );
 
     let runtime = runners.runtime();
     runtime
@@ -343,7 +346,7 @@ async fn freshly_spawned_runner_receives_stored_telemetry_in_begin() {
         .unwrap();
 
     assert!(
-        meh_telemetry::is_on(),
+        meh_telemetry::testing::has_receiver(),
         "freshly spawned runner must apply telemetry during Begin"
     );
     report_error("SpawnedSecret from a fresh start");
