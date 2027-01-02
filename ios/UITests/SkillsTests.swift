@@ -122,8 +122,8 @@ final class SkillsTests: PhoneTests {
             }
 
             review("look-closely")
-            phone.shown(phone.text(saying: "marked where it is"), "the hidden character warning")
-            phone.shown(phone.text(saying: "The last 12 KB"), "the size of the missing part")
+            phone.shown(phone.text(saying: "marked below"), "the hidden character warning")
+            phone.shown(phone.text(saying: "the last 12 KB"), "the size of the missing part")
             XCTAssertTrue(phone.named("Skill contents").label.contains("[U+202E]"))
             for (path, note) in [("SKILL.md", "Hidden characters"), ("logo.png", "Not text"), ("long.md", "Too long")] {
                 let row = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", path, note)
@@ -133,7 +133,7 @@ final class SkillsTests: PhoneTests {
             phone.gone(phone.named("Skill contents"), "the first review")
             review("write-docs")
             phone.shown(phone.app.staticTexts["scripts/run.sh"].firstMatch, "the plain skill's script")
-            XCTAssertFalse(phone.text(saying: "marked where it is").exists)
+            XCTAssertFalse(phone.text(saying: "marked below").exists)
             XCTAssertFalse(phone.text(saying: "too long to show").exists)
             XCTAssertFalse(phone.text(saying: "Not text").exists)
             phone.app.terminate()
