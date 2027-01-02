@@ -23,6 +23,7 @@ GET    /v2/artifacts/{artifact}/versions read     ListArtifactVersions
 POST   /v2/artifacts/{artifact}/views/{extension}/click operate  ClickInArtifact 1 MB
 POST   /v2/artifacts/{artifact}/views/{extension}/look read     LookAtArtifact 1 MB
 POST   /v2/automations                  admin    CreateAutomation
+POST   /v2/automations/events           admin    ListAutomationEvents
 POST   /v2/automations/findings/dismiss operate  DismissAutomationFindings
 DELETE /v2/automations/{automation}     admin    DeleteAutomation
 GET    /v2/automations/{automation}     read     GetAutomation

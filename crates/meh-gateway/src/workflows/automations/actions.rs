@@ -26,7 +26,10 @@ use meh_link::{
     rpc::RpcError,
     shared::{State, Where},
 };
-use meh_proto::{id::AutomationId, thread::ThreadTarget};
+use meh_proto::{
+    id::{AutomationId, ProjectId},
+    thread::ThreadTarget,
+};
 use serde::{Deserialize, Serialize};
 
 pub fn validate_definition_against_view(
@@ -121,7 +124,7 @@ pub fn validate_definition_against_view(
         }
     }
 
-    let exec_target = execution_target(state, owner, def)?;
+    let exec_target = execution_target(state, owner, def.envelope.target_project)?;
     if let AutomationSchedule::Event { whose, .. } = def.schedule
         && !connectors::serves_in(state, exec_target, whose)
     {
@@ -163,9 +166,9 @@ pub fn validate_definition_against_view(
 pub fn execution_target(
     state: &State,
     owner: ThreadTarget,
-    def: &AutomationDefinition,
+    target_project: Option<ProjectId>,
 ) -> Result<ThreadTarget> {
-    if let Some(project_id) = def.envelope.target_project {
+    if let Some(project_id) = target_project {
         return Ok(ThreadTarget::Project(project_id));
     }
     match owner {

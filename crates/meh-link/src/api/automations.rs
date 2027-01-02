@@ -1,4 +1,4 @@
-use super::{endpoint::endpoint, permissions::PermissionAnswer};
+use super::{endpoint::endpoint, events::AvailableEvent, permissions::PermissionAnswer};
 use crate::shared::{ToolOwner, Where};
 use meh_proto::{
     compat_serde::lenient_de,
@@ -672,6 +672,17 @@ pub struct AutomationRunsPage {
     pub runs: Vec<AutomationRun>,
     pub has_more: bool,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListAutomationEvents {
+    pub owner: ThreadTarget,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_project: Option<ProjectId>,
+}
+
+endpoint!(
+    ListAutomationEvents: POST "/v2/automations/events" (), Admin => Vec<AvailableEvent>
+);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

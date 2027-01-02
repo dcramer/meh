@@ -54,7 +54,8 @@ pub(super) async fn check_definition(
     let target = gateway.with(|core| {
         let view = core.view();
         validate_definition_against_view(&view, owner, definition)?;
-        execution_target(&view.index().state, owner, definition)
+        let project = definition.envelope.target_project;
+        execution_target(&view.index().state, owner, project)
     })?;
     check_event(gateway, target, &definition.schedule).await
 }

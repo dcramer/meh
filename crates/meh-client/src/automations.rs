@@ -22,6 +22,7 @@ use meh_proto::{
     thread::ThreadTarget,
 };
 use serde::Serialize;
+use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const HOUR_MS: u64 = 60 * 60 * 1000;
@@ -465,6 +466,22 @@ pub fn describe_schedule_line(
     parts.join(" · ")
 }
 
+pub fn describe_event_limit(min_interval_ms: u64) -> String {
+    let every = format_duration_words(min_interval_ms);
+    format!("Every {every} at most, {MAX_EVENT_RUNS_PER_DAY} times a day")
+}
+
+pub fn event_arguments(schedule: &AutomationSchedule) -> Option<String> {
+    let AutomationSchedule::Event { arguments, .. } = schedule else {
+        return None;
+    };
+    let is_any = arguments.is_null() || arguments.as_object().is_some_and(Map::is_empty);
+    (!is_any).then(|| match arguments {
+        Value::String(not_json) => not_json.clone(),
+        arguments => arguments.to_string(),
+    })
+}
+
 pub fn describe_min_interval(ms: u64, schedule: &AutomationSchedule) -> String {
     if let AutomationSchedule::Interval { every_ms } = schedule
         && ms >= *every_ms
@@ -836,6 +853,34 @@ impl AutomationDraft {
         }
     }
 
+    pub fn set_schedule(&mut self, schedule: AutomationSchedule) {
+        let was_event = self.schedule.is_event();
+        match &schedule {
+            AutomationSchedule::Interval { every_ms }
+                if was_event || self.min_interval_ms > *every_ms =>
+            {
+                self.min_interval_ms = *every_ms;
+            }
+            AutomationSchedule::Event { .. } if !was_event => {
+                self.min_interval_ms = 5 * MINUTE_MS;
+            }
+            AutomationSchedule::Cron { .. } | AutomationSchedule::Once { .. } if was_event => {
+                self.min_interval_ms = HOUR_MS;
+            }
+            _ => (),
+        }
+        self.schedule = schedule;
+    }
+
+    pub fn set_event_arguments(&mut self, typed: &str) {
+        if let AutomationSchedule::Event { arguments, .. } = &mut self.schedule {
+            *arguments = match typed.trim() {
+                "" => Value::Null,
+                typed => serde_json::from_str(typed).unwrap_or_else(|_| typed.into()),
+            };
+        }
+    }
+
     pub fn schedule_summary(&self, state: &State) -> String {
         describe_schedule_line(
             state,
@@ -1196,6 +1241,30 @@ mod tests {
             ReportMode::AlwaysReport,
         );
         assert_eq!(cron_line, "Weekdays 9am ET · always post");
+    }
+
+    #[test]
+    fn choosing_an_event_sets_a_pace_that_fits_it() {
+        let bench = Bench::new();
+        let owner = ThreadTarget::Project(bench.project);
+        let mut draft = AutomationDraft::new_for_owner(&bench.index, owner);
+        draft.set_schedule(AutomationSchedule::Event {
+            whose: ConnectorId::made_at(1).into(),
+            name: "ticket.created".to_owned(),
+            arguments: Value::Null,
+        });
+        assert_eq!(draft.min_interval_ms, 5 * MINUTE_MS);
+        assert_eq!(event_arguments(&draft.schedule), None);
+        draft.set_event_arguments(r#"{"project": "web"}"#);
+        let said = event_arguments(&draft.schedule);
+        assert_eq!(said.as_deref(), Some(r#"{"project":"web"}"#));
+        draft.name = "Triage".to_owned();
+        draft.prompt = "Triage it".to_owned();
+        draft.validate().unwrap();
+        draft.set_event_arguments("{project");
+        draft.validate().unwrap_err();
+        draft.set_schedule(AutomationSchedule::Interval { every_ms: DAY_MS });
+        assert_eq!(draft.min_interval_ms, DAY_MS);
     }
 
     #[test]

@@ -4,7 +4,6 @@ use meh_link::{
         Index, Scope,
         automations::{
             AutomationApprovalEdit, AutomationQuestion, AutomationQuestionKind, AutomationSchedule,
-            MAX_EVENT_RUNS_PER_DAY,
         },
         connectors::{Act as ConnectorAct, CANT_SIGN_IN, WayIn},
         permissions::{
@@ -416,12 +415,9 @@ pub fn automation_summary(
     let tz = asked.envelope.timezone.as_str();
     let cadence = automations::describe_cadence(&index.state, &asked.schedule, tz);
     let mut facts = match &asked.schedule {
-        AutomationSchedule::Event { arguments, .. } => {
-            let every = automations::format_duration_words(asked.envelope.min_interval_ms);
-            let limit = format!("Every {every} at most, {MAX_EVENT_RUNS_PER_DAY} times a day");
-            let arguments = arguments.as_object().filter(|all| !all.is_empty());
-            let arguments =
-                arguments.map(|all| ("Only", serde_json::Value::Object(all.clone()).to_string()));
+        AutomationSchedule::Event { .. } => {
+            let limit = automations::describe_event_limit(asked.envelope.min_interval_ms);
+            let arguments = automations::event_arguments(&asked.schedule).map(|all| ("Only", all));
             let facts = [("Starts", cadence), ("Runs", limit)];
             facts.into_iter().chain(arguments).collect()
         }

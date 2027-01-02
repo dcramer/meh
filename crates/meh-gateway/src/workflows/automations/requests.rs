@@ -1,5 +1,5 @@
 use super::{
-    actions::validate_definition_against_view,
+    actions::{execution_target, validate_definition_against_view},
     dispatch::{prune_jobs, run_now, wake},
     worker_api::{check_create, check_update},
 };
@@ -8,17 +8,21 @@ use crate::{
     components::{automations, threads},
     log_error, now_ms,
     shared::{access::Caller, api::Routes},
-    workflows::threads::delete_with,
+    workflows::{events, threads::delete_with},
 };
 use meh_automations::{
     envelope::{apply_user_update, build_definition_from_create},
     schedule::compute_next_run_ms,
 };
 use meh_link::{
-    api::automations::{
-        AutomationDetail, AutomationProgress, AutomationRun, AutomationRunsPage, CreateAutomation,
-        CreatedBy, DeleteAutomation, DismissAutomationFindings, GetAutomation, ListAutomationRuns,
-        RunAutomation, UpdateAutomation,
+    api::{
+        automations::{
+            AutomationDetail, AutomationProgress, AutomationRun, AutomationRunsPage,
+            CreateAutomation, CreatedBy, DeleteAutomation, DismissAutomationFindings,
+            GetAutomation, ListAutomationEvents, ListAutomationRuns, RunAutomation,
+            UpdateAutomation,
+        },
+        events::AvailableEvent,
     },
     rpc::RpcError,
 };
@@ -32,6 +36,7 @@ pub fn routes() -> Routes {
         .on(delete_automation)
         .on(run_automation)
         .on(list_automation_runs)
+        .on(list_automation_events)
         .on(dismiss_findings)
 }
 
@@ -238,6 +243,18 @@ async fn list_automation_runs(
             )
         })
     })
+}
+
+async fn list_automation_events(
+    gateway: Gateway,
+    _: Caller,
+    asked: ListAutomationEvents,
+) -> Result<Vec<AvailableEvent>> {
+    let target = gateway.with(|core| {
+        let view = core.view();
+        execution_target(&view.index().state, asked.owner, asked.target_project)
+    })?;
+    Ok(events::list_in(&gateway, target).await)
 }
 
 async fn dismiss_findings(

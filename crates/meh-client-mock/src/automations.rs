@@ -19,9 +19,11 @@ use meh_link::{
             AutomationDetail, AutomationFinding, AutomationProgress, AutomationQuestion,
             AutomationQuestionKind, AutomationRun, AutomationRunsPage, AutomationSchedule,
             AutomationSummary, CreateAutomation, CreatedBy, DeleteAutomation,
-            DismissAutomationFindings, GetAutomation, ListAutomationRuns, ListedAutomation,
-            PausedReason, ReportMode, RunAutomation, RunLifecycle, RunStatus, UpdateAutomation,
+            DismissAutomationFindings, GetAutomation, ListAutomationEvents, ListAutomationRuns,
+            ListedAutomation, PausedReason, ReportMode, RunAutomation, RunLifecycle, RunStatus,
+            UpdateAutomation,
         },
+        events::AvailableEvent,
     },
     client::ClientError,
     shared::{Connector, McpServer, ProjectScope, Where},
@@ -38,13 +40,14 @@ use meh_proto::{
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-const HANDLED: [&str; 7] = [
+const HANDLED: [&str; 8] = [
     CreateAutomation::NAME,
     GetAutomation::NAME,
     UpdateAutomation::NAME,
     DeleteAutomation::NAME,
     RunAutomation::NAME,
     ListAutomationRuns::NAME,
+    ListAutomationEvents::NAME,
     DismissAutomationFindings::NAME,
 ];
 
@@ -85,6 +88,29 @@ pub fn summary_of(detail: &AutomationDetail) -> AutomationSummary {
         last_status: detail.progress.last_status,
         active_run: detail.active_run,
     }
+}
+
+fn events_of(index: &Index) -> Vec<AvailableEvent> {
+    let connector = index
+        .state
+        .connectors
+        .iter()
+        .find(|(_, its)| its.name == "sentry");
+    let described = [
+        ("issue.created", "Issue created"),
+        ("issue.regressed", "Issue regressed"),
+    ];
+    let listed = connector.into_iter().flat_map(|(&id, its)| {
+        described.map(|(name, title)| AvailableEvent {
+            whose: id.into(),
+            connector: its.name.clone(),
+            name: name.to_owned(),
+            title: Some(title.to_owned()),
+            description: None,
+            input_schema: json!({"type": "object", "properties": {"project": {"type": "string"}}}),
+        })
+    });
+    listed.collect()
 }
 
 pub struct Seeded {
@@ -1009,6 +1035,7 @@ impl Mock {
                     has_more,
                 })
             }
+            ListAutomationEvents::NAME => reply(&events_of(&world.index)),
             DismissAutomationFindings::NAME => {
                 let asked: DismissAutomationFindings = parse(body)?;
                 let mut dismissed = vec![];

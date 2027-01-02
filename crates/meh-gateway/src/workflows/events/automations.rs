@@ -49,7 +49,7 @@ fn has_access(view: &View, its: &AutomationDetail) -> bool {
         return true;
     };
     let state = &view.index().state;
-    let target = execution_target(state, its.owner, &its.definition);
+    let target = execution_target(state, its.owner, its.definition.envelope.target_project);
     target.is_ok_and(|target| connectors::serves_in(state, target, whose))
 }
 
