@@ -68,7 +68,7 @@ const authorize = (changed: Record<string, string> = {}, more = ""): Promise<Res
 async function opens(changed: Record<string, string> = {}): Promise<{ cookie: string; gitHubUrl: URL }> {
   const page = await authorize(changed);
   expect(page.status).toBe(200);
-  const link = /href="([^"]+)"/.exec(await page.text())![1]!.replaceAll("&amp;", "&");
+  const link = /<a [^>]*href="([^"]+)"/.exec(await page.text())![1]!.replaceAll("&amp;", "&");
   return { cookie: page.headers.get("Set-Cookie")!.split(";")[0]!, gitHubUrl: new URL(link) };
 }
 
@@ -301,7 +301,7 @@ describe("blocking", () => {
     dana.login = "dana-again";
     const page = await comesBack();
     expect(page.status).toBe(403);
-    expect(await page.text()).toContain("dana-again can’t use what meh hosts");
+    expect(await page.text()).toContain("dana-again can’t sign in here anymore");
     expect((await admin("/admin/unblock", { account: user.id })).status).toBe(200);
     await granted(exchange(await code()));
   });
@@ -390,7 +390,7 @@ describe("requests", () => {
     const answer = new URLSearchParams({ code: "github-code", state: gitHubUrl.searchParams.get("state")! });
     const back = await its.handle(new Request(`${ID}/callback?${answer}`, { headers: { Cookie: cookie } }));
     expect(back.status).toBe(503);
-    expect(await back.text()).toContain("Start again in meh");
+    expect(await back.text()).toContain("Sign-in isn’t working");
   });
 });
 

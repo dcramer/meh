@@ -26,7 +26,7 @@ type Handler = (request: Request, url: URL) => Promise<Response>;
 
 const json = (body: unknown, status = 200): Response => Response.json(body, { status, headers: SECURITY_HEADERS });
 const refused = (error: string, status = 400): Response => json({ error }, status);
-const startAgain = (): Response => messagePage("Start again in meh", "This sign-in isn’t complete, or it took longer than 10 minutes.", 400);
+const startAgain = (): Response => messagePage("This sign-in expired", "Start again in meh.", 400);
 
 function redirect(to: string, cookie: string): Response {
   return new Response(null, { status: 302, headers: { ...SECURITY_HEADERS, Location: to, "Set-Cookie": cookie } });
@@ -104,14 +104,14 @@ export class IdentityService {
       return await handler(request, url);
     } catch (error) {
       console.error("request_failed", url.pathname, error);
-      if (OPENED_IN_A_BROWSER.includes(url.pathname)) return messagePage("Signing in doesn’t work right now", "Start again in meh in a minute.", 503);
+      if (OPENED_IN_A_BROWSER.includes(url.pathname)) return messagePage("Sign-in isn’t working", "Try again from meh in a minute.", 503);
       return refused("temporarily_unavailable", 503);
     }
   }
 
   #authorize(url: URL): Response {
     const request = parseAuthorizeRequest(url.searchParams);
-    if (!request) return messagePage("This link doesn’t work", "Start again in meh. If it happens again, update meh.", 400);
+    if (!request) return messagePage("This link doesn’t work", "Start again in meh. If that doesn’t help, update meh.", 400);
     const state = randomSecret();
     const verifier = randomSecret();
     const pending: PendingSignIn = { request, state, verifier, endsMs: this.#now() + SIGN_IN_SECONDS * 1000 };
@@ -145,13 +145,13 @@ export class IdentityService {
     } catch (error) {
       if (!(error instanceof GitHubError)) throw error;
       console.error("github_failed", error.message);
-      return messagePage("GitHub didn’t answer", "Start again in meh in a minute.", 502);
+      return messagePage("GitHub didn’t answer", "Try again from meh in a minute.", 502);
     }
     if (this.#now() - user.createdAtMs < YOUNGEST_GITHUB_ACCOUNT_MS) {
       return messagePage("Your GitHub account is too new", "You can sign in once it’s 7 days old.", 403);
     }
     const issued = await this.#accounts.issueCode(user, request);
-    if (issued === "blocked") return messagePage("This account is blocked", `${user.login} can’t use what meh hosts. Write to support@meh.tools if that’s wrong.`, 403);
+    if (issued === "blocked") return messagePage("This account is blocked", `${user.login} can’t sign in here anymore. If that’s a mistake, email support@meh.tools.`, 403);
     return back({ code: issued.code });
   }
 
