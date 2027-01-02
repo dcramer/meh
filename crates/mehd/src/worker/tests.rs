@@ -53,6 +53,7 @@ mod close_proof;
 mod concurrency_slots;
 mod editing;
 mod elicitation;
+mod events;
 mod expiring;
 mod goals;
 mod handoff;

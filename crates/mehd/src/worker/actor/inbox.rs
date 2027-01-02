@@ -234,6 +234,7 @@ impl Item {
                 words: format_subthread_update(finished),
             },
             Body::WaitOver { .. }
+            | Body::Events { .. }
             | Body::WaitCancelled { .. }
             | Body::Goal { .. }
             | Body::Message { .. }

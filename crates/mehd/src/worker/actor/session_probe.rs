@@ -174,6 +174,14 @@ impl Actor {
                 }
             }
         }
+        let is_sure = |check: &&HandoverCheck| check.verdict == DeliveryVerdict::NotReceived;
+        for _ in checks
+            .iter()
+            .filter(is_sure)
+            .filter(|check| super::events::are_all_events(&check.items))
+        {
+            local.event_wakes.wasnt_received();
+        }
         local.just_heard.clear();
         let begins_again = self.resets_or_restarts_turn(&mut local, &checks, &mut change);
         if local.hold.is_stopping() {

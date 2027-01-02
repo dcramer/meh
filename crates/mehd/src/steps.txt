@@ -59,6 +59,7 @@ threads 58 92666d41 saves ReplyPart: area,ReplyPart: element,ReplyPart: lines,Re
 threads 59 92666d41 saves ThreadTarget: chat,ThreadTarget: project,ThreadTarget: space
 threads 60 be0e9297 sql 13e5ee70
 threads 61 be0e9297 saves Awaited: event
+threads 62 be0e9297 saves Body: events
 output 1 6910a30f sql 1317ca09
 gateway 1 819f5eb3 sql 620a2a24
 gateway 2 99a6b15f sql 57da7b42

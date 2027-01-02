@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct ReceivedEvent {
     pub id: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -11,6 +12,7 @@ pub struct ReceivedEvent {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(default)]
 pub struct EventOutcome {
     pub events: Vec<ReceivedEvent>,

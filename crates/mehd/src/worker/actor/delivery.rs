@@ -1,6 +1,7 @@
 use super::{
     Actor,
     event_commit::{didnt_get, failed},
+    events,
     item_text::MAY_ALREADY_BE_KNOWN,
     permissions::TOOLS_COME_LATER,
     replies,
@@ -8,6 +9,7 @@ use super::{
 use crate::{
     adapter::new_uuid,
     notes::note,
+    now_ms,
     runner::{CloseOutcome, GivenBack, NotSent},
     store::{
         Change, Local, Renewal, StoreError,
@@ -119,6 +121,24 @@ impl DeliveryBatch {
         (!ids.is_empty()).then_some(ItemChange::TheseComeBack(ids))
     }
 
+    fn is_woken_by_events(&self) -> bool {
+        events::are_all_events(&self.primary)
+    }
+
+    fn shows_its_events(&self) -> Change {
+        let mut change = Change::default();
+        for item in self.items().filter(|item| item.event.is_none()) {
+            if let Some(text) = events::shown(&item.body) {
+                change.items.push(ItemChange::Show {
+                    id: item.id.clone(),
+                    by: change.events.len(),
+                });
+                change.events.push(EventKind::note(text));
+            }
+        }
+        change
+    }
+
     pub(super) fn has_continuation(&self) -> bool {
         self.items().any(Item::goes_on)
     }
@@ -155,6 +175,7 @@ pub(super) fn delivered_event(items: &[Item]) -> Option<EventKind> {
             | Body::Secret { .. }
             | Body::Over { .. }
             | Body::WaitOver { .. }
+            | Body::Events { .. }
             | Body::WaitCancelled { .. }
             | Body::Goal { .. }
             | Body::PullRequest(_)
@@ -340,6 +361,9 @@ impl Actor {
         batch.space_note = self.tell_of_space(&mut local, is_new_session);
         let handover = new_uuid();
         local.wakes += u32::from(is_counted);
+        if batch.is_woken_by_events() {
+            local.event_wakes.wakes(now_ms());
+        }
         let choice = self.summary.choice.clone();
         local.accounting.begin(choice.clone());
         if !self.record_turn_handover(&mut local, &batch, so_far.is_some(), &handover) {
@@ -462,6 +486,7 @@ impl Actor {
         local.began_with = Some(handover.to_owned());
         local.goal_turns.starts(batch.is_for_the_goal());
         change.items.extend(batch.puts_the_goal_in());
+        change.and(batch.shows_its_events());
         local.withdraws = self.would_withdraw(batch, handover);
         change.local = Some(local.clone());
         self.record_handover(change, ids, handover)
@@ -572,7 +597,7 @@ impl Actor {
 
     fn item_may_already_be_known(&self, item: &Item, batch: &DeliveryBatch) -> bool {
         let is_news = match item.body {
-            Body::Over { .. } | Body::WaitOver { .. } => true,
+            Body::Over { .. } | Body::WaitOver { .. } | Body::Events { .. } => true,
             Body::WaitCancelled { .. }
             | Body::Goal { .. }
             | Body::Message { .. }

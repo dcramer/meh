@@ -184,7 +184,7 @@ impl Both {
 }
 
 fn is_outcome(what: &GatewayRequest) -> bool {
-    matches!(what, GatewayRequest::Thread(its) if matches!(its.command, ThreadRequest::PermissionOver(_) | ThreadRequest::EventHappened(_)))
+    matches!(what, GatewayRequest::Thread(its) if matches!(its.command, ThreadRequest::PermissionOver(_) | ThreadRequest::EventHappened(_) | ThreadRequest::EventsArrived(_)))
 }
 
 #[tokio::test]

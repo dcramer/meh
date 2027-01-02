@@ -64,6 +64,7 @@ pub enum ItemKind {
     Lost,
     Past,
     AutoWait,
+    Event,
     News,
 }
 
@@ -119,6 +120,10 @@ impl ItemKind {
 }
 
 impl QueuedItem {
+    fn waits_for_an_answer(&self) -> bool {
+        matches!(self.what, ItemKind::AutoWait | ItemKind::Event)
+    }
+
     #[must_use]
     pub fn changes_its_goal(&self) -> bool {
         self.starts && self.what == ItemKind::Goal
@@ -202,7 +207,8 @@ pub fn coming(
     asks_a_person: bool,
 ) -> PendingOutcome {
     let starts = waiting.iter().filter(|item| {
-        item.starts_by_itself() && !(asks_a_person && item.what == ItemKind::AutoWait)
+        let is_held = item.what == ItemKind::Event && waits_for_you.is_some();
+        item.starts_by_itself() && !is_held && !(asks_a_person && item.waits_for_an_answer())
     });
     let whats: Vec<_> = starts.map(|item| item.what).collect();
     let goes_on = next_turn_is_free && whats.contains(&ItemKind::GoOn);
@@ -253,6 +259,7 @@ fn may_interrupt(thread: &ThreadInput) -> bool {
 
 fn go_mid_turn(thread: &ThreadInput, takes_more: bool) -> NextStep {
     let mut items = what_may_go(thread);
+    items.retain(|item| item.what != ItemKind::Event);
     if thread.asks_a_person {
         items.retain(|item| item.what != ItemKind::AutoWait);
     }
@@ -289,10 +296,14 @@ fn start(thread: &ThreadInput) -> NextStep {
     }
     let mut items = what_may_go(thread);
     if thread.asks_a_person && !items.iter().any(|item| item.is_from_a_person()) {
-        items.retain(|item| item.what != ItemKind::AutoWait);
+        items.retain(|item| !item.waits_for_an_answer());
     }
     if thread.is_agent_off && has_begun {
         return NextStep::Wait;
+    }
+    let mut starting = items.iter().filter(|item| item.starts_by_itself());
+    if thread.is_agent_off && !for_its_goal && starting.all(|item| item.what == ItemKind::Event) {
+        return NextStep::Rest;
     }
     if thread.is_agent_off {
         let (why, items) = (WaitsForYou::AgentOff, ids(&items));

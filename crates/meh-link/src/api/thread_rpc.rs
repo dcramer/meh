@@ -10,7 +10,10 @@ use meh_proto::{
     extension::Tried,
     folder::{Look, Place, Seen, Watched},
     goal::GoalEnd,
-    id::{EditId, MessageId, PermissionId, QuestionId, SecretRequestId, SuggestionId, WaitId},
+    id::{
+        EditId, EventSubscriptionId, MessageId, PermissionId, QuestionId, SecretRequestId,
+        SuggestionId, WaitId,
+    },
     thread::Summary,
     ui::{Shown, Tab},
 };
@@ -323,6 +326,12 @@ requests! {
             outcome: PermissionOutcome,
         } => OutcomeReceipt;
         EventHappened { wait: WaitId, outcome: EventOutcome } => super::events::EventReceipt;
+        EventsArrived {
+            subscription: EventSubscriptionId,
+            connector: String,
+            event: String,
+            outcome: EventOutcome,
+        } => super::events::EventReceipt;
         SuggestTitle {
             #[serde(default, skip_serializing_if = "Option::is_none")]
             current: Option<String>,
@@ -363,6 +372,7 @@ impl ThreadRequest {
             | Self::SayTried(_)
             | Self::PermissionOver(_)
             | Self::EventHappened(_)
+            | Self::EventsArrived(_)
             | Self::SuggestTitle(_) => None,
         }
     }

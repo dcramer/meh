@@ -6,7 +6,7 @@ use crate::{
     runner::{CloseWhen, InterruptOutcome},
     store::{
         Change, Local, StoreError,
-        inbox::{GO_ON, GOAL, Item, ItemChange},
+        inbox::{EVENTS, GO_ON, GOAL, Item, ItemChange},
     },
     worker::{Result, WorkerError},
 };
@@ -185,6 +185,11 @@ impl Actor {
         change
             .items
             .extend(archives.is_some().then_some(ItemChange::WithdrawAll(GOAL)));
+        change.items.extend(
+            archives
+                .is_some()
+                .then_some(ItemChange::WithdrawAll(EVENTS)),
+        );
         if ends_a_turn {
             let (choice, usage) = self.settle_forced_usage(local);
             change.turn_choice = Some(choice);
@@ -233,7 +238,8 @@ impl Actor {
                 store.a_person_reopened(thread)?,
             ))
         })?;
-        let has_more = holds_any || waiting.iter().any(|item| item.starts);
+        let is_more = |item: &Item| item.starts && item.arrived_ms().is_none();
+        let has_more = holds_any || waiting.iter().any(is_more);
         let whys = [
             (is_reopened, ArchiveBlocker::Restored),
             (has_more, ArchiveBlocker::HasMore),
